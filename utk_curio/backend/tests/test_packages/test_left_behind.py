@@ -18,6 +18,9 @@ take-back at the same place, or the next start
   while the copy stays.
 - Under isolation, a removal for an account with no tree of its own takes
   no lock of that tree, and leaves no lock's file in pip's folder.
+- A take-back that finds a library in the account's tree with a RECORD it
+  cannot read leaves the library as it was, and its entry in the record:
+  the next take-back there takes it out once its RECORD reads.
 """
 from __future__ import annotations
 
@@ -33,6 +36,7 @@ from utk_curio.backend.app.packages.application import libraries, provisioning
 from utk_curio.backend.app.packages.infrastructure import backend_runtime as rt
 from utk_curio.backend.app.packages.repositories import left_behind
 from utk_curio.backend.tests.test_packages import test_user_node_envs as envs
+from utk_curio.backend.tests.test_packages.test_pip_runner import _dist, _record_cannot_be_read
 
 #: A library only the packages here declare, and the package declaring it.
 LIBRARY = "curio-left-probe"
@@ -405,6 +409,66 @@ class TestWhatTheRecordNamesAtTheNextTakeBack:
 
         assert uninstall_calls == [], f"the start took back {LIBRARY}, which a package of the account declares"
         assert not (left_behind.folder() / left_behind._RECORD).exists()
+
+
+def _a_copy_in_the_tree_of(user_key: str) -> Path:
+    """:data:`LIBRARY` in *user_key*'s own tree, as pip puts it there: its
+    dist-info."""
+    rt.make_user_node_overlay_dir(user_key)
+    return _dist(rt.user_node_overlay_dir(user_key), "curio_left_probe", "1.0", {"curio_left_probe.py": "X = 1\n"})
+
+
+def _it_stays_until_its_record_reads(user_key: str, dist_info: Path, unreadable: set) -> None:
+    """The library is in the account's tree as it was. Once its RECORD
+    reads, the next start takes it out, and leaves no record."""
+    tree = rt.user_node_overlay_dir(user_key)
+    assert dist_info.is_dir() and (tree / "curio_left_probe.py").exists(), (
+        f"the take-back could not read {LIBRARY}'s RECORD, and did not leave it as it was")
+    unreadable.clear()
+
+    libraries.take_back_what_was_left()
+
+    assert not dist_info.exists() and not (tree / "curio_left_probe.py").exists(), (
+        f"the next start did not take out {LIBRARY}, whose RECORD reads by then")
+    assert not (left_behind.folder() / left_behind._RECORD).exists()
+
+
+class TestALibraryWhoseRecordCannotBeRead:
+    """A take-back that finds a library in the account's tree with a RECORD
+    it cannot read leaves the library as it was
+    (``pip_runner.uninstall_python_deps_from_target``), and its entry stays
+    in the record: the next take-back there takes it out once its RECORD
+    reads, and its entry leaves the record."""
+
+    def test_remove_from_account_writes_it_into_the_record(
+        self, isolated, launch_tree, install_package, manifest_dict, monkeypatch,
+    ):
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        user_key = "7"
+        manifest = install_package(user_key, manifest_dict(PROBE, python_deps={LIBRARY: ""})).manifest
+        dist_info = _a_copy_in_the_tree_of(user_key)
+        unreadable = _record_cannot_be_read(monkeypatch, dist_info)
+
+        store_install.remove_package(user_key, manifest.dir_name)
+
+        assert not package_dir(user_key, manifest.dir_name).exists()
+        assert set(left_behind.libraries_left(user_key, in_tree=True)) == {(user_key, LIBRARY)}, (
+            f"the take-back could not read {LIBRARY}'s RECORD, and the record does not name it")
+        _it_stays_until_its_record_reads(user_key, dist_info, unreadable)
+
+    def test_the_next_start_keeps_its_entry(self, isolated, tmp_curio, launch_tree, monkeypatch):
+        user_key = "7"
+        dist_info = _a_copy_in_the_tree_of(user_key)
+        left_behind.note_libraries(user_key, [LIBRARY], in_tree=True)
+        unreadable = _record_cannot_be_read(monkeypatch, dist_info)
+
+        libraries.take_back_what_was_left()
+
+        assert set(left_behind.libraries_left(user_key, in_tree=True)) == {(user_key, LIBRARY)}, (
+            f"the start could not read {LIBRARY}'s RECORD, and took its entry out of the record")
+        _it_stays_until_its_record_reads(user_key, dist_info, unreadable)
 
 
 class TestAnOverlayATakeBackLeft:

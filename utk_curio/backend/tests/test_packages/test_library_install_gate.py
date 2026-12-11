@@ -217,7 +217,8 @@ class TestPerUserTreesChangeWhatRefCountingMeans:
         removed = []
         monkeypatch.setattr(
             libs, "uninstall_user_libraries",
-            lambda user_key, names: removed.extend((user_key, name) for name in names),
+            lambda user_key, names: removed.extend((user_key, name) for name in names)
+            or UninstallReport(removed=list(names), kept=[]),
         )
 
         resp = client.delete("/api/packages/libraries/python/humanize",

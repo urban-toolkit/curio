@@ -68,7 +68,7 @@ import subprocess
 import sys
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from importlib.metadata import PackageNotFoundError, version as installed_version
 from typing import Callable, Iterable, Mapping, Optional
@@ -409,6 +409,9 @@ class InstallReport:
 class UninstallReport:
     removed: list[str]
     kept: list[str]
+    #: Of *kept*, those a ``--target`` tree holds with a RECORD that could not
+    #: be read, each left as it was (:func:`uninstall_python_deps_from_target`).
+    unread: list[str] = field(default_factory=list)
 
 
 #: A PEP 508 distribution name: alphanumeric ends, ``.``/``-``/``_`` inside.
@@ -1588,7 +1591,8 @@ def _install_in_front(
     distribution the tree holds at another version is taken out first, since
     ``--target`` leaves one it holds as it is; so is a requirement's copy in
     the tree at a version its range does not accept where this interpreter's
-    meets it, which then wins."""
+    meets it, which then wins. When one of them cannot be taken out, its
+    RECORD unread, the install fails, naming it (:func:`_take_out_of_the_tree`)."""
     in_tree = tree_versions(target_dir)
     wanted, hiding = {}, []
     for name, spec in deps.items():
@@ -1601,7 +1605,7 @@ def _install_in_front(
             continue
         wanted[name] = spec
     if hiding:
-        uninstall_python_deps_from_target(hiding, target_dir)
+        _take_out_of_the_tree(hiding, target_dir)
         in_tree = tree_versions(target_dir)
     plan = _resolved_in_front(wanted, target_dir) if wanted else []
     planned = {_canonical_dist_name(name) for name, _version in plan}
@@ -1610,13 +1614,26 @@ def _install_in_front(
         return InstallReport(installed=[], skipped=skipped)
     replaced = [name for name, _version in plan if _canonical_dist_name(name) in in_tree]
     if replaced:
-        uninstall_python_deps_from_target(replaced, target_dir)
+        _take_out_of_the_tree(replaced, target_dir)
     _install_into({name: f"=={version}" for name, version in plan}, target_dir, on_line, no_deps=True)
     return InstallReport(
         installed=[_spec_argv(name, spec) for name, spec in sorted(deps.items())
                    if _canonical_dist_name(name) in planned],
         skipped=skipped,
     )
+
+
+def _take_out_of_the_tree(names: list[str], target_dir: str) -> None:
+    """Take *names* out of the tree *target_dir* for :func:`_install_in_front`
+    (:func:`uninstall_python_deps_from_target`). A copy whose RECORD cannot
+    be read stays as it was, where node code would import it in front of the
+    image's copy, or beside the version the install puts in, so this raises
+    ``PipInstallError``, naming it, before anything goes in."""
+    unread = uninstall_python_deps_from_target(names, target_dir).unread
+    if unread:
+        raise PipInstallError(
+            f"{', '.join(unread)} could not be taken out of the folder of this account's libraries: "
+            "the list of its files (its RECORD) could not be read")
 
 
 def _resolved_in_front(deps: Mapping[str, str], target_dir: str) -> list[tuple[str, str]]:
@@ -1886,7 +1903,11 @@ def uninstall_python_deps_from_target(
 
     ``removed`` names distributions whose RECORD was walked; ``kept`` names
     those not found, or found without a readable RECORD, so the caller can log
-    rather than claim something it did not do. Transitive dependencies stay, as
+    rather than claim something it did not do. ``unread`` names those of
+    *kept* found with a RECORD that could not be read: each stays as it was,
+    its files and its metadata, so a later call finds it again and reads its
+    RECORD then (``libraries.take_back_after_a_removal`` keeps it in the
+    record of what take-backs left for that). Transitive dependencies stay, as
     they do for ``pip uninstall``.
 
     Holds the tree's lock, as an install into it does (:func:`_one_run_into`).
@@ -1896,6 +1917,7 @@ def uninstall_python_deps_from_target(
     root = Path(target_dir).resolve()
     removed: list[str] = []
     kept: list[str] = []
+    unread: list[str] = []
     with _one_run_into(target_dir):
         for name in names:
             validate_python_requirement(name)
@@ -1903,35 +1925,47 @@ def uninstall_python_deps_from_target(
             if not dist_infos:
                 kept.append(name)
                 continue
-            complete = False
-            for dist_info in dist_infos:
-                if _remove_one_distribution(dist_info, root, is_within):
-                    complete = True
-            (removed if complete else kept).append(name)
+            outcomes = {_remove_one_distribution(dist_info, root, is_within) for dist_info in dist_infos}
+            if _UNREAD in outcomes:
+                unread.append(name)
+                kept.append(name)
+            else:
+                (removed if _TAKEN_OUT in outcomes else kept).append(name)
         _prune_empty_dirs(root)
-    return UninstallReport(removed=removed, kept=kept)
+    return UninstallReport(removed=removed, kept=kept, unread=unread)
 
 
-def _remove_one_distribution(dist_info: Path, root: Path, is_within) -> bool:
-    """Unlink one distribution's files, then its dist-info. True if RECORD was read.
+#: What :func:`_remove_one_distribution` did with one distribution: its
+#: files and its metadata taken out, as its RECORD lists them; its metadata
+#: alone, as it has no RECORD; or nothing, as its RECORD could not be read.
+_TAKEN_OUT, _NO_RECORD, _UNREAD = "taken out", "no record", "unread"
+
+
+def _remove_one_distribution(dist_info: Path, root: Path, is_within) -> str:
+    """Unlink one distribution's files, then its dist-info: :data:`_TAKEN_OUT`.
 
     A dist-info with no RECORD (pip killed mid-install) still gets removed, so
     the metadata stops claiming an install, but its files are left alone: there
     is no safe way to guess them. Deleting ``<root>/<name>/`` would take a
-    namespace sibling with it.
+    namespace sibling with it. ``pip uninstall`` refuses such a distribution
+    too, and with its metadata gone nothing names it any more
+    (:data:`_NO_RECORD`).
+
+    One whose RECORD is there but cannot be read stays as it was, its
+    dist-info with its files, so a later take-out, which finds it again, can
+    read its RECORD then (:data:`_UNREAD`).
     """
     import csv
 
     record = dist_info / "RECORD"
-    read_record = False
+    outcome = _NO_RECORD
     if record.is_file():
-        read_record = True
+        outcome = _TAKEN_OUT
         try:
             rows = list(csv.reader(record.read_text(
                 encoding="utf-8", errors="replace").splitlines()))
         except OSError:
-            rows = []
-            read_record = False
+            return _UNREAD
         for row in rows:
             if not row or not row[0]:
                 continue           # a truncated final line has no path
@@ -1948,7 +1982,7 @@ def _remove_one_distribution(dist_info: Path, root: Path, is_within) -> bool:
             with contextlib.suppress(OSError, IsADirectoryError):
                 resolved.unlink()
     shutil.rmtree(dist_info, ignore_errors=True)
-    return read_record
+    return outcome
 
 
 def _prune_empty_dirs(root: Path) -> None:

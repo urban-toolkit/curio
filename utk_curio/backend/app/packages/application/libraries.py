@@ -546,10 +546,17 @@ def take_back_after_a_removal(user_key: str, libraries) -> list[str]:
     (:func:`take_back_what_was_left`), decides on them with its own, in its
     hold, and takes what it decided on out of the record: a library
     something asks for by then stays, and its entry goes
-    (``test_left_behind.py``). Under per-user node environments an account
-    with no tree of its own has no libraries where its node code imports
-    from: the take-back takes no lock, and its entries leave the record
-    (:func:`_no_libraries_there`).
+    (``test_left_behind.py``). A library the uninstall finds in the
+    account's tree with a RECORD it cannot read stays as it was, and so does
+    its entry, for the next take-back there (:func:`_keep_what_stayed_unread`,
+    ``test_left_behind.py``'s ``TestALibraryWhoseRecordCannotBeRead``). One
+    found with no RECORD, which ``pip uninstall`` refuses too, loses its
+    metadata alone, and its entry goes: with no list of its files nothing
+    can take more of it, and with its metadata gone no later take-back finds
+    it (``pip_runner._remove_one_distribution``). Under per-user node
+    environments an account with no tree of its own has no libraries where
+    its node code imports from: the take-back takes no lock, and its entries
+    leave the record (:func:`_no_libraries_there`).
     The names taken back, sorted."""
     in_tree = packages_backend_runtime.per_user_node_envs()
     if _no_libraries_there(user_key):
@@ -558,12 +565,13 @@ def take_back_after_a_removal(user_key: str, libraries) -> list[str]:
     libraries = set(libraries or ())
     names: list[str] = []
     if libraries or left_behind.libraries_left(user_key, in_tree=in_tree):
+        unread: list[str] = []
         try:
             with _holding_where_nodes_import(user_key):
                 left = left_behind.libraries_left(user_key, in_tree=in_tree)
                 names = names_to_take_back(user_key, libraries | {name for _account, name in left})
                 if names:
-                    uninstall_user_libraries(user_key, names)
+                    unread = uninstall_user_libraries(user_key, names).unread
         except (PipInstallError, PipSpecError, OSError) as exc:
             log.warning("Account %s's libraries %s could not be taken back after a removal, and stay "
                         "for the next start: %s", user_key, names or sorted(libraries), exc)
@@ -574,9 +582,29 @@ def take_back_after_a_removal(user_key: str, libraries) -> list[str]:
                             sorted(libraries), exc_info=True)
             names = []
         else:
-            _forget_libraries_left(left, in_tree=in_tree)
+            if unread:
+                _keep_what_stayed_unread(user_key, libraries & set(unread), unread, in_tree=in_tree)
+            _forget_libraries_left({key: seq for key, seq in left.items() if key[1] not in unread}, in_tree=in_tree)
+            names = [name for name in names if name not in unread]
     give_way_after_a_removal(user_key)
     return names
+
+
+def _keep_what_stayed_unread(user_key: str, own, unread, *, in_tree: bool) -> None:
+    """The take-back found *unread* in *user_key*'s tree with a RECORD it
+    could not read, and left each as it was
+    (``pip_runner.uninstall_python_deps_from_target``): their entries stay
+    in the record, and *own*, those of them the removal itself brought, are
+    written into it, so the next take-back there, which finds them again,
+    takes them out once their RECORD reads. A record that cannot be written
+    is logged, and they stay."""
+    log.warning("Account %s's libraries %s stay where node code imports from: the list of their files could "
+                "not be read, and the next take-back there tries again", user_key, sorted(unread))
+    try:
+        left_behind.note_libraries(user_key, own, in_tree=in_tree)
+    except OSError:
+        log.warning("Account %s's libraries %s could not be recorded, and stay", user_key, sorted(own),
+                    exc_info=True)
 
 
 def _forget_libraries_left(left: left_behind.Left, *, in_tree: bool) -> None:
