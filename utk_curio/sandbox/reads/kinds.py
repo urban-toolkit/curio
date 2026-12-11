@@ -103,17 +103,21 @@ def js_dataset(values, options, folder):
     error refuses the read 503, told by the error's number where Arrow
     writes it, a table with geometry (``reads.written_now``), and by
     DuckDB's words where DuckDB writes it, a table with none, in *folder*,
-    where DuckDB opens no other file (``combine.written_by_duckdb_now``)."""
+    where DuckDB opens no other file but those it spills in the read's
+    spill folder there (``combine.spill_folder``), whose making, or an open
+    of a file in it, that failed out of room or for an input or output
+    error refuses the read 503 too (``combine.written_by_duckdb_now``)."""
     from utk_curio.sandbox.isolation.child import serialize_output
     from utk_curio.sandbox.reads import written_now
-    from utk_curio.sandbox.reads.combine import written_by_duckdb_now
+    from utk_curio.sandbox.reads.combine import spill_folder, written_by_duckdb_now
     from utk_curio.sandbox.util.parsers import js_value_to_saveable_frame
 
     _kind, frame = js_value_to_saveable_frame(values[0])
     if frame is None:
         return None, []
-    with written_now(), written_by_duckdb_now(folder):
-        made = serialize_output(frame, folder)
+    spills_in = spill_folder(folder)
+    with written_now(), written_by_duckdb_now(folder, spills_in):
+        made = serialize_output(frame, folder, spill_folder=spills_in)
     return made, [(made["file"], "application/vnd.apache.parquet")]
 
 

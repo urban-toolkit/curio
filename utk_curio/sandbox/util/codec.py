@@ -1767,9 +1767,17 @@ def _sql_text(text):
     return "'" + text.replace("'", "''") + "'"
 
 
-def _write_dataframe_parquet(frame, parquet_path):
+def _write_dataframe_parquet(frame, parquet_path, *, spill_folder=None):
+    """Write *frame* to *parquet_path* as Parquet with a DuckDB of its own,
+    in memory (:func:`_writer_config`). What that memory cannot hold DuckDB
+    spills in *spill_folder* when it is given, which DuckDB makes as it
+    first spills there, else in its default, ``.tmp`` under the working
+    folder of this process."""
     frame, key_values = _parquet_key_values(frame)
-    writer = duckdb.connect(database=":memory:", config=_writer_config())
+    config = _writer_config()
+    if spill_folder is not None:
+        config["temp_directory"] = str(spill_folder)
+    writer = duckdb.connect(database=":memory:", config=config)
     try:
         options = f"FORMAT PARQUET, ROW_GROUP_SIZE {PARQUET_ROW_GROUP_ROWS}"
         if key_values:

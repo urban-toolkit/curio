@@ -58,8 +58,10 @@ SPILL_FOLDER = "duckdb"
 
 
 def spill_folder(folder) -> str:
-    """The folder DuckDB spills in on a connection of
-    :func:`duckdb_for_a_read` for a read that writes into *folder*."""
+    """The folder DuckDB spills in for a read that writes into *folder*: on
+    a connection of :func:`duckdb_for_a_read`, and on the one a JavaScript
+    node's table is written with (``kinds.js_dataset``,
+    ``codec._write_dataframe_parquet``)."""
     return os.path.join(str(folder), SPILL_FOLDER)
 
 
@@ -164,12 +166,12 @@ def _named(said, number, failed) -> str | None:
 @contextlib.contextmanager
 def written_by_duckdb_now(*tables):
     """A block in which DuckDB writes files of a read's own: a table a
-    ``COPY`` writes in the read's folder, on a connection of
-    :func:`duckdb_for_a_read`, with what DuckDB spills there, or on the one
-    a JavaScript node's table is written with
-    (``codec._write_dataframe_parquet``), *tables* the paths of the tables it
-    is to write and of the folder it spills in (:func:`spill_folder`), or
-    the folder it writes them in where it opens nothing else. DuckDB's
+    ``COPY`` writes in the read's folder, with what DuckDB spills there, on
+    a connection of :func:`duckdb_for_a_read` or on the one a JavaScript
+    node's table is written with (``codec._write_dataframe_parquet``),
+    *tables* the paths of the tables it is to write and of the folder it
+    spills in (:func:`spill_folder`), or the folder it writes them in where
+    it opens nothing else. DuckDB's
     errors carry no number, but the words of a write that failed, of a sync
     of what it wrote to the disk, of an open, or of a folder it could not
     make, end with the C library's for its error, and a sync's input or

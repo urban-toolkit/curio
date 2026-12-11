@@ -646,12 +646,13 @@ def rebuild_input(spec, scratch_dir):
 # Serializing the node's output
 # ---------------------------------------------------------------------------
 
-def serialize_output(value, scratch_dir, *, slot="out"):
+def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None):
     """Write *value* into the scratch directory and describe it for the parent.
 
     Produces exactly the descriptor shape ``protocol.validate_payload``
     accepts. Filenames are flat by construction, because that is all the parent
-    will accept.
+    will accept. A table with no geometry is written by DuckDB, which spills in
+    *spill_folder* when it is given (``codec._write_dataframe_parquet``).
     """
     from utk_curio.sandbox.util import codec
 
@@ -661,7 +662,7 @@ def serialize_output(value, scratch_dir, *, slot="out"):
         return {
             "kind": "outputs",
             "items": [
-                serialize_output(item, scratch_dir, slot=f"{slot}_{index}")
+                serialize_output(item, scratch_dir, slot=f"{slot}_{index}", spill_folder=spill_folder)
                 for index, item in enumerate(value)
             ],
         }
@@ -686,11 +687,11 @@ def serialize_output(value, scratch_dir, *, slot="out"):
             os.remove(path)
         if kind == "list":
             return {"kind": kind, "items": [
-                serialize_output(item, scratch_dir, slot=f"{slot}_{index}")
+                serialize_output(item, scratch_dir, slot=f"{slot}_{index}", spill_folder=spill_folder)
                 for index, item in enumerate(value)
             ]}
         return {"kind": kind, "items": {
-            _json_key(key): serialize_output(item, scratch_dir, slot=f"{slot}_{index}")
+            _json_key(key): serialize_output(item, scratch_dir, slot=f"{slot}_{index}", spill_folder=spill_folder)
             for index, (key, item) in enumerate(value.items())
         }}
 
@@ -710,7 +711,7 @@ def serialize_output(value, scratch_dir, *, slot="out"):
     if kind == "dataframe":
         name = f"{slot}.parquet"
         prepared, encoded = codec._prepare_frame_for_parquet(value)
-        codec._write_dataframe_parquet(prepared, os.path.join(scratch_dir, name))
+        codec._write_dataframe_parquet(prepared, os.path.join(scratch_dir, name), spill_folder=spill_folder)
         meta = {"encoded_object_columns": encoded}
         # A plain table keeps only its bundle part's label (codec.PART_LABEL).
         frame_metadata = codec.kept_table_metadata(value)
