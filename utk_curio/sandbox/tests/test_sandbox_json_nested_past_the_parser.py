@@ -4,7 +4,8 @@ JSON that does not parse.
 ``json.loads`` raises ``RecursionError``, not ``JSONDecodeError``, for JSON
 nested past about 10,000 levels (Python 3.12). Each read below takes it as it
 takes JSON that does not parse: a JavaScript node's result line and a stored
-wrapper read in a read of their own answer None, a staged saved bundle is a
+wrapper read in a read of their own answer None, a result line of up to 1 MiB
+parsed in the server is no JSON object, a staged saved bundle is a
 missing output, a model's manifest is one that cannot be read, in words, and
 a geo key, a decode sidecar and a cell of JSON text name nothing. The zygote
 answers a request line nested so as a malformed request and keeps serving
@@ -53,6 +54,20 @@ def test_a_read_of_json_nested_deeper_than_it_parses_answers_none(here, kind):
         assert result.files == []
     finally:
         result.close()
+
+
+def test_a_javascript_result_line_up_to_1_mib_nested_deeper_than_json_parses_is_no_json_object():
+    """A result line of another layout than its wrapper's, of up to 1 MiB,
+    is parsed in the server (``worker.RESULT_PARSED_HERE``): nested past the
+    parser, it is a line that is no JSON object, a ``ValueError``, as the
+    read of a longer line answers it (``kinds.js_result``)."""
+    from utk_curio.sandbox.app import worker
+
+    line = '{"value": ' + PAST_THE_PARSER + ', "success": true}'
+    assert len(line) <= worker.RESULT_PARSED_HERE
+
+    with pytest.raises(ValueError):
+        worker._js_result(line)
 
 
 def test_a_saved_bundle_json_nested_deeper_than_json_parses_is_a_missing_output(tmp_path):

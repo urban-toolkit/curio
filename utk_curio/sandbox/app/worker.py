@@ -1645,8 +1645,9 @@ def _js_result(text, read_isolation=None):
     here up to :data:`RESULT_PARSED_HERE`, and a longer one only in a read
     of its own (:func:`_js_result_read`), under *read_isolation*; either
     way its logs and its error are text (``kinds.result_told``). Raises
-    ``ValueError`` for a line that is no JSON object, and
-    ``reads.ReadRefused`` for one that read refused or could not make."""
+    ``ValueError`` for a line that is no JSON object, JSON nested too deep
+    to read among them, and ``reads.ReadRefused`` for one that read refused
+    or could not make."""
     import json
 
     from utk_curio.sandbox.reads.kinds import result_told
@@ -1656,7 +1657,12 @@ def _js_result(text, read_isolation=None):
         return found
     if len(text) > RESULT_PARSED_HERE:
         return _js_result_read(text, read_isolation)
-    run_result = json.loads(text)
+    try:
+        run_result = json.loads(text)
+    except RecursionError:
+        # Nested deeper than the parser reads: no JSON object either, as the
+        # read of a longer line answers (kinds.js_result).
+        raise ValueError("a result line nested too deep to read") from None
     if not isinstance(run_result, dict):
         raise ValueError("a result line that is no JSON object")
     told = result_told(run_result)
