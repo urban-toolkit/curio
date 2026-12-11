@@ -227,6 +227,18 @@ http {{
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $curio_connection;
 
+    # An answer's status line and headers must fit in proxy_buffer_size, or
+    # nginx answers 502. A table's Arrow rows come with up to four header
+    # lines of its columns (the sandbox's api._get_artifact_arrow), which the
+    # backend passes on, each of up to 64 KiB (reads.HEADER_LINE_BYTES):
+    # 256 KiB, and 4 KiB for the rest. With buffering off, nginx reads an
+    # answer this buffer at a time, one buffer for each request it passes on
+    # and two for a WebSocket. nginx takes this size only with proxy_buffers
+    # and proxy_busy_buffers_size that hold it.
+    proxy_buffer_size 260k;
+    proxy_buffers 2 260k;
+    proxy_busy_buffers_size 260k;
+
     map $http_upgrade $curio_connection {{
         default upgrade;
         "" "";
