@@ -547,7 +547,9 @@ def _joined(spec: ResourceSpec, template, on: str, found, paths, columns, dest: 
     and the tables *found* lists, made for *account* from a copy of each in
     the read inbox when isolation is on (``reads.in_the_inbox``), which
     writes the index at *dest*, reading each table up to
-    :data:`MAX_METADATA_BYTES`. A table that holds more where the read reads
+    :data:`MAX_METADATA_BYTES`. A table's copy holds that many bytes and one
+    more at most, so a table that grew past it is not copied whole, and the
+    read still tells it. A table that holds more where the read reads
     it, one that does not read, or tables with no column to join on, raise
     :class:`IndexError_` in the read's words; a
     read refused 503, one that cannot be made now, its read inbox folder or
@@ -565,7 +567,9 @@ def _joined(spec: ResourceSpec, template, on: str, found, paths, columns, dest: 
 
     folder = None
     try:
-        folder, copies = reads.in_the_inbox([[path] for path in paths])
+        folder, copies = reads.in_the_inbox(
+            [[path] for path in paths], most={Path(table): MAX_METADATA_BYTES for table in paths[1:]},
+        )
         answer = reads.read("discovery.metadata", copies, {
             "name": spec.name,
             "on": on,
