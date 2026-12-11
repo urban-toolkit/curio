@@ -91,7 +91,10 @@ DUCKDB_WRITE_FAILED = 'Could not write file "'
 #: How DuckDB's words say a sync of a file it wrote to the disk failed:
 #: ``Could not fsync file "<path>": <why>``, *why* the C library's words for
 #: its error; an input or output error it says otherwise
-#: (:data:`DUCKDB_SYNC_FAILED_FATALLY`).
+#: (:data:`DUCKDB_SYNC_FAILED_FATALLY`). They are told where DuckDB syncs a
+#: table it writes: DuckDB 1.5.3 syncs no Parquet file a ``COPY`` writes
+#: (``ParquetWriter::Finalize`` closes it with no sync), and every table
+#: these reads have it write is one, so with 1.5.3 neither arises.
 DUCKDB_SYNC_FAILED = 'Could not fsync file "'
 
 #: What DuckDB says of a sync of a file it wrote to the disk that met an
