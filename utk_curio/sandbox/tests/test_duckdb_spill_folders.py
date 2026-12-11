@@ -37,16 +37,24 @@ capital, and its own ``__`` names. Code held in a string is no use, nor is the
 module handed on as a value, as the namespace node code runs in holds it. It
 does not follow a function reached through ``importlib``, ``__import__``,
 ``sys.modules`` or ``getattr``, nor code that ``eval`` or ``exec`` runs.
+
+Each place a node's table is written is tested here too: the folder its
+DuckDB spills in, and what a spill there that fails out of room or for an
+input or output error answers (``codec.TableNotWritten``).
 """
 from __future__ import annotations
 
 import ast
+import errno
 import functools
+import os
+import re
 from collections import Counter
 from pathlib import Path
 
 import pytest
 
+from .test_confined_reads import _codecs_duckdb, _duckdbs_error
 from .test_decompress_guard import _differ, _exported, _modules
 from .test_raster_and_crs_readers import _bindings
 
@@ -263,3 +271,190 @@ def test_the_scan_reads_the_backend_and_the_sandbox_but_their_tests():
         {"backend/app/__init__.py", "sandbox/util/codec.py", "sandbox/util/db.py"} <= scanned,
         any("tests" in Path(module).parts for module in scanned),
     ) == (True, False)
+
+
+# ---------------------------------------------------------------------------
+# Each place a node's table is written: where it spills, and a failed spill
+# ---------------------------------------------------------------------------
+
+#: A file DuckDB 1.5.3 spills in, as its words name one.
+SPILL_FILE = "duckdb_temp_storage_S160K-0.tmp"
+
+#: Each failure of a spill a table's write is tested with: DuckDB's making of
+#: the folder it spills in, its open of a file there and its write of one,
+#: each out of room and for an input or output error, in DuckDB's words
+#: (``test_confined_reads._duckdbs_error``).
+SPILL_FAILURES = [
+    pytest.param(says, error, id=f"{says}-{error}")
+    for says in ("spill-folder", "spill-open", "spill-write")
+    for error in ("ENOSPC", "EIO")
+]
+
+#: What a node's code returns in these tests: a table DuckDB writes.
+RETURNS_A_TABLE = "    return pd.DataFrame({'a': [1, 2]})\n"
+
+
+def _codecs_copies(monkeypatch, fails=None):
+    """``codec``'s DuckDB, the one each table a frame is written as is
+    written with (``codec._write_dataframe_parquet``), whose connections note
+    the folder each spills in as it opens, then, at a ``COPY`` of a table to
+    a file, the file and that folder, and copy, or with *fails*, ``(says,
+    number)``, raise what DuckDB raises when the spill *says* names fails for
+    the error *number*. Returns the two lists of what they noted."""
+    from utk_curio.sandbox.util import codec
+
+    opened, copied = [], []
+
+    class Copying:
+        def __init__(self, con):
+            self._con = con
+            opened.append(self._spills_in())
+
+        def __getattr__(self, attribute):
+            return getattr(self._con, attribute)
+
+        def _spills_in(self):
+            return self._con.execute("SELECT current_setting('temp_directory')").fetchone()[0]
+
+        def execute(self, sql, *args, **kwargs):
+            target = re.match(r"COPY \w+ TO '((?:[^']|'')*)'", sql)
+            if target:
+                spills_in = self._spills_in()
+                copied.append((target.group(1).replace("''", "'"), spills_in))
+                if fails:
+                    says, number = fails
+                    raise _duckdbs_error(
+                        "write" if says == "spill-write" else says, os.path.join(spills_in, SPILL_FILE), number,
+                        spills_in,
+                    )
+            return self._con.execute(sql, *args, **kwargs)
+
+    monkeypatch.setattr(codec, "duckdb", _codecs_duckdb(Copying))
+    return opened, copied
+
+
+def _isolated_run(code, scratch):
+    """*code* run as a node's in the isolated child, minus its confinement,
+    its scratch directory *scratch*."""
+    import pandas as pd
+
+    from utk_curio.sandbox.isolation import child
+
+    return child.run_node({"code": code, "scratch_dir": str(scratch), "input": {"kind": "none"}}, lambda: {"pd": pd})
+
+
+def _in_process_run(code):
+    """*code* run as a node's in this process, its output stored."""
+    from utk_curio.sandbox.app import worker
+
+    worker._worker_init()
+    return worker.execute_code(code, "", "PYTHON_COMPUTATION", "", save_dataset=False)
+
+
+@pytest.mark.parametrize("named, refused", [
+    pytest.param({}, TypeError, id="no-folder"),
+    pytest.param({"spill_folder": None}, ValueError, id="none"),
+    pytest.param({"spill_folder": ""}, ValueError, id="empty"),
+])
+def test_a_tables_write_that_names_no_spill_folder_is_refused_before_duckdb_opens(
+    tmp_path, monkeypatch, named, refused,
+):
+    import pandas as pd
+
+    from utk_curio.sandbox.util import codec
+
+    opened, copied = _codecs_copies(monkeypatch)
+    path = tmp_path / "out.parquet"
+
+    with pytest.raises(refused):
+        codec._write_dataframe_parquet(pd.DataFrame({"a": [1]}), path, **named)
+
+    assert (opened, copied, path.exists()) == ([], [], False)
+
+
+def test_an_isolated_runs_table_spills_in_the_runs_own_folder(tmp_path, monkeypatch):
+    """With isolation on, the DuckDB a node's table is written with spills in
+    the run's own scratch directory (``combine.spill_folder``), not in its
+    default, ``.tmp`` under the working folder, which for the child is the
+    launch folder."""
+    import pandas as pd
+
+    from utk_curio.sandbox.reads import combine
+
+    _, copied = _codecs_copies(monkeypatch)
+    result = _isolated_run(RETURNS_A_TABLE, tmp_path)
+
+    assert result["ok"], result["stderr"]
+    assert copied == [(str(tmp_path / "out.parquet"), combine.spill_folder(str(tmp_path)))]
+    assert pd.read_parquet(tmp_path / result["output"]["file"])["a"].tolist() == [1, 2]
+
+
+@pytest.mark.parametrize("says, error", SPILL_FAILURES)
+def test_an_isolated_run_whose_table_could_not_spill_fails_in_words(tmp_path, monkeypatch, says, error):
+    number = getattr(errno, error)
+    _codecs_copies(monkeypatch, fails=(says, number))
+
+    result = _isolated_run(RETURNS_A_TABLE, tmp_path)
+
+    assert (result["ok"], result["stderr"], result["output"]) == (
+        False, f"This node's output could not be written now: {os.strerror(number)}", None,
+    )
+
+
+def test_a_table_an_in_process_run_stores_spills_beside_its_file(workspace, monkeypatch):
+    """With isolation off, the DuckDB a node's table is written into the
+    store with spills beside the table's file, in a folder named after it,
+    not in its default, ``.tmp`` under the working folder of the sandbox's
+    process, which the runs in it share."""
+    from utk_curio.sandbox.util import parsers
+
+    _, copied = _codecs_copies(monkeypatch)
+    result = _in_process_run(RETURNS_A_TABLE)
+
+    stored = str(parsers._resolve_stored_artifact_path(parsers._stored_artifact_rel_path(result["output"]["path"])))
+    assert (result["output"]["dataType"], copied) == ("dataframe", [(stored, f"{stored}.spill")]), result["stderr"]
+
+
+@pytest.mark.parametrize("says, error", SPILL_FAILURES)
+def test_an_in_process_run_whose_table_could_not_spill_fails_in_words(workspace, monkeypatch, says, error):
+    number = getattr(errno, error)
+    _codecs_copies(monkeypatch, fails=(says, number))
+
+    result = _in_process_run(RETURNS_A_TABLE)
+
+    assert (result["stderr"], result["output"]) == (
+        f"This node's output could not be written now: {os.strerror(number)}", {"path": "", "dataType": "str"},
+    )
+
+
+def test_a_table_saved_into_the_shared_data_folder_spills_beside_its_file(workspace, monkeypatch):
+    import pandas as pd
+
+    from utk_curio.sandbox.util import parsers
+
+    _, copied = _codecs_copies(monkeypatch)
+    name = parsers.save_dataset_parquet(pd.DataFrame({"a": [1, 2]}), "dataframe")
+
+    written = str(parsers._shared_data_dir() / name)
+    assert copied == [(written, f"{written}.spill")]
+
+
+@pytest.mark.parametrize("says, error", SPILL_FAILURES)
+def test_a_table_that_could_not_spill_beside_its_file_in_the_shared_data_folder_is_not_saved_and_said_in_words(
+    workspace, monkeypatch, capsys, says, error,
+):
+    import pandas as pd
+
+    from utk_curio.sandbox.util import parsers
+
+    number = getattr(errno, error)
+    _codecs_copies(monkeypatch, fails=(says, number))
+    capsys.readouterr()
+
+    name = parsers.save_dataset_parquet(pd.DataFrame({"a": [1, 2]}), "dataframe")
+
+    assert (name, capsys.readouterr().err) == (
+        None,
+        "[save_dataset_parquet] Could not save dataset file: "
+        f"This node's output could not be written now: {os.strerror(number)}\n",
+    )
