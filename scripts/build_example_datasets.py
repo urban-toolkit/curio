@@ -71,6 +71,7 @@ from utk_curio.sandbox.util.codec import (  # noqa: E402
     _prepare_frame_for_parquet,
     _serialize_parquet_meta,
     _write_dataframe_parquet,
+    spill_folder_beside,
 )
 
 SRC_DIR = REPO_ROOT / "docs" / "examples" / "data"
@@ -386,7 +387,7 @@ def _build_parquet_table(dataset: Dataset, src: Path):
     frame = pd.read_csv(src)
     _report(frame)
     prepared, encoded = _prepare_frame_for_parquet(frame)
-    _write_dataframe_parquet(prepared, dataset.dest)
+    _write_dataframe_parquet(prepared, dataset.dest, spill_folder=spill_folder_beside(dataset.dest))
     _write_sidecar(dataset, _serialize_parquet_meta(encoded_object_columns=encoded))
     return len(frame), None
 

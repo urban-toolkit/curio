@@ -58,9 +58,11 @@ SPILL_FOLDER = "duckdb"
 
 
 def spill_folder(folder) -> str:
-    """The folder DuckDB spills in for a read that writes into *folder*: on
-    a connection of :func:`duckdb_for_a_read`, and on the one a JavaScript
-    node's table is written with (``kinds.js_dataset``,
+    """The folder DuckDB spills in as it writes into *folder*, a folder of
+    the write's own: on a connection of :func:`duckdb_for_a_read`, and on
+    the one a table of a run's output or of a JavaScript node's is written
+    with, in the run's scratch directory or the read's folder
+    (``child.serialize_output``, ``kinds.js_dataset``,
     ``codec._write_dataframe_parquet``)."""
     return os.path.join(str(folder), SPILL_FOLDER)
 
@@ -68,17 +70,11 @@ def spill_folder(folder) -> str:
 def duckdb_for_a_read(folder):
     """A DuckDB connection for a read of a Discovery job's files, which
     writes into *folder*: its memory :func:`duckdb_memory_mb`, its spill
-    files in *folder* (:func:`spill_folder`). The caller closes it."""
+    files in *folder* (:func:`spill_folder`), both named as it opens. The
+    caller closes it."""
     import duckdb
 
-    con = duckdb.connect()
-    try:
-        con.execute("SET memory_limit=?", [f"{duckdb_memory_mb()}MB"])
-        con.execute("SET temp_directory=?", [spill_folder(folder)])
-    except BaseException:
-        con.close()
-        raise
-    return con
+    return duckdb.connect(config={"memory_limit": f"{duckdb_memory_mb()}MB", "temp_directory": spill_folder(folder)})
 
 
 #: The errors of a write that leave a read unmade now, whatever the files it

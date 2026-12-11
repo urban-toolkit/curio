@@ -1767,17 +1767,48 @@ def _sql_text(text):
     return "'" + text.replace("'", "''") + "'"
 
 
-def _write_dataframe_parquet(frame, parquet_path, *, spill_folder=None):
+#: What the folder a table spills in beside its file is named after it
+#: (:func:`spill_folder_beside`).
+SPILL_SUFFIX = ".spill"
+
+
+def spill_folder_beside(path) -> str:
+    """The folder DuckDB spills in as it writes the table *path* into a
+    folder other writes share, the store's: beside it and named after it,
+    so no other write spills there (:data:`SPILL_SUFFIX`)."""
+    return f"{path}{SPILL_SUFFIX}"
+
+
+class TableNotWritten(OSError):
+    """A table :func:`_write_dataframe_parquet` could not write now: DuckDB's
+    write of it, its open of it, its sync of it to the disk, its making of
+    the folder it spills in, or its open or write of a file there, failed out
+    of room or for an input or output error, that error's number its
+    ``errno`` (``combine.duckdb_write_error``). It says nothing of the frame:
+    a read refuses it 503, as any write of its own that carries a number
+    (``reads.written_now``), and a node's run fails in its words."""
+
+    def __str__(self):
+        return f"This node's output could not be written now: {self.strerror}"
+
+
+def _write_dataframe_parquet(frame, parquet_path, *, spill_folder):
     """Write *frame* to *parquet_path* as Parquet with a DuckDB of its own,
-    in memory (:func:`_writer_config`). What that memory cannot hold DuckDB
-    spills in *spill_folder* when it is given, which DuckDB makes as it
-    first spills there, else in its default, ``.tmp`` under the working
-    folder of this process."""
+    in memory (:func:`_writer_config`), which spills what that memory cannot
+    hold in *spill_folder*, a folder its caller names and no other write
+    spills in at once: DuckDB makes it as it first spills there and removes
+    it as it closes. Each DuckDB connection the backend and the sandbox make
+    that can write or spill names the folder it spills in, this one for every
+    table a frame is written as, a run's in its own folder, a read's in the
+    read's folder and the store's beside its file, as
+    ``sandbox/tests/test_duckdb_spill_folders.py`` keeps it. A write that
+    names none is refused, ``TypeError`` or ``ValueError``, before DuckDB
+    opens. A write, or a spill, that DuckDB says failed out of room or for an
+    input or output error raises :class:`TableNotWritten`."""
+    if not spill_folder:
+        raise ValueError("A table's write names the folder DuckDB spills in: spill_folder.")
     frame, key_values = _parquet_key_values(frame)
-    config = _writer_config()
-    if spill_folder is not None:
-        config["temp_directory"] = str(spill_folder)
-    writer = duckdb.connect(database=":memory:", config=config)
+    writer = duckdb.connect(database=":memory:", config={**_writer_config(), "temp_directory": str(spill_folder)})
     try:
         options = f"FORMAT PARQUET, ROW_GROUP_SIZE {PARQUET_ROW_GROUP_ROWS}"
         if key_values:
@@ -1785,7 +1816,15 @@ def _write_dataframe_parquet(frame, parquet_path, *, spill_folder=None):
             options += f", KV_METADATA {{{pairs}}}"
         writer.register("curio_frame", frame)
         escaped_path = str(parquet_path).replace("'", "''")
-        writer.execute(f"COPY curio_frame TO '{escaped_path}' ({options})")
+        try:
+            writer.execute(f"COPY curio_frame TO '{escaped_path}' ({options})")
+        except (duckdb.IOException, duckdb.FatalException) as exc:
+            from utk_curio.sandbox.reads.combine import duckdb_write_error
+
+            number = duckdb_write_error(exc, (str(parquet_path), str(spill_folder)))
+            if number is None:
+                raise
+            raise TableNotWritten(number, os.strerror(number)) from exc
     finally:
         with contextlib.suppress(Exception):
             writer.unregister("curio_frame")

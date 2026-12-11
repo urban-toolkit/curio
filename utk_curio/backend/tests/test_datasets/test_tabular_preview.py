@@ -80,12 +80,14 @@ def _saved_trips(tmp_path: Path) -> dict:
     """The catalog's preview of a saved output: a trip table whose
     ``trip_time`` is dropoff minus pickup, in microseconds, with a NaT for the
     trip that has no dropoff, written as the store writes a node's table."""
-    from utk_curio.sandbox.util.codec import _write_dataframe_parquet
+    from utk_curio.sandbox.util.codec import _write_dataframe_parquet, spill_folder_beside
 
     pickup = pd.to_datetime(["2024-03-01 08:00:00", "2024-03-01 09:00:00", "2024-03-01 10:00:00"]).as_unit("us")
     dropoff = pd.to_datetime(["2024-03-01 08:25:30", "2024-03-01 10:01:00", None]).as_unit("us")
     path = tmp_path / "trips.parquet"
-    _write_dataframe_parquet(pd.DataFrame({"trip": [1, 2, 3], "trip_time": dropoff - pickup}), path)
+    _write_dataframe_parquet(
+        pd.DataFrame({"trip": [1, 2, 3], "trip_time": dropoff - pickup}), path, spill_folder=spill_folder_beside(path),
+    )
     return DatasetPreviewService().preview(
         {"format": "parquet", "path": path.as_posix(), "schema": {"fields": []}},
         row_limit=10,

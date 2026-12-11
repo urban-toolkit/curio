@@ -54,6 +54,7 @@ from utk_curio.sandbox.util.codec import (
     rows_numbered_from_0,
     safe_json_loads,
     periods_and_intervals_as_text,
+    spill_folder_beside,
     stored_index_levels,
     text_of_each_value,
 )
@@ -766,6 +767,10 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
 
     Returns:
         str: the id of the new artifact row.
+
+    Raises:
+        codec.TableNotWritten: DuckDB could not write a table now, or spill it
+            beside its file, out of room or for an input or output error.
     """
     init_db()
     con = get_connection()
@@ -871,7 +876,9 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             prepared, encoded_object_columns = _prepare_frame_for_parquet(value)
             rel_path = _stored_artifact_rel_path(art_id)
             parquet_path = _resolve_stored_artifact_path(rel_path, create_parent=True)
-            _write_dataframe_parquet(prepared, parquet_path)
+            # DuckDB spills beside the file, in a folder of the store's own
+            # that no other write shares.
+            _write_dataframe_parquet(prepared, parquet_path, spill_folder=spill_folder_beside(parquet_path))
             # A plain table keeps only its bundle part's label (codec.PART_LABEL).
             meta_json = _serialize_parquet_meta(
                 frame_metadata=kept_table_metadata(value),
@@ -2019,7 +2026,7 @@ def save_dataset_parquet(output, kind):
             )
         else:
             prepared, encoded_object_columns = _prepare_frame_for_parquet(output)
-            _write_dataframe_parquet(prepared, full_path)
+            _write_dataframe_parquet(prepared, full_path, spill_folder=spill_folder_beside(full_path))
             meta_json = _serialize_parquet_meta(
                 encoded_object_columns=encoded_object_columns,
             )
