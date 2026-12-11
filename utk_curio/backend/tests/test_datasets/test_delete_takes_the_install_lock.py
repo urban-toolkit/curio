@@ -24,7 +24,13 @@ dataset was gone.
   the drop, writing nothing beside the file while it holds the lock, then
   finds no folder and makes none (``file_meta.keep_counts``);
 - the install of an output that names no node waits for an action that
-  holds its folder's install lock, as a node's output's install does.
+  holds its folder's install lock, as a node's output's install does;
+- an upload's install holds its folder's install lock from before it makes
+  the folder, as every other install does: a start's drop of the hosted
+  guests' uploads that finds the folder as the upload is installed waits
+  for the install, then removes the folder whole, and an upload's install
+  that meets such a drop holding the lock waits, then makes the folder
+  anew.
 
 The interleaving is forced with events, and every wait is bounded, so a
 missing wait fails at an assertion and never hangs. The database is a file,
@@ -436,3 +442,107 @@ def test_the_install_of_an_output_that_names_no_node_waits_for_an_action_holding
     assert while_held == (False, False), "the install wrote the folder while an action held its install lock"
     assert installed == {"value": folder}, installed
     assert (folder / "data" / "rows.csv").read_bytes() == PLAY_BYTES
+
+
+#: The table a hosted guest uploads.
+UPLOAD_BYTES = b"tree,height\noak,12\n"
+
+
+def _uploading(application, user_key: str):
+    """A hosted guest's upload of a table into the store of *user_key*, made
+    in the app as an import of hers makes it
+    (``installer.install_imported_file``): the folder it made, resolved."""
+
+    def uploading():
+        with application.app_context():
+            return installer.install_imported_file(
+                user_key, UPLOAD_BYTES, "trees.csv", "csv", visitor=VISITOR,
+            ).dest.resolve()
+
+    return uploading
+
+
+def _files_in(folder: Path) -> dict:
+    """Each file the folder *folder* holds, by its path in it, with what it
+    holds."""
+    return {
+        path.relative_to(folder).as_posix(): path.read_bytes()
+        for path in sorted(folder.rglob("*")) if path.is_file()
+    }
+
+
+def test_a_starts_drop_that_meets_an_uploads_install_waits_for_it_then_removes_the_folder_whole(
+    file_db_app, monkeypatch,
+):
+    """A hosted guest's upload is being installed into the store as a
+    start's drop of the hosted guests' uploads comes
+    (``user_store.drop_uploads``): the install has made the upload's folder
+    and put its file there, and is held before it writes the folder's
+    manifest. The drop finds the folder and waits for the install, which
+    holds the folder's install lock from before it makes the folder: while
+    the install is held, the drop has not ended and the folder is there.
+    Once the install goes on, it ends with the folder whole, and the drop
+    then removes the folder and names none it left."""
+    import threading
+
+    from utk_curio.backend.app.datasets.infrastructure.storage import list_user_datasets
+
+    user_key = "7"
+    reached, release = _held_at(monkeypatch, installer, "write_manifest", "upload")
+    threads: list = []
+    ended = threading.Event()
+    try:
+        uploaded = _start(threads, "upload", _uploading(file_db_app, user_key))
+        reached.wait(STEP_SECONDS)
+        folders = [path for path in list_user_datasets(user_key) if path.name.startswith(f"imported.{VISITOR}.")]
+        dropped = _start(threads, "drop", _dropping(file_db_app, "the-hosted-guests-uploads", user_key), ended=ended)
+        # Time for a drop that meets no lock to remove the folder.
+        ended.wait(2)
+        while_held = (ended.is_set(), [folder.is_dir() for folder in folders])
+    finally:
+        _release_and_join(threads, release)
+
+    assert while_held == (False, [True]), "the drop removed the upload's folder while its install was held"
+    assert uploaded == {"value": folders[0]}, uploaded
+    assert dropped == {"value": []}, dropped
+    assert not folders[0].exists(), "the drop left the upload's folder"
+
+
+def test_an_uploads_install_that_meets_a_starts_drop_holding_its_folders_lock_waits_then_makes_the_folder_anew(
+    file_db_app, monkeypatch,
+):
+    """A start's drop of the hosted guests' uploads holds the install lock
+    of the folder of an earlier upload of a hosted guest, before it removes
+    the folder, as a new upload of hers is installed into a folder of that
+    name (its name given here, since each upload's is new). The install
+    waits for the drop, writing nothing in the folder while the drop holds
+    the lock; the drop removes the folder and names none it left, and the
+    install then makes the folder anew: it holds the new upload's file,
+    which its manifest names, and nothing of the earlier upload."""
+    import threading
+    import types
+    import uuid
+
+    user_key = "7"
+    folder = _rows_folder(user_key, f"imported.{VISITOR}.x0123456789ab@1").resolve()
+    before = _files_in(folder)
+    named = uuid.UUID(hex="0123456789ab" + "0" * 20)
+    monkeypatch.setattr(installer, "uuid", types.SimpleNamespace(uuid4=lambda: named))
+    reached, release = _held_as_it_removes(monkeypatch, folder)
+    threads: list = []
+    ended = threading.Event()
+    try:
+        dropped = _start(threads, "drop", _dropping(file_db_app, "the-hosted-guests-uploads", user_key))
+        reached.wait(STEP_SECONDS)
+        uploaded = _start(threads, "upload", _uploading(file_db_app, user_key), ended=ended)
+        # Time for an install that takes no lock to write in the folder.
+        ended.wait(2)
+        while_held = (ended.is_set(), _files_in(folder))
+    finally:
+        _release_and_join(threads, release)
+
+    assert while_held == (False, before), "the upload wrote in the folder while the drop held its install lock"
+    assert dropped == {"value": []}, dropped
+    assert uploaded == {"value": folder}, uploaded
+    assert _output_in(folder) == ("data/trees.csv", UPLOAD_BYTES)
+    assert sorted(_files_in(folder)) == ["data/trees.csv", "manifest.json"], _files_in(folder)

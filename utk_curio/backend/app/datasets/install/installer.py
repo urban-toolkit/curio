@@ -1108,7 +1108,13 @@ def _install_imported(
     visitor: str | None = None,
 ) -> InstallResult:
     """Mint ``imported.x<uuid>@1``, or a hosted guest's ``imported.<visitor>.x<uuid>@1``,
-    let *place_data* put the file, write the manifest."""
+    let *place_data* put the file, write the manifest.
+
+    The folder is made, written and indexed under its install lock
+    (:func:`output_install_lock`), as every other install's is, so no action
+    that takes the lock comes between: a start's drop of the hosted guests'
+    uploads that finds the folder as it is made waits, then removes it whole
+    (``user_store.drop_uploads``)."""
     # A per-import unique token — never the file content — guarantees each import
     # is a distinct dataset. The dir-name regex requires each dot-segment to
     # start with [a-z]; the 'x' prefix keeps the (hex) uuid segment letter-first.
@@ -1122,50 +1128,51 @@ def _install_imported(
     # (secure_filename) — keep the "validate at every write boundary" invariant.
     safe_filename = _validate_store_filename(safe_filename)
 
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / "data").mkdir(exist_ok=True)
-    data_path = dest / "data" / safe_filename
-    try:
-        place_data(data_path)
-        _check_content(data_path, fmt, safe_filename)
-    except Exception:
-        shutil.rmtree(dest, ignore_errors=True)
-        raise
+    with output_install_lock(dest):
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "data").mkdir(exist_ok=True)
+        data_path = dest / "data" / safe_filename
+        try:
+            place_data(data_path)
+            _check_content(data_path, fmt, safe_filename)
+        except Exception:
+            shutil.rmtree(dest, ignore_errors=True)
+            raise
 
-    now = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
-    display_title = title or title_from_filename(safe_filename)
-    manifest_obj = DatasetManifest(
-        id=dataset_id,
-        name=display_title,
-        version="1.0.0",
-        format=fmt,
-        description=description or f"{fmt.upper()} dataset imported by the user.",
-        publisher="User",
-        license="",
-        tags=[fmt, "imported"],
-        data_file=f"data/{safe_filename}",
-        major=1,
-        source_label="Imported",
-        created_at=now,
-        updated_at=now,
-        source_updated_at=source_updated_at,
-        row_count=None,
-        feature_count=None,
-        schema=None,
-        group_id=group_id,
-        layer_name=layer_name,
-        source_encoding=source_encoding,
-        discovery_source=discovery_source,
-        collection=collection,
-    )
-    try:
-        # A manifest past what its read takes is refused unwritten
-        # (``manifest.manifest_json``), and answered as its read's refusal is.
-        write_manifest(manifest_obj, dest)
-        manifest = load_dataset_manifest(dest)
-    except ManifestError as exc:
-        shutil.rmtree(dest, ignore_errors=True)
-        raise InstallerError(f"Failed to create imported dataset manifest: {exc}") from exc
+        now = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+        display_title = title or title_from_filename(safe_filename)
+        manifest_obj = DatasetManifest(
+            id=dataset_id,
+            name=display_title,
+            version="1.0.0",
+            format=fmt,
+            description=description or f"{fmt.upper()} dataset imported by the user.",
+            publisher="User",
+            license="",
+            tags=[fmt, "imported"],
+            data_file=f"data/{safe_filename}",
+            major=1,
+            source_label="Imported",
+            created_at=now,
+            updated_at=now,
+            source_updated_at=source_updated_at,
+            row_count=None,
+            feature_count=None,
+            schema=None,
+            group_id=group_id,
+            layer_name=layer_name,
+            source_encoding=source_encoding,
+            discovery_source=discovery_source,
+            collection=collection,
+        )
+        try:
+            # A manifest past what its read takes is refused unwritten
+            # (``manifest.manifest_json``), and answered as its read's refusal is.
+            write_manifest(manifest_obj, dest)
+            manifest = load_dataset_manifest(dest)
+        except ManifestError as exc:
+            shutil.rmtree(dest, ignore_errors=True)
+            raise InstallerError(f"Failed to create imported dataset manifest: {exc}") from exc
 
-    # A fresh unique dir is always created — never a reuse of a prior import.
-    return _index(user_key, InstallResult(manifest=manifest, dest=dest, replaced=False))
+        # A fresh unique dir is always created, never a reuse of a prior import.
+        return _index(user_key, InstallResult(manifest=manifest, dest=dest, replaced=False))
