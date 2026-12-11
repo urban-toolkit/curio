@@ -1400,16 +1400,19 @@ SELF_CONTAINED_READERS = {
 VALUE_READERS = {("utk_curio/backend/tests/test_frontend/diagnostics.py", "CURIO_E2E_TRACE")}
 
 #: The functions that ask only whether a variable is set, for a variable that
-#: is no flag, by their file and name: the checks of the variables Curio no
-#: longer reads, which a start warns of or refuses whatever they hold (the
-#: old LLM settings, ``llm_endpoint.RETIRED_VARIABLES``, among them), and a
-#: test's look at the Socket.IO server's environments of its connections,
-#: by a connection's id, which are not the process's.
+#: is no flag, by their file, their name and the variable as the search names
+#: it, ``?`` and the code that names it, each naming it by a value it is
+#: handed or a loop gives: the checks of the variables Curio no longer reads,
+#: which a start warns of or refuses whatever they hold (the old LLM
+#: settings, ``llm_endpoint.RETIRED_VARIABLES``, among them), and a test's
+#: look at the Socket.IO server's environments of its connections, by a
+#: connection's id, which are not the process's. A flag such a function
+#: reads by a rule of its own is still found.
 PRESENCE_READERS = {
-    ("utk_curio/backend/app/upgrade_notices.py", "_warn_legacy_env"),
-    ("utk_curio/backend/app/upgrade_notices.py", "check_upgrade_notices"),
-    ("utk_curio/cli/environment.py", "_refuse_the_old_llm_variables"),
-    ("utk_curio/backend/tests/test_collaboration/test_overdue_ping.py", "_left"),
+    ("utk_curio/backend/app/upgrade_notices.py", "_warn_legacy_env", "?name"),
+    ("utk_curio/backend/app/upgrade_notices.py", "check_upgrade_notices", "?name"),
+    ("utk_curio/cli/environment.py", "_refuse_the_old_llm_variables", "?name"),
+    ("utk_curio/backend/tests/test_collaboration/test_overdue_ping.py", "_left", "?tab.eio_sid"),
 }
 
 
@@ -1433,9 +1436,10 @@ def test_no_reader_of_a_flag_reads_it_by_a_rule_of_its_own():
     root = Path(utk_curio.__file__).resolve().parent.parent
     sources = list(flag_readers.curio_sources(root))
     own, values = flag_readers.own_rules(sources)
+    presence = {reading for reading in own if (reading.path, reading.scope, reading.variable) in PRESENCE_READERS}
     left = [reading for reading in own if reading.variable not in OTHER_PROGRAMS_FLAGS
             and (reading.path, reading.variable) not in SELF_CONTAINED_READERS
-            and (reading.path, reading.scope) not in PRESENCE_READERS]
+            and reading not in presence]
 
     searched = {path.split("/")[0] for path, _ in sources}
     assert searched == {"utk_curio", "scripts", "curio.py"}, searched
@@ -1443,9 +1447,9 @@ def test_no_reader_of_a_flag_reads_it_by_a_rule_of_its_own():
         f"{r.path}:{r.line} reads {r.variable} by a rule of its own: read it with env_flags.flag"
         for r in left)
     assert {(reading.path, reading.variable) for reading in values} == VALUE_READERS
-    assert {reading.variable for reading in own if (reading.path, reading.scope) not in PRESENCE_READERS} \
+    assert {reading.variable for reading in own if reading not in presence} \
         == OTHER_PROGRAMS_FLAGS | {variable for _, variable in SELF_CONTAINED_READERS}
-    assert {(reading.path, reading.scope) for reading in own} >= PRESENCE_READERS
+    assert {(reading.path, reading.scope, reading.variable) for reading in presence} == PRESENCE_READERS
 
 
 #: A module whose functions read flags by rules of their own, each in a way
