@@ -11,6 +11,7 @@ byte-reproducibility without a real Node toolchain on the test host.
 
 from __future__ import annotations
 
+import gzip
 import io
 import tarfile
 
@@ -122,6 +123,67 @@ def _tgz(files: dict[str, bytes], **member_kwargs) -> bytes:
                 setattr(info, key, value)
             tf.addfile(info, io.BytesIO(body))
     return buf.getvalue()
+
+
+def _tar(members, fmt: int = tarfile.USTAR_FORMAT) -> tuple[bytes, int]:
+    """A tar of *members*, ``(name, body, pax_headers)`` each, in the
+    format *fmt*, ending with its end-of-archive marker, and where that
+    marker starts."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=fmt) as tf:
+        for name, body, pax_headers in members:
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            info.pax_headers = pax_headers
+            tf.addfile(info, io.BytesIO(body))
+        end = tf.offset
+    return buf.getvalue(), end
+
+
+def _a_tar_with_a_header_it_cannot_read(how: str, index: int) -> tuple[bytes, int]:
+    """A tar of two files, ``package/index.js`` and a second, whose member
+    *index* has a header the listing of a dependency's tarball cannot read,
+    as *how* says: ``bad``, its own header, the block before its data, with
+    a byte of its name changed, so that its checksum fails; the same with
+    its long name before it in a GNU long name or a PAX header
+    (``bad-after-a-gnu-long-name``, ``bad-after-a-pax-header``); or a PAX
+    header whose sparse size is no number
+    (``a-pax-sparse-size-that-is-no-number``). Returns the tar and where the
+    header with a changed byte starts, 0 where no byte changed."""
+    names = ["package/index.js", "package/two.js"]
+    fmt, pax_headers = tarfile.USTAR_FORMAT, {}
+    if how in ("bad-after-a-gnu-long-name", "bad-after-a-pax-header"):
+        names[index] = "package/" + "d" * 120 + ".js"
+        fmt = tarfile.GNU_FORMAT if how == "bad-after-a-gnu-long-name" else tarfile.PAX_FORMAT
+    elif how == "a-pax-sparse-size-that-is-no-number":
+        fmt, pax_headers = tarfile.PAX_FORMAT, {"GNU.sparse.size": "x"}
+    tar = _tar(
+        [(name, f"module.exports = {at};\n".encode(), pax_headers if at == index else {})
+         for at, name in enumerate(names)],
+        fmt,
+    )[0]
+    if not how.startswith("bad"):
+        return tar, 0
+    with tarfile.open(fileobj=io.BytesIO(tar), mode="r:") as tf:
+        header = tf.getmembers()[index].offset_data - tarfile.BLOCKSIZE
+    spoiled = bytearray(tar)
+    spoiled[header] ^= 0x20
+    return bytes(spoiled), header
+
+
+#: How the tar of a dependency's tarball has a header its listing cannot
+#: read (:func:`_a_tar_with_a_header_it_cannot_read`), with what tarfile
+#: does at it: the error it raises, as it opens the tar, at the first
+#: header, or as it lists the members after the first, or None where it
+#: ends the listing there with no error.
+UNREADABLE_HEADERS = [
+    pytest.param("bad", 0, tarfile.ReadError, id="its-first-header-bad"),
+    pytest.param("bad", 1, None, id="a-later-header-bad-ending-the-listing"),
+    pytest.param("bad-after-a-gnu-long-name", 1, tarfile.ReadError, id="a-later-header-bad-after-a-gnu-long-name"),
+    pytest.param("bad-after-a-pax-header", 1, tarfile.ReadError, id="a-later-header-bad-after-a-pax-header"),
+    pytest.param("a-pax-sparse-size-that-is-no-number", 0, ValueError, id="its-first-pax-sparse-size-no-number"),
+    pytest.param("a-pax-sparse-size-that-is-no-number", 1, ValueError, id="a-later-pax-sparse-size-no-number"),
+]
 
 
 class TestToolchain:
@@ -358,5 +420,54 @@ class TestMaterializationSafety:
             assert sorted(path.name for path in (ws.work_dir / "node_modules" / "few").iterdir()) == [
                 "empty-0.js", "empty-1.js", "empty-2.js",
             ]
+        finally:
+            destroy_workspace(ws)
+
+    @pytest.mark.parametrize("how, index, raised", UNREADABLE_HEADERS)
+    def test_a_tarball_with_a_header_it_cannot_list_is_refused_naming_it_before_any_file_is_written(
+        self, how, index, raised,
+    ):
+        """A dependency tarball whose tar has a header its open or its
+        listing cannot read is refused in words that name the dependency,
+        before any of its files is written: one tarfile raises for, in its
+        words, and one at which tarfile ends the listing with no error, in
+        words that say where that header starts, since the 512 bytes there
+        are neither zeros nor past the end of the tar."""
+        tar, header = _a_tar_with_a_header_it_cannot_read(how, index)
+        ws, lock = self._workspace_with_cache("spoiled", gzip.compress(tar, mtime=0), "js/spoiled/1.tgz")
+        try:
+            with pytest.raises(CompileError) as refused:
+                materialize_node_modules(ws, lock)
+            if raised is None:
+                assert refused.value.__cause__ is None
+                why = f"the header at byte {header:,} could not be read"
+            else:
+                assert isinstance(refused.value.__cause__, raised)
+                why = str(refused.value.__cause__)
+            assert str(refused.value) == (
+                f"cached dependency tarball is unreadable: 'spoiled' could not be read as tar ({why})"
+            )
+            assert list((ws.work_dir / "node_modules" / "spoiled").iterdir()) == []
+            assert sorted(path.name for path in ws.work_dir.iterdir()) == ["node_modules"]
+        finally:
+            destroy_workspace(ws)
+
+    @pytest.mark.parametrize("marked", [True, False], ids=["with-its-end-of-archive-marker", "without-a-marker"])
+    def test_a_tarball_whose_tar_ends_with_or_without_its_end_of_archive_marker_is_written_whole(self, marked):
+        """A dependency tarball whose tar ends with its end-of-archive marker,
+        two blocks of zeros, as npm writes one, or with no marker, right after
+        its last file's data, is written whole: its listing ends at zeros or
+        past the end of the tar, where no header went unread."""
+        files = {"package/package.json": b'{"name": "whole"}\n', "package/index.js": b"module.exports = 1;\n"}
+        tar, end = _tar([(name, body, {}) for name, body in files.items()])
+        assert tar[end:end + 2 * tarfile.BLOCKSIZE] == bytes(2 * tarfile.BLOCKSIZE)
+        if not marked:
+            tar = tar[:end]
+        ws, lock = self._workspace_with_cache("whole", gzip.compress(tar, mtime=0), "js/whole/1.tgz")
+        try:
+            assert materialize_node_modules(ws, lock) == ["whole"]
+            assert {path.name: path.read_bytes() for path in (ws.work_dir / "node_modules" / "whole").iterdir()} == {
+                "package.json": files["package/package.json"], "index.js": files["package/index.js"],
+            }
         finally:
             destroy_workspace(ws)
