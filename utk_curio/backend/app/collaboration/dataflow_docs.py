@@ -2742,13 +2742,20 @@ def _without_doc(user_key: str, project_id: str, base: dict, mine, history: Opti
     *on_kept* are called before the file is written, as :func:`write` says;
     *actor* is the writer for the record of what the owner put in
     (``owner_uses.py``), *backfilled* as :func:`write` says. The dataflow's
-    doc is forgotten, so it is built anew from the file when it next opens,
-    which says why no tab can sync it."""
+    doc, if open, first writes what its tabs changed that the file does not
+    hold yet (:func:`_flush`), so the merge keeps it, and is then let go.
+    While the file holds such a field, no doc can be built from it: a tab's
+    start is refused (``unmappable``). Once a write takes the field out, the
+    doc's next open builds it anew from the file."""
     logger.warning("dataflow %s: a write the doc's layout has no place for is written to the file alone",
                    project_id)
     entry = _open_entry(project_id)
     if entry is not None:
-        _discard(entry)
+        with entry.lock:
+            # What its tabs changed that the file does not hold yet goes to the
+            # file first, as the doc's own save writes it, so the merge keeps it.
+            _flush(entry)
+            _discard(entry)
     _drop_pointer(user_key, project_id)
     file = storage.read_spec_file(user_key, project_id)
     if not isinstance(file.spec, dict):
@@ -3971,9 +3978,9 @@ def _apply_states(entry: _OpenDoc, states: dict[str, list[_Queued]]) -> None:
 
 
 def _graph_keys(doc) -> tuple[frozenset, frozenset]:
-    """The ids of the doc's nodes and of its connections."""
-    return (frozenset(doc.get("nodes", type=Map).keys()),
-            frozenset(doc.get("edges", type=Map).keys()))
+    """The ids of the doc's nodes, those of a list it holds whole among them
+    (``doc_mapping.node_ids``), and of its connections."""
+    return (doc_mapping.node_ids(doc), frozenset(doc.get("edges", type=Map).keys()))
 
 
 def _drop_dangling_connections(entry: _OpenDoc, sid: Optional[str], me: dict,
@@ -4066,8 +4073,9 @@ def _appeared(doc, before: frozenset, appeared: dict[str, tuple]) -> None:
 
 def _dangling(doc, edge_ids=None) -> dict[str, str]:
     """The connections of *doc*, of *edge_ids* only when given, that point at
-    a node it does not hold: each with its first end that is gone."""
-    nodes = frozenset(doc.get("nodes", type=Map).keys())
+    a node it does not hold, in a list of nodes it holds whole too
+    (``doc_mapping.node_ids``): each with its first end that is gone."""
+    nodes = doc_mapping.node_ids(doc)
     edges = doc.get("edges", type=Map)
     out: dict[str, str] = {}
     for edge_id in (list(edges.keys()) if edge_ids is None else edge_ids):

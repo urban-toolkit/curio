@@ -506,6 +506,22 @@ def doc_to_dataflow(doc: Doc) -> dict:
     return out
 
 
+def node_ids(doc: Doc) -> frozenset:
+    """The ids of the nodes *doc* holds: its map's keys, or, for a list of
+    nodes it holds whole, one it cannot key (:func:`_apply_entries`), each id
+    an entry of it has."""
+    fields = doc.get("dataflow", type=Map)
+    name = _field_of(_DATAFLOW, NODES)
+    if name not in _keys(fields):
+        return frozenset(doc.get("nodes", type=Map).keys())
+    whole = decode(fields[name])
+    if not isinstance(whole, list):
+        return frozenset()
+    return frozenset(
+        node[_NODE_ID] for node in whole if isinstance(node, dict) and isinstance(node.get(_NODE_ID), str)
+    )
+
+
 def _with_key(field: str, key: str, value: Any) -> Any:
     """An entry kept whole, its *field* the *key* its map names it by."""
     value = decode(value)
