@@ -322,20 +322,11 @@ def curio_servers(session_app, request):
     env["PORT"] = str(frontend_port)
     env["DONT_REWRITE_URLS"] = "false"
     env["CURIO_NO_OPEN"] = "1"
-    # Ensure the backend child uses the dedicated test DB (session fixture in
-    # tests/conftest.py wipes + bootstraps it). These are already in
-    # os.environ via the copy above; set them explicitly so CI overrides are
-    # obvious in the subprocess env.
-    for key in (
-        "CURIO_TESTING",
-        "CURIO_LAUNCH_CWD",
-        "CURIO_SHARED_DATA",
-        "CURIO_PACKAGES_ROOT",
-        "DATABASE_URL",
-        "DATABASE_URL_TEST",
-    ):
-        if key in os.environ:
-            env[key] = os.environ[key]
+    # The backend child uses the dedicated test DB (a fixture of
+    # tests/conftest.py wipes and bootstraps it once a run): CURIO_TESTING,
+    # CURIO_LAUNCH_CWD, CURIO_SHARED_DATA, CURIO_PACKAGES_ROOT, DATABASE_URL
+    # and DATABASE_URL_TEST reach it as they are, CI's among them, through the
+    # copy of the environment above; nothing here sets them.
 
     # The sandbox's code-execution routes require a shared secret
     # (utk_curio/sandbox/app/auth.py). `curio start` would mint one into the
