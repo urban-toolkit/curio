@@ -391,8 +391,10 @@ def take_back_what_it_replaced(user_key: str, libraries) -> None:
     new version's. An applied build installs with ``take_back=False`` and
     calls this once it can no longer roll back
     (``builder/promotion.confirm_nodes_created``). The copy is replaced
-    already and the install stands, so a failure is logged, and the next
-    start gives way instead."""
+    already and the install stands, so a failure is logged: libraries whose
+    lock cannot be taken, or whose uninstall fails, go into the record of
+    what take-backs left, and the next start takes them back
+    (``libraries.take_back_what_was_left``, ``test_left_behind.py``)."""
     try:
         packages_libraries.take_back_after_a_removal(user_key, libraries)
     except Exception:  # noqa: BLE001 - the new copy is in place, and its install must stand
@@ -691,9 +693,11 @@ def _take_back(user_key: str, dir_name: str) -> None:
     (``backend_runtime.remove_backend_residue``, ``test_user_node_envs.py``'s
     ``TestAnOverlayWhoseLockCannotBeTaken``). Where that overlay is one the
     add built for a package it copied before the one that failed, it stays
-    after the package's copy goes, until the add is tried again: a retry
-    that fails again takes it back, and one that lands keeps it as the
-    overlay of the package's new copy (``TestAnOverlayAnAddsTakeBackLeft``)."""
+    after the package's copy goes, in the record of what take-backs left
+    (``backend_runtime.take_back_overlay``): no handler's call imports from
+    it, a retry of the add builds it again and one that fails again takes
+    it back (``TestAnOverlayAnAddsTakeBackLeft``), and the next start takes
+    back one no retry came for (``test_left_behind.py``)."""
     try:
         shutil.rmtree(package_dir(user_key, dir_name), ignore_errors=True)
         packages_backend_runtime.remove_backend_residue(user_key, dir_name)

@@ -415,6 +415,7 @@ def install_manifest_dependencies(*, block_on_verify: bool = False) -> None:
     :func:`manifest_requirements` shares to list the same libraries without
     installing them.
     """
+    from utk_curio.backend.app.packages.infrastructure.pip_runner import not_noted
     from utk_curio.backend.app.packages.service import (
         PipInstallError,
         install_python_deps,
@@ -438,10 +439,13 @@ def install_manifest_dependencies(*, block_on_verify: bool = False) -> None:
         COLOR_BACKEND, 0,
     )
     try:
-        install_python_deps(
-            merged,
-            on_line=lambda line: log_info(f"[pip] {line}", COLOR_BACKEND, 2),
-        )
+        # What a start installs here, the shipped catalog's libraries among
+        # it, is not Curio's pip's to take back (pip_runner.not_noted).
+        with not_noted():
+            install_python_deps(
+                merged,
+                on_line=lambda line: log_info(f"[pip] {line}", COLOR_BACKEND, 2),
+            )
     except PipInstallError as exc:
         log_error(f"[Setup] Manifest dep install failed: {exc}")
         sys.exit(1)

@@ -4,7 +4,7 @@ A package's ``manifest.dependencies.python`` declares the libraries the
 package's behavior hooks need at runtime. The catalog install flow calls
 :func:`install_python_deps` after copying the package files; a package's
 removal (``application/prune.py``) uninstalls from this interpreter only
-libraries this start's pip installed into it (:func:`installed_here`) that
+libraries Curio's pip installed into it (:func:`installed_here`) that
 nothing else still asks for.
 
 Design choices:
@@ -25,8 +25,12 @@ Design choices:
   Curio's requirements, the image's torch, the shipped catalog's libraries
   the launcher installs, and the user's own. Package manifests name several
   of those too, so a manifest is no evidence that Curio put a library here.
-  A start of several backend processes keeps one record for all of them, so
-  a removal any of them serves takes back what another's pip installed.
+  The record is a file of pip's folder, by interpreter and Curio's version,
+  which every backend process reads and writes and a restart of that
+  version keeps, so a removal any of them serves, after such a restart too,
+  takes back what another's pip installed. Another version of Curio starts
+  it anew: its requirements, or a new image's, may hold a library the
+  record names, which then stays.
 - **The image's libraries win in an account's tree.** Under isolation an
   account's node libraries are a ``--target`` tree its nodes import in front
   of this interpreter, the image's. ``--target`` ignores what this
@@ -68,7 +72,7 @@ from pathlib import Path
 from importlib.metadata import PackageNotFoundError, version as installed_version
 from typing import Callable, Iterable, Mapping, Optional
 
-from utk_curio.backend.app.common import shared_budgets
+import utk_curio
 from utk_curio.backend.app.common.file_locks import exclusive_lock
 from utk_curio.common import node_code_environment
 
@@ -622,41 +626,106 @@ def outside_their_ranges_in_front(deps: Mapping[str, str], target_dir) -> list[s
     return sorted(outside)
 
 
-#: Each library :func:`install_python_deps` installed into this interpreter
-#: where it held none, by PEP 503 name: the only ones a package's removal may
-#: uninstall from it (:func:`installed_here`). The start's own record, so a
-#: restart forgets it and those libraries stay, and nothing the interpreter
-#: held before the start's pip ran can be in it. With one backend process it
-#: is held here, in its memory, as it is in the launcher, whose installs at a
-#: start come before any backend runs; a start of several keeps one for all
-#: its backends (:data:`_THE_STARTS_RECORD`), since a removal one of them
-#: serves may take back what another's pip installed.
-_installed_here: set[str] = set()
-_installed_here_lock = threading.Lock()
-#: The record of a start of several backend processes, in the start's state,
-#: under its own lock (``common/shared_budgets.State``): its names, sorted,
-#: under :data:`_INSTALLED`.
-_THE_STARTS_RECORD = shared_budgets.State("pip-installed-here")
-_INSTALLED = "installed"
+#: The record of each library :func:`install_python_deps` installed into an
+#: interpreter where it held none, by PEP 503 name: the only ones a package's
+#: removal may uninstall from it (:func:`installed_here`). A file of pip's
+#: folder, by interpreter (its ``sys.prefix``, resolved), each interpreter's
+#: names under the version of Curio that noted them: every backend process
+#: of a start reads and writes it, and a restart of that version keeps it.
+#: Another version reads that interpreter's names as none and writes its own
+#: over them, since its requirements, or a new image's under the same
+#: ``sys.prefix``, may hold a library the record names. Changed holding its
+#: lock's file beside it, a leaf of the locks' order, and written whole, a
+#: temporary file moved over it. Nothing the interpreter held before Curio's
+#: pip ran can be in it, nor what the launcher installs at a start
+#: (:func:`not_noted`).
+_INSTALLED_HERE = "installed-here.json"
+_INSTALLED_HERE_LOCK = "installed-here.lock"
+
+#: Whether this thread's installs go unnoted now (:func:`not_noted`).
+_unnoted = threading.local()
+
+
+@contextlib.contextmanager
+def not_noted():
+    """While the block runs, what :func:`install_python_deps` installs on
+    this thread is not noted in the record of what Curio's pip installed
+    (:func:`installed_here`), so no removal takes it back: the launcher's
+    install at a start, of what every installed manifest declares, the
+    shipped catalog's libraries among it
+    (``cli/dependencies.install_manifest_dependencies``)."""
+    before = getattr(_unnoted, "on", False)
+    _unnoted.on = True
+    try:
+        yield
+    finally:
+        _unnoted.on = before
+
+
+def _this_interpreter() -> str:
+    """The key of this interpreter in the record: its ``sys.prefix``, resolved."""
+    return str(Path(sys.prefix).resolve())
+
+
+def _this_curio() -> str:
+    """The version of Curio running, which the record's names are noted under."""
+    return str(utk_curio.__version__)
+
+
+def _read_the_record(path: Path) -> dict:
+    """The record's entries by interpreter, each ``{"curio": version,
+    "names": [...]}``; empty when there is no record, and when it does not
+    parse, which is logged. Raises ``OSError`` when it is there and cannot
+    be read."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        log.warning("%s does not parse, and is read as empty", path)
+        return {}
+    interpreters = raw.get("interpreters") if isinstance(raw, dict) else None
+    if not isinstance(interpreters, dict):
+        return {}
+    entries = {}
+    for where, entry in interpreters.items():
+        if not isinstance(where, str) or not isinstance(entry, dict):
+            continue
+        curio, names = entry.get("curio"), entry.get("names")
+        if isinstance(curio, str) and isinstance(names, list):
+            entries[where] = {"curio": curio, "names": sorted({name for name in names if isinstance(name, str)})}
+    return entries
 
 
 @contextlib.contextmanager
 def _the_record():
-    """The record of what :func:`install_python_deps` installed, held: this
-    process's, or in a start of several backend processes the start's, which
-    no process reads or changes until the block ends. Raises ``OSError`` when
-    the start's cannot be read or written."""
-    with _installed_here_lock:
-        if not shared_budgets.across_processes():
-            yield _installed_here
+    """The names the record holds for this interpreter under this version of
+    Curio, held under its lock, which no process reads or changes until the
+    block ends, and written whole when the block changed them, over what
+    another version noted. Raises ``OSError`` when the record cannot be
+    read, locked or written."""
+    folder = _pip_state()
+    path = folder / _INSTALLED_HERE
+    with exclusive_lock(folder / _INSTALLED_HERE_LOCK, namespace="pip", key="installed-here"):
+        interpreters = _read_the_record(path)
+        here, curio = _this_interpreter(), _this_curio()
+        entry = interpreters.get(here)
+        names = set(entry["names"]) if entry is not None and entry["curio"] == curio else set()
+        noted = set(names)
+        yield noted
+        if noted == names:
             return
-        with _THE_STARTS_RECORD.held() as state:
-            kept = state.get(_INSTALLED)
-            names = {name for name in kept if isinstance(name, str)} if isinstance(kept, list) else set()
-            noted = set(names)
-            yield noted
-            if noted != names:
-                state[_INSTALLED] = sorted(noted)
+        if noted:
+            interpreters[here] = {"curio": curio, "names": sorted(noted)}
+        else:
+            interpreters.pop(here, None)
+        partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
+        try:
+            partial.write_text(json.dumps({"version": 1, "interpreters": interpreters}, indent=2, sort_keys=True),
+                               encoding="utf-8")
+            os.replace(partial, path)
+        finally:
+            partial.unlink(missing_ok=True)
 
 
 def _is_installed(name: str) -> bool:
@@ -670,8 +739,9 @@ def _is_installed(name: str) -> bool:
 
 def installed_here(names: Iterable[str]) -> list[str]:
     """The names among *names* that :func:`install_python_deps` installed into
-    this interpreter where it held none before, since this start, in any of
-    its backend processes, and that are installed still, sorted.
+    this interpreter where it held none before, in any backend process, before
+    a restart of this version of Curio too, and that are installed still,
+    sorted.
 
     A package's removal uninstalls from the shared interpreter only these
     (``application/prune.py``). A library that was there before is not
@@ -694,11 +764,11 @@ def installed_here(names: Iterable[str]) -> list[str]:
 
 
 def _note_installed_here(names: Iterable[str]) -> None:
-    """Note *names*, which this start's pip just installed fresh. When the
-    start's record cannot be written they go unnoted, and stay installed
-    through a removal."""
+    """Note *names*, which Curio's pip just installed fresh, but inside
+    :func:`not_noted`. When the record cannot be written they go unnoted, and
+    stay installed through a removal."""
     names = {_canonical_dist_name(name) for name in names}
-    if not names:
+    if not names or getattr(_unnoted, "on", False):
         return
     try:
         with _the_record() as record:
@@ -1724,7 +1794,7 @@ def uninstall_python_deps(names: Iterable[str]) -> UninstallReport:
     silently ignored (pip exits 0 for "not installed" with --yes).
 
     The caller decides what may go: a package's removal passes only
-    libraries this process installed (:func:`installed_here`) that nothing
+    libraries Curio's pip installed (:func:`installed_here`) that nothing
     still asks for (``application/prune.py``).
     """
     names = [n for n in names if n]

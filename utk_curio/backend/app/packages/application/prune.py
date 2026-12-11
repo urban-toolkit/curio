@@ -59,9 +59,11 @@ def prune_unreferenced_packages(
     ``TestAnOverlayWhoseLockCannotBeTaken``). Where node code imports the
     candidates' libraries from is held from before the first package changes
     until they are taken back (``libraries.holding_for_a_take_back``): when
-    its lock cannot be taken, each candidate stays whole, with its defaults
-    entry and its libraries, and ``pruned`` is empty, for a later removal
-    (``TestARemovalWhoseLibrariesCannotBeLocked``).
+    its lock cannot be taken, each candidate with libraries there stays
+    whole, with its defaults entry and its libraries, and is left out of
+    ``pruned``, for a later removal (``TestARemovalWhoseLibrariesCannotBeLocked``),
+    and each with none is pruned all the same, with nothing to take back
+    after it (``test_left_behind.py``'s ``TestAPruneWhoseHoldCannotBeTaken``).
 
     Returns ``{"pruned": <dirs>, "removedFromDefaults": <dirs>}``.
     """
@@ -88,13 +90,16 @@ def prune_unreferenced_packages(
         except Exception:  # noqa: BLE001 — keep prune resilient
             pruned_libraries[dn] = set()
     with contextlib.ExitStack() as held:
+        took_the_hold = True
         try:
             held.enter_context(packages_libraries.holding_for_a_take_back(
                 user_key, ", ".join(sorted(unreferenced)), set().union(*pruned_libraries.values())))
         except PackageServiceError as exc:
-            # Held before the first package changes: each stays whole for a later removal.
+            # Held before the first package changes: each with libraries stays
+            # whole for a later removal, and each with none needs no hold.
             log.warning("prune: %s", exc)
-            return {"pruned": pruned, "removedFromDefaults": removed_from_defaults}
+            took_the_hold = False
+            unreferenced = {dn for dn in unreferenced if not pruned_libraries[dn]}
         current_defaults = defaults_io.load_defaults(user_key)
         new_defaults = set(current_defaults)
         for dn in unreferenced:
@@ -116,7 +121,7 @@ def prune_unreferenced_packages(
         if removed_from_defaults:
             defaults_io.save_defaults(user_key, new_defaults)
 
-        if pruned:
+        if pruned and took_the_hold:
             packages_libraries.take_back_after_a_removal(
                 user_key, set().union(*(pruned_libraries[dn] for dn in pruned)),
             )

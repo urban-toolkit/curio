@@ -295,6 +295,13 @@ def create_app(config_class=config_class, *, startup_work=None):
     if startup_work:
         from utk_curio.backend.app import reads
         reads.empty_the_inbox()
+        # What a package's or a library's removal could not take back
+        # (packages/repositories/left_behind.py), taken back now.
+        try:
+            from utk_curio.backend.app.packages.service import take_back_what_was_left
+            take_back_what_was_left()
+        except Exception:  # noqa: BLE001 - never block startup on a take-back
+            app.logger.warning("Could not take back what removals left", exc_info=True)
         from utk_curio.backend.app.projects.tasks import start_cleanup_scheduler
         start_cleanup_scheduler(app)
         from utk_curio.backend.app.runs.kept import start_prune_scheduler

@@ -14,7 +14,10 @@ removes what a library needs changes no version of it, so the verdict stayed.
 
 Without isolation a removal takes back from the interpreter only what Curio's
 pip installed there, and each process kept that record of its own pip runs:
-a Remove served by another process than the add kept the library.
+a Remove served by another process than the add kept the library. A start of
+several then kept one record for all of its processes, and a restart still
+forgot it: the record is now a file of pip's folder, which a restart of the
+same version of Curio keeps.
 
 The pip runs here are fakes over files both processes see; the race tests
 fork a run that stops inside pip, then run pip from this process
@@ -206,13 +209,13 @@ def test_an_import_verdict_is_asked_again_after_another_processes_pip_run(run, t
 
 def _a_start_of_two(tmp_curio, monkeypatch) -> None:
     """A start of two backend processes without isolation, this test's being
-    process 0, with a state folder of the start's own and nothing yet in this
-    process's record of pip's installs."""
+    process 0, with a state folder of the start's own, which holds no record
+    of pip's installs yet."""
     monkeypatch.setenv("CURIO_ISOLATION", "off")
     monkeypatch.setenv("CURIO_BACKEND_PROCESSES", "2")
     monkeypatch.delenv("CURIO_BACKEND_PROCESS", raising=False)
     monkeypatch.setenv("CURIO_STATE_DIR", str(tmp_curio / "state"))
-    monkeypatch.setattr(pip_runner, "_installed_here", set())
+    assert not (pip_runner._pip_state(create=False) / pip_runner._INSTALLED_HERE).exists()
 
 
 def test_without_isolation_a_remove_in_one_backend_process_takes_back_what_an_add_in_another_installed(
@@ -251,23 +254,107 @@ def test_without_isolation_a_remove_in_one_backend_process_takes_back_what_an_ad
     )
 
 
-def test_with_one_backend_process_the_record_of_pips_installs_keeps_no_file(tmp_curio, monkeypatch):
-    """With one backend process the record is held in its memory, as before,
-    and so it is in the launcher, whose environment names no backend process:
-    the libraries a start installs before its backends run, the shipped
-    catalog's, never enter the record a start of several keeps."""
-    from utk_curio.backend.app.common import shared_budgets, user_storage
-
-    library = "curio-added-in-the-one-process"
+def _one_backend_process(tmp_curio, monkeypatch) -> _Environment:
+    """A start of one backend process without isolation, with a state folder
+    of its own, so no record of pip's installs yet, over the real installer
+    and uninstaller; the environment pip runs into."""
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
     monkeypatch.delenv("CURIO_BACKEND_PROCESSES", raising=False)
     monkeypatch.delenv("CURIO_BACKEND_PROCESS", raising=False)
     monkeypatch.setenv("CURIO_STATE_DIR", str(tmp_curio / "state"))
-    monkeypatch.setattr(pip_runner, "_installed_here", set())
     environment = _Environment(tmp_curio)
     environment.patch(monkeypatch)
+    # The real installer and uninstaller, under the package tests' stubs.
+    monkeypatch.setattr(pip_runner, "install_python_deps", install_python_deps)
+    monkeypatch.setattr(pip_runner, "uninstall_python_deps", uninstall_python_deps)
+    monkeypatch.setattr(pip_runner, "import_failures", lambda deps: {})
+    return environment
+
+
+def test_with_one_backend_process_the_record_of_pips_installs_is_a_file_of_pips_folder(tmp_curio, monkeypatch):
+    """With one backend process the record was held in its memory. It is
+    the file of pip's folder now, as in a start of several, not a budget of
+    the start's: what the process's pip installed is in it, under this
+    interpreter and this version of Curio."""
+    import json
+
+    from utk_curio.backend.app.common import shared_budgets, user_storage
+
+    library = "curio-added-in-the-one-process"
+    _one_backend_process(tmp_curio, monkeypatch)
 
     install_python_deps({library: ""})
 
     assert pip_runner.installed_here([library]) == [library]
     folder = user_storage.curio_root() / shared_budgets.FOLDER
     assert not folder.exists(), sorted(str(path) for path in folder.rglob("*"))
+    record = json.loads((pip_runner._pip_state(create=False) / pip_runner._INSTALLED_HERE).read_text(encoding="utf-8"))
+    assert record["interpreters"] == {
+        pip_runner._this_interpreter(): {"curio": pip_runner._this_curio(), "names": [library]},
+    }, record
+
+
+def test_without_isolation_a_remove_after_a_restart_takes_back_what_an_add_before_it_installed(
+    tmp_curio, monkeypatch,
+):
+    """With one backend process the record of what Curio's pip installed
+    was held in that process's memory, so a restart forgot it, and a Remove
+    after the restart left the library in the interpreter for good. The add
+    here runs in a process of its own that ends before the Remove, as the
+    backend's process before a restart does."""
+    from utk_curio.backend.app.packages.application import libraries
+    from utk_curio.backend.tests._support.two_processes import in_another_process
+
+    library = "curio-added-before-a-restart"
+    environment = _one_backend_process(tmp_curio, monkeypatch)
+
+    error = in_another_process(lambda: libraries.add_standalone_library("7", "python", library))
+    assert not error, error
+    assert (environment.site / library).is_file(), "the add before the restart installed nothing"
+
+    libraries.remove_standalone_library("7", "python", library)
+
+    assert not (environment.site / library).exists(), (
+        f"Curio's pip installed {library} for the dialog's add before a restart, and nothing else asks for it, "
+        "yet its Remove after the restart left it in the interpreter")
+
+
+def test_another_version_of_curio_takes_back_nothing_an_earlier_one_noted(tmp_curio, monkeypatch):
+    """The record keeps its names under the version of Curio that noted
+    them: another version's requirements, or a new image's under the same
+    ``sys.prefix``, may hold a library it names. Another version names none
+    of them, and its first note writes over them, so going back to the
+    earlier version names none of them either."""
+    import utk_curio
+
+    earlier, later = "curio-noted-by-the-earlier-version", "curio-noted-by-the-later-version"
+    _one_backend_process(tmp_curio, monkeypatch)
+    install_python_deps({earlier: ""})
+    version = utk_curio.__version__
+    assert pip_runner.installed_here([earlier]) == [earlier]
+
+    monkeypatch.setattr(utk_curio, "__version__", f"{version}.next")
+
+    assert pip_runner.installed_here([earlier]) == [], (
+        f"Curio {version} noted {earlier}, and Curio {version}.next would take it back")
+    install_python_deps({later: ""})
+    assert pip_runner.installed_here([earlier, later]) == [later]
+    monkeypatch.setattr(utk_curio, "__version__", version)
+    assert pip_runner.installed_here([earlier, later]) == [], (
+        f"Curio {version}.next wrote its record, and Curio {version} still names what either noted")
+
+
+def test_another_interpreter_takes_back_nothing_this_one_noted(tmp_curio, monkeypatch, tmp_path):
+    """The record keeps its names by interpreter: one ``.curio`` may serve
+    another interpreter, which holds its own libraries."""
+    import sys
+
+    library = "curio-noted-by-this-interpreter"
+    _one_backend_process(tmp_curio, monkeypatch)
+    install_python_deps({library: ""})
+    assert pip_runner.installed_here([library]) == [library]
+
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "another-interpreter"))
+
+    assert pip_runner.installed_here([library]) == [], (
+        f"this interpreter's pip installed {library}, and another interpreter would take it back")

@@ -45,6 +45,7 @@ from utk_curio.backend.app.packages.application.provisioning import (
 from utk_curio.backend.app.packages.application.libraries import (
     give_way_to_the_image,
     install_user_library,
+    take_back_what_was_left,
     uninstall_user_library,
     user_library_import_failure,
 )
@@ -260,6 +261,7 @@ __all__ = [
     "assert_may_install",
     "give_way_to_the_image",
     "install_user_library",
+    "take_back_what_was_left",
     "uninstall_user_library",
     "user_library_import_failure",
     "detach_from_all_projects",

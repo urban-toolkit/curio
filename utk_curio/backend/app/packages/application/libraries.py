@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
+from utk_curio.backend.app.packages.repositories import left_behind
 from utk_curio.backend.app.packages.repositories.store import (
     _user_key_segment,
     _users_base,
@@ -291,9 +292,14 @@ def uninstall_user_libraries(user_key: str, names):
 
     A removal takes its libraries back through this
     (:func:`take_back_after_a_removal`), inside the hold it decided in, so
-    they leave from where their install put them.
+    they leave from where their install put them. For an account with no
+    tree of its own under per-user node environments it holds nothing
+    (:func:`_no_libraries_there`).
     """
     names = list(names)
+    if _no_libraries_there(user_key):
+        # Nothing was ever installed for this user; saying so beats raising.
+        return packages_pip_runner.UninstallReport(removed=[], kept=names)
     with _holding_where_nodes_import(user_key) as tree:
         if tree is None:
             return packages_pip_runner.uninstall_python_deps(names)
@@ -341,6 +347,16 @@ def _holding_where_nodes_import(user_key: str):
             held.discard(user_key)
 
 
+def _no_libraries_there(user_key: str) -> bool:
+    """Whether *user_key*'s node code imports from a tree of its own that is
+    not there: under per-user node environments, an account none of whose
+    libraries was ever installed. A take-back there has nothing to take back
+    and takes no lock, so it makes no lock's file in pip's folder
+    (``pip_runner.holding_tree``)."""
+    return (packages_backend_runtime.per_user_node_envs()
+            and not packages_backend_runtime.user_node_overlay_dir(user_key).is_dir())
+
+
 #: What a removal raises, with 503, when it cannot hold where node code
 #: imports from before what it removes leaves (:func:`holding_for_a_take_back`).
 NOT_REMOVED = "{what} was not removed: {where} could not be locked: {error}"
@@ -352,7 +368,9 @@ def holding_for_a_take_back(user_key: str, what: str, libraries):
     (:func:`_holding_where_nodes_import`) for a removal of *what* that takes
     back *libraries* after it (:func:`take_back_after_a_removal`), from
     before *what* leaves: the take-back then holds it on, as a thread that
-    holds it already does. With no *libraries* it takes no lock.
+    holds it already does. With no *libraries*, or under per-user node
+    environments for an account with no tree of its own
+    (:func:`_no_libraries_there`), it takes no lock.
 
     An ``OSError`` of taking its lock, as one where the lock's file opens
     (``file_locks.interprocess_lock``), raises a ``PackageServiceError``
@@ -364,7 +382,7 @@ def holding_for_a_take_back(user_key: str, what: str, libraries):
     and a start's take-off keeps a guest package's copy for a later start
     (``guest_packages._take_off``), as ``test_user_node_envs.py``'s
     ``TestARemovalWhoseLibrariesCannotBeLocked`` shows for each."""
-    if not libraries:
+    if not libraries or _no_libraries_there(user_key):
         yield
         return
     with contextlib.ExitStack() as held:
@@ -513,28 +531,87 @@ def take_back_after_a_removal(user_key: str, libraries) -> list[str]:
     seeder's refresh of a catalog copy nobody changed
     (``seeding.seed_dev_packages``), a guest package a start takes off
     (``guest_packages``), and a library's Remove in
-    Installed libraries (:func:`remove_standalone_library`). The removal is
-    done already, so a failed uninstall is logged and the libraries stay.
-    Remove from account, the prune, the take-off of a guest package and
-    Installed libraries' Remove take this hold before the package or the
-    library leaves (:func:`holding_for_a_take_back`), and the take-back
-    holds it on. An install over a copy, an applied build once it can no
-    longer roll back and the seeder's refresh do not, so for them a lock
-    that cannot be taken is logged and the libraries stay. The names taken
-    back, sorted."""
+    Installed libraries (:func:`remove_standalone_library`). Remove from
+    account, the prune, the take-off of a guest package and Installed
+    libraries' Remove take this hold before the package or the library
+    leaves (:func:`holding_for_a_take_back`), and the take-back holds it on.
+    An install over a copy, an applied build once it can no longer roll back
+    and the seeder's refresh do not.
+
+    The removal is done already, so a take-back whose lock cannot be taken,
+    or whose uninstall fails, is logged, and its libraries stay, written
+    into the record of what take-backs left (``repositories/left_behind.py``)
+    by where node code imports from: the account's tree, or this
+    interpreter. The next take-back there, a removal's or the next start's
+    (:func:`take_back_what_was_left`), decides on them with its own, in its
+    hold, and takes what it decided on out of the record: a library
+    something asks for by then stays, and its entry goes
+    (``test_left_behind.py``). Under per-user node environments an account
+    with no tree of its own has no libraries anywhere: the take-back takes
+    no lock, and its entries leave the record (:func:`_no_libraries_there`).
+    The names taken back, sorted."""
+    in_tree = packages_backend_runtime.per_user_node_envs()
+    if _no_libraries_there(user_key):
+        _forget_libraries_left(left_behind.libraries_left(user_key, in_tree=True), in_tree=True)
+        return []
+    libraries = set(libraries or ())
     names: list[str] = []
-    if libraries:
+    if libraries or left_behind.libraries_left(user_key, in_tree=in_tree):
         try:
             with _holding_where_nodes_import(user_key):
-                names = names_to_take_back(user_key, libraries)
+                left = left_behind.libraries_left(user_key, in_tree=in_tree)
+                names = names_to_take_back(user_key, libraries | {name for _account, name in left})
                 if names:
                     uninstall_user_libraries(user_key, names)
         except (PipInstallError, PipSpecError, OSError) as exc:
-            log.warning("Account %s's libraries %s could not be taken back after a removal: %s",
-                        user_key, names or sorted(libraries), exc)
+            log.warning("Account %s's libraries %s could not be taken back after a removal, and stay "
+                        "for the next start: %s", user_key, names or sorted(libraries), exc)
+            try:
+                left_behind.note_libraries(user_key, libraries, in_tree=in_tree)
+            except OSError:
+                log.warning("Account %s's libraries %s could not be recorded, and stay", user_key,
+                            sorted(libraries), exc_info=True)
             names = []
+        else:
+            _forget_libraries_left(left, in_tree=in_tree)
     give_way_after_a_removal(user_key)
     return names
+
+
+def _forget_libraries_left(left: left_behind.Left, *, in_tree: bool) -> None:
+    """Take *left*, the record's entries a take-back decided on, out of the
+    record; one that cannot be written keeps them, which is logged, and the
+    next take-back there decides on them again."""
+    try:
+        left_behind.forget_libraries(left, in_tree=in_tree)
+    except OSError:
+        log.warning("Could not take %s out of the record of what take-backs left", sorted(left), exc_info=True)
+
+
+def take_back_what_was_left() -> None:
+    """At a start, in the home process's startup work, take back what a
+    take-back left (``repositories/left_behind.py``): the libraries left
+    where node code imports from now, each account's tree under per-user
+    node environments or this interpreter without them, by
+    :func:`take_back_after_a_removal` with no libraries of its own, and the
+    dependency overlay of each package whose removal left it
+    (``backend_runtime.take_back_overlay``). Libraries left at the other
+    place wait for a start that imports from there. What cannot be taken
+    back stays in the record for the next start, and a failure is logged:
+    it never stops the start."""
+    in_tree = packages_backend_runtime.per_user_node_envs()
+    for user_key in left_behind.accounts_with_libraries_left(in_tree=in_tree):
+        try:
+            take_back_after_a_removal(user_key, ())
+        except Exception:  # noqa: BLE001 - the start goes on, and the record keeps what stays
+            log.warning("Could not take back the libraries a take-back left for account %s", user_key,
+                        exc_info=True)
+    for user_key, dir_name in sorted(left_behind.overlays_left()):
+        try:
+            packages_backend_runtime.take_back_overlay(user_key, dir_name)
+        except Exception:  # noqa: BLE001 - the start goes on, and the record keeps what stays
+            log.warning("Could not take back the overlay of %s a take-back left for account %s", dir_name,
+                        user_key, exc_info=True)
 
 
 def accounts() -> list[str]:
