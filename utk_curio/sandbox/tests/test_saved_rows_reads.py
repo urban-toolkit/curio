@@ -215,11 +215,33 @@ def test_a_saved_outputs_media_urls_whose_answer_is_past_a_reads_cap_raise_and_k
     assert read_children.reads() == ["media.refs", "media.refs"], "no child read the rows"
 
 
+def _rows_unlike(path, expected) -> list:
+    """What of the Parquet file at *path* is unlike *expected*, its columns
+    by name: its columns' names or its row count when they differ, else its
+    first three rows that differ, each ``(row, what it holds, what was
+    expected)``; [] when it holds *expected* exactly. A few lines at most,
+    since pytest's full diff of two tables of :data:`ROWS` paths that all
+    differ (``difflib.ndiff``) ran past the unit job's timeout."""
+    import pyarrow.parquet as pq
+
+    held = pq.read_table(path).to_pydict()
+    if list(held) != list(expected):
+        return [("columns", list(held), list(expected))]
+    rows = list(zip(*held.values()))
+    wanted = list(zip(*expected.values()))
+    if len(rows) != len(wanted):
+        return [("rows", len(rows), len(wanted))]
+    return [(at, row, want) for at, (row, want) in enumerate(zip(rows, wanted)) if row != want][:3]
+
+
 def test_a_copys_paths_are_pointed_in_a_child(read_children, monkeypatch):
     """With isolation on, a copy's Parquet table (``carry.point_paths_at``)
     has its paths pointed at the account it goes into by the read
-    ``carry.paths`` in one child, and this process reads none of its rows;
-    the table it leaves is the one it leaves with isolation off."""
+    ``carry.paths`` in one child, and this process reads none of its rows.
+    Each path that lies in a run's own folder is pointed at the same file of
+    that folder in the account's media folder, as the backend names it with
+    isolation on (``media_dirs.derived_root``); with isolation off the same
+    table is pointed so in this process, at the media folder named then."""
     import shutil
 
     import pyarrow as pa
@@ -241,15 +263,17 @@ def test_a_copys_paths_are_pointed_in_a_child(read_children, monkeypatch):
 
     isolated = carry.point_paths_at(data, "9", account=None)
     rows_here = list(read_here)
+    pointed_in_a_child = {"path": frames("9"), "riders": list(range(ROWS))}
     _isolation_off(monkeypatch)
     in_process = carry.point_paths_at(again, "9", account=None)
+    pointed_here = {"path": frames("9"), "riders": list(range(ROWS))}
 
     assert rows_here == [], f"this process read the table's rows: {rows_here}"
     assert asked == ["carry.paths"], asked
     assert read_children.reads() == ["carry.paths"], "no child pointed the table's paths"
     assert isolated is True and in_process is True
-    pointed = {"path": frames("9"), "riders": list(range(ROWS))}
-    assert pq.read_table(data).to_pydict() == pq.read_table(again).to_pydict() == pointed
+    assert _rows_unlike(data, pointed_in_a_child) == []
+    assert _rows_unlike(again, pointed_here) == []
 
 
 def test_a_saved_outputs_media_urls_are_read_at_the_runs_budget(read_children, monkeypatch):
