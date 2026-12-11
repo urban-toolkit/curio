@@ -672,14 +672,16 @@ class TestAChangeBesideCodeWrittenMeanwhile:
         project, body, typed = self._typed_meanwhile(client, user, token, monkeypatch, off_the_doc=off_the_doc)
 
         assert typed, "the change never waited"
-        # The person's write, then the change's, went to the file alone, or neither did.
-        assert alone == (["edit", "apply"] if off_the_doc else []), alone
         assert [p for p in body["content"] if p["type"] == "change"], body["content"]
         saved = _saved(user, project)
         assert saved["chart"]["content"] == self.THEIRS, "the change put back the code it read over the person's"
         widgets = {w["name"]: w for w in saved["chart"]["metadata"]["widgets"]}
         assert widgets["combine"]["value"] == "max", widgets
         assert saved["view"].get("place") == ("here" if off_the_doc else None), saved["view"]
+        # The person's write, the change's, then the chat's title, which its
+        # first turn writes, went to the file alone, the view keeping the
+        # person's field the layout has no place for; or none did.
+        assert alone == (["edit", "apply", "title"] if off_the_doc else []), alone
 
 
 class TestUndoPutsTheOldValuesBack:
