@@ -1283,6 +1283,89 @@ class TestRemovingAPackageTheStoreDoesNotHold:
             f"the 404 for {dir_name}, which the store does not hold, left a lock's file of its overlay")
 
 
+def _the_lock_file_of_the_overlay_of(user_key: str, dir_name: str):
+    """Where the lock's file of the dependency overlay of the account
+    *user_key*'s package *dir_name* belongs, in pip's own folder
+    (``pip_runner._pip_state``), which this makes no more than the file."""
+    import hashlib
+
+    from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+    overlay = rt.overlay_dir_for(user_key, dir_name)
+    name = hashlib.sha256(str(overlay.resolve()).encode("utf-8")).hexdigest()[:32]
+    return pip_runner._pip_state(create=False) / f"{name}.lock"
+
+
+class TestARemovalOfAPackageWithNoOverlay:
+    """A package with no backend part has no dependency overlay, and no
+    build of one ever took its lock. Its removal took that lock all the same
+    (``backend_runtime.holding_the_overlay``, ``take_back_overlay``), so each
+    package removed left a lock's file in pip's own folder for an overlay
+    that never was. It now holds nothing there
+    (``backend_runtime._no_overlay_to_hold``)."""
+
+    def test_remove_from_account_leaves_no_lock_file_of_its_overlay(
+        self, in_process, launch_tree, install_package, manifest_dict,
+    ):
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        manifest = install_package("7", manifest_dict("ai.test.no-overlay")).manifest
+
+        store_install.remove_package("7", manifest.dir_name)
+
+        assert not package_dir("7", manifest.dir_name).exists()
+        assert not os.path.lexists(_the_lock_file_of_the_overlay_of("7", manifest.dir_name)), (
+            f"Remove from account of {manifest.dir_name}, which has no overlay, left a lock's file of one")
+
+    def test_a_prune_leaves_no_lock_file_of_its_overlay(
+        self, in_process, launch_tree, install_package, manifest_dict, client, user_and_token,
+    ):
+        from utk_curio.backend.app.packages.application import prune
+
+        user_key, _token = _the_account_of(user_and_token)
+        manifest = install_package(user_key, manifest_dict("ai.test.no-overlay")).manifest
+
+        result = prune.prune_unreferenced_packages(user_key, [manifest.dir_name])
+
+        assert result["pruned"] == {manifest.dir_name}, result
+        assert not os.path.lexists(_the_lock_file_of_the_overlay_of(user_key, manifest.dir_name)), (
+            f"the prune of {manifest.dir_name}, which has no overlay, left a lock's file of one")
+
+    def test_a_guest_packages_take_off_leaves_no_lock_file_of_its_overlay(
+        self, in_process, launch_tree, install_package, manifest_dict,
+    ):
+        from utk_curio.backend.app.packages.application import guest_packages
+        from utk_curio.backend.app.packages.repositories import guest_record
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        manifest = install_package("guest", manifest_dict("ai.test.no-overlay")).manifest
+
+        left = guest_packages._take_off("guest", {manifest.dir_name: guest_record.GivenPackage(store=True)})
+
+        assert left == {}
+        assert not package_dir("guest", manifest.dir_name).exists()
+        assert not os.path.lexists(_the_lock_file_of_the_overlay_of("guest", manifest.dir_name)), (
+            f"the take-off of {manifest.dir_name}, which has no overlay, left a lock's file of one")
+
+    def test_the_next_start_takes_the_entry_of_an_overlay_that_is_gone_out_of_the_record(
+        self, in_process, tmp_curio, launch_tree,
+    ):
+        """The record names an overlay that is no longer there, and no lock's
+        file of it is: the start's take-back takes its entry out, and takes
+        no lock (``libraries.take_back_what_was_left``)."""
+        from utk_curio.backend.app.packages.repositories import left_behind
+
+        dir_name = "ai.test.no-overlay@1"
+        left_behind.note_overlay("7", dir_name)
+
+        libraries.take_back_what_was_left()
+
+        assert left_behind.overlays_left() == {}, "the start kept the entry of an overlay that is gone"
+        assert not os.path.lexists(_the_lock_file_of_the_overlay_of("7", dir_name)), (
+            f"the start's take-back of the overlay of {dir_name}, which is not there, left a lock's file of it")
+
+
 class TestAnOverlayAnAddsTakeBackLeft:
     """An add from the catalog copies first the packages its package needs.
     When a later copy's library fails, the add takes back each copy it made

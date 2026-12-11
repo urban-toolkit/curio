@@ -858,7 +858,9 @@ def remove_package(user_key: str, dir_name: str) -> None:
     package and its libraries stay for a later removal, which takes them
     back (``TestARemovalWhoseLibrariesCannotBeLocked``). A package the store
     does not hold answers 404 before either lock is taken, and leaves no
-    lock file of its overlay (``TestRemovingAPackageTheStoreDoesNotHold``)."""
+    lock file of its overlay (``TestRemovingAPackageTheStoreDoesNotHold``),
+    and neither does the removal of a package that has no overlay
+    (``TestARemovalOfAPackageWithNoOverlay``)."""
     if dir_name.startswith(f"{BUILTIN_PACKAGE_ID}@"):
         raise PackageServiceError(f"{BUILTIN_PACKAGE_ID} is built-in and cannot be uninstalled", 400)
     # Read before its files go.

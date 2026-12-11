@@ -833,6 +833,20 @@ def _pip_state(*, create: bool = True) -> Path:
 _holding = threading.local()
 
 
+def _tree_lock_name(target_dir) -> str:
+    """The name of the lock of the ``--target`` tree *target_dir* in pip's
+    own folder (:func:`_one_run_into`)."""
+    return hashlib.sha256(str(Path(target_dir).resolve()).encode("utf-8")).hexdigest()[:32]
+
+
+def tree_lock_file_is_there(target_dir) -> bool:
+    """Whether anything stands where the lock's file of the ``--target``
+    tree *target_dir* belongs, in pip's own folder. Each hold of the tree, a
+    pip run's or :func:`holding_tree`'s, opens that file before it changes
+    the tree, and nothing in Curio removes it. Makes nothing."""
+    return os.path.lexists(_pip_state(create=False) / f"{_tree_lock_name(target_dir)}.lock")
+
+
 @contextlib.contextmanager
 def _one_run_into(target_dir: Optional[str] = None):
     """Hold the environment a pip run changes, across threads and processes:
@@ -842,10 +856,7 @@ def _one_run_into(target_dir: Optional[str] = None):
 
     A thread that holds it already holds it on, so a rebuild's pip run inside
     the hold of its wipe (:func:`holding_tree`) does not wait for itself."""
-    if target_dir is None:
-        name = "interpreter"
-    else:
-        name = hashlib.sha256(str(Path(target_dir).resolve()).encode("utf-8")).hexdigest()[:32]
+    name = "interpreter" if target_dir is None else _tree_lock_name(target_dir)
     held = getattr(_holding, "names", None)
     if held is None:
         held = _holding.names = set()

@@ -29,7 +29,9 @@ it takes no lock and makes nothing.
 A lock's own file is not recorded, since another process may wait on it.
 Instead, a take-back of the libraries of an account that has no tree of its
 own, under per-user node environments, takes no lock, and so makes no lock's
-file (``libraries._no_libraries_there``).
+file (``libraries._no_libraries_there``), and neither does a removal of a
+package's dependency overlay where neither the overlay nor its lock's file
+is there (``backend_runtime._no_overlay_to_hold``).
 """
 
 from __future__ import annotations

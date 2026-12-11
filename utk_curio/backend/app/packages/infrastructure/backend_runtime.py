@@ -477,11 +477,34 @@ def holding_the_overlay(user_key: str, dir_name: str) -> contextlib.AbstractCont
     goes on as it is, and the removal stops before it changes the package
     (``test_user_node_envs.py``'s ``TestAnOverlayWhoseLockCannotBeTaken``).
     A thread that holds it already holds it on (``pip_runner.holding_tree``),
-    as :func:`remove_backend_residue` does inside such a removal. A malformed
-    *dir_name* raises ``PackageIdError`` (``store.package_dir``) before the
-    lock is taken."""
+    as :func:`remove_backend_residue` does inside such a removal. Of a
+    package that has no overlay, whose lock no build ever took, it holds
+    nothing (:func:`_no_overlay_to_hold`). A malformed *dir_name* raises
+    ``PackageIdError`` (``store.package_dir``) before the lock is taken."""
     package_dir(user_key, dir_name)
-    return pip_runner.holding_tree(overlay_dir_for(user_key, dir_name))
+    overlay = overlay_dir_for(user_key, dir_name)
+    if _no_overlay_to_hold(overlay):
+        return contextlib.nullcontext()
+    return pip_runner.holding_tree(overlay)
+
+
+def _no_overlay_to_hold(overlay: Path) -> bool:
+    """Whether a removal finds nothing to hold of the dependency overlay
+    *overlay*: nothing stands where it belongs, and no lock's file of it is
+    in pip's folder (``pip_runner.tree_lock_file_is_there``). The removal
+    then takes no lock, so it makes no lock's file for an overlay that never
+    was (``test_user_node_envs.py``'s ``TestARemovalOfAPackageWithNoOverlay``).
+
+    The lock's file is asked, not only the folder, since a build holds the
+    lock where no folder stands: a first build from before it makes the
+    folder, and a rebuild from its wipe until it makes the folder again
+    (:func:`_build_overlay`). A build opens the lock's file before it does
+    anything else, and nothing in Curio removes that file, so with neither
+    there no build holds the lock or waits for it, and one that begins later
+    comes after the removal, as it would once the removal let its hold go
+    (``test_package_backend_two_writers.py``'s
+    ``test_a_removal_waits_for_a_first_build_that_has_made_no_folder_yet``)."""
+    return not os.path.lexists(overlay) and not pip_runner.tree_lock_file_is_there(overlay)
 
 
 def _forget_the_left_overlay(left: left_behind.Left) -> None:
@@ -508,10 +531,15 @@ def take_back_overlay(user_key: str, dir_name: str) -> bool:
     (``libraries.take_back_what_was_left``), and until then no handler's call
     imports from it and a provision of the package builds it again
     (:func:`built_overlay`). An overlay it removes, or finds gone, leaves the
-    record (``test_user_node_envs.py``'s ``TestAnOverlayAnAddsTakeBackLeft``)."""
+    record (``test_user_node_envs.py``'s ``TestAnOverlayAnAddsTakeBackLeft``).
+    Where it finds nothing to hold (:func:`_no_overlay_to_hold`), it takes
+    no lock, and the overlay's entry leaves the record."""
     import shutil
 
     overlay = overlay_dir_for(user_key, dir_name)
+    if _no_overlay_to_hold(overlay):
+        _forget_the_left_overlay(left_behind.overlay_left(user_key, dir_name))
+        return False
     with contextlib.ExitStack() as held:
         try:
             held.enter_context(pip_runner.holding_tree(overlay))
