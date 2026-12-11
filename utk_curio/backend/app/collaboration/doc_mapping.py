@@ -290,6 +290,43 @@ def _keyed(entries: Any, key: str) -> Optional[list[tuple[str, dict]]]:
     return keyed
 
 
+#: What a write to the file alone puts before the name of a node field the
+#: layout gives a node for something else, and of one that starts with it,
+#: so a doc of its own holds the node (:func:`escaped`). No key of the
+#: layout's starts with it.
+ESCAPE = "~"
+
+
+def escaped(dataflow: Any) -> Any:
+    """The Trill *dataflow* with each node field the layout gives a node for
+    something else (one :func:`mappable` finds, such as ``place``), and each
+    that starts with :data:`ESCAPE`, named with :data:`ESCAPE` before its
+    name: a doc holds each node, no two of a node's fields share a name, and
+    :func:`unescaped` names them back. *dataflow* is left as it is."""
+    return _fields_renamed(dataflow, lambda name: ESCAPE + name if name not in _NODE and (
+        name in NODE_DOC_KEYS or name.startswith(ESCAPE)) else name)
+
+
+def unescaped(dataflow: Any) -> Any:
+    """The Trill *dataflow* a doc built from an :func:`escaped` one reads
+    back, each node field named back: :data:`ESCAPE` taken off the start of
+    each name that has it."""
+    return _fields_renamed(dataflow, lambda name: name[len(ESCAPE):] if name.startswith(ESCAPE) else name)
+
+
+def _fields_renamed(dataflow: Any, rename) -> Any:
+    """*dataflow* with each field of each of its nodes named by *rename*, in
+    its place."""
+    name = _field_of(_DATAFLOW, NODES)
+    nodes = dataflow.get(name) if isinstance(dataflow, dict) else None
+    if not isinstance(nodes, list):
+        return dataflow
+    return {**dataflow, name: [
+        {rename(field): value for field, value in node.items()} if isinstance(node, dict) else node
+        for node in nodes
+    ]}
+
+
 def dataflow_to_doc(dataflow: dict, doc: Doc, *, doc_id: str) -> None:
     """Write the Trill *dataflow* (a spec's ``dataflow`` object) into the empty
     *doc*, which is then named *doc_id*. Raises :class:`DocMappingError` for a
@@ -852,22 +889,6 @@ def adds_a_taken_widget(was: Any, now: Any, held: Any) -> bool:
     widget of a name *held*, the metadata the node holds, lists: one someone
     gave the node after the writer read it."""
     return bool((_widget_names(now) - _widget_names(was)) & _widget_names(held))
-
-
-def tied_change_refused(was: Any, now: Any, held: Any) -> bool:
-    """Whether the change of a node *tied* names, from *was* to *now*, two
-    Trill nodes, is refused over *held*, the node as it is held now, as
-    :func:`_change_node` refuses it in the doc: it adds a widget of a name
-    *held* lists, or it changes the node's code or metadata while *held*
-    holds other code than both. A write to the file alone judges it so
-    (``dataflow_docs._without_doc``)."""
-    if adds_a_taken_widget(_field(was, _NODE_METADATA), _field(now, _NODE_METADATA), _field(held, _NODE_METADATA)):
-        return True
-    code = _field(held, _CONTENT)
-    if same(code, _field(was, _CONTENT)) or same(code, _field(now, _CONTENT)):
-        return False
-    return not (same(_field(was, _CONTENT), _field(now, _CONTENT))
-                and same(_field(was, _NODE_METADATA), _field(now, _NODE_METADATA)))
 
 
 def _named_and_gone(nodes: Map, named: frozenset, base: Any, target: Any) -> list[str]:

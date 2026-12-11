@@ -322,7 +322,7 @@ def test_a_put_keeps_a_node_added_after_what_it_read(room, alone):
     assert alone == ["edit", "save"], alone
     assert written.wrote, written
     on_disk = room.on_disk()["dataflow"]
-    assert _ids(on_disk["nodes"]) == ["chart", "loader", "note", "table"], "the PUT took out a node added after its read"
+    assert _ids(on_disk["nodes"]) == ["chart", "loader", "note", "table"], "the PUT took out a node added since"
     assert _node(on_disk, "loader")["x"] == 50 and _node(on_disk, "chart")["place"] == "here"
 
 

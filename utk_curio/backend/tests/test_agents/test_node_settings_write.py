@@ -583,8 +583,9 @@ class TestAChangeToANodeRemovedMeanwhile:
     def test_a_write_to_the_file_alone_is_refused_too_and_the_node_stays_out(
         self, client, user_and_token, tmp_curio, monkeypatch,
     ):
-        """The write to the file alone takes the writer's list of nodes whole,
-        so the node removed meanwhile would come back with the change."""
+        """The write to the file alone makes the doc's merge against the file,
+        so it refuses the change as the doc does, and the node removed
+        meanwhile does not come back with it."""
         from utk_curio.backend.tests.test_agents.test_agent_changes import _to_the_file_alone
 
         user, token = user_and_token

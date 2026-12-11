@@ -1677,12 +1677,7 @@ def _written(entry: _OpenDoc, file: "storage.SpecFile", spec: dict, *,
     holds it (:func:`_mark_written`). A pointer write that fails before
     the file's writes nothing; one that fails after it leaves an open able
     to tell the file for the doc's own write (:func:`_base_at_open`)."""
-    out = _writable(spec)
-    out["dataflow"] = _as_the_file_holds(
-        doc_mapping.doc_to_dataflow(entry.doc), _dataflow_of(file.spec), _dataflow_of(spec),
-    )
-    if history:
-        out.update(history)
+    out = _spec_to_write(spec, doc_mapping.doc_to_dataflow(entry.doc), _dataflow_of(file.spec), history)
     place = _log_place(entry)
     _write_pointer(entry, writing=place)
     storage.write_spec(entry.user_key, entry.project_id, out)
@@ -1695,6 +1690,19 @@ def _written(entry: _OpenDoc, file: "storage.SpecFile", spec: dict, *,
             entry.idle_since = _clock()  # leaves memory a while after its last write
 
 
+def _spec_to_write(spec: dict, dataflow: dict, on_file: dict, history: Optional[dict]) -> dict:
+    """What a write puts in ``spec.trill.json``: *spec*, what the file holds
+    with a writer's changes beside the doc merged in (:func:`_merged_beside`),
+    its dataflow *dataflow*, a doc's, as the file holds it (*on_file*, the
+    file's dataflow, :func:`_as_the_file_holds`), and the history sections
+    *history* puts on record."""
+    out = _writable(spec)
+    out["dataflow"] = _as_the_file_holds(dataflow, on_file, _dataflow_of(spec))
+    if history:
+        out.update(history)
+    return out
+
+
 def _as_the_file_holds(dataflow: dict, on_file: dict, beside: dict) -> dict:
     """The dataflow to write: *dataflow*, the doc's, as the file holds it
     (*on_file*, the file's whole dataflow), with the sections *beside* keeps
@@ -1703,24 +1711,24 @@ def _as_the_file_holds(dataflow: dict, on_file: dict, beside: dict) -> dict:
     scenario likewise: a node the doc reads back in another form (an empty
     ``metadata`` left out, its fields in the layout's order) keeps the file's
     form until it changes. New fields come after, and a list the file leaves
-    out, which the doc reads back empty, stays out."""
+    out, which the doc reads back empty, stays out. The file is read back with
+    each node field the layout gives a node for something else under a name
+    of its own (``doc_mapping.escaped``), as a write to the file alone holds
+    it (:func:`_without_doc`)."""
     held = doc_mapping.owned(on_file)
-    try:
-        normal = _normalized(held)
-    except doc_mapping.DocMappingError:
-        normal = None
+    normal = doc_mapping.unescaped(_normalized(doc_mapping.escaped(held)))
     out: dict = {}
     for name in on_file:
         if name in doc_mapping.OUTSIDE_THE_DOC:
             if name in beside:
                 out[name] = beside[name]
         elif name in dataflow:
-            out[name] = dataflow[name] if normal is None else _field_as_the_file_holds(
+            out[name] = _field_as_the_file_holds(
                 name, dataflow[name], held[name], normal.get(name, doc_mapping.MISSING),
             )
     for name, value in dataflow.items():
         if name not in out and not (
-            name not in held and normal is not None and doc_mapping.same(normal.get(name, doc_mapping.MISSING), value)
+            name not in held and doc_mapping.same(normal.get(name, doc_mapping.MISSING), value)
         ):
             out[name] = value
     for name in sorted(doc_mapping.OUTSIDE_THE_DOC):
@@ -2205,8 +2213,7 @@ class Written(NamedTuple):
     #: names, its metadata; for a node *tied* names, a widget of a name the
     #: writer adds, so neither its code nor its metadata landed; and, for a
     #: node *tied* or *standing* names, its removal. A write to the file alone
-    #: refuses only nodes *tied* or *standing* names, the same way, each left
-    #: as the file holds it, or out (:func:`_without_doc`).
+    #: refuses the same nodes, against the file (:func:`_without_doc`).
     refused: tuple = ()
     #: The connections the writer drew that did not land: an end of each was
     #: a node someone removed before the write.
@@ -2290,9 +2297,7 @@ def write(user_key: str, project_id: str, spec: Live, actor: Actor, *,
       transaction: refused, the node keeps both. A tied node is refused too
       where it took a widget of a name the writer adds, or was removed, after
       the writer read it, and so is a node *standing* names where it was
-      removed. Any other change lands as a person's does. A write the doc
-      has no place for refuses a node *tied* or *standing* names the same
-      way, against the file (:func:`_without_doc`).
+      removed. Any other change lands as a person's does.
     * A connection the writer drew lands only where the doc still holds both
       its ends, checked in the same transaction: one to a node someone
       removed after the writer read the dataflow is taken out there, and is
@@ -2302,12 +2307,15 @@ def write(user_key: str, project_id: str, spec: Live, actor: Actor, *,
       the tab is told (:func:`_drop_dangling_connections`).
     * A field of the dataflow *checked* names, such as its goal, lands as a
       node's code does: only while the doc still holds what the writer was
-      handed, checked in the same transaction, or, for a write the doc has
-      no place for, while the file still does (:func:`_without_doc`).
-      Otherwise the doc, or the file, keeps its own and the field is in
-      :attr:`Written.kept`; *on_kept*, given, is called with those names
-      before the file is written, as *on_refused* is. Any other field lands
-      as a person's change to it does.
+      handed, checked in the same transaction. Otherwise the doc keeps its
+      own and the field is in :attr:`Written.kept`; *on_kept*, given, is
+      called with those names before the file is written, as *on_refused*
+      is. Any other field lands as a person's change to it does.
+    * A write the doc's layout has no place for (a node field named as a
+      key the layout gives a node for something else, such as ``place``) is
+      the same merge, in a doc of its own built from the file, written to
+      the file alone, so each check above is made against the file
+      (:func:`_without_doc`).
     * The agents' sections are written beside the doc
       (:func:`_merged_beside`). A change to them alone is written to the file
       alone: a tab gets none of it, and the doc reads the file's next
@@ -2573,18 +2581,19 @@ def _write(user_key: str, project_id: str, base: dict, mine, actor: Actor, *,
            standing: Iterable[str] = ()) -> Written:
     """What :func:`write` and :func:`put` write: the change from *base* to
     *mine*, under the spec lock, the nodes *tied* and *standing* name as
-    :func:`write` says. A write to the file alone (:func:`_without_doc`)
-    takes each node whole, its code with its metadata, but a node *tied* or
-    *standing* names that it refuses. A connection it leaves pointing at a node
-    the doc no longer holds, one it draws or one a tab drew to a node it
-    removes, is taken out in its own transaction
-    (:func:`_drop_dangling_connections`). Refused in a process that does not
-    own the dataflow (``owner_guard.NotTheOwner``), whatever it changes: the
-    owner's doc and tabs must have it."""
+    :func:`write` says. A connection it leaves pointing at a node the doc no
+    longer holds, one it draws or one a tab drew to a node it removes, is
+    taken out in its own transaction (:func:`_drop_dangling_connections`). A
+    write the doc's layout has no place for is the same merge, in a doc of
+    its own, to the file alone (:func:`_without_doc`). Refused in a process
+    that does not own the dataflow (``owner_guard.NotTheOwner``), whatever it
+    changes: the owner's doc and tabs must have it."""
     owner_guard.refuse(project_id, what="a write to it")
     if not _has_spec(user_key, project_id):
         return Written(False)
-    checked = tuple(checked)  # read again by _without_doc after a DocMappingError
+    # Read again by _without_doc after a DocMappingError.
+    checked, tied, standing = tuple(checked), tuple(tied), tuple(standing)
+    hooks = {"on_refused": on_refused, "on_dropped": on_dropped, "on_kept": on_kept}
     with _spec_lock(user_key, project_id):
         # Every writer's scenarios land in sets, as the canvas writes them, and
         # the writer's own spec holds them so after its write.
@@ -2592,8 +2601,7 @@ def _write(user_key: str, project_id: str, base: dict, mine, actor: Actor, *,
         project_scenarios.normalize_spec_scenarios(theirs, keep_empty=True)
         if not doc_mapping.mappable(doc_mapping.owned(_dataflow_of(theirs))):
             return _without_doc(user_key, project_id, base, mine, history, actor, backfilled,
-                                checked=checked, on_kept=on_kept, tied=tied, standing=standing,
-                                on_refused=on_refused)
+                                checked=checked, tied=tied, standing=standing, **hooks)
         if doc_mapping.same(doc_mapping.owned(_dataflow_of(base)), doc_mapping.owned(_dataflow_of(theirs))):
             # Nothing the doc holds: the sections beside it, to the file alone.
             file = storage.read_spec_file(user_key, project_id)
@@ -2637,33 +2645,43 @@ def _write(user_key: str, project_id: str, base: dict, mine, actor: Actor, *,
                     _commit(entry, skip_sid=None, origin=actor if own else TAKEN_IN_ORIGIN,
                             point=point if own else None)
                 _tell(notices)
-                if refused:
-                    for node_id in refused:
-                        logger.info("dataflow %s: node %s changed while %s worked; the doc's stays",
-                                    project_id, node_id, actor.what or actor.kind)
-                    if on_refused is not None:
-                        on_refused(refused)
-                if dropped:
-                    logger.info("dataflow %s: %s drew %d connection(s) to a node removed meanwhile; none landed",
-                                project_id, actor.what or actor.kind, len(dropped))
-                    if on_dropped is not None:
-                        on_dropped(dropped)
-                if kept:
-                    logger.info("dataflow %s: %s changed while %s worked; the doc's stays",
-                                project_id, ", ".join(kept), actor.what or actor.kind)
-                    if on_kept is not None:
-                        on_kept(tuple(kept))
-                if ((refused and on_refused is not None) or (dropped and on_dropped is not None)
-                        or (kept and on_kept is not None)):
+                written = Written(True, refused, dropped, tuple(kept))
+                if _tell_the_writer(project_id, actor, written, "the doc's", **hooks):
                     theirs = _writable(mine)
                 _written_once_logged(entry, file, _merged_beside(file.spec, base, theirs), history=history)
-                return Written(True, refused, dropped, tuple(kept))
+                return written
         except _NoDataflow:
             return Written(False)
         except doc_mapping.DocMappingError:
             return _without_doc(user_key, project_id, base, mine, history, actor, backfilled,
-                                checked=checked, on_kept=on_kept, tied=tied, standing=standing,
-                                on_refused=on_refused)
+                                checked=checked, tied=tied, standing=standing, **hooks)
+
+
+def _tell_the_writer(project_id: str, actor: Actor, written: Written, held: str, *,
+                     on_refused: Optional[Callable[[tuple], None]],
+                     on_dropped: Optional[Callable[[tuple], None]],
+                     on_kept: Optional[Callable[[tuple], None]]) -> bool:
+    """Log what of a writer's change did not land, and call the writer's hook
+    for each part of it, before the file is written, as :func:`write` says:
+    the nodes *written* refused, the connections it dropped and the checked
+    fields *held*, the doc's or the file's, kept. Whether a hook was called,
+    after which the writer's spec is read again, as a hook may change what it
+    writes beside the doc."""
+    what = actor.what or actor.kind
+    for node_id in written.refused:
+        logger.info("dataflow %s: node %s changed while %s worked; %s stays", project_id, node_id, what, held)
+    if written.dropped:
+        logger.info("dataflow %s: %s drew %d connection(s) to a node removed meanwhile; none landed",
+                    project_id, what, len(written.dropped))
+    if written.kept:
+        logger.info("dataflow %s: %s changed while %s worked; %s stays",
+                    project_id, ", ".join(written.kept), what, held)
+    called = False
+    for ids, hook in ((written.refused, on_refused), (written.dropped, on_dropped), (written.kept, on_kept)):
+        if ids and hook is not None:
+            hook(ids)
+            called = True
+    return called
 
 
 def _written_once_logged(entry: _OpenDoc, file: "storage.SpecFile", spec: dict, *,
@@ -2703,24 +2721,29 @@ def _only_the_file_keeps(spec: dict) -> dict:
 
 def _without_doc(user_key: str, project_id: str, base: dict, mine, history: Optional[dict],
                  actor: Actor, backfilled: Iterable[str] = (), *, checked: Iterable[str] = (),
-                 on_kept: Optional[Callable[[tuple], None]] = None, tied: Iterable[str] = (),
-                 standing: Iterable[str] = (),
-                 on_refused: Optional[Callable[[tuple], None]] = None) -> Written:
-    """A write the doc has no place for (``doc_mapping.DocMappingError``),
-    made to the file alone as before the doc: each member the writer changed
-    in *mine*, its spec, is the writer's, *actor* its maker for the record of
-    what the owner put in (``owner_uses.py``), *backfilled* as :func:`write`
-    says. A field of the dataflow *checked* names lands only while the file
-    still holds what the writer was handed, read under the spec lock the
-    write holds: otherwise the file keeps its own, and the field is in
-    :attr:`Written.kept`, *on_kept* called with those names before the file
-    is written, as :func:`write` says. A node *tied* or *standing* names is
-    refused as the doc's write refuses it, judged against the file
-    (:func:`_refused_off_the_doc`): nothing of the writer's change to it is
-    written, and it is in :attr:`Written.refused`, *on_refused* called with
-    those ids before the file is written, as :func:`write` says. The doc is
-    forgotten, so it is built anew from the file when it next opens, which
-    says why no tab can sync it."""
+                 tied: Iterable[str] = (), standing: Iterable[str] = (),
+                 on_refused: Optional[Callable[[tuple], None]] = None,
+                 on_dropped: Optional[Callable[[tuple], None]] = None,
+                 on_kept: Optional[Callable[[tuple], None]] = None) -> Written:
+    """A write the doc's layout has no place for (``doc_mapping.mappable``),
+    to the file alone: the merge a write to the doc makes, in a doc of its
+    own built from the file, read under the spec lock the write holds, which
+    no tab syncs and no log keeps. Each node field the layout gives a node for
+    something else, such as ``place``, is held there under a name of its own
+    and written back under its own (``doc_mapping.escaped``). So the writer's
+    change from *base* to *mine*, its spec, lands as :func:`write` says, the
+    file in the doc's place: a node's code only where the file still holds
+    the code the writer read, a node *tied* or *standing* names and a field
+    *checked* names likewise, a node removed meanwhile left out, and what
+    anyone changed meanwhile as it is. A connection the writer drew to a
+    node that is gone does not land, and one a write leaves pointing at a
+    node it removes is taken out, as the doc's rule takes it out
+    (:func:`_drop_dangling_connections`). *on_refused*, *on_dropped* and
+    *on_kept* are called before the file is written, as :func:`write` says;
+    *actor* is the writer for the record of what the owner put in
+    (``owner_uses.py``), *backfilled* as :func:`write` says. The dataflow's
+    doc is forgotten, so it is built anew from the file when it next opens,
+    which says why no tab can sync it."""
     logger.warning("dataflow %s: a write the doc's layout has no place for is written to the file alone",
                    project_id)
     entry = _open_entry(project_id)
@@ -2731,82 +2754,30 @@ def _without_doc(user_key: str, project_id: str, base: dict, mine, history: Opti
     if not isinstance(file.spec, dict):
         return Written(False)
     theirs = _in_sets(_writable(mine))
-    was, now, held = _dataflow_of(base), _dataflow_of(theirs), _dataflow_of(file.spec)
-    # Each checked field the writer changed that the file no longer holds as it was handed.
-    stays = [name for name in dict.fromkeys(checked)
-             if not doc_mapping.same(_member(was, name), _member(now, name))
-             and not doc_mapping.same(_member(held, name), _member(was, name))]
-    kept = tuple(name for name in stays if not doc_mapping.same(_member(held, name), _member(now, name)))
-    refused = _refused_off_the_doc(was, now, held, frozenset(tied), frozenset(standing))
-    if refused:
-        logger.info("dataflow %s: node %s changed while %s worked; the file's stays",
-                    project_id, ", ".join(refused), actor.what or actor.kind)
-        if on_refused is not None:
-            on_refused(refused)
-    if kept:
-        logger.info("dataflow %s: %s changed while %s worked; the file's stays",
-                    project_id, ", ".join(kept), actor.what or actor.kind)
-        if on_kept is not None:
-            on_kept(kept)
-    if (refused and on_refused is not None) or (kept and on_kept is not None):
+    doc = doc_mapping.new_doc()
+    doc_mapping.dataflow_to_doc(doc_mapping.escaped(_owned(_in_sets(file.spec))), doc, doc_id="file-alone")
+    graph = _graph_keys(doc)
+    kept: list[str] = []
+    with doc.transaction():
+        refused = tuple(doc_mapping.apply_dataflow(
+            doc, doc_mapping.escaped(_owned(base)), doc_mapping.escaped(_owned(theirs)),
+            checked=checked, kept=kept, tied=tied, standing=standing,
+        ))
+        dropped = tuple(_dangling(doc, _drawn(base, theirs)))
+        _take_out(doc, dropped)
+        if _graph_keys(doc) != graph:
+            _take_out(doc, tuple(_dangling(doc)))
+    written = Written(True, refused, dropped, tuple(kept))
+    if _tell_the_writer(project_id, actor, written, "the file's", on_refused=on_refused, on_dropped=on_dropped,
+                        on_kept=on_kept):
         theirs = _in_sets(_writable(mine))
-    if refused:
-        theirs = _refused_left_out(theirs, base, file.spec, refused)
-    out = _merged_beside(file.spec, base, theirs, every_field=True, leave=stays)
-    if history:
-        out.update(history)
+    out = _spec_to_write(_merged_beside(file.spec, base, theirs),
+                         doc_mapping.unescaped(doc_mapping.doc_to_dataflow(doc)), _dataflow_of(file.spec), history)
     storage.write_spec(user_key, project_id, out)
     owner_uses.changed(user_key, project_id, owner_uses.entries(_dataflow_of(file.spec)),
                        owner_uses.entries(_dataflow_of(out)), by_owner=_by_its_owner(user_key, actor),
                        backfilled=backfilled)
-    return Written(True, refused=refused, kept=kept)
-
-
-def _node_key(node) -> Optional[str]:
-    """A node's id, the key of a dataflow's list of nodes."""
-    node_id = node.get("id") if isinstance(node, dict) else None
-    return node_id if isinstance(node_id, str) else None
-
-
-def _refused_off_the_doc(was: dict, now: dict, held: dict, tied: frozenset, standing: frozenset) -> tuple:
-    """The nodes a write to the file alone refuses (:func:`_without_doc`):
-    of those *tied* or *standing* names that the writer changed from *was* to
-    *now*, two dataflows, each the file, *held*, no longer holds, and each
-    *tied* names whose change the doc would refuse over the file's node
-    (``doc_mapping.tied_change_refused``). None where a list of nodes cannot
-    be keyed by id, which leaves the write as it was before the check."""
-    named = tied | standing
-    if not named:
-        return ()
-    before, after, on_file = (_keyed_by(flow.get("nodes"), _node_key) for flow in (was, now, held))
-    if before is None or after is None or on_file is None:
-        return ()
-    return tuple(
-        node_id for node_id in sorted(named)
-        if node_id in before and node_id in after and not doc_mapping.same(before[node_id], after[node_id])
-        and (node_id not in on_file or (
-            node_id in tied and doc_mapping.tied_change_refused(before[node_id], after[node_id], on_file[node_id])))
-    )
-
-
-def _refused_left_out(theirs: dict, base: dict, on_file: dict, refused: tuple) -> dict:
-    """*theirs*, a writer's spec for a write to the file alone, with nothing
-    of its change to each node *refused* names: each as *base* held it, so a
-    write that changed no other node leaves the file's nodes as they are. A
-    writer that changed other nodes too has its list of nodes written whole
-    (:func:`_merged_beside`), in which each refused node is the file's, from
-    *on_file*, or left out where the file holds none."""
-    nodes = _dataflow_of(theirs).get("nodes")
-    before = _keyed_by(_dataflow_of(base).get("nodes"), _node_key)
-    if not isinstance(nodes, list) or before is None:
-        return theirs
-    refused = frozenset(refused)
-    out = [copy.deepcopy(before[_node_key(node)]) if _node_key(node) in refused else node for node in nodes]
-    if not doc_mapping.same(out, _member(_dataflow_of(base), "nodes")):
-        held = _keyed_by(_dataflow_of(on_file).get("nodes"), _node_key) or {}
-        out = [copy.deepcopy(held[_node_key(node)]) if _node_key(node) in refused else node
-               for node in out if _node_key(node) not in refused or _node_key(node) in held]
-    return {**theirs, "dataflow": {**_dataflow_of(theirs), "nodes": out}}
+    return written
 
 
 #: The sections beside the doc whose entries a write merges one by one, and
@@ -2817,17 +2788,13 @@ _SECTION_KEYS: dict[str, Callable] = {
 }
 
 
-def _merged_beside(on_file: dict, base: dict, mine: dict, *, every_field: bool = False,
-                   leave: Iterable[str] = ()) -> dict:
+def _merged_beside(on_file: dict, base: dict, mine: dict) -> dict:
     """What the file holds, with what a writer changed from *base* to *mine*
     outside the doc merged in: each top-level member but the dataflow and the
     history, and each section of the dataflow kept beside the doc
     (``doc_mapping.OUTSIDE_THE_DOC``), the agents' attachments one by one. A
     member the writer changed is the writer's, and one it left alone stays as
-    the file has it. *every_field*: each field of the dataflow is merged so,
-    for a write made without the doc, but those *leave* names, which stay as
-    the file has them."""
-    leave = frozenset(leave)
+    the file has it."""
     out = _writable(on_file)
     for key in dict.fromkeys([*base, *mine]):
         if key in storage.HISTORY_KEYS or key == "dataflow":
@@ -2841,10 +2808,9 @@ def _merged_beside(on_file: dict, base: dict, mine: dict, *, every_field: bool =
             out[key] = after
     dataflow = dict(_dataflow_of(out))
     was, now = _dataflow_of(base), _dataflow_of(mine)
-    names = dict.fromkeys([*was, *now]) if every_field else sorted(doc_mapping.OUTSIDE_THE_DOC)
-    for name in names:
+    for name in sorted(doc_mapping.OUTSIDE_THE_DOC):
         before, after = _member(was, name), _member(now, name)
-        if name in leave or doc_mapping.same(before, after):
+        if doc_mapping.same(before, after):
             continue
         if after is doc_mapping.MISSING:
             dataflow.pop(name, None)
