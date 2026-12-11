@@ -627,11 +627,6 @@ def _entry_out(rules: dict, entry_id: str, entry: Any) -> Any:
     return out
 
 
-def node_ids(doc: Doc) -> Iterable[str]:
-    """The ids of *doc*'s nodes, in order."""
-    return _ordered(doc.get("nodeOrder", type=Array), doc.get("nodes", type=Map))
-
-
 # ---------------------------------------------------------------------------
 # A change between two Trills, made on a doc
 # ---------------------------------------------------------------------------

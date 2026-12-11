@@ -2743,7 +2743,8 @@ def _without_doc(user_key: str, project_id: str, base: dict, mine, history: Opti
     *actor* is the writer for the record of what the owner put in
     (``owner_uses.py``), *backfilled* as :func:`write` says. The dataflow's
     doc, if open, first writes what its tabs changed that the file does not
-    hold yet (:func:`_flush`), so the merge keeps it, and is then let go.
+    hold yet and ends its typing under way, so the merge keeps both, and is
+    then let go (:func:`_let_go_written`).
     While the file holds such a field, no doc can be built from it: a tab's
     start is refused (``unmappable``). Once a write takes the field out, the
     doc's next open builds it anew from the file."""
@@ -2751,11 +2752,7 @@ def _without_doc(user_key: str, project_id: str, base: dict, mine, history: Opti
                    project_id)
     entry = _open_entry(project_id)
     if entry is not None:
-        with entry.lock:
-            # What its tabs changed that the file does not hold yet goes to the
-            # file first, as the doc's own save writes it, so the merge keeps it.
-            _flush(entry)
-            _discard(entry)
+        _let_go_written(entry, user_key)
     _drop_pointer(user_key, project_id)
     file = storage.read_spec_file(user_key, project_id)
     if not isinstance(file.spec, dict):
@@ -2785,6 +2782,22 @@ def _without_doc(user_key: str, project_id: str, base: dict, mine, history: Opti
                        owner_uses.entries(_dataflow_of(out)), by_owner=_by_its_owner(user_key, actor),
                        backfilled=backfilled)
     return written
+
+
+def _let_go_written(entry: _OpenDoc, user_key: str) -> None:
+    """Let the open doc *entry* go for a write to the file alone
+    (:func:`_without_doc`), under the spec lock that write holds: what its
+    tabs changed that the file does not hold yet is written first, as the
+    doc's own save writes it (:func:`_flush`), and its typing under way ends
+    as a point, as it does when a doc closes (:func:`_close`), so the write's
+    merge keeps both. A doc of another account's dataflow by that id is let
+    go writing nothing, as :func:`_held` lets it go."""
+    with entry.lock:
+        if entry.user_key == str(user_key):
+            _flush(entry)
+            if not entry.closed:
+                history.close_typing(entry)
+        _discard(entry)
 
 
 #: The sections beside the doc whose entries a write merges one by one, and
