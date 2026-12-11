@@ -28,7 +28,6 @@ toolchain version → byte-identical bundles.
 
 from __future__ import annotations
 
-import io
 import logging
 import os
 import subprocess
@@ -38,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from utk_curio.backend.app.common import safe_archive
 from utk_curio.backend.app.packages.builder.deps import RUNTIME_EXTERNALS
 from utk_curio.backend.app.packages.infrastructure.workspace import system_path_env
 from utk_curio.backend.app.packages.builder.models import PackageBuildRequest
@@ -65,6 +65,12 @@ _EXTERNAL_SHIMS: dict[str, str] = {
 # per-file/total posture; a dependency is code + small assets, never data).
 _MAX_TAR_MEMBER_BYTES = 8 * 1024 * 1024
 _MAX_TAR_TOTAL_BYTES = 64 * 1024 * 1024
+#: The most bytes a dependency tarball's tar may hold once its gzip is
+#: decompressed: its files, within :data:`_MAX_TAR_TOTAL_BYTES`, and as much
+#: again for their headers. The tar reader holds each header whole in
+#: memory, a PAX header among them, so the tar is bounded before it is read
+#: (:func:`_tar_of`).
+_MAX_TAR_STREAM_BYTES = 2 * _MAX_TAR_TOTAL_BYTES
 
 
 class CompileError(ValueError):
@@ -122,12 +128,30 @@ def _module_dir(node_modules: Path, name: str) -> Path:
     return target
 
 
-def _extract_tarball(data: bytes, dest: Path) -> None:
-    """Extract one npm tarball safely: regular files only, no links, no
-    traversal, the conventional ``package/`` prefix stripped, size caps."""
+def _tar_of(name: str, cached: Path, target: Path) -> Path:
+    """The tar of dependency *name*'s cached tarball *cached*: its gzip
+    decompressed at *target*, up to :data:`_MAX_TAR_STREAM_BYTES` and
+    refused past them (``safe_archive.gunzip``); or *cached* itself when it
+    is no gzip, a tar no bigger than its fetch."""
+    with open(cached, "rb") as handle:
+        head = handle.read(len(safe_archive.GZIP_MAGIC))
+    if head != safe_archive.GZIP_MAGIC:
+        return cached
+    caps = safe_archive.Caps(max_member_bytes=_MAX_TAR_STREAM_BYTES, max_total_bytes=_MAX_TAR_STREAM_BYTES)
+    try:
+        safe_archive.gunzip(cached, target, caps, name=name)
+    except safe_archive.ArchiveRefused as exc:
+        raise CompileError(f"cached dependency tarball is refused: {exc}") from exc
+    return target
+
+
+def _extract_tarball(tar: Path, dest: Path) -> None:
+    """Extract one npm tarball's tar, *tar* (:func:`_tar_of`), safely:
+    regular files only, no links, no traversal, the conventional
+    ``package/`` prefix stripped, size caps."""
     total = 0
     try:
-        tf = tarfile.open(fileobj=io.BytesIO(data), mode="r:*")
+        tf = tarfile.open(tar, mode="r:")
     except tarfile.TarError as exc:
         raise CompileError(f"cached dependency tarball is unreadable: {exc}") from exc
     with tf:
@@ -194,7 +218,12 @@ def materialize_node_modules(
             raise CompileError(f"lock entry {name!r} cached tarball is missing")
         dest = _module_dir(node_modules, name)
         dest.mkdir(parents=True, exist_ok=True)
-        _extract_tarball(cached.read_bytes(), dest)
+        tar = _tar_of(name, cached, workspace.root / f"dependency-{len(materialized):06d}.tar")
+        try:
+            _extract_tarball(tar, dest)
+        finally:
+            if tar != cached:
+                tar.unlink(missing_ok=True)
         materialized.append(name)
     return materialized
 

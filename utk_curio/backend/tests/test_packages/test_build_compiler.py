@@ -307,3 +307,27 @@ class TestMaterializationSafety:
                 materialize_node_modules(ws, lock)
         finally:
             destroy_workspace(ws)
+
+    def test_a_tarball_whose_tar_runs_past_its_bound_once_decompressed_is_refused(self, monkeypatch):
+        """A dependency tarball whose gzip decompresses to more than
+        ``_MAX_TAR_STREAM_BYTES`` is refused before its tar is read, as one
+        whose one small file carries a PAX header far bigger than it: the tar
+        reader would hold that header whole in memory."""
+        from utk_curio.backend.app.packages.builder import compiler as build_compiler
+
+        monkeypatch.setattr(build_compiler, "_MAX_TAR_STREAM_BYTES", 64 * 1024, raising=False)
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.PAX_FORMAT) as tf:
+            info = tarfile.TarInfo("package/index.js")
+            info.pax_headers = {"comment": "x" * (256 * 1024)}
+            body = b"module.exports = 1;\n"
+            info.size = len(body)
+            tf.addfile(info, io.BytesIO(body))
+        ws, lock = self._workspace_with_cache("padded", buf.getvalue(), "js/padded/1.tgz")
+        try:
+            with pytest.raises(CompileError, match="unpacks to more than 65,536 bytes"):
+                materialize_node_modules(ws, lock)
+            assert not (ws.work_dir / "node_modules" / "padded" / "index.js").exists()
+            assert sorted(path.name for path in ws.root.iterdir()) == ["cache", "input", "output", "work"]
+        finally:
+            destroy_workspace(ws)
