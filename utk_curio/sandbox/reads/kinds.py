@@ -118,14 +118,14 @@ def js_result(values, options, folder):
     Its value, when the line holds one, is written as JSON
     (``reads.RESULT_VALUE_FILE``), which the server keeps unparsed when it
     is a list or dict. None, with no file, for text that is no JSON
-    object."""
+    object, such as JSON nested too deep to read."""
     from utk_curio.sandbox.reads import RESULT_VALUE_FILE, geo_open, written_now
 
     geo_open.require("json")
     try:
         with open(values[0], encoding="utf-8") as handle:
             run_result = json.load(handle)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None, []
     if not isinstance(run_result, dict):
         return None, []
@@ -162,8 +162,8 @@ def json_wrapper(values, options, folder):
     *values* holds reads beside it, when it is an ``outputs`` wrapper: the
     outputs it names, and whether an element it holds itself holds a
     Python node's raster (``stored_inputs.wrapper_refs``); None for any
-    other value and for text that is no JSON. Only that answer leaves the
-    read; the value is parsed here."""
+    other value and for text that is no JSON, or JSON nested too deep to
+    read. Only that answer leaves the read; the value is parsed here."""
     from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util.stored_inputs import wrapper_refs
 
@@ -171,7 +171,7 @@ def json_wrapper(values, options, folder):
     try:
         with open(values[0], encoding="utf-8") as handle:
             value = json.load(handle)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None, []
     return wrapper_refs(value), []
 

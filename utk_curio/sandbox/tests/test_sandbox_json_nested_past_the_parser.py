@@ -1,0 +1,133 @@
+"""JSON nested deeper than Python's parser takes is read in the sandbox as
+JSON that does not parse.
+
+``json.loads`` raises ``RecursionError``, not ``JSONDecodeError``, for JSON
+nested past about 10,000 levels (Python 3.12). Each read below takes it as it
+takes JSON that does not parse: a JavaScript node's result line and a stored
+wrapper read in a read of their own answer None, a staged saved bundle is a
+missing output, a model's manifest is one that cannot be read, in words, and
+a geo key, a decode sidecar and a cell of JSON text name nothing. The zygote
+answers a request line nested so as a malformed request and keeps serving
+(``test_isolation_linux.py``).
+"""
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+#: JSON nested 200,000 deep, past what Python's parser takes.
+PAST_THE_PARSER = "[" * 200_000 + "]" * 200_000
+
+#: A run's own folder (``media_dirs.kept_media_name``), a collection, and
+#: two of its files' ids.
+RUN = "k" + "0123456789abcdef" * 2
+COLLECTION = "imported.x0123456789ab"
+FILE_ID = "0123456789abcdef"
+OTHER_FILE_ID = "fedcba9876543210"
+
+
+def _url(file_id: str) -> str:
+    """A media URL of the frame *file_id* derived in the run's folder RUN."""
+    return f"/api/datasets/{COLLECTION}/media/{file_id}?variant=original&kept={RUN}"
+
+
+@pytest.fixture
+def here(workspace, monkeypatch):
+    """A store of the test's own, its reads made in this process."""
+    from utk_curio.sandbox.app import api
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    monkeypatch.setattr(api, "_isolation_state", False)
+    return workspace
+
+
+@pytest.mark.parametrize("kind", ["js.result", "json.wrapper"])
+def test_a_read_of_json_nested_deeper_than_it_parses_answers_none(here, kind):
+    from utk_curio.sandbox import reads
+
+    result = reads.read(kind, [reads.bytes_file(('{"value": ' + PAST_THE_PARSER + "}").encode("utf-8"))])
+    try:
+        assert result.json is None
+        assert result.files == []
+    finally:
+        result.close()
+
+
+def test_a_saved_bundle_json_nested_deeper_than_json_parses_is_a_missing_output(tmp_path):
+    from utk_curio.sandbox.util.staging import _stage_saved_bundle
+
+    bundle = tmp_path / "bundle.json"
+    bundle.write_text(PAST_THE_PARSER, encoding="utf-8")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+
+    with pytest.raises(KeyError) as missing:
+        _stage_saved_bundle(bundle, str(scratch), name="1700000000010_cafe0010", slot="input_0")
+
+    assert missing.value.args == ("No artifact with id 1700000000010_cafe0010",)
+
+
+def test_a_stored_wrapper_nested_deeper_than_json_parses_is_no_wrapper():
+    """It may name outputs as its bytes tell, so it is parsed here."""
+    from utk_curio.sandbox.util.staging import WRAPPER_PARSED_HERE, _wrapper_in, _wrapper_refs
+
+    held = ('{"outputs": ' + PAST_THE_PARSER + "}").encode("utf-8")
+    assert len(held) <= WRAPPER_PARSED_HERE
+
+    assert _wrapper_in(held) is None
+    assert _wrapper_refs(held=held) is None
+
+
+def test_a_models_manifest_nested_deeper_than_json_parses_is_refused_in_words(tmp_path):
+    from utk_curio.sandbox.util.catalog_helpers import CurioModel
+
+    (tmp_path / "manifest.json").write_text(PAST_THE_PARSER, encoding="utf-8")
+
+    with pytest.raises(RuntimeError) as refused:
+        CurioModel("model.test.deep", str(tmp_path))
+
+    assert type(refused.value) is RuntimeError
+    assert str(refused.value).startswith("Model 'model.test.deep' has no readable manifest: ")
+
+
+def test_a_remote_files_geo_key_nested_deeper_than_json_parses_is_no_geo_key():
+    from utk_curio.sandbox.reads.remote_parquet import geo_of
+
+    assert geo_of(SimpleNamespace(metadata={b"geo": PAST_THE_PARSER.encode("utf-8")})) == {}
+
+
+def test_a_parquet_file_whose_geo_key_is_nested_deeper_than_json_parses_is_a_plain_table(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from utk_curio.sandbox.util.tabular_preview import is_geoparquet
+
+    path = tmp_path / "rows.parquet"
+    table = pa.table({"geometry": [b"\x01"]})
+    pq.write_table(table.replace_schema_metadata({b"geo": PAST_THE_PARSER.encode("utf-8")}), path)
+
+    assert is_geoparquet(pq.ParquetFile(path)) is False
+
+
+def test_a_decode_sidecar_nested_deeper_than_json_parses_names_no_column(tmp_path):
+    from utk_curio.sandbox.util.saved_rows import DECODE_SIDECAR_SUFFIX, _encoded_columns
+
+    path = tmp_path / "rows.parquet"
+    (tmp_path / f"rows.parquet{DECODE_SIDECAR_SUFFIX}").write_text(PAST_THE_PARSER, encoding="utf-8")
+
+    assert _encoded_columns(path, capped=True) == set()
+    assert _encoded_columns(path, capped=False) == set()
+
+
+def test_a_cell_nested_deeper_than_json_parses_names_no_media_and_the_others_are_read():
+    """The cell is read as one URL, as a cell that does not parse is."""
+    import pyarrow as pa
+
+    from utk_curio.sandbox.util.saved_rows import _refs_in_column
+
+    deep = "[" * 200_000 + json.dumps(_url(OTHER_FILE_ID)) + "]" * 200_000
+    column = pa.array([deep, json.dumps([_url(FILE_ID)])])
+
+    assert _refs_in_column(column, encoded=True) == {(COLLECTION, FILE_ID, RUN)}

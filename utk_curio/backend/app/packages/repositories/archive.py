@@ -240,10 +240,10 @@ def fetched_entry(package_root: Path) -> str | None:
     """The entry folder of the model package at *package_root* when its
     weights come from its model block's ``fetch`` (``domain/model_fetch.py``),
     read leniently: None for any other package, and for a manifest that does
-    not read."""
+    not read, such as one nested too deep to read."""
     try:
         raw = json.loads((package_root / "manifest.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     model = raw.get("model") if isinstance(raw, dict) and raw.get("kind") == "model" else None
     if not isinstance(model, dict) or model.get("fetch") is None:
@@ -310,10 +310,11 @@ def refresh_integrity_of(package_root: Path, relatives) -> dict[str, str]:
     package at *package_root* as package-relative paths: each gets its digest
     now, and every other entry stays as the record holds it, so a model
     package's weights are not read again. A package whose record does not
-    read gets the whole record anew (:func:`refresh_package_integrity`)."""
+    read, such as one nested too deep to read, gets the whole record anew
+    (:func:`refresh_package_integrity`)."""
     try:
         raw = json.loads((package_root / "integrity.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         raw = None
     listed = raw.get("sha256") if isinstance(raw, dict) else None
     if not isinstance(listed, dict) or not listed:
@@ -333,11 +334,11 @@ def integrity_mismatch(package_root: Path) -> str | None:
     record its install wrote names (``integrity.json``, rewritten by each of
     Curio's own changes to the package), or None when they are: a file the
     record names that is gone or changed, or one it does not name. A package
-    with no record that reads has nothing to be checked against, which is a
-    reason too."""
+    with no record that reads, such as one nested too deep to read, has nothing
+    to be checked against, which is a reason too."""
     try:
         raw = json.loads((package_root / "integrity.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         raw = None
     listed = raw.get("sha256") if isinstance(raw, dict) else None
     if not isinstance(listed, dict) or not listed:
@@ -429,6 +430,8 @@ def load_package_manifest_from_dir(package_root: Path) -> PackageManifest:
         meta = json.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise InstallerError(f"manifest.json is not valid JSON: {exc}") from exc
+    except RecursionError as exc:
+        raise InstallerError("manifest.json is not valid JSON: it is nested too deep to read") from exc
     package_id = meta.get("id")
     compat = meta.get("compatibility") or {}
     major = compat.get("major")

@@ -213,6 +213,78 @@ def test_a_manifest_stamped_with_its_created_at_is_kept_as_compact_json_within_t
     assert not package_dir("guest", "ai.test.past@1").exists()
 
 
+#: JSON nested 200,000 deep, past what Python's parser takes (about 10,000
+#: levels on Python 3.12): it raises RecursionError, not JSONDecodeError.
+PAST_THE_PARSER = "[" * 200_000 + "]" * 200_000
+#: A manifest whose ``notes`` are nested so.
+DEEP_MANIFEST = '{"id": "ai.test.deep", "compatibility": {"major": 1}, "notes": ' + PAST_THE_PARSER + "}"
+
+
+def _a_deep_package(folder):
+    """A package folder whose manifest is :data:`DEEP_MANIFEST`."""
+    folder.mkdir(parents=True)
+    (folder / "manifest.json").write_text(DEEP_MANIFEST, encoding="utf-8")
+    (folder / "starters").mkdir()
+    return folder
+
+
+def test_an_install_refuses_a_manifest_nested_deeper_than_json_parses_as_json_that_does_not_parse(tmp_curio):
+    with pytest.raises(InstallerError) as refused:
+        install_package_from_archive("guest", _stored_archive(DEEP_MANIFEST))
+
+    assert str(refused.value) == "manifest.json is not valid JSON: it is nested too deep to read"
+    assert not package_dir("guest", "ai.test.deep@1").exists()
+
+
+def test_the_stores_read_refuses_a_manifest_nested_deeper_than_json_parses_as_json_that_does_not_parse(tmp_path):
+    from utk_curio.backend.app.packages.domain.manifest import ManifestError
+    from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
+
+    folder = _a_deep_package(tmp_path / "ai.test.deep@1")
+    with pytest.raises(ManifestError) as refused:
+        load_package_manifest(folder)
+
+    assert str(refused.value) == f"{folder / 'manifest.json'}: invalid JSON: it is nested too deep to read"
+
+
+def test_the_created_at_stamp_leaves_a_manifest_nested_deeper_than_json_parses_as_it_is(tmp_path):
+    from utk_curio.backend.app.packages.repositories.manifests import merge_missing_manifest_created_at
+
+    folder = _a_deep_package(tmp_path / "ai.test.deep@1")
+
+    assert merge_missing_manifest_created_at(folder) is False
+    assert (folder / "manifest.json").read_text(encoding="utf-8") == DEEP_MANIFEST
+
+
+def test_a_manifest_nested_deeper_than_json_parses_names_no_fetched_weights(tmp_path):
+    from utk_curio.backend.app.packages.repositories import archive
+
+    assert archive.fetched_entry(_a_deep_package(tmp_path / "ai.test.deep@1")) is None
+
+
+def test_a_record_of_a_packages_files_nested_deeper_than_json_parses_is_no_record_to_check_against(tmp_path):
+    from utk_curio.backend.app.packages.repositories import archive
+
+    folder = _a_deep_package(tmp_path / "ai.test.deep@1")
+    (folder / "integrity.json").write_text(PAST_THE_PARSER, encoding="utf-8")
+
+    assert archive.integrity_mismatch(folder) == (
+        "it has no record of its files (integrity.json) to check them against"
+    )
+
+
+def test_a_record_of_a_packages_files_nested_deeper_than_json_parses_is_made_anew(tmp_path):
+    from utk_curio.backend.app.packages.repositories import archive
+
+    folder = _a_deep_package(tmp_path / "ai.test.deep@1")
+    (folder / "integrity.json").write_text(PAST_THE_PARSER, encoding="utf-8")
+
+    made = archive.refresh_integrity_of(folder, ["manifest.json"])
+
+    assert list(made) == ["manifest.json"]
+    assert json.loads((folder / "integrity.json").read_text(encoding="utf-8")) == {"sha256": made}
+
+
 def test_uninstall_removes_directory(tmp_curio, make_archive):
     install_package_from_archive("guest", make_archive())
     assert uninstall_package("guest", "ai.test.demo@1") is True

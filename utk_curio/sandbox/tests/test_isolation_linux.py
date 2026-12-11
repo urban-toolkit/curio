@@ -2325,6 +2325,47 @@ def test_the_zygote_survives_a_caller_that_hangs_up_before_its_error(isolated):
     assert lifecycle._process is zygote, "the zygote was replaced, not kept"
 
 
+def _answer_to(socket_path, line):
+    """The zygote's answer to *line*, as a caller that waits for it reads it:
+    its first line, or what came before the zygote's end closed."""
+    import socket
+
+    caller = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        caller.settimeout(60)
+        caller.connect(socket_path)
+        caller.sendall(line)
+        answer = b""
+        while not answer.endswith(b"\n"):
+            chunk = caller.recv(65536)
+            if not chunk:
+                break
+            answer += chunk
+        return answer
+    finally:
+        caller.close()
+
+
+def test_the_zygote_answers_a_request_nested_deeper_than_json_parses_as_malformed(isolated):
+    """Past about 10,000 levels Python's parser raises RecursionError, not
+    the ValueError a request that is no JSON raises: it left the zygote's
+    loop, and the zygote exited. It is answered as a malformed request, and
+    the same zygote serves the next run."""
+    import json
+
+    from utk_curio.sandbox.isolation import lifecycle
+
+    zygote = lifecycle._process
+    answer = _answer_to(isolated.socket_path, b"[" * 200_000 + b"]" * 200_000 + b"\n")
+
+    assert answer.endswith(b"\n"), f"the zygote answered {answer[:200]!r}"
+    assert json.loads(answer)["error"].startswith("malformed request: "), answer[:200]
+    following = run_isolated(isolated, "    return 1\n")
+    assert following["stderr"] == "", following["stderr"]
+    assert zygote.poll() is None, f"the zygote exited with {zygote.returncode}"
+    assert lifecycle._process is zygote, "the zygote was replaced, not kept"
+
+
 def test_a_run_after_the_zygote_died_starts_it_again(isolated, monkeypatch):
     """Nothing started a zygote that had died again.
 

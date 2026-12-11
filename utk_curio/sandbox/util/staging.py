@@ -261,7 +261,7 @@ def _stage_saved_bundle(bundle, scratch_dir, *, name, slot, names=None):
             raise KeyError(f"No artifact with id {name}")
         listed.sort(key=lambda item: item[0].get("index", 0))
         bundle_container(spec, [part for part, _file in listed])
-    except (OSError, TypeError, ValueError):
+    except (OSError, TypeError, ValueError, RecursionError):
         raise KeyError(f"No artifact with id {name}")
     items = [
         _stage_saved_file(
@@ -666,7 +666,7 @@ def _wrapper_in(held):
         return None
     try:
         value = json.loads(held.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return value if is_outputs_wrapper(value) else None
 
@@ -696,7 +696,7 @@ def _wrapper_refs(held=None, path=None):
     elif len(held) <= WRAPPER_PARSED_HERE:
         try:
             value = json.loads(held.decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
         return _checked_refs(wrapper_refs(value))
     return _checked_refs(_wrapper_refs_read(held, path))

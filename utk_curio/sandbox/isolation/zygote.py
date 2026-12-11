@@ -406,7 +406,9 @@ class Zygote:
 
         try:
             request = json.loads(line)
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
+            # A line nested too deep to read is malformed too: raised here, it
+            # would end the zygote's loop, and the zygote with it.
             _reply(connection, {"error": f"malformed request: {exc}"})
             connection.close()
             return

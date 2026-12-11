@@ -351,7 +351,7 @@ def _bundle_parent(dest: Path) -> str | None:
     """The artifact the bundle in *dest* was written from, or ``None``."""
     try:
         spec = json.loads((dest / "data" / "bundle.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     parent = spec.get("parentArtifactId") if isinstance(spec, dict) else None
     return parent if isinstance(parent, str) and parent else None

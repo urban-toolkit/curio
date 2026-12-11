@@ -245,6 +245,15 @@ class TestLoading:
         with pytest.raises(M.ManifestError, match="not valid JSON"):
             M.load_source_manifest_from_dir(path)
 
+    def test_json_nested_deeper_than_it_parses_is_broken_json(self, discovery_dir):
+        """Past about 10,000 levels Python's parser raises RecursionError."""
+        path = discovery_dir / "source.deep.json@1"
+        path.mkdir()
+        (path / "manifest.json").write_text("[" * 200_000 + "]" * 200_000, encoding="utf-8")
+        with pytest.raises(M.ManifestError) as refused:
+            M.load_source_manifest_from_dir(path)
+        assert str(refused.value) == "manifest.json is not valid JSON: it is nested too deep to read"
+
     def test_an_icon_is_just_a_name_here(self, discovery_dir):
         """Whether the file EXISTS is a storage question, not a manifest one -
         so a manifest naming a deleted icon still loads, and the route serves

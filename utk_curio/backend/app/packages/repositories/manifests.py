@@ -34,6 +34,8 @@ def load_package_manifest(package_dir_path: Path, *, sources_from: Path | None =
         raw = json.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ManifestError(f"{manifest_path}: invalid JSON: {exc}") from exc
+    except RecursionError as exc:
+        raise ManifestError(f"{manifest_path}: invalid JSON: it is nested too deep to read") from exc
     manifest = package_manifest_from_dict(
         raw, manifest_path=manifest_path, dir_name=package_dir_path.name,
     )
@@ -85,7 +87,10 @@ def merge_missing_manifest_created_at(package_root: Path) -> bool:
         return False
     try:
         raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
+        # JSON nested too deep to read is left as JSON that does not parse
+        # is. What parses here, the compact dump and the read below take as
+        # deep: Python's C encoder and its parser stop at the same depth.
         return False
     if not isinstance(raw, dict):
         return False

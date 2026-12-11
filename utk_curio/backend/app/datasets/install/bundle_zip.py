@@ -200,6 +200,8 @@ def unpack(archive: Path, work: Path) -> dict[str, Any]:
             raise BundleZipRefused(str(exc)) from exc
         except (UnicodeDecodeError, ValueError) as exc:
             raise BundleZipRefused("its bundle.json is not JSON") from exc
+        except RecursionError as exc:
+            raise BundleZipRefused("its bundle.json is nested too deep to read") from exc
         container, parts = _check_parts(spec)
         listed = {part["file"] for part in parts if part["kind"] in FILE_KINDS}
         for name in members:

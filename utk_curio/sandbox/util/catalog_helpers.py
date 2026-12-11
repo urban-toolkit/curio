@@ -461,7 +461,7 @@ class CurioModel:
         try:
             with open(path, encoding="utf-8") as handle:
                 self.manifest = model_spec(json.load(handle))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             raise RuntimeError(f"Model '{model_id}' has no readable manifest: {exc}") from exc
         self._weights = weights or folder
         if missing_fetched_files(self._weights, self.manifest):

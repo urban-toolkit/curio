@@ -125,8 +125,8 @@ def read_config(weights: Path, name: str, repo: str) -> dict[str, Any]:
     """The JSON object of the file *name* among the model *repo*'s files in
     *weights*, read up to :data:`MAX_CONFIG_BYTES` bytes: one past them
     raises :class:`DiscoveryError` saying so, and so does one that cannot be
-    read or holds no JSON. A JSON value that is no object reads as an empty
-    one."""
+    read or holds no JSON, or JSON nested too deep to read. A JSON value that
+    is no object reads as an empty one."""
     try:
         with open(weights / name, "rb") as handle:
             data = handle.read(MAX_CONFIG_BYTES + 1)
@@ -136,7 +136,7 @@ def read_config(weights: Path, name: str, repo: str) -> dict[str, Any]:
         raise DiscoveryError(f"{repo}: its {name} is larger than Curio reads ({MAX_CONFIG_BYTES:,} bytes)")
     try:
         value = json.loads(data.decode("utf-8"))
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise DiscoveryError(f"{repo}: its {name} could not be read") from exc
     return value if isinstance(value, dict) else {}
 
