@@ -268,7 +268,7 @@ Scalar parts (numbers, strings, booleans) are stored as `{"value": ...}`. `bundl
 
 A dataset you ship can be a bundle too, when several files are one input: its files side by side in `data/`, under their own names, and `data/bundle.json` listing each as `{"index", "label", "kind", "format", "file"}` (`"file": "data/depth_2050.tif"`). A node reads one file of it with `curio_load_data("<datasetId>", part="<file>")`, or all of them, as a tuple in `index` order, with `curio_load_data("<datasetId>")`. Only a file inside the dataset's folder is a part. Read whole, each table carries its part's `label` in its `metadata` as `partLabel` (`{"partLabel": "Trees (OpenStreetMap)"}`), beside the name and layer type it keeps, and keeps it through the nodes after it; it names no layer.
 
-Previewing a bundle gives you a **tab per part**; a part with no rows is labelled *"Scalar or metadata part"*. A bundle exports as one zip (see [Export](#5-previews-schema-and-export)).
+Previewing a bundle gives you a **tab per part**; a part with no rows is labelled *"Scalar or metadata part"*. The preview shows the rows of a bundle's first 1,000 parts; the tab of a part past them, which a node's output of more parts holds, says *"The preview shows the rows of a bundle's first 1,000 parts."* A bundle exports as one zip (see [Export](#5-previews-schema-and-export)).
 
 ---
 

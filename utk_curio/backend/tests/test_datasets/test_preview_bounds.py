@@ -7,6 +7,8 @@ Catalog's views and a Solve's first rows, and what each shows past it.
   least it holds when it holds more (``totalAtLeast``).
 - A CSV file's first rows are read from its first MiB
   (``preview.MAX_CSV_FIRST_ROWS_BYTES``).
+- A bundle's preview reads the first page of each of its first 1,000 parts
+  (``preview.MAX_PREVIEWED_PARTS``); a part past them shows words, unread.
 - A page a read wrote, of a Parquet file or its first rows, is parsed only
   when it holds at most 16 MiB of JSON (``preview.MAX_PAGE_BYTES``).
 - A GeoJSON file's page is made by the read ``geojson.preview``: a file cut
@@ -178,6 +180,56 @@ def test_a_bundles_csv_part_past_its_cap_says_its_total_is_the_least(tmp_path, m
     assert ([row["name"] for row in part["rows"]], part["totalRows"], part.get("totalAtLeast"), part["truncated"]) == (
         ["alpha", "beta"], 2, True, True,
     )
+
+
+def _bundle_of_named_parts(tmp_path, count: int) -> Path:
+    """The ``bundle.json`` of a node's output of *count* CSV parts, part *n*
+    one row, ``part<n>``."""
+    folder = tmp_path / "computed.many@1"
+    (folder / "data" / "parts").mkdir(parents=True)
+    listed = []
+    for index in range(count):
+        name = f"{index:04d}_dataframe.csv"
+        (folder / "data" / "parts" / name).write_text(f"name\npart{index}\n", encoding="utf-8")
+        listed.append({
+            "index": index, "label": f"Part {index}", "kind": "dataframe", "format": "csv",
+            "file": f"data/parts/{name}",
+        })
+    bundle = folder / "data" / "bundle.json"
+    bundle.write_text(json.dumps({"version": 1, "container": "list", "parts": listed}), encoding="utf-8")
+    return bundle
+
+
+def test_a_bundles_preview_reads_the_pages_of_its_first_1000_parts_and_no_other(tmp_path, monkeypatch):
+    """A bundle's preview reads the first page of each of its first 1,000
+    parts (``preview.MAX_PREVIEWED_PARTS``, as many as a bundle zip may
+    list), and no other: a part past them, which a node's output may hold,
+    shows its label and the words of ``preview.PART_NOT_PREVIEWED``, unread.
+    A request for that part's page reads it."""
+    assert (preview.MAX_PREVIEWED_PARTS, preview.PART_NOT_PREVIEWED) == (
+        1000, "The preview shows the rows of a bundle's first 1,000 parts.",
+    )
+    bundle = _bundle_of_named_parts(tmp_path, 1001)
+    item = {"path": str(bundle), "format": "bundle"}
+    read = []
+    page_of = DatasetPreviewService._preview_csv
+
+    def counted(self, path, *args, **kwargs):
+        read.append(Path(path).name)
+        return page_of(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(DatasetPreviewService, "_preview_csv", counted)
+
+    parts = DatasetPreviewService().preview(item, row_limit=6)["parts"]
+
+    assert (len(read), "1000_dataframe.csv" in read) == (1000, False)
+    assert [row["name"] for row in parts[999]["rows"]] == ["part999"]
+    past = parts[1000]
+    assert (past["label"], past["format"], past["rows"], past.get("unsupported"), past.get("message")) == (
+        "Part 1000", "csv", [], True, preview.PART_NOT_PREVIEWED,
+    )
+    one = DatasetPreviewService().preview(item, row_limit=6, offset=0, part_index=1000)
+    assert ([row["name"] for row in one["rows"]], read[-1]) == (["part1000"], "1000_dataframe.csv")
 
 
 def test_a_legacy_csv_page_guesses_its_encoding_from_the_bytes_around_its_first_byte_that_is_not_utf8(

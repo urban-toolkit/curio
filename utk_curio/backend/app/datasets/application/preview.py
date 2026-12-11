@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from utk_curio.backend.app.datasets.infrastructure import text_encoding
+from utk_curio.backend.app.datasets.install.bundle_zip import MAX_BUNDLE_PARTS
 from utk_curio.common import json_zlib
 from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
 
@@ -30,6 +31,14 @@ MAX_CSV_PAGE_BYTES = 64 * 1024 * 1024
 #: The most of a CSV file its first rows are read from, from its start
 #: (:func:`_first_csv_rows`).
 MAX_CSV_FIRST_ROWS_BYTES = 1024 * 1024
+
+#: The parts of a bundle whose first page its preview reads
+#: (:meth:`DatasetPreviewService._preview_bundle`): as many as a bundle
+#: imported from a zip may list (``bundle_zip.MAX_BUNDLE_PARTS``).
+MAX_PREVIEWED_PARTS = MAX_BUNDLE_PARTS
+
+#: What a bundle's part past :data:`MAX_PREVIEWED_PARTS` says in its preview.
+PART_NOT_PREVIEWED = f"The preview shows the rows of a bundle's first {MAX_PREVIEWED_PARTS:,} parts."
 
 #: Formats stored as the file itself that hold no table, and what each is.
 _NO_ROWS = {"onnx": "An ONNX model", "netcdf": "A NetCDF file"}
@@ -276,6 +285,32 @@ def _first_rows_page(path: Path, limit: int, *, account, owners=()) -> list[dict
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def _part_tags(part: dict[str, Any]) -> dict[str, Any]:
+    """The label, format and kind a bundle's part shows in its preview."""
+    return {
+        "label": str(part.get("label") or f"Part {part.get('index', 0)}"),
+        "format": str(part.get("format") or "json"),
+        "kind": part.get("kind"),
+    }
+
+
+def _part_not_previewed(part: dict[str, Any], row_limit: int) -> dict[str, Any]:
+    """A bundle's part past :data:`MAX_PREVIEWED_PARTS` in its preview,
+    unread: its label, format and kind (:func:`_part_tags`), no rows, and
+    the words of :data:`PART_NOT_PREVIEWED`."""
+    return {
+        **_part_tags(part),
+        "schema": {"fields": []},
+        "rows": [],
+        "rowLimit": row_limit,
+        "offset": 0,
+        "totalRows": 0,
+        "truncated": False,
+        "unsupported": True,
+        "message": PART_NOT_PREVIEWED,
+    }
+
+
 class DatasetPreviewService:
     def preview(
         self,
@@ -518,12 +553,16 @@ class DatasetPreviewService:
     def _preview_bundle(
         self, bundle_path: Path, row_limit: int, offset: int, item: dict[str, Any], *, account, owners=(),
     ) -> dict[str, Any]:
-        """Every part's first page, each read for *account* and *owners*
-        (:meth:`_preview_one_part`), so its work grows with the parts the
-        bundle lists: at most 1,000 for a bundle imported from a zip
-        (``bundle_zip.MAX_BUNDLE_PARTS``), and for a node's output as many as
-        its ``bundle.json`` of at most 16 MiB lists
-        (``bundle._refuse_a_large_bundle_json``)."""
+        """The first page of each of the bundle's first
+        :data:`MAX_PREVIEWED_PARTS` parts, each read for *account* and
+        *owners* (:meth:`_preview_one_part`), as many as a bundle imported
+        from a zip may list (``bundle_zip.MAX_BUNDLE_PARTS``). A part past
+        them, which a node's output lists when it holds more parts, as many
+        as its ``bundle.json`` of at most 16 MiB lists
+        (``bundle._refuse_a_large_bundle_json``), is not read: it shows its
+        label, format and kind and the words of :data:`PART_NOT_PREVIEWED`.
+        A request for one part's page reads that part alone
+        (:meth:`_preview_bundle_part`)."""
         try:
             spec = json.loads(bundle_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
@@ -548,6 +587,9 @@ class DatasetPreviewService:
         parts_payload: list[dict[str, Any]] = []
         for part in spec.get("parts") or []:
             if not isinstance(part, dict):
+                continue
+            if len(parts_payload) >= MAX_PREVIEWED_PARTS:
+                parts_payload.append(_part_not_previewed(part, row_limit))
                 continue
             # First page only (offset 0) — the tab bar just needs each part's
             # label, format and totalRows; deeper pages are fetched per part.
@@ -590,8 +632,8 @@ class DatasetPreviewService:
         """
         from utk_curio.sandbox.util.catalog_helpers import bundle_part_file
 
-        label = str(part.get("label") or f"Part {part.get('index', 0)}")
-        fmt = str(part.get("format") or "json")
+        tags = _part_tags(part)
+        fmt = tags["format"]
         part_path = bundle_part_file(dataset_folder, part.get("file"))
         sub_item = {**item, "format": fmt}
         if part_path is not None:
@@ -632,12 +674,7 @@ class DatasetPreviewService:
                 "unsupported": True,
                 "message": "Part file is not available on disk.",
             }
-        return {
-            "label": label,
-            "format": fmt,
-            "kind": part.get("kind"),
-            **part_preview,
-        }
+        return {**tags, **part_preview}
 
     def _preview_bundle_part(
         self, bundle_path: Path, part_index: int, row_limit: int, offset: int, item: dict[str, Any],
