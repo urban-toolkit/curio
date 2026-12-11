@@ -1,19 +1,19 @@
 """The sweeps and the walks of the folders node code writes go through one
 choke point, ``exec_folders.Sweep`` (``isolation/exec_folders.py``): it
-opens, lists, reads the status of, reads and removes what a pass goes
-through, by descriptor, answers what it read, gone or not read, counts what
-it could not read, and lets the pass go on past it.
+opens, lists, reads the status of, reads, changes and removes what a pass
+goes through, by descriptor, answers what it read, gone or not read, counts
+what it could not read, and lets the pass go on past it.
 
 :data:`REACH` lists the functions of the reach, by module and name, with
 what each does: the sweep of old runs' folders, the removal of the runs'
 folders no output names any more, the thumbnails of both, the read of the
 saved outputs' records both keep folders by, the walks that size or date a
 run's folder, the count and the size of an account's cached files, a
-cache's look at its collection's folder, the listing of the accounts'
-stores by the look that opens their saved outputs' runs' folders to the
-editors each account invited, with its read of those records, the storage
-tab's walk, and the module's own walk and listing of statuses. The scan
-reads each and checks four rules:
+cache's look at its collection's folder, the opening of the runs' folders
+saved outputs record to the editors each account invited, by a save and by
+the look that lists the accounts' stores and reads those records, the
+storage tab's walk, and the module's own walk and listing of statuses. The
+scan reads each and checks four rules:
 
 1. **No filesystem call of its own**: no call of ``os``, ``shutil``,
    ``glob`` or ``tempfile`` that reaches a file or a folder, no pathlib
@@ -71,13 +71,14 @@ STORAGE = "backend/app/monitor/storage.py"
 KEPT = "backend/app/runs/kept.py"
 RECORDS = "backend/app/datasets/install/media_records.py"
 GRANTS = "backend/app/datasets/install/media_grants.py"
+ACCOUNTS = "sandbox/isolation/account_folders.py"
 
 #: The choke point's module, by path in the package, and its dotted name.
 CHOKE = "sandbox/isolation/exec_folders.py"
 EXEC = "utk_curio.sandbox.isolation.exec_folders"
 
 #: The modules the scan reads whole.
-MODULES = (MEDIA_DIRS, CACHE, STORAGE, KEPT, RECORDS, GRANTS)
+MODULES = (MEDIA_DIRS, CACHE, STORAGE, KEPT, RECORDS, GRANTS, ACCOUNTS)
 
 #: The functions of the reach, by module and name, with what each does.
 REACH = {
@@ -91,6 +92,12 @@ REACH = {
         "the listing of the accounts' stores by the look that opens their saved outputs' runs' folders to the "
         "editors each invited, with its read of those records"
     ),
+    (ACCOUNTS, "open_run_folders"): (
+        "the opening of the runs' folders a saved output records to the editors the account invited, by a save "
+        "and by the look"
+    ),
+    (ACCOUNTS, "_open_below"): "the opening of what one run's folder holds, every level down",
+    (ACCOUNTS, "_open_file"): "the opening of one file of a run's folder",
     (MEDIA_DIRS, "_accounts"): "the accounts whose media folders the sweep lists",
     (MEDIA_DIRS, "_homes"): "the folders of a media folder that hold runs' folders, the hosted guests' among them",
     (MEDIA_DIRS, "run_folders"): "each run's folder of each account's media folder",
@@ -155,9 +162,25 @@ LISTINGS = frozenset({
     "glob.iglob", ".iterdir", ".glob", ".rglob", ".walk",
 })
 
+#: Why the functions of the start's hand-over of the accounts' folders
+#: (``account_folders.hand_over_at_start``) are not in the reach.
+HAND_OVER = (
+    "the start's hand-over of the accounts' folders, once as the sandbox starts and before any run, which keeps its "
+    "own record of what it left: an account it cannot finish is named in its log while the others go on, a failure "
+    "that stops it is logged and the start goes on, and the next start tries again what is left"
+)
+
 #: The other functions of the reach's modules that reach those folders, or
 #: list a folder, by module and name, with why each is not in the reach.
 OUTSIDE = {
+    **{(ACCOUNTS, name): HAND_OVER for name in (
+        "hand_over_at_start", "_the_pass", "_remove_leftovers", "_remove_entries_of", "_why_it_stays",
+        "_accounts_to_hand_over", "_move_into_work", "_work_being_made", "_remove_visitors", "_hand_over_tree",
+        "_parent_of",
+    )},
+    (ACCOUNTS, "handed_over"): (
+        "looks whether an account's folder is its own yet, for the look that opens its runs' folders"
+    ),
     (CACHE, "cached_file"): "names the path of one cached file for a node's run, looked up by its name",
     (CACHE, "cached_names"): "looks up one cached file by its name for a request",
     (CACHE, "objects_dir"): "makes the folder of a collection's cached files and names its path for a node's run",
@@ -228,6 +251,8 @@ THROUGH = (
     "sweep.statuses(folder)",
     "sweep.walked(folder)",
     "sweep.read(folder, name)",
+    "sweep.held(folder, name)",
+    "sweep.grouped(key, name, path)",
     "sweep.removed(folder, name)",
 )
 

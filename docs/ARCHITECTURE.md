@@ -1782,17 +1782,20 @@ Five design points worth knowing:
   the thumbnails of both, the read of the saved outputs' records both keep
   folders by, the walks that size or date a run's folder, the count and the
   size of an account's cached files, a cache's look at its collection's
-  folder, the listing of the accounts' stores by the look that opens their
-  saved outputs' runs' folders to the editors each account invited, with
-  its read of those records, and the storage tab's walk open, list, read the
-  status of, read and remove what they go through by an
-  `exec_folders.Sweep`, as does each walk by `exec_folders.walk`; the
-  folder a request's walk starts from is opened by the request, which
-  answers for it. The sweep answers read, gone or not read, counts what it
-  could not read, and lets the pass go on to the next entry and the next
-  account, removing only what it read. Where it cannot read an account's
-  saved outputs' records whole, each of the account's runs' folders stays,
-  and the look leaves the account waiting for a later look.
+  folder, the opening of the runs' folders saved outputs record to the
+  editors each account invited, by a save and by the look that lists the
+  accounts' stores and reads those records, and the storage tab's walk
+  open, list, read the status of, read, change and remove what they go
+  through by an `exec_folders.Sweep`, as does each walk by
+  `exec_folders.walk`; the folder a request's walk starts from is opened by
+  the request, which answers for it. The sweep answers read, gone or not
+  read, counts what it could not read, and lets the pass go on to the next
+  entry and the next account, removing only what it read. Where it cannot
+  read an account's saved outputs' records whole, each of the account's
+  runs' folders stays, and the look leaves the account waiting for a later
+  look; so it does where it cannot open one of the account's runs' folders,
+  or a folder or a file in one, once it opened the others
+  (`test_a_look_goes_on_past_a_runs_folder_it_cannot_open`).
   `test_sweeps_guard.py` lists those functions, and fails when one of them
   reaches a folder another way, or when another function of their modules
   reaches those folders and is not listed with its reason; the sweeps' own
@@ -1800,7 +1803,8 @@ Five design points worth knowing:
   `test_media_folder_links.py`, `test_saved_outputs_opened_at_start.py` and
   `test_exec_folders.py`
   (`test_a_sweep_answers_gone_or_not_read_and_counts_what_it_could_not_read`,
-  `test_a_sweeps_read_gives_a_files_bytes_and_counts_what_it_could_not_read`).
+  `test_a_sweeps_read_gives_a_files_bytes_and_counts_what_it_could_not_read`,
+  `test_a_sweep_holds_a_file_and_gives_it_the_accounts_group_and_mode_counting_what_it_could_not`).
 - **Each account's folders are its system account's.** Where each account's
   node code runs as a system account of its own
   ([`isolation/accounts.py`](../utk_curio/sandbox/isolation/accounts.py)),
@@ -1860,13 +1864,15 @@ Five design points worth knowing:
   group, which the runs of the editors it invited carry: they read each file
   by the name the rows give and list nothing
   ([`datasets/install/media_grants.py`](../utk_curio/backend/app/datasets/install/media_grants.py),
-  `account_folders.open_run_folders`). What was saved before is opened for
+  `account_folders.open_run_folders`). A run's folder, or a folder or a
+  file in one, that cannot be opened now is left as it is and counted, and
+  the others are opened. What was saved before is opened for
   each account as soon as its folder is its own
   (`account_folders.handed_over`, `media_grants.open_saved_outputs`): the
   home backend looks as it starts, then every 2 seconds for up to a day, and
   once that look is over, again at each round of the kept outputs' sweep
-  (`runs/kept.py`), so an account whose folder is not its own yet holds no
-  other back.
+  (`runs/kept.py`), so an account whose folder is not its own yet, or whose
+  runs' folders cannot all be opened now, holds no other back.
   `.curio/.saved-outputs-opened` names the accounts opened, and the log names
   each account that still waits, with why.
 - **No pickle in either direction.** A child's manifest carries a kind tag,

@@ -739,98 +739,79 @@ def _tell(scratch, done: _Pass) -> None:
 # -- the folders a saved output records ------------------------------------
 
 
-def open_run_folders(shared_data_dir, key, uid, names, *, most=RUN_FOLDER_ENTRIES) -> int:
+def open_run_folders(shared_data_dir, key, uid, names, *, most=RUN_FOLDER_ENTRIES, sweep=None) -> int | None:
     """Open the runs' folders *names* (``media/kept/<name>``) of the account
     *key*, whose system account is *uid*, to its group, which the runs of
     the editors it invited carry, as a saved output records them: each of
     their folders and the folders on the way, ``media`` and ``media/kept``,
     at ``exec_folders.MEDIA_MODES``' folders' mode, and each regular file of
     the account's at its files' mode, the group the account's; by
-    descriptor, following no link, at most *most* entries of each. A file the
-    module does not open (``exec_folders.Folder.open_fd``), a file of
-    another owner, a fixed copy among them, a link and anything else is left
-    as it is, and so is a folder that is not there. How many it opened."""
+    descriptor, following no link, at most *most* entries of each. A folder
+    or a file of another owner, a fixed copy among them, a link and anything
+    else is left as it is, and so is a folder that is not there.
+
+    Each open, listing and change goes through *sweep*
+    (``exec_folders.Sweep``, one of its own when none is given): a run's
+    folder, or a folder or a file in it, that it cannot open, list or change
+    is left as it is and counted in the sweep's ``unread``, and it goes on to
+    the next (``test_a_look_goes_on_past_a_runs_folder_it_cannot_open``). How
+    many entries it opened; None when the account's folder is there but
+    could not be opened, which the sweep counts but for a link there or a
+    folder not handed over yet."""
     from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
 
     wanted = sorted({name for name in names or () if isinstance(name, str) and KEPT_NAME_RE.match(name)})
     if not wanted:
         return 0
-    opened = 0
-    try:
-        account = exec_folders.account_own_folder(shared_data_dir, key, uid)
-    except FileNotFoundError:
-        return 0  # the account has no folder: no run of it kept one
+    sweep = exec_folders.Sweep() if sweep is None else sweep
+    account = sweep.opened(exec_folders.account_own_folder, shared_data_dir, key, uid)
+    if not account:
+        return 0 if account is exec_folders.GONE else None  # gone: no run of the account kept a folder
     with account:
-        try:
-            media = account.child(exec_folders.MEDIA)
-        except (FileNotFoundError, exec_folders.LinkRefused):
-            return 0
-        with media:
-            opened += _open_folder(media, uid)
-            try:
-                kept = media.child(KEPT_MEDIA)
-            except (FileNotFoundError, exec_folders.LinkRefused):
-                return opened
-            with kept:
-                opened += _open_folder(kept, uid)
-                for name in wanted:
-                    try:
-                        run = kept.child(name)
-                    except (FileNotFoundError, exec_folders.LinkRefused):
-                        continue  # not there, or not one reached without following a link
-                    with run:
-                        opened += _open_folder(run, uid) + _open_below(run, uid, [most])
+        media = sweep.reached(account, [exec_folders.MEDIA])
+    if not media:
+        return 0
+    with media:
+        opened = int(sweep.grouped(media.fd, uid, exec_folders.MEDIA_MODES[0]))
+        kept = sweep.reached(media, [KEPT_MEDIA])
+    if not kept:
+        return opened
+    with kept:
+        opened += sweep.grouped(kept.fd, uid, exec_folders.MEDIA_MODES[0])
+        for name in wanted:
+            run = sweep.reached(kept, [name])
+            if not run:
+                continue  # not there, a link, or one it cannot open, which the sweep counts
+            with run:
+                opened += sweep.grouped(run.fd, uid, exec_folders.MEDIA_MODES[0])
+                opened += _open_below(sweep, run, uid, [most])
     return opened
 
 
-def _open_below(folder, uid, budget) -> int:
+def _open_below(sweep, folder, uid, budget) -> int:
+    """Open each folder below *folder*, every level down, and each regular
+    file of the account *uid*'s there, as :func:`open_run_folders` says,
+    through *sweep*, one entry at a time while *budget*, a list of one
+    number, lasts (``exec_folders.Sweep.listed``). How many it opened."""
     opened = 0
-    with contextlib.closing(folder.scan()) as listing:
-        for entry in listing:
-            budget[0] -= 1
-            if budget[0] < 0:
-                return opened
-            try:
-                if entry.is_dir(follow_symlinks=False):
-                    try:
-                        inner = folder.child(entry.name)
-                    except (FileNotFoundError, exec_folders.LinkRefused):
-                        continue  # gone, too deep, or on another filesystem
-                    with inner:
-                        opened += _open_folder(inner, uid) + _open_below(inner, uid, budget)
-                elif entry.is_file(follow_symlinks=False):
-                    opened += _open_file(folder, entry.name, uid)
-            except FileNotFoundError:
-                continue  # gone since it was listed
+    for name, status in sweep.statuses(folder, budget=budget):
+        if stat.S_ISDIR(status.st_mode):
+            inner = sweep.reached(folder, [name])
+            if not inner:
+                continue  # gone, too deep, on another filesystem, or one it cannot open, which the sweep counts
+            with inner:
+                opened += sweep.grouped(inner.fd, uid, exec_folders.MEDIA_MODES[0])
+                opened += _open_below(sweep, inner, uid, budget)
+        elif stat.S_ISREG(status.st_mode) and status.st_uid == uid:
+            opened += _open_file(sweep, folder, name, uid)
     return opened
 
 
-def _open_folder(folder, uid) -> int:
-    status = os.fstat(folder.fd)
-    return _opened(folder.fd, status, uid, exec_folders.MEDIA_MODES[0])
-
-
-def _open_file(folder, name, uid) -> int:
-    try:
-        fd = folder.open_fd(name)
-    except exec_folders.NotARegularFile:
-        return 0
-    try:
-        return _opened(fd, os.fstat(fd), uid, exec_folders.MEDIA_MODES[1])
-    finally:
-        os.close(fd)
-
-
-def _opened(fd, status, uid, mode) -> int:
-    """Give what *fd* holds, of the status *status*, the group *uid* and the
-    mode *mode* when it is the account *uid*'s; 1 when it changed it."""
-    if status.st_uid != uid:
-        return 0
-    changed = 0
-    if status.st_gid != uid:
-        os.fchown(fd, -1, uid)
-        changed = 1
-    if stat.S_IMODE(status.st_mode) != mode:
-        os.fchmod(fd, mode)
-        changed = 1
-    return changed
+def _open_file(sweep, folder, name, uid) -> int:
+    """Open the regular file *name* of *folder*, the account *uid*'s, as
+    :func:`open_run_folders` says, through *sweep*: 1 when it changed it."""
+    handle = sweep.held(folder, name)
+    if not handle:
+        return 0  # gone since it was listed, or not opened, which the sweep counts
+    with handle:
+        return int(sweep.grouped(handle.fileno(), uid, exec_folders.MEDIA_MODES[1]))

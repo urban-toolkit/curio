@@ -245,9 +245,6 @@ HAND_OVERS = {
         1, "makes a link of an account's folder its account's at the sandbox's start, relative to its folder's "
            "descriptor, without following it",
     ),
-    ("sandbox/isolation/account_folders.py", "_opened"): (
-        1, "gives a run's folder or file a saved output records its account's group, on its descriptor",
-    ),
     ("sandbox/util/staging.py", "_take_from_child"): (
         1, "makes a file a run left the server's own, on the descriptor it opened without following",
     ),
@@ -274,6 +271,7 @@ MODULE_CALLS = {
     "Folder.take": {"os.fchmod": 2, "os.fchown": 2, "os.fstat": 2},
     "Sweep._walk_below": {".is_dir": 1, ".is_file": 1, ".stat": 2},
     "Sweep.folder_names": {".is_dir": 1},
+    "Sweep.grouped": {"os.fchmod": 1, "os.fchown": 1, "os.fstat": 1},
     "Sweep.statuses": {".stat": 1},
     "Sweep.walked": {"os.fstat": 1, "os.stat": 1},
     "_copy_entries": {".is_dir": 1, ".is_file": 1},

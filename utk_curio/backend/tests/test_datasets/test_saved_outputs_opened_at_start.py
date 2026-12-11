@@ -232,6 +232,38 @@ def test_an_account_whose_records_cannot_be_read_waits_and_the_look_goes_on(save
     assert "account(s) 41 record" in caplog.text and media_grants.RECORDS_NOT_READ in caplog.text, caplog.text
 
 
+def test_a_look_goes_on_past_a_runs_folder_it_cannot_open(saved_before, tmp_path, monkeypatch, caplog):
+    """An account's folder is its own, with two runs' folders its saved
+    outputs record. While the first cannot be opened, out of open files, the
+    look leaves it as it was, opens the second and its file, and counts the
+    one it could not open: the account waits for a later look, named in the
+    log with why, and no mark names it."""
+    from utk_curio.backend.app.common.user_storage import curio_root, users_base
+    from utk_curio.backend.app.datasets.install import media_grants
+    from utk_curio.backend.tests._support import folder_links
+
+    account = tmp_path / "exec-scratch" / "users" / "41"
+    second = account / "media" / "kept" / OTHER_RUN
+    second.mkdir()
+    (second / "frame.txt").write_text("a frame")
+    _own(account, OTHER_RUN, (ACCOUNT_41, ACCOUNT_41))
+    record = users_base() / "41" / "datasets" / "computed.flow.node@1" / "data" / "data.json.media.json"
+    record.write_text(json.dumps({"folders": [RUN, OTHER_RUN]}))
+    met = folder_links.cannot_open(monkeypatch, RUN, errno.EMFILE, within=saved_before.parent)
+
+    with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        assert media_grants.open_saved_outputs(wait=0) is False
+
+    assert met, "the look met no run's folder it could not open"
+    assert _owner_and_mode(second) == (ACCOUNT_41, ACCOUNT_41, 0o710), "the look stopped at the folder it could not open"
+    assert _owner_and_mode(second / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o640)
+    assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o700)
+    assert _owner_and_mode(saved_before / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o600)
+    assert not (curio_root() / media_grants.MARK).exists()
+    assert "account(s) 41 record" in caplog.text and media_grants.RUNS_NOT_OPENED in caplog.text, caplog.text
+    assert "could not read 1 folder(s) or file(s)" in caplog.text, caplog.text
+
+
 class _App:
     """What the kept outputs' sweep asks of the app: a context to run in."""
 

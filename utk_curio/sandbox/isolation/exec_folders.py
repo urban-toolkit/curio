@@ -1493,12 +1493,12 @@ class NotReadWhole(OSError):
 
 class Sweep:
     """One pass over the folders node code writes that goes on past what it
-    cannot read. Each open, listing, status, read and removal of the pass is
-    made through it, by descriptor (:class:`Folder`), and it meets each error
-    itself, answering:
+    cannot read. Each open, listing, status, read, change and removal of the
+    pass is made through it, by descriptor (:class:`Folder`), and it meets
+    each error itself, answering:
 
     - what it read, as it is: a folder open by descriptor, an entry, a
-      status or a file's bytes;
+      status, a file's bytes or a file held open;
     - :data:`GONE` when nothing has the name, or a name on the way is not a
       folder (``FileNotFoundError``, ``NotADirectoryError``);
     - :data:`NOT_READ` for any other error: a link, and anything else the
@@ -1625,6 +1625,43 @@ class Sweep:
                 return handle.read()
         except OSError as error:
             return self._not_read(error)
+
+    def held(self, folder, name):
+        """The regular file *name* in *folder*, open by descriptor to read
+        (:meth:`Folder.open_file`), as a file object its caller closes: for
+        a change of its group and mode on that descriptor (:meth:`grouped`).
+        Anything it does not open as a regular file, a link or a named pipe
+        among it (:class:`NotARegularFile`), answers :data:`NOT_READ` and
+        counts, as an error does."""
+        try:
+            return folder.open_file(name)
+        except OSError as error:
+            return self._not_read(error)
+
+    def grouped(self, fd, uid, mode) -> bool:
+        """Whether what the descriptor *fd* holds, a folder the sweep opened
+        or a file it holds (:meth:`held`), was given the group *uid* and the
+        mode *mode*, on that descriptor, as a run's folder a saved output
+        records is opened to the group of the account whose system account
+        is *uid* (``account_folders.open_run_folders``): only when it is that
+        account's. False when it is another owner's, when it has both
+        already, and when a change meets an error, which counts as
+        :class:`Sweep` says."""
+        try:
+            status = os.fstat(fd)
+            if status.st_uid != uid:
+                return False
+            changed = False
+            if status.st_gid != uid:
+                os.fchown(fd, -1, uid)
+                changed = True
+            if stat.S_IMODE(status.st_mode) != mode:
+                os.fchmod(fd, mode)
+                changed = True
+        except OSError as error:
+            self._not_read(error)
+            return False
+        return changed
 
     def removed(self, folder, name) -> bool:
         """Whether *name* of *folder* is gone once removed with everything

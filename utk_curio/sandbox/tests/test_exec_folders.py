@@ -1130,6 +1130,42 @@ def test_a_sweeps_read_gives_a_files_bytes_and_counts_what_it_could_not_read(tre
     assert (refused, met, sweep.unread) == (exec_folders.NOT_READ, ["refused.txt"], [3])
 
 
+def test_a_sweep_holds_a_file_and_gives_it_the_accounts_group_and_mode_counting_what_it_could_not(tree, monkeypatch):
+    """A sweep holds a regular file open by descriptor; for a name nothing
+    has it answers gone, uncounted, and for a link to a file or a named
+    pipe, which it does not wait on, not read, counted one each. On the
+    descriptor it holds, it leaves a file of another owner as it is,
+    answering False, uncounted; gives a file of the account's the account's
+    group and the mode asked, answering True; and answers False for a change
+    refused, counted one, the file's mode as it was."""
+    inner = tree / "base" / "a" / "b"
+    (inner / "to-file").symlink_to(tree.joinpath(*CANARY_FILE))
+    os.mkfifo(inner / "pipe")
+    os.chmod(inner / "f.txt", 0o600)
+    given = []
+    monkeypatch.setattr(os, "fchown", lambda fd, owner, group: given.append((owner, group)))
+    account = os.geteuid()
+
+    def mode():
+        return stat.S_IMODE(os.lstat(inner / "f.txt").st_mode)
+
+    def refused(fd, wanted):
+        raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+
+    sweep = exec_folders.Sweep()
+    with exec_folders.open_base(tree / "base") as folder, folder.reach(["a", "b"]) as found:
+        gone, link, pipe = sweep.held(found, "gone"), sweep.held(found, "to-file"), sweep.held(found, "pipe")
+        assert (gone, link, pipe, sweep.unread) == (exec_folders.GONE, exec_folders.NOT_READ, exec_folders.NOT_READ, [2])
+        with sweep.held(found, "f.txt") as held:
+            assert held.read() == b"kept"
+            assert (sweep.grouped(held.fileno(), NOBODY, 0o640), mode(), sweep.unread) == (False, 0o600, [2])
+            assert (sweep.grouped(held.fileno(), account, 0o640), mode(), sweep.unread) == (True, 0o640, [2])
+            assert set(given) <= {(-1, account)}, given
+            monkeypatch.setattr(os, "fchmod", refused)
+            assert sweep.grouped(held.fileno(), account, 0o600) is False
+    assert (mode(), sweep.unread) == (0o640, [3])
+
+
 def test_a_folder_is_removed_one_entry_at_a_time_as_it_is_read(tmp_path, monkeypatch):
     """A folder's removal reads it one entry at a time and removes each entry
     as it reads it: the first goes once at most two of the many entries it
