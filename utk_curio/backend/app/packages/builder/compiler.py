@@ -28,6 +28,7 @@ toolchain version → byte-identical bundles.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import os
 import subprocess
@@ -71,6 +72,13 @@ _MAX_TAR_TOTAL_BYTES = 64 * 1024 * 1024
 #: memory, a PAX header among them, so the tar is bounded before it is read
 #: (:func:`_tar_of`).
 _MAX_TAR_STREAM_BYTES = 2 * _MAX_TAR_TOTAL_BYTES
+#: The most members a dependency tarball's tar may hold, its folders among
+#: them. A member with no bytes takes only its 512-byte header, so within
+#: :data:`_MAX_TAR_STREAM_BYTES` a tar could hold about 260,000 empty files,
+#: each written as a file of its own. The members are listed up to this many
+#: and one more, and a tar that holds more is refused before any of its
+#: files is written (:func:`_extract_tarball`).
+_MAX_TAR_MEMBERS = 50_000
 
 
 class CompileError(ValueError):
@@ -148,14 +156,19 @@ def _tar_of(name: str, cached: Path, target: Path) -> Path:
 def _extract_tarball(tar: Path, dest: Path) -> None:
     """Extract one npm tarball's tar, *tar* (:func:`_tar_of`), safely:
     regular files only, no links, no traversal, the conventional
-    ``package/`` prefix stripped, size caps."""
+    ``package/`` prefix stripped, size caps, and at most
+    :data:`_MAX_TAR_MEMBERS` members, listed before any file is written: a
+    tar that holds more is refused in words that name the cap."""
     total = 0
     try:
         tf = tarfile.open(tar, mode="r:")
     except tarfile.TarError as exc:
         raise CompileError(f"cached dependency tarball is unreadable: {exc}") from exc
     with tf:
-        for member in tf.getmembers():
+        members = list(itertools.islice(tf, _MAX_TAR_MEMBERS + 1))
+        if len(members) > _MAX_TAR_MEMBERS:
+            raise CompileError(f"dependency tarball holds more than {_MAX_TAR_MEMBERS:,} members")
+        for member in members:
             if member.isdir():
                 continue
             if not member.isfile():

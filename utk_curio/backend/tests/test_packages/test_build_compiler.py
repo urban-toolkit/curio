@@ -331,3 +331,32 @@ class TestMaterializationSafety:
             assert sorted(path.name for path in ws.work_dir.iterdir()) == ["node_modules"]
         finally:
             destroy_workspace(ws)
+
+    def test_a_tarball_of_more_members_than_its_cap_is_refused_before_any_is_written(self, monkeypatch):
+        """A dependency tarball whose tar holds more members than
+        ``_MAX_TAR_MEMBERS`` is refused in words that name the cap, before
+        any of its files is written, as one of many empty files, each of
+        which takes only its header in the tar. One that holds that many is
+        written whole."""
+        from utk_curio.backend.app.packages.builder import compiler as build_compiler
+
+        monkeypatch.setattr(build_compiler, "_MAX_TAR_MEMBERS", 3, raising=False)
+        many = _tgz({f"package/empty-{index}.js": b"" for index in range(4)})
+        ws, lock = self._workspace_with_cache("many", many, "js/many/1.tgz")
+        try:
+            with pytest.raises(CompileError, match=r"^dependency tarball holds more than 3 members$"):
+                materialize_node_modules(ws, lock)
+            assert list((ws.work_dir / "node_modules" / "many").iterdir()) == []
+            assert sorted(path.name for path in ws.work_dir.iterdir()) == ["node_modules"]
+        finally:
+            destroy_workspace(ws)
+
+        few = _tgz({f"package/empty-{index}.js": b"" for index in range(3)})
+        ws, lock = self._workspace_with_cache("few", few, "js/few/1.tgz")
+        try:
+            assert materialize_node_modules(ws, lock) == ["few"]
+            assert sorted(path.name for path in (ws.work_dir / "node_modules" / "few").iterdir()) == [
+                "empty-0.js", "empty-1.js", "empty-2.js",
+            ]
+        finally:
+            destroy_workspace(ws)
