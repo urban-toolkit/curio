@@ -302,13 +302,18 @@ def keep_counts(folder: Path, data_file: str, counted: tuple | None, counts: tup
     """Keep *counts*, those of the data file *data_file* of the store's
     folder *folder* as a count found it (*counted*, :func:`file_identity`),
     in the folder's manifest (:func:`patch_manifest_file`), under the
-    folder's install lock, which every action that makes, replaces or
-    removes the folder holds while it does: no such action comes between
-    the manifest's read and its write. The lock is taken only where it is
-    free now (``installer.output_install_lock_if_free``), so a listing
-    waits for no action. Read again under it, the manifest is written only
-    when it still names *data_file*, that file is still the one counted,
-    and it holds no counts yet.
+    folder's install lock (``installer.output_install_lock``), which an
+    install and a delete of the dataset, among others, hold while they
+    make, replace or remove the folder, so none of them comes between the
+    manifest's read and its write. A drop of a dataflow's outputs or of a
+    hosted guest's uploads (``user_store.drop_dataflow_outputs``,
+    ``drop_uploads``) removes a folder without it: a folder removed after
+    the manifest's read is not made again (:func:`patch_manifest_file`).
+    The lock is taken only where it is free now
+    (``installer.output_install_lock_if_free``), so a listing waits for no
+    action. Read again under it, the manifest is written only when it still
+    names *data_file*, that file is still the one counted, and it holds no
+    counts yet.
 
     Whether *counts* are those of the file the manifest names now, which a
     listing gives. False where the manifest holds other counts; where the

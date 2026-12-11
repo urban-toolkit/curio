@@ -196,7 +196,7 @@ def _bundle_of_named_parts(tmp_path, count: int) -> Path:
             "file": f"data/parts/{name}",
         })
     bundle = folder / "data" / "bundle.json"
-    bundle.write_text(json.dumps({"version": 1, "container": "list", "parts": listed}), encoding="utf-8")
+    bundle.write_text(json.dumps({"version": 1, "parts": listed}), encoding="utf-8")
     return bundle
 
 
