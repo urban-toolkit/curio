@@ -13,7 +13,8 @@ the accounts' folders, an account's media folder, or a folder in it that
 holds runs' folders, a hosted guest's among them, that it cannot open or
 list, keeping the runs' folders it did not list, and past a run's folder it
 cannot remove, keeping it; so does the removal of runs' folders no output
-names any more, past a hosted guest's it cannot read; a gone run's
+names any more, past a hosted guest's it cannot read, which keeps a folder
+an output kept on another dataflow names; a gone run's
 thumbnails are found by its name,
 those of a run it cannot look up stay while the pass goes on to the next
 account, and none goes while the account's folder is not its own yet."""
@@ -714,6 +715,33 @@ def test_the_removal_of_runs_folders_goes_on_past_a_hosted_guest_it_cannot_read(
     assert snapshot(first) == before, "the removal changed a run's folder it could not read"
     assert [os.path.lexists(folder) for folder in thumbnails] == [False, False], "a run's thumbnails stayed"
     assert warned == [(1,)], f"the removal's log did not say once that it could not read one folder: {warned}"
+
+
+def test_a_runs_folder_an_output_kept_on_another_dataflow_names_stays(confined):
+    """An old run's folder of the account is named by the outputs kept on one
+    dataflow and by one kept on another, as a hosted guest's play keeps on
+    its own copy of a dataflow an output that names the folders the saved
+    outputs of that dataflow record. Removed as the first dataflow's kept
+    outputs go, the folder stays as it was: the other's output still names
+    it."""
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.app.runs.models import KeptStepOutput
+    from utk_curio.backend.extensions import db
+    from utk_curio.common.kept_sessions import new_session_id
+
+    run = _an_old_run(_media(), "kept", RUN)
+    before = snapshot(run)
+    db.session.add(KeptStepOutput(
+        project_id="another-dataflow", node_id="after", step_key="key-after", session_id=new_session_id(),
+        output=json.dumps({"path": "art-after"}), output_path="art-after", artifact_ids=json.dumps(["art-after"]),
+        made_by=kept.MADE_BY_OWNER, media_folders=json.dumps([RUN]),
+    ))
+    db.session.commit()
+
+    kept.forget_kept_media([("a-dataflow", KEY, {RUN})])
+
+    assert os.path.lexists(run), "the removal took a run's folder an output kept on another dataflow names"
+    assert snapshot(run) == before
 
 
 def _a_saved_output_naming(key, run):

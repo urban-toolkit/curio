@@ -812,8 +812,8 @@ def forget_unkept(project_id: str, media_key: str, outputs) -> None:
     *outputs* being their ``(session, run's folder)``, once their run no
     longer reads them, as :func:`_drop` forgets a kept output's: the
     sandbox forgets their sessions, and their runs' folders go from
-    *media_key*'s media folder (:func:`forget_kept_media`), but one that an
-    output kept on *project_id* or a saved output of that account names.
+    *media_key*'s media folder (:func:`forget_kept_media`), but one that a
+    kept output, on any dataflow, or a saved output of that account names.
     Best effort."""
     outputs = list(outputs or ())
     if not outputs:
@@ -920,11 +920,17 @@ def forget_kept_media(gone) -> None:
     """Remove the runs' folders that the kept outputs that went named,
     *gone* being their ``(project_id, media key, folders)``
     (:func:`_entries_media`), with the files the runs derived, each in its
-    run's own media folder: but a folder an output left on the dataflow
-    names, since a step's output can go before the output of a later step
-    that handed on its rows, whose rows still read the files; and a folder a
-    saved output of that account records (``media_records``), which stays as
-    long as that output does. Best effort: a sweep never fails on it. The
+    run's own media folder: but a folder any kept output left names, on
+    whichever dataflow it was kept, as the sweep of old runs' folders keeps
+    one (:func:`sweep_kept_media`), since a step's output can go before the
+    output of a later step that handed on its rows, whose rows still read
+    the files, and a hosted guest's play keeps on its own copy of a
+    dataflow an output that names the folders the saved outputs of that
+    dataflow record (``node_exec._input_access``)
+    (``test_a_runs_folder_an_output_kept_on_another_dataflow_names_stays``);
+    and a folder a saved output of that account records
+    (``media_records``), which stays as long as that output does. Best
+    effort: a sweep never fails on it. The
     folders and the records are opened, listed, read and removed through one
     ``exec_folders.Sweep`` (``media_dirs.forget_kept``,
     ``media_records.account_folders``): what it cannot read stays, every
@@ -940,10 +946,12 @@ def forget_kept_media(gone) -> None:
     for project_id, key, folders in gone or ():
         by_dataflow.setdefault((project_id, key), set()).update(folders)
     saved: dict = {}
+    still = None
     sweep = Sweep()
     for (project_id, key), folders in by_dataflow.items():
         try:
-            still = _named_folders(KeptStepOutput.query.filter(KeptStepOutput.project_id == project_id))
+            if still is None:
+                still = _named_folders(KeptStepOutput.query)  # every dataflow's kept outputs
             if key not in saved:
                 saved[key] = media_records.account_folders(key, sweep=sweep)
             if saved[key] is None:
