@@ -165,7 +165,13 @@ def _stops(con, source, columns, folder, dest) -> tuple[int, bool] | None:
 
 def _shapes(con, source, columns, dest) -> tuple[int, bool] | None:
     """Shapes as lines, or None when no shape has two points. A ``shapes.txt``
-    without the columns that make lines is a table."""
+    without the columns that make lines is a table.
+
+    The points' table is dropped once its points are read. A failure before
+    leaves it to the connection's close (:func:`table`), which takes it with
+    its database: a drop after a fatal error would raise its own error over
+    that one, on a database the fatal error ended, and the read would answer
+    as the drop's error says."""
     needed = {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}
     if not needed <= set(columns):
         return _table(con, source, columns, dest)
@@ -184,20 +190,18 @@ def _shapes(con, source, columns, dest) -> tuple[int, bool] | None:
         f"FROM read_csv(?, {_CSV_OPTIONS})",
         [str(source)],
     )
-    try:
-        con.execute(
-            "DELETE FROM _shape_points WHERE shape_id IS NULL OR x IS NULL OR y IS NULL "
-            "OR isnan(x) OR isnan(y)"
-        )
-        ids = [row[0] for row in con.execute(
-            "SELECT shape_id FROM _shape_points GROUP BY shape_id ORDER BY shape_id"
-        ).fetchall()]
-        points = con.execute(
-            "SELECT dense_rank() OVER (ORDER BY shape_id) - 1 AS g, x, y "
-            "FROM _shape_points ORDER BY shape_id, seq NULLS LAST"
-        ).fetchnumpy()
-    finally:
-        con.execute("DROP TABLE IF EXISTS _shape_points")
+    con.execute(
+        "DELETE FROM _shape_points WHERE shape_id IS NULL OR x IS NULL OR y IS NULL "
+        "OR isnan(x) OR isnan(y)"
+    )
+    ids = [row[0] for row in con.execute(
+        "SELECT shape_id FROM _shape_points GROUP BY shape_id ORDER BY shape_id"
+    ).fetchall()]
+    points = con.execute(
+        "SELECT dense_rank() OVER (ORDER BY shape_id) - 1 AS g, x, y "
+        "FROM _shape_points ORDER BY shape_id, seq NULLS LAST"
+    ).fetchnumpy()
+    con.execute("DROP TABLE IF EXISTS _shape_points")
     group = np.asarray(points["g"], dtype=np.int64)
     if not ids or group.size == 0:
         return None

@@ -1819,6 +1819,19 @@ def _a_gtfs_feeds_routes(folder):
     return [reads.file(path)], {"name": "routes"}
 
 
+def _a_gtfs_feeds_shapes(folder):
+    """A GTFS feed's ``shapes.txt`` of one shape of two points, which its
+    read writes as a line: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "shapes.txt"
+    path.write_text(
+        "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\n0042,41.885737,-87.630886,1\n0042,41.8857,-87.629,2\n",
+        encoding="utf-8",
+    )
+    return [reads.file(path)], {"name": "shapes"}
+
+
 def _a_discovery_sources_csv_file(folder):
     """A Discovery source's one CSV file of two rows, to combine into a
     table: the read's inputs and options."""
@@ -2184,8 +2197,8 @@ def test_a_combine_whose_file_duckdb_could_not_open_keeps_the_answer_of_its_file
     """With isolation off, a combine whose file DuckDB could not open as it
     read it to combine, for an input or output error, in DuckDB's words,
     keeps the answer of the files it reads, 422 ``not-combined`` in those
-    words: only DuckDB's open of the table it is to write refuses the read
-    503
+    words: only DuckDB's open of the table it is to write, or of a file it
+    spills in, refuses the read 503
     (test_a_read_whose_table_duckdb_could_not_open_or_sync_is_refused_503_with_isolation_off)."""
     import errno
 
@@ -2222,6 +2235,77 @@ def test_a_combine_whose_file_duckdb_could_not_open_keeps_the_answer_of_its_file
         422, "not-combined",
         f'rides: the files could not be combined (IO Error: Cannot open file "rides.csv": {os.strerror(errno.EIO)})',
     )
+
+
+#: A fatal error DuckDB raises as a GTFS feed's shapes are read into their
+#: points, by its words: a sync's input or output error, and another.
+GTFS_SHAPES_FATAL_ERRORS = [
+    pytest.param("FATAL Error: fsync failed!", id="its-sync-EIO-in-a-fatal-error"),
+    pytest.param("FATAL Error: Failed: the read's own fatal error", id="another-fatal-error"),
+]
+
+
+@pytest.mark.parametrize("said", GTFS_SHAPES_FATAL_ERRORS)
+def test_a_gtfs_feeds_shapes_whose_duckdb_fails_fatally_answer_as_that_error_says_with_isolation_off(
+    workspace, monkeypatch, said,
+):
+    """With isolation off, a GTFS feed's shapes whose DuckDB raises a fatal
+    error as it reads them into their points answer as that error says, not
+    as the error DuckDB raises after it, on the database that error ended,
+    for the drop of their points' table: a sync's input or output error
+    503 ``runner-unavailable``, as a write of the read's own
+    (``combine.duckdb_write_error``), any other 422 ``not-converted`` in its
+    words (``gtfs._shapes``)."""
+    import errno
+
+    import duckdb
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import combine
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+    inputs, options = _a_gtfs_feeds_shapes(workspace)
+    real_connection = combine.duckdb_for_a_read
+    ended = duckdb.FatalException(
+        "FATAL Error: Failed: database has been invalidated because of a previous fatal error. "
+        "The database must be restarted prior to being used again."
+    )
+
+    class Ending:
+        """A Discovery job's DuckDB connection whose delete of the shapes'
+        points with no place raises the fatal error *said*, after which
+        every statement raises what DuckDB raises on a database a fatal
+        error ended, a drop among them."""
+
+        def __init__(self, con):
+            self._con = con
+            self._ended = False
+
+        def __getattr__(self, attribute):
+            return getattr(self._con, attribute)
+
+        def execute(self, sql, *args, **kwargs):
+            if self._ended:
+                raise ended
+            if sql.startswith("DELETE FROM _shape_points"):
+                self._ended = True
+                raise duckdb.FatalException(said)
+            return self._con.execute(sql, *args, **kwargs)
+
+    monkeypatch.setattr(combine, "duckdb_for_a_read", lambda folder: Ending(real_connection(folder)))
+
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("discovery.gtfs", inputs, options)
+
+    if said.endswith("fsync failed!"):
+        assert (refused.value.status, refused.value.code, str(refused.value)) == (
+            503, "runner-unavailable", f"What this read made could not be written now: {os.strerror(errno.EIO)}",
+        )
+    else:
+        assert (refused.value.status, refused.value.code, str(refused.value)) == (
+            422, "not-converted", f"the GTFS feed's shapes.txt could not be converted ({said})",
+        )
 
 
 @pytest.mark.parametrize("error", ["EIO", "EMFILE"])
