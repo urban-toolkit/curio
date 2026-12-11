@@ -89,7 +89,8 @@ def _alice_writes(room, change) -> None:
 
     spec = _read(room)
     change(spec["dataflow"])
-    assert write(room.owner_key, room.project_id, spec, person(room.owner_key, "edit")).wrote
+    written = write(room.owner_key, room.project_id, spec, person(room.owner_key, "edit"))
+    assert written.wrote, written
 
 
 def _writes(room, spec, what: str = "solve", **kwargs):
