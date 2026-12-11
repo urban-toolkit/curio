@@ -238,10 +238,13 @@ def test_a_copys_paths_are_pointed_in_a_child(read_children, monkeypatch):
     """With isolation on, a copy's Parquet table (``carry.point_paths_at``)
     has its paths pointed at the account it goes into by the read
     ``carry.paths`` in one child, and this process reads none of its rows.
-    Each path that lies in a run's own folder is pointed at the same file of
-    that folder in the account's media folder, as the backend names it with
-    isolation on (``media_dirs.derived_root``); with isolation off the same
-    table is pointed so in this process, at the media folder named then."""
+    The table it leaves holds every row as it was, each path in a run's own
+    folder pointed at the same file of that folder in the account's media
+    folder as the backend names it with isolation on
+    (``media_dirs.derived_root``). With isolation off, the same table is
+    pointed in this process, and holds the same rows, its paths pointed at
+    the media folder named with isolation off, another folder. Each table is
+    compared with the rows it should hold (:func:`_rows_unlike`)."""
     import shutil
 
     import pyarrow as pa
