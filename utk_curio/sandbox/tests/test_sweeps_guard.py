@@ -66,13 +66,14 @@ CACHE = "backend/app/discovery/application/cache_collection.py"
 STORAGE = "backend/app/monitor/storage.py"
 KEPT = "backend/app/runs/kept.py"
 RECORDS = "backend/app/datasets/install/media_records.py"
+GRANTS = "backend/app/datasets/install/media_grants.py"
 
 #: The choke point's module, by path in the package, and its dotted name.
 CHOKE = "sandbox/isolation/exec_folders.py"
 EXEC = "utk_curio.sandbox.isolation.exec_folders"
 
 #: The modules the scan reads whole.
-MODULES = (MEDIA_DIRS, CACHE, STORAGE, KEPT, RECORDS)
+MODULES = (MEDIA_DIRS, CACHE, STORAGE, KEPT, RECORDS, GRANTS)
 
 #: The functions of the reach, by module and name, with what each does.
 REACH = {
@@ -82,6 +83,10 @@ REACH = {
     (MEDIA_DIRS, "forget_kept"): "the removal of the runs' folders no output names any more, and their thumbnails",
     (RECORDS, "account_folders"): "the read of an account's saved outputs' records, which the removals of runs' folders keep folders by",
     (RECORDS, "_records_in"): "the records in one dataset's folder, every level down",
+    (GRANTS, "_look"): (
+        "the listing of the accounts' stores by the look that opens their saved outputs' runs' folders to the "
+        "editors each invited, with its read of those records"
+    ),
     (MEDIA_DIRS, "_accounts"): "the accounts whose media folders the sweep lists",
     (MEDIA_DIRS, "_homes"): "the folders of a media folder that hold runs' folders, the hosted guests' among them",
     (MEDIA_DIRS, "run_folders"): "each run's folder of each account's media folder",

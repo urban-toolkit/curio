@@ -7,6 +7,7 @@ account, in the test's own folder.
 """
 
 import contextlib
+import errno
 import json
 import logging
 import os
@@ -18,9 +19,10 @@ import pytest
 #: The execution account the CI image makes.
 EXEC_USER = "curio-exec"
 
-#: The system account of the account whose user id is 41
+#: The system accounts of the accounts whose user ids are 41 and 42
 #: (``accounts.uid_of``).
 ACCOUNT_41 = 2_000_041
+ACCOUNT_42 = 2_000_042
 
 #: The names of two runs' folders (``media_dirs.kept_media_name``).
 RUN = "k" + "0123456789abcdef" * 2
@@ -176,6 +178,58 @@ def test_a_left_account_does_not_keep_anothers_saved_outputs_closed(saved_before
     assert _owner_and_mode(left / "frame.txt") == (*execution, 0o600)
     assert _accounts_in_the_mark() == ["41"]
     assert "account(s) 42 record" in caplog.text, caplog.text
+
+
+def test_a_look_goes_on_past_a_listing_of_the_accounts_stores_that_breaks_off(saved_before, tmp_path, monkeypatch,
+                                                                                caplog):
+    """Two accounts' folders are their own, each with a run's folder a saved
+    output of its records. While the listing of the folder of the accounts'
+    stores breaks off past the first account, an input and output error, the
+    look opens the runs' folders of the account it listed, leaves the
+    other's as they are, and names in the log the one thing it could not
+    read; it answers that it did not read all it went through, so a later
+    look reads again."""
+    from utk_curio.backend.app.common.user_storage import users_base
+    from utk_curio.backend.app.datasets.install import media_grants
+    from utk_curio.backend.tests._support import folder_links
+
+    unlisted = _saved(tmp_path, "42", OTHER_RUN, (ACCOUNT_42, ACCOUNT_42))
+    met = folder_links.cannot_list(monkeypatch, "users", errno.EIO, within=users_base().parent, after=1)
+
+    with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        assert media_grants.open_saved_outputs(wait=0) is False
+
+    assert met, "the look met no listing that broke off"
+    assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert _owner_and_mode(unlisted) == (ACCOUNT_42, ACCOUNT_42, 0o700)
+    assert _accounts_in_the_mark() == ["41"]
+    assert "could not read 1 folder(s) or file(s)" in caplog.text, caplog.text
+
+
+def test_an_account_whose_records_cannot_be_read_waits_and_the_look_goes_on(saved_before, tmp_path, monkeypatch,
+                                                                             caplog):
+    """Two accounts' folders are their own, each with a run's folder a saved
+    output of its records. While the first account's record cannot be read,
+    refused whether it is read by descriptor or by its path, that account
+    waits, its run's folder as it was, named in the log with why, and the
+    look goes on to the second, whose run's folder it opens: the mark names
+    the second alone, so a later look opens the first."""
+    from utk_curio.backend.app.common.user_storage import users_base
+    from utk_curio.backend.app.datasets.install import media_grants
+    from utk_curio.backend.tests._support import folder_links
+
+    later = _saved(tmp_path, "42", OTHER_RUN, (ACCOUNT_42, ACCOUNT_42))
+    record = users_base() / "41" / "datasets" / "computed.flow.node@1" / "data" / "data.json.media.json"
+    met = folder_links.refused_at(monkeypatch, record)
+
+    with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        assert media_grants.open_saved_outputs(wait=0) is False
+
+    assert met, "the look met no record it could not read"
+    assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o700)
+    assert _owner_and_mode(later) == (ACCOUNT_42, ACCOUNT_42, 0o710)
+    assert _accounts_in_the_mark() == ["42"]
+    assert "account(s) 41 record" in caplog.text and media_grants.RECORDS_NOT_READ in caplog.text, caplog.text
 
 
 class _App:

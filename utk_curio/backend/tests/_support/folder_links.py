@@ -258,18 +258,21 @@ def cannot_open(monkeypatch, name, number, *, within=None) -> list:
     return met
 
 
-def cannot_list(monkeypatch, name, number, *, within=None) -> list:
+def cannot_list(monkeypatch, name, number, *, within=None, after=0) -> list:
     """From now on each folder named *name* cannot be listed
     (``exec_folders.Folder.scan``): its listing raises ``OSError`` *number*
-    as it starts; with *within*, a folder's path, only the one in that
-    folder (:func:`_is_folder`). The paths of the folders whose listing was
-    refused, a list that grows as they are."""
+    as it starts, or, with *after*, once it handed out that many of its
+    entries, the first by name; with *within*, a folder's path, only the
+    one in that folder (:func:`_is_folder`). The paths of the folders whose
+    listing was refused, a list that grows as they are."""
     from utk_curio.sandbox.isolation import exec_folders
 
     listing, met = exec_folders.Folder.scan, []
 
     def scan(folder):
         if os.path.basename(folder.path) == name and _is_folder(os.path.dirname(folder.path), within):
+            if after:
+                yield from sorted(listing(folder), key=lambda entry: entry.name)[:after]
             met.append(folder.path)
             raise OSError(number, os.strerror(number), folder.path)
         yield from listing(folder)

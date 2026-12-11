@@ -126,30 +126,43 @@ def open_saved_outputs(*, wait=WAIT_FOR_HAND_OVER, look_every=LOOK_EVERY, clock=
     (:func:`open_to_invited_editors`), for each account whose folder is its
     own (``account_folders.handed_over``) that no earlier look opened
     (:data:`MARK`). An account whose folder the sandbox's start has not
-    handed over yet waits for a later look and holds no other back. Looks
-    at once, then every *look_every* seconds while an account waits, for up
-    to *wait* seconds, and then names in the log each account that still
-    waits, and why. None where each account does not run as a system
-    account of its own; else whether no account waits."""
+    handed over yet, or whose saved outputs' records cannot all be read,
+    waits for a later look and holds no other back. A look goes on past a
+    folder or a file of the accounts' stores it cannot read, and counts it
+    (:func:`_look`,
+    ``test_a_look_goes_on_past_a_listing_of_the_accounts_stores_that_breaks_off``).
+    Looks at once, then every *look_every* seconds while an account waits or
+    a look could not read all it went through, for up to *wait* seconds, and
+    then names in the log each account that still waits, and why, and how
+    many things the last look could not read. None where each account does
+    not run as a system account of its own; else whether no account waits
+    and the last look read all it went through."""
     from utk_curio.sandbox.isolation import exec_folders
 
     if exec_folders.confined_uid() is None:
         return None
     deadline = clock() + wait
     while True:
-        waiting = _look()
-        if not waiting:
+        waiting, unread = _look()
+        if not waiting and not unread:
             return True
         if clock() >= deadline:
-            _name_the_waiting(waiting)
+            _name_the_waiting(waiting, unread)
             return False
         sleep(look_every)
 
 
-def _look() -> dict:
+def _look() -> tuple:
     """One look of :func:`open_saved_outputs`: the runs' folders of each
     account :data:`MARK` does not name whose folder is its own, opened, and
-    the account added to it. Each account that waits, with why."""
+    the account added to it. The folder of the accounts' stores is opened
+    and listed, and each account's records read
+    (``media_records.account_folders``), through one ``exec_folders.Sweep``,
+    by descriptor: a listing that breaks off gives the accounts it listed
+    until then, and an account whose records it cannot read whole waits
+    (:data:`RECORDS_NOT_READ`). ``(waiting, unread)``: each account that
+    waits, with why, and how many folders or files the sweep could not
+    read."""
     from utk_curio.backend.app.common.user_storage import curio_root, users_base
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.packages.infrastructure import backend_runtime
@@ -160,14 +173,19 @@ def _look() -> dict:
         done = _accounts_done(mark)
         shared = str(backend_runtime.shared_data_dir())
         waiting, now_done, opened = {}, [], 0
-        for key in exec_folders.folders_in(str(users_base())):
+        sweep, keys = exec_folders.Sweep(), []
+        stores = sweep.opened(exec_folders.open_base, str(users_base()))
+        if stores:
+            with stores:
+                keys = sorted(sweep.folder_names(stores))
+        for key in keys:
             uid = None if key in done else _account_uid(key)
             if uid is None:
                 continue
             if not account_folders.handed_over(shared, key, uid):
                 waiting[key] = NOT_HANDED_OVER
                 continue
-            folders = media_records.account_folders(key)
+            folders = media_records.account_folders(key, sweep=sweep)
             if folders is None:
                 waiting[key] = RECORDS_NOT_READ
                 continue
@@ -188,7 +206,7 @@ def _look() -> dict:
                 "Opened %d entries of the runs' folders the saved outputs of %d account(s) record to the editors "
                 "each invited", opened, len(now_done),
             )
-        return waiting
+        return waiting, sweep.unread[0]
 
 
 def _accounts_done(mark) -> set:
@@ -212,11 +230,17 @@ def _keep_done(mark, accounts) -> None:
     partial.replace(mark)
 
 
-def _name_the_waiting(waiting) -> None:
+def _name_the_waiting(waiting, unread=0) -> None:
     """Name in the log each account of *waiting* (``{key: why}``) whose
     runs' folders its saved outputs record are not open to its invited
     editors yet, a line for each why, at most :data:`NAMED` accounts on
-    each."""
+    each, and *unread*, how many folders or files of the accounts' stores
+    the look could not read, when there are any."""
+    if unread:
+        logger.warning(
+            "The look that opens the runs' folders saved outputs record to the editors each account invited could "
+            "not read %d folder(s) or file(s) of the accounts' stores. The kept outputs' sweep looks again", unread,
+        )
     keys_by_why = {}
     for key, why in sorted(waiting.items()):
         keys_by_why.setdefault(why, []).append(key)
