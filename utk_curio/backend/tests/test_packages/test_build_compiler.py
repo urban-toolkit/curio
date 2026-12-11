@@ -328,6 +328,6 @@ class TestMaterializationSafety:
             with pytest.raises(CompileError, match="unpacks to more than 65,536 bytes"):
                 materialize_node_modules(ws, lock)
             assert not (ws.work_dir / "node_modules" / "padded" / "index.js").exists()
-            assert sorted(path.name for path in ws.root.iterdir()) == ["cache", "input", "output", "work"]
+            assert sorted(path.name for path in ws.work_dir.iterdir()) == ["node_modules"]
         finally:
             destroy_workspace(ws)

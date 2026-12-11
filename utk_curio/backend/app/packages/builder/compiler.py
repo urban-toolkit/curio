@@ -218,7 +218,7 @@ def materialize_node_modules(
             raise CompileError(f"lock entry {name!r} cached tarball is missing")
         dest = _module_dir(node_modules, name)
         dest.mkdir(parents=True, exist_ok=True)
-        tar = _tar_of(name, cached, workspace.root / f"dependency-{len(materialized):06d}.tar")
+        tar = _tar_of(name, cached, workspace.work_dir / f"dependency-{len(materialized):06d}.tar")
         try:
             _extract_tarball(tar, dest)
         finally:
