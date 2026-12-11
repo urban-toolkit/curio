@@ -285,23 +285,29 @@ def test_a_checked_field_someone_changed_meanwhile_keeps_theirs(room, alone):
 
 
 @pytest.mark.parametrize("field", OFF_THE_LAYOUT)
-def test_a_node_the_writer_left_alone_is_written_back_as_the_file_holds_it(room, alone, field):
+def test_fields_named_as_an_escaped_one_stay_apart(room, alone, field):
     """The chart holds a field the layout gives a node for something else,
     and two named as that field is in the doc a write to the file alone
-    builds (``doc_mapping.ESCAPE``): the writer changes the loader, and the
-    chart comes back as the file holds it, each field in its place."""
+    builds (``doc_mapping.ESCAPE`` before its name, once and twice). alice
+    changes the one named with the escape once; the writer changes the field
+    itself and the loader. Each change lands on its own field, the third
+    stays, and the chart keeps its fields in their places."""
     escape = doc_mapping.ESCAPE
     on_file = _off_the_layout(room, **{field: {"kept": field}, escape + field: 1, escape * 2 + field: 2})
     spec = _read(room)
+    _alice_writes(room, lambda flow: _node(flow, "chart").update({escape + field: 10}))
+    _node(spec["dataflow"], "chart")[field] = {"kept": "the writer's"}
     _node(spec["dataflow"], "loader")["content"] = "y = 2\n"
 
     written = _writes(room, spec)
 
-    assert alone == ["solve"], alone
-    assert written.wrote, written
-    chart = _node(room.on_disk()["dataflow"], "chart")
-    assert chart == _node(on_file["dataflow"], "chart")
+    assert alone == ["edit", "solve"], alone
+    assert written.wrote and written.refused == (), written
+    on_disk = room.on_disk()["dataflow"]
+    chart = _node(on_disk, "chart")
+    assert (chart[field], chart[escape + field], chart[escape * 2 + field]) == ({"kept": "the writer's"}, 10, 2), chart
     assert list(chart) == list(_node(on_file["dataflow"], "chart")), "a field of the chart moved"
+    assert _code(on_disk) == "y = 2\n"
 
 
 def test_a_put_keeps_a_node_added_after_what_it_read(room, alone):
