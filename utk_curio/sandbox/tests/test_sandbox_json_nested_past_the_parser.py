@@ -10,6 +10,10 @@ missing output, a model's manifest is one that cannot be read, in words, and
 a geo key, a decode sidecar and a cell of JSON text name nothing. The zygote
 answers a request line nested so as a malformed request and keeps serving
 (``test_isolation_linux.py``).
+
+A value as deep as the parser takes is written whole where it is written
+again: the read of a JavaScript node's result line writes the line's value
+with ``json.dumps``, whose encoder takes a level as the parser does.
 """
 from __future__ import annotations
 
@@ -68,6 +72,60 @@ def test_a_javascript_result_line_up_to_1_mib_nested_deeper_than_json_parses_is_
 
     with pytest.raises(ValueError):
         worker._js_result(line)
+
+
+#: The compact JSON of a value nested *depth* deep, by its shape: lists in
+#: lists, and dicts in dicts.
+NESTED_VALUES = {
+    "lists": lambda depth: "[" * depth + "]" * depth,
+    "dicts": lambda depth: '{"a":' * depth + "1" + "}" * depth,
+}
+
+
+def _deepest_whose_line_parses_here(nested) -> int:
+    """The deepest value *nested* makes whose result line, ``{"value": ...}``,
+    Python's parser reads from this test's frame."""
+    low, high = 1, 1_000_000
+    while low < high:
+        middle = (low + high + 1) // 2
+        try:
+            json.loads('{"value":' + nested(middle) + "}")
+            low = middle
+        except RecursionError:
+            high = middle - 1
+    return low
+
+
+@pytest.mark.parametrize("shape", list(NESTED_VALUES))
+def test_a_javascript_results_value_as_deep_as_its_line_parses_is_written_whole(here, shape):
+    """The read of a result line of another layout than its wrapper's writes
+    the line's value with an encoder that takes a level of nesting as the
+    parser does (``json.dumps``): the deepest line the read parses, about
+    10,000 levels (Python 3.12), has its value written whole, as compact
+    JSON, past the depth Python's own encoder (``json.dump``) writes, which
+    stops at its recursion limit."""
+    import sys
+
+    from utk_curio.sandbox import reads
+
+    nested = NESTED_VALUES[shape]
+    deepest = _deepest_whose_line_parses_here(nested)
+    for depth in range(deepest + 2, deepest - 100, -1):
+        value = nested(depth)
+        result = reads.read("js.result", [reads.bytes_file(('{"value":' + value + ',"success":true}').encode("utf-8"))])
+        try:
+            if result.json is None:
+                # A line nested past the parser from the read's own frames.
+                continue
+            assert result.json == {"success": True}
+            with result.open(reads.RESULT_VALUE_FILE) as handle:
+                assert handle.read() == value.encode("utf-8")
+        finally:
+            result.close()
+        break
+    else:
+        pytest.fail(f"the read parsed no line of {shape} from {deepest - 99} to {deepest + 2} deep")
+    assert depth > sys.getrecursionlimit(), f"a value {depth} deep is one Python's own encoder writes"
 
 
 def test_a_saved_bundle_json_nested_deeper_than_json_parses_is_a_missing_output(tmp_path):

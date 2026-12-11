@@ -115,10 +115,12 @@ def js_result(values, options, folder):
     """A JavaScript node's result line of another layout than its wrapper
     writes (``worker._js_result``), the file *values* holds, parsed here.
     Answers what it tells of its run but its value (:func:`result_told`).
-    Its value, when the line holds one, is written as JSON
+    Its value, when the line holds one, is written as compact JSON
     (``reads.RESULT_VALUE_FILE``), which the server keeps unparsed when it
-    is a list or dict. None, with no file, for text that is no JSON
-    object, such as JSON nested too deep to read."""
+    is a list or dict: by ``json.dumps``, whose encoder takes a level of
+    nesting as the parser does, so a value as deep as the line was read is
+    written, its text held whole while it is written. None, with no file,
+    for text that is no JSON object, such as JSON nested too deep to read."""
     from utk_curio.sandbox.reads import RESULT_VALUE_FILE, geo_open, written_now
 
     geo_open.require("json")
@@ -129,11 +131,15 @@ def js_result(values, options, folder):
         return None, []
     if not isinstance(run_result, dict):
         return None, []
+    told = result_told(run_result)
     if "value" not in run_result:
-        return result_told(run_result), []
+        return told, []
+    # Not json.dump, whose encoder, written in Python, stops at about 1,000
+    # levels. The value goes once its text is made.
+    text = json.dumps(run_result.pop("value"), ensure_ascii=False, separators=(",", ":"))
     with written_now(), open(os.path.join(folder, RESULT_VALUE_FILE), "w", encoding="utf-8") as handle:
-        json.dump(run_result["value"], handle, ensure_ascii=False, separators=(",", ":"))
-    return result_told(run_result), [(RESULT_VALUE_FILE, "application/json")]
+        handle.write(text)
+    return told, [(RESULT_VALUE_FILE, "application/json")]
 
 
 def result_told(run_result) -> dict:
