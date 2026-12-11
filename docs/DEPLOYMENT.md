@@ -581,6 +581,8 @@ Caddy terminates HTTPS and forwards traffic into the Docker container. The two `
 
 The backend's WebSocket connections, which collaboration travels over, are at the backend's address plus `/socket.io` (here `/curio/api/socket.io/`). Caddy's `reverse_proxy` passes their upgrade as it is. Another reverse proxy must forward the `Upgrade` and `Connection` headers on that path.
 
+A reverse proxy in front of Curio must pass response headers of up to 260 KiB on the backend's `/get`, `/api/projects/<id>/outputs/get` and `/api/projects/<id>/dashboard/outputs/get`, which send a table's rows to the page; Caddy's `reverse_proxy` does.
+
 You have two TLS options depending on what your IT department provides. Pick one.
 
 **Path A: Let's Encrypt** (port 80 reachable from the public internet, no institutional cert):
