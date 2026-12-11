@@ -389,9 +389,10 @@ def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe)
     (``test_a_cache_leaves_a_cached_file_it_cannot_read_as_found``). A file
     whose details cannot be read either, as a refused file's cannot, leaves
     the size of the account's cached files not known, and the cache fetches
-    none (:func:`check_room`). A file a cache that never ended left half
-    fetched that it cannot read or remove stops it with 503 before any fetch
-    (:func:`_drop_parts`, from reading the code)."""
+    none (:func:`check_room`). What a cache that never ended left half
+    fetched, when it cannot be read or removed, stops it with 503 before any
+    fetch (:func:`_drop_parts`,
+    ``test_a_cache_that_cannot_remove_what_an_earlier_cache_left_fetches_none_of_its_files``)."""
     from utk_curio.backend.app.discovery.application.storage_acquire import Cancelled
     from utk_curio.sandbox.isolation import exec_folders
 
@@ -409,7 +410,9 @@ def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe)
     with target:
         _drop_parts(sweep, target)
         if sweep.unread[0]:
-            raise FolderNotOpenedNow("These files cannot be cached now: a file an earlier cache left cannot be read")
+            raise FolderNotOpenedNow(
+                "These files cannot be cached now: what an earlier cache left half fetched cannot be read or removed"
+            )
         todo = []
         left = 0
         for row in index[["file_id", "relpath", "ext", "bytes"]].itertuples(index=False):

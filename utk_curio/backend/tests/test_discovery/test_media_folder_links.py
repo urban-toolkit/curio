@@ -7,8 +7,9 @@ their size is not known while a folder or a file of them cannot be read.
 Counted while a file of them or their folder cannot be read, they read
 fewer, and a cache then started fetches no file. A cache leaves a cached
 file it cannot look up as found, fetches the others and says how many it
-left, and the details of the other cached files are read while one cannot
-be looked up."""
+left; it fetches none while what an earlier cache left half fetched cannot
+be removed; and the details of the other cached files are read while one
+cannot be looked up."""
 
 from __future__ import annotations
 
@@ -727,11 +728,44 @@ def test_a_count_that_cannot_read_a_cached_file_or_open_its_folder_reads_fewer_a
         assert isinstance(refused.value, OSError) and refused.value.errno == errno.EACCES, refused.value
 
 
-#: What a cache says when it left one cached file it could not read.
+#: What a cache says when it left one cached file it could not read, and
+#: when it cannot read or remove what an earlier cache left half fetched.
 LEFT_ONE = (
     "These files cannot all be cached now: 1 file could not be read and stayed as found; "
     "the others are on this machine"
 )
+LEFT_HALF = "These files cannot be cached now: what an earlier cache left half fetched cannot be read or removed"
+
+
+def test_a_cache_that_cannot_remove_what_an_earlier_cache_left_fetches_none_of_its_files(
+    confined, tmp_path, monkeypatch,
+):
+    """A bucket collection of one file, whose folder holds what a cache that
+    never ended left half fetched. Cached while that file cannot be looked
+    up by its name, refused, which its removal asks first, the cache fetches
+    none of the collection's files, leaves its folder as it was, and is
+    refused with 503, in words that say what an earlier cache left cannot be
+    read or removed."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+    from utk_curio.backend.app.discovery.application.index_collection import file_id
+    from utk_curio.backend.app.discovery.domain.errors import FolderNotOpenedNow
+
+    dataset = _index(tmp_path, ["walks/a.mp4"])
+    cached = _media() / "objects" / dataset["id"]
+    cached.mkdir(parents=True)
+    part = cache_collection.cached_name(file_id("walks/a.mp4"), "mp4") + ".part"
+    (cached / part).write_bytes(b"wa")
+    before = snapshot(cached)
+    met = folder_links.cannot_look_up(monkeypatch, part, within=cached)
+    fetched = []
+
+    with pytest.raises(FolderNotOpenedNow) as refused:
+        cache_collection.cache(KEY, dataset, _Bucket(before=fetched.append))
+
+    assert met, "the cache met no half-fetched file it could not look up"
+    assert fetched == [], f"the cache fetched {fetched}"
+    assert snapshot(cached) == before, "the cache changed what it could not read"
+    assert (refused.value.status, str(refused.value)) == (503, LEFT_HALF)
 
 
 @pytest.mark.parametrize("where", ["its-look-up", "its-look-up-and-its-details"])
