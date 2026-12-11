@@ -762,8 +762,13 @@ def open_run_folders(shared_data_dir, key, uid, names, *, most=RUN_FOLDER_ENTRIE
     (``exec_folders.Sweep``, one of its own when none is given): a run's
     folder, or a folder or a file in it, that it cannot open, list or change
     is left as it is and counted in the sweep's ``unread``, and it goes on to
-    the next (``test_a_look_goes_on_past_a_runs_folder_it_cannot_open``). How
-    many entries it opened; None when the account's folder is there but
+    the next (``test_a_look_goes_on_past_a_runs_folder_it_cannot_open``). So
+    is the rest of a run's folder that holds more than *most* entries, once
+    it opened that many, and a folder in one that no walk takes, deeper than
+    ``exec_folders.DEPTH`` or on another filesystem: what it did not open is
+    counted, so the look's account waits
+    (``test_a_look_that_cannot_open_a_whole_runs_folder_leaves_its_account_waiting``).
+    How many entries it opened; None when the account's folder is there but
     could not be opened, which the sweep counts but for a link there or a
     folder not handed over yet."""
     from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
@@ -792,7 +797,10 @@ def open_run_folders(shared_data_dir, key, uid, names, *, most=RUN_FOLDER_ENTRIE
                 continue  # not there, a link, or one it cannot open, which the sweep counts
             with run:
                 opened += sweep.grouped(run.fd, uid, exec_folders.MEDIA_MODES[0])
-                opened += _open_below(sweep, run, uid, [most])
+                budget = [most]
+                opened += _open_below(sweep, run, uid, budget)
+                if budget[0] < 0:
+                    sweep.unread[0] += 1  # more entries than it opens: the rest stay as they are, counted
     return opened
 
 
@@ -800,13 +808,18 @@ def _open_below(sweep, folder, uid, budget) -> int:
     """Open each folder below *folder*, every level down, and each regular
     file of the account *uid*'s there, as :func:`open_run_folders` says,
     through *sweep*, one entry at a time while *budget*, a list of one
-    number, lasts (``exec_folders.Sweep.listed``). How many it opened."""
+    number, lasts (``exec_folders.Sweep.listed``). A folder no walk takes,
+    which the sweep does not count, is counted here, as it is not opened.
+    How many it opened."""
     opened = 0
     for name, status in sweep.statuses(folder, budget=budget):
         if stat.S_ISDIR(status.st_mode):
+            before = sweep.unread[0]
             inner = sweep.reached(folder, [name])
+            if inner is exec_folders.NOT_READ and sweep.unread[0] == before:
+                sweep.unread[0] += 1  # too deep, or on another filesystem: not opened, counted
             if not inner:
-                continue  # gone, too deep, on another filesystem, or one it cannot open, which the sweep counts
+                continue  # gone since it was listed, or not opened, which is counted
             with inner:
                 opened += sweep.grouped(inner.fd, uid, exec_folders.MEDIA_MODES[0])
                 opened += _open_below(sweep, inner, uid, budget)

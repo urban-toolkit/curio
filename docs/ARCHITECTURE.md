@@ -1883,13 +1883,21 @@ Five design points worth knowing:
   ([`datasets/install/media_grants.py`](../utk_curio/backend/app/datasets/install/media_grants.py),
   `account_folders.open_run_folders`). A run's folder, or a folder or a
   file in one, that cannot be opened now is left as it is and counted, and
-  the others are opened. What was saved before is opened for
+  the others are opened; so is the rest of a run's folder that holds more
+  than 100,000 entries, and a folder in one deeper than a walk goes. A save
+  that could not open them all asks the next look to open its account's
+  runs' folders again, though the mark below names the account
+  (`.curio/.saved-outputs-open-again/<key>`,
+  `test_a_runs_folder_a_save_could_not_open_is_opened_by_the_next_look`).
+  What was saved before is opened for
   each account as soon as its folder is its own
   (`account_folders.handed_over`, `media_grants.open_saved_outputs`): the
   home backend looks as it starts, then every 2 seconds for up to a day, and
   once that look is over, again at each round of the kept outputs' sweep
   (`runs/kept.py`), so an account whose folder is not its own yet, or whose
-  runs' folders cannot all be opened now, holds no other back.
+  runs' folders cannot all be opened now or by one look
+  (`test_a_look_that_cannot_open_a_whole_runs_folder_leaves_its_account_waiting`),
+  waits and holds no other back.
   `.curio/.saved-outputs-opened` names the accounts opened, and the log names
   each account that still waits, with why.
 - **No pickle in either direction.** A child's manifest carries a kind tag,

@@ -292,6 +292,70 @@ def test_a_look_goes_on_past_a_runs_folder_it_cannot_open(saved_before, tmp_path
     assert "could not read 1 folder(s) or file(s)" in caplog.text, caplog.text
 
 
+def test_a_look_that_cannot_open_a_whole_runs_folder_leaves_its_account_waiting(saved_before, monkeypatch, caplog):
+    """An account's folder is its own, with a run's folder its saved outputs
+    record that holds more entries than a look opens: the look opens as many
+    as it may and counts the rest, so the account waits for a later look,
+    named in the log with why, and no mark names it."""
+    from utk_curio.backend.app.common.user_storage import curio_root
+    from utk_curio.backend.app.datasets.install import media_grants
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    for index in range(3):
+        more = saved_before / f"frame-{index}.txt"
+        more.write_text("a frame")
+        os.chmod(more, 0o600)
+        os.chown(more, ACCOUNT_41, ACCOUNT_41)
+    monkeypatch.setattr(media_dirs, "RUN_FOLDER_ENTRIES", 2)
+
+    with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        assert media_grants.open_saved_outputs(wait=0) is False
+
+    assert sorted(_owner_and_mode(path)[2] for path in saved_before.iterdir()) == [0o600, 0o600, 0o640, 0o640]
+    assert not (curio_root() / media_grants.MARK).exists(), (
+        "a look marked an account whose run's folder it did not open whole"
+    )
+    assert "account(s) 41 record" in caplog.text and media_grants.RUNS_NOT_OPENED in caplog.text, caplog.text
+
+
+def test_a_runs_folder_a_save_could_not_open_is_opened_by_the_next_look(saved_before, monkeypatch, caplog):
+    """A look opened an account's runs' folders, and the mark names it. A
+    save of the account records a later run's folder that it cannot open,
+    out of open files, and says so in the log: the next look opens it all
+    the same, and the look after that leaves it as it is."""
+    from utk_curio.backend.app.common.user_storage import users_base
+    from utk_curio.backend.app.datasets.install import media_grants, media_records
+    from utk_curio.backend.tests._support import folder_links
+
+    assert media_grants.open_saved_outputs(wait=0) is True
+    later = saved_before.parent / OTHER_RUN
+    later.mkdir()
+    (later / "frame.txt").write_text("a frame")
+    for path, mode in ((later, 0o700), (later / "frame.txt", 0o600)):
+        os.chmod(path, mode)
+        os.chown(path, ACCOUNT_41, ACCOUNT_41)
+    data = users_base() / "41" / "datasets" / "computed.flow.later@1" / "data" / "data.json"
+    data.parent.mkdir(parents=True)
+    url = f"/api/datasets/ds-1/media/0123456789abcdef@1000?variant=original&kept={OTHER_RUN}"
+    data.write_text(json.dumps([{"frame": url}]))
+
+    with monkeypatch.context() as refusing, caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        met = folder_links.cannot_open(refusing, OTHER_RUN, errno.EMFILE, within=saved_before.parent)
+        assert media_records.write_record(data) == {OTHER_RUN}
+
+    assert met, "the save met no run's folder it could not open"
+    assert _owner_and_mode(later) == (ACCOUNT_41, ACCOUNT_41, 0o700)
+    assert "were not all opened" in caplog.text, caplog.text
+    assert _accounts_in_the_mark() == ["41"]
+    assert media_grants.open_saved_outputs(wait=0) is True
+    assert _owner_and_mode(later) == (ACCOUNT_41, ACCOUNT_41, 0o710), "no look opened the run's folder a save could not"
+    assert _owner_and_mode(later / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o640)
+    assert _accounts_in_the_mark() == ["41"]
+    os.chmod(later, 0o700)
+    assert media_grants.open_saved_outputs(wait=0) is True
+    assert _owner_and_mode(later) == (ACCOUNT_41, ACCOUNT_41, 0o700)
+
+
 class _App:
     """What the kept outputs' sweep asks of the app: a context to run in."""
 
