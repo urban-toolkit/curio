@@ -12,7 +12,7 @@ made now, refused 503, timed out in the backend's wait or not reached,
 keeps nothing, so the next listing counts the file again; a count that gives
 no count, of a file the read cannot count or whose read runs out of memory
 or ends without a result, is kept as it is, so the next listing does not
-count it again.
+count it again. A counts sidecar is read up to its cap, 4 KiB.
 
 The store's listing writes a count into a manifest under the folder's
 install lock, which an action that makes, replaces or removes the folder
@@ -249,6 +249,36 @@ def test_an_import_whose_count_ends_without_a_result_is_asked_once_and_lists_wit
     assert [item.get("rowCount") for item in first + second] == [None, None], (first, second)
     assert asked == [data_file.resolve()], asked
     assert meta_path(data_file).is_file()
+
+
+@pytest.mark.parametrize("past", [False, True], ids=["at-its-cap", "past-its-cap"])
+def test_a_counts_sidecar_is_read_up_to_its_cap_and_one_past_it_gives_no_counts_unparsed(
+    tmp_path, monkeypatch, past,
+):
+    """A dataset file's counts sidecar (``file_meta.meta_path``) of
+    ``file_meta.MAX_COUNTS_SIDECAR_BYTES``, its counts padded with spaces,
+    gives its counts and that its count is owed; one a byte longer gives
+    neither, and none of it is parsed (``file_meta._counts_sidecar``), as
+    the listings read one (``read_file_meta``, ``count_owed``)."""
+    from utk_curio.backend.app.datasets.infrastructure import file_meta
+
+    data_file = tmp_path / "stops.csv"
+    data_file.write_bytes(CSV)
+    text = json.dumps({"rowCount": 2, file_meta.COUNT_OWED: True})
+    size = file_meta.MAX_COUNTS_SIDECAR_BYTES + (1 if past else 0)
+    file_meta.meta_path(data_file).write_text(text + " " * (size - len(text)), encoding="utf-8")
+    loads, parsed = json.loads, []
+
+    def parse(text, *args, **kwargs):
+        parsed.append(len(text))
+        return loads(text, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", parse)
+    read = (file_meta.read_file_meta(data_file), file_meta.count_owed(data_file))
+    monkeypatch.setattr(json, "loads", loads)
+
+    assert read == (((None, None), False) if past else ((2, None), True)), read
+    assert parsed == ([] if past else [size, size]), parsed
 
 
 def _not_made_now(case: str) -> Exception:

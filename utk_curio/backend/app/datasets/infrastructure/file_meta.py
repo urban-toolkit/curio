@@ -163,11 +163,31 @@ def meta_path(data_path: Path) -> Path:
     return data_path.parent / (data_path.name + META_SIDECAR_SUFFIX)
 
 
+#: The most bytes of a counts sidecar (:func:`meta_path`) Curio reads. What
+#: Curio writes there, a file's counts or that its count is owed, takes under
+#: 100 bytes; a file a person put at that path, as one can in Workspace data,
+#: is read within the same bound.
+MAX_COUNTS_SIDECAR_BYTES = 4096
+
+
+def _counts_sidecar(data_path: Path) -> Any:
+    """What the counts sidecar of the dataset file *data_path* holds, parsed
+    from at most :data:`MAX_COUNTS_SIDECAR_BYTES`, read with one byte more:
+    a sidecar past them raises ``ValueError``, none of it parsed, and one
+    that is not there or cannot be read, ``OSError``."""
+    with open(meta_path(data_path), "rb") as handle:
+        held = handle.read(MAX_COUNTS_SIDECAR_BYTES + 1)
+    if len(held) > MAX_COUNTS_SIDECAR_BYTES:
+        raise ValueError(f"the counts beside {data_path.name} take more than {MAX_COUNTS_SIDECAR_BYTES} bytes")
+    return json.loads(held.decode("utf-8"))
+
+
 def read_file_meta(data_path: Path) -> tuple[int | None, int | None]:
-    """Read (row_count, feature_count) from the sidecar, or (None, None) if absent."""
-    meta = meta_path(data_path)
+    """Read (row_count, feature_count) from the sidecar, or (None, None) if
+    absent, past :data:`MAX_COUNTS_SIDECAR_BYTES` or not counts
+    (:func:`_counts_sidecar`)."""
     try:
-        raw = json.loads(meta.read_text(encoding="utf-8"))
+        raw = _counts_sidecar(data_path)
         return raw.get("rowCount"), raw.get("featureCount")
     except Exception:
         return None, None
@@ -252,9 +272,10 @@ def mark_count_owed(data_path: Path) -> None:
 
 def count_owed(data_path: Path) -> bool:
     """Whether the counts sidecar of the dataset file *data_path* says its
-    count is owed (:func:`mark_count_owed`)."""
+    count is owed (:func:`mark_count_owed`): False for one past
+    :data:`MAX_COUNTS_SIDECAR_BYTES` (:func:`_counts_sidecar`)."""
     try:
-        raw = json.loads(meta_path(data_path).read_text(encoding="utf-8"))
+        raw = _counts_sidecar(data_path)
     except (OSError, ValueError):
         return False
     return isinstance(raw, dict) and raw.get(COUNT_OWED) is True

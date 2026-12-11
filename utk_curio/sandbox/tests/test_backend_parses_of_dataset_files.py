@@ -201,11 +201,10 @@ ALLOWED = {
     ("backend/app/datasets/domain/manifest.py", "_read_manifest_json"): Parse(
         1, (CURIO,), _MANIFEST, caps=("MAX_DATASET_MANIFEST_BYTES",),
     ),
-    ("backend/app/datasets/infrastructure/file_meta.py", "count_owed"): Parse(
-        1, (CURIO,), "a dataset file's counts, which Curio writes beside it",
-    ),
-    ("backend/app/datasets/infrastructure/file_meta.py", "read_file_meta"): Parse(
-        1, (CURIO,), "a dataset file's counts, which Curio writes beside it",
+    ("backend/app/datasets/infrastructure/file_meta.py", "_counts_sidecar"): Parse(
+        1, (CURIO, PERSON),
+        "a dataset file's counts, which Curio writes beside it, or a file a person put at that path in Workspace data",
+        caps=("MAX_COUNTS_SIDECAR_BYTES",),
     ),
     ("backend/app/datasets/infrastructure/left_out_files.py", "_parse_record"): Parse(
         1, (CURIO,), "the record of the files the pip package leaves out",
