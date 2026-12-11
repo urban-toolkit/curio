@@ -889,12 +889,19 @@ def install_computed_file(
     title: str | None = None,
     node_id: str | None = None,
     replace: bool = False,
+    decode_sidecar: str | None = None,
 ) -> InstallResult:
     """Save a node-computed output file into the user's dataset store.
 
     Similar to :func:`install_imported_file` but uses the ``computed.x{hash}@1``
     naming convention so computed datasets are visually distinct from user-uploaded
     imports.  The *node_id* is stored in the manifest tags for provenance.
+
+    The folder is looked at and written under its install lock
+    (:func:`output_install_lock`), as a node's output's is
+    (:func:`install_computed_file_for_node`), the data file's decode sidecar
+    *decode_sidecar* with it (:func:`write_decode_sidecar`), so no action
+    that takes the lock, a delete of the dataset among them, comes between.
 
     .. deprecated::
         Prefer :func:`install_computed_file_for_node` which keys the dataset
@@ -906,59 +913,61 @@ def install_computed_file(
 
     dest = dataset_dir(user_key, dir_name)
 
-    # Fast path: already fully installed and no replacement requested.
-    if dest.exists() and not replace:
+    with output_install_lock(dest):
+        # Fast path: already fully installed and no replacement requested.
+        if dest.exists() and not replace:
+            try:
+                manifest = load_dataset_manifest(dest)
+                if (dest / manifest.data_file).is_file():
+                    return _index(
+                        user_key,
+                        InstallResult(manifest=manifest, dest=dest, replaced=False),
+                    )
+            except ManifestError:
+                # Corrupt or incomplete prior install; remove and reinstall below.
+                logger.debug(
+                    "Corrupt or incomplete prior install at %s; reinstalling",
+                    dest,
+                    exc_info=True,
+                )
+            shutil.rmtree(dest, ignore_errors=True)
+
+        safe_filename = _validate_store_filename(safe_filename)
+        now = _dated_now()
+        display_title = title or title_from_filename(safe_filename)
+        manifest_obj = DatasetManifest(
+            id=dataset_id,
+            name=display_title,
+            version="1.0.0",
+            format=fmt,
+            description=f"{fmt.upper()} dataset computed by a dataflow node.",
+            publisher="User",
+            license="",
+            tags=[fmt, "computed"],
+            data_file=f"data/{safe_filename}",
+            major=1,
+            source_label="Computed",
+            created_at=now,
+            updated_at=now,
+            row_count=None,
+            feature_count=None,
+            schema=None,
+        )
+        _refuse_a_large_manifest(manifest_obj, "computed dataset")
+
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "data").mkdir(exist_ok=True)
+
+        data_path = dest / "data" / safe_filename
+        data_path.write_bytes(file_bytes)
+        write_decode_sidecar(data_path, decode_sidecar)
+        write_manifest(manifest_obj, dest)
+
         try:
             manifest = load_dataset_manifest(dest)
-            if (dest / manifest.data_file).is_file():
-                return _index(
-                    user_key,
-                    InstallResult(manifest=manifest, dest=dest, replaced=False),
-                )
-        except ManifestError:
-            # Corrupt or incomplete prior install; remove and reinstall below.
-            logger.debug(
-                "Corrupt or incomplete prior install at %s; reinstalling",
-                dest,
-                exc_info=True,
-            )
-        shutil.rmtree(dest, ignore_errors=True)
-
-    safe_filename = _validate_store_filename(safe_filename)
-    now = _dated_now()
-    display_title = title or title_from_filename(safe_filename)
-    manifest_obj = DatasetManifest(
-        id=dataset_id,
-        name=display_title,
-        version="1.0.0",
-        format=fmt,
-        description=f"{fmt.upper()} dataset computed by a dataflow node.",
-        publisher="User",
-        license="",
-        tags=[fmt, "computed"],
-        data_file=f"data/{safe_filename}",
-        major=1,
-        source_label="Computed",
-        created_at=now,
-        updated_at=now,
-        row_count=None,
-        feature_count=None,
-        schema=None,
-    )
-    _refuse_a_large_manifest(manifest_obj, "computed dataset")
-
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / "data").mkdir(exist_ok=True)
-
-    data_path = dest / "data" / safe_filename
-    data_path.write_bytes(file_bytes)
-    write_manifest(manifest_obj, dest)
-
-    try:
-        manifest = load_dataset_manifest(dest)
-    except ManifestError as exc:
-        shutil.rmtree(dest, ignore_errors=True)
-        raise InstallerError(f"Failed to create computed dataset manifest: {exc}") from exc
+        except ManifestError as exc:
+            shutil.rmtree(dest, ignore_errors=True)
+            raise InstallerError(f"Failed to create computed dataset manifest: {exc}") from exc
 
     return _index(user_key, InstallResult(manifest=manifest, dest=dest, replaced=True))
 

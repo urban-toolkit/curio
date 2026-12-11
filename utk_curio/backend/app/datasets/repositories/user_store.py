@@ -261,12 +261,14 @@ class UserDatasetRepository:
         data file. An import's: those the sidecar beside the file keeps, as
         the listing of Workspace data gives them, else those the read
         ``dataset.count`` gives once, made for the account whose store this
-        is (``exec_collections.read_account_for``), then kept in its manifest
-        under the folder's install lock (``file_meta.count_and_keep``). A
-        node's output (origin ``computed``) is counted so only where its
-        sidecar says its count is owed (``file_meta.count_owed``), as an
-        Install of it whose count could not be made, or kept, leaves it, and
-        so is an import's; a play's output is not counted. Counts that are
+        is (``exec_collections.read_account_for``), then kept beside the file
+        and in its manifest under the folder's install lock, taken only where
+        it is free, nothing written beside the file otherwise
+        (``file_meta.count_and_keep``). A node's output (origin
+        ``computed``) is counted so only where its sidecar says its count is
+        owed (``file_meta.count_owed``), as an Install of it whose count could
+        not be made leaves it, and so is an import's; a play's output is not
+        counted. Counts that are
         not kept, as the folder changed since the count or another action
         holds its lock, are not given. A count whose read could not be made
         now keeps nothing, so the next listing counts the file again. A
@@ -342,10 +344,10 @@ def _removed_under_its_lock(dataset_root: Any) -> bool:
     """Remove the store folder *dataset_root* as a delete of a dataset
     removes its folders (``CatalogMutations.delete_dataset``): under its
     install lock (``installer.install_locks``), which an install of the
-    dataset and the store's listing, as it keeps a count in the folder's
-    manifest (``file_meta.keep_counts``), hold while they make, replace or
-    write it, so none of them comes between, and once more where something
-    stayed. Whether it is gone: not where its lock cannot be taken, its file
+    dataset and the store's listing, as it keeps a count beside the data
+    file and in the folder's manifest (``file_meta.keep_counts``), hold
+    while they make, replace or write it, so none of them comes between,
+    and once more where something stayed. Whether it is gone: not where its lock cannot be taken, its file
     finding no room, which ``install_locks`` logs."""
     from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
     from utk_curio.backend.app.datasets.install.installer import install_locks

@@ -1,6 +1,7 @@
 """A listing of the Data Catalog that finds a dataset file with no count of
-its rows counts it once and keeps the count (``file_meta.count_once``): the
-store's listing, an import whose manifest holds no count, as an import whose
+its rows counts it once and keeps the count (``file_meta.count_and_keep``,
+``count_once``): the store's listing, an import whose manifest holds no
+count, as an import whose
 count could not be made as it was imported is left, and a node's output
 whose count is owed, as an Install of it whose count could not be made
 leaves it, for the account whose store it is, the count then kept in the
@@ -14,14 +15,16 @@ no count, of a file the read cannot count or whose read runs out of memory
 or ends without a result, is kept as it is, so the next listing does not
 count it again. A counts sidecar is read up to its cap, 4 KiB.
 
-The store's listing writes a count into a manifest under the folder's
-install lock, which an action that makes, replaces or removes the folder
-holds while it does, and only where the folder still holds the file it
-counted: an action that replaces the folder as a listing counts it gets no
-count of the file the folder held before. A listing waits for no action: one
-that finds the lock held lists no count, and the next counts the file again.
-An import keeps its count the same way, and answers none it did not keep,
-but waits for the lock, as an action waits for another.
+The store's listing writes a count beside the file and into its manifest
+under the folder's install lock, which an action that makes, replaces or
+removes the folder holds while it does, and only where the folder still
+holds the file it counted: an action that replaces the folder as a listing
+counts it gets no count of the file the folder held before. A listing waits
+for no action: one that finds the lock held lists no count and writes
+nothing, and the next counts the file again. An import keeps its count the
+same way, and answers none it did not keep, but waits for the lock, as an
+action waits for another, writing nothing beside its file while an action
+holds it.
 
 The folders the catalog counts files in are folders the sandbox's reads take
 a file from (``sandbox/reads.read_folders``), with the server's state and its
@@ -198,7 +201,7 @@ def test_an_import_whose_rows_the_count_cannot_count_is_asked_once_and_lists_wit
     """An import whose manifest holds no count and whose rows the read
     ``dataset.count`` cannot count, a CSV file that is not UTF-8, is counted
     at the store's first listing alone: that answer is kept beside its file
-    (``file_meta.count_once``), and the next listing reads it in place of
+    (``file_meta.keep_counts``), and the next listing reads it in place of
     counting the file again. Both list the import with no count."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.datasets.infrastructure.file_meta import meta_path
@@ -228,7 +231,7 @@ def test_an_import_whose_count_ends_without_a_result_is_asked_once_and_lists_wit
     ``read-failed``, or ended so in this process (``reads.ReadFailed``), is
     counted at the store's first listing alone, as one whose read runs out
     of memory is: that answer, no count, is kept beside its file
-    (``file_meta.count_once``), and the next listing reads it in place of
+    (``file_meta.keep_counts``), and the next listing reads it in place of
     counting the file again. Both list the import with no count."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.datasets.infrastructure.file_meta import meta_path
@@ -523,12 +526,14 @@ def test_an_import_that_finds_its_folders_install_lock_held_waits_for_it_then_ke
 ):
     """An import that comes to keep its count while an action holds the
     folder's install lock waits for the action, as an action waits for
-    another, where a listing waits for none: the manifest holds no count
-    while the action holds the lock, and once the action lets it go the
-    import keeps the count in the manifest and answers with it."""
+    another, where a listing waits for none: the manifest holds no count,
+    and nothing is written beside the import's file, while the action holds
+    the lock, and once the action lets it go the import keeps the count in
+    the manifest and answers with it."""
     import threading
 
     from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.infrastructure.file_meta import meta_path
     from utk_curio.backend.app.datasets.install import installer
 
     _user, bearer = user_and_token
@@ -538,17 +543,21 @@ def test_an_import_that_finds_its_folders_install_lock_held_waits_for_it_then_ke
     holders: list = []
     during: list = []
 
-    def hold(folder: Path, holding) -> None:
+    def hold(data_file: Path, holding) -> None:
+        folder = data_file.parent.parent
         with installer.output_install_lock(folder):
             holding.set()
             threading.Event().wait(hold_seconds)
-            during.append(json.loads((folder / "manifest.json").read_text(encoding="utf-8")).get("rowCount"))
+            during.append((
+                json.loads((folder / "manifest.json").read_text(encoding="utf-8")).get("rowCount"),
+                meta_path(data_file).exists(),
+            ))
 
     def counted_as_an_action_takes_the_lock(kind, files, *args, **kwargs):
         answer = read(kind, files, *args, **kwargs)
         if kind == "dataset.count" and not holders:
             holding = threading.Event()
-            holder = threading.Thread(target=hold, args=(Path(str(files[0])).parent.parent, holding), daemon=True)
+            holder = threading.Thread(target=hold, args=(Path(str(files[0])), holding), daemon=True)
             holders.append(holder)
             holder.start()
             holding.wait(60)
@@ -563,7 +572,7 @@ def test_an_import_that_finds_its_folders_install_lock_held_waits_for_it_then_ke
     assert imported.status_code == 201, imported.get_data(as_text=True)
     item = imported.get_json()
     manifest = Path(item["path"]).parent.parent / "manifest.json"
-    assert during == [None], during
+    assert during == [(None, False)], f"(the manifest's count, a sidecar beside the file) while held: {during}"
     assert item.get("rowCount") == 2, item
     assert json.loads(manifest.read_text(encoding="utf-8")).get("rowCount") == 2
 

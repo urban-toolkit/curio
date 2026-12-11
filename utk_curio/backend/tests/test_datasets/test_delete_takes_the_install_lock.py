@@ -17,7 +17,14 @@ dataset was gone.
   its files went first;
 - a start's drop of a dataflow's outputs or of the hosted guests' uploads
   that meets a folder whose install lock an action holds waits for it, then
-  removes the folder.
+  removes the folder;
+- a listing of the store whose count ends while such a drop holds the
+  folder's install lock writes nothing beside the folder's file, and the
+  Install of a node's output whose count could not be made then waits for
+  the drop, writing nothing beside the file while it holds the lock, then
+  finds no folder and makes none (``file_meta.keep_counts``);
+- the install of an output that names no node waits for an action that
+  holds its folder's install lock, as a node's output's install does.
 
 The interleaving is forced with events, and every wait is bounded, so a
 missing wait fails at an assertion and never hangs. The database is a file,
@@ -29,6 +36,7 @@ import errno
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -250,3 +258,181 @@ def test_a_starts_drop_that_meets_a_folders_install_lock_held_waits_and_removes_
     assert while_held == (False, True), "the drop removed the folder while an action held its install lock"
     assert dropped == {"value": none_left}, dropped
     assert not folder.exists(), "the drop left the folder"
+
+
+#: A time long past, in nanoseconds, given to a file beside a data file, so
+#: that a write of it shows in the time of its last change.
+LONG_AGO_NS = 1_000_000_000 * 1_000_000_000
+
+
+def _beside(folder: Path) -> dict:
+    """Each file of the ``data/`` of the folder *folder*, with what it holds
+    and the time of its last change."""
+    return {path.name: (path.read_bytes(), path.stat().st_mtime_ns) for path in sorted((folder / "data").iterdir())}
+
+
+def _held_as_it_removes(monkeypatch, folder: Path):
+    """Hold the thread ``drop`` at its first removal of *folder*, which a
+    start's drop makes under the folder's install lock: the (reached,
+    release) events (:func:`_held_at`)."""
+    return _held_at(
+        monkeypatch, shutil, "rmtree", "drop",
+        when=lambda path, *args, **kwargs: Path(path).resolve() == folder.resolve(),
+    )
+
+
+def _dropping(application, drop: str, user_key: str):
+    """The start's drop *drop* (:data:`DROPS`) of the store of *user_key*,
+    made in the app: what it names as left."""
+    from utk_curio.backend.app.datasets.repositories import user_store
+
+    def dropping():
+        with application.app_context():
+            if drop == "a-dataflows-outputs":
+                return user_store.drop_dataflow_outputs(user_key, ["streets"])
+            return user_store.drop_uploads(user_key)
+
+    return dropping
+
+
+@pytest.mark.parametrize("drop", DROPS)
+def test_a_listing_whose_count_ends_as_a_starts_drop_holds_the_folders_lock_writes_nothing_beside_the_file(
+    file_db_app, alice, monkeypatch, drop,
+):
+    """alice's listing of her store counts the rows of a dataset whose
+    manifest holds no count, a node's output whose count is owed or a table
+    a hosted guest uploaded, and its count ends as a start's drop of the
+    dataflow's outputs or of the hosted guests' uploads holds the folder's
+    install lock, before the drop removes the folder. The listing writes
+    nothing beside the dataset's file while the drop holds the lock, and
+    lists the dataset with no count; once the drop goes on, it removes the
+    folder and names none it left."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.infrastructure import file_meta
+    from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user_key = _user_dir_key(alice)
+    if drop == "a-dataflows-outputs":
+        folder = _rows_folder(user_key, f"{installer.computed_dataset_id('count', 'streets')}@1")
+        file_meta.mark_count_owed(folder / "data" / "rows.csv")
+        os.utime(file_meta.meta_path(folder / "data" / "rows.csv"), ns=(LONG_AGO_NS, LONG_AGO_NS))
+        none_left: object = set()
+    else:
+        folder = _rows_folder(user_key, f"imported.{VISITOR}.x0123456789ab@1")
+        none_left = []
+    reached, release = _held_as_it_removes(monkeypatch, folder)
+    read = reads.read
+    threads: list = []
+    drops: list = []
+    as_held: list = []
+
+    def counted_as_the_drop_holds_the_lock(kind, files, *args, **kwargs):
+        if kind != "dataset.count" or drops:
+            return read(kind, files, *args, **kwargs)
+        drops.append(_start(threads, "drop", _dropping(file_db_app, drop, user_key)))
+        reached.wait(STEP_SECONDS)
+        as_held.append(_beside(folder))
+        return {"rows": 1, "features": None}
+
+    monkeypatch.setattr(reads, "read", counted_as_the_drop_holds_the_lock)
+    try:
+        items = UserDatasetRepository(alice).list_items()
+        after_the_listing = _beside(folder)
+    finally:
+        _release_and_join(threads, release)
+
+    assert as_held == [after_the_listing], "the listing wrote beside the file while the drop held the folder's lock"
+    assert [item.get("rowCount") for item in items] == [None], items
+    assert drops == [{"value": none_left}], drops
+    assert not folder.exists(), "the drop left the folder"
+
+
+def test_an_installs_owed_count_that_meets_a_starts_drop_holding_the_folders_lock_waits_and_writes_nothing(
+    file_db_app, alice, monkeypatch,
+):
+    """The Install of a node's output of alice's keeps that its count is
+    owed where the count could not be made now, waiting for the folder's
+    install lock (``file_meta.count_and_keep`` with *owe*, as
+    ``CatalogMutations.install_dataset`` calls it). Its count's read is
+    refused, 503, as a start's drop of the dataflow's outputs holds the
+    folder's install lock, before the drop removes the folder. The Install
+    waits for the drop, writing nothing beside the output's file while the
+    drop holds the lock; the drop removes the folder and names none it left,
+    and the Install, finding no folder, keeps nothing and makes none."""
+    import threading
+
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.infrastructure import file_meta
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.sandbox.reads import ReadRefused
+
+    user_key = _user_dir_key(alice)
+    folder = _rows_folder(user_key, f"{installer.computed_dataset_id('count', 'streets')}@1")
+    reached, release = _held_as_it_removes(monkeypatch, folder)
+    read = reads.read
+    threads: list = []
+    drops: list = []
+
+    def refused_as_the_drop_holds_the_lock(kind, files, *args, **kwargs):
+        if kind != "dataset.count" or drops:
+            return read(kind, files, *args, **kwargs)
+        drops.append(_start(threads, "drop", _dropping(file_db_app, "a-dataflows-outputs", user_key)))
+        reached.wait(STEP_SECONDS)
+        raise ReadRefused(503, "runner-unavailable", "No read slot is free now.")
+
+    monkeypatch.setattr(reads, "read", refused_as_the_drop_holds_the_lock)
+    ended = threading.Event()
+    try:
+        kept = _start(threads, "install", lambda: file_meta.count_and_keep(
+            folder, "data/rows.csv", "csv", account=None, owe=True,
+        ), ended=ended)
+        reached.wait(STEP_SECONDS)
+        # Time for a keep that takes no lock to write beside the file.
+        ended.wait(2)
+        while_held = (ended.is_set(), sorted(path.name for path in (folder / "data").iterdir()))
+    finally:
+        _release_and_join(threads, release)
+
+    assert while_held == (False, ["rows.csv"]), "the Install wrote beside the file while the drop held its lock"
+    assert kept == {"value": None}, kept
+    assert drops == [{"value": set()}], drops
+    assert not folder.exists(), "the folder the drop removed was made again"
+
+
+def test_the_install_of_an_output_that_names_no_node_waits_for_an_action_holding_its_folders_lock(
+    file_db_app, alice,
+):
+    """The install of an output that names no node into alice's store
+    (``installer.install_computed_file``, which an add of such an output
+    makes) comes while an action holds its folder's install lock. It waits
+    for the action, as the install of a node's output does: nothing of it
+    is in her store while the action holds the lock, and once the action
+    lets it go the folder holds the output's file."""
+    import hashlib
+    import threading
+
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user_key = _user_dir_key(alice)
+    folder = dataset_dir(user_key, f"computed.x{hashlib.sha256(PLAY_BYTES).hexdigest()[:8]}@1")
+
+    def install():
+        with file_db_app.app_context():
+            return installer.install_computed_file(user_key, PLAY_BYTES, "rows.csv", "csv").dest
+
+    threads: list = []
+    ended = threading.Event()
+    try:
+        with installer.output_install_lock(folder):
+            installed = _start(threads, "install", install, ended=ended)
+            # Time for an install that takes no lock to write the folder.
+            ended.wait(2)
+            while_held = (ended.is_set(), folder.exists())
+    finally:
+        _release_and_join(threads, threading.Event())
+
+    assert while_held == (False, False), "the install wrote the folder while an action held its install lock"
+    assert installed == {"value": folder}, installed
+    assert (folder / "data" / "rows.csv").read_bytes() == PLAY_BYTES

@@ -588,7 +588,7 @@ class CatalogMutations:
         """Counts, sidecar and catalog item for a freshly installed import.
 
         The counts are kept as the store's listing keeps the counts it makes
-        (``file_meta.keep_counts``): beside the file, then in the manifest
+        (``file_meta.keep_counts``): beside the file and in the manifest,
         under the folder's install lock, which the import waits for, as an
         action waits for another, and only where the folder still holds the
         file counted. Counts not kept are not answered: the item gives the
@@ -607,7 +607,6 @@ class CatalogMutations:
         if (result.manifest.row_count is None and row_count is not None) or (
             result.manifest.feature_count is None and feature_count is not None
         ):
-            write_file_meta(data_path, row_count, feature_count)
             counts = (row_count, feature_count)
             if not keep_counts(result.dest, result.manifest.data_file, counted_file, counts, wait=True):
                 row_count = feature_count = None
@@ -1152,13 +1151,6 @@ class CatalogMutations:
                 # removed on uninstall), so we prefer the client-resolved node label
                 # and on-disk fallbacks instead of ``item["title"]``.
                 resolved_title = _resolve_computed_install_title(item, node_title, user_key)
-                # The installed file carries the decode sidecar of the file it
-                # comes from: for a store artifact, which keeps a frame's
-                # decode in its row, the row's.
-                from utk_curio.backend.app.datasets.install.bundle import output_decode_sidecar
-                from utk_curio.backend.app.datasets.install.installer import write_decode_sidecar
-
-                decode_sidecar = output_decode_sidecar(data_path)
 
                 if producer_node_id:
                     from utk_curio.backend.app.datasets.install.bundle import install_node_output
@@ -1193,8 +1185,8 @@ class CatalogMutations:
                             404,
                         )
                     fmt = result.manifest.format
-                    decode_sidecar = None
                 else:
+                    from utk_curio.backend.app.datasets.install.bundle import output_decode_sidecar
                     from utk_curio.backend.app.datasets.install.installer import (
                         InstallerError,
                         install_computed_file,
@@ -1206,20 +1198,21 @@ class CatalogMutations:
                     self._refuse_hosted_guest("add outputs that name no node")
                     file_bytes = data_path.read_bytes()
                     try:
+                        # The installed file carries the decode sidecar of the
+                        # file it comes from: for a store artifact, which keeps
+                        # a frame's decode in its row, the row's. The install
+                        # writes it beside its copy under the folder's install
+                        # lock.
                         result = install_computed_file(
                             user_key, file_bytes, data_path.name, fmt,
                             title=resolved_title,
                             node_id=producer_node_id,
+                            decode_sidecar=output_decode_sidecar(data_path),
                         )
                     except InstallerError as exc:
                         raise DatasetCatalogError(str(exc)) from exc
 
                 inst_data_path = resolve_installed_data_path(user_key, result.manifest)
-
-                # The install without a producer writes no decode sidecar, so it
-                # is written here.
-                if decode_sidecar is not None:
-                    write_decode_sidecar(inst_data_path, decode_sidecar)
 
                 # Count its rows once and keep the counts in its manifest under
                 # the folder's install lock, as the store's listing does; a count
@@ -1442,9 +1435,9 @@ class CatalogMutations:
         installed), is there and whole: its manifest loads and names a data
         file it holds. It is looked at under the folder's install lock,
         which a copy into the folder holds, with its take-back, from before
-        it makes the folder (an upload's and an output's that names no node
-        take none, ``installer._install_imported``,
-        ``installer.install_computed_file``): a folder found whole there is
+        it makes the folder, and so does the install of an output that names
+        no node (``installer.install_computed_file``; an upload's takes none,
+        ``installer._install_imported``): a folder found whole there is
         no take-back's to remove, and the add lists it once the lock is let
         go. A caller that holds the lock already, *held* the folders of the
         install locks it holds (``installer.install_locks``), has it looked
