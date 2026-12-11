@@ -2743,10 +2743,13 @@ def _without_doc(user_key: str, project_id: str, base: dict, mine, history: Opti
     *actor* is the writer for the record of what the owner put in
     (``owner_uses.py``), *backfilled* as :func:`write` says. The dataflow's
     doc, if open, first writes what its tabs changed that the file does not
-    hold yet and ends its typing under way, so the merge keeps both, and is
-    then let go (:func:`_let_go_written`).
+    hold yet and ends its typing under way, so the merge keeps what they
+    typed, and the history its point, and is then let go
+    (:func:`_let_go_written`).
     While the file holds such a field, no doc can be built from it: a tab's
-    start is refused (``unmappable``). Once a write takes the field out, the
+    start is refused (``unmappable``), and a doc opened during the write,
+    which holds the dataflow from before it, goes too, writing nothing
+    (:func:`_let_go_opened_meanwhile`). Once a write takes the field out, the
     doc's next open builds it anew from the file."""
     logger.warning("dataflow %s: a write the doc's layout has no place for is written to the file alone",
                    project_id)
@@ -2778,6 +2781,8 @@ def _without_doc(user_key: str, project_id: str, base: dict, mine, history: Opti
     out = _spec_to_write(_merged_beside(file.spec, base, theirs),
                          doc_mapping.unescaped(doc_mapping.doc_to_dataflow(doc)), _dataflow_of(file.spec), history)
     storage.write_spec(user_key, project_id, out)
+    if not doc_mapping.mappable(doc_mapping.owned(_dataflow_of(out))):
+        _let_go_opened_meanwhile(user_key, project_id)
     owner_uses.changed(user_key, project_id, owner_uses.entries(_dataflow_of(file.spec)),
                        owner_uses.entries(_dataflow_of(out)), by_owner=_by_its_owner(user_key, actor),
                        backfilled=backfilled)
@@ -2790,14 +2795,39 @@ def _let_go_written(entry: _OpenDoc, user_key: str) -> None:
     tabs changed that the file does not hold yet is written first, as the
     doc's own save writes it (:func:`_flush`), and its typing under way ends
     as a point, as it does when a doc closes (:func:`_close`), so the write's
-    merge keeps both. A doc of another account's dataflow by that id is let
-    go writing nothing, as :func:`_held` lets it go."""
+    merge keeps what they typed, and the history its point. A typing that
+    cannot be made a point, as when the history's file cannot be written,
+    is logged, and the doc goes all the same, as one that closes does
+    (:func:`_written_and_closed`). A doc of another account's dataflow by
+    that id is let go writing nothing, as :func:`_held` lets it go."""
     with entry.lock:
         if entry.user_key == str(user_key):
             _flush(entry)
             if not entry.closed:
-                history.close_typing(entry)
+                try:
+                    history.close_typing(entry)
+                except Exception:  # noqa: BLE001 - the file holds what was typed; the doc goes all the same
+                    logger.exception("dataflow %s: its typing could not be made a point as a write to the file "
+                                     "alone let its doc go", entry.project_id)
         _discard(entry)
+
+
+def _let_go_opened_meanwhile(user_key: str, project_id: str) -> None:
+    """Once a write to the file alone (:func:`_without_doc`) has put in the
+    file a field no doc can hold, let go, writing nothing, a doc opened
+    during the write, as a tab's start opens one: a doc's open takes no spec
+    lock, so that doc holds the dataflow from before the write, and its next
+    write would put back what it holds over the write's. Its pointer goes
+    first, under its lock, which every write of the pointer holds, so no
+    open finds its log: an open from now on builds the doc from the file,
+    and is refused (``unmappable``)."""
+    late = _open_entry(project_id, user_key)
+    if late is None:
+        _drop_pointer(user_key, project_id)
+        return
+    with late.lock:
+        _drop_pointer(user_key, project_id)
+        _discard(late)
 
 
 #: The sections beside the doc whose entries a write merges one by one, and
