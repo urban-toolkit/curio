@@ -5,7 +5,8 @@ Catalog's views and a Solve's first rows, and what each shows past it.
   its total is the row count the dataset's import recorded, and a file with
   none, a bundle's CSV part among them, counts the rows of those bytes, the
   least it holds when it holds more (``totalAtLeast``). A file in another
-  encoding than UTF-8 that holds more is read in its own.
+  encoding than UTF-8 that holds more is read in its own, and a byte that
+  encoding has no character for says so, wherever it lies.
 - A CSV file's first rows are read from its first MiB
   (``preview.MAX_CSV_FIRST_ROWS_BYTES``).
 - A bundle's preview reads the first page of each of its first 1,000 parts
@@ -439,6 +440,28 @@ def test_a_legacy_csv_page_cut_at_its_cap_is_read_in_its_encoding(tmp_path, monk
 
     assert page.get("unsupported") is not True, page.get("message")
     assert page["rows"] == [{"name": "alpha", "city": "Chicago"}, {"name": "beta", "city": city}]
+
+
+def test_a_legacy_csv_page_with_a_byte_its_encoding_has_no_character_for_says_so(tmp_path, monkeypatch):
+    """A CSV file read as cp1252 that holds more than a page reads of it,
+    with a byte cp1252 has no character for (0x81) among the bytes the page
+    reads, says that byte does not decode, wherever it lies: no character of
+    a single-byte encoding is cut in two at the end of those bytes. The
+    guess is cp1252 here (``text_encoding.detect_encoding`` stands in)."""
+    from utk_curio.backend.app.datasets.infrastructure import text_encoding
+
+    path = tmp_path / "cities.csv"
+    path.write_bytes(b"name,city\nalpha,Chicago\nbeta,Montr\xe9al\ndelta,X\x81Y\ngamma,Lima\n")
+    # The page reads up to the middle of "gamma,Lima", 0x81 seven bytes before.
+    monkeypatch.setattr(preview, "MAX_CSV_PAGE_BYTES", len(b"name,city\nalpha,Chicago\nbeta,Montr\xe9al\ndelta,X\x81Y\nga"))
+    monkeypatch.setattr(text_encoding, "detect_encoding", lambda window: "cp1252")
+
+    page = DatasetPreviewService().preview({"path": str(path), "format": "csv", "rowCount": 4}, row_limit=6)
+
+    assert (page["rows"], page["unsupported"]) == ([], True)
+    assert page["message"].startswith(
+        "Could not read CSV preview: 'charmap' codec can't decode byte 0x81 in position "
+    ), page["message"]
 
 
 def test_a_csv_files_first_rows_are_read_from_its_first_mib(tmp_path):
