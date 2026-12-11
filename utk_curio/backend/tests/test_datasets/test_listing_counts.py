@@ -8,9 +8,11 @@ dataset's manifest (``UserDatasetRepository._counted_once``), a play's
 output left uncounted; the listing of Workspace data, a
 file with no counts sidecar, for no account, its files no account's own
 (``LocalDatasetRepository.list_items``). A count whose read could not be
-made now keeps nothing, so the next listing counts the file again; a count
-that gives no count, of a file the read cannot count or whose read runs out
-of memory, is kept as it is, so the next listing does not count it again.
+made now, refused 503, timed out in the backend's wait or not reached,
+keeps nothing, so the next listing counts the file again; a count that gives
+no count, of a file the read cannot count or whose read runs out of memory
+or ends without a result, is kept as it is, so the next listing does not
+count it again.
 
 The store's listing writes a count into a manifest under the folder's
 install lock, which an action that makes, replaces or removes the folder
@@ -214,25 +216,86 @@ def test_an_import_whose_rows_the_count_cannot_count_is_asked_once_and_lists_wit
     assert meta_path(data_file).is_file()
 
 
-def test_a_store_listing_whose_count_cannot_be_made_now_keeps_nothing_and_the_next_listing_counts_it(
-    app, user_and_token, monkeypatch,
+@pytest.mark.parametrize("ended", ["stopped", "failed", "in-this-process"])
+def test_an_import_whose_count_ends_without_a_result_is_asked_once_and_lists_with_no_count(
+    app, user_and_token, monkeypatch, ended,
 ):
-    """A listing of the store whose read of an import's rows could not be
-    made now, 503, lists the import with no count and keeps nothing of that
-    count, no sidecar beside its file and no count in its manifest, so the
-    next listing counts the file."""
+    """An import whose manifest holds no count and whose read of its rows
+    ends without a result (``reads.ended_without_a_result``), stopped past
+    its time or its memory budget, 500 ``read-stopped``, failed, 500
+    ``read-failed``, or ended so in this process (``reads.ReadFailed``), is
+    counted at the store's first listing alone, as one whose read runs out
+    of memory is: that answer, no count, is kept beside its file
+    (``file_meta.count_once``), and the next listing reads it in place of
+    counting the file again. Both list the import with no count."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.datasets.infrastructure.file_meta import meta_path
     from utk_curio.backend.app.datasets.install.installer import install_imported_file
     from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
+
+    user, _bearer = user_and_token
+    installed = install_imported_file(str(user.id), CSV, "stops.csv", "csv")
+    data_file = installed.dest / installed.manifest.data_file
+    if ended == "in-this-process":
+        raised = ReadFailed("This read ended without a result.")
+    else:
+        raised = ReadRefused(500, f"read-{ended}", "This read ended without a result.")
+    asked = _counts_asked(monkeypatch, reads.read, raised)
+
+    first = UserDatasetRepository(user).list_items()
+    second = UserDatasetRepository(user).list_items()
+
+    assert [item.get("rowCount") for item in first + second] == [None, None], (first, second)
+    assert asked == [data_file.resolve()], asked
+    assert meta_path(data_file).is_file()
+
+
+def _not_made_now(case: str) -> Exception:
+    """What the backend's read of a count raises where it cannot be made
+    now, by *case*: the sandbox's refusal 503 (``refused-503``), the
+    backend's wait for the sandbox's answer timed out, 504
+    ``sandbox_timeout`` (``the-backends-wait-timed-out``), or the sandbox
+    could not be reached, 502 ``sandbox_unreachable``
+    (``the-sandbox-could-not-be-reached``), as ``reads.read`` raises each."""
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadRefused
+
+    if case == "refused-503":
+        return ReadRefused(503, "runner-unavailable", "No read slot is free now.")
+    if case == "the-backends-wait-timed-out":
+        return SandboxTransportError({
+            "error": "sandbox_timeout",
+            "message": "The sandbox's answer to this read timed out: it sent nothing for 600s.",
+            "path": "/read", "timeout_seconds": 600,
+        }, 504)
+    return SandboxTransportError({
+        "error": "sandbox_unreachable",
+        "message": "Could not reach the sandbox on /read. Check that the sandbox process is running.", "path": "/read",
+    }, 502)
+
+
+@pytest.mark.parametrize("not_now", ["refused-503", "the-backends-wait-timed-out", "the-sandbox-could-not-be-reached"])
+def test_a_store_listing_whose_count_cannot_be_made_now_keeps_nothing_and_the_next_listing_counts_it(
+    app, user_and_token, monkeypatch, not_now,
+):
+    """A listing of the store whose read of an import's rows could not be
+    made now (:func:`_not_made_now`: refused 503, the backend's wait for the
+    sandbox's answer timed out, or the sandbox could not be reached) lists
+    the import with no count and keeps nothing of that count, no sidecar
+    beside its file and no count in its manifest, so the next listing counts
+    the file."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.infrastructure.file_meta import meta_path
+    from utk_curio.backend.app.datasets.install.installer import install_imported_file
+    from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
 
     user, _bearer = user_and_token
     installed = install_imported_file(str(user.id), CSV, "stops.csv", "csv")
     data_file = installed.dest / installed.manifest.data_file
     manifest = installed.dest / "manifest.json"
     read = reads.read
-    _counts_asked(monkeypatch, read, ReadRefused(503, "runner-unavailable", "No read slot is free now."))
+    _counts_asked(monkeypatch, read, _not_made_now(not_now))
 
     first = UserDatasetRepository(user).list_items()
     kept = (meta_path(data_file).exists(), json.loads(manifest.read_text(encoding="utf-8")).get("rowCount"))
