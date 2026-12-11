@@ -23,6 +23,8 @@ Catalog's views and a Solve's first rows, and what each shows past it.
   (``bundle_zip.MAX_BUNDLE_PARTS``), and a node's output of several parts
   is kept as a bundle when its ``bundle.json`` takes at most 16 MiB, as a
   zip's bundle is imported when the ``bundle.json`` Curio keeps of it does.
+  A value a zip's ``bundle.json`` holds is kept as compact JSON, when that
+  takes at most 16 MiB.
 """
 from __future__ import annotations
 
@@ -552,6 +554,65 @@ def test_a_bundle_zips_bundle_json_lists_at_most_1000_parts(tmp_path):
     assert bundle_zip.MAX_BUNDLE_PARTS == 1_000
     assert len(made["parts"]) == 1_000
     assert str(caught.value) == "its bundle.json lists 1,001 parts, more than the 1,000 Curio imports"
+
+
+def _nested(value, depth: int):
+    """*value* inside *depth* lists, each in the next."""
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def test_a_bundle_zips_value_is_kept_as_compact_json(tmp_path):
+    """A value a bundle zip's ``bundle.json`` holds is kept as compact JSON:
+    a list nested 100 deep around 90,000 zeros, which takes more than 16 MiB
+    indented, is kept in the text it takes compact, and reads back as it
+    was."""
+    from utk_curio.backend.app.datasets.install import bundle_zip
+
+    value = _nested([0] * 90_000, 99)
+    archive = _bundle_zip(tmp_path / "nested.zip", {"version": 1, "parts": [
+        {"index": 0, "label": "deep", "kind": "list", "value": value},
+    ]})
+
+    made = bundle_zip.unpack(archive, tmp_path / "work")
+
+    kept = (tmp_path / "work" / "parts" / "00_list.json").read_text(encoding="utf-8")
+    assert len(json.dumps(value, indent=2)) > 16 * MIB
+    assert made["parts"][0]["file"] == "data/parts/00_list.json"
+    assert kept == json.dumps(value, separators=(",", ":"))
+    assert json.loads(kept) == value
+
+
+def test_a_bundle_zips_value_is_kept_when_its_compact_json_takes_at_most_16_mib(tmp_path):
+    """A value whose compact JSON takes 16 MiB is kept; one whose compact
+    JSON would take a byte more is refused in words that say so, and its
+    file is not written, though ``bundle.json`` holds it in less: a number
+    it writes short, ``1e15``, is kept as Python writes it,
+    ``1000000000000000.0``."""
+    from utk_curio.backend.app.datasets.install import bundle_zip
+
+    def numbers(last: str) -> Path:
+        """A zip whose one value is a list of 883,011 times ``1e15``, then
+        *last*: its compact JSON takes 19 bytes a number, and the brackets
+        and *last* the rest."""
+        path = tmp_path / f"numbers-{len(last)}.zip"
+        text = (
+            '{"version": 1, "parts": [{"index": 0, "label": "big", "kind": "list", "value": ['
+            + "1e15," * 883_011 + last + "]}]}"
+        )
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as packed:
+            packed.writestr("bundle.json", text)
+        return path
+
+    at = bundle_zip.unpack(numbers("12345"), tmp_path / "at")
+    with pytest.raises(bundle_zip.BundleZipRefused) as caught:
+        bundle_zip.unpack(numbers("123456"), tmp_path / "past")
+
+    assert at["parts"][0]["file"] == "data/parts/00_list.json"
+    assert (tmp_path / "at" / "parts" / "00_list.json").stat().st_size == 16 * MIB
+    assert str(caught.value) == "its part 'big', as Curio keeps it, would be larger than 16 MiB"
+    assert not (tmp_path / "past" / "parts" / "00_list.json").exists()
 
 
 def _import_zip(client, token, archive: Path):

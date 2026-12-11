@@ -7,8 +7,9 @@ Its parts are stored under ``data/parts/``, under names minted here as the
 computed bundles' are (``<index>_<kind>.<ext>``), never under the zip's own:
 a table's CSV, a GeoDataFrame's GeoJSON and a raster's GeoTIFF as they are,
 and a value its ``bundle.json`` holds as a ``{"value": ...}`` file (a list or
-a dict as itself, as a computed bundle keeps one), each read back as
-``curio_load_data`` reads a bundle's part.
+a dict as itself, as a computed bundle keeps one), in compact JSON of at most
+:data:`MAX_MANIFEST_BYTES`, each read back as ``curio_load_data`` reads a
+bundle's part.
 
 The zip is opened and read through the shared extractor
 (``common/safe_archive.py``), its list of members in at most
@@ -168,10 +169,12 @@ def _members(zf: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
 def unpack(archive: Path, work: Path) -> dict[str, Any]:
     """Check the zip at *archive* and stage its parts in *work*/``parts``,
     under minted names. Returns the dataset's ``bundle.json``, whose files
-    name the staged parts under ``data/parts/``. Raises
-    :class:`BundleZipRefused` saying what is wrong: a ``bundle.json``
-    larger than :data:`MAX_MANIFEST_BYTES`, as the zip's directory gives its
-    size, before any of it is read."""
+    name the staged parts under ``data/parts/``. A value ``bundle.json``
+    holds is staged as compact JSON. Raises :class:`BundleZipRefused`
+    saying what is wrong: a ``bundle.json`` larger than
+    :data:`MAX_MANIFEST_BYTES`, as the zip's directory gives its size,
+    before any of it is read, and a value whose compact JSON would take more
+    than :data:`MAX_MANIFEST_BYTES`, before its file is written."""
     from utk_curio.backend.app.common import safe_archive
     from utk_curio.backend.app.datasets.domain.constants import TIFF_SIGNATURES
     from utk_curio.backend.app.discovery.application import archives
@@ -223,7 +226,15 @@ def unpack(archive: Path, work: Path) -> dict[str, Any]:
                 fmt = "json"
                 target = staged / f"{part['index']:02d}_{kind}.json"
                 value = {"value": part["value"]} if kind in SCALAR_KINDS else part["value"]
-                target.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
+                # Compact: indented, a value nested deep takes many times the
+                # bytes its bundle.json gave it.
+                text = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                if len(text) > MAX_MANIFEST_BYTES:
+                    raise BundleZipRefused(
+                        f"its part {part['label']!r}, as Curio keeps it, would be larger than "
+                        f"{json_zlib.limit_in_words(MAX_MANIFEST_BYTES)}"
+                    )
+                target.write_bytes(text)
             entry.update(format=fmt, file=f"data/parts/{target.name}")
             stored.append(entry)
     return {"version": 1, "container": container, "parts": stored}
