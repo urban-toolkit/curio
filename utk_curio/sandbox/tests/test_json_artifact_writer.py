@@ -13,6 +13,7 @@ import json
 import zlib
 
 import numpy as np
+import pytest
 
 from utk_curio.sandbox.util.parsers import (
     _json_artifact_rel_path,
@@ -70,3 +71,30 @@ def test_write_json_artifact_emits_strict_valid_json(tmp_path, monkeypatch):
     # Round-trip preserves finite values and nulls the non-finite ones.
     loaded = _read_json_artifact(_json_artifact_rel_path("art_nan"))
     assert loaded == [[None, 39.2, None], [1.0, None, 2.0]]
+
+
+def test_a_value_nested_deeper_than_python_recurses_is_scrubbed_and_written_whole(tmp_path, monkeypatch):
+    """A list output nested 5,000 levels deep, which Python's parser reads
+    and its recursion does not reach, has its NaN scrubbed and is written
+    whole, then read back."""
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_SHARED_DATA", "./.curio/data/")
+    scrubbed = "[" * 5_000 + "null" + "]" * 5_000
+
+    rel_path = _write_json_artifact("art_deep", json.loads("[" * 5_000 + "NaN" + "]" * 5_000))
+
+    full_path = (tmp_path / ".curio" / "data" / rel_path).resolve()
+    assert zlib.decompress(full_path.read_bytes()).decode("utf-8") == scrubbed
+    assert json.dumps(_read_json_artifact(rel_path)) == scrubbed
+
+
+def test_a_value_that_holds_itself_is_refused_as_json_refuses_it():
+    """A list held twice is scrubbed in both places; a list that holds itself
+    is refused in ``json.dumps``'s words."""
+    shared = [float("nan")]
+    looped = [1.0]
+    looped.append(looped)
+
+    assert _json_safe_value({"a": shared, "b": (shared, shared)}) == {"a": [None], "b": [[None], [None]]}
+    with pytest.raises(ValueError, match="Circular reference detected"):
+        _json_safe_value(looped)

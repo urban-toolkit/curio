@@ -52,6 +52,16 @@ class TestSignupRoute:
         resp = _signup(client, name="Alice2")
         assert resp.status_code == 409
 
+    def test_a_body_nested_deeper_than_json_parses_is_answered_as_one_that_does_not_parse(self, client):
+        """A request's JSON body is parsed by ``json_text.loads``: one nested
+        past what Python's parser reads (about 10,000 levels) is answered as
+        a body that does not parse is, where it raised RecursionError."""
+        deep = client.post("/api/auth/signup", data="[" * 100_000 + "]" * 100_000, content_type="application/json")
+        broken = client.post("/api/auth/signup", data="[", content_type="application/json")
+
+        assert broken.status_code == 400
+        assert (deep.status_code, deep.get_json()) == (broken.status_code, broken.get_json())
+
 
 class TestSigninRoute:
     def test_signin_returns_200(self, client):

@@ -227,6 +227,26 @@ class TestInvokeHandler:
         assert out["reply"]["ok"] is False and out["reply"]["kind"] == "handler-error"
         assert "non-JSON" in out["reply"]["error"]
 
+    def test_a_result_nested_deeper_than_python_recurses_comes_back_whole(self, monkeypatch, tmp_path):
+        """The harness writes its reply compact, by the C encoder, which
+        writes as deep as the host's parser reads: a result nested 5,000
+        deep, past Python's own encoder, comes back whole."""
+        _install_pkg(monkeypatch, tmp_path, handler_src=(
+            "import json\n\n\ndef handle(payload):\n    return json.loads('[' * 5000 + ']' * 5000)\n"
+        ))
+        out = rt.invoke_handler(USER, PKG, "word-count", {}, limits=FAST)
+        assert out["reply"]["ok"] is True, out["reply"]
+        assert json.dumps(out["reply"]["result"]) == "[" * 5000 + "]" * 5000
+
+    def test_a_result_nested_past_the_c_encoder_is_a_handler_error_in_words(self, monkeypatch, tmp_path):
+        _install_pkg(monkeypatch, tmp_path, handler_src=(
+            "def handle(payload):\n    deep = []\n    for _ in range(20000):\n        deep = [deep]\n    return deep\n"
+        ))
+        out = rt.invoke_handler(USER, PKG, "word-count", {}, limits=FAST)
+        assert (out["reply"]["ok"], out["reply"]["kind"], out["reply"]["error"]) == (
+            False, "handler-error", "handler 'word-count' returned a result nested too deep to write",
+        )
+
     def test_worker_env_is_scrubbed_of_host_secrets(self, monkeypatch, tmp_path):
         _install_pkg(monkeypatch, tmp_path)
         monkeypatch.setenv("CURIO_SEARCH_URL", "https://example.test/?api_key=SECRET")

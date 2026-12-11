@@ -9,11 +9,13 @@ parsed in the server is no JSON object, a staged saved bundle is a
 missing output, a model's manifest is one that cannot be read, in words, and
 a geo key, a decode sidecar and a cell of JSON text name nothing. The zygote
 answers a request line nested so as a malformed request and keeps serving
-(``test_isolation_linux.py``).
+(``test_isolation_linux.py``), and the server a request's JSON body nested
+so as one that does not parse, 400.
 
 A value as deep as the parser takes is written whole where it is written
 again: the read of a JavaScript node's result line writes the line's value
-with ``json.dumps``, whose encoder takes a level as the parser does.
+compact, with ``json_text.dumps``, whose C encoder takes a level as the
+parser does.
 """
 from __future__ import annotations
 
@@ -72,6 +74,20 @@ def test_a_javascript_result_line_up_to_1_mib_nested_deeper_than_json_parses_is_
 
     with pytest.raises(ValueError):
         worker._js_result(line)
+
+
+def test_a_request_body_nested_deeper_than_json_parses_is_answered_as_one_that_does_not_parse():
+    """The server parses a request's JSON body by ``json_text.loads``: a body
+    nested past the parser is answered 400, as a body that does not parse
+    is, where it raised RecursionError."""
+    from utk_curio.sandbox.app import app
+
+    client = app.test_client()
+    deep = client.post("/exec", data=PAST_THE_PARSER, content_type="application/json")
+    broken = client.post("/exec", data="[", content_type="application/json")
+
+    assert broken.status_code == 400
+    assert (deep.status_code, deep.get_data()) == (broken.status_code, broken.get_data())
 
 
 #: The compact JSON of a value nested *depth* deep, by its shape: lists in

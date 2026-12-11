@@ -98,17 +98,42 @@ def dump(value, handle, **kwargs) -> None:
     handle.write(dumps(value, **kwargs))
 
 
+def flask_json(app):
+    """*app*'s JSON, Flask's own but for its parse, which is :func:`loads`:
+    a request's body nested deeper than the parser reads is one that does
+    not parse, which ``request.get_json`` answers with 400, or None where it
+    is silent."""
+    from flask.json.provider import DefaultJSONProvider
+
+    class Provider(DefaultJSONProvider):
+        def loads(self, s, **kwargs):
+            return loads(s, **kwargs)
+
+    return Provider(app)
+
+
 def deeper_than(value, levels: int) -> bool:
     """Whether *value* nests lists, tuples and dicts more than *levels*
     deep, a list of numbers being one level, walked with no recursion."""
+    return any(level > levels for level in _levels_of(value))
+
+
+def depth(value) -> int:
+    """How deep *value* nests lists, tuples and dicts, as :func:`deeper_than`
+    counts: 0 for a number or a string. *value* holds none of them inside
+    itself, as a parsed value never does."""
+    return max(_levels_of(value), default=0)
+
+
+def _levels_of(value):
+    """The level of each list, tuple and dict of *value*, itself 1, walked
+    with no recursion."""
     stack = [(value, 1)] if isinstance(value, _CONTAINERS) else []
     while stack:
-        item, depth = stack.pop()
-        if depth > levels:
-            return True
+        item, level = stack.pop()
+        yield level
         children = item.values() if isinstance(item, dict) else item
-        stack.extend((child, depth + 1) for child in children if isinstance(child, _CONTAINERS))
-    return False
+        stack.extend((child, level + 1) for child in children if isinstance(child, _CONTAINERS))
 
 
 def _levels_left() -> int:

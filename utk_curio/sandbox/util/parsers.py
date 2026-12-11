@@ -654,7 +654,8 @@ def _write_json_artifact(art_id, value):
     # allow_nan=False makes invalid floats a hard error instead of silently
     # emitting bare NaN/Infinity tokens; _json_safe_value scrubs them to null
     # first so a legitimate non-finite value persists as null rather than raising.
-    payload = json.dumps(
+    # Compact, by the C encoder, which writes as deep as the parser reads.
+    payload = json_text.dumps(
         _json_safe_value(value), ensure_ascii=False, allow_nan=False
     ).encode("utf-8")
     rel_path = _json_artifact_rel_path(art_id)

@@ -44,6 +44,13 @@ class TestRequestEnvelope:
         with pytest.raises(bc.BackendContractError, match="nests deeper"):
             bc.build_request("h", deep)
 
+    def test_a_payload_nested_past_pythons_recursion_is_refused_in_words(self):
+        """A request's body nests as deep as the parser reads (about 10,000
+        levels); the depth is measured with no recursion."""
+        deep = json.loads("[" * 5_000 + "]" * 5_000)
+        with pytest.raises(bc.BackendContractError, match="^payload nests deeper than 32 levels$"):
+            bc.build_request("h", deep)
+
     def test_unserializable_payload_refused(self):
         with pytest.raises(bc.BackendContractError, match="not JSON-serializable"):
             bc.build_request("h", {"x": object()})
@@ -85,6 +92,12 @@ class TestReplyEnvelope:
     def test_oversized_reply_refused(self):
         raw = self._ok("x" * (bc.RESULT_MAX_BYTES + 1))
         with pytest.raises(bc.BackendContractError, match="result bound"):
+            bc.parse_reply(raw)
+
+    def test_a_reply_nested_past_the_parser_is_refused_in_words(self):
+        """Past about 10,000 levels Python's parser raises RecursionError."""
+        raw = ("[" * 100_000 + "]" * 100_000).encode()
+        with pytest.raises(bc.BackendContractError, match="^reply is not valid JSON: it is nested too deep to read$"):
             bc.parse_reply(raw)
 
     def test_error_text_is_truncated(self):

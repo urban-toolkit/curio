@@ -8,7 +8,7 @@ from logging.handlers import RotatingFileHandler
 from utk_curio.backend.config import Config as config_class
 from utk_curio.backend.config import _is_dev, _is_testing
 from utk_curio.backend.extensions import db, migrate
-from utk_curio.common import backend_processes, shared_constants
+from utk_curio.common import backend_processes, json_text, shared_constants
 
 #: The header a dashboard viewer's tab sends its run's token in.
 RUN_TOKEN_HEADER = shared_constants.read("dashboardRuns")["runTokenHeader"]
@@ -90,8 +90,9 @@ def create_app(config_class=config_class, *, startup_work=None):
     if startup_work is None:
         startup_work = backend_processes.is_home()
 
-    # Flask app
+    # Flask app, a request's JSON body parsed by json_text.loads.
     app = Flask(__name__)
+    app.json = json_text.flask_json(app)
     app.config.from_object(config_class)
 
     # With isolation on, this process reads no raster or bundle itself: the

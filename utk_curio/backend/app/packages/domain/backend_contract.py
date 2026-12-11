@@ -86,13 +86,18 @@ def is_probe(payload: object) -> bool:
     return isinstance(payload, dict) and payload.get(PROBE_KEY) is True
 
 
-def json_depth(value: object, _depth: int = 1) -> int:
-    """Depth of a decoded JSON value (scalars = 1)."""
-    if isinstance(value, dict):
-        return _depth if not value else max(json_depth(v, _depth + 1) for v in value.values())
-    if isinstance(value, list):
-        return _depth if not value else max(json_depth(v, _depth + 1) for v in value)
-    return _depth
+def json_depth(value: object) -> int:
+    """Depth of a decoded JSON value (scalars = 1), walked with no recursion,
+    so a payload nested as deep as the parser reads is measured too."""
+    deepest, stack = 1, [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        deepest = max(deepest, depth)
+        if isinstance(item, dict):
+            stack.extend((child, depth + 1) for child in item.values())
+        elif isinstance(item, list):
+            stack.extend((child, depth + 1) for child in item)
+    return deepest
 
 
 def build_request(handler: str, payload: Any) -> bytes:
@@ -152,6 +157,10 @@ def parse_reply(raw: bytes) -> dict[str, Any]:
         envelope = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise BackendContractError(f"reply is not valid JSON: {exc}") from exc
+    except RecursionError as exc:
+        # Nested past the parser. This module rides into the worker, which
+        # imports no Curio module: the words of utk_curio/common/json_text.py.
+        raise BackendContractError("reply is not valid JSON: it is nested too deep to read") from exc
     if not isinstance(envelope, dict):
         raise BackendContractError("reply must be a JSON object")
     if envelope.get("contract") != PKGBACKEND_CONTRACT_VERSION:

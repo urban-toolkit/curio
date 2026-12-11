@@ -112,6 +112,19 @@ class TestAssemble:
         with pytest.raises(PackagerError, match="does not match"):
             assemble_archive(request, request.files, b"registered", _DEPS)
 
+    def test_a_manifest_nested_deeper_than_python_writes_is_refused_in_words(self, manifest_dict):
+        """The manifest.json of a build is written indented, by Python's
+        encoder, which stops at about 1,000 levels: a draft whose manifest
+        nests 5,000 deep is refused in words, no archive made."""
+        raw = _full_manifest(manifest_dict)
+        raw["description"] = json.loads("[" * 5_000 + "]" * 5_000)
+        request = parse_build_request({
+            "mode": "create", "target": "ai.test.demo@1", "manifest": raw,
+            "files": {"starters/note-kind/Default.js": {"text": "x"}},
+        })
+        with pytest.raises(PackagerError, match="^manifest.json is nested too deep to write$"):
+            assemble_archive(request, request.files, None, _DEPS)
+
     def test_builder_owned_files_refused(self, manifest_dict):
         request = _request(manifest_dict)
         with pytest.raises(PackagerError, match="builder-owned"):

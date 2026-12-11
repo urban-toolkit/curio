@@ -39,9 +39,12 @@ import traceback
 
 
 def _write_reply(output_dir: str, envelope: dict) -> None:
+    # Compact, by the C encoder, which writes as deep as the host's parser
+    # reads the reply, and whole before the file is opened.
+    text = json.dumps(envelope, ensure_ascii=False)
     path = os.path.join(output_dir, "reply.json")
     with open(path, "w", encoding="utf-8") as fh:
-        json.dump(envelope, fh, ensure_ascii=False)
+        fh.write(text)
 
 
 def _install_network_guard() -> None:
@@ -133,6 +136,11 @@ def main() -> int:
 
     try:
         json.dumps(result)
+    except RecursionError:
+        # Past the C encoder's levels; this file imports no Curio module, so
+        # it says so as utk_curio/common/json_text.py does.
+        return fail("handler-error",
+                    f"handler {handler_name!r} returned a result nested too deep to write")
     except (TypeError, ValueError) as exc:
         return fail("handler-error",
                     f"handler {handler_name!r} returned a non-JSON result: {exc}")

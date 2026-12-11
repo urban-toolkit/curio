@@ -141,6 +141,15 @@ class TestSuccessfulRuns(ChildTestCase):
         self.assertTrue(result["ok"], result["stderr"])
         self.assertIsNone(result["output"]["value"])
 
+    def test_a_list_nested_deeper_than_python_recurses_goes_to_its_json_file_whole(self):
+        """A list nested 5,000 levels deep, which Python's parser reads and
+        its recursion does not reach, is written whole, its NaN scrubbed."""
+        result = self.run_code("    return json.loads('[' * 5000 + 'NaN' + ']' * 5000)\n")
+        self.assertTrue(result["ok"], result["stderr"])
+        self.assertEqual(result["output"]["kind"], "list")
+        written = (self.scratch / result["output"]["file"]).read_text(encoding="utf-8")
+        self.assertEqual(written, "[" * 5000 + "null" + "]" * 5000)
+
 
 class TestFailures(ChildTestCase):
 

@@ -29,7 +29,6 @@ Import dataset reads such a zip back as a bundle
 from __future__ import annotations
 
 import functools
-import json
 import os
 import re
 import shutil
@@ -218,7 +217,8 @@ def json_value(value, *, part: str | None = None):
     """*value* as JSON holds it: numpy's numbers as numbers, NaN as null.
     Anything JSON cannot hold is refused, naming what it is
     (``exports._json_default``); in the part labelled *part*, a
-    :class:`PartRefused` that names the part."""
+    :class:`PartRefused` that names the part, as is a value nested deeper
+    than the C encoder writes (:func:`_too_deep`)."""
     from utk_curio.sandbox.util.codec import _json_safe_value, detect_kind
     from utk_curio.sandbox.util.exports import _json_default
 
@@ -232,7 +232,11 @@ def json_value(value, *, part: str | None = None):
             raise
 
     try:
-        return json_text.loads(json.dumps(_json_safe_value(value), ensure_ascii=False, default=default))
+        return json_text.loads(json_text.dumps(_json_safe_value(value), ensure_ascii=False, default=default))
+    except json_text.TooDeepToWrite:
+        if part is None:
+            raise
+        raise _too_deep(part) from None
     except TypeError:
         if part is None or not refused:
             raise
@@ -246,6 +250,12 @@ def json_value(value, *, part: str | None = None):
             "a zip of several parts holds each as a file or a JSON value, and the part "
             f"{part!r} holds {_named(inner)}{separator}{advice}."
         ) from None
+
+
+def _too_deep(label: str) -> PartRefused:
+    """The refusal of the part labelled *label*, whose value nests deeper
+    than its zip's ``bundle.json`` is written."""
+    return PartRefused(f"the part {label!r} is nested too deep to write in the zip's {BUNDLE_FILE}.")
 
 
 def _member(name: str) -> zipfile.ZipInfo:
@@ -295,7 +305,11 @@ def _write_part(archive: zipfile.ZipFile, work: str, part: Part, stem: str) -> d
 def write_zip(path: str, container: str, parts: list[Part]) -> None:
     """Write the zip of *parts*, which were in *container*, to *path*. The
     part files are written one at a time in a folder beside it, which goes
-    once the zip is whole, and the zip takes *path* only then."""
+    once the zip is whole, and the zip takes *path* only then.
+
+    ``bundle.json`` is written indented, by Python's encoder, which stops at
+    about 1,000 levels: a value part nested deeper is refused, the deepest
+    named (:class:`PartRefused`), and no zip is written."""
     if container not in CONTAINERS:
         raise ValueError(f"a bundle's parts are in a tuple, a list or a dict, not a {container}.")
     stems = file_stems([part.label for part in parts])
@@ -305,7 +319,12 @@ def write_zip(path: str, container: str, parts: list[Part]) -> None:
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as archive:
             entries = [_write_part(archive, work, part, stem) for part, stem in zip(parts, stems)]
             spec = {"version": VERSION, "container": container, "parts": entries}
-            archive.writestr(_member(BUNDLE_FILE), json_text.dumps(spec, indent=2, ensure_ascii=False) + "\n")
+            try:
+                text = json_text.dumps(spec, indent=2, ensure_ascii=False)
+            except json_text.TooDeepToWrite:
+                deepest = max(entries, key=lambda entry: json_text.depth(entry.get("value")))
+                raise _too_deep(deepest["label"]) from None
+            archive.writestr(_member(BUNDLE_FILE), text + "\n")
         os.replace(partial, path)
 
 

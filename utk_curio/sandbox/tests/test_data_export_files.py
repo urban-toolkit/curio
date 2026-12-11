@@ -444,6 +444,27 @@ def test_a_frame_inside_a_part_is_refused_and_no_frame_is_ever_written_as_text(t
     assert list(folder.iterdir()) == []
 
 
+def test_a_part_nested_deeper_than_its_zip_writes_is_refused_naming_it(tmp_path):
+    """A zip's bundle.json is written indented, by Python's encoder, which
+    stops at about 1,000 levels: a list part nested 5,000 deep, which the C
+    encoder writes compact, is refused, and so is one nested 20,000 deep,
+    past what the C encoder writes. Each names the part, and no file is
+    left."""
+    from utk_curio.sandbox.util.exports import export
+
+    folder = tmp_path / "run"
+    folder.mkdir()
+    past_the_c_encoder: list = []
+    for _ in range(20_000):
+        past_the_c_encoder = [past_the_c_encoder]
+
+    for deep in (json.loads("[" * 5_000 + "]" * 5_000), past_the_c_encoder):
+        with pytest.raises(ValueError) as refused:
+            export((TREES, deep), "deep", lambda file_name: str(folder / file_name))
+        assert str(refused.value) == "the part 'Array · part 2' is nested too deep to write in the zip's bundle.json."
+    assert list(folder.iterdir()) == []
+
+
 # -- where a run keeps it ------------------------------------------------------
 
 def test_a_run_in_process_writes_the_file_in_its_own_folder_and_the_route_serves_it(client):

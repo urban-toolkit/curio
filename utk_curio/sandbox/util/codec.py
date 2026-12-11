@@ -438,7 +438,8 @@ def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None
 PARQUET_DECODE_SIDECAR_SUFFIX = ".decode.json"
 
 def _json_safe_value(value):
-    """Recursively replace JSON-invalid floats (NaN, +Inf, -Inf) with ``None``.
+    """Replace JSON-invalid floats (NaN, +Inf, -Inf) with ``None``, all through
+    *value*'s dicts, lists and tuples, a tuple made a list.
 
     ``json.dumps`` defaults to ``allow_nan=True``, which emits bare ``NaN`` /
     ``Infinity`` tokens, accepted by Python's lenient ``json.loads`` on the
@@ -447,16 +448,47 @@ def _json_safe_value(value):
     value here so artifacts are always valid JSON at rest. ``np.float64`` is a
     ``float`` subclass so it is covered; ``np.float32`` and friends are caught via
     the explicit ``np.floating`` check.
+
+    The walk keeps its own stack, not Python's, so a value nested as deep as
+    Python's parser reads one (about 10,000 levels) is scrubbed too, for the
+    C encoder to write; a value that holds itself is refused as
+    ``json.dumps`` refuses one, ``ValueError("Circular reference detected")``.
     """
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    if isinstance(value, np.floating):
-        return float(value) if np.isfinite(value) else None
-    if isinstance(value, dict):
-        return {key: _json_safe_value(sub) for key, sub in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe_value(sub) for sub in value]
-    return value
+    def scrubbed(item):
+        if isinstance(item, float):
+            return item if math.isfinite(item) else None
+        if isinstance(item, np.floating):
+            return float(item) if np.isfinite(item) else None
+        return item
+
+    def items_of(nested):
+        return iter(nested.items()) if isinstance(nested, dict) else ((None, item) for item in nested)
+
+    if not isinstance(value, (dict, list, tuple)):
+        return scrubbed(value)
+    top = {} if isinstance(value, dict) else []
+    walking = {id(value)}
+    stack = [(value, items_of(value), top)]
+    while stack:
+        source, items, copy = stack[-1]
+        for key, item in items:
+            nested = isinstance(item, (dict, list, tuple))
+            if nested and id(item) in walking:
+                raise ValueError("Circular reference detected")
+            inner = ({} if isinstance(item, dict) else []) if nested else scrubbed(item)
+            if isinstance(copy, dict):
+                copy[key] = inner
+            else:
+                copy.append(inner)
+            if nested:
+                # Its items next, then the rest of the items it is among.
+                walking.add(id(item))
+                stack.append((item, items_of(item), inner))
+                break
+        else:
+            stack.pop()
+            walking.discard(id(source))
+    return top
 
 def _object_column_needs_json_encoding(series):
     inferred = pd.api.types.infer_dtype(series, skipna=True)
