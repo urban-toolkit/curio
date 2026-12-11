@@ -3,8 +3,9 @@ server follows none of them: node code confined as a hosted deployment runs
 it, each account's as a system account of its own, the owner changes and
 second names the server makes, recorded by the file or folder they reached,
 and what a folder holds, read without following a link. Folders that cannot
-be opened or listed, and entries whose kind or details cannot be read, for
-the tests of what a walk does not read."""
+be opened or listed, entries whose kind or details cannot be read, and a
+folder or a file that cannot be read whichever way it is reached, for the
+tests of what a walk does not read."""
 
 from __future__ import annotations
 
@@ -295,6 +296,64 @@ def cannot_look_up(monkeypatch, name, number=errno.EACCES, *, within=None) -> li
         return looking(folder, entry_name)
 
     monkeypatch.setattr(exec_folders.Folder, "stat_entry", stat_entry)
+    return met
+
+
+def refused_at(monkeypatch, path, number=errno.EACCES) -> list:
+    """From now on the folder or the file *path* cannot be read, whichever
+    way it is reached: a listing of it, by descriptor
+    (``exec_folders.Folder.scan``) or by its path (``os.listdir``,
+    ``os.scandir``), and an open of it to read, by descriptor
+    (``exec_folders.Folder.open_fd``) or by its path (``Path.open``), raise
+    ``OSError`` *number*. Its status still reads. The paths of the listings
+    and opens refused, a list that grows as they are."""
+    import pathlib
+
+    from utk_curio.sandbox.isolation import exec_folders
+
+    real, met = os.path.realpath(path), []
+    listing, opening = exec_folders.Folder.scan, exec_folders.Folder.open_fd
+    real_listdir, real_scandir, real_open = os.listdir, os.scandir, pathlib.Path.open
+
+    def at(candidate) -> bool:
+        if not isinstance(candidate, (str, bytes, os.PathLike)):
+            return False  # a descriptor: a listing by descriptor is refused by its folder
+        return os.path.realpath(os.fsdecode(candidate)) == real
+
+    def refuse(where):
+        met.append(os.fsdecode(where))
+        raise OSError(number, os.strerror(number), os.fsdecode(where))
+
+    def scan(folder):
+        if at(folder.path):
+            refuse(folder.path)
+        yield from listing(folder)
+
+    def open_fd(folder, name):
+        if at(folder.at(name)):
+            refuse(folder.at(name))
+        return opening(folder, name)
+
+    def listdir(*args, **kwargs):
+        if args and at(args[0]):
+            refuse(args[0])
+        return real_listdir(*args, **kwargs)
+
+    def scandir(*args, **kwargs):
+        if args and at(args[0]):
+            refuse(args[0])
+        return real_scandir(*args, **kwargs)
+
+    def path_open(self, *args, **kwargs):
+        if at(self):
+            refuse(self)
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders.Folder, "scan", scan)
+    monkeypatch.setattr(exec_folders.Folder, "open_fd", open_fd)
+    monkeypatch.setattr(os, "listdir", listdir)
+    monkeypatch.setattr(os, "scandir", scandir)
+    monkeypatch.setattr(pathlib.Path, "open", path_open)
     return met
 
 

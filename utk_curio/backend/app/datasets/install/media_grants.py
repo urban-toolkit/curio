@@ -45,6 +45,11 @@ LOOK_EVERY = 2.0
 #: another owner's, in the log's words.
 NOT_HANDED_OVER = "its folder is not its system account's yet, until the sandbox's start hands it over"
 
+#: Why an account's runs' folders are not opened yet while the records of
+#: its saved outputs cannot all be read (``media_records.account_folders``),
+#: in the log's words.
+RECORDS_NOT_READ = "the records of its saved outputs could not all be read"
+
 #: The most accounts one line of the log names.
 NAMED = 20
 
@@ -162,8 +167,12 @@ def _look() -> dict:
             if not account_folders.handed_over(shared, key, uid):
                 waiting[key] = NOT_HANDED_OVER
                 continue
+            folders = media_records.account_folders(key)
+            if folders is None:
+                waiting[key] = RECORDS_NOT_READ
+                continue
             try:
-                opened += _open(key, uid, media_records.account_folders(key))
+                opened += _open(key, uid, folders)
             except FileNotFoundError:
                 pass  # no folder of the account's: no run of it kept a folder
             except exec_folders.NotHandedOver:

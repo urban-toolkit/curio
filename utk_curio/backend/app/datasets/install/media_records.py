@@ -179,13 +179,25 @@ def write_record(data_path) -> set[str]:
 
 def _read_record(record: Path) -> set[str]:
     """The runs' folders one record names; none when there is no record."""
-    from utk_curio.sandbox.util.collections import KEPT_NAME_RE
-
     if not record.is_file():
         return set()
     try:
-        named = json.loads(record.read_text(encoding="utf-8")).get("folders")
-    except (OSError, ValueError, AttributeError):
+        text = record.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        logger.warning("Could not read the record %s", record)
+        return set()
+    return _named_in(text, record)
+
+
+def _named_in(text, record) -> set[str]:
+    """The runs' folders the record *record* names, *text* its text or its
+    bytes; none when it does not read as JSON of a record's shape, which the
+    log says."""
+    from utk_curio.sandbox.util.collections import KEPT_NAME_RE
+
+    try:
+        named = json.loads(text).get("folders")
+    except (ValueError, AttributeError):
         logger.warning("Could not read the record %s", record)
         return set()
     if not isinstance(named, list):
@@ -237,13 +249,99 @@ def _recorded_in_store(user_key: str, prefix: str) -> set[str]:
     return found
 
 
-def account_folders(user_key: str) -> set[str]:
+def account_folders(user_key: str, *, sweep=None) -> set[str] | None:
     """The runs' folders the datasets of the account *user_key* name: the
     records of every dataset of its store, its saved outputs and its copies
     of another account's (an added published dataset, Save a copy, an Apply
-    of an editor's, ``carry``). None for a key that names no account's
-    store."""
-    return _recorded_in_store(user_key, "")
+    of an editor's, ``carry``). Read by descriptor, following no link,
+    through *sweep* (``exec_folders.Sweep``, one of its own when none is
+    given): the folder of the accounts' stores, the store's folder of
+    datasets, each dataset's folder every level down (:func:`_records_in`)
+    and each record. None when it could not read one of those, which
+    *sweep* counts, or found a link where one of them belongs: which runs'
+    folders the account's saved outputs keep is not known, so the removals
+    of runs' folders keep every one of the account's
+    (``kept.sweep_kept_media``, ``kept.forget_kept_media``,
+    ``kept.forget_unnamed_media``,
+    ``test_the_sweep_goes_on_past_an_account_whose_saved_outputs_records_it_cannot_read``),
+    and the look that opens them to the editors the account invited counts
+    it as one that waits (``media_grants``). A record that does not read as
+    a record names none, and the log says so. No folder for a key that names
+    no account's store, nor for a store with no datasets."""
+    import stat
+
+    from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
+    from utk_curio.backend.app.datasets.infrastructure.storage import DATASET_DIR_RE
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        key = user_key_segment(user_key)
+    except ValueError:
+        return set()  # no account's store
+    sweep = exec_folders.Sweep() if sweep is None else sweep
+    before = sweep.unread[0]
+    stores = sweep.opened(exec_folders.open_base, users_base())
+    if not stores:
+        return set() if stores is exec_folders.GONE else None
+    with stores:
+        datasets = sweep.reached(stores, [key, "datasets"])
+    if not datasets:
+        return set() if datasets is exec_folders.GONE else None
+    found: set[str] = set()
+    whole = True
+    with datasets:
+        for name, status in sweep.statuses(datasets):
+            if not DATASET_DIR_RE.match(name):
+                continue
+            if stat.S_ISLNK(status.st_mode):
+                whole = False  # what it leads to is not read
+                continue
+            if not stat.S_ISDIR(status.st_mode):
+                continue  # no dataset's folder
+            folder = sweep.reached(datasets, [name])
+            if folder is exec_folders.GONE:
+                continue  # gone since it was listed
+            if not folder:
+                whole = False
+                continue
+            with folder:
+                whole = _records_in(sweep, folder, found) and whole
+    return found if whole and sweep.unread[0] == before else None
+
+
+def _records_in(sweep, folder, found: set) -> bool:
+    """Add to *found* the runs' folders the records in *folder*, a dataset's
+    folder or one in it, open by descriptor, name, every level down: each
+    entry listed with its status, each folder reached and each record read
+    by *sweep* (``exec_folders.Sweep``), one entry at a time. Whether it
+    read every record there: not when it could not read a folder or a
+    record in it, which *sweep* counts, nor when it found a link in it, or a
+    folder no walk takes (on another filesystem, too deep), either of which
+    may lead to one."""
+    import stat
+
+    from utk_curio.sandbox.isolation import exec_folders
+
+    whole = True
+    for name, status in sweep.statuses(folder):
+        if stat.S_ISDIR(status.st_mode):
+            inner = sweep.reached(folder, [name])
+            if inner is exec_folders.GONE:
+                continue  # gone since it was listed
+            if not inner:
+                whole = False
+                continue
+            with inner:
+                whole = _records_in(sweep, inner, found) and whole
+        elif stat.S_ISLNK(status.st_mode):
+            whole = False  # what it leads to is not read
+        elif name.endswith(MEDIA_SIDECAR_SUFFIX):
+            text = sweep.read(folder, name)
+            if text is exec_folders.NOT_READ:
+                whole = False
+            elif text is not exec_folders.GONE:
+                found |= _named_in(text, f"{folder.path}/{name}")
+    return whole
 
 
 def dataflow_folders(user_key: str, dataflow_id: str) -> set[str]:

@@ -1,8 +1,8 @@
 """The sweeps and the walks of the folders node code writes go through one
 choke point, ``exec_folders.Sweep`` (``isolation/exec_folders.py``): it
-opens, lists, reads the status of and removes what a pass goes through, by
-descriptor, answers what it read, gone or not read, counts what it could not
-read, and lets the pass go on past it.
+opens, lists, reads the status of, reads and removes what a pass goes
+through, by descriptor, answers what it read, gone or not read, counts what
+it could not read, and lets the pass go on past it.
 
 :data:`REACH` lists the functions of the reach, by module and name, with
 what each does: the sweep of old runs' folders and of their thumbnails, the
@@ -65,13 +65,14 @@ MEDIA_DIRS = "backend/app/discovery/infrastructure/media_dirs.py"
 CACHE = "backend/app/discovery/application/cache_collection.py"
 STORAGE = "backend/app/monitor/storage.py"
 KEPT = "backend/app/runs/kept.py"
+RECORDS = "backend/app/datasets/install/media_records.py"
 
 #: The choke point's module, by path in the package, and its dotted name.
 CHOKE = "sandbox/isolation/exec_folders.py"
 EXEC = "utk_curio.sandbox.isolation.exec_folders"
 
 #: The modules the scan reads whole.
-MODULES = (MEDIA_DIRS, CACHE, STORAGE, KEPT)
+MODULES = (MEDIA_DIRS, CACHE, STORAGE, KEPT, RECORDS)
 
 #: The functions of the reach, by module and name, with what each does.
 REACH = {
@@ -79,6 +80,8 @@ REACH = {
     (KEPT, "forget_kept_media"): "the removal of the runs' folders that the kept outputs that went named",
     (KEPT, "forget_unnamed_media"): "the removal of the runs' folders a deleted saved output recorded",
     (MEDIA_DIRS, "forget_kept"): "the removal of the runs' folders no output names any more, and their thumbnails",
+    (RECORDS, "account_folders"): "the read of an account's saved outputs' records, which the removals of runs' folders keep folders by",
+    (RECORDS, "_records_in"): "the records in one dataset's folder, every level down",
     (MEDIA_DIRS, "_accounts"): "the accounts whose media folders the sweep lists",
     (MEDIA_DIRS, "_homes"): "the folders of a media folder that hold runs' folders, the hosted guests' among them",
     (MEDIA_DIRS, "run_folders"): "each run's folder of each account's media folder",
@@ -168,6 +171,11 @@ OUTSIDE = {
     (MEDIA_DIRS, "open_media_file"): "opens one file by its names for a request",
     (KEPT, "_file_identity"): "reads a dataset's files to tell whether they changed: none of them a folder node code writes",
     (KEPT, "packages_fingerprint"): "lists an account's package store to tell whether its packages changed",
+    (RECORDS, "recorded_folders"): (
+        "reads by path the records of one dataset's folder, for a delete's removal of the runs' folders they name "
+        "and an invited editor's request for a file of one: a record it does not read names no folder, so the "
+        "delete keeps that folder and the request finds it as one no saved output records"
+    ),
 }
 
 #: The module of the forms the scan is checked on.
@@ -210,6 +218,7 @@ THROUGH = (
     "sweep.folder_names(folder)",
     "sweep.statuses(folder)",
     "sweep.walked(folder)",
+    "sweep.read(folder, name)",
     "sweep.removed(folder, name)",
 )
 

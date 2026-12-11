@@ -918,10 +918,12 @@ def forget_kept_media(gone) -> None:
     that handed on its rows, whose rows still read the files; and a folder a
     saved output of that account records (``media_records``), which stays as
     long as that output does. Best effort: a sweep never fails on it. The
-    folders are opened, listed and removed through one
-    ``exec_folders.Sweep`` (``media_dirs.forget_kept``): what it cannot read
-    stays, and the removal goes on to the next guest and the next account;
-    the log says once how many things it could not read
+    folders and the records are opened, listed, read and removed through one
+    ``exec_folders.Sweep`` (``media_dirs.forget_kept``,
+    ``media_records.account_folders``): what it cannot read stays, every
+    folder of an account whose records it cannot read whole among it, and
+    the removal goes on to the next guest and the next account; the log says
+    once how many things it could not read
     (``test_the_removal_of_runs_folders_goes_on_past_a_hosted_guest_it_cannot_read``)."""
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
@@ -936,7 +938,9 @@ def forget_kept_media(gone) -> None:
         try:
             still = _named_folders(KeptStepOutput.query.filter(KeptStepOutput.project_id == project_id))
             if key not in saved:
-                saved[key] = media_records.account_folders(key)
+                saved[key] = media_records.account_folders(key, sweep=sweep)
+            if saved[key] is None:
+                continue  # which folders its saved outputs keep is not known: every one stays
             media_dirs.forget_kept(key, sorted(folders - still - saved[key]), sweep=sweep)
         except Exception:  # noqa: BLE001 - the files stay, and nothing fails
             log.warning("could not remove what the runs of %s derived", project_id)
@@ -961,16 +965,20 @@ def forget_unnamed_media(user_key: str, names) -> list:
     Data Catalog delete of a saved output that recorded them asks
     (``datasets/application/mutations.py``): a play of a canvas not saved
     yet keeps no output, so only its saved output named its files. Opened,
-    listed and removed through an ``exec_folders.Sweep``
-    (``media_dirs.forget_kept``): what it cannot read stays, and the log
-    says how many things it could not read. The names whose folders it set
-    out to remove."""
+    listed, read and removed through an ``exec_folders.Sweep``
+    (``media_dirs.forget_kept``, ``media_records.account_folders``): what it
+    cannot read stays, every one of the folders while the account's records
+    cannot be read whole among it
+    (``test_a_deleted_outputs_runs_folders_stay_while_the_accounts_records_cannot_be_read``),
+    and the log says how many things it could not read. The names whose
+    folders it set out to remove."""
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.isolation.exec_folders import Sweep
 
     sweep = Sweep()
-    going = sorted(set(names or ()) - _named_folders(KeptStepOutput.query) - media_records.account_folders(user_key))
+    recorded = media_records.account_folders(user_key, sweep=sweep)
+    going = [] if recorded is None else sorted(set(names or ()) - _named_folders(KeptStepOutput.query) - recorded)
     media_dirs.forget_kept(user_key, going, sweep=sweep)
     _say_what_was_not_read(sweep)
     return going
@@ -987,9 +995,14 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
     without it (a dataflow whose row was dropped, its spec file gone). Then
     the thumbnails of the folders that are gone, however they went. *now*
     is a time as ``time.time()`` gives it. Returns how many folders went.
-    Each pass opens, lists, reads the status of and removes what it goes
-    through by an ``exec_folders.Sweep`` of its own, by descriptor,
-    following no link (``media_dirs.forget_run_folder``). A folder whose
+    Each pass opens, lists, reads the status of, reads and removes what it
+    goes through by an ``exec_folders.Sweep`` of its own, by descriptor,
+    following no link (``media_dirs.forget_run_folder``). Every run's folder
+    of an account whose saved outputs' records it cannot read whole stays,
+    as which of them they keep is not known, and the sweep goes on to the
+    next account (``media_records.account_folders``,
+    ``test_the_sweep_goes_on_past_an_account_whose_saved_outputs_records_it_cannot_read``).
+    A folder whose
     last write is not known stays: one that cannot be opened, or that holds
     a folder that cannot be opened or listed or a file whose details cannot
     be read (``media_dirs.last_written``,
@@ -1021,9 +1034,9 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
         if names[-1] in named:
             continue
         if account not in saved:
-            saved[account] = media_records.account_folders(account)
-        if names[-1] in saved[account]:
-            continue
+            saved[account] = media_records.account_folders(account, sweep=sweep)
+        if saved[account] is None or names[-1] in saved[account]:
+            continue  # which folders its saved outputs keep is not known, or one of them keeps it
         written = media_dirs.last_written(account, names, sweep=sweep)
         if written is None or written > cutoff:
             continue

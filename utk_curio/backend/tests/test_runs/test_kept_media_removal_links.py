@@ -21,6 +21,7 @@ account, and none goes while the account's folder is not its own yet."""
 from __future__ import annotations
 
 import errno
+import json
 import os
 import time
 
@@ -713,6 +714,80 @@ def test_the_removal_of_runs_folders_goes_on_past_a_hosted_guest_it_cannot_read(
     assert snapshot(first) == before, "the removal changed a run's folder it could not read"
     assert [os.path.lexists(folder) for folder in thumbnails] == [False, False], "a run's thumbnails stayed"
     assert warned == [(1,)], f"the removal's log did not say once that it could not read one folder: {warned}"
+
+
+def _a_saved_output_naming(key, run):
+    """A saved output in the store of the account whose storage key is
+    *key*, whose data file's record names the run's folder *run*, as an
+    install writes it (``media_records.write_record``); the record's path."""
+    from utk_curio.backend.app.common.user_storage import users_base
+
+    record = users_base() / key / "datasets" / "computed.flow.node@1" / "data" / "data.json.media.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps({"folders": [run]}), encoding="utf-8")
+    return record
+
+
+@pytest.mark.parametrize("where", [
+    pytest.param("its-datasets-listing", id="its-folder-of-datasets-refused-its-listing"),
+    pytest.param("a-record", id="a-record-refused"),
+])
+def test_the_sweep_goes_on_past_an_account_whose_saved_outputs_records_it_cannot_read(confined, monkeypatch, where):
+    """Two accounts each hold an old run's folder that no kept output names,
+    and the first a second one, which a record of a saved output of its
+    names. Swept while the first account's folder of datasets cannot be
+    listed, or that record cannot be read, each refused whether it is read
+    by descriptor or by its path: which of the first account's runs'
+    folders its saved outputs keep is not known, so both stay as they were,
+    and the sweep goes on to the second account, whose run's folder it
+    removes. Its log says it could not read one thing."""
+    from utk_curio.backend.app.common.user_storage import users_base
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.runs import kept
+
+    named = _an_old_run(_media(), "kept", RUN)
+    unnamed = _an_old_run(_media(), "kept", UNSEEN_RUN)
+    others = _an_old_run(media_dirs.media_work_root(OTHER_KEY), "kept", OTHERS_RUN)
+    record = _a_saved_output_naming(KEY, RUN)
+    before = {run: snapshot(run) for run in (named, unnamed)}
+    met = folder_links.refused_at(monkeypatch, users_base() / KEY / "datasets" if where != "a-record" else record)
+    warned = []
+    monkeypatch.setattr(kept.log, "warning", lambda message, *args: warned.append(args))
+
+    gone = kept.sweep_kept_media()
+
+    assert met, "the sweep met no folder or record it could not read"
+    assert [os.path.lexists(run) for run in (named, unnamed)] == [True, True], (
+        "the sweep removed a run's folder of an account whose saved outputs' records it could not read"
+    )
+    assert {run: snapshot(run) for run in (named, unnamed)} == before
+    assert not os.path.lexists(others), "the sweep stopped before the next account's run's folder"
+    assert warned == [(1,)], f"the sweep's log did not say it could not read one thing: {warned}"
+    assert gone == 1, gone
+
+
+def test_a_deleted_outputs_runs_folders_stay_while_the_accounts_records_cannot_be_read(confined, monkeypatch):
+    """A deleted saved output recorded an old run's folder that no kept
+    output names, and another saved output of the account has a record of
+    its own. Removed while that other record cannot be read, refused whether
+    it is read by descriptor or by its path, the run's folder stays as it
+    was, since the record it could not read may name it: the removal sets
+    out to remove none, and its log says it could not read one thing."""
+    from utk_curio.backend.app.runs import kept
+
+    run = _an_old_run(_media(), "kept", RUN)
+    record = _a_saved_output_naming(KEY, UNSEEN_RUN)
+    before = snapshot(run)
+    met = folder_links.refused_at(monkeypatch, record)
+    warned = []
+    monkeypatch.setattr(kept.log, "warning", lambda message, *args: warned.append(args))
+
+    going = kept.forget_unnamed_media(KEY, [RUN])
+
+    assert met, "the removal met no record it could not read"
+    assert os.path.lexists(run), "the removal removed a run's folder while the account's records were not read"
+    assert snapshot(run) == before
+    assert (going, warned) == ([], [(1,)]), (going, warned)
 
 
 def test_the_sweep_goes_on_when_the_folder_of_the_accounts_cannot_be_listed(confined, monkeypatch):

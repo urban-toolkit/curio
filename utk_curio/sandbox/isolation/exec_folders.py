@@ -35,8 +35,8 @@ the same functions work by path.
 A file an isolated child leaves is also kept, stored or read only when it is
 a regular file itself (:func:`regular_file`, :func:`open_regular_file`).
 
-A sweep or a walk of those folders opens, lists, reads the status of and
-removes what it goes through by a :class:`Sweep`, which answers what it
+A sweep or a walk of those folders opens, lists, reads the status of, reads
+and removes what it goes through by a :class:`Sweep`, which answers what it
 read, gone or not read, counts what it could not read, and lets the pass go
 on past it.
 """
@@ -1493,12 +1493,12 @@ class NotReadWhole(OSError):
 
 class Sweep:
     """One pass over the folders node code writes that goes on past what it
-    cannot read. Each open, listing, status and removal of the pass is made
-    through it, by descriptor (:class:`Folder`), and it meets each error
+    cannot read. Each open, listing, status, read and removal of the pass is
+    made through it, by descriptor (:class:`Folder`), and it meets each error
     itself, answering:
 
-    - what it read, as it is: a folder open by descriptor, an entry or a
-      status;
+    - what it read, as it is: a folder open by descriptor, an entry, a
+      status or a file's bytes;
     - :data:`GONE` when nothing has the name, or a name on the way is not a
       folder (``FileNotFoundError``, ``NotADirectoryError``);
     - :data:`NOT_READ` for any other error: a link, and anything else the
@@ -1611,6 +1611,20 @@ class Sweep:
                     self._not_read(error)
                     continue  # gone since it was listed, or its status cannot be read: left out
                 yield entry.name, status
+
+    def read(self, folder, name):
+        """The bytes of the regular file *name* in *folder*, read whole by
+        descriptor (:meth:`Folder.open_file`): for the small files the
+        server writes beside a saved output's data, its record of the runs'
+        folders its rows name (``media_records.account_folders``). Anything
+        it does not open as a regular file, a link or a named pipe among it
+        (:class:`NotARegularFile`), answers :data:`NOT_READ` and counts, as
+        an error does."""
+        try:
+            with folder.open_file(name) as handle:
+                return handle.read()
+        except OSError as error:
+            return self._not_read(error)
 
     def removed(self, folder, name) -> bool:
         """Whether *name* of *folder* is gone once removed with everything

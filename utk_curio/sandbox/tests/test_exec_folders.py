@@ -1102,6 +1102,34 @@ def test_a_sweep_answers_gone_or_not_read_and_counts_what_it_could_not_read(tree
     assert (walked, sweep.unread) == ([], [4])
 
 
+def test_a_sweeps_read_gives_a_files_bytes_and_counts_what_it_could_not_read(tree, monkeypatch):
+    """A sweep's read of a regular file gives its bytes, read by descriptor;
+    of a name nothing has, gone, uncounted. A link to a file, a named pipe,
+    which it does not wait on, and a file whose open is refused each answer
+    not read and count one, and no read gives the bytes a link leads to."""
+    inner = tree / "base" / "a" / "b"
+    (inner / "to-file").symlink_to(tree.joinpath(*CANARY_FILE))
+    os.mkfifo(inner / "pipe")
+    (inner / "refused.txt").write_text("refused", encoding="utf-8")
+    real_open, met = os.open, []
+
+    def refusing(path, flags, *args, **kwargs):
+        if path == "refused.txt":
+            met.append(path)
+            raise OSError(errno.EACCES, os.strerror(errno.EACCES), path)
+        return real_open(path, flags, *args, **kwargs)
+
+    sweep = exec_folders.Sweep()
+    with exec_folders.open_base(tree / "base") as folder, folder.reach(["a", "b"]) as found:
+        kept, gone = sweep.read(found, "f.txt"), sweep.read(found, "gone")
+        assert (kept, gone, sweep.unread) == (b"kept", exec_folders.GONE, [0])
+        link, pipe = sweep.read(found, "to-file"), sweep.read(found, "pipe")
+        assert (link, pipe, sweep.unread) == (exec_folders.NOT_READ, exec_folders.NOT_READ, [2])
+        monkeypatch.setattr(os, "open", refusing)
+        refused = sweep.read(found, "refused.txt")
+    assert (refused, met, sweep.unread) == (exec_folders.NOT_READ, ["refused.txt"], [3])
+
+
 def test_a_folder_is_removed_one_entry_at_a_time_as_it_is_read(tmp_path, monkeypatch):
     """A folder's removal reads it one entry at a time and removes each entry
     as it reads it: the first goes once at most two of the many entries it
