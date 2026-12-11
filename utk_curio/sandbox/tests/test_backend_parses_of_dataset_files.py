@@ -174,12 +174,6 @@ ALLOWED = {
         caps=("MAX_ZIP_DIRECTORY_BYTES",),
     ),
     ("backend/app/common/sink_keys.py", "_read"): Parse(1, (CURIO,), "an account's file of saved keys"),
-    ("backend/app/datasets/application/preview.py", "DatasetPreviewService._preview_bundle"): Parse(
-        1, (CURIO,), _BUNDLE_JSON, caps=("MAX_MANIFEST_BYTES",), checked_in=BUNDLE_WRITERS,
-    ),
-    ("backend/app/datasets/application/preview.py", "DatasetPreviewService._preview_bundle_part"): Parse(
-        1, (CURIO,), _BUNDLE_JSON, caps=("MAX_MANIFEST_BYTES",), checked_in=BUNDLE_WRITERS,
-    ),
     ("backend/app/datasets/application/preview.py", "_csv_page.page"): Parse(
         1, (PERSON, NODE), "a CSV dataset's file, a page of its rows", caps=("MAX_CSV_PAGE_BYTES",),
     ),
@@ -222,9 +216,6 @@ ALLOWED = {
     ("backend/app/datasets/install/carry.py", "_rows_of"): Parse(
         1, (CURIO,), _INDEX, caps=("DEFAULT_MAX_FILES",), checked_in=INDEX_ROWS,
     ),
-    ("backend/app/datasets/install/installer.py", "_holds_whole_output"): Parse(
-        1, (CURIO,), _BUNDLE_JSON, caps=("MAX_MANIFEST_BYTES",), checked_in=BUNDLE_WRITERS,
-    ),
     ("backend/app/datasets/install/media_grants.py", "_accounts_done"): Parse(
         1, (CURIO,), "the record of the accounts whose grants are made",
     ),
@@ -262,8 +253,11 @@ ALLOWED = {
     ("backend/app/packages/infrastructure/pip_runner.py", "_remove_one_distribution"): Parse(
         1, (NO_DATASET,), "pip's record of the files of a library it installed",
     ),
-    ("sandbox/util/catalog_helpers.py", "listed_bundle_parts"): Parse(
-        1, (CURIO,), _BUNDLE_JSON, caps=("MAX_MANIFEST_BYTES",), checked_in=BUNDLE_WRITERS,
+    ("sandbox/util/catalog_helpers.py", "read_bundle_json"): Parse(
+        1, (CURIO, PERSON),
+        "a dataset's file named bundle.json, read up to 16 MiB: a bundle's, which Curio writes, or any JSON file a "
+        "person named so",
+        caps=("MAX_MANIFEST_BYTES",),
     ),
     ("sandbox/util/node_runtime.py", "is_curio_package_json"): Parse(
         1, (CURIO,), "the package.json of Curio's Node runtime",

@@ -562,10 +562,14 @@ class DatasetPreviewService:
         (``bundle._refuse_a_large_bundle_json``), is not read: it shows its
         label, format and kind and the words of :data:`PART_NOT_PREVIEWED`.
         A request for one part's page reads that part alone
-        (:meth:`_preview_bundle_part`)."""
+        (:meth:`_preview_bundle_part`). A ``bundle.json`` past 16 MiB shows
+        no part and says so, unparsed (``catalog_helpers.read_bundle_json``),
+        as ``listed_bundle_parts`` lists none of its parts."""
+        from utk_curio.sandbox.util.catalog_helpers import read_bundle_json
+
         try:
-            spec = json.loads(bundle_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            spec = read_bundle_json(bundle_path)
+        except (OSError, ValueError) as exc:
             return {
                 "schema": item.get("schema") or {"fields": []},
                 "rows": [],
@@ -683,7 +687,11 @@ class DatasetPreviewService:
         """Paginate one part of a bundle. Returns that part's table preview (the
         same shape as a single-file preview) so a bundle tab can page through all
         of its rows, with ``partIndex``/``bundle`` echoed so the client can route it.
-        The part is read for *account* and *owners* (:meth:`_preview_one_part`)."""
+        The part is read for *account* and *owners* (:meth:`_preview_one_part`).
+        A ``bundle.json`` past 16 MiB reads no part and says so, unparsed
+        (``catalog_helpers.read_bundle_json``)."""
+        from utk_curio.sandbox.util.catalog_helpers import read_bundle_json
+
         not_found = {
             "schema": {"fields": []},
             "rows": [],
@@ -697,8 +705,8 @@ class DatasetPreviewService:
             "message": "No such bundle part.",
         }
         try:
-            spec = json.loads(bundle_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            spec = read_bundle_json(bundle_path)
+        except (OSError, ValueError) as exc:
             return {**not_found, "message": f"Could not read bundle manifest: {exc}"}
 
         parts = spec.get("parts") or []

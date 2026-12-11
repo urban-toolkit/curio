@@ -259,16 +259,44 @@ def bundle_part_file(base: Path, name) -> Path | None:
     return resolved
 
 
+class BundleJsonTooLarge(ValueError):
+    """A ``bundle.json`` of more than ``protocol.MAX_MANIFEST_BYTES``
+    (:func:`read_bundle_json`)."""
+
+
+def read_bundle_json(path) -> Any:
+    """What the file named ``bundle.json`` at *path* holds, parsed as UTF-8
+    JSON. Such a file is a bundle's, which Curio writes, or any JSON file a
+    person named so. One of more than ``protocol.MAX_MANIFEST_BYTES`` (16
+    MiB), the most Curio writes of a bundle's, raises
+    :class:`BundleJsonTooLarge`, a ``ValueError``, unparsed: its size is
+    read before any of it, and the read stops a byte past that cap. A file
+    that cannot be read raises ``OSError``, and one that holds no UTF-8
+    JSON ``ValueError``."""
+    from utk_curio.common.json_zlib import limit_in_words
+    from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+
+    too_large = f"bundle.json takes more than {limit_in_words(MAX_MANIFEST_BYTES)}, more than Curio reads"
+    with open(path, "rb") as handle:
+        if os.fstat(handle.fileno()).st_size > MAX_MANIFEST_BYTES:
+            raise BundleJsonTooLarge(too_large)
+        raw = handle.read(MAX_MANIFEST_BYTES + 1)
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise BundleJsonTooLarge(too_large)
+    return json.loads(raw.decode("utf-8"))
+
+
 def listed_bundle_parts(path) -> list[tuple[dict, Path]]:
     """The parts the ``bundle.json`` at *path* lists, each with its file,
     resolved against the dataset's folder (two levels up). Only a regular
     file inside that folder, not a link, is listed (:func:`bundle_part_file`).
+    A file past 16 MiB lists none, unparsed (:func:`read_bundle_json`).
     Staging stages these, and ``curio_load_data(..., part=...)`` reads one of
     them."""
     bundle = Path(path)
     base = bundle.parent.parent.resolve()
     try:
-        spec = json.loads(bundle.read_text(encoding="utf-8"))
+        spec = read_bundle_json(bundle)
     except (OSError, ValueError):
         return []
     parts = spec.get("parts") if isinstance(spec, dict) else None

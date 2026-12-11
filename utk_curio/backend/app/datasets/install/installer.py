@@ -5,7 +5,6 @@ from __future__ import annotations
 import dataclasses
 import filecmp
 import hashlib
-import json
 import logging
 import os
 import re
@@ -655,8 +654,11 @@ def keep_installed_output(user_key: str, dest: Path, manifest: DatasetManifest) 
 
 def _holds_whole_output(dest: Path, held: DatasetManifest) -> bool:
     """Whether the dataset folder *dest* holds the whole output *held* names:
-    its data file, and for a bundle every part its ``bundle.json`` lists."""
-    from utk_curio.sandbox.util.catalog_helpers import listed_bundle_parts
+    its data file, and for a bundle every part its ``bundle.json`` lists. A
+    folder whose ``bundle.json`` takes more than 16 MiB holds none: that
+    file is not parsed (``catalog_helpers.read_bundle_json``), and the
+    caller installs the output again."""
+    from utk_curio.sandbox.util.catalog_helpers import listed_bundle_parts, read_bundle_json
 
     data = dest / held.data_file
     if not data.is_file():
@@ -664,7 +666,7 @@ def _holds_whole_output(dest: Path, held: DatasetManifest) -> bool:
     if data.name != "bundle.json":
         return True
     try:
-        named = json.loads(data.read_text(encoding="utf-8")).get("parts")
+        named = read_bundle_json(data).get("parts")
     except (OSError, ValueError, AttributeError):
         return False
     return isinstance(named, list) and bool(named) and len(listed_bundle_parts(data)) == len(named)

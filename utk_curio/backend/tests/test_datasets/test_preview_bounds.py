@@ -9,6 +9,11 @@ Catalog's views and a Solve's first rows, and what each shows past it.
   (``preview.MAX_CSV_FIRST_ROWS_BYTES``).
 - A bundle's preview reads the first page of each of its first 1,000 parts
   (``preview.MAX_PREVIEWED_PARTS``); a part past them shows words, unread.
+- A file named ``bundle.json``, a bundle's or any JSON file a person named
+  so, lists its parts when it takes at most 16 MiB
+  (``protocol.MAX_MANIFEST_BYTES``, ``catalog_helpers.read_bundle_json``);
+  past it, it lists none, unparsed, a bundle's preview says why, and a JSON
+  dataset of that name is read as the JSON it is.
 - A page a read wrote, of a Parquet file or its first rows, is parsed only
   when it holds at most 16 MiB of JSON (``preview.MAX_PAGE_BYTES``).
 - A GeoJSON file's page is made by the read ``geojson.preview``: a file cut
@@ -23,6 +28,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import zipfile
 from pathlib import Path
 
@@ -230,6 +236,134 @@ def test_a_bundles_preview_reads_the_pages_of_its_first_1000_parts_and_no_other(
     )
     one = DatasetPreviewService().preview(item, row_limit=6, offset=0, part_index=1000)
     assert ([row["name"] for row in one["rows"]], read[-1]) == (["part1000"], "1000_dataframe.csv")
+
+
+def _padded_to(path: Path, size: int) -> Path:
+    """The JSON file *path*, its text followed by spaces to *size* bytes."""
+    text = path.read_bytes().rstrip(b" ")
+    path.write_bytes(text + b" " * (size - len(text)))
+    return path
+
+
+class _Parses:
+    """``json`` as the module it stands in for sees it, with the length of
+    each text its ``loads`` parses kept in ``lengths``."""
+
+    def __init__(self) -> None:
+        self.lengths: list[int] = []
+
+    def __getattr__(self, name):
+        return getattr(json, name)
+
+    def loads(self, text, *args, **kwargs):
+        self.lengths.append(len(text))
+        return json.loads(text, *args, **kwargs)
+
+
+def test_a_file_named_bundle_json_lists_its_parts_up_to_16_mib_and_past_it_none_unparsed(tmp_path, monkeypatch):
+    """A file named ``bundle.json`` lists its parts when it takes 16 MiB
+    (``protocol.MAX_MANIFEST_BYTES``), the most Curio writes of one. One
+    byte more and it lists none, unparsed: its size says so before it is
+    read. A file that grew past 16 MiB after its size was read lists none
+    either, and only 16 MiB and one byte of it are read
+    (``catalog_helpers.read_bundle_json``)."""
+    from types import SimpleNamespace
+
+    from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+    from utk_curio.sandbox.util import catalog_helpers
+
+    bundle = _bundle_of_stops(tmp_path)
+    parses = _Parses()
+    monkeypatch.setattr(catalog_helpers, "json", parses)
+
+    at = catalog_helpers.listed_bundle_parts(_padded_to(bundle, MAX_MANIFEST_BYTES))
+    past = catalog_helpers.listed_bundle_parts(_padded_to(bundle, MAX_MANIFEST_BYTES + 1))
+
+    class SizeReadBeforeItGrew:
+        """``os`` as ``catalog_helpers`` sees it, whose ``fstat`` gives the
+        file's size as 16 MiB, as it was before it grew."""
+
+        def __getattr__(self, name):
+            return getattr(os, name)
+
+        def fstat(self, fd):
+            return SimpleNamespace(st_size=MAX_MANIFEST_BYTES)
+
+    monkeypatch.setattr(catalog_helpers, "os", SizeReadBeforeItGrew())
+    grown = catalog_helpers.listed_bundle_parts(bundle)
+
+    assert MAX_MANIFEST_BYTES == 16 * MIB
+    assert [(part["label"], file.name) for part, file in at] == [("Stops", "00_dataframe.csv")]
+    assert (past, grown) == ([], [])
+    assert parses.lengths == [MAX_MANIFEST_BYTES]
+
+
+def test_a_json_file_named_bundle_json_past_16_mib_is_previewed_as_json_unparsed(tmp_path, monkeypatch):
+    """A JSON file a person names ``bundle.json`` is taken for a bundle by
+    its name where Curio finds the path a preview reads, as a run, an extent
+    and an Export find theirs (``PathResolver._resolve_item_path``): within
+    16 MiB its parts are listed, and one outside the folders the catalog
+    reads makes it not available. Past 16 MiB it lists none, unparsed, and
+    the path its preview reads is the file's, read as the JSON it is."""
+    from utk_curio.backend.app.datasets.application.paths import PathResolver
+    from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+    from utk_curio.sandbox.util import catalog_helpers
+
+    (tmp_path / "catalog").mkdir()
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(tmp_path / "catalog"))
+    launch = tmp_path / "launch"
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(launch))
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(launch / "data" / "state" / "data"))
+    (launch / "outside").mkdir(parents=True)
+    (launch / "outside" / "x.csv").write_text("name\nalpha\n", encoding="utf-8")
+    (launch / "data").mkdir()
+    bundle = launch / "data" / "bundle.json"
+    bundle.write_text(json.dumps({"version": 1, "parts": [
+        {"index": 0, "label": "x", "format": "csv", "file": "outside/x.csv"},
+    ]}), encoding="utf-8")
+    item = {"format": "json", "path": str(bundle)}
+    paths = PathResolver(user=None, registry=None, installed=None)
+    parses = _Parses()
+    monkeypatch.setattr(catalog_helpers, "json", parses)
+
+    _padded_to(bundle, MAX_MANIFEST_BYTES)
+    at = paths._resolve_item_path(item)
+    _padded_to(bundle, MAX_MANIFEST_BYTES + 1)
+    past = paths._resolve_item_path(item)
+
+    assert (at, past) == (None, bundle.resolve().as_posix())
+    assert parses.lengths == [MAX_MANIFEST_BYTES]
+
+
+def test_a_bundles_preview_reads_its_bundle_json_up_to_16_mib(tmp_path, monkeypatch):
+    """A bundle whose ``bundle.json`` takes 16 MiB shows its parts' rows.
+    One byte more and its preview, and the page of one of its parts, show
+    no part and say why, and no part's file is read: its parts are those
+    ``listed_bundle_parts`` gives, none past 16 MiB."""
+    from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+
+    bundle = _bundle_of_stops(tmp_path)
+    item = {"path": str(bundle), "format": "bundle"}
+    read = []
+    page_of = DatasetPreviewService._preview_csv
+
+    def counted(self, path, *args, **kwargs):
+        read.append(Path(path).name)
+        return page_of(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(DatasetPreviewService, "_preview_csv", counted)
+
+    _padded_to(bundle, MAX_MANIFEST_BYTES)
+    at = DatasetPreviewService().preview(item, row_limit=6)
+    _padded_to(bundle, MAX_MANIFEST_BYTES + 1)
+    past = DatasetPreviewService().preview(item, row_limit=6)
+    part = DatasetPreviewService().preview(item, row_limit=6, offset=0, part_index=0)
+
+    words = "Could not read bundle manifest: bundle.json takes more than 16 MiB, more than Curio reads"
+    assert [row["name"] for row in at["parts"][0]["rows"]] == ["alpha", "beta", "gamma"]
+    assert (past["parts"], past["unsupported"], past["message"]) == ([], True, words)
+    assert (part["rows"], part["unsupported"], part["message"]) == ([], True, words)
+    assert read == ["00_dataframe.csv"]
 
 
 def test_a_legacy_csv_page_guesses_its_encoding_from_the_bytes_around_its_first_byte_that_is_not_utf8(
