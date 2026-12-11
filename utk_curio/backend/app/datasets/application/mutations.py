@@ -2168,10 +2168,13 @@ class CatalogMutations:
         output among them. Else the entry is copied into her store first:
         her folder, when she has one, is set aside in her store, and goes
         once the copy is whole. A copy that is not whole afterwards, whatever
-        stopped it, refuses the unpublish in words that say why, with 409
-        where her folder of the accounts' folders is not hers yet, until the
-        server's start hands it over, and 503 where a read of the rows could
-        not be made now (``carry.FilesNotCopied``), and leaves
+        stopped it, refuses the unpublish in words that say why, with 400
+        where a manifest.json the copy reads or writes is past
+        ``manifest.MAX_DATASET_MANIFEST_BYTES``, in the cap's words
+        (:func:`_past_the_manifest_cap`), 409 where her folder of the
+        accounts' folders is not hers yet, until the server's start hands it
+        over, 503 where a read of the rows could not be made now
+        (``carry.FilesNotCopied``), else 500, and leaves
         the entry, and her folder, as they were. Once her folder is whole, as
         found or as copied, what an earlier unpublish set aside of it and
         could not put back goes too.
@@ -2232,15 +2235,23 @@ class CatalogMutations:
                             # Its collections changed before the locks were
                             # taken: they are read again, and it tries again.
                             continue
+                        past_its_cap = _past_the_manifest_cap(exc)
                         words = (str(exc) if isinstance(exc, (carry.FilesNotCopied, InstallerError))
-                                 else carry.files_not_copied(name))
+                                 else carry.files_not_copied(name, past_its_cap))
                         logger.warning("The publisher's copy of %s could not be made whole", dir_name,
                                        exc_info=True)
-                        # 409 where her folder is not hers yet: asked again once
-                        # the server's start hands it over, the copy is made;
-                        # 503 where a read of the rows could not be made now.
+                        # 400 where a manifest.json is past its cap, as the
+                        # copy refused it; 409 where her folder is not hers
+                        # yet: asked again once the server's start hands it
+                        # over, the copy is made; 503 where a read of the rows
+                        # could not be made now. Any other 400 of the copy's
+                        # stays a 500, as it was.
                         status = getattr(exc, "status", None)
-                        raise DatasetCatalogError(words, status if status in (409, 503) else 500) from exc
+                        if past_its_cap is not None:
+                            status = 400
+                        elif status not in (409, 503):
+                            status = 500
+                        raise DatasetCatalogError(words, status) from exc
                 # Her folder is whole: what this unpublish set aside of it goes,
                 # and what an earlier one could not put back (:func:`_her_folder_back`).
                 _drop_beside(own.parent, f".{dir_name}.", _ASIDE)
@@ -2747,6 +2758,25 @@ def _gives_a_copy(catalog_dir: Path):
     except (ManifestError, OSError, ValueError):
         return None
     return manifest if holds else None
+
+
+def _past_the_manifest_cap(error: BaseException) -> BaseException | None:
+    """The refusal of a manifest.json past
+    ``manifest.MAX_DATASET_MANIFEST_BYTES`` (``manifest.ManifestTooLarge``)
+    that stopped a copy: *error* itself, or an error it was raised from, as
+    the installer raises its refusal from carry's, and carry's from the
+    cap's (``installer._install_from_catalog``, ``carry.into_account``);
+    None where none did."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestTooLarge
+
+    seen: set[int] = set()
+    cause: BaseException | None = error
+    while cause is not None and id(cause) not in seen:
+        if isinstance(cause, ManifestTooLarge):
+            return cause
+        seen.add(id(cause))
+        cause = cause.__cause__
+    return None
 
 
 def _looked_at(folder: Path, title: str) -> bool:

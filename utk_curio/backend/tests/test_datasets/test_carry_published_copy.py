@@ -671,6 +671,46 @@ def test_an_unpublish_whose_read_of_the_rows_cannot_be_made_now_says_so_with_503
     assert (entry / "manifest.json").is_file(), "a refused unpublish took the entry out of the Data Catalog"
 
 
+def test_an_unpublish_whose_copy_meets_a_manifest_past_its_cap_says_so_with_400(
+    confined, db, tmp_path, monkeypatch,
+):
+    """An unpublish that copies the entry into the store of its publisher,
+    bringing a collection its rows name from what publishing kept, whose
+    manifest.json is a byte past ``manifest.MAX_DATASET_MANIFEST_BYTES``,
+    refuses with 400 in the cap's words, as the copy refused it, not 500,
+    leaves the entry in the Data Catalog and keeps no copy of it in her
+    store."""
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+    from utk_curio.backend.app.datasets.domain.manifest import MAX_DATASET_MANIFEST_BYTES
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    publisher = _account(db, "publisher")
+    key = _user_dir_key(publisher)
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    _run(key, confined)
+    _collection(key)
+    entry = _rows(catalog, publisher=str(publisher))
+    carry.publish(key, entry)
+    kept = carry.companion(ENTRY) / carry.COLLECTIONS / f"{COLLECTION}@1" / "manifest.json"
+    held = json.loads(kept.read_text(encoding="utf-8"))
+    bare = len(json.dumps({**held, "description": ""}).encode("utf-8"))
+    kept.write_text(json.dumps({**held, "description": "x" * (MAX_DATASET_MANIFEST_BYTES + 1 - bare)}),
+                    encoding="utf-8")
+    assert kept.stat().st_size == MAX_DATASET_MANIFEST_BYTES + 1
+
+    refused = _refusal(lambda: DatasetCatalogService(publisher).unpublish_dataset(ENTRY.split("@", 1)[0]))
+
+    assert refused == (
+        "DatasetCatalogError", 400,
+        "The files of Rows could not be copied: manifest.json takes more than 32 MiB, more than Curio reads.",
+    ), refused
+    assert (entry / "manifest.json").is_file(), "a refused unpublish took the entry out of the Data Catalog"
+    assert not dataset_dir(key, ENTRY).exists(), "a refused unpublish kept a copy of the entry in her store"
+
+
 def test_a_delete_in_an_account_not_handed_over_yet_says_so_and_removes_nothing(
     confined, db, tmp_path, monkeypatch,
 ):
