@@ -91,9 +91,11 @@ def duckdb_write_error(words) -> int | None:
 
 @contextlib.contextmanager
 def written_by_duckdb_now():
-    """A block in which DuckDB, on a connection of :func:`duckdb_for_a_read`,
-    writes files of the read's own in its folder: a table a ``COPY`` writes
-    there, and what DuckDB spills there. DuckDB's errors carry no number, but
+    """A block in which DuckDB writes files of a read's own: a table a
+    ``COPY`` writes in the read's folder, on a connection of
+    :func:`duckdb_for_a_read`, with what DuckDB spills there, or on the one
+    a JavaScript node's table is written with
+    (``codec._write_dataframe_parquet``). DuckDB's errors carry no number, but
     the words of a write that failed end with the C library's for its error:
     a write that failed out of room or for an input or output error
     (:func:`duckdb_write_error`) says nothing of the files the read reads,

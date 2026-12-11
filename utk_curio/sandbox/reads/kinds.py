@@ -98,15 +98,20 @@ def js_dataset(values, options, folder):
     frame output of its own, written as a run's frame output is
     (``child.serialize_output``). Answers that output's descriptor, which the
     server keeps as a run's (``staging.persist_output``), or None for a value
-    that is no table."""
+    that is no table. The table is the read's own: a write of it that failed
+    out of room or for an input or output error refuses the read 503, told
+    by the error's number where Arrow writes it, a table with geometry
+    (``reads.written_now``), and by DuckDB's words where DuckDB writes it, a
+    table with none (``combine.written_by_duckdb_now``)."""
     from utk_curio.sandbox.isolation.child import serialize_output
     from utk_curio.sandbox.reads import written_now
+    from utk_curio.sandbox.reads.combine import written_by_duckdb_now
     from utk_curio.sandbox.util.parsers import js_value_to_saveable_frame
 
     _kind, frame = js_value_to_saveable_frame(values[0])
     if frame is None:
         return None, []
-    with written_now():
+    with written_now(), written_by_duckdb_now():
         made = serialize_output(frame, folder)
     return made, [(made["file"], "application/vnd.apache.parquet")]
 

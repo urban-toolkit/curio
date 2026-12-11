@@ -27,12 +27,12 @@ that cannot be opened for a reason of its own 404, while a node run's is
 left out of its mapping; with isolation off, such a read whose open of its
 file cannot be made now is refused 503, while any other error of that open
 keeps its answer, and a read whose kind cannot write a file or a folder of
-its own is refused 503, a Discovery job's table DuckDB writes among them,
-while an error of a zip's part's read, or of the open of a GeoTIFF it
-copies, keeps the answer of its file, and any other write made inside GDAL
-or DuckDB the answer its error gives; a read whose bytes it was
-handed cannot be written is refused 503, with isolation on or off, and so
-is one whose process cannot write its result. The tests from
+its own is refused 503, a table DuckDB writes, a Discovery job's or a
+JavaScript node's, among them, while an error of a zip's part's read, or
+of the open of a GeoTIFF it copies, keeps the answer of its file, and any
+other write made inside GDAL or DuckDB the answer its error gives; a read
+whose bytes it was handed cannot be written is refused 503, with isolation
+on or off, and so is one whose process cannot write its result. The tests from
 test_a_route_that_would_open_a_raster_itself_answers_an_error to
 test_a_read_whose_process_cannot_write_its_result_is_refused_503 need no
 zygote.
@@ -1662,6 +1662,16 @@ def _a_javascript_nodes_features(folder):
     return [reads.artifact(art_id, session_id="mine")], {}
 
 
+def _a_javascript_nodes_list_of_objects(folder):
+    """A JavaScript node's stored list of objects, which it saves as a
+    table of its own, written by DuckDB: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    art_id = save_to_duckdb([{"stop": "alpha"}, {"stop": "beta"}], session_id="mine")
+    return [reads.artifact(art_id, session_id="mine")], {}
+
+
 def _a_javascript_nodes_result_line(folder):
     """A JavaScript node's result line of another layout than its wrapper
     writes, which holds a value: the read's inputs and options."""
@@ -1878,11 +1888,12 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     isolation off, so in this process, whose write of a file or a folder
     of its own named *name* (a pattern) meets the error *number*: a file
     Python writes as its bytes are written, a folder as it is made, a
-    Parquet file as Arrow writes its bytes, in Arrow's words, and a table a
-    ``COPY`` of a Discovery job's DuckDB writes as it is copied, in
-    DuckDB's words, which carry no number. Every other file and folder is
-    written as it was. Returns the status, code and words of the refusal it
-    raised, else its answer."""
+    Parquet file as Arrow writes its bytes, in Arrow's words, and a table
+    DuckDB writes as it is copied, a ``COPY`` of a Discovery job's DuckDB
+    or the one a JavaScript node's table is written with
+    (``codec._write_dataframe_parquet``), in DuckDB's words, which carry no
+    number. Every other file and folder is written as it was. Returns the
+    status, code and words of the refusal it raised, else its answer."""
     import builtins
     import fnmatch
     import io
@@ -1896,6 +1907,7 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     from utk_curio.sandbox import reads
     from utk_curio.sandbox.app import api
     from utk_curio.sandbox.reads import combine, imports, kinds
+    from utk_curio.sandbox.util import codec
 
     monkeypatch.setattr(api, "_isolation_state", False)
     inputs, options = made(workspace)
@@ -1958,6 +1970,13 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     def duckdb_for_a_read(folder):
         return Copying(real_connection(folder))
 
+    real_frame_writer = codec._write_dataframe_parquet
+
+    def write_dataframe_parquet(frame, parquet_path):
+        if named(parquet_path):
+            raise duckdb.IOException(f'IO Error: Could not write file "{parquet_path}": {os.strerror(number)}')
+        return real_frame_writer(frame, parquet_path)
+
     # Each module's own name is looked up before the builtin.
     monkeypatch.setattr(kinds, "open", opened, raising=False)
     monkeypatch.setattr(imports, "open", opened, raising=False)
@@ -1966,6 +1985,7 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     monkeypatch.setattr(pq, "write_table", write_table)
     monkeypatch.setattr(pq, "ParquetWriter", parquet_writer)
     monkeypatch.setattr(combine, "duckdb_for_a_read", duckdb_for_a_read)
+    monkeypatch.setattr(codec, "_write_dataframe_parquet", write_dataframe_parquet)
     try:
         result = reads.read(kind, inputs, options)
     except reads.ReadRefused as refused:
@@ -1982,6 +2002,9 @@ READS_THAT_WRITE = [
     pytest.param("artifact.envelope", _a_stored_geo_table, "envelope.json", False, id="artifact.envelope"),
     pytest.param("js.inputs", _a_javascript_nodes_input, "inputs.json", False, id="js.inputs"),
     pytest.param("js.dataset", _a_javascript_nodes_features, "out.parquet", True, id="js.dataset"),
+    pytest.param(
+        "js.dataset", _a_javascript_nodes_list_of_objects, "out.parquet", False, id="js.dataset-a-table",
+    ),
     pytest.param("js.result", _a_javascript_nodes_result_line, "value.json", False, id="js.result"),
     pytest.param("geo.preview", _a_geoparquet_file, "preview.json", False, id="geo.preview"),
     pytest.param("json.preview", _a_json_file, "preview.json", False, id="json.preview"),
@@ -2152,28 +2175,20 @@ def _a_layer_group_of_a_raster(folder):
     return [reads.file(layer)], {"of": "layers", "layers": [{"name": "cells", "format": "geotiff"}]}
 
 
-def _a_javascript_nodes_list_of_objects(folder):
-    """A JavaScript node's stored list of objects, which it saves as a
-    table of its own, written by DuckDB: the read's inputs and options."""
-    from utk_curio.sandbox import reads
-    from utk_curio.sandbox.util.parsers import save_to_duckdb
-
-    art_id = save_to_duckdb([{"stop": "alpha"}, {"stop": "beta"}], session_id="mine")
-    return [reads.artifact(art_id, session_id="mine")], {}
-
-
-@pytest.mark.parametrize("by", ["gdal", "duckdb"])
+@pytest.mark.parametrize("by", ["gdal", "duckdb", "duckdb-another-error"])
 def test_a_write_made_inside_gdal_or_duckdb_keeps_the_answer_its_error_gives_with_isolation_off(
     workspace, monkeypatch, by,
 ):
     """With isolation off, a read's write made inside GDAL or DuckDB, whose
-    errors carry no number, keeps the answer its error gives, whatever it
-    says: a raster a zip holds that GDAL could not write, 422 with GDAL's
-    words, and a JavaScript node's table DuckDB could not write, 500 with
-    its error. Only an error that carries its number, as Python's and
-    Arrow's do, refuses the read 503, and in a Discovery job's read the
-    error of a write DuckDB's words say failed out of room or for an input
-    or output error
+    errors carry no number, keeps the answer its error gives, as its words
+    say: a raster a zip holds that GDAL could not write, 422 with GDAL's
+    words, whatever they say; a JavaScript node's table DuckDB could not
+    write out of room, 503 in words that say why, as DuckDB's words end with
+    the C library's for that error (``combine.written_by_duckdb_now``); and
+    one DuckDB could not write for another error, 500 with its error. Only
+    an error that carries its number, as Python's and Arrow's do, and a
+    write DuckDB's words say failed out of room or for an input or output
+    error refuse the read 503
     (test_a_read_whose_own_file_cannot_be_written_is_refused_503_with_isolation_off)."""
     import duckdb
     import rasterio.errors
@@ -2195,13 +2210,17 @@ def test_a_write_made_inside_gdal_or_duckdb_keeps_the_answer_its_error_gives_wit
         expected = (422, "unreadable", f"This raster could not be read: {said}")
     else:
         kind, (inputs, options) = "js.dataset", _a_javascript_nodes_list_of_objects(workspace)
-        said = 'IO Error: Could not write file "out.parquet": No space left on device'
+        why = "No space left on device" if by == "duckdb" else "File too large"
+        said = f'IO Error: Could not write file "out.parquet": {why}'
 
         def write_dataframe_parquet(*_args, **_kwargs):
             raise duckdb.IOException(said)
 
         monkeypatch.setattr(codec, "_write_dataframe_parquet", write_dataframe_parquet)
-        expected = (500, "IOException", said)
+        if by == "duckdb":
+            expected = (503, "runner-unavailable", f"What this read made could not be written now: {why}")
+        else:
+            expected = (500, "IOException", said)
 
     with pytest.raises(reads.ReadRefused) as refused:
         reads.read(kind, inputs, options)
