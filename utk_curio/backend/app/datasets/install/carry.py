@@ -108,7 +108,8 @@ class FilesNotCopied(DatasetCatalogError):
     account's files are not ready yet and that the server hands each account
     its files as it starts; with 503 where the read of the rows was refused
     as one that cannot be made now, which asking again later can make
-    (:func:`_not_made_now`). An open on the way that cannot be made now
+    (:func:`_not_made_now`), or the sandbox could not be asked for it
+    (:func:`_sandbox_not_asked`). An open on the way that cannot be made now
     (``reads.cannot_open_now``: out of open files among them) gets 500, its
     words naming that reason, in a folder not handed over too; a later copy
     whose opens are made tells the hand-over with 409
@@ -170,16 +171,27 @@ def _not_made_now(error: BaseException | None) -> bool:
     return isinstance(error, ReadRefused) and error.status == 503
 
 
+def _sandbox_not_asked(error: BaseException | None) -> bool:
+    """Whether *error* is a read of the rows the sandbox could not be asked
+    for (``sandbox_client.SandboxTransportError``): it was unreachable, timed
+    out or refused the backend, as ``file_meta.counted`` takes it, a read
+    that cannot be made now."""
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+
+    return isinstance(error, SandboxTransportError)
+
+
 def _status_of(error: BaseException | None) -> int:
     """The status of a copy that *error* stopped (:class:`FilesNotCopied`):
     409 for an account's folder that is not its own yet, 400 for a
     manifest.json past ``manifest.MAX_DATASET_MANIFEST_BYTES``, 503 for a
-    read of the rows that cannot be made now, else 500."""
+    read of the rows that cannot be made now or that the sandbox could not
+    be asked for, else 500."""
     if _not_handed_over(error):
         return 409
     if _manifest_too_large(error):
         return 400
-    return 503 if _not_made_now(error) else 500
+    return 503 if _not_made_now(error) or _sandbox_not_asked(error) else 500
 
 
 def _reason(error: BaseException | None) -> str | None:
@@ -251,7 +263,8 @@ def not_copied_words(error: BaseException) -> str | None:
     """The words of *error* when it is a copy of a dataset's files that could
     not be made: :class:`FilesNotCopied`, an error raised from one, or an
     error in :func:`files_not_copied`'s words with status 500, 503 where a
-    read of the rows could not be made now (:func:`_not_made_now`), or 409
+    read of the rows could not be made now (:func:`_not_made_now`,
+    :func:`_sandbox_not_asked`), or 409
     where they say to try again (:class:`TryAgain`, or an account's folder
     not its own yet), as the installer raises for any other failure of its
     copy and as another backend process's answer comes back

@@ -1114,8 +1114,9 @@ def test_a_copy_whose_read_of_the_rows_fails_says_why_in_the_reads_words_and_kee
     made now, 503, ends without a result, or cannot be asked of the sandbox,
     says that the files could not be copied, with the words of the read, or
     of the error that says the sandbox could not be asked, as the reason,
-    with status 503 where the read could not be made now and 500 otherwise,
-    and keeps nothing of the copy."""
+    with status 503 where the read could not be made now or the sandbox
+    could not be asked, as a count takes both (``file_meta.counted``), and
+    500 where it ended without a result, and keeps nothing of the copy."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
@@ -1134,7 +1135,7 @@ def test_a_copy_whose_read_of_the_rows_fails_says_why_in_the_reads_words_and_kee
                 {"error": "sandbox_unreachable", "message": f"{unreachable}.", "path": "/read"}, 502,
             ),
             unreachable,
-            500,
+            503,
         ),
     }[failure]
     read = reads.read
