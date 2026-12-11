@@ -14,7 +14,9 @@ one a byte longer (``reads.MAX_ANSWER_BESIDE_A_FILE``) is refused in words,
 with isolation off; a geo table's metadata that fills its line is sent, and
 a table whose metadata or column types pass theirs is refused in words over
 HTTP, 415, as a table the Arrow route does not send is
-(``reads.json_in_a_header``).
+(``reads.json_in_a_header``). So are the lists of a table's index levels
+and of its columns the route sends encoded, each in a header line of its
+own: one that fills its line is sent, and one past it is refused so.
 """
 from __future__ import annotations
 
@@ -209,3 +211,77 @@ def test_a_tables_json_header_past_its_line_is_refused_in_words(workspace, monke
         body = answered.json()
 
     assert (answered.status_code, body["error"], body["message"]) == (415, "not_acceptable", words)
+
+
+#: The Arrow route's headers that list a table's index levels and its
+#: columns it sends encoded, with the most bytes of JSON one header line
+#: holds beside each name.
+LIST_LINES = {
+    "X-Curio-Index-Columns": 65_511,
+    "X-Curio-Resettable-Index-Columns": 65_500,
+    "X-Curio-Encoded-Object-Columns": 65_502,
+}
+
+
+def _listing(monkeypatch, header: str, length: int) -> list[str]:
+    """Make the Arrow route's *header* list one name whose JSON takes
+    *length* bytes, in place of what it reads of the stored file: its index
+    levels (``codec.stored_index_levels``) or its columns it sends encoded
+    (``parsers.open_tabular_arrow_from_duckdb``). A stored table names each
+    of them among its column types too, a header the route holds to its
+    line before them."""
+    from utk_curio.sandbox.app import api
+
+    listed = ["x" * (length - len(json.dumps([""])))]
+    if header == "X-Curio-Encoded-Object-Columns":
+        opened = api.open_tabular_arrow_from_duckdb
+
+        def with_encoded(*args, **kwargs):
+            parquet_file, kind, metadata, _encoded = opened(*args, **kwargs)
+            return parquet_file, kind, metadata, listed
+
+        monkeypatch.setattr(api, "open_tabular_arrow_from_duckdb", with_encoded)
+    else:
+        resettable = listed if header == "X-Curio-Resettable-Index-Columns" else []
+        monkeypatch.setattr(api, "stored_index_levels", lambda *_args, **_kwargs: (listed, resettable))
+    return listed
+
+
+def _a_stored_table() -> str:
+    import pandas as pd
+
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    return save_to_duckdb(pd.DataFrame({"n": [1]}), node_id="n")
+
+
+@pytest.mark.parametrize("header", list(LIST_LINES))
+def test_a_tables_list_header_that_fills_its_line_is_sent_beside_its_arrow_rows(workspace, monkeypatch, header):
+    import pyarrow as pa
+
+    from utk_curio.sandbox import reads
+
+    art_id = _a_stored_table()
+    listed = _listing(monkeypatch, header, LIST_LINES[header])
+    with _served(monkeypatch):
+        answered = _arrow_read(art_id)
+        sent = answered.headers.get(header, "")
+        rows = pa.ipc.open_stream(answered.content).read_all().num_rows
+
+    assert reads.most_in_a_header(header) == LIST_LINES[header]
+    assert (answered.status_code, len(sent), rows) == (200, LIST_LINES[header], 1)
+    assert json.loads(sent) == listed
+
+
+@pytest.mark.parametrize("header", list(LIST_LINES))
+def test_a_tables_list_header_past_its_line_is_refused_in_words(workspace, monkeypatch, header):
+    art_id = _a_stored_table()
+    _listing(monkeypatch, header, LIST_LINES[header] + 1)
+    with _served(monkeypatch):
+        answered = _arrow_read(art_id)
+        body = answered.json()
+
+    assert (answered.status_code, body["error"], body["message"]) == (415, "not_acceptable", (
+        f"This table's {header} header takes more than {LIST_LINES[header]:,} bytes, more than the sandbox "
+        "sends beside its Arrow rows; re-request without the Arrow Accept header."
+    ))

@@ -1,6 +1,5 @@
 from flask import request, abort, jsonify, Response
 from functools import wraps
-import json
 import sys
 from utk_curio.common import open_files
 from utk_curio.sandbox import metrics, run_place
@@ -665,15 +664,32 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
     }
     # The dtypes the JSON envelope carries as `schema`. Read from the parquet
     # file's own pandas metadata, so this route still materialises nothing.
-    # They, and a geo table's metadata, which node code sets, each go in one
-    # header line the backend reads (_json_header); past it the table is
-    # refused with 415, as a kind this route does not send is.
+    # They, a geo table's metadata, which node code sets, and the lists of
+    # columns below each go in one header line the backend reads
+    # (_json_header); past it the table is refused with 415, as a kind this
+    # route does not send is.
     try:
         schema = arrow_frame_schema(table_schema)
         if schema:
             headers['X-Curio-Schema'] = _json_header('X-Curio-Schema', schema)
         if kind == 'geodataframe' and frame_metadata:
             headers['X-Curio-Frame-Metadata'] = _json_header('X-Curio-Frame-Metadata', frame_metadata)
+        if encoded_object_columns:
+            # A JSON list of the names of the columns in the file: a name can
+            # hold a comma, and a label that is not text was named by itself
+            # before the file kept the labels (codec._restore_frame_from_parquet).
+            headers['X-Curio-Encoded-Object-Columns'] = _json_header(
+                'X-Curio-Encoded-Object-Columns', [str(name) for name in encoded_object_columns],
+            )
+        if kind == 'dataframe':
+            # The JSON envelope's indexColumns and resettableIndexColumns, read
+            # from the file's pandas key as the JSON route reads them
+            # (parsers.stored_table_levels): JSON lists of the levels' columns.
+            levels, resettable = stored_index_levels(table_schema)
+            headers['X-Curio-Index-Columns'] = _json_header('X-Curio-Index-Columns', levels)
+            headers['X-Curio-Resettable-Index-Columns'] = _json_header(
+                'X-Curio-Resettable-Index-Columns', resettable,
+            )
     except _own_reads.ReadRefused as refused:
         parquet_file.close()
         return jsonify({
@@ -685,20 +701,6 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
         headers['X-Curio-Preview'] = 'true'
         headers['X-Curio-Preview-Rows'] = str(rows)
         headers['X-Curio-Total-Rows'] = str(total_rows)
-    if encoded_object_columns:
-        # A JSON list of the names of the columns in the file: a name can
-        # hold a comma, and a label that is not text was named by itself
-        # before the file kept the labels (codec._restore_frame_from_parquet).
-        headers['X-Curio-Encoded-Object-Columns'] = json.dumps(
-            [str(name) for name in encoded_object_columns]
-        )
-    if kind == 'dataframe':
-        # The JSON envelope's indexColumns and resettableIndexColumns, read
-        # from the file's pandas key as the JSON route reads them
-        # (parsers.stored_table_levels): JSON lists of the levels' columns.
-        levels, resettable = stored_index_levels(table_schema)
-        headers['X-Curio-Index-Columns'] = json.dumps(levels)
-        headers['X-Curio-Resettable-Index-Columns'] = json.dumps(resettable)
 
     return Response(
         _arrow_ipc_stream(parquet_file, arrow_page_schema(table_schema), rows),
