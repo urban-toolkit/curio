@@ -18,6 +18,8 @@ Through nginx:
 * a table's Arrow rows reach the page with the four header lines of its
   columns at the most the sandbox sends, 64 KiB each, on each route that
   passes them on;
+* a raster reaches the page with the header line of its description at the
+  most the sandbox sends, 64 KiB, on each route that passes one on;
 * a Socket.IO connection upgrades to a WebSocket at the process its handshake
   names, and one that polls first stays with that process;
 * the backend sees the host the page asked for, and the address nginx was
@@ -84,6 +86,19 @@ def _a_tables_arrow_headers() -> dict[str, str]:
     return headers
 
 
+def _a_rasters_headers() -> dict[str, str]:
+    """The headers the backend answers a raster with when the line of its
+    description takes the most the sandbox sends
+    (``reads.most_in_a_header``): the description it passes on from the
+    sandbox (``api/routes._relay_sandbox_reply``) and those it adds to every
+    answer (``CORS_HEADERS``)."""
+    from utk_curio.backend.app import CORS_HEADERS
+    from utk_curio.sandbox.reads import most_in_a_header
+    from utk_curio.sandbox.util.rasters import RASTER_META_HEADER
+
+    return {RASTER_META_HEADER: "r" * most_in_a_header(RASTER_META_HEADER), **CORS_HEADERS}
+
+
 class _Handler(RequestHeadDeadline, WSGIRequestHandler):
     """The backend's request handler (``backend/server.RequestHandler``)."""
 
@@ -130,6 +145,13 @@ class _Backend:
         def arrow_rows(project_id=None):
             return Response(f"rows of process {number}".encode(), mimetype="application/vnd.apache.arrow.stream",
                             headers=_a_tables_arrow_headers())
+
+        @app.get("/raster")
+        @app.get("/api/projects/<project_id>/outputs/raster")
+        @app.get("/api/projects/<project_id>/dashboard/outputs/raster")
+        def a_raster(project_id=None):
+            return Response(f"raster of process {number}".encode(), mimetype="image/tiff",
+                            headers=_a_rasters_headers())
 
         @app.route("/", defaults={"path": ""}, methods=["GET", "POST"])
         @app.route("/<path:path>", methods=["GET", "POST"])
@@ -394,6 +416,38 @@ def test_a_tables_arrow_rows_reach_the_page_with_the_headers_of_its_columns_at_t
         pytest.fail(f"nginx answered {refused.code} to Arrow rows on {route} whose four column headers take "
                     f"{HEADER_LINE_BYTES:,} bytes a line:\n{router.log.read_text(errors='replace')[-2000:]}")
     assert body == b"rows of process 1"
+    for name, value in sent.items():
+        assert got.get(name) == value, f"{name} did not reach the page as the backend sent it"
+
+
+#: The routes that pass a raster on to the page (``api/routes.relay_raster``),
+#: for a dataflow process 1 owns.
+RASTERS = ("/raster", f"/api/projects/{OWNED[1]}/outputs/raster", f"/api/projects/{OWNED[1]}/dashboard/outputs/raster")
+
+
+@pytest.mark.parametrize("route", RASTERS)
+def test_a_raster_reaches_the_page_with_the_header_of_its_description_at_its_most(router, route):
+    """A raster comes with one header line of its description, which the
+    backend passes on from the sandbox, of up to ``reads.HEADER_LINE_BYTES``,
+    past the memory page nginx holds of an answer's head by default (4 KiB on
+    x86-64): nginx passes it on at its most, with the backend's other
+    headers, on each route that passes a raster on, from the process that
+    owns the dataflow."""
+    from utk_curio.sandbox.reads import HEADER_LINE_BYTES
+    from utk_curio.sandbox.util.rasters import RASTER_META_HEADER
+
+    sent = _a_rasters_headers()
+    assert len(f"{RASTER_META_HEADER}: {sent[RASTER_META_HEADER]}\r\n") == HEADER_LINE_BYTES
+    asked = urllib.request.Request(f"http://127.0.0.1:{router.port}{route}?fileName=a-node_output", headers={
+        "X-Curio-Dataflow": OWNED[1],
+    })
+    try:
+        with _OPENER.open(asked, timeout=PATIENCE_S) as answer:
+            got, body = answer.headers, answer.read()
+    except urllib.error.HTTPError as refused:
+        pytest.fail(f"nginx answered {refused.code} to a raster on {route} whose description takes "
+                    f"{HEADER_LINE_BYTES:,} bytes a line:\n{router.log.read_text(errors='replace')[-2000:]}")
+    assert body == b"raster of process 1"
     for name, value in sent.items():
         assert got.get(name) == value, f"{name} did not reach the page as the backend sent it"
 

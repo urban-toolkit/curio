@@ -37,8 +37,10 @@ request with no key reaches the home process. The route families of
 :data:`HOME_ROUTES` reach the home process whatever dataflow they name. The
 backends' calls to each other (``/internal``) never go through nginx. The
 routes that pass a table's Arrow rows on (:data:`ARROW_ROWS_ROUTES`) take a
-buffer for an answer's head that holds the header lines of its columns, and
-every other request and socket nginx's default.
+buffer for an answer's head that holds the header lines of its columns, the
+routes that pass a raster on (:data:`RASTER_ROUTES`) one that holds the
+header line of its description, and every other request and socket nginx's
+default.
 """
 
 from __future__ import annotations
@@ -107,6 +109,12 @@ HOME_ROUTES = (
 #: project's and its dashboard's ``outputs/get``, as an nginx location's
 #: regex. Only they take a buffer for an answer's head that holds those lines.
 ARROW_ROWS_ROUTES = r"^/(?:get|api/projects/[^/]+/(?:dashboard/)?outputs/get)$"
+
+#: The routes that pass a raster on to the page with the header line of its
+#: description (``api/routes.relay_raster``): ``/raster``, and a project's and
+#: its dashboard's ``outputs/raster``, as an nginx location's regex. They take
+#: a buffer for an answer's head that holds that line.
+RASTER_ROUTES = r"^/(?:raster|api/projects/[^/]+/(?:dashboard/)?outputs/raster)$"
 
 #: Never through a proxy the environment names: every server here is local.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -278,18 +286,29 @@ http {{
 {homes}
 
         # An answer's status line and headers must fit in proxy_buffer_size,
-        # or nginx answers 502. A table's Arrow rows come with up to four
-        # header lines of its columns (the sandbox's api._get_artifact_arrow),
-        # which these routes pass on, each of up to 64 KiB
-        # (reads.HEADER_LINE_BYTES): 256 KiB, and 4 KiB for the rest. With
-        # buffering off, nginx holds one such buffer for each request it
-        # passes on and two for a WebSocket, so every other request and
-        # socket keeps nginx's default. nginx takes this size only with
-        # proxy_buffers and proxy_busy_buffers_size that hold it.
+        # or nginx answers 502. With buffering off, nginx holds one such
+        # buffer for each request it passes on and two for a WebSocket, so
+        # only the routes below, which pass header lines of up to 64 KiB on
+        # (reads.HEADER_LINE_BYTES), take a larger one, and every other
+        # request and socket keeps nginx's default. nginx takes the size only
+        # with proxy_buffers and proxy_busy_buffers_size that hold it.
+        #
+        # A table's Arrow rows come with up to four header lines of its
+        # columns (the sandbox's api._get_artifact_arrow): 256 KiB, and
+        # 4 KiB for the rest.
         location ~ {ARROW_ROWS_ROUTES} {{
             proxy_buffer_size 260k;
             proxy_buffers 2 260k;
             proxy_busy_buffers_size 260k;
+            proxy_pass http://$curio_backend;
+        }}
+
+        # A raster comes with one header line of its description (the
+        # sandbox's /raster): 64 KiB, and 4 KiB for the rest.
+        location ~ {RASTER_ROUTES} {{
+            proxy_buffer_size 68k;
+            proxy_buffers 2 68k;
+            proxy_busy_buffers_size 68k;
             proxy_pass http://$curio_backend;
         }}
 

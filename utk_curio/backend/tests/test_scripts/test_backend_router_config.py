@@ -11,7 +11,8 @@ serves today: no cap on a body, nothing buffered either way, an hour for an
 event stream or a run's keepalive, WebSocket upgrades, the 60 s deadline for
 a request's head, the address it was reached from added to
 ``X-Forwarded-For``, and a buffer for an answer's head that holds a table's
-column headers on the routes that pass its Arrow rows on, nginx's default
+column headers on the routes that pass its Arrow rows on, and one that holds
+a raster's description on the routes that pass a raster on, nginx's default
 for every other request and socket. Calls between the backends never go
 through it.
 
@@ -189,30 +190,57 @@ NOT_ARROW_ROWS = ("/", "/get-preview", "/getx", "/raster", "/socket.io/", f"/api
                   f"/api/projects/{_A_DATAFLOW}/outputs/get-preview",
                   f"/api/projects/{_A_DATAFLOW}/dashboard/outputs/get-preview",
                   f"/api/projects/{_A_DATAFLOW}/x/outputs/get", f"/x/api/projects/{_A_DATAFLOW}/outputs/get")
+#: The routes that pass a raster on to the page (``api/routes.relay_raster``),
+#: and routes beside them that do not.
+RASTERS = ("/raster", f"/api/projects/{_A_DATAFLOW}/outputs/raster",
+           f"/api/projects/{_A_DATAFLOW}/dashboard/outputs/raster")
+NOT_RASTERS = ("/", "/rasters", "/raster/x", "/get", "/socket.io/", f"/api/projects/{_A_DATAFLOW}",
+               f"/api/projects/{_A_DATAFLOW}/outputs/get", f"/api/projects/{_A_DATAFLOW}/x/outputs/raster",
+               f"/x/api/projects/{_A_DATAFLOW}/outputs/raster")
 #: The directives of the buffers nginx reads an answer's head and body in.
 _BUFFERS = ("proxy_buffer_size", "proxy_buffers", "proxy_busy_buffers_size")
+#: What a buffer of an answer's head holds beside its long header lines: the
+#: status line and the backend's other headers.
+_THE_REST = 4 * 1024
 
 
-def test_only_the_routes_that_pass_a_tables_arrow_rows_on_take_a_buffer_for_its_column_headers(tmp_path):
-    """An answer's head must fit in nginx's ``proxy_buffer_size``, and a
-    table's Arrow rows come with four header lines of its columns of up to
-    64 KiB each. With buffering off nginx holds one such buffer for each
-    request it passes on and two for a WebSocket, so only the location of the
-    routes that pass the rows on sets the buffers, and every other request and
-    socket keeps nginx's default (``test_backend_router_nginx.py`` passes the
-    rows on through each route)."""
+def test_only_the_routes_that_pass_long_header_lines_on_take_a_buffer_that_holds_them(tmp_path):
+    """An answer's head must fit in nginx's ``proxy_buffer_size``. A table's
+    Arrow rows come with four header lines of its columns, and a raster with
+    one of its description, each of up to 64 KiB. With buffering off nginx
+    holds one such buffer for each request it passes on and two for a
+    WebSocket, so only the location of the routes that pass the rows on and
+    that of the routes that pass a raster on set the buffers, each to what
+    its lines take and 4 KiB for the rest, and every other request and socket
+    keeps nginx's default (``test_backend_router_nginx.py`` passes each on
+    through each route)."""
+    from utk_curio.sandbox.reads import HEADER_LINE_BYTES
+
     text, _ = _config(4, tmp_path)
     regexes = re.findall(r"^\s*location ~ (\S+) \{", text, re.M)
-    assert len(regexes) == 1, f"the config has {len(regexes)} location(s) of a regex: {regexes}"
-    arrow = _block(text, f"location ~ {regexes[0]} ")
+    assert len(regexes) == 2, f"the config has {len(regexes)} location(s) of a regex: {regexes}"
 
-    assert [route for route in ARROW_ROWS if not re.search(regexes[0], route)] == []
-    assert [route for route in NOT_ARROW_ROWS if re.search(regexes[0], route)] == []
-    assert [re.findall(rf"^\s*{name} ([^;]+);", arrow, re.M) for name in _BUFFERS] == [["260k"], ["2 260k"], ["260k"]]
-    assert re.search(r"^\s*proxy_pass http://\$curio_backend;", arrow, re.M), arrow
-    elsewhere = text.replace(arrow, "")
+    def located(route):
+        return [regex for regex in regexes if re.search(regex, route)]
+
+    arrow, raster = located("/get"), located("/raster")
+    assert len(arrow) == 1 and len(raster) == 1 and arrow != raster, regexes
+    assert [route for route in ARROW_ROWS if located(route) != arrow] == []
+    assert [route for route in NOT_ARROW_ROWS if arrow[0] in located(route)] == []
+    assert [route for route in RASTERS if located(route) != raster] == []
+    assert [route for route in NOT_RASTERS if raster[0] in located(route)] == []
+    elsewhere = text
+    for regex, lines in ((arrow[0], 4), (raster[0], 1)):
+        block = _block(text, f"location ~ {regex} ")
+        size = f"{(lines * HEADER_LINE_BYTES + _THE_REST) // 1024}k"
+        assert [re.findall(rf"^\s*{name} ([^;]+);", block, re.M) for name in _BUFFERS] == [
+            [size], [f"2 {size}"], [size],
+        ], block
+        assert re.search(r"^\s*proxy_pass http://\$curio_backend;", block, re.M), block
+        elsewhere = elsewhere.replace(block, "")
+    assert (4 * HEADER_LINE_BYTES + _THE_REST, HEADER_LINE_BYTES + _THE_REST) == (260 * 1024, 68 * 1024)
     assert [name for name in _BUFFERS if re.search(rf"^\s*{name}\s", elsewhere, re.M)] == [], (
-        "a buffer of the Arrow rows' routes is set for every request and socket"
+        "a buffer of the routes that pass long header lines on is set for every request and socket"
     )
 
 
