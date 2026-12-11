@@ -389,8 +389,10 @@ def test_a_node_field_named_like_a_doc_key_is_held_escaped_and_named_back():
     the layout gives a node for something else, and each that starts with
     the escape, takes the escape before its name: the doc holds the node, no
     two of its fields share a name, and the escape taken off gives the
-    dataflow back as it was, each field in its place. No key of the layout's
-    starts with the escape, and the dataflow escaped is left as it was."""
+    dataflow back as it was, each field in its place. A field the layout
+    names for a node, such as ``type`` or ``goal``, which are doc keys too,
+    keeps its name. No key of the layout's starts with the escape, and the
+    dataflow escaped is left as it was."""
     import copy
 
     from utk_curio.backend.app.collaboration import doc_mapping
@@ -411,6 +413,10 @@ def test_a_node_field_named_like_a_doc_key_is_held_escaped_and_named_back():
     assert dataflow == kept, "escaping changed the dataflow it was handed"
     assert doc_mapping.mappable(escaped)
     assert len(escaped["nodes"][0]) == len(node), escaped["nodes"][0]
+    assert escaped["nodes"][1] == dataflow["nodes"][1], "a node with no such field changed"
+    every = {name: name for name in doc_mapping.LAYOUT["node"]}
+    assert {"type", "goal"} <= set(every) & doc_mapping.NODE_DOC_KEYS, sorted(every)
+    assert doc_mapping.escaped({"nodes": [every]}) == {"nodes": [every]}, "a field the layout names took the escape"
     _doc, back = _round_trip(escaped)
     named_back = doc_mapping.unescaped(back)
     assert _text(named_back) == _text(dataflow)

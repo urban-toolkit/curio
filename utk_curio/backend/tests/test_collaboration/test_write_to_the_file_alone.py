@@ -8,7 +8,9 @@ write of it goes to the file alone. A writer reads the dataflow, alice writes
 it meanwhile, then the writer writes: what the writer left alone stays as she
 left it, a node's code lands only where the file still holds the code the
 writer read (the check an Undo meets), and no connection is left pointing at a
-node that is gone. Each test checks that every write went to the file alone.
+node that is gone. Each test checks which of its writes went to the file
+alone: every one, but in the case of a list of nodes the doc cannot key that
+checks the doc's write too.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import pytest
 
 from utk_curio.backend.app.collaboration import doc_mapping
 
-from .test_dataflow_docs import SPEC, _code, room  # noqa: F401 - room is a fixture
+from .test_dataflow_docs import SPEC, _code, _type, room  # noqa: F401 - room is a fixture
 from .test_doc_writers import BUILDER, _auth, _connection
 
 #: A node beside alice's loader and chart.
@@ -308,6 +310,55 @@ def test_fields_named_as_an_escaped_one_stay_apart(room, alone, field):
     assert (chart[field], chart[escape + field], chart[escape * 2 + field]) == ({"kept": "the writer's"}, 10, 2), chart
     assert list(chart) == list(_node(on_file["dataflow"], "chart")), "a field of the chart moved"
     assert _code(on_disk) == "y = 2\n"
+
+
+@pytest.mark.parametrize("off_the_layout", [False, True], ids=["in-the-doc", "to-the-file-alone"])
+def test_a_list_of_nodes_the_doc_cannot_key_keeps_the_connections_between_them(room, alone, off_the_layout):
+    """The writer adds a node with no id, so the doc cannot key its list of
+    nodes and holds it whole (``doc_mapping._apply_entries``), and adds a node
+    with one, which it connects the loader to. The doc still holds both ends
+    of each connection, so neither alice's nor the writer's is taken out as
+    one to a node that is gone, in the doc and on the file alone alike."""
+    if off_the_layout:
+        _off_the_layout(room)
+    spec = _read(room)
+    spec["dataflow"]["nodes"] += [
+        {"id": "extra", "type": "curio.builtin/code", "x": 900, "y": 20, "content": "z = 1\n"},
+        {"type": "curio.builtin/code", "x": 0, "y": 300, "content": "y = 1\n"},
+    ]
+    spec["dataflow"]["edges"].append(_connection("e2", "loader", "extra"))
+    told: list = []
+
+    written = _writes(room, spec, on_dropped=told.extend)
+
+    assert alone == (["solve"] if off_the_layout else []), alone
+    assert written.wrote and written.dropped == () and told == [], (written, told)
+    on_disk = room.on_disk()["dataflow"]
+    assert _ids(on_disk["edges"]) == ["e1", "e2"], "a connection between nodes the list holds was taken out"
+    assert len(on_disk["nodes"]) == len(spec["dataflow"]["nodes"]), on_disk["nodes"]
+
+
+def test_a_write_off_the_layout_keeps_what_a_tab_typed_before_the_doc_wrote_it(room, alone):
+    """The dataflow's doc is open, and alice typed in the loader's code, which
+    the doc holds and its file does not yet: the doc writes it a while after.
+    The writer gives the chart ``place`` and changes its code, so its write
+    goes to the file alone and the doc is let go: what alice typed is
+    written first, so it stays hers beside the writer's change."""
+    spec = _read(room)
+    alice = room.tab("alice")
+    alice.sync()
+    alice.edit(_type("# typed\n"))
+    assert _code(room.on_disk()["dataflow"]) == "x = 1\n", "the doc wrote what alice typed before the test asked"
+    _node(spec["dataflow"], "chart").update({"place": "here", "content": '{"mark": "bar"}'})
+
+    written = _writes(room, spec)
+
+    assert alone == ["solve"], alone
+    assert written.wrote and written.refused == (), written
+    on_disk = room.on_disk()["dataflow"]
+    assert _code(on_disk) == "# typed\nx = 1\n", "the write lost what alice typed before the doc wrote it"
+    chart = _node(on_disk, "chart")
+    assert (chart["place"], chart["content"]) == ("here", '{"mark": "bar"}'), chart
 
 
 def test_a_put_keeps_a_node_added_after_what_it_read(room, alone):
