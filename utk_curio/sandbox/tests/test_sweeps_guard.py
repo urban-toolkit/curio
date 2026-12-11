@@ -6,8 +6,10 @@ what it could not read, and lets the pass go on past it.
 
 :data:`REACH` lists the functions of the reach, by module and name, with
 what each does: the sweep of old runs' folders, the removal of the runs'
-folders no output names any more, the thumbnails of both, the read of the
-saved outputs' records both keep folders by, the walks that size or date a
+folders no output names any more, the thumbnails of both, the reads of the
+saved outputs' records that keep folders, that name the folders a kept
+output keeps, that say which folders a delete removes and that find the
+folder an invited editor's read goes to, the walks that size or date a
 run's folder, the count and the size of an account's cached files, a
 cache's look at its collection's folder, the opening of the runs' folders
 saved outputs record to the editors each account invited, by a save and by
@@ -88,6 +90,14 @@ REACH = {
     (KEPT, "forget_unnamed_media"): "the removal of the runs' folders a deleted saved output recorded",
     (MEDIA_DIRS, "forget_kept"): "the removal of the runs' folders no output names any more, and their thumbnails",
     (RECORDS, "account_folders"): "the read of an account's saved outputs' records, which the removals of runs' folders keep folders by",
+    (RECORDS, "dataflow_folders"): "the read of a dataflow's saved outputs' records, for an invited editor's read",
+    (RECORDS, "_store_folders"): "the records of the datasets of an account's store, or of those of one dataflow",
+    (RECORDS, "recorded_folders"): "the records of one dataset's folder, read before a delete removes it",
+    (RECORDS, "folders_of_data_file"): (
+        "the record of a saved output's data file, for the folders a kept output that read it keeps, and for an "
+        "invited editor's read"
+    ),
+    (RECORDS, "_records_under"): "the records in one dataset's folder, opened by its path",
     (RECORDS, "_records_in"): "the records in one dataset's folder, every level down",
     (GRANTS, "_look"): (
         "the listing of the accounts' stores by the look that opens their saved outputs' runs' folders to the "
@@ -204,11 +214,6 @@ OUTSIDE = {
     (MEDIA_DIRS, "open_media_file"): "opens one file by its names for a request",
     (KEPT, "_file_identity"): "reads a dataset's files to tell whether they changed: none of them a folder node code writes",
     (KEPT, "packages_fingerprint"): "lists an account's package store to tell whether its packages changed",
-    (RECORDS, "recorded_folders"): (
-        "reads by path the records of one dataset's folder, for a delete's removal of the runs' folders they name "
-        "and an invited editor's request for a file of one: a record it does not read names no folder, so the "
-        "delete keeps that folder and the request finds it as one no saved output records"
-    ),
 }
 
 #: The module of the forms the scan is checked on.

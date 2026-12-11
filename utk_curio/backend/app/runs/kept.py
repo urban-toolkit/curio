@@ -855,20 +855,27 @@ def _named_folders(query) -> set:
     return named
 
 
-def folders_named_by(project_id: str, names, saved=None) -> set:
+def folders_named_by(project_id: str, names, saved=None) -> Optional[set]:
     """The runs' folders that the rows of the outputs *names*, kept on
     *project_id*, may name: what the rows of a step that reads them may name
     too, since a step hands on rows it read (a filter, a join). A saved
     output among them (*saved*, ``{name: {"path"}}`` as a run's saved inputs
     hold them, ``node_exec.resolve_saved_inputs``) names those its data
-    file's record names (``media_records``), kept output or not."""
+    file's record names (``media_records.folders_of_data_file``), kept
+    output or not. None when such a record cannot be read now: which folders
+    those rows name is not known, so the step that read them keeps no output
+    that could leave one out
+    (``test_no_output_is_kept_that_hands_on_a_saved_outputs_rows_while_its_record_cannot_be_read``)."""
     from utk_curio.backend.app.datasets.install import media_records
 
     found: set = set()
     for entry in (saved or {}).values():
         path = entry.get("path") if isinstance(entry, dict) else None
         if path:
-            found |= media_records.folders_of_data_file(path)
+            named = media_records.folders_of_data_file(path)
+            if named is None:
+                return None
+            found |= named
     names = [str(name) for name in names or () if name]
     if not names:
         return found

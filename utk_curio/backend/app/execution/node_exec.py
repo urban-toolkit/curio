@@ -933,7 +933,10 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
     editor's is his account's alone (``kept.account_private``). It names its
     run's own folder, *media_dir*, whose files count in its size, and the
     folders the outputs it read name (*names*, the saved ones among them
-    *saved*, ``kept.folders_named_by``), since its rows may hand on theirs."""
+    *saved*, ``kept.folders_named_by``), since its rows may hand on theirs.
+    When the record of a saved output it read cannot be read now, those
+    folders are not known, and it keeps no output
+    (``test_no_output_is_kept_that_hands_on_a_saved_outputs_rows_while_its_record_cannot_be_read``)."""
     from utk_curio.backend.app.runs import kept
 
     if not (isinstance(output, dict) and output.get("path")):
@@ -945,11 +948,16 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
         private_to = kept.OWNER_ONLY if (kept_run.private or used_keys) else None
     kept_on = kept_run.kept_on or run.dataflow_id
     try:
+        folders = kept.folders_named_by(kept_on, names, saved=saved)
+        if folders is None:
+            print(f"[node_exec] kept no output of node {run.node_id}: the record of a saved output it read "
+                  "could not be read now", flush=True)
+            return
         key = _step_key_of(user, run, language=language, owners=owners, dataset_paths=dataset_paths)
         kept.keep(
             kept_on, run.node_id, key, kept_run.session_id, output,
             private_to=private_to, made_by=kept_run.made_by,
-            media_folders=kept.folders_named_by(kept_on, names, saved=saved),
+            media_folders=folders,
             media_bytes=_run_folder_bytes(user, media_dir),
         )
     except Exception as e:  # noqa: BLE001 - the run's reply goes out either way

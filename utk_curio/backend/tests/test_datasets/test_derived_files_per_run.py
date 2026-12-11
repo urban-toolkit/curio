@@ -22,11 +22,14 @@ session, so a play or a save installs it as a run's output is installed.
 - a play's files go with its kept output, and an invited editor's from his
   own media folder, with his kept output and with the dataflow;
 - a kept output that hands on a saved output's rows keeps their files once
-  the saved output goes, until it goes too;
+  the saved output goes, until it goes too; while the saved output's record
+  cannot be read, a play that hands its rows on keeps no output, and its
+  delete keeps their files for the sweep of runs' folders;
 - two folders' files of one id keep a thumbnail each;
 - an invited editor reads the files the owner's saved output names through
   her dataflow, by the media route and by the player's signed link, and an
-  account she never invited reads none of them;
+  account she never invited reads none of them; while the saved output's
+  record cannot be read, his read answers 503;
 - Save a copy into another account brings the files its saved outputs name.
 
 Names main lacks are imported inside the tests, so the module imports there
@@ -36,6 +39,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -230,6 +234,16 @@ def _delete_dataset(client, token, project_id):
     assert resp.status_code == 200, resp.get_data(as_text=True)
 
 
+def _the_record() -> Path:
+    """The one record of the runs' folders a saved output's rows name that
+    the accounts' stores hold (``media_records.record_path``)."""
+    from utk_curio.backend.app.common.user_storage import users_base
+    from utk_curio.backend.app.datasets.install.media_records import MEDIA_SIDECAR_SUFFIX
+
+    [record] = users_base().rglob(f"*{MEDIA_SIDECAR_SUFFIX}")
+    return record
+
+
 def _account(db, username: str):
     from utk_curio.backend.app.users.models import User, UserSession
 
@@ -406,6 +420,66 @@ def test_a_kept_output_that_hands_on_a_saved_outputs_rows_keeps_their_files(clie
 
     assert kept.prune(now=after.created_at + timedelta(days=kept.KEPT_DAYS + 1)) == 1
     assert not Path(first.row["path"]).exists(), "the overlay outlived the last output that named it"
+
+
+def test_no_output_is_kept_that_hands_on_a_saved_outputs_rows_while_its_record_cannot_be_read(
+    client, user_and_token, sandbox, monkeypatch,
+):
+    """The first save records Draw's red overlay, from a play of the canvas
+    before it. While the record of that saved output cannot be read, a play
+    of After that hands its rows on keeps no output, which would not name
+    the folder they name; once the record reads again, After's play keeps an
+    output that names it."""
+    from utk_curio.backend.app.runs.models import KeptStepOutput
+    from utk_curio.backend.tests._support import folder_links
+
+    _, token = user_and_token
+    project_id, first = _drawn_dataflow(client, sandbox, token)
+    record = _the_record()
+
+    with monkeypatch.context() as refusing:
+        met = folder_links.refused_at(refusing, record)
+        _hand_on(client, token, project_id, first.artifact)
+
+    assert met, "After's play never read the saved output's record"
+    assert KeptStepOutput.query.filter_by(project_id=project_id, node_id="after").count() == 0, (
+        "a play kept an output while the record of the saved output it hands on could not be read"
+    )
+    _hand_on(client, token, project_id, first.artifact)
+    after = KeptStepOutput.query.filter_by(project_id=project_id, node_id="after").one()
+    assert _kept_of(first.row["image_url"]) in json.loads(after.media_folders or "[]"), after.media_folders
+
+
+@pytest.mark.parametrize("refused", ["the record", "its folder"])
+def test_a_delete_keeps_the_runs_folders_its_record_names_while_it_cannot_be_read(
+    client, user_and_token, sandbox, monkeypatch, caplog, refused,
+):
+    """The first save records Draw's red overlay, from a play of the canvas
+    before it, which kept no output. Its Data Catalog delete while that
+    record cannot be read, or the folder that holds it listed, removes the
+    dataset but keeps the overlay, and the log says why; the sweep of runs'
+    folders past 7 days takes it, as nothing names it any more."""
+    from utk_curio.backend.app.datasets.application import mutations
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.tests._support import folder_links
+
+    _, token = user_and_token
+    project_id, first = _drawn_dataflow(client, sandbox, token)
+    record = _the_record()
+
+    with monkeypatch.context() as refusing, caplog.at_level(logging.WARNING, logger=mutations.__name__):
+        met = folder_links.refused_at(refusing, record if refused == "the record" else record.parent)
+        _delete_dataset(client, token, project_id)
+
+    assert met, "the delete never read the saved output's record"
+    assert not record.exists(), "the delete kept the saved output's dataset"
+    assert Path(first.row["path"]).read_bytes() == _png(COLOURS["red"]), (
+        "the delete removed a run's folder that a record it could not read names"
+    )
+    assert "its records could not all be read now" in caplog.text, caplog.text
+    _prune_at, sweep_at = _days_later(kept.KEPT_DAYS + 1)
+    kept.sweep_kept_media(now=sweep_at)
+    assert not Path(first.row["path"]).exists(), "the sweep kept a run's folder nothing names any more"
 
 
 # -- Identical runs share their files ------------------------------------------------
@@ -594,6 +668,38 @@ def test_an_invited_editor_reads_the_files_the_owners_saved_output_names_through
     assert (played.status_code, played.data == _png(COLOURS["red"])) == (200, True), played.status_code
 
     assert _read(client, people.tokens["carol"], through).status_code == 404
+
+
+def test_an_invited_editors_read_through_her_dataflow_answers_503_while_her_record_cannot_be_read(
+    client, people, sandbox, monkeypatch,
+):
+    """alice's play saves Draw's red overlay on her dataflow. While the
+    record of that saved output cannot be read, bob's reads of the overlay
+    and of its thumbnail through her dataflow answer 503, in words that say
+    the file cannot be opened or drawn now, not 404 as a file never made;
+    once the record reads again, his read is the overlay."""
+    from utk_curio.backend.app.discovery.application import media
+    from utk_curio.backend.tests._support import folder_links
+
+    project_id = _alices(client, people)
+    row = _play(client, sandbox, people.tokens["alice"], project_id, "red", save=True).row
+    through = f"{row['image_url']}&dataflowId={project_id}"
+    record = _the_record()
+
+    with monkeypatch.context() as refusing:
+        met = folder_links.refused_at(refusing, record)
+        opened = _read(client, people.tokens["bob"], through)
+        drawn = _read(client, people.tokens["bob"], f"{row['thumbnail']}&dataflowId={project_id}")
+
+    assert met, "bob's read never read alice's record"
+    assert (opened.status_code, drawn.status_code) == (503, 503), (
+        opened.get_data(as_text=True)[:300], drawn.get_data(as_text=True)[:300],
+    )
+    assert opened.get_json() == {"error": f"This file cannot be opened now: {media.RECORDS_NOT_READ}"}
+    assert drawn.get_json() == {"error": f"This file cannot be drawn now: {media.RECORDS_NOT_READ}"}
+    assert _reads(client, people.tokens["bob"], through, "red"), (
+        _read(client, people.tokens["bob"], through).status_code
+    )
 
 
 def test_save_a_copy_into_another_account_brings_the_files_its_outputs_name(client, people, sandbox):

@@ -281,7 +281,9 @@ def test_a_look_goes_on_past_a_runs_folder_it_cannot_open(saved_before, tmp_path
         assert media_grants.open_saved_outputs(wait=0) is False
 
     assert met, "the look met no run's folder it could not open"
-    assert _owner_and_mode(second) == (ACCOUNT_41, ACCOUNT_41, 0o710), "the look stopped at the folder it could not open"
+    assert _owner_and_mode(second) == (ACCOUNT_41, ACCOUNT_41, 0o710), (
+        "the look stopped at the folder it could not open"
+    )
     assert _owner_and_mode(second / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o640)
     assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o700)
     assert _owner_and_mode(saved_before / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o600)

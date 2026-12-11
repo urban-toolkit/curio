@@ -316,7 +316,7 @@ def _locate_derived(
             break
     if found is None and service.dataflow_id and service.user is not None:
         # Asked only on a miss: the canvas names its dataflow on every read.
-        owner = _owners_store_through(service, kept)
+        owner = _owners_store_through(service, kept, to_draw=to_draw)
         names = (*media_dirs.derived_names(kept=kept), *parts)
         status = None
         if owner is not None:
@@ -358,7 +358,13 @@ def _run_folder_candidates(service, kept: str) -> list[tuple[str, tuple[str, ...
     return folders
 
 
-def _owners_store_through(service, kept: str) -> str | None:
+#: Why an invited editor's read through a dataflow cannot be served now
+#: when the records of its owner's saved outputs could not all be read and
+#: none read names the file's run's folder (:func:`_owners_store_through`).
+RECORDS_NOT_READ = "the records of the dataflow's saved outputs could not all be read"
+
+
+def _owners_store_through(service, kept: str, *, to_draw: bool = False) -> str | None:
     """The key of the store of the owner of the dataflow *service* reads
     through (``service.dataflow_id``), when its reader is an editor she
     invited and the run's folder *kept* is recorded by one of that
@@ -366,7 +372,12 @@ def _owners_store_through(service, kept: str) -> str | None:
     the dataflow's part of their ids) or by another dataset it lists from
     her store, such as her copy of a published dataset (:func:`_listed_folders`).
     None for the owner, whose folders are her own, for a watcher or anyone
-    else, and for a folder none of those records."""
+    else, and for a folder none of those records. When none of the records
+    read names it and one of them could not be read now, the read answers
+    503, for a picture (*to_draw*) or the file itself, that the file cannot
+    be drawn or opened now (:class:`DrawingUnavailable`, :data:`RECORDS_NOT_READ`,
+    ``test_an_invited_editors_read_through_her_dataflow_answers_503_while_her_record_cannot_be_read``),
+    not that it was not made."""
     if not service.dataflow_id or service.user is None:
         return None
     from utk_curio.backend.app.datasets.install import media_records
@@ -381,24 +392,34 @@ def _owners_store_through(service, kept: str) -> str | None:
     owner = _owner_user_dir_key(project)
     if owner == service.user_key:
         return None
-    if kept in media_records.dataflow_folders(owner, project.id) or kept in _listed_folders(service, project.id):
+    recorded = media_records.dataflow_folders(owner, project.id)
+    if recorded is not None and kept in recorded:
         return owner
+    listed = _listed_folders(service, project.id)
+    if any(folders is not None and kept in folders for folders in listed):
+        return owner
+    if recorded is None or None in listed:
+        raise DrawingUnavailable(
+            f"This file cannot be drawn now: {RECORDS_NOT_READ}" if to_draw
+            else f"This file cannot be opened now: {RECORDS_NOT_READ}"
+        )
     return None
 
 
-def _listed_folders(service, dataflow_id: str) -> set[str]:
-    """The runs' folders the records of the datasets the dataflow
-    *dataflow_id* lists from its owner's store name, as its editor reads
-    them (``DatasetCatalogService.listed_from_the_owners_store``)."""
+def _listed_folders(service, dataflow_id: str) -> list:
+    """The runs' folders the record of each dataset the dataflow
+    *dataflow_id* lists from its owner's store names, as its editor reads
+    them (``DatasetCatalogService.listed_from_the_owners_store``), a set for
+    each, or None for one whose record could not be read now
+    (``media_records.folders_of_data_file``)."""
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.datasets.service import DatasetCatalogService
 
-    found: set[str] = set()
-    for item in DatasetCatalogService(service.user).listed_from_the_owners_store(dataflow_id).values():
-        path = item.get("path")
-        if path:
-            found |= media_records.folders_of_data_file(path)
-    return found
+    return [
+        media_records.folders_of_data_file(item["path"])
+        for item in DatasetCatalogService(service.user).listed_from_the_owners_store(dataflow_id).values()
+        if item.get("path")
+    ]
 
 
 # ── what is served ─────────────────────────────────────────────────────────

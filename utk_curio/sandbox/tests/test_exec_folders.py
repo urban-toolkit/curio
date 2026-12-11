@@ -1155,7 +1155,9 @@ def test_a_sweep_holds_a_file_and_gives_it_the_accounts_group_and_mode_counting_
     sweep = exec_folders.Sweep()
     with exec_folders.open_base(tree / "base") as folder, folder.reach(["a", "b"]) as found:
         gone, link, pipe = sweep.held(found, "gone"), sweep.held(found, "to-file"), sweep.held(found, "pipe")
-        assert (gone, link, pipe, sweep.unread) == (exec_folders.GONE, exec_folders.NOT_READ, exec_folders.NOT_READ, [2])
+        assert (gone, link, pipe, sweep.unread) == (
+            exec_folders.GONE, exec_folders.NOT_READ, exec_folders.NOT_READ, [2],
+        )
         with sweep.held(found, "f.txt") as held:
             assert held.read() == b"kept"
             assert (sweep.grouped(held.fileno(), NOBODY, 0o640), mode(), sweep.unread) == (False, 0o600, [2])
