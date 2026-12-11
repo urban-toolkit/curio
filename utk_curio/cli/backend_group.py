@@ -35,7 +35,10 @@ socket's handshake), else a dataflow id after ``/projects/`` or
 ``/dataflows/`` in the path; its first two hex digits name the process, and a
 request with no key reaches the home process. The route families of
 :data:`HOME_ROUTES` reach the home process whatever dataflow they name. The
-backends' calls to each other (``/internal``) never go through nginx.
+backends' calls to each other (``/internal``) never go through nginx. The
+routes that pass a table's Arrow rows on (:data:`ARROW_ROWS_ROUTES`) take a
+buffer for an answer's head that holds the header lines of its columns, and
+every other request and socket nginx's default.
 """
 
 from __future__ import annotations
@@ -98,6 +101,12 @@ HOME_ROUTES = (
     ("^~ /api/monitor/", "The monitor"),
     ("^~ /api/packages/factory/", "The package factory's builds and installs"),
 )
+
+#: The routes that pass a table's Arrow rows on to the page with the header
+#: lines of its columns (``api/routes.relay_artifact``): ``/get``, and a
+#: project's and its dashboard's ``outputs/get``, as an nginx location's
+#: regex. Only they take a buffer for an answer's head that holds those lines.
+ARROW_ROWS_ROUTES = r"^/(?:get|api/projects/[^/]+/(?:dashboard/)?outputs/get)$"
 
 #: Never through a proxy the environment names: every server here is local.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -227,18 +236,6 @@ http {{
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $curio_connection;
 
-    # An answer's status line and headers must fit in proxy_buffer_size, or
-    # nginx answers 502. A table's Arrow rows come with up to four header
-    # lines of its columns (the sandbox's api._get_artifact_arrow), which the
-    # backend passes on, each of up to 64 KiB (reads.HEADER_LINE_BYTES):
-    # 256 KiB, and 4 KiB for the rest. With buffering off, nginx reads an
-    # answer this buffer at a time, one buffer for each request it passes on
-    # and two for a WebSocket. nginx takes this size only with proxy_buffers
-    # and proxy_busy_buffers_size that hold it.
-    proxy_buffer_size 260k;
-    proxy_buffers 2 260k;
-    proxy_busy_buffers_size 260k;
-
     map $http_upgrade $curio_connection {{
         default upgrade;
         "" "";
@@ -279,6 +276,22 @@ http {{
 
         # Route families the home process serves whatever dataflow they name:
 {homes}
+
+        # An answer's status line and headers must fit in proxy_buffer_size,
+        # or nginx answers 502. A table's Arrow rows come with up to four
+        # header lines of its columns (the sandbox's api._get_artifact_arrow),
+        # which these routes pass on, each of up to 64 KiB
+        # (reads.HEADER_LINE_BYTES): 256 KiB, and 4 KiB for the rest. With
+        # buffering off, nginx holds one such buffer for each request it
+        # passes on and two for a WebSocket, so every other request and
+        # socket keeps nginx's default. nginx takes this size only with
+        # proxy_buffers and proxy_busy_buffers_size that hold it.
+        location ~ {ARROW_ROWS_ROUTES} {{
+            proxy_buffer_size 260k;
+            proxy_buffers 2 260k;
+            proxy_busy_buffers_size 260k;
+            proxy_pass http://$curio_backend;
+        }}
 
         location / {{
             proxy_pass http://$curio_backend;

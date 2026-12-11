@@ -9,8 +9,11 @@ socket's handshake), else a dataflow id after ``/projects/`` or
 request with no key goes to the home process. It keeps the flows the backend
 serves today: no cap on a body, nothing buffered either way, an hour for an
 event stream or a run's keepalive, WebSocket upgrades, the 60 s deadline for
-a request's head, and the address it was reached from added to
-``X-Forwarded-For``. Calls between the backends never go through it.
+a request's head, the address it was reached from added to
+``X-Forwarded-For``, and a buffer for an answer's head that holds a table's
+column headers on the routes that pass its Arrow rows on, nginx's default
+for every other request and socket. Calls between the backends never go
+through it.
 
 What the config says is read here as text, and real nginx checks each count's
 config (``nginx -t``): the CI image installs nginx (Dockerfile), and the
@@ -175,6 +178,42 @@ def test_the_backends_calls_to_each_other_never_go_through_nginx(tmp_path):
     internal = _block(text, "location ^~ /internal/")
     assert re.search(r"^\s*return 404;", internal, re.M), internal
     assert "proxy_pass" not in internal, "nginx proxies /internal, the backends' route to each other"
+
+
+#: A dataflow id, in the paths of a project's routes.
+_A_DATAFLOW = "403a5c1e-0b4d-4c8e-9a7f-2d6b8e1c5a90"
+#: The routes that pass a table's Arrow rows on to the page
+#: (``api/routes.relay_artifact``), and routes beside them that do not.
+ARROW_ROWS = ("/get", f"/api/projects/{_A_DATAFLOW}/outputs/get", f"/api/projects/{_A_DATAFLOW}/dashboard/outputs/get")
+NOT_ARROW_ROWS = ("/", "/get-preview", "/getx", "/raster", "/socket.io/", f"/api/projects/{_A_DATAFLOW}",
+                  f"/api/projects/{_A_DATAFLOW}/outputs/get-preview",
+                  f"/api/projects/{_A_DATAFLOW}/dashboard/outputs/get-preview",
+                  f"/api/projects/{_A_DATAFLOW}/x/outputs/get", f"/x/api/projects/{_A_DATAFLOW}/outputs/get")
+#: The directives of the buffers nginx reads an answer's head and body in.
+_BUFFERS = ("proxy_buffer_size", "proxy_buffers", "proxy_busy_buffers_size")
+
+
+def test_only_the_routes_that_pass_a_tables_arrow_rows_on_take_a_buffer_for_its_column_headers(tmp_path):
+    """An answer's head must fit in nginx's ``proxy_buffer_size``, and a
+    table's Arrow rows come with four header lines of its columns of up to
+    64 KiB each. With buffering off nginx holds one such buffer for each
+    request it passes on and two for a WebSocket, so only the location of the
+    routes that pass the rows on sets the buffers, and every other request and
+    socket keeps nginx's default (``test_backend_router_nginx.py`` passes the
+    rows on through each route)."""
+    text, _ = _config(4, tmp_path)
+    regexes = re.findall(r"^\s*location ~ (\S+) \{", text, re.M)
+    assert len(regexes) == 1, f"the config has {len(regexes)} location(s) of a regex: {regexes}"
+    arrow = _block(text, f"location ~ {regexes[0]} ")
+
+    assert [route for route in ARROW_ROWS if not re.search(regexes[0], route)] == []
+    assert [route for route in NOT_ARROW_ROWS if re.search(regexes[0], route)] == []
+    assert [re.findall(rf"^\s*{name} ([^;]+);", arrow, re.M) for name in _BUFFERS] == [["260k"], ["2 260k"], ["260k"]]
+    assert re.search(r"^\s*proxy_pass http://\$curio_backend;", arrow, re.M), arrow
+    elsewhere = text.replace(arrow, "")
+    assert [name for name in _BUFFERS if re.search(rf"^\s*{name}\s", elsewhere, re.M)] == [], (
+        "a buffer of the Arrow rows' routes is set for every request and socket"
+    )
 
 
 @pytest.mark.parametrize("host, listen", [("0.0.0.0", "listen 0.0.0.0:5999"), ("::", "listen [::]:5999"),

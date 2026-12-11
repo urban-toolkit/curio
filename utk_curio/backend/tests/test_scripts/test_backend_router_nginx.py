@@ -16,7 +16,8 @@ Through nginx:
   is still being sent;
 * an event stream's first event reaches the page while the stream is open;
 * a table's Arrow rows reach the page with the four header lines of its
-  columns at the most the sandbox sends, 64 KiB each;
+  columns at the most the sandbox sends, 64 KiB each, on each route that
+  passes them on;
 * a Socket.IO connection upgrades to a WebSocket at the process its handshake
   names, and one that polls first stays with that process;
 * the backend sees the host the page asked for, and the address nginx was
@@ -124,8 +125,10 @@ class _Backend:
             return Response(events(), mimetype="text/event-stream")
 
         @app.get("/get")
-        def arrow_rows():
-            return Response(b"rows", mimetype="application/vnd.apache.arrow.stream",
+        @app.get("/api/projects/<project_id>/outputs/get")
+        @app.get("/api/projects/<project_id>/dashboard/outputs/get")
+        def arrow_rows(project_id=None):
+            return Response(f"rows of process {number}".encode(), mimetype="application/vnd.apache.arrow.stream",
                             headers=_a_tables_arrow_headers())
 
         @app.route("/", defaults={"path": ""}, methods=["GET", "POST"])
@@ -365,25 +368,32 @@ def test_an_event_reaches_the_page_while_its_stream_is_open(router):
     assert b"data: second" in got, got[-500:]
 
 
-def test_a_tables_arrow_rows_reach_the_page_with_the_headers_of_its_columns_at_their_most(router):
+#: The routes that pass a table's Arrow rows on to the page
+#: (``api/routes.relay_artifact``), for a dataflow process 1 owns.
+ARROW_ROWS = ("/get", f"/api/projects/{OWNED[1]}/outputs/get", f"/api/projects/{OWNED[1]}/dashboard/outputs/get")
+
+
+@pytest.mark.parametrize("route", ARROW_ROWS)
+def test_a_tables_arrow_rows_reach_the_page_with_the_headers_of_its_columns_at_their_most(router, route):
     """A table's Arrow rows come with up to four header lines of its columns,
     which the backend passes on from the sandbox, each of up to
     ``reads.HEADER_LINE_BYTES``: nginx passes all four on at their most, with
-    the backend's other headers."""
+    the backend's other headers, on each route that passes the rows on, from
+    the process that owns the dataflow."""
     from utk_curio.sandbox.reads import HEADER_LINE_BYTES
 
     sent = _a_tables_arrow_headers()
     assert [len(f"{name}: {sent[name]}\r\n") for name in COLUMN_HEADERS] == [HEADER_LINE_BYTES] * 4
-    asked = urllib.request.Request(f"http://127.0.0.1:{router.port}/get?fileName=a-node_output", headers={
+    asked = urllib.request.Request(f"http://127.0.0.1:{router.port}{route}?fileName=a-node_output", headers={
         "X-Curio-Dataflow": OWNED[1], "Accept": "application/vnd.apache.arrow.stream",
     })
     try:
         with _OPENER.open(asked, timeout=PATIENCE_S) as answer:
             got, body = answer.headers, answer.read()
     except urllib.error.HTTPError as refused:
-        pytest.fail(f"nginx answered {refused.code} to Arrow rows whose four column headers take "
+        pytest.fail(f"nginx answered {refused.code} to Arrow rows on {route} whose four column headers take "
                     f"{HEADER_LINE_BYTES:,} bytes a line:\n{router.log.read_text(errors='replace')[-2000:]}")
-    assert body == b"rows"
+    assert body == b"rows of process 1"
     for name, value in sent.items():
         assert got.get(name) == value, f"{name} did not reach the page as the backend sent it"
 
