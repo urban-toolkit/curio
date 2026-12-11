@@ -31,11 +31,12 @@ In each function it reaches, it counts each reference, called or not, to:
 - and, in the functions of ``backend/app/datasets`` and
   ``backend/app/discovery`` and those they reach outside the backend's other
   features (:data:`JSON_FOLDERS`), each parse of a file's text with ``json``:
-  ``json.load``, and ``json.loads`` of what a ``read_text``, ``read_bytes`` or
-  ``read`` call gives, or of a name the same function assigns that to (by
-  ``=``, an annotated ``=`` or ``:=``), decoded or not, or of a conditional
-  expression either of whose values is one of these. A JSON text from a
-  request or from memory is not a file's.
+  ``json.load``, and ``json.loads`` of a file's text or bytes: what a
+  ``read_text``, ``read_bytes`` or ``read`` call gives, a name the same
+  function assigns one of these to (by ``=``, an annotated ``=`` or ``:=``),
+  either of these decoded, and a conditional expression either of whose
+  values is one of these. A JSON text from a request or from memory is not
+  a file's.
 
 A reference counts through a module's own name, an alias of it or of the
 reader, and an import of the reader by itself (:data:`FORMS`); a type
@@ -200,6 +201,9 @@ ALLOWED = {
     ("backend/app/datasets/domain/manifest.py", "_read_manifest_json"): Parse(
         1, (CURIO,), _MANIFEST, caps=("MAX_DATASET_MANIFEST_BYTES",),
     ),
+    ("backend/app/datasets/infrastructure/file_meta.py", "count_owed"): Parse(
+        1, (CURIO,), "a dataset file's counts, which Curio writes beside it",
+    ),
     ("backend/app/datasets/infrastructure/file_meta.py", "read_file_meta"): Parse(
         1, (CURIO,), "a dataset file's counts, which Curio writes beside it",
     ),
@@ -321,6 +325,9 @@ FORMS = {
     ),
     "json-loads-of-a-name-either-read": (
         "import json\n\ndef f(path, text, whole):\n    raw = text if whole else path.read_bytes()\n    return json.loads(raw)\n"
+    ),
+    "json-loads-of-a-name-a-decoded-name-is-assigned-to": (
+        "import json\n\ndef f(path):\n    data = path.read_bytes()\n    text = data.decode('utf-8')\n    return json.loads(text)\n"
     ),
 }
 
@@ -518,18 +525,23 @@ def _is_read(node, assigned=frozenset()) -> bool:
 
 def _assigned_reads(nodes) -> set[str]:
     """The names *nodes* assign a file's text or bytes to (:func:`_is_read`),
-    by ``=``, an annotated ``=`` or ``:=``."""
-    assigned = set()
-    for node in nodes:
-        if isinstance(node, ast.Assign):
-            targets = node.targets
-        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
-            targets = [node.target]
-        else:
-            continue
-        if node.value is not None and _is_read(node.value):
-            assigned.update(target.id for target in targets if isinstance(target, ast.Name))
-    return assigned
+    by ``=``, an annotated ``=`` or ``:=``: a name assigned another such
+    name, decoded or not, among them, wherever its assignment sits."""
+    assigned: set[str] = set()
+    while True:
+        found = set(assigned)
+        for node in nodes:
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
+                targets = [node.target]
+            else:
+                continue
+            if node.value is not None and _is_read(node.value, frozenset(assigned)):
+                found.update(target.id for target in targets if isinstance(target, ast.Name))
+        if found == assigned:
+            return assigned
+        assigned = found
 
 
 def _parses(module: _Module, unit: str, *, with_json: bool) -> list[tuple[str, int]]:
