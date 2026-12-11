@@ -1,0 +1,265 @@
+"""Where DuckDB spills.
+
+DuckDB spills what its memory cannot hold into files of a folder, by default,
+for a database in memory, ``.tmp`` under the working folder of the process: a
+folder the writes of the process share, where two writes that spilled at
+once failed or crashed (measured on macOS, DuckDB 1.5.3), and one the account
+a node runs as may not write. So each connection the backend and the sandbox
+make that can write or spill names the folder it spills in as it opens, one
+its account can write and no other write spills in at once, and the scan here
+keeps it so.
+
+Each use of DuckDB in a module of the package, its tests left out, is counted
+by the function it is made in. Each connection that names the folder it spills
+in as it opens, ``temp_directory`` in a dict it is given as its configuration,
+is made in a function :data:`SPILL_FOLDERS` lists, as many times as it lists,
+with the folder it names:
+
+- ``sandbox/util/codec.py``'s ``_write_dataframe_parquet``, each table DuckDB
+  writes from a frame, in the folder its caller names, which it refuses to go
+  without: a run's own scratch directory, a read's folder, or beside the
+  table's file in the store;
+- ``sandbox/reads/combine.py``'s ``duckdb_for_a_read``, a Discovery job's
+  read, in the read's own folder;
+- ``sandbox/util/db.py``'s ``_connect_with_retry``, the store's database,
+  beside its file.
+
+Any other use, a connection that names no folder or one whose configuration
+the scan cannot read among them, is made in a function :data:`NO_SPILL_FOLDER`
+lists, as many times as it lists, with why it may. A function either lists
+that is gone, or holds another count, fails the scan, as does a use in a
+function neither lists. A use counts called or only named, through the module,
+an alias of it, and an import of a name of it by itself, by another or by a
+star, in a function or at the top of its module; the name ``duckdb`` stands for
+the module wherever it is used, bound by an import or not. Each name of the
+module is a use but its errors, types and constants, whose names start with a
+capital, and its own ``__`` names. Code held in a string is no use, nor is the
+module handed on as a value, as the namespace node code runs in holds it. It
+does not follow a function reached through ``importlib``, ``__import__``,
+``sys.modules`` or ``getattr``, nor code that ``eval`` or ``exec`` runs.
+"""
+from __future__ import annotations
+
+import ast
+import functools
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from .test_decompress_guard import _differ, _exported, _modules
+from .test_raster_and_crs_readers import _bindings
+
+PACKAGE = Path(__file__).resolve().parents[2]
+
+#: The module whose connections spill, which its name stands for even where
+#: no import binds it.
+MODULE = "duckdb"
+
+#: What a use of DuckDB is: a connection that names the folder it spills in
+#: as it opens, and any other use.
+NAMES, NAMES_NONE = "names its spill folder", "names none"
+
+#: Each function whose DuckDB connection names the folder it spills in as it
+#: opens, by its module and its name in it, with the number of connections it
+#: opens and the folder it names.
+SPILL_FOLDERS = {
+    ("sandbox/util/codec.py", "_write_dataframe_parquet"): (
+        1, "the folder its caller names, refused when it names none: a run's own scratch directory, a read's "
+        "folder, or beside the table's file in the store (codec.spill_folder_beside)",
+    ),
+    ("sandbox/reads/combine.py", "duckdb_for_a_read"): (1, "the read's own folder (combine.spill_folder)"),
+    ("sandbox/util/db.py", "_connect_with_retry"): (
+        1, "beside the store's database file, curio_data.duckdb.tmp (db.SPILL_SUFFIX)",
+    ),
+}
+
+#: Each function that uses DuckDB otherwise, by its module and its name in
+#: it, with the number of uses and why it may.
+NO_SPILL_FOLDER = {
+    ("sandbox/util/duckdb_threads.py", "release_default_connection"): (
+        1, "asks for the default connection only to close it, its allocator's threads turned off first: it runs no "
+        "query that reads or writes a table, so it does not spill",
+    ),
+}
+
+#: Each form of a use the scan finds, in a function ``f``, with what it is.
+FORMS = {
+    "module-name": (NAMES_NONE, "import duckdb\n\ndef f():\n    return duckdb.connect()\n"),
+    "import-as": (NAMES_NONE, "import duckdb as db\n\ndef f(path):\n    return db.connect(path, read_only=True)\n"),
+    "from-import": (NAMES_NONE, "from duckdb import connect\n\ndef f():\n    return connect(':memory:')\n"),
+    "from-import-as": (NAMES_NONE, "from duckdb import connect as opened\n\ndef f(path):\n    return opened(path)\n"),
+    "lazy-import": (NAMES_NONE, "def f():\n    import duckdb\n\n    return duckdb.connect()\n"),
+    "star-import": (NAMES_NONE, "from duckdb import *\n\ndef f():\n    return connect()\n"),
+    "unbound-module-name": (
+        NAMES_NONE, "import sys\n\ndef f():\n    duckdb = sys.modules['duckdb']\n    return duckdb.connect()\n",
+    ),
+    "not-called": (
+        NAMES_NONE, "import functools\nimport duckdb\n\ndef f():\n    return functools.partial(duckdb.connect, ':memory:')\n",
+    ),
+    "default-connection": (NAMES_NONE, "import duckdb\n\ndef f():\n    return duckdb.default_connection()\n"),
+    "function-on-the-default-connection": (
+        NAMES_NONE, "import duckdb\n\ndef f(frame):\n    return duckdb.sql('SELECT * FROM frame ORDER BY 1').df()\n",
+    ),
+    "another-setting": (
+        NAMES_NONE, "import duckdb\n\ndef f():\n    return duckdb.connect(config={'memory_limit': '64MB'})\n",
+    ),
+    "configuration-by-name": (
+        NAMES_NONE, "import duckdb\n\ndef f(config):\n    return duckdb.connect(config=config)\n",
+    ),
+    "spill-folder-set-after-it-opens": (
+        NAMES_NONE,
+        "import duckdb\n\ndef f(folder):\n    con = duckdb.connect()\n"
+        "    con.execute('SET temp_directory=?', [folder])\n    return con\n",
+    ),
+    "spill-folder": (
+        NAMES, "import duckdb\n\ndef f(folder):\n    return duckdb.connect(config={'temp_directory': folder})\n",
+    ),
+    "spill-folder-among-settings": (
+        NAMES,
+        "import duckdb\n\ndef f(settings, folder):\n"
+        "    return duckdb.connect(database=':memory:', config={**settings, 'temp_directory': folder})\n",
+    ),
+    "spill-folder-third": (
+        NAMES, "import duckdb\n\ndef f(path, folder):\n    return duckdb.connect(path, False, {'temp_directory': folder})\n",
+    ),
+}
+
+
+def _a_use(qualified):
+    """Whether *qualified*, a name of DuckDB's module after the module's, as
+    ``duckdb.connect``, is a use of a connection: any but its errors, types
+    and constants, whose names start with a capital, and its own ``__``
+    names."""
+    module, _, name = qualified.partition(".")
+    return (
+        module == MODULE and bool(name) and "." not in name
+        and not name[:1].isupper() and not name.startswith("__")
+    )
+
+
+def _bound(tree):
+    """What each name in *tree* may stand for, by every import that binds it
+    (``test_raster_and_crs_readers._bindings``), a star import of DuckDB
+    binding each name it exports."""
+    bound = _bindings(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == MODULE and any(a.name == "*" for a in node.names):
+            for name in _exported(MODULE):
+                bound.setdefault(name, set()).add(f"{MODULE}.{name}")
+    return bound
+
+
+def _names(node, bound):
+    """The qualified names *node*, a name or an attribute of one, may stand for."""
+    if isinstance(node, ast.Name):
+        return bound.get(node.id, set()) | ({node.id} & {MODULE})
+    if isinstance(node, ast.Attribute):
+        return {f"{name}.{node.attr}" for name in _names(node.value, bound)}
+    return set()
+
+
+def _names_its_spill_folder(call):
+    """Whether *call*, of DuckDB's ``connect``, names the folder it spills in
+    as it opens: a dict it is given as its configuration, by name or as its
+    third argument, that holds ``temp_directory``."""
+    given = [keyword.value for keyword in call.keywords if keyword.arg == "config"] + call.args[2:3]
+    return any(
+        isinstance(config, ast.Dict)
+        and any(isinstance(key, ast.Constant) and key.value == "temp_directory" for key in config.keys)
+        for config in given
+    )
+
+
+def _uses(source, module):
+    """The uses of DuckDB (:func:`_a_use`) *source*, the module *module*,
+    makes, by ``(module, function, what)``: the function named with those it
+    is nested in, ``<module>`` outside any, and :data:`NAMES` for a call of
+    its ``connect`` that names the folder it spills in, else
+    :data:`NAMES_NONE`."""
+    tree = ast.parse(source)
+    bound = _bound(tree)
+    found = Counter()
+
+    def visit(node, scope):
+        where = (module, ".".join(scope) or "<module>")
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            scope = [*scope, node.name]
+        elif isinstance(node, ast.Call) and f"{MODULE}.connect" in _names(node.func, bound):
+            found[(*where, NAMES if _names_its_spill_folder(node) else NAMES_NONE)] += 1
+            for child in [*node.args, *node.keywords]:
+                visit(child, scope)
+            return
+        elif isinstance(node, (ast.Name, ast.Attribute)) and any(map(_a_use, _names(node, bound))):
+            found[(*where, NAMES_NONE)] += 1
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope)
+
+    visit(tree, [])
+    return found
+
+
+@functools.lru_cache(maxsize=None)
+def _found():
+    """:func:`_uses` of every module of the package but its tests."""
+    found = Counter()
+    for module in _modules():
+        found.update(_uses((PACKAGE / module).read_text(encoding="utf-8"), module))
+    return found
+
+
+def _listed(listing, what):
+    """The uses *listing* lists, by ``(module, function, what)``."""
+    return {(module, function, what): entry[0] for (module, function), entry in listing.items()}
+
+
+def test_each_duckdb_connection_names_the_folder_it_spills_in_or_is_listed_with_why():
+    listed = {**_listed(SPILL_FOLDERS, NAMES), **_listed(NO_SPILL_FOLDER, NAMES_NONE)}
+
+    assert _differ(_found(), listed) == [], "((module, function, what), uses found, uses listed)"
+
+
+@pytest.mark.parametrize("form", list(FORMS))
+def test_the_guard_finds_every_form_of_a_use(form):
+    what, source = FORMS[form]
+
+    assert _uses(source, "form.py") == Counter({("form.py", "f", what): 1})
+
+
+def test_a_connection_that_names_no_spill_folder_fails_the_scan_unless_it_is_listed():
+    source = (
+        "import duckdb\n\n"
+        "def spills_in(folder):\n    return duckdb.connect(config={'temp_directory': folder})\n\n"
+        "def spills_where_it_runs():\n    return duckdb.connect()\n"
+    )
+    found = _uses(source, "sandbox/form.py")
+    named = {("sandbox/form.py", "spills_in", NAMES): 1}
+    unnamed = {("sandbox/form.py", "spills_where_it_runs", NAMES_NONE): 1}
+
+    assert (_differ(found, named), _differ(found, {**named, **unnamed})) == (
+        [(("sandbox/form.py", "spills_where_it_runs", NAMES_NONE), 1, 0)], [],
+    )
+
+
+def test_duckdbs_errors_types_and_version_code_in_a_string_and_the_module_as_a_value_are_no_use():
+    source = (
+        "import duckdb\n\n"
+        "LOADER = 'import duckdb\\ncon = duckdb.connect()\\n'\n\n"
+        "def namespace():\n    return {'duckdb': duckdb, 'version': duckdb.__version__}\n\n"
+        "def told(error):\n"
+        "    try:\n"
+        "        raise error\n"
+        "    except (duckdb.IOException, duckdb.FatalException, duckdb.Error):\n"
+        "        return isinstance(error, duckdb.DuckDBPyConnection)\n"
+    )
+
+    assert _uses(source, "form.py") == Counter()
+
+
+def test_the_scan_reads_the_backend_and_the_sandbox_but_their_tests():
+    scanned = set(_modules())
+
+    assert (
+        {"backend/app/__init__.py", "sandbox/util/codec.py", "sandbox/util/db.py"} <= scanned,
+        any("tests" in Path(module).parts for module in scanned),
+    ) == (True, False)

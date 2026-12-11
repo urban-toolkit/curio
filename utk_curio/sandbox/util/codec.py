@@ -1798,10 +1798,12 @@ def _write_dataframe_parquet(frame, parquet_path, *, spill_folder):
     hold in *spill_folder*, a folder its caller names and no other write
     spills in at once: DuckDB makes it as it first spills there and removes
     it as it closes. Each DuckDB connection the backend and the sandbox make
-    that can write or spill names the folder it spills in, this one for every
-    table a frame is written as, a run's in its own folder, a read's in the
-    read's folder and the store's beside its file, as
-    ``sandbox/tests/test_duckdb_spill_folders.py`` keeps it. A write that
+    that can write or spill names the folder it spills in as it opens, as
+    ``sandbox/tests/test_duckdb_spill_folders.py`` keeps it: this one for
+    each table DuckDB writes from a frame, a run's in the run's own folder, a
+    read's in the read's folder and the store's beside its file, a Discovery
+    job's read in the read's folder (``combine.duckdb_for_a_read``), and the
+    store's database beside its file (``db._connect_with_retry``). A write that
     names none is refused, ``TypeError`` or ``ValueError``, before DuckDB
     opens. A write, or a spill, that DuckDB says failed out of room or for an
     input or output error raises :class:`TableNotWritten`."""

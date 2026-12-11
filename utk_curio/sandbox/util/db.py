@@ -44,12 +44,21 @@ def _is_lock_conflict(exc: Exception) -> bool:
     )
 
 
+#: What the folder the store's database spills in is named after its file,
+#: beside it: DuckDB's own name for it, which each open of the store names
+#: (:func:`_connect_with_retry`).
+SPILL_SUFFIX = ".tmp"
+
+
 def _connect_with_retry(path: str, *, read_only: bool = False):
-    """Open a DuckDB connection, retrying transient cross-process lock conflicts."""
+    """Open the store's database at *path*, retrying transient cross-process
+    lock conflicts. DuckDB spills beside the file, in the folder each open
+    names (:data:`SPILL_SUFFIX`): in one process, DuckDB refuses an open of
+    the file that names another folder, or none, while one is open."""
     last_exc: Exception | None = None
     for attempt in range(_LOCK_RETRY_ATTEMPTS):
         try:
-            return duckdb.connect(path, read_only=read_only)
+            return duckdb.connect(path, read_only=read_only, config={"temp_directory": f"{path}{SPILL_SUFFIX}"})
         except Exception as exc:  # noqa: BLE001 - re-raised below if not a lock conflict
             if not _is_lock_conflict(exc):
                 raise
