@@ -116,17 +116,20 @@ def footer(path, *, size: int, start: int) -> dict[str, Any]:
 
 def geo_of(metadata) -> dict[str, Any]:
     """The file's GeoParquet ``geo`` metadata, or ``{}`` when it has none,
-    one that is no JSON object, or one whose parts Curio reads have other
-    shapes than GeoParquet gives them (:func:`geoparquet_shaped`). A file
-    whose metadata is ``{}`` has no geometry an area is placed on, and the
-    backend refuses an area on it in words that name it
-    (``parquet_area._geometry_column``)."""
+    one that is no JSON object, one whose parts Curio reads have other
+    shapes than GeoParquet gives them (:func:`geoparquet_shaped`), or one
+    whose ``primary_column`` names a column the file does not hold
+    (:func:`holds_its_primary_column`). A file whose metadata is ``{}`` has
+    no geometry an area is placed on, and the backend refuses an area on it
+    in words that name it (``parquet_area._geometry_column``)."""
     raw = (metadata.metadata or {}).get(b"geo")
     try:
         geo = json.loads(raw) if raw else {}
     except ValueError:
         return {}
-    return geo if isinstance(geo, dict) and geoparquet_shaped(geo) else {}
+    if not isinstance(geo, dict) or not geoparquet_shaped(geo):
+        return {}
+    return geo if holds_its_primary_column(metadata, geo) else {}
 
 
 def geoparquet_shaped(geo: dict[str, Any]) -> bool:
@@ -141,6 +144,16 @@ def geoparquet_shaped(geo: dict[str, Any]) -> bool:
         return False
     column = columns.get(primary or "geometry") or {}
     return isinstance(column, dict) and isinstance(column.get("covering") or {}, dict)
+
+
+def holds_its_primary_column(metadata, geo: dict[str, Any]) -> bool:
+    """Whether the file *metadata* describes holds, among its top-level
+    columns, the column the ``geo`` metadata *geo* names its
+    ``primary_column``, where it names one. The rows of an area on a file
+    with no box columns are kept by that column's geometries
+    (:func:`_row_boxes`)."""
+    primary = geo.get("primary_column")
+    return not primary or primary in metadata.schema.to_arrow_schema().names
 
 
 def row_group_span(metadata, index: int) -> tuple[int, int]:
