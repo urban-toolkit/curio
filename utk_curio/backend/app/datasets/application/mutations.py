@@ -38,8 +38,10 @@ from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
 from utk_curio.backend.app.datasets.infrastructure.data_size import data_size_bytes
 from utk_curio.backend.app.datasets.infrastructure.file_meta import (
     JsonTooLarge,
+    NotCountedNow,
     count_and_keep,
     count_file,
+    counted,
     json_zlib_bytes,
     patch_manifest_file,
     write_file_meta,
@@ -125,6 +127,25 @@ def _data_to_publish(
         ) from exc
     except zlib.error as exc:
         raise DatasetCatalogError(f"Could not decompress this output to publish it: {exc}", 500) from exc
+
+
+def _counted_for(path: Path, fmt: str, name: str, *, account) -> tuple[int | None, int | None]:
+    """The counts of the dataset file *path* of the format *fmt*, for a
+    publish or an add of the dataset *name* (``file_meta.counted``, made for
+    *account*). A count whose read could not be made now
+    (``file_meta.NotCountedNow``) refuses the action with 503, in the read's
+    words, as the same action's read of its rows' media is refused where it
+    cannot be made now (``carry.FilesNotCopied``). The publish counts before
+    it writes anything; the add counts its copy under the install locks it
+    holds, and its copy is taken back."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    try:
+        return counted(path, fmt, account=account)
+    except NotCountedNow as unmade:
+        refused = carry.FilesNotCopied(name, unmade.__cause__)
+        refused.status = 503
+        raise refused from unmade
 
 
 def _publish_data(
@@ -838,7 +859,7 @@ class CatalogMutations:
         prior_source_label = item.get("sourceLabel")
         prior_producer_node_id = item.get("producerNodeId")
 
-        # ── Compute counts from the local data file ──────────────────────────
+        # ── The local data file ──────────────────────────────────────────────
         local_path: Path | None = None
         live = False
         path_value = item.get("path")
@@ -855,14 +876,6 @@ class CatalogMutations:
         # dataflow lists, is the owner's to publish.
         if local_path is not None and self.installed.in_listed_folder(local_path):
             raise DatasetCatalogError(OWNERS_DATASET_PUBLISH_REFUSAL, 403)
-
-        if local_path is not None:
-            fmt = item.get("format", "")
-            row_count, feature_count = count_file(local_path, fmt, account=self._read_account())
-            if row_count is not None and item.get("rowCount") is None:
-                item["rowCount"] = row_count
-            if feature_count is not None and item.get("featureCount") is None:
-                item["featureCount"] = feature_count
 
         # ── Write to the local catalog ────────────────────────────────────────
         catalog_id = item.get("id", "")
@@ -915,6 +928,16 @@ class CatalogMutations:
             publish_title = display_folder_name(dir_name) or dir_name or catalog_id
         publish_title = publish_title or catalog_id
         item["title"] = publish_title
+
+        # ── Its counts, read before anything is written ──────────────────────
+        # A count whose read cannot be made now refuses the publish (_counted_for).
+        row_count, feature_count = _counted_for(
+            local_path, item.get("format", ""), publish_title, account=self._read_account(),
+        )
+        if row_count is not None and item.get("rowCount") is None:
+            item["rowCount"] = row_count
+        if feature_count is not None and item.get("featureCount") is None:
+            item["featureCount"] = feature_count
 
         # ── manifest.json with all fields ─────────────────────────────────────
         from utk_curio.backend.app.datasets.domain.manifest import (
@@ -1289,10 +1312,19 @@ class CatalogMutations:
         copy brings, *held* their folders
         (``installer.install_from_catalog_under_the_lock``). *item* becomes
         what an add lists of the copy: its data file, size and folder, its
-        counts where the catalog's manifest gives none, written into the
-        copy's manifest too, and the origin ``imported``. *made*, when given,
-        receives the copy's folder where the copy made it, the store holding
-        none (``InstallResult.made``)."""
+        counts where the catalog's manifest gives none, and the origin
+        ``imported``. *made*, when given, receives the copy's folder where the
+        copy made it, the store holding none (``InstallResult.made``).
+
+        The counts are made while the install locks are held, by this add
+        (the installer's *then*) or by its caller, and written into the
+        copy's manifest and its counts sidecar then, so no action that takes
+        the folder's install lock makes, replaces or removes the folder
+        between the count and the write. A count whose read cannot be made
+        now refuses the add in the read's words (:func:`_counted_for`), the
+        folder the copy made taken back before the locks are let go: by the
+        installer, or by the caller that holds them
+        (:meth:`_members_copied`)."""
         dir_name = item.get("dirName")
         if not dir_name:
             raise DatasetCatalogError("Catalog dataset is missing catalog directory metadata", 500)
@@ -1304,33 +1336,44 @@ class CatalogMutations:
         )
 
         user_key = self._paths._user_key()
+        account = self._read_account()
+        found: dict[str, Any] = {}
+
+        def counted_in(result) -> None:
+            data_path = resolve_installed_data_path(user_key, result.manifest)
+            found["data_path"] = data_path
+            # The catalog's manifest gives no counts (older entries): they
+            # go into the copy's manifest and its sidecar.
+            if item.get("rowCount") is not None or item.get("featureCount") is not None:
+                return
+            counts = _counted_for(data_path, item.get("format", ""), result.manifest.name or dir_name, account=account)
+            found["counts"] = counts
+            if counts != (None, None):
+                patch_manifest_file(result.dest / "manifest.json", *counts)
+                write_file_meta(data_path, *counts)
+
         try:
             if under_the_lock:
                 result = install_from_catalog_under_the_lock(user_key, dir_name, held=held)
+                if made is not None and result.made:
+                    made.append(result.dest)
+                counted_in(result)
             else:
-                result = install_dataset_from_catalog(user_key, dir_name)
-            if made is not None and result.made:
-                made.append(result.dest)
-            data_path = resolve_installed_data_path(user_key, result.manifest)
+                result = install_dataset_from_catalog(user_key, dir_name, then=counted_in)
+                if made is not None and result.made:
+                    made.append(result.dest)
         except InstallerError as exc:
             raise DatasetCatalogError(str(exc), exc.status) from exc
+        data_path = found["data_path"]
         item["path"] = data_path.as_posix()
         data_path.stat()  # a data file gone mid-install still raises OSError
         item["sizeBytes"] = data_size_bytes(result.manifest.format, data_path)
         item["dirName"] = dir_name
-
-        # Backfill rowCount/featureCount into the user-store manifest when
-        # the hub manifest didn't include them (older catalog entries, etc.)
-        if item.get("rowCount") is None and item.get("featureCount") is None:
-            fmt = item.get("format", "")
-            row_count, feature_count = count_file(data_path, fmt, account=self._read_account())
-            if row_count is not None:
-                item["rowCount"] = row_count
-            if feature_count is not None:
-                item["featureCount"] = feature_count
-            if row_count is not None or feature_count is not None:
-                patch_manifest_file(result.dest / "manifest.json", row_count, feature_count)
-                write_file_meta(data_path, row_count, feature_count)
+        row_count, feature_count = found.get("counts", (None, None))
+        if row_count is not None:
+            item["rowCount"] = row_count
+        if feature_count is not None:
+            item["featureCount"] = feature_count
 
         # Project install is a user-store copy, not a global hub row.
         item["origin"] = "imported"

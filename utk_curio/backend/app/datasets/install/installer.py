@@ -159,6 +159,7 @@ def install_dataset_from_catalog(
     dir_name: str,
     *,
     replace: bool = False,
+    then: Callable[[InstallResult], object] | None = None,
 ) -> InstallResult:
     """Copy ``<repo_root>/datasets/<dirName>/`` into the user's dataset store.
 
@@ -174,7 +175,13 @@ def install_dataset_from_catalog(
     (``carry.TryAgain``). A lock that cannot be taken, its file finding no
     room for one, refuses the install in carry's words, status 500, before
     anything of the folder is looked at. A caller that holds the locks calls
-    :func:`install_from_catalog_under_the_lock`."""
+    :func:`install_from_catalog_under_the_lock`.
+
+    *then*, when given, is called with the copy's :class:`InstallResult`
+    while the locks are still held, as an add counts its copy's rows
+    (``CatalogMutations._copy_from_catalog``): where it raises, the folder
+    this install made goes, with its index row, before the locks are let go
+    (:func:`_then_or_taken_back`), and what it raised is raised."""
     src, manifest = _catalog_entry(dir_name)
     dest = dataset_dir(user_key, dir_name)
     from utk_curio.backend.app.datasets.install import carry
@@ -188,13 +195,32 @@ def install_dataset_from_catalog(
             except carry.FilesNotCopied as error:
                 raise InstallerError(str(error), error.status) from error
             try:
-                return _install_from_catalog(user_key, dir_name, src, manifest, dest, replace, held=held)
+                result = _install_from_catalog(user_key, dir_name, src, manifest, dest, replace, held=held)
             except carry.NotHeld:
                 # Its collections changed before the locks were taken: they
                 # are read again, and the install tries again.
-                pass
+                continue
+            if then is not None:
+                _then_or_taken_back(user_key, result, then)
+            return result
     refused = carry.TryAgain(name)
     raise InstallerError(str(refused), refused.status) from refused
+
+
+def _then_or_taken_back(user_key: str, result: InstallResult, then: Callable[[InstallResult], object]) -> None:
+    """*then* called with *result*, the copy of a caller that holds the
+    install lock of its folder (:func:`install_dataset_from_catalog`): where
+    it raises, the folder the copy made (``InstallResult.made``) goes, with
+    its index row (``copy.forget_placed``), and what it raised is raised. A
+    folder the copy found whole, or replaced, stays."""
+    from utk_curio.backend.app.datasets.install import copy as dataset_copy
+
+    try:
+        then(result)
+    except Exception:
+        if result.made:
+            dataset_copy.forget_placed(user_key, [result.dest])
+        raise
 
 
 def install_from_catalog_under_the_lock(

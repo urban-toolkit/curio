@@ -16,6 +16,9 @@ account's store kept no copy of a dataset its dataflow lists.
 - an add that cannot take the lock, its file finding no room, answers 500 in
   words that say why, and the store and the dataflow hold nothing of the
   dataset;
+- an add whose count of its copy's rows, made under the lock, cannot be made
+  now answers 503 in the read's words, and the store and the dataflow hold
+  nothing of the dataset;
 - an add of a dataset whose rows name files of two collections the Data
   Catalog does not hold brings the first into the account's store, and is
   held as it writes the second's index, which then finds no room. An add of
@@ -216,6 +219,54 @@ def test_an_add_that_cannot_take_the_install_lock_says_why_and_keeps_nothing(
 
     assert added == (500, f"The files of Street counts could not be copied: {os.strerror(errno.ENOSPC)}.")
     assert (_left_of_it(bob), _lists_it(bob, flow)) == ([], False)
+
+
+def test_an_add_whose_count_cannot_be_made_now_says_why_and_keeps_nothing(file_db_app, bob, catalog, monkeypatch):
+    """bob adds a dataset the Data Catalog holds, whose manifest gives no
+    count of its rows, of which his store holds no copy, where the read that
+    counts his copy's rows cannot be made now (``dataset.count`` refused 503
+    ``runner-unavailable``). The count is asked while his folder's install
+    lock is held. The add answers 503 in the read's words, as its read of
+    the rows' media is refused, his store holds nothing of the dataset, the
+    copy taken back while the lock is still held, and his dataflow does not
+    list it. Once the read can be made, the add answers 200 and his copy's
+    manifest keeps the count."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.install import copy as dataset_copy
+    from utk_curio.backend.app.datasets.install import installer
+    from utk_curio.sandbox.reads import ReadRefused
+
+    _published(catalog, DATASET, "Curio")
+    flow = create_project(file_db_app.test_client(), TOKEN, name="Bob's streets")
+    read, forget_placed = reads.read, dataset_copy.forget_placed
+    held = []
+
+    def lock_held(step):
+        with installer.output_install_lock_if_free(_his(bob)) as free:
+            held.append((step, not free))
+
+    def count_refused(kind, *args, **kwargs):
+        if kind == "dataset.count":
+            lock_held("counted")
+            raise ReadRefused(503, "runner-unavailable", "No read slot is free now.")
+        return read(kind, *args, **kwargs)
+
+    def taken_back(user_key, placed):
+        lock_held("taken back")
+        return forget_placed(user_key, placed)
+
+    monkeypatch.setattr(reads, "read", count_refused)
+    monkeypatch.setattr(dataset_copy, "forget_placed", taken_back)
+    added = _add(file_db_app, flow)
+    left = (_left_of_it(bob), _lists_it(bob, flow))
+    monkeypatch.setattr(reads, "read", read)
+    again = _add(file_db_app, flow)
+
+    assert added == (503, "The files of Street counts could not be copied: No read slot is free now.")
+    assert held == [("counted", True), ("taken back", True)]
+    assert left == ([], False)
+    assert again == (200, "")
+    assert json.loads((_his(bob) / "manifest.json").read_text(encoding="utf-8")).get("rowCount") == 1
 
 
 def _frames_with_their_collections(catalog: Path) -> None:
