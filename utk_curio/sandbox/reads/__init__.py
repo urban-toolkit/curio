@@ -453,7 +453,7 @@ def out_of_memory_by_number(exc) -> bool:
     an ``OSError`` that carries ``ENOMEM``, as an open or an allocation past
     a read's address-space cap (``RLIMIT_AS``) raises it with its number.
     Such a read ran out of memory, as one that raised ``MemoryError`` did
-    (``kinds._ran_out_of_memory``): its refusal is marked
+    (``imports._ran_out_of_memory``): its refusal is marked
     (:data:`OUT_OF_MEMORY`), by :func:`refusal_of` and by
     ``kinds._the_files_own_answer``."""
     seen = set()
