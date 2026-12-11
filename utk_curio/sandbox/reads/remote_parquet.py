@@ -115,14 +115,32 @@ def footer(path, *, size: int, start: int) -> dict[str, Any]:
 
 
 def geo_of(metadata) -> dict[str, Any]:
-    """The file's GeoParquet ``geo`` metadata, or ``{}`` when it has none
-    or one that is no JSON object."""
+    """The file's GeoParquet ``geo`` metadata, or ``{}`` when it has none,
+    one that is no JSON object, or one whose parts Curio reads have other
+    shapes than GeoParquet gives them (:func:`geoparquet_shaped`). A file
+    whose metadata is ``{}`` has no geometry an area is placed on, and the
+    backend refuses an area on it in words that name it
+    (``parquet_area._geometry_column``)."""
     raw = (metadata.metadata or {}).get(b"geo")
     try:
         geo = json.loads(raw) if raw else {}
     except ValueError:
         return {}
-    return geo if isinstance(geo, dict) else {}
+    return geo if isinstance(geo, dict) and geoparquet_shaped(geo) else {}
+
+
+def geoparquet_shaped(geo: dict[str, Any]) -> bool:
+    """Whether the parts of the ``geo`` metadata *geo* that Curio reads have
+    the shapes GeoParquet gives them: ``primary_column`` a string and
+    ``columns`` an object, where given, and the primary column's entry
+    there, ``geometry``'s when none is named, and that entry's ``covering``
+    objects, where given."""
+    primary = geo.get("primary_column", "")
+    columns = geo.get("columns", {})
+    if not isinstance(primary, str) or not isinstance(columns, dict):
+        return False
+    column = columns.get(primary or "geometry") or {}
+    return isinstance(column, dict) and isinstance(column.get("covering") or {}, dict)
 
 
 def row_group_span(metadata, index: int) -> tuple[int, int]:
