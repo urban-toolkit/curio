@@ -49,15 +49,17 @@ def table(source, name: str, folder, dest) -> tuple[int, bool] | None:
     convert 422 ``not-converted``; each in words that name the table
     (``reads.ReadRefused``). What the read writes in *folder* is its own:
     the table at *dest*, the stops' table it writes on the way
-    (:data:`STOPS_TABLE`), and what DuckDB spills. A write of them, or
-    DuckDB's open of either table, that failed out of room or for an input
-    or output error refuses the read 503, told by the error's number where
-    pyarrow writes (``reads.written_now``) and by DuckDB's error, its words
-    or its class, where DuckDB writes (``combine.written_by_duckdb_now``)."""
+    (:data:`STOPS_TABLE`), and what DuckDB spills. A write of them, DuckDB's
+    open of either table or of a file it spills in, or its making of the
+    folder it spills in (``combine.spill_folder``), that failed out of room
+    or for an input or output error refuses the read 503, told by the
+    error's number where pyarrow writes (``reads.written_now``) and by
+    DuckDB's error, its words or its class, where DuckDB writes
+    (``combine.written_by_duckdb_now``)."""
     import duckdb
 
     from utk_curio.sandbox.reads import ReadRefused
-    from utk_curio.sandbox.reads.combine import duckdb_for_a_read, written_by_duckdb_now
+    from utk_curio.sandbox.reads.combine import duckdb_for_a_read, spill_folder, written_by_duckdb_now
 
     con = duckdb_for_a_read(folder)
     try:
@@ -72,7 +74,7 @@ def table(source, name: str, folder, dest) -> tuple[int, bool] | None:
                 422, "not-read", f"the GTFS feed's {name}.txt could not be read ({exc})",
             ) from exc
         try:
-            with written_by_duckdb_now(str(dest), os.path.join(folder, STOPS_TABLE)):
+            with written_by_duckdb_now(str(dest), os.path.join(folder, STOPS_TABLE), spill_folder(folder)):
                 made = None
                 if name == "shapes":
                     made = _shapes(con, source, columns, dest)

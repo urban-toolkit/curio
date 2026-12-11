@@ -28,7 +28,8 @@ left out of its mapping; with isolation off, such a read whose open of its
 file cannot be made now is refused 503, while any other error of that open
 keeps its answer, and a read whose kind cannot write a file or a folder of
 its own is refused 503, a table DuckDB opens to write, writes or syncs to
-the disk, a Discovery job's or a JavaScript node's, among them, while an
+the disk, a Discovery job's or a JavaScript node's, and the folder a
+Discovery job's DuckDB spills in and its files, among them, while an
 error of a zip's part's read, of the open of a GeoTIFF it copies, or of
 DuckDB's open of a file a combine reads, keeps the answer of its file, and
 any other write made inside GDAL or DuckDB the answer its error gives; a
@@ -1885,17 +1886,25 @@ def _a_remote_geoparquet_files_bytes(folder):
     }]}
 
 
-def _duckdbs_error(says, path, number):
+def _duckdbs_error(says, path, number, spills_in=None):
     """What DuckDB 1.5.3 raises when it could not do what *says* names to
     the file at *path*, for the error *number* (its ``LocalFileSystem``):
     for ``open``, ``write`` or ``fsync``, an ``IOException`` whose words
     name the file and end with the C library's for the error; for
     ``fsync-fatal``, the ``FatalException`` it raises for a sync's input or
-    output error alone, whose words name neither."""
+    output error alone, whose words name neither; and as it writes it, for
+    ``spill-folder`` and ``spill-open``, the ``IOException`` of its making
+    of the folder it spills in, *spills_in*, or of its open of a file there
+    to spill in, measured on macOS."""
     import duckdb
 
     if says == "fsync-fatal":
         return duckdb.FatalException("FATAL Error: fsync failed!")
+    if says == "spill-folder":
+        return duckdb.IOException(f'IO Error: Failed to create directory "{spills_in}": {os.strerror(number)}')
+    if says == "spill-open":
+        path = os.path.join(spills_in, "duckdb_temp_storage_S160K-0.tmp")
+        says = "open"
     if says == "open":
         return duckdb.IOException(f'IO Error: Cannot open file "{path}": {os.strerror(number)}')
     return duckdb.IOException(f'IO Error: Could not {says} file "{path}": {os.strerror(number)}')
@@ -1911,10 +1920,13 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, 
     or the one a JavaScript node's table is written with
     (``codec._write_dataframe_parquet``), as DuckDB raises it, with no
     number: a write that failed, or with *duckdb_says* ``open``, an open of
-    the table that failed, or with ``fsync`` or ``fsync-fatal``, a sync of
-    the table to the disk that failed (:func:`_duckdbs_error`). Every other
-    file and folder is written as it was. Returns the status, code and
-    words of the refusal it raised, else its answer."""
+    the table that failed, with ``fsync`` or ``fsync-fatal``, a sync of the
+    table to the disk that failed, or with ``spill-folder`` or
+    ``spill-open``, as a Discovery job's DuckDB writes the table, its making
+    of the folder it spills in, the one its connection names, or its open
+    of a file there, that failed (:func:`_duckdbs_error`). Every other file
+    and folder is written as it was. Returns the status, code and words of
+    the refusal it raised, else its answer."""
     import builtins
     import fnmatch
     import io
@@ -1984,7 +1996,8 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, 
             target = re.search(r" TO '((?:[^']|'')*)' \(FORMAT parquet\)$", sql)
             path = target.group(1).replace("''", "'") if target and sql.startswith("COPY") else None
             if named(path):
-                raise _duckdbs_error(duckdb_says, path, number)
+                spills_in = self._con.execute("SELECT current_setting('temp_directory')").fetchone()[0]
+                raise _duckdbs_error(duckdb_says, path, number, spills_in)
             return self._con.execute(sql, *args, **kwargs)
 
     def duckdb_for_a_read(folder):
@@ -2111,9 +2124,34 @@ DUCKDB_OPEN_OR_SYNC_FAILURES = [
     pytest.param("fsync-fatal", "EIO", id="its-sync-EIO-in-a-fatal-error"),
 ]
 
+#: How DuckDB says, as it writes a table, that it could not make the folder
+#: it spills in or open a file there to spill in, by the error, in words
+#: that end with the C library's for it (:func:`_duckdbs_error`): only a
+#: Discovery job's DuckDB spills in the read's folder
+#: (``combine.duckdb_for_a_read``).
+DUCKDB_SPILL_FAILURES = [
+    pytest.param("spill-folder", "ENOSPC", id="its-spill-folder-ENOSPC"),
+    pytest.param("spill-folder", "EIO", id="its-spill-folder-EIO"),
+    pytest.param("spill-open", "ENOSPC", id="its-spill-file-ENOSPC"),
+    pytest.param("spill-open", "EIO", id="its-spill-file-EIO"),
+]
 
-@pytest.mark.parametrize("says, error", DUCKDB_OPEN_OR_SYNC_FAILURES)
-@pytest.mark.parametrize("kind, made, name", READS_DUCKDB_WRITES)
+
+def _each_read_with_each_failure(reads, failures):
+    """Each read of *reads* with each failure of *failures*, named as two
+    ``parametrize`` marks name them: ``<read>-<failure>``."""
+    return [
+        pytest.param(*read.values, *failure.values, id=f"{read.id}-{failure.id}")
+        for failure in failures for read in reads
+    ]
+
+
+@pytest.mark.parametrize("kind, made, name, says, error", [
+    *_each_read_with_each_failure(READS_DUCKDB_WRITES, DUCKDB_OPEN_OR_SYNC_FAILURES),
+    *_each_read_with_each_failure(
+        [read for read in READS_DUCKDB_WRITES if read.values[0].startswith("discovery.")], DUCKDB_SPILL_FAILURES,
+    ),
+])
 def test_a_read_whose_table_duckdb_could_not_open_or_sync_is_refused_503_with_isolation_off(
     workspace, monkeypatch, kind, made, name, says, error,
 ):
@@ -2125,7 +2163,10 @@ def test_a_read_whose_table_duckdb_could_not_open_or_sync_is_refused_503_with_is
     in the fatal error DuckDB 1.5.3 raises for it alone, ``FATAL Error:
     fsync failed!``, is refused as one whose table DuckDB could not write,
     503 ``runner-unavailable``, in words that say so and why
-    (``combine.duckdb_write_error``)."""
+    (``combine.duckdb_write_error``). So is a Discovery job's read whose
+    DuckDB, as it writes its table, could not make the folder it spills in,
+    or open a file there to spill in, for those errors: what DuckDB spills
+    is the read's own write."""
     import errno
 
     number = getattr(errno, error)
