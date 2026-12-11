@@ -473,10 +473,14 @@ DISCOVERY_READS = frozenset({
 #: JSON a run's process held whole as it wrote it
 #: (``test_saved_rows_reads.py``'s
 #: ``test_a_saved_outputs_media_urls_are_read_at_the_runs_budget``);
+#: a copy's table with its paths pointed at the account it goes into
+#: (``carry.paths``), which holds a whole row group of the table at a time
+#: (``saved_rows.write_pointed``; ``test_saved_rows_reads.py``'s
+#: ``test_a_copys_paths_are_pointed_at_the_runs_budget``);
 #: and the reads of a Discovery job (:data:`DISCOVERY_READS`,
 #: ``test_discovery_reads.py``'s
 #: ``test_every_discovery_read_has_a_node_runs_budget``).
-RUN_BUDGET_READS = frozenset({"json.wrapper", "media.refs"}) | DISCOVERY_READS
+RUN_BUDGET_READS = frozenset({"json.wrapper", "media.refs", "carry.paths"}) | DISCOVERY_READS
 
 
 def read_limits(config, kind=None):

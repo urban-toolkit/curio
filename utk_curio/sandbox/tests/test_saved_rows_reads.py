@@ -5,8 +5,9 @@ own while isolation is on: a CSV or GeoJSON dataset's count
 (``media.refs``), and a copy's paths pointed at the account it goes into
 (``carry.paths``). The backend's process parses none of the rows, and each
 read answers as the same function answers with isolation off. A saved
-output's media URLs are read at the run's memory budget, and a read of them
-whose answer is past the cap of a read's answer fails their record.
+output's media URLs are read, and a copy's paths pointed, at the run's
+memory budget, and a read of the media URLs whose answer is past the cap of a
+read's answer fails their record.
 
 Each test takes a sandbox whose isolation is on (``read_children`` in
 conftest.py), whose zygote notes what each child it forks reads. Names main
@@ -305,3 +306,51 @@ def test_a_saved_outputs_media_urls_are_read_at_the_runs_budget(read_children, m
 
     assert media_records.write_record(data, account=None) == {RUN}
     assert read_children.reads() == ["media.refs"], "no child read the output's rows"
+
+
+#: How many rows the table of
+#: :func:`test_a_copys_paths_are_pointed_at_the_runs_budget` holds, in one
+#: row group: each the same path of about 150 bytes, so the file is small,
+#: and the read that points them holds the row group, its paths as Python
+#: text and its pointed paths at once, about 140 MB.
+BUDGET_ROWS = 200_000
+
+
+def test_a_copys_paths_are_pointed_at_the_runs_budget(read_children, monkeypatch):
+    """A copy's Parquet table has its paths pointed at the account it goes
+    into (``carry.paths``) at the run's memory budget
+    (``--exec-memory-mb``), not at a read's, as a saved output's media URLs
+    are read: with reads held to 64 MB and runs to 512 MB, a table of
+    :data:`BUDGET_ROWS` paths in a run's own folder, in one row group, which
+    the read holds whole as it points it, is pointed in one child, every row
+    of it."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.isolation import node_cgroups, runner
+
+    if read_children.memory_limit != node_cgroups.CGROUP:
+        pytest.fail("the zygote's children have no cgroup here; CI gives them one")
+    monkeypatch.setattr(runner, "READ_MEMORY_MB", 64, raising=False)
+    config = read_children.config
+    runs_at_512 = runner.IsolationConfig(
+        socket_path=config.socket_path, limits={**config.limits, "memory_mb": 512}, wall_timeout=config.wall_timeout,
+        exec_uid=config.exec_uid, parallelism=config.parallelism, read_parallelism=config.read_parallelism,
+    )
+    monkeypatch.setattr(api, "_isolation_state", (runner.execute_isolated, runs_at_512))
+    _the_backends_isolation_on(monkeypatch)
+
+    def frame(key):
+        return str(media_dirs.derived_root(key, kept=RUN) / "frames" / COLLECTION / "0.jpg")
+
+    data = read_children.folder / "datasets" / "copy" / "rows.parquet"
+    data.parent.mkdir(parents=True)
+    pq.write_table(pa.table({"path": [frame("8")] * BUDGET_ROWS}), data, row_group_size=BUDGET_ROWS)
+
+    assert pq.ParquetFile(data).metadata.num_row_groups == 1
+    assert carry.point_paths_at(data, "9", account=None) is True
+    assert read_children.reads() == ["carry.paths"], "no child pointed the table's paths"
+    assert _rows_unlike(data, {"path": [frame("9")] * BUDGET_ROWS}) == []
