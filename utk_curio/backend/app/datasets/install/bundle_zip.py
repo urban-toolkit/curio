@@ -256,8 +256,10 @@ def install(user_key: str, archive: Path, *, title: str, source_updated_at: str 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         spec = unpack(archive, work)
-        text = json.dumps(spec, indent=2, ensure_ascii=False)
-        if len(text.encode("utf-8")) > MAX_MANIFEST_BYTES:
+        # Written as the bytes measured here: in text mode, a line break
+        # takes two bytes on Windows.
+        kept = json.dumps(spec, indent=2, ensure_ascii=False).encode("utf-8")
+        if len(kept) > MAX_MANIFEST_BYTES:
             raise BundleZipRefused(
                 f"its bundle.json, as Curio keeps it, would be larger than {limit_in_words(MAX_MANIFEST_BYTES)}"
             )
@@ -267,7 +269,7 @@ def install(user_key: str, archive: Path, *, title: str, source_updated_at: str 
             parts.mkdir()
             for staged in sorted((work / "parts").iterdir()):
                 shutil.move(str(staged), parts / staged.name)
-            data_path.write_text(text, encoding="utf-8")
+            data_path.write_bytes(kept)
 
         count = len(spec["parts"])
         return _install_imported(

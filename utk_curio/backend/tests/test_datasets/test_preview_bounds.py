@@ -24,9 +24,10 @@ Catalog's views and a Solve's first rows, and what each shows past it.
   (``protocol.MAX_MANIFEST_BYTES``) and 1,000 parts
   (``bundle_zip.MAX_BUNDLE_PARTS``), and a node's output of several parts
   is kept as a bundle when its ``bundle.json`` takes at most 16 MiB, as a
-  zip's bundle is imported when the ``bundle.json`` Curio keeps of it does.
-  A value a zip's ``bundle.json`` holds is kept as compact JSON, when that
-  takes at most 16 MiB.
+  zip's bundle is imported when the ``bundle.json`` Curio keeps of it does,
+  each written in the bytes whose size was held so. A value a zip's
+  ``bundle.json`` holds is kept as compact JSON, when that takes at most
+  16 MiB.
 """
 from __future__ import annotations
 
@@ -764,3 +765,43 @@ def test_a_bundle_output_is_kept_when_its_bundle_json_takes_at_most_16_mib(app, 
     )
     past = dataset_dir("1", f"{computed_dataset_id('n-past', 'flow-a')}@1")
     assert not past.exists()
+
+
+def _text_written_as_on_windows(monkeypatch) -> None:
+    """``Path.write_text`` as it writes on Windows, where a text file whose
+    *newline* leaves line breaks to the platform takes two bytes a line
+    break (``\\r\\n``)."""
+    written = Path.write_text
+
+    def write_text(self, data, encoding=None, errors=None, newline=None):
+        if newline is None:
+            data, newline = data.replace("\n", "\r\n"), ""
+        return written(self, data, encoding=encoding, errors=errors, newline=newline)
+
+    monkeypatch.setattr(Path, "write_text", write_text)
+
+
+def test_a_bundles_bundle_json_is_written_in_the_bytes_whose_size_was_held_to_16_mib(app, tmp_path, monkeypatch):
+    """A bundle's ``bundle.json``, a node's output's and an imported zip's,
+    is written in the bytes whose size was held to 16 MiB: its indented JSON
+    with a byte a line break, also where a text file's line break takes two,
+    as on Windows, which ``Path.write_text`` stands in for here."""
+    from utk_curio.backend.app.datasets.install import bundle_zip
+    from utk_curio.backend.app.datasets.install.bundle import BundlePart, install_computed_bundle_for_node
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    source = tmp_path / "part0.json"
+    source.write_text(json.dumps({"k": "v"}), encoding="utf-8")
+    archive = _bundle_zip(tmp_path / "values.zip", _value_parts(2))
+    _text_written_as_on_windows(monkeypatch)
+
+    output = install_computed_bundle_for_node(
+        "1", [BundlePart(index=0, artifact_id="a1", kind="dict", format="json", label="Stops", source_path=source)],
+        node_id="n-bytes", parent_artifact_id="parent-1", dataflow_id="flow-a",
+    )
+    imported = bundle_zip.install("1", archive, title="Values")
+
+    kept = (output.dest / "data" / "bundle.json").read_bytes()
+    unpacked = (imported.dest / "data" / "bundle.json").read_bytes()
+    assert kept == json.dumps(json.loads(kept), indent=2).encode("utf-8")
+    assert unpacked == json.dumps(json.loads(unpacked), indent=2, ensure_ascii=False).encode("utf-8")

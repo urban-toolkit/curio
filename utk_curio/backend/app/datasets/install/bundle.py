@@ -577,8 +577,10 @@ def install_computed_bundle_for_node(
             media_records.write_record(dest_file, account=read_account(user_key))
 
         bundle_path = dest / "data" / "bundle.json"
-        bundle_text = json.dumps(bundle_spec, indent=2)
-        write_whole(bundle_path, lambda f: f.write_text(bundle_text, encoding="utf-8"))
+        # The bytes _refuse_a_large_bundle_json measured: in text mode, a
+        # line break takes two bytes on Windows.
+        bundle_bytes = json.dumps(bundle_spec, indent=2).encode("utf-8")
+        write_whole(bundle_path, lambda f: f.write_bytes(bundle_bytes))
 
         replace_manifest(manifest_obj, dest)
         try:
