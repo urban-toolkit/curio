@@ -819,7 +819,7 @@ def _off_the_doc(change):
 class TestATiedWriteToTheFileAlone:
     """The tied write where the doc's layout has no place for the dataflow,
     so it goes to the file alone (``dataflow_docs._without_doc``), which
-    writes the writer's list of nodes whole: a tied node is refused there as
+    makes the doc's merge against the file: a tied node is refused there as
     in the doc, and the file keeps what the person wrote."""
 
     #: The steps' ids, as the person's changes above name the height step.
