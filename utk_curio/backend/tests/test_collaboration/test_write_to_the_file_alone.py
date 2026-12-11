@@ -343,7 +343,10 @@ def test_a_write_off_the_layout_keeps_what_a_tab_typed_before_the_doc_wrote_it(r
     the doc holds and its file does not yet: the doc writes it a while after.
     The writer gives the chart ``place`` and changes its code, so its write
     goes to the file alone and the doc is let go: what alice typed is
-    written first, so it stays hers beside the writer's change."""
+    written first, so it stays hers beside the writer's change, and her
+    typing under way ends as a point in the history, as when a doc closes."""
+    from utk_curio.backend.app.collaboration import history
+
     spec = _read(room)
     alice = room.tab("alice")
     alice.sync()
@@ -359,6 +362,38 @@ def test_a_write_off_the_layout_keeps_what_a_tab_typed_before_the_doc_wrote_it(r
     assert _code(on_disk) == "# typed\nx = 1\n", "the write lost what alice typed before the doc wrote it"
     chart = _node(on_disk, "chart")
     assert (chart["place"], chart["content"]) == ("here", '{"mark": "bar"}'), chart
+    typed = [(point["what"], [note["node"] for note in point["notes"]])
+             for point in history.points(room.owner_key, room.project_id) if point["kind"] == "typing"]
+    assert typed == [("Alice edited", ["loader"])], "alice's typing under way never became a point"
+
+
+def test_a_write_off_the_layout_whose_doc_cannot_write_first_writes_nothing(room, alone, monkeypatch):
+    """The open doc's write of what alice typed fails, as on a full disk: the
+    writer's write fails with it before anything is written, and the doc
+    stays open with what she typed, which its next write puts in the file."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = _read(room)
+    alice = room.tab("alice")
+    alice.sync()
+    alice.edit(_type("# typed\n"))
+    _node(spec["dataflow"], "chart")["place"] = "here"
+    written = dataflow_docs._written
+
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(dataflow_docs, "_written", full)
+    with pytest.raises(OSError, match="No space left"):
+        _writes(room, spec)
+    monkeypatch.setattr(dataflow_docs, "_written", written)
+
+    assert alone == ["solve"], alone
+    on_disk = room.on_disk()["dataflow"]
+    assert (_code(on_disk), "place" in _node(on_disk, "chart")) == ("x = 1\n", False), "the failed write wrote"
+    assert room.docs.is_open(room.project_id), "the doc that could not write was let go"
+    assert room.docs.flush(room.project_id) is True
+    assert _code(room.on_disk()["dataflow"]) == "# typed\nx = 1\n"
 
 
 def test_a_put_keeps_a_node_added_after_what_it_read(room, alone):

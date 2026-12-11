@@ -633,7 +633,8 @@ class TestAChangeBesideCodeWrittenMeanwhile:
     THEIRS = "return input_0.groupby('tract')['shadow'].agg([!! combine !!]).round(1)"
 
     def _typed_meanwhile(self, client, user, token, monkeypatch, *, off_the_doc: bool):
-        """The project, the run's reply, and each time the person typed."""
+        """The project, the chat, the run's reply, and each time the person
+        typed."""
         from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
         from utk_curio.backend.tests.test_agents.test_agent_changes import _person_writes
 
@@ -659,17 +660,20 @@ class TestAChangeBesideCodeWrittenMeanwhile:
         monkeypatch.setattr(agents_changes, "wait_for_people", waits)
         _script(monkeypatch, [_request(widgets={"combine": "max"}), "Changed it."])
         body = _run(client, token, project, att, "change it")
-        return project, body, typed
+        return project, att, body, typed
 
     @pytest.mark.parametrize("off_the_doc", [False, True], ids=["in-the-doc", "to-the-file-alone"])
     def test_the_setting_lands_and_the_code_stays_the_persons(
         self, client, user_and_token, tmp_curio, monkeypatch, off_the_doc,
     ):
+        from utk_curio.backend.app.agents.application import attachments
+        from utk_curio.backend.app.projects import storage as projects_storage
+        from utk_curio.backend.app.projects.services import _user_dir_key
         from utk_curio.backend.tests.test_agents.test_agent_changes import _to_the_file_alone
 
         user, token = user_and_token
         alone = _to_the_file_alone(monkeypatch)
-        project, body, typed = self._typed_meanwhile(client, user, token, monkeypatch, off_the_doc=off_the_doc)
+        project, att, body, typed = self._typed_meanwhile(client, user, token, monkeypatch, off_the_doc=off_the_doc)
 
         assert typed, "the change never waited"
         assert [p for p in body["content"] if p["type"] == "change"], body["content"]
@@ -678,6 +682,8 @@ class TestAChangeBesideCodeWrittenMeanwhile:
         widgets = {w["name"]: w for w in saved["chart"]["metadata"]["widgets"]}
         assert widgets["combine"]["value"] == "max", widgets
         assert saved["view"].get("place") == ("here" if off_the_doc else None), saved["view"]
+        record = attachments.get_attachment(projects_storage.read_spec(_user_dir_key(user), project), att)
+        assert (record or {}).get("title") == "Title", f"the chat's first turn wrote no title: {record}"
         # The person's write, the change's, then the chat's title, which its
         # first turn writes, went to the file alone, the view keeping the
         # person's field the layout has no place for; or none did.
