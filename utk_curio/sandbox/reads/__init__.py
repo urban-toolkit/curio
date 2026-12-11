@@ -504,6 +504,10 @@ def read_result(folder) -> dict:
         return protocol.parse_read_result(raw)
     except OSError as exc:
         if exc.errno in CANNOT_OPEN_NOW:
+            # This server's own open of the result: an ENOMEM here is its
+            # passing state, not the file's, so it stays a plain 503, not
+            # marked as out of memory (:func:`refusal_of`), which a count
+            # would keep as a lasting "no count" (``file_meta.counted``).
             raise not_opened_now("This read's result", exc) from exc
         raise ReadFailed(f"The sandbox refused what this read returned: {exc}") from exc
     except protocol.ProtocolError as exc:
@@ -932,6 +936,10 @@ def open_held(path, beneath, *, account=None) -> int:
         ) from None
     except OSError as exc:
         if exc.errno in CANNOT_OPEN_NOW:
+            # This server's own open of the file it hands the read: an ENOMEM
+            # here is its passing state, not the file's, so it stays a plain
+            # 503, not marked as out of memory (:func:`refusal_of`), which a
+            # count would keep as a lasting "no count" (``file_meta.counted``).
             raise not_opened_now(names[-1], exc) from None
         raise ReadRefused(422, "unreadable", f"{names[-1]} could not be opened: {exc.strerror or exc}") from None
 

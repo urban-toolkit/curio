@@ -493,6 +493,10 @@ def _streamed(result, name, *, mimetype, headers=None):
             return jsonify({'error': 'read-failed', 'message': str(failed), 'meta': None}), 500
         except OSError as unopened:
             if unopened.errno in reads.CANNOT_OPEN_NOW:
+                # This server's own open: an ENOMEM here is its passing state,
+                # not the file's, so it stays a plain 503, not marked as out of
+                # memory (``reads.refusal_of``), which a count would keep as a
+                # lasting "no count" (``file_meta.counted``).
                 refused = reads.not_opened_now("What this read made", unopened)
                 return jsonify({'error': refused.code, 'message': str(refused), 'meta': refused.meta}), refused.status
             return jsonify({

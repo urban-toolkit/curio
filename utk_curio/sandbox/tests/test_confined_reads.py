@@ -995,7 +995,9 @@ def test_a_reads_file_that_cannot_be_opened_now_answers_503(monkeypatch, tmp_pat
     """A route's answer of a file its read made that cannot be opened now,
     out of open files or of memory, or a bucket's mount gone, is 503
     ``runner-unavailable``, as a read that cannot be made now is, in words
-    that say why, and the read's folder goes at once."""
+    that say why, and the read's folder goes at once. The open is this
+    server's own, so an ``ENOMEM`` there is not marked as a read that ran out
+    of memory: its ``meta`` is empty."""
     import errno
 
     from utk_curio.sandbox import reads
@@ -1017,6 +1019,7 @@ def test_a_reads_file_that_cannot_be_opened_now_answers_503(monkeypatch, tmp_pat
 
     assert (status, response.get_json()["error"]) == (503, "runner-unavailable"), response.get_json()
     assert response.get_json()["message"] == f"What this read made could not be opened now: {os.strerror(number)}"
+    assert response.get_json()["meta"] is None, response.get_json()
     assert not folder.exists(), "the read's folder is still there"
 
 
@@ -1481,7 +1484,9 @@ def test_a_reads_file_that_cannot_be_staged_now_refuses_it_503(workspace, monkey
     opened now, out of open files or memory, or a bucket's mount gone, and
     when its copy, the server's own, cannot be made or written, an
     ``OSError`` whatever its number: neither says anything of the file, and
-    asking again can read it."""
+    asking again can read it. Both opens are this server's own, so an
+    ``ENOMEM`` there is not marked as a read that ran out of memory: the
+    refusal's ``meta`` is empty."""
     import errno
 
     number = getattr(errno, error)
@@ -1494,6 +1499,7 @@ def test_a_reads_file_that_cannot_be_staged_now_refuses_it_503(workspace, monkey
         "Could not make a copy of cells.tif for this read"
     )
     assert str(refused) == f"{said}: {os.strerror(number)}"
+    assert refused.meta is None, refused.meta
 
 
 @pytest.mark.parametrize("error", ["EACCES", "EIO"])
