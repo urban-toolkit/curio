@@ -18,7 +18,7 @@ download's archive has (``archives.caps``), and
 ``bundle.json`` must describe exactly what the zip holds, in at most
 :data:`MAX_MANIFEST_BYTES` bytes and :data:`MAX_BUNDLE_PARTS` parts, and the
 ``bundle.json`` Curio keeps of it must take at most :data:`MAX_MANIFEST_BYTES`
-too (:func:`install`). A member whose name
+too, nested no deeper than Curio writes it (:func:`install`). A member whose name
 climbs out of the zip or is a link, a part file in a folder, a file it does
 not list, one it lists and the zip does not hold, a file whose extension is
 not its kind's, or a ``bundle.json`` that is not one is refused, saying what
@@ -248,8 +248,10 @@ def install(user_key: str, archive: Path, *, title: str, source_updated_at: str 
     import (``installer._install_imported``), its ``bundle.json`` written as
     Curio keeps one: indented, naming the parts as they are stored. One that
     would take more than :data:`MAX_MANIFEST_BYTES` so is refused, as a
-    node's bundle's is (``bundle._refuse_a_large_bundle_json``). Raises
-    :class:`BundleZipRefused` before anything is stored."""
+    node's bundle's is (``bundle._refuse_a_large_bundle_json``), and so is
+    one nested deeper than Curio writes it indented, about 1,000 levels, as
+    a part's ``key`` can be. Raises :class:`BundleZipRefused` before anything
+    is stored."""
     import tempfile
 
     from utk_curio.backend.app.datasets.install.installer import _install_imported
@@ -260,7 +262,12 @@ def install(user_key: str, archive: Path, *, title: str, source_updated_at: str 
         spec = unpack(archive, work)
         # Written as the bytes measured here: in text mode, a line break
         # takes two bytes on Windows.
-        kept = json.dumps(spec, indent=2, ensure_ascii=False).encode("utf-8")
+        try:
+            kept = json.dumps(spec, indent=2, ensure_ascii=False).encode("utf-8")
+        except RecursionError as exc:
+            # Indented, it is written by json's encoder in Python, which stops
+            # at about 1,000 levels: a part's key can nest deeper.
+            raise BundleZipRefused("its bundle.json, as Curio keeps it, would be nested too deep to write") from exc
         if len(kept) > MAX_MANIFEST_BYTES:
             raise BundleZipRefused(
                 f"its bundle.json, as Curio keeps it, would be larger than {limit_in_words(MAX_MANIFEST_BYTES)}"

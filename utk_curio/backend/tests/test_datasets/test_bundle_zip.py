@@ -9,8 +9,9 @@ caller who may read it, as a single live file. A layer group exports as the
 dict of its layers by name that ``curio_load_data`` gives for it.
 
 Importing such a zip gives a bundle of the same parts, labels and container. A
-zip whose ``bundle.json`` does not describe what it holds, or is nested
-deeper than JSON parses, is refused, saying what is wrong, and so is one
+zip whose ``bundle.json`` does not describe what it holds, is nested
+deeper than JSON parses, or gives a part a key nested deeper than Curio writes
+the ``bundle.json`` it keeps, is refused, saying what is wrong, and so is one
 whose list of members takes more than 1 MiB
 (``safe_archive.MAX_ZIP_DIRECTORY_BYTES``), before that list is read.
 
@@ -367,6 +368,13 @@ REFUSED = {
     "a bundle.json nested deeper than JSON parses": (
         {"bundle.json": "[" * 200_000 + "]" * 200_000, "trees.csv": CSV}, (),
         "its bundle.json is nested too deep to read",
+    ),
+    # A tuple's part keeps the key its bundle.json gives it, and Curio writes
+    # the bundle.json it keeps indented, in Python, which stops at about 1,000
+    # levels.
+    "a key nested deeper than Curio writes": (
+        {"bundle.json": _bundle_json(_part(key=json.loads("[" * 5_000 + "]" * 5_000))), "trees.csv": CSV}, (),
+        "its bundle.json, as Curio keeps it, would be nested too deep to write",
     ),
     "a file that is not its kind's": (
         {"bundle.json": _bundle_json(_part("trees.txt")), "trees.txt": CSV}, (),
