@@ -387,7 +387,11 @@ class DatasetKinds:
         return self._memo[dataset_id]
 
     def _read(self, dataset_id: str) -> list[dict]:
-        """In each place, the first manifest of *dataset_id* that reads."""
+        """In each place, the first manifest of *dataset_id* that reads, read
+        as the Data Catalog reads one (``manifest._read_manifest_json``): one
+        of more than 32 MiB does not, none of it parsed."""
+        from utk_curio.backend.app.datasets.domain.manifest import _read_manifest_json
+
         if (not isinstance(dataset_id, str) or "/" in dataset_id or "\\" in dataset_id
                 or dataset_id.startswith(".")):
             return []
@@ -395,12 +399,12 @@ class DatasetKinds:
         for root in self._roots:
             for directory in self._candidates(root, dataset_id):
                 try:
-                    raw = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+                    raw = _read_manifest_json(directory)
                 except (OSError, ValueError):
+                    # Missing, unreadable, past the cap or no JSON object.
                     continue
-                if isinstance(raw, dict):
-                    copies.append(raw)
-                    break
+                copies.append(raw)
+                break
         return copies
 
     @staticmethod
