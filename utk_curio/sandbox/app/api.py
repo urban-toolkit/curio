@@ -598,11 +598,16 @@ def _arrow_ipc_stream(parquet_file, schema, rows):
     yield drain()
 
 
-def _json_header(name, value):
-    """The JSON of *value* as the Arrow route's header *name*, held to one
-    header line the backend reads (``reads.json_in_a_header``): one past it
-    raises ``reads.ReadRefused`` in words that name the header."""
-    return _own_reads.json_in_a_header(name, value, what=f"This table's {name} header", beside="its Arrow rows")
+def _json_header(name, value, *, of="table", beside="its Arrow rows", allow_nan=True):
+    """The JSON of *value* as the header *name*, held to one header line the
+    backend reads (``reads.json_in_a_header``): one past it raises
+    ``reads.ReadRefused`` in words that name the header, the *of* it
+    describes and what it goes *beside*: a stored table's Arrow rows, or a
+    raster's GeoTIFF (:func:`get_raster`), whose description takes no NaN or
+    infinity (*allow_nan* False: ``ValueError``)."""
+    return _own_reads.json_in_a_header(
+        name, value, what=f"This {of}'s {name} header", beside=beside, allow_nan=allow_nan,
+    )
 
 
 def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=False):
@@ -1210,7 +1215,9 @@ def get_raster():
     canvas counts it (``rasters.raster_part``). ``maxCells`` and
     ``maxSide`` are what the caller can load: a larger raster is answered 413
     with its description, and nothing is written. The description of a served
-    raster rides in the ``X-Curio-Raster`` header (see util/rasters.py).
+    raster rides in the ``X-Curio-Raster`` header (see util/rasters.py), held
+    to one header line the backend reads (:func:`_json_header`): one past it
+    is refused, 400 ``too-large``, in words, and nothing is sent.
 
     The read ``artifact.raster`` writes it (``sandbox/reads``): in a process
     of its own when this sandbox's isolation is on, several at once, else in
@@ -1221,7 +1228,7 @@ def get_raster():
     import traceback as _tb
 
     from utk_curio.sandbox import reads
-    from utk_curio.sandbox.util.rasters import RASTER_META_HEADER, RasterRefused, meta_header
+    from utk_curio.sandbox.util.rasters import RASTER_META_HEADER, RasterRefused
 
     art_id = request.args.get('fileName')
     if not art_id:
@@ -1243,8 +1250,11 @@ def get_raster():
             _read_isolation(),
         )
         try:
-            headers = {RASTER_META_HEADER: meta_header(result.json if isinstance(result.json, dict) else {})}
-        except ValueError:
+            headers = {RASTER_META_HEADER: _json_header(
+                RASTER_META_HEADER, result.json if isinstance(result.json, dict) else {},
+                of="raster", beside="its GeoTIFF", allow_nan=False,
+            )}
+        except (ValueError, reads.ReadRefused):
             result.close()
             raise
     except (RasterRefused, reads.ReadRefused) as refused:

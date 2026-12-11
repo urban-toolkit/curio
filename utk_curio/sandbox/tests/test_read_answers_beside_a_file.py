@@ -16,7 +16,10 @@ a table whose metadata or column types pass theirs is refused in words over
 HTTP, 415, as a table the Arrow route does not send is
 (``reads.json_in_a_header``). So are the lists of a table's index levels
 and of its columns the route sends encoded, each in a header line of its
-own: one that fills its line is sent, and one past it is refused so.
+own: one that fills its line is sent, and one past it is refused so. The
+raster route's description of a raster beside its GeoTIFF, ``X-Curio-Raster``,
+is held to its line too: one that fills it is sent, and one past it is
+refused in words, 400 ``too-large``.
 """
 from __future__ import annotations
 
@@ -284,4 +287,88 @@ def test_a_tables_list_header_past_its_line_is_refused_in_words(workspace, monke
     assert (answered.status_code, body["error"], body["message"]) == (415, "not_acceptable", (
         f"This table's {header} header takes more than {LIST_LINES[header]:,} bytes, more than the sandbox "
         "sends beside its Arrow rows; re-request without the Arrow Accept header."
+    ))
+
+
+#: The most bytes of JSON one header line holds beside the raster route's
+#: ``X-Curio-Raster: ``.
+FILLS_THE_RASTER_LINE = 65_518
+
+
+def _a_stored_raster(folder) -> str:
+    """A raster of 2 by 2 cells a Python node returned, stored: its id."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    path = str(folder / "cells.tif")
+    with rasterio.open(path, "w", driver="GTiff", width=2, height=2, count=1, dtype="float32",
+                       crs="EPSG:3395", transform=from_origin(0, 20, 10, 10)) as target:
+        target.write(np.ones((1, 2, 2), dtype="float32"))
+    with rasterio.open(path) as dataset:
+        return save_to_duckdb(dataset, node_id="n")
+
+
+def _described_in(monkeypatch, length: int) -> dict:
+    """Make the raster route describe a raster in JSON of *length* bytes:
+    what it reads of the raster (``rasters.checked_meta``) with a WKT that
+    long, which a raster's own never is (``rasters.raster_meta`` keeps 256
+    characters of one). The read is made in the server's process."""
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.util import rasters
+
+    checked = rasters.checked_meta
+    described = {}
+
+    def at_its_length(dataset, **kwargs):
+        meta = checked(dataset, **kwargs)
+        described.update(meta, crsWkt="x" * (length - len(json.dumps({**meta, "crsWkt": ""}))))
+        return dict(described)
+
+    monkeypatch.setattr(rasters, "checked_meta", at_its_length)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    return described
+
+
+def _raster_read(art_id):
+    """The read of the raster *art_id* the backend makes for a page
+    (``api/routes``), over the sandbox's own HTTP."""
+    from utk_curio.backend.app.execution import sandbox_client
+
+    return sandbox_client.sandbox_request(
+        "get", "/raster", label="/raster", timeout=60, stream=True, params={"fileName": art_id},
+    )
+
+
+def test_a_rasters_description_that_fills_its_header_line_is_sent_beside_its_geotiff(workspace, monkeypatch):
+    from rasterio.io import MemoryFile
+
+    from utk_curio.sandbox import reads
+
+    art_id = _a_stored_raster(workspace)
+    described = _described_in(monkeypatch, FILLS_THE_RASTER_LINE)
+    with _served(monkeypatch):
+        answered = _raster_read(art_id)
+        sent = answered.headers.get("X-Curio-Raster", "")
+        geotiff = answered.content
+
+    assert reads.most_in_a_header("X-Curio-Raster") == FILLS_THE_RASTER_LINE
+    assert (answered.status_code, len(sent)) == (200, FILLS_THE_RASTER_LINE)
+    assert json.loads(sent) == described
+    with MemoryFile(geotiff) as memory, memory.open() as served:
+        assert (served.width, served.height) == (2, 2)
+
+
+def test_a_rasters_description_past_its_header_line_is_refused_in_words(workspace, monkeypatch):
+    art_id = _a_stored_raster(workspace)
+    _described_in(monkeypatch, FILLS_THE_RASTER_LINE + 1)
+    with _served(monkeypatch):
+        answered = _raster_read(art_id)
+        body = answered.json()
+
+    assert (answered.status_code, body["error"], body["message"]) == (400, "too-large", (
+        "This raster's X-Curio-Raster header takes more than 65,518 bytes, more than the sandbox sends "
+        "beside its GeoTIFF."
     ))
