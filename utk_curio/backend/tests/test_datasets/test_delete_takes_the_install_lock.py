@@ -14,7 +14,10 @@ dataset was gone.
 - a delete that cannot take the lock, its file finding no room, answers 200,
   saying the dataset is not gone and naming the folder it left, and the
   store keeps that folder whole, with its index row; what Curio made from
-  its files went first.
+  its files went first;
+- a start's drop of a dataflow's outputs or of the hosted guests' uploads
+  that meets a folder whose install lock an action holds waits for it, then
+  removes the folder.
 
 The interleaving is forced with events, and every wait is bounded, so a
 missing wait fails at an assertion and never hangs. The database is a file,
@@ -24,6 +27,7 @@ from __future__ import annotations
 
 import errno
 import io
+import json
 import os
 from pathlib import Path
 
@@ -177,3 +181,72 @@ def test_a_delete_removes_what_curio_made_again_under_the_install_lock(file_db_a
 
     assert _delete(file_db_app, dataset_id) == (200, True, "")
     assert held == [False, True], f"the install lock was held at each removal as {held}"
+
+
+#: A hosted guest's folder, named as ``visitor_copies.visitor_of`` names it.
+VISITOR = "v" + "0123456789abcdef" * 2
+
+#: What a start drops (``visitor_copies.drop_all``): the outputs a dataflow
+#: saved to the store, and the files the hosted guests uploaded.
+DROPS = ("a-dataflows-outputs", "the-hosted-guests-uploads")
+
+
+def _rows_folder(user_key: str, name: str) -> Path:
+    """The dataset folder *name* in the store of *user_key*: its manifest and
+    a CSV file of one row."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    folder = dataset_dir(user_key, name)
+    (folder / "data").mkdir(parents=True)
+    (folder / "data" / "rows.csv").write_bytes(PLAY_BYTES)
+    (folder / "manifest.json").write_text(json.dumps({
+        "id": name.split("@", 1)[0], "name": "Rows", "version": "1.0.0", "format": "csv",
+        "dataFile": "data/rows.csv", "compatibility": {"major": 1},
+    }), encoding="utf-8")
+    return folder
+
+
+@pytest.mark.parametrize("drop", DROPS)
+def test_a_starts_drop_that_meets_a_folders_install_lock_held_waits_and_removes_the_folder(file_db_app, drop):
+    """A start's drop of a dataflow's outputs or of the hosted guests'
+    uploads (``user_store.drop_dataflow_outputs``, ``drop_uploads``) that
+    meets a folder whose install lock an action holds, the store's listing
+    as it keeps a count in the folder's manifest among them, waits for the
+    action, as a delete does, then removes the folder and names none it
+    left."""
+    import threading
+
+    from utk_curio.backend.app.datasets.repositories import user_store
+
+    user_key = "7"
+    if drop == "a-dataflows-outputs":
+        folder = _rows_folder(user_key, f"{installer.computed_dataset_id('count', 'streets')}@1")
+        none_left: object = set()
+
+        def dropping():
+            return user_store.drop_dataflow_outputs(user_key, ["streets"])
+    else:
+        folder = _rows_folder(user_key, f"imported.{VISITOR}.x0123456789ab@1")
+        none_left = []
+
+        def dropping():
+            return user_store.drop_uploads(user_key)
+
+    def in_the_app():
+        with file_db_app.app_context():
+            return dropping()
+
+    threads: list = []
+    ended = threading.Event()
+    try:
+        with installer.output_install_lock(folder):
+            dropped = _start(threads, "drop", in_the_app, ended=ended)
+            # Time for a drop that takes no lock to remove the folder.
+            ended.wait(2)
+            while_held = (ended.is_set(), folder.is_dir())
+    finally:
+        _release_and_join(threads, threading.Event())
+
+    assert while_held == (False, True), "the drop removed the folder while an action held its install lock"
+    assert dropped == {"value": none_left}, dropped
+    assert not folder.exists(), "the drop left the folder"

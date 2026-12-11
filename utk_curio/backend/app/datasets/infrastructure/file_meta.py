@@ -328,11 +328,13 @@ def keep_counts(
     folder's install lock (``installer.output_install_lock``), which an
     install and a delete of the dataset, among others, hold while they
     make, replace or remove the folder, so none of them comes between the
-    manifest's read and its write. A drop of a dataflow's outputs or of a
-    hosted guest's uploads (``user_store.drop_dataflow_outputs``,
-    ``drop_uploads``) removes a folder without it: a folder removed after
-    the manifest's read is not made again (:func:`patch_manifest_file`).
-    The lock is taken only where it is free now
+    manifest's read and its write; so does a start's drop of a dataflow's
+    outputs or of a hosted guest's uploads (``user_store.drop_dataflow_outputs``,
+    ``drop_uploads``), which, as a delete does, removes the folder once more
+    where something stayed, such as a counts sidecar written beside its file
+    with no lock (:func:`count_once`, :func:`mark_count_owed`) as it was
+    removed. A folder removed after the manifest's read is not made again
+    (:func:`patch_manifest_file`). The lock is taken only where it is free now
     (``installer.output_install_lock_if_free``), so a listing waits for no
     action; with *wait*, an import's keep of the counts of the folder it
     made (``CatalogMutations._finish_imported``), it waits for the lock, as
