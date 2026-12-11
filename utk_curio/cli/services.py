@@ -28,7 +28,7 @@ from utk_curio.cli.logs import (
     log_warning,
     logger,
 )
-from utk_curio.common import backend_processes
+from utk_curio.common import backend_processes, env_flags
 from utk_curio.common.llm_endpoint import without_backend_only
 from utk_curio.common.node_code_environment import NODE_CODE_ENVIRONMENT
 from utk_curio.sandbox.isolation.lifecycle import backend_server_environment, server_environment
@@ -68,13 +68,13 @@ def start_frontend(host="localhost", port=8080, force_rebuild=False, no_server=F
 
     try:
 
-        if os.environ.get("CURIO_DEV") == "1":
+        if env_flags.flag("CURIO_DEV"):
 
             # --port pins the requested port; otherwise webpack-dev-server
             # auto-bumps to the next free port when ours is held. --host, as
             # for the page server below: with none it listens on every interface.
             start_cmd = ["npm", "run", "start", "--", "--port", str(port), "--host", listen]
-            if os.environ.get("CURIO_NO_OPEN"):
+            if env_flags.flag("CURIO_NO_OPEN"):
                 start_cmd.append("--no-open")
             elif listen != host:
                 # It opens the page at its --host: keep the origin the guides

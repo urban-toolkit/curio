@@ -10,6 +10,7 @@ import sys
 
 from utk_curio.cli.lifecycle import clean_shutdown, shell_required
 from utk_curio.cli.logs import COLOR_FRONTEND, log_error, log_info, log_warning
+from utk_curio.common import env_flags
 from utk_curio.common.autk_data_compiler import compiler_path
 from utk_curio.common.llm_endpoint import without_backend_only
 
@@ -306,7 +307,7 @@ def _frontend_must_build(force_rebuild=False) -> bool:
     runs npm.
     """
     return (
-        os.getenv("CURIO_DEV") == "1"
+        env_flags.flag("CURIO_DEV")
         or force_rebuild
         or _frontend_needs_build()
         or _frontend_tree_is_stale()

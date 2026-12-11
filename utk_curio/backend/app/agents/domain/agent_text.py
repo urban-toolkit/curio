@@ -46,7 +46,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from collections.abc import Mapping
 from functools import lru_cache
@@ -55,6 +54,7 @@ from types import MappingProxyType
 
 from utk_curio import shipped
 from utk_curio.backend.app.agents.domain import contracts, skills
+from utk_curio.common import env_flags
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +73,8 @@ SKILL_PREFIX = "skill:"
 #: A page's path in the base entry: segments of letters, digits, ``_``, ``.``
 #: and ``-``, none starting with a dot, ending in a ``.md`` file.
 _PAGE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\.md$")
-#: What ``curio.py start --dev`` sets for the processes it starts.
+#: What ``curio.py start --dev`` sets for the processes it starts, a flag read
+#: by the backend's rule (``env_flags.flag``).
 _DEV_ENV = "CURIO_DEV"
 #: A section's heading: ``## `` and its name, on a line of its own outside a
 #: fenced block.
@@ -181,7 +182,7 @@ def page_file(page: str) -> Path:
             f"{PAGE_PREFIX}{page} names no page of Curio's agent text; a curio: path is one of: "
             + ", ".join(PAGE_PREFIX + name for name in listed)
         )
-    outside = _leads_out(base, page) if os.environ.get(_DEV_ENV) == "1" else _leads_out_once(base, page)
+    outside = _leads_out(base, page) if env_flags.flag(_DEV_ENV) else _leads_out_once(base, page)
     if outside is not None:
         raise AgentTextError(f"{PAGE_PREFIX}{page} leads out of Curio's agent text, to {outside}")
     return base / page
@@ -307,7 +308,7 @@ def skill_text(name: str, including: tuple[str, ...] = ()) -> str:
         file = skills.shipped_skill_file(name)
     except skills.SkillError as exc:
         raise contracts.PromptTemplateError(f"{{{{skill:{name}}}}} cannot be read: {exc}") from None
-    if os.environ.get(_DEV_ENV) == "1":
+    if env_flags.flag(_DEV_ENV):
         return _render_skill(file, including).rstrip("\n")
     text = _TEXTS.get(file)
     if text is None:
@@ -321,7 +322,7 @@ def read(file: Path) -> str:
     ``curio.py start --dev`` it is rendered at each read, so an edit shows on
     the next run. A file the start-up render did not cover is rendered now
     and kept."""
-    if os.environ.get(_DEV_ENV) == "1":
+    if env_flags.flag(_DEV_ENV):
         return render(file)
     text = _TEXTS.get(file)
     if text is None:

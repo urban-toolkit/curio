@@ -22,6 +22,8 @@ import sys
 import time
 from typing import Any
 
+from utk_curio.common import env_flags
+
 REPO_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "..", "..")
 )
@@ -46,8 +48,9 @@ def out_dir() -> str:
 
 
 def _switch(name: str) -> bool:
-    """An on-by-default environment switch: ``0``, ``false``, ``no`` or ``off`` turn it off."""
-    return os.environ.get(name, "1").strip().lower() not in ("0", "false", "no", "off")
+    """An on-by-default environment switch: ``0``, ``false``, ``no`` or ``off``
+    turn it off, read by the backend's rule (``env_flags.flag``)."""
+    return env_flags.flag(name, True)
 
 
 def captions_on() -> bool:
@@ -476,7 +479,7 @@ def _h264_ffmpeg() -> str | None:
     whether ffmpeg happens to be installed, so "webm only" is a decision the
     caller makes and not an accident of the machine.
     """
-    if os.environ.get("CURIO_TOUR_MP4", "1").strip().lower() in ("0", "false", "no", "off"):
+    if not _switch("CURIO_TOUR_MP4"):
         return None
     return shutil.which("ffmpeg")
 

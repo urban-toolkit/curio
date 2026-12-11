@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import posixpath
 import re
 import unicodedata
@@ -42,6 +41,7 @@ from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code,
 from utk_curio.backend.app.execution.code_references import VEGA_LITE, normalize_widgets, widget_with_default
 from utk_curio.backend.app.projects import services as projects_services
 from utk_curio.backend.app.projects import shipped as projects_shipped
+from utk_curio.common import env_flags
 
 log = logging.getLogger(__name__)
 
@@ -109,7 +109,7 @@ _VERSION_RE = re.compile(r"@\d+$")
 _SEP = "\n\n"
 #: What ``curio.py start --dev`` sets: the agents' text is then rendered at
 #: each read (``agent_text.read``), and the worked examples are read at each
-#: call.
+#: call. A flag read by the backend's rule (``env_flags.flag``).
 _DEV_ENV = "CURIO_DEV"
 
 _warned_missing = False
@@ -375,7 +375,7 @@ def used_examples() -> list[Example]:
     shared: a caller reads them and never changes them."""
     folder = projects_shipped.examples_dir()
     index = _index_text()
-    if os.environ.get(_DEV_ENV) == "1":
+    if env_flags.flag(_DEV_ENV):
         return list(_read_used(folder, index))
     return list(_used_once(folder, index))
 

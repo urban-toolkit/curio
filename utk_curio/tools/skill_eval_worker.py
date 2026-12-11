@@ -122,7 +122,7 @@ from utk_curio.backend.app.agents.evaluation import run_context, skill_evals  # 
 from utk_curio.backend.app.agents.evaluation.report import scrub  # noqa: E402
 from utk_curio.backend.app.agents.infrastructure import provider_config, providers  # noqa: E402
 from utk_curio.backend.extensions import db  # noqa: E402
-from utk_curio.common import llm_endpoint  # noqa: E402
+from utk_curio.common import env_flags, llm_endpoint  # noqa: E402
 
 #: The base entry's page that holds the grader's words, and its two sections.
 GRADER_PAGE = "skill-evals.md"
@@ -1125,8 +1125,8 @@ def main(argv: list | None = None) -> int:
         return 2
     _quiet_logs(endpoint.secrets())
     results = Path(os.environ["CURIO_EVAL_RESULTS"])
-    stop_early = os.environ.get("CURIO_EVAL_FULL_TRIGGER_RUNS") != "1"
-    hand = os.environ.get("CURIO_EVAL_HAND") == "1"
+    stop_early = not env_flags.flag("CURIO_EVAL_FULL_TRIGGER_RUNS")
+    hand = env_flags.flag("CURIO_EVAL_HAND")
     worker = Worker(endpoint, results, stop_early=stop_early)
     protocol.write(json.dumps({"ready": True}) + "\n")
     for line in sys.stdin:

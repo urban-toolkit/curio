@@ -199,7 +199,7 @@ def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_
         os.environ["CURIO_NO_AUTH"] = "1"
         os.environ["CURIO_NO_PROJECT"] = "1" if no_project else "0"
 
-    hosted = os.environ["CURIO_NO_AUTH"] == "0"
+    hosted = not env_flags.flag("CURIO_NO_AUTH")
 
     # Node-execution isolation (utk_curio/sandbox/isolation/).
     #

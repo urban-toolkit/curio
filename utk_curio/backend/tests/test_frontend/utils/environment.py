@@ -110,9 +110,9 @@ def allow_guest_login_env() -> bool:
     cfg = _fetch_public_config()
     if cfg is not None:
         return bool(cfg.get("allow_guest_login"))
-    if "ALLOW_GUEST_LOGIN" in os.environ:
-        return env_flag("ALLOW_GUEST_LOGIN", False)
-    return os.environ.get("CURIO_ENV", "dev") != "prod"
+    # As the backend's settings read it (config.ALLOW_GUEST_LOGIN): on by
+    # default but in production.
+    return env_flag("ALLOW_GUEST_LOGIN", os.environ.get("CURIO_ENV", "dev") != "prod")
 
 
 def skip_project_page_env() -> bool:

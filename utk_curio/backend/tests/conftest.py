@@ -16,6 +16,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from utk_curio.common import env_flags
+
 _REPO_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "..")
 )
@@ -48,7 +50,7 @@ from . import parts as suite_parts  # noqa: E402
 apply_shard_env()
 
 _PERSISTENT_WS = os.environ.get("CURIO_TEST_WORKSPACE")
-_USE_EXISTING = os.environ.get("CURIO_E2E_USE_EXISTING")
+_USE_EXISTING = env_flags.flag("CURIO_E2E_USE_EXISTING")
 if _PERSISTENT_WS:
     os.makedirs(_PERSISTENT_WS, exist_ok=True)
     _TEST_WORKSPACE = os.path.abspath(_PERSISTENT_WS)
@@ -154,7 +156,7 @@ def _bootstrap_schemas() -> None:
 # ``prepare_backend_database`` has already migrated it, so this is redundant
 # even serially -- and under xdist it would run once in the controller and
 # once more in every worker, all against the same file.
-if not os.environ.get("CURIO_E2E_USE_EXISTING"):
+if not env_flags.flag("CURIO_E2E_USE_EXISTING"):
     _bootstrap_schemas()
 
 

@@ -1,11 +1,16 @@
 """The rule the backend's settings read a flag of the environment by
 (``config._env_flag``), and the launcher, the backend and the sandbox's
-reads read ``CURIO_TESTING`` by. The launcher's skip of the dependency
-install (``cli/dependencies._skip_dep_install``), the sandbox's check of a
-hosted launch (``sandbox/app/auth.hosted_mode``,
-``sandbox/isolation/mode.mode_from_environment``), the opt-in of a live
-evaluation (``agents/evaluation/live.require_opt_in``) and the e2e helpers'
-flags (``test_frontend/utils/environment.env_flag``) read theirs by it too.
+reads read ``CURIO_TESTING`` by. Every other reader of a flag in Curio's
+Python reads it by this rule too: the launcher's (``cli/``, ``main.py``),
+the servers' reloader switch, the sandbox's check of a hosted launch
+(``sandbox/app/auth.hosted_mode``,
+``sandbox/isolation/mode.mode_from_environment``), the agents' text under
+``--dev``, a package build's policy, the skills' evaluations and the test
+rigs'. A search of the code finds any reader that does not
+(``backend/tests/_support/flag_readers.py``), but for the flags of other
+programs, read by their word (``WERKZEUG_RUN_MAIN``, ``GITHUB_ACTIONS``),
+the package backend's worker entry, which has no Curio to import, and the
+e2e trace, which takes ``full`` too.
 
 A flag is on when its variable holds a word of :data:`YES`, and off when it
 holds one of :data:`NO`, whatever its case and the spaces around it; a

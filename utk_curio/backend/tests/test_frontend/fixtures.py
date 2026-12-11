@@ -16,6 +16,7 @@ try:  # POSIX only; the Windows branch of _terminate_process_tree never uses it.
 except ImportError:  # pragma: no cover - Windows
     SIGKILL = SIGINT
 from playwright.sync_api import Page
+from utk_curio.common import env_flags
 from . import diagnostics, stacks
 from .utils import (
     FrontendPage,
@@ -251,6 +252,38 @@ def _check_the_stack(backend_url: str) -> None:
                     pytrace=False)
 
 
+def _sign_in_and_project_args(env, stack: str) -> list[str]:
+    """What ``curio start`` is told of sign-in and projects for the stack
+    *stack* (``stacks.kind()``), started with the environment *env*:
+    ``--deploy`` and ``--testing`` unless ``CURIO_NO_AUTH`` is on or the stack
+    has no accounts, and ``--no-project`` where ``CURIO_NO_PROJECT`` is on or
+    the stack has no project. Both flags are read by the backend's rule
+    (``env_flags.flag``), off by default."""
+    # The E2E suite exercises the real signup / signin / guest flows, so the
+    # backend must run with user auth enabled. ``curio.py start`` defaults to
+    # ``CURIO_NO_AUTH=1`` (auto-guest mode, no login UI), which would send the
+    # browser straight to ``/projects`` and make every auth-gated test time
+    # out looking for ``Sign in`` / ``Create an account`` / ``Continue as
+    # Guest``. ``--deploy`` flips ``CURIO_NO_AUTH=0`` so the login UI renders;
+    # tests that opt out (e.g. ``test_frontend_server``) branch on
+    # ``auth_enabled_env()`` and will follow the no-auth path only when the
+    # caller sets ``CURIO_NO_AUTH=1`` in the pytest process env as well.
+    # A run that declares a stack without accounts (CURIO_E2E_STACK, stacks.py)
+    # gets one too.
+    args: list[str] = []
+    if not env_flags.flag("CURIO_NO_AUTH", env=env) and stack == "":
+        args.append("--deploy")
+        # Says out loud what this stack is. It puts the child on the test DB
+        # and mounts /api/testing/*, both of which the suite depends on, and
+        # it is the exemption that lets --deploy run without isolation -- on
+        # a developer's macOS laptop there is none to be had, and without it
+        # the child would refuse to start.
+        args.append("--testing")
+    if env_flags.flag("CURIO_NO_PROJECT", env=env) or stack == "no-project":
+        args.append("--no-project")
+    return args
+
+
 @pytest.fixture(scope="session")
 def curio_servers(session_app, request):
     """Start all Curio servers (backend, sandbox, frontend) together via curio start.
@@ -261,7 +294,7 @@ def curio_servers(session_app, request):
     ``CURIO_E2E_STACK`` declares (stacks.py), or every test that needs them
     fails saying what to set.
     """
-    if os.environ.get("CURIO_E2E_USE_EXISTING"):
+    if env_flags.flag("CURIO_E2E_USE_EXISTING"):
         servers = e2e_existing_servers()
         _check_the_stack(base_url(servers, "backend_port"))
         yield servers
@@ -315,29 +348,7 @@ def curio_servers(session_app, request):
     os.environ["CURIO_SANDBOX_TOKEN"] = sandbox_token
     env["CURIO_SANDBOX_TOKEN"] = sandbox_token
 
-    # The E2E suite exercises the real signup / signin / guest flows, so the
-    # backend must run with user auth enabled. ``curio.py start`` defaults to
-    # ``CURIO_NO_AUTH=1`` (auto-guest mode, no login UI), which would send the
-    # browser straight to ``/projects`` and make every auth-gated test time
-    # out looking for ``Sign in`` / ``Create an account`` / ``Continue as
-    # Guest``. ``--deploy`` flips ``CURIO_NO_AUTH=0`` so the login UI renders;
-    # tests that opt out (e.g. ``test_frontend_server``) branch on
-    # ``auth_enabled_env()`` and will follow the no-auth path only when the
-    # caller sets ``CURIO_NO_AUTH=1`` in the pytest process env as well.
-    # A run that declares a stack without accounts (CURIO_E2E_STACK, stacks.py)
-    # gets one too.
-    stack = stacks.kind()
-    extra_args: list[str] = []
-    if env.get("CURIO_NO_AUTH", "0") not in ("1", "true", "yes", "on") and stack == "":
-        extra_args.append("--deploy")
-        # Says out loud what this stack is. It puts the child on the test DB
-        # and mounts /api/testing/*, both of which the suite depends on, and
-        # it is the exemption that lets --deploy run without isolation -- on
-        # a developer's macOS laptop there is none to be had, and without it
-        # the child would refuse to start.
-        extra_args.append("--testing")
-    if env.get("CURIO_NO_PROJECT", "0") in ("1", "true", "yes", "on") or stack == "no-project":
-        extra_args.append("--no-project")
+    extra_args = _sign_in_and_project_args(env, stacks.kind())
     # Saving a node's output to the Data Catalog is opt-in per node by default
     # (#180). Several tests here are ABOUT that save - test_dataset_palette,
     # test_dataset_lineage_e2e, test_dataset_export all expect a computed dataset
@@ -608,7 +619,7 @@ def _clean_db(request, test_db_paths) -> None:
     """
     if skips_the_reset(getattr(request, "cls", None), request.fixturenames):
         return
-    if os.environ.get("CURIO_E2E_USE_EXISTING"):
+    if env_flags.flag("CURIO_E2E_USE_EXISTING"):
         _reset_db_via_http(_e2e_backend_base_url())
     else:
         _truncate_sqlite(test_db_paths["sqla"], _SQLA_MUTABLE_TABLES)
@@ -825,5 +836,5 @@ def loaded_workflow(
         request.cls.username = username
         yield
     os.unlink(seeded_tmp.name)
-    if os.environ.get("CURIO_PAUSE_AFTER"):
+    if env_flags.flag("CURIO_PAUSE_AFTER"):
         input("Tests done — press Enter to close the browser...")

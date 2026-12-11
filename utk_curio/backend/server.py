@@ -6,14 +6,15 @@ from utk_curio.backend import thread_stacks
 from utk_curio.backend.app import create_app
 from utk_curio.backend.app.collaboration import owner_guard
 from utk_curio.backend.config import CURIO_SEED_EXAMPLES
-from utk_curio.common import backend_processes
+from utk_curio.common import backend_processes, env_flags
 from utk_curio.common.request_deadline import RequestHeadDeadline
 
 
 def _uses_reloader():
     """Whether Werkzeug's reloader runs the backend: ``FLASK_USE_RELOADER``,
-    on unless it is "0"."""
-    return os.getenv('FLASK_USE_RELOADER', '1') != '0'
+    read by the rule the backend's settings read a flag by
+    (``env_flags.flag``), on by default."""
+    return env_flags.flag('FLASK_USE_RELOADER', True)
 
 
 #: Whether this process serves. Under the reloader the process the launcher
