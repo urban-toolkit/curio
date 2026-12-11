@@ -28,6 +28,7 @@ import pandas as pd
 import pytest
 
 from utk_curio import shipped
+from utk_curio.backend.tests._support.padded_zips import padded_zip
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import (
     auth_headers,
     create_project,
@@ -405,30 +406,6 @@ def test_a_bundle_zip_over_the_archive_caps_is_refused(client, user_and_token, m
     assert "more than 64 bytes" in error, error
 
 
-def _padded_zip(members: dict[str, str], listing: int) -> bytes:
-    """A zip holding *members*, then hidden empty files, which an import
-    skips, whose comments make its list of members (its central directory)
-    take *listing* bytes: 46 bytes a member, with its name and comment."""
-    sink = io.BytesIO()
-    with zipfile.ZipFile(sink, "w") as archive:
-        for name, text in members.items():
-            archive.writestr(name, text)
-        pad = listing - sum(46 + len(name.encode("utf-8")) for name in members)
-        count = -(-pad // (46 + 7 + 65_535))
-        each, extra = divmod(pad, count)
-        for index in range(count):
-            info = zipfile.ZipInfo(f".pad{index:03d}")
-            info.comment = b"x" * (each + (1 if index < extra else 0) - 46 - len(info.filename))
-            archive.writestr(info, b"")
-    body = sink.getvalue()
-    with zipfile.ZipFile(io.BytesIO(body)) as archive:
-        assert sum(
-            46 + len(info.filename.encode("utf-8")) + len(info.extra) + len(info.comment)
-            for info in archive.infolist()
-        ) == listing
-    return body
-
-
 def test_a_zip_is_opened_when_its_list_of_members_takes_at_most_1_mib(tmp_path, monkeypatch):
     """A zip whose list of members takes 1 MiB is opened
     (``safe_archive.open_zip``); one whose list takes a byte more is refused
@@ -437,10 +414,10 @@ def test_a_zip_is_opened_when_its_list_of_members_takes_at_most_1_mib(tmp_path, 
     from utk_curio.backend.app.common import safe_archive
     from utk_curio.backend.app.datasets.install import bundle_zip
 
-    at = _padded_zip({"trees.csv": CSV}, safe_archive.MAX_ZIP_DIRECTORY_BYTES)
+    at = padded_zip({"trees.csv": CSV}, safe_archive.MAX_ZIP_DIRECTORY_BYTES)
     past = tmp_path / "past.zip"
-    past.write_bytes(_padded_zip({"bundle.json": _bundle_json(_part()), "trees.csv": CSV},
-                                 safe_archive.MAX_ZIP_DIRECTORY_BYTES + 1))
+    past.write_bytes(padded_zip({"bundle.json": _bundle_json(_part()), "trees.csv": CSV},
+                                safe_archive.MAX_ZIP_DIRECTORY_BYTES + 1))
 
     with safe_archive.open_zip(io.BytesIO(at)) as opened:
         assert opened.read("trees.csv").decode("utf-8") == CSV
@@ -458,14 +435,15 @@ def test_a_zip_is_opened_when_its_list_of_members_takes_at_most_1_mib(tmp_path, 
 
 def test_a_zip_import_whose_list_of_members_takes_more_than_1_mib_is_refused_in_words(client, user_and_token):
     """A bundle zip whose list of members takes 1 MiB imports; one whose
-    list takes a byte more is refused in words that say so."""
+    list takes a byte more is refused in words that say so. The hidden empty
+    files that pad the list are skipped by an import."""
     from utk_curio.backend.app.common import safe_archive
 
     _, token = user_and_token
     members = {"bundle.json": _bundle_json(_part()), "trees.csv": CSV}
 
-    imported = _import(client, token, _padded_zip(members, safe_archive.MAX_ZIP_DIRECTORY_BYTES), "at.zip")
-    refused = _import(client, token, _padded_zip(members, safe_archive.MAX_ZIP_DIRECTORY_BYTES + 1), "past.zip")
+    imported = _import(client, token, padded_zip(members, safe_archive.MAX_ZIP_DIRECTORY_BYTES), "at.zip")
+    refused = _import(client, token, padded_zip(members, safe_archive.MAX_ZIP_DIRECTORY_BYTES + 1), "past.zip")
 
     assert imported.status_code == 201, imported.get_data(as_text=True)
     assert imported.get_json()["format"] == "bundle"

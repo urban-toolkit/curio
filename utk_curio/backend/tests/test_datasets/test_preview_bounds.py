@@ -4,7 +4,8 @@ Catalog's views and a Solve's first rows, and what each shows past it.
 - A CSV page reads the file's first 64 MiB (``preview.MAX_CSV_PAGE_BYTES``);
   its total is the row count the dataset's import recorded, and a file with
   none, a bundle's CSV part among them, counts the rows of those bytes, the
-  least it holds when it holds more (``totalAtLeast``).
+  least it holds when it holds more (``totalAtLeast``). A file in another
+  encoding than UTF-8 that holds more is read in its own.
 - A CSV file's first rows are read from its first MiB
   (``preview.MAX_CSV_FIRST_ROWS_BYTES``).
 - A bundle's preview reads the first page of each of its first 1,000 parts
@@ -394,6 +395,24 @@ def test_a_legacy_csv_page_guesses_its_encoding_from_the_bytes_around_its_first_
     assert page["rows"] == [{"name": "beta", "city": city}]
 
 
+def test_a_legacy_csv_page_cut_at_its_cap_is_read_in_its_encoding(tmp_path, monkeypatch):
+    """A CSV file in cp1252 that holds more than a page reads of it shows
+    its rows in their own characters. Read as UTF-8 first, the bytes a page
+    reads end on a whole character, so a byte among them that is not UTF-8
+    is not taken for a character the cap cut in two. Its é reads the same in
+    cp1252 and cp1250, either of which a guess from so few bytes may give."""
+    city = "Montr" + chr(0xE9) + "al"
+    path = tmp_path / "cities.csv"
+    path.write_bytes(f"name,city\nalpha,Chicago\nbeta,{city}\ngamma,Lima\n".encode("cp1252"))
+    # The page reads up to the middle of "gamma,Lima", which it leaves out.
+    monkeypatch.setattr(preview, "MAX_CSV_PAGE_BYTES", len(f"name,city\nalpha,Chicago\nbeta,{city}\nga"))
+
+    page = DatasetPreviewService().preview({"path": str(path), "format": "csv", "rowCount": 3}, row_limit=6)
+
+    assert page.get("unsupported") is not True, page.get("message")
+    assert page["rows"] == [{"name": "alpha", "city": "Chicago"}, {"name": "beta", "city": city}]
+
+
 def test_a_csv_files_first_rows_are_read_from_its_first_mib(tmp_path):
     """A Solve's first rows of a CSV file are read from its first MiB: a
     file of 1 MiB whose third row ends with its last byte gives three rows,
@@ -447,6 +466,33 @@ def test_the_first_rows_of_a_geojson_file_cut_short_raise_its_reads_refusal(tmp_
         DatasetPreviewService().first_rows(path, "geojson", limit=3, account=None)
 
     assert (caught.value.status, caught.value.code) == (500, "JSONDecodeError")
+
+
+def test_a_geojson_file_past_the_json_a_preview_reads_shows_why_in_words(tmp_path, monkeypatch):
+    """The page of a GeoJSON file that holds more JSON than a preview reads,
+    256 MiB (``file_meta.MAX_PARSED_COUNT_BYTES``), here a byte less than
+    the file, shows no rows and says so in words that name that limit. At
+    the limit it shows its page."""
+    from utk_curio.backend.app.datasets.infrastructure import file_meta
+    from utk_curio.common.json_zlib import MAX_JSON_BYTES
+
+    path = tmp_path / "stops.geojson"
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"stop": "alpha"}, "geometry": {"type": "Point", "coordinates": [0, 0]}},
+    ]}), encoding="utf-8")
+    size = path.stat().st_size
+    assert file_meta.MAX_PARSED_COUNT_BYTES == MAX_JSON_BYTES == 256 * MIB
+    service = DatasetPreviewService()
+
+    monkeypatch.setattr(file_meta, "MAX_PARSED_COUNT_BYTES", size)
+    at = service.preview({"path": str(path), "format": "geojson"}, row_limit=6)
+    monkeypatch.setattr(file_meta, "MAX_PARSED_COUNT_BYTES", size - 1)
+    past = service.preview({"path": str(path), "format": "geojson"}, row_limit=6)
+
+    assert at.get("unsupported") is not True, at.get("message")
+    assert [row["stop"] for row in at["rows"]] == ["alpha"]
+    assert (past["unsupported"], past["rows"]) == (True, [])
+    assert past["message"] == f"This dataset holds more than {size - 1} bytes of JSON, more than a preview reads."
 
 
 def _a_read_that_writes(monkeypatch, size: int, page: dict) -> None:
