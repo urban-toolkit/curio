@@ -396,6 +396,92 @@ def test_a_write_off_the_layout_whose_doc_cannot_write_first_writes_nothing(room
     assert _code(room.on_disk()["dataflow"]) == "# typed\nx = 1\n"
 
 
+def test_a_write_off_the_layout_lands_when_the_typing_cannot_become_a_point(room, alone, monkeypatch):
+    """alice's typing under way cannot be made a point as the doc is let go
+    (the history's file cannot be written, say): the writer's write lands all
+    the same, with what she typed, as a doc that closes goes all the same."""
+    from utk_curio.backend.app.collaboration import history
+
+    spec = _read(room)
+    alice = room.tab("alice")
+    alice.sync()
+    alice.edit(_type("# typed\n"))
+    _node(spec["dataflow"], "chart")["place"] = "here"
+    close_typing = history.close_typing
+
+    def unwritable(*args, **kwargs):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(history, "close_typing", unwritable)
+    written = _writes(room, spec)
+    monkeypatch.setattr(history, "close_typing", close_typing)
+
+    assert alone == ["solve"] and written.wrote, (alone, written)
+    on_disk = room.on_disk()["dataflow"]
+    assert (_code(on_disk), _node(on_disk, "chart")["place"]) == ("# typed\nx = 1\n", "here"), on_disk
+    assert not room.docs.is_open(room.project_id), "the doc whose typing could not be a point stayed open"
+
+
+def test_a_write_off_the_layout_lets_another_accounts_doc_by_its_id_go_writing_nothing(room, alone, monkeypatch):
+    """A doc open under the dataflow's id for another account's dataflow, as
+    only tests reuse an id, is not this dataflow's: a write to the file alone
+    lets it go writing nothing, as a doc's open lets it go (``_held``)."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = _read(room)
+    assert not room.docs.is_open(room.project_id), "a doc of the dataflow was open before the test's"
+    _node(spec["dataflow"], "chart")["place"] = "here"
+    bobs = dataflow_docs._OpenDoc(room.project_id, str(room.users["bob"].id))
+    with dataflow_docs._lock:
+        dataflow_docs._docs[room.project_id] = bobs
+    flushed: list = []
+    flush = dataflow_docs._flush
+
+    def recorded(entry):
+        flushed.append(entry)
+        return flush(entry)
+
+    monkeypatch.setattr(dataflow_docs, "_flush", recorded)
+    written = _writes(room, spec)
+
+    assert alone == ["solve"] and written.wrote, (alone, written)
+    assert flushed == [], "the write wrote another account's doc"
+    assert bobs.closed and not room.docs.is_open(room.project_id), "another account's doc stayed open"
+    assert _node(room.on_disk()["dataflow"], "chart")["place"] == "here"
+
+
+def test_a_doc_a_tab_opened_during_a_write_off_the_layout_goes_once_it_is_written(room, alone, monkeypatch):
+    """A tab that starts while a write to the file alone holds no doc opens
+    one from the file as it was (a doc's open takes no spec lock). Once the
+    write has put a field the layout has no place for in the file, that doc
+    goes, writing nothing: its next write would put back over the file what
+    it holds, the writer's change and the field left out. The next tab's
+    start is refused, as no doc can be built from the file."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = _read(room)
+    _node(spec["dataflow"], "chart").update({"place": "here", "content": '{"mark": "bar"}'})
+    drop_pointer = dataflow_docs._drop_pointer
+    opened: list = []
+
+    def a_tab_starts(*args, **kwargs):
+        drop_pointer(*args, **kwargs)
+        if not opened:
+            with dataflow_docs._held(room.project_id, room.owner_key) as entry:
+                opened.append(entry)
+
+    monkeypatch.setattr(dataflow_docs, "_drop_pointer", a_tab_starts)
+    written = _writes(room, spec)
+    monkeypatch.setattr(dataflow_docs, "_drop_pointer", drop_pointer)
+
+    assert alone == ["solve"] and written.wrote, (alone, written)
+    assert opened and opened[0].closed, "the doc a tab opened during the write stayed open"
+    refused = room.tab("bob").sync()
+    assert (refused["ok"], refused.get("error")) == (False, "unmappable"), refused
+    chart = _node(room.on_disk()["dataflow"], "chart")
+    assert (chart["place"], chart["content"]) == ("here", '{"mark": "bar"}'), chart
+
+
 def test_a_put_keeps_a_node_added_after_what_it_read(room, alone):
     """The whole-dataflow PUT makes the file match what it sends from what it
     read (``put``'s *over*): a node alice added after that read stays, as in
