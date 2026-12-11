@@ -590,6 +590,55 @@ def test_what_past_runs_left_that_stays_is_named_with_why_and_the_accounts_go_on
     assert not old_folders.mark().exists()
 
 
+def test_a_start_goes_on_past_a_temporary_folder_it_cannot_list_and_is_not_over(old_folders, monkeypatch, capsys):
+    """A temporary folder that cannot be listed now, however it is listed,
+    keeps what past runs left in it, and keeps the mark from being written:
+    the start's log names the folder, while the past run's folder in
+    ``exec-scratch`` goes and each account's folder is handed over all the
+    same. The next start, which lists it, removes what is left and writes
+    the mark."""
+    from utk_curio.backend.tests._support import folder_links
+    from utk_curio.sandbox.isolation import exec_folders
+
+    past = old_folders.own(old_folders.scratch / "exec-1a2b3c4d", 0o700, folder=True)
+    left = old_folders.temporary / "past-run.txt"
+    left.write_text(CANARY)
+    old_folders.own(left, 0o644)
+    old_folders.file("41", "notes.txt")
+    temporary = os.path.realpath(old_folders.temporary)
+    whole = exec_folders.Folder.entries
+
+    with monkeypatch.context() as refusing:
+        refused = folder_links.cannot_list(
+            refusing, old_folders.temporary.name, errno.EIO, within=old_folders.temporary.parent,
+        )
+
+        def entries(folder):
+            if os.path.realpath(folder.path) == temporary:
+                refused.append(folder.path)
+                raise OSError(errno.EIO, os.strerror(errno.EIO), folder.path)
+            return whole(folder)
+
+        refusing.setattr(exec_folders.Folder, "entries", entries)
+        _start(old_folders)
+
+    assert refused, "the temporary folder was never listed"
+    assert _owner_and_mode(old_folders.path("41")) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert not os.path.lexists(past)
+    assert left.is_file()
+    assert not old_folders.mark().exists()
+    said = capsys.readouterr().err
+    assert f"what past runs left in {old_folders.temporary} could not all be read or removed:" in said, said
+    assert (
+        "the hand-over is not over: 1 folder(s) where what past runs left could not all be read or removed;"
+    ) in said, said
+
+    _start(old_folders)
+
+    assert not os.path.lexists(left)
+    assert old_folders.mark().is_file()
+
+
 def test_the_start_writes_how_far_it_has_come_while_it_runs_and_keeps_every_line(old_folders, monkeypatch):
     """While the start's pass runs, a line in ``exec-scratch`` says how far
     it has come, the accounts walked of how many among it, for the deploy's

@@ -55,7 +55,9 @@ is left as it is, and named in the log. Once every account is done and
 nothing past runs left stays, the mark :data:`MARK` says so, and later
 starts do nothing; until then each start tries again what is left, and its
 log names each account and each entry of past runs that keeps the mark from
-being written, and why.
+being written, and why, and each folder where what past runs left could not
+all be listed, read or removed, while the pass goes on past it
+(:func:`_remove_leftovers`).
 """
 
 from __future__ import annotations
@@ -149,6 +151,7 @@ class _Pass:
         self.copying = 0
         self.removed = 0
         self.not_removed = []
+        self.not_read = []
         self.left = {}
         self.other_names = []
         self.to_walk = None
@@ -297,7 +300,7 @@ def _the_pass(base, scratch, execution_uid, temporary_folders, done: _Pass) -> b
                 done.accounts += 1
             except OSError as error:
                 done.left[key] = _words(error)
-    finished = not done.left and not done.not_removed
+    finished = not done.left and not done.not_removed and not done.not_read
     if finished:
         _write_mark(base, done)
     _tell(scratch, done)
@@ -309,41 +312,56 @@ def _remove_leftovers(base, execution_uid, temporary_folders, done: _Pass) -> No
     account in ``exec-scratch``, *base*, and its entries at the top of each
     of *temporary_folders*, by descriptor: no run is held as the sandbox
     starts, and where each account runs as a system account of its own no
-    process runs as the execution account itself (``accounts.py``)."""
-    _remove_entries_of(base, execution_uid, done, prefixes=PAST_RUNS)
+    process runs as the execution account itself (``accounts.py``). Each
+    folder is opened, listed and gone through by a sweep of its own
+    (``exec_folders.Sweep``), which goes on past what it cannot open, list,
+    read or remove: a folder where it counted any is put in the pass's
+    ``not_read``, which keeps :data:`MARK` from being written, and the next
+    start tries it again
+    (``test_a_start_goes_on_past_a_temporary_folder_it_cannot_list_and_is_not_over``).
+    A temporary folder that is not there is left out and counts nothing."""
+    sweep = exec_folders.Sweep()
+    _remove_entries_of(base, execution_uid, done, prefixes=PAST_RUNS, sweep=sweep)
+    if sweep.unread[0]:
+        done.not_read.append(base.path)
     for path in temporary_folders:
-        try:
-            folder = exec_folders.open_base(path)
-        except OSError:
-            continue  # no such folder on this system
-        with folder:
-            _remove_entries_of(folder, execution_uid, done)
+        sweep = exec_folders.Sweep()
+        folder = sweep.opened(exec_folders.open_base, path)
+        if folder:
+            with folder:
+                _remove_entries_of(folder, execution_uid, done, sweep=sweep)
+        if sweep.unread[0]:
+            done.not_read.append(path)
 
 
-def _remove_entries_of(folder, owner, done: _Pass, *, prefixes=None) -> None:
+def _remove_entries_of(folder, owner, done: _Pass, *, prefixes=None, sweep) -> None:
     """Remove each entry of *folder* that *owner* owns, of those whose names
-    start with *prefixes* when it is given, and put in the pass's
-    ``not_removed`` each that stays, with why (:func:`_why_it_stays`). The
-    pass *done* tells how far it has come between the entries it reads, and
-    between those it removes inside each folder it removes."""
-    for entry in folder.entries():
+    start with *prefixes* when it is given, through *sweep*
+    (``exec_folders.Sweep``), and put in the pass's ``not_removed`` each that
+    stays with no error, with why (:func:`_why_it_stays`). Its names are read
+    whole before any goes, so no removal makes the listing skip one. What the
+    sweep cannot list, read or remove it counts, and the pass goes on to the
+    next entry. The pass *done* tells how far it has come between the
+    entries it reads, and between those it removes inside each folder it
+    removes."""
+    with contextlib.closing(sweep.listed(folder)) as listing:
+        names = sorted(entry.name for entry in listing)
+    for name in names:
         done.tick()
-        if prefixes is not None and not entry.name.startswith(prefixes):
+        if prefixes is not None and not name.startswith(prefixes):
             continue
-        try:
-            status = entry.stat(follow_symlinks=False)
-        except OSError:
-            continue  # gone since it was listed
-        if status.st_uid != owner:
-            continue
-        if folder.remove(entry.name, each=done.tick):
+        status = sweep.status(folder, name)
+        if not status or status.st_uid != owner:
+            continue  # gone since it was listed, not read now (counted), or another owner's
+        unread = sweep.unread[0]
+        if sweep.removed(folder, name, each=done.tick):
             done.removed += 1
-            continue
-        why = _why_it_stays(folder, entry.name)
-        if why is None:
-            done.removed += 1
-        else:
-            done.not_removed.append((folder.at(entry.name), why))
+        elif sweep.unread[0] == unread:
+            why = _why_it_stays(folder, name)
+            if why is None:
+                done.removed += 1
+            else:
+                done.not_removed.append((folder.at(name), why))
 
 
 def _why_it_stays(folder, name) -> str | None:
@@ -351,8 +369,12 @@ def _why_it_stays(folder, name) -> str | None:
     ``exec_folders.Folder.remove`` has emptied it, in the log's words: what
     removing it once more says, and for a folder that still holds something,
     that a removal goes no deeper than ``exec_folders.DEPTH`` folders and
-    never into another filesystem. None when it is gone now."""
-    status = folder.stat_entry(name)
+    never into another filesystem, or what reading its status says. None
+    when it is gone now."""
+    try:
+        status = folder.stat_entry(name)
+    except OSError as error:
+        return error.strerror or str(error)
     if status is None:
         return None
     try:
@@ -709,7 +731,8 @@ def _tell(scratch, done: _Pass) -> None:
     """Tell what the pass *done* in ``exec-scratch``, at the path *scratch*,
     did and left (:meth:`_Pass.tell`): each account it left and each entry
     of past runs it could not remove, with why, at most :data:`NAMED` of
-    those, and what keeps :data:`MARK` from being written. It tells how far
+    those, each folder where what past runs left could not all be read or
+    removed, and what keeps :data:`MARK` from being written. It tells how far
     it has come (:meth:`_Pass.tick`) before each line that names an account
     it left."""
     for key, why in sorted(done.left.items()):
@@ -727,11 +750,18 @@ def _tell(scratch, done: _Pass) -> None:
         done.tell(f"{path}, left by a past run, could not be removed ({why})")
     if len(done.not_removed) > NAMED:
         done.tell(f"{len(done.not_removed) - NAMED} more entries left by past runs could not be removed")
+    for path in done.not_read:
+        done.tell(
+            f"what past runs left in {path} could not all be read or removed: the folder, or an entry in it, "
+            "could not be opened, listed, read or removed now"
+        )
     holding = []
     if done.left:
         holding.append(f"{len(done.left)} account(s) not handed over")
     if done.not_removed:
         holding.append(f"{len(done.not_removed)} entr(ies) left by past runs not removed")
+    if done.not_read:
+        holding.append(f"{len(done.not_read)} folder(s) where what past runs left could not all be read or removed")
     if holding:
         done.tell(
             f"the hand-over is not over: {' and '.join(holding)}; each start tries them again, and writes "

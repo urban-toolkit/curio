@@ -1787,8 +1787,9 @@ Five design points worth knowing:
   folder, the opening of the runs' folders saved outputs record to the
   editors each account invited, by a save and by the look that lists the
   accounts' stores, looks whether each account's folder is its own and
-  reads those records, and the storage tab's walk open, list, read the
-  status of, read, change and remove what they go through by an
+  reads those records, the start's removal of what past runs left, and the
+  storage tab's walk open, list, read the status of, read, change and
+  remove what they go through by an
   `exec_folders.Sweep`, as does each walk by `exec_folders.walk`; the
   folder a request's walk starts from is opened by the request, which
   answers for it. The sweep answers read, gone or not read, counts what it
@@ -1855,7 +1856,11 @@ Five design points worth knowing:
   wait for a healthy stack reads, and each line it says is added to
   `exec-scratch/.accounts.log`, which no start empties, where each account
   and each entry of past runs that keeps the pass from being over is named,
-  with why. `exec-scratch/.accounts`, written once every account is done and
+  with why. A folder where what past runs left cannot all be listed, read or
+  removed now is named there too, and keeps the pass from being over, while
+  the pass goes on to the rest and the accounts
+  (`test_a_start_goes_on_past_a_temporary_folder_it_cannot_list_and_is_not_over`).
+  `exec-scratch/.accounts`, written once every account is done and
   nothing past runs left stays, says no later start needs to. A request that
   meets an account's folder before its hand-over
   (`exec_folders.NotHandedOver`), while a start's pass runs or after one

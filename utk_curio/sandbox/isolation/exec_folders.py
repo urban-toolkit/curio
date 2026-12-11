@@ -1663,14 +1663,15 @@ class Sweep:
             return False
         return changed
 
-    def removed(self, folder, name) -> bool:
+    def removed(self, folder, name, *, each=None) -> bool:
         """Whether *name* of *folder* is gone once removed with everything
-        in it, wherever it leads (:meth:`Folder.remove`), looked up again
+        in it, wherever it leads (:meth:`Folder.remove`, which calls *each*,
+        when given, before each entry in it goes), looked up again
         (:meth:`status`), as a removal leaves what it cannot remove without
         raising: False while it stays, and when the removal or the look-up
         meets an error, which counts as :class:`Sweep` says."""
         try:
-            folder.remove(name)
+            folder.remove(name, each=each)
         except FileNotFoundError:
             pass  # gone already, or while it was removed
         except OSError as error:
