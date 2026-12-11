@@ -383,6 +383,41 @@ def test_a_node_field_named_like_a_doc_key_is_refused():
         _round_trip({"nodes": [{"id": "n", "type": "t", "place": "here"}], "edges": []})
 
 
+def test_a_node_field_named_like_a_doc_key_is_held_escaped_and_named_back():
+    """A write to the file alone builds a doc of its own of a dataflow the
+    layout has no place for (``dataflow_docs._without_doc``). Each node field
+    the layout gives a node for something else, and each that starts with
+    the escape, takes the escape before its name: the doc holds the node, no
+    two of its fields share a name, and the escape taken off gives the
+    dataflow back as it was, each field in its place. No key of the layout's
+    starts with the escape, and the dataflow escaped is left as it was."""
+    import copy
+
+    from utk_curio.backend.app.collaboration import doc_mapping
+
+    escape = doc_mapping.ESCAPE
+    taken = sorted(doc_mapping.NODE_DOC_KEYS - set(doc_mapping.LAYOUT["node"]))
+    assert "place" in taken and "widgets" in taken, taken
+    layout_keys = [*doc_mapping.NODE_DOC_KEYS, *doc_mapping.LAYOUT["node"], *doc_mapping.LAYOUT["node"].values()]
+    assert not [key for key in layout_keys if key.startswith(escape)], layout_keys
+    node = {"id": "n", "type": "t", "content": "x = 1\n", **{name: [name] for name in taken},
+            escape + "place": "once", escape * 2 + "place": "twice", escape: "alone", "goal": "g"}
+    dataflow = {"nodes": [node, {"id": "m", "type": "t", "x": 4}], "edges": [], "name": "x"}
+    kept = copy.deepcopy(dataflow)
+    assert not doc_mapping.mappable(dataflow)
+
+    escaped = doc_mapping.escaped(dataflow)
+
+    assert dataflow == kept, "escaping changed the dataflow it was handed"
+    assert doc_mapping.mappable(escaped)
+    assert len(escaped["nodes"][0]) == len(node), escaped["nodes"][0]
+    _doc, back = _round_trip(escaped)
+    named_back = doc_mapping.unescaped(back)
+    assert _text(named_back) == _text(dataflow)
+    assert list(doc_mapping.unescaped(escaped)["nodes"][0]) == list(node), "a field moved"
+    assert doc_mapping.unescaped(escaped) == dataflow
+
+
 def test_a_value_left_without_its_json_text_is_read_as_written():
     """A writer that skips the JSON text (none should) does not stop a read."""
     from pycrdt import Map
