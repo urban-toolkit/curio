@@ -76,6 +76,9 @@ MODULES = (MEDIA_DIRS, CACHE, STORAGE, KEPT)
 #: The functions of the reach, by module and name, with what each does.
 REACH = {
     (KEPT, "sweep_kept_media"): "the sweep of old runs' folders, then of the thumbnails of gone runs",
+    (KEPT, "forget_kept_media"): "the removal of the runs' folders that the kept outputs that went named",
+    (KEPT, "forget_unnamed_media"): "the removal of the runs' folders a deleted saved output recorded",
+    (MEDIA_DIRS, "forget_kept"): "the removal of the runs' folders no output names any more, and their thumbnails",
     (MEDIA_DIRS, "_accounts"): "the accounts whose media folders the sweep lists",
     (MEDIA_DIRS, "_homes"): "the folders of a media folder that hold runs' folders, the hosted guests' among them",
     (MEDIA_DIRS, "run_folders"): "each run's folder of each account's media folder",
@@ -120,7 +123,7 @@ STARTS = {
 OPENERS = frozenset({
     "open_base", "folders_in", "users_folder", "account_folder", "account_own_folder",
     "media_folder", "media_file_status", "open_media_file", "_open_media", "_folder_of", "_open_homes",
-    "_remove_in", "_removed_in", "objects_dir",
+    "_removed_in", "objects_dir",
 })
 
 #: The functions of the choke point's module that walk or list a folder
@@ -146,17 +149,19 @@ OUTSIDE = {
     (CACHE, "cached_file"): "names the path of one cached file for a node's run, looked up by its name",
     (CACHE, "cached_names"): "looks up one cached file by its name for a request",
     (CACHE, "objects_dir"): "makes the folder of a collection's cached files and names its path for a node's run",
-    (MEDIA_DIRS, "_folder_of"): "reaches one folder by its names for the removals by name",
-    (MEDIA_DIRS, "_open_homes"): "the folders that hold runs' folders, for the removals by name",
-    (MEDIA_DIRS, "_open_media"): "opens an account's media folder for the removals by name",
-    (MEDIA_DIRS, "_remove_in"): "removes the entries a removal by name names from one folder",
+    (MEDIA_DIRS, "_folder_of"): "reaches one folder by its names for a deleted dataset's removal",
+    (MEDIA_DIRS, "_open_homes"): "the folders that hold runs' folders, for a deleted dataset's removal",
+    (MEDIA_DIRS, "_open_media"): "opens an account's media folder for the start's removal of the guests' folders",
     (MEDIA_DIRS, "_removed_in"): "removes a deleted dataset's files from one folder",
-    (MEDIA_DIRS, "forget_kept"): (
-        "removes the runs' folders, and their thumbnails, that its caller names: a kept output's end, a Data "
-        "Catalog delete or a viewer's step"
+    (MEDIA_DIRS, "forget_media"): (
+        "removes what a delete, or the start's drop of the hosted guests' uploads, names: one dataset's cached "
+        "files and what runs derived of it. A failure there is that caller's answer: a delete answers 503 and "
+        "keeps the dataset, and the start's drop keeps the upload for its next start"
     ),
-    (MEDIA_DIRS, "forget_media"): "removes a deleted dataset's cached files and what runs derived of it",
-    (MEDIA_DIRS, "forget_visitors"): "removes the hosted guests' folders as the server starts",
+    (MEDIA_DIRS, "forget_visitors"): (
+        "removes the one folder the server's start names, the hosted guests': a failure there is the start's, "
+        "which logs it and removes the folder at its next start"
+    ),
     (MEDIA_DIRS, "handed_over"): "looks whether an account's folder is its own yet, for a request",
     (MEDIA_DIRS, "media_file_status"): "looks up one file by its names for a request",
     (MEDIA_DIRS, "media_folder"): "opens an account's media folder, or a folder in it, by its names: an opener",

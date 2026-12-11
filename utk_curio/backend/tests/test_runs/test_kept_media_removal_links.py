@@ -12,7 +12,9 @@ read so, and the sweep then keeps it; the sweep goes on past the folder of
 the accounts' folders, an account's media folder, or a folder in it that
 holds runs' folders, a hosted guest's among them, that it cannot open or
 list, keeping the runs' folders it did not list, and past a run's folder it
-cannot remove, keeping it; a gone run's thumbnails are found by its name,
+cannot remove, keeping it; so does the removal of runs' folders no output
+names any more, past a hosted guest's it cannot read; a gone run's
+thumbnails are found by its name,
 those of a run it cannot look up stay while the pass goes on to the next
 account, and none goes while the account's folder is not its own yet."""
 
@@ -674,6 +676,43 @@ def test_the_sweep_goes_on_past_a_hosted_guest_whose_runs_folders_it_cannot_read
     assert not os.path.lexists(later), "the sweep stopped before the next guest's run's folder"
     assert warned == [(1,)], f"the sweep's log did not say it could not read one folder: {warned}"
     assert gone == 1, gone
+
+
+@pytest.mark.parametrize("where", [
+    pytest.param("its-runs-folders-open", id="its-folder-of-runs-folders-refused"),
+    pytest.param("its-runs-folders-look-up", id="its-runs-folder-refused-its-look-up"),
+])
+def test_the_removal_of_runs_folders_goes_on_past_a_hosted_guest_it_cannot_read(confined, monkeypatch, where):
+    """Two hosted guests of an account each hold a run's folder that no
+    output names any more, the first listed before the second, and the
+    account holds the thumbnails of both runs. Removed as the kept outputs
+    that named them go, while the first guest's folder of runs' folders
+    cannot be opened, or its run's folder cannot be looked up by its name,
+    which its removal asks first, each refused: the first guest's run's
+    folder stays as it was, and the removal goes on to the second guest,
+    whose run's folder goes, and to the thumbnails, which go for both runs.
+    Its log says once that it could not read one folder."""
+    from utk_curio.backend.app.runs import kept
+
+    first = _an_old_run(_media(), "visitors", VISITOR, "kept", GUESTS_RUN)
+    later = _an_old_run(_media(), "visitors", LATER_VISITOR, "kept", LATER_GUESTS_RUN)
+    thumbnails = [_thumbnails(KEY, run) for run in (GUESTS_RUN, LATER_GUESTS_RUN)]
+    before = snapshot(first)
+    _listed_by_name(monkeypatch, _media() / "visitors")
+    if where == "its-runs-folders-open":
+        met = folder_links.cannot_open(monkeypatch, "kept", errno.EACCES, within=first.parents[1])
+    else:
+        met = folder_links.cannot_look_up(monkeypatch, GUESTS_RUN, within=first.parent)
+    warned = []
+    monkeypatch.setattr(kept.log, "warning", lambda message, *args: warned.append(args))
+
+    kept.forget_kept_media([("a-dataflow", KEY, {GUESTS_RUN, LATER_GUESTS_RUN})])
+
+    assert met, "the removal met no guest's folder it could not read"
+    assert not os.path.lexists(later), "the removal stopped before the next guest's run's folder"
+    assert snapshot(first) == before, "the removal changed a run's folder it could not read"
+    assert [os.path.lexists(folder) for folder in thumbnails] == [False, False], "a run's thumbnails stayed"
+    assert warned == [(1,)], f"the removal's log did not say once that it could not read one folder: {warned}"
 
 
 def test_the_sweep_goes_on_when_the_folder_of_the_accounts_cannot_be_listed(confined, monkeypatch):

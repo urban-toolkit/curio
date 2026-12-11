@@ -35,10 +35,10 @@ runs work in (``exec_folders.prepare_visitors_work``).
 A run's folder goes once no kept output and no saved output names it
 (:func:`forget_kept`, ``runs/kept.py``), or once nothing has been written in
 it for the days a kept output lives when nothing ever named it
-(``kept.sweep_kept_media``), and its thumbnails go with it. That sweep
-opens, lists, reads the status of and removes what it goes through by an
-``exec_folders.Sweep``: what it cannot read stays, counted, and it goes on to
-the next guest and the next account.
+(``kept.sweep_kept_media``), and its thumbnails go with it. Both open,
+list, read the status of and remove what they go through by an
+``exec_folders.Sweep``: what they cannot read stays, counted, and they go on
+to the next guest and the next account.
 """
 
 from __future__ import annotations
@@ -238,24 +238,15 @@ def _folder_of(folder, names):
         return None
 
 
-def _remove_in(folder, names, entries) -> None:
-    """Remove each of *entries*, with everything in it, from the folder
-    *names* of the folder *folder*, by descriptor; nothing when that folder
-    is not there or not reached without following a link."""
-    inside = _folder_of(folder, names)
-    if inside is None:
-        return
-    with inside:
-        for entry in entries:
-            inside.remove(entry)
-
-
 def _removed_in(folder, names, entries) -> None:
-    """:func:`_remove_in` for :func:`forget_media`, which raises OSError
-    when one of *entries* is still there once removed: a removal leaves what
-    it cannot remove without raising (``exec_folders.Folder.remove``), whose
-    False also means the entry was gone already, so the entry is looked up
-    again (``exec_folders.Folder.stat_entry``)."""
+    """Remove each of *entries*, with everything in it, from the folder
+    *names* of the folder *folder*, by descriptor, for :func:`forget_media`;
+    nothing when that folder is not there or not reached without following
+    a link. Raises OSError when one of *entries* is still there once
+    removed: a removal leaves what it cannot remove without raising
+    (``exec_folders.Folder.remove``), whose False also means the entry was
+    gone already, so the entry is looked up again
+    (``exec_folders.Folder.stat_entry``)."""
     inside = _folder_of(folder, names)
     if inside is None:
         return
@@ -454,31 +445,56 @@ def kept_media_name(session_id: str) -> str:
     return "k" + hashlib.sha256(f"curio-kept-media:{session_id}".encode("utf-8")).hexdigest()[:32]
 
 
-def forget_kept(user_key: str, names) -> None:
+def forget_kept(user_key: str, names, *, sweep=None) -> None:
     """Remove the runs' folders *names* (:func:`kept_media_name`) in
     *user_key*'s media folder, the account's and each hosted guest's of each
     name, with what the runs derived and the thumbnails drawn of it
     (``media.thumbnail``): no kept output and no saved output names them any
-    more, or their run kept none (``runs/kept.py``). The runs' folders go by
-    descriptor, following no link (:func:`media_folder`)."""
-    import shutil
-
+    more, or their run kept none (``runs/kept.py``). Opened, listed and
+    removed by *sweep* (``exec_folders.Sweep``, one of its own when none is
+    given), by descriptor, following no link (:func:`media_folder`): the
+    media folder, the hosted guests' folder (:func:`_homes`), each folder of
+    runs' folders, the stores' folder and each collection's folder of
+    thumbnails. A folder on the way it cannot open or list, a hosted guest's
+    among them, and a run's folder or a folder of thumbnails it cannot
+    remove, count in *sweep* and stay as they are, and the removal goes on to
+    the next guest and the next collection
+    (``test_the_removal_of_runs_folders_goes_on_past_a_hosted_guest_it_cannot_read``).
+    The thumbnails of each name go from each collection's folder of
+    thumbnails it reads, whether or not its run's folder was read."""
+    from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
 
     wanted = sorted({name for name in names or () if isinstance(name, str) and KEPT_NAME_RE.match(name)})
     if not wanted:
         return
-    media = _open_media(user_key)
-    if media is not None:
-        with media:
-            for home in _open_homes(media):
-                _remove_in(media, [*home, KEPT_MEDIA], wanted)
-    cache = users_base() / user_key_segment(user_key) / "media-cache"
-    if cache.is_dir():
-        for dataset in cache.iterdir():
-            if dataset.is_dir():
+    key = user_key_segment(user_key)
+    sweep = exec_folders.Sweep() if sweep is None else sweep
+    media = sweep.opened(media_folder, key)
+    if media:
+        with media, contextlib.closing(_homes(sweep, media)) as homes:
+            for home in homes:
+                runs = sweep.reached(media, [*home, KEPT_MEDIA])
+                if not runs:
+                    continue  # no runs' folders there, or a folder not read: the next guest
+                with runs:
+                    for name in wanted:
+                        sweep.removed(runs, name)
+    stores = sweep.opened(exec_folders.open_base, users_base())
+    if not stores:
+        return  # no stores yet, or their folder is not read: no thumbnails go
+    with stores:
+        cache = sweep.reached(stores, [key, "media-cache"])
+    if not cache:
+        return  # no thumbnails, or their folder is not read
+    with cache:
+        for dataset in sweep.folder_names(cache):
+            folder = sweep.reached(cache, [dataset])
+            if not folder:
+                continue  # gone, or not read: its thumbnails stay
+            with folder:
                 for name in wanted:
-                    shutil.rmtree(dataset / name, ignore_errors=True)
+                    sweep.removed(folder, name)
 
 
 def _accounts(sweep) -> list[str]:

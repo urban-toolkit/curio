@@ -917,26 +917,42 @@ def forget_kept_media(gone) -> None:
     names, since a step's output can go before the output of a later step
     that handed on its rows, whose rows still read the files; and a folder a
     saved output of that account records (``media_records``), which stays as
-    long as that output does. Best effort: a sweep never fails on it."""
+    long as that output does. Best effort: a sweep never fails on it. The
+    folders are opened, listed and removed through one
+    ``exec_folders.Sweep`` (``media_dirs.forget_kept``): what it cannot read
+    stays, and the removal goes on to the next guest and the next account;
+    the log says once how many things it could not read
+    (``test_the_removal_of_runs_folders_goes_on_past_a_hosted_guest_it_cannot_read``)."""
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation.exec_folders import Sweep
 
     by_dataflow: dict = {}
     for project_id, key, folders in gone or ():
         by_dataflow.setdefault((project_id, key), set()).update(folders)
     saved: dict = {}
+    sweep = Sweep()
     for (project_id, key), folders in by_dataflow.items():
         try:
             still = _named_folders(KeptStepOutput.query.filter(KeptStepOutput.project_id == project_id))
             if key not in saved:
                 saved[key] = media_records.account_folders(key)
-            media_dirs.forget_kept(key, sorted(folders - still - saved[key]))
+            media_dirs.forget_kept(key, sorted(folders - still - saved[key]), sweep=sweep)
         except Exception:  # noqa: BLE001 - the files stay, and nothing fails
             log.warning("could not remove what the runs of %s derived", project_id)
             try:
                 db.session.rollback()
             except Exception:  # noqa: BLE001 - no database to roll back
                 pass
+    _say_what_was_not_read(sweep)
+
+
+def _say_what_was_not_read(sweep) -> None:
+    """Log how many things the removal of runs' folders that no output names
+    any more could not read through *sweep*, when it could not read all."""
+    if sweep.unread[0]:
+        log.warning("The removal of the runs' folders no output names any more could not read %d folder(s) or "
+                    "file(s), and kept what it did not read", sweep.unread[0])
 
 
 def forget_unnamed_media(user_key: str, names) -> list:
@@ -944,13 +960,19 @@ def forget_unnamed_media(user_key: str, names) -> list:
     kept output and no saved output of the account names any more, as a
     Data Catalog delete of a saved output that recorded them asks
     (``datasets/application/mutations.py``): a play of a canvas not saved
-    yet keeps no output, so only its saved output named its files. The
-    names that went."""
+    yet keeps no output, so only its saved output named its files. Opened,
+    listed and removed through an ``exec_folders.Sweep``
+    (``media_dirs.forget_kept``): what it cannot read stays, and the log
+    says how many things it could not read. The names whose folders it set
+    out to remove."""
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation.exec_folders import Sweep
 
+    sweep = Sweep()
     going = sorted(set(names or ()) - _named_folders(KeptStepOutput.query) - media_records.account_folders(user_key))
-    media_dirs.forget_kept(user_key, going)
+    media_dirs.forget_kept(user_key, going, sweep=sweep)
+    _say_what_was_not_read(sweep)
     return going
 
 
