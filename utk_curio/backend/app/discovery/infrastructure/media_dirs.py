@@ -35,7 +35,10 @@ runs work in (``exec_folders.prepare_visitors_work``).
 A run's folder goes once no kept output and no saved output names it
 (:func:`forget_kept`, ``runs/kept.py``), or once nothing has been written in
 it for the days a kept output lives when nothing ever named it
-(``kept.sweep_kept_media``), and its thumbnails go with it.
+(``kept.sweep_kept_media``), and its thumbnails go with it. That sweep
+opens, lists, reads the status of and removes what it goes through by an
+``exec_folders.Sweep``: what it cannot read stays, counted, and it goes on to
+the next guest and the next account.
 """
 
 from __future__ import annotations
@@ -478,12 +481,14 @@ def forget_kept(user_key: str, names) -> None:
                     shutil.rmtree(dataset / name, ignore_errors=True)
 
 
-def _accounts() -> list[str]:
+def _accounts(sweep) -> list[str]:
     """The storage keys of the accounts that have a work folder, or with
     isolation off a store, where their media folders are
-    (:func:`media_work_root`): the folders of ``exec-scratch/users`` (or of
-    the stores' folder), listed by descriptor
-    (:func:`exec_folders.folders_in`)."""
+    (:func:`media_work_root`), sorted: the folders of ``exec-scratch/users``
+    (or of the stores' folder), opened and listed by *sweep*
+    (``exec_folders.Sweep``), by descriptor. No key when that folder is not
+    there or cannot be opened, and only those listed before a listing that
+    stops; *sweep* counts what it could not read."""
     from utk_curio.sandbox.isolation import exec_folders
 
     if isolation_on():
@@ -491,141 +496,196 @@ def _accounts() -> list[str]:
         account = exec_folders.confined_uid()
     else:
         path, account = users_base(), None
+    folder = sweep.opened(exec_folders.open_base, path, account=account)
+    if not folder:
+        return []  # not there, or not opened
     keys = []
-    for name in exec_folders.folders_in(path, account=account):
-        try:
-            keys.append(user_key_segment(name))
-        except ValueError:
-            continue  # no account's folder
-    return keys
+    with folder:
+        for name in sweep.folder_names(folder):
+            try:
+                keys.append(user_key_segment(name))
+            except ValueError:
+                continue  # no account's folder
+    return sorted(keys)
 
 
-def run_folders(*, unread=None):
+def _homes(sweep, media):
+    """The folders of the media folder *media*, open by descriptor, that
+    hold runs' folders, as their names below it: its own, then each hosted
+    guest's (:data:`VISITORS`), given as *sweep* reads the guests' folder,
+    one entry at a time (``exec_folders.Sweep.folder_names``). A guests'
+    folder it cannot open or list gives the guests it gave until then."""
+    yield []
+    visitors = sweep.reached(media, [VISITORS])
+    if not visitors:
+        return
+    with visitors:
+        for name in sweep.folder_names(visitors):
+            yield [VISITORS, name]
+
+
+def run_folders(*, sweep=None):
     """``(account, names)`` of every run's folder there is, in every
     account's media folder, the hosted guests' among them
     (:func:`derived_root`), for the sweep of those nothing names
     (``kept.sweep_kept_media``): *account* is the storage key of the account
     whose media folder holds it, *names* the folders below that media folder
-    that lead to it (:func:`derived_names`). Listed by descriptor, following
-    no link (:func:`media_folder`), so a link where a folder belongs lists
-    nothing of what it leads to; each is given as its folder is read, one
-    entry at a time (``exec_folders.Folder.folders``). Its caller may remove
-    the folder it was just given (the sweep); one a filesystem skips then is
-    found at the next sweep.
+    that lead to it (:func:`derived_names`). Opened and listed by *sweep*
+    (``exec_folders.Sweep``), by descriptor, following no link
+    (:func:`media_folder`), so a link where a folder belongs lists nothing
+    of what it leads to; each is given as its folder is read, one entry at a
+    time. Its caller may remove the folder it was just given (the sweep);
+    one a filesystem skips then is found at the next sweep.
 
-    An account's media folder, or a folder in it that holds runs' folders
-    (``kept``, the hosted guests' folder, one guest's own or its ``kept``),
-    that cannot be opened or listed for another reason than that it is not
-    there or is not reached without following a link, out of open files or
-    refused among them: with *unread*, a list of one number, adds one to
-    it, and the listing goes on to the next account, having given that
-    account's folders it read before, so the sweep keeps the rest
-    (``test_the_sweep_goes_on_past_an_account_whose_runs_folders_it_cannot_read``);
-    without it, its error is raised. ``carry._holders`` lists them so: a
-    start that makes the files publishing kept fixed copies points the
-    accounts' names of a file at its copy, and does not make a fixed copy of
-    that file again at the next start, so it makes none while an account's
-    runs' folders are not known."""
+    The folder of the accounts' folders, an account's media folder, or a
+    folder in it that holds runs' folders (``kept``, the hosted guests'
+    folder, one guest's own or its ``kept``), that cannot be opened or
+    listed for another reason than that it is not there or is not reached
+    without following a link, out of open files or refused among them,
+    counts one in *sweep*, and the listing goes on to the next guest and the
+    next account, having given the folders it read before, so the sweep
+    keeps the rest
+    (``test_the_sweep_goes_on_past_an_account_whose_runs_folders_it_cannot_read``,
+    ``test_the_sweep_goes_on_past_a_hosted_guest_whose_runs_folders_it_cannot_read``,
+    ``test_the_sweep_goes_on_when_the_folder_of_the_accounts_cannot_be_listed``).
+    Given no *sweep*, it lists through one of its own and, once it gave all
+    it read, raises ``exec_folders.NotReadWhole`` when that sweep could not
+    read all: ``carry._holders`` lists them so, as a start that makes the
+    files publishing kept fixed copies points the accounts' names of a file
+    at its copy and does not make a fixed copy of that file again at the
+    next start, so it makes none while an account's runs' folders are not
+    known."""
+    from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
 
-    for account in _accounts():
-        try:
-            media = _open_media(account)
-            if media is None:
-                continue
-            with media:
-                for home in _open_homes(media):
-                    runs = _folder_of(media, [*home, KEPT_MEDIA])
-                    if runs is None:
-                        continue
-                    with runs:
-                        for name in runs.folders():
-                            if KEPT_NAME_RE.match(name):
-                                yield account, (*home, KEPT_MEDIA, name)
-        except OSError:
-            if unread is None:
-                raise
-            unread[0] += 1  # what it was not given of this account stays for a later sweep
+    own = sweep is None
+    sweep = exec_folders.Sweep() if own else sweep
+    for account in _accounts(sweep):
+        media = sweep.opened(media_folder, account)
+        if not media:
+            continue  # no media folder, or one not read: what it holds stays for a later sweep
+        with media, contextlib.closing(_homes(sweep, media)) as homes:
+            for home in homes:
+                runs = sweep.reached(media, [*home, KEPT_MEDIA])
+                if not runs:
+                    continue  # no runs' folders there, or a folder not read: the next guest
+                with runs:
+                    for name in sweep.folder_names(runs):
+                        if KEPT_NAME_RE.match(name):
+                            yield account, (*home, KEPT_MEDIA, name)
+    if own and sweep.unread[0]:
+        raise exec_folders.NotReadWhole(f"{sweep.unread[0]} folder(s) of the runs' folders could not be read")
 
 
-def forget_gone_runs_thumbnails() -> int:
+def forget_gone_runs_thumbnails(*, sweep=None) -> int:
     """Remove the thumbnails of every run's folder that is gone, in every
     account's media cache (``media-cache/<datasetId>/<name>/``,
     ``media.thumbnail``), however it went: the start's drop of the hosted
-    guests' folders, a dataflow's delete, a sweep. Each run's folder is
-    looked up by its name in the account's media folder (:func:`_runs_there`),
-    and no folder that holds runs' folders is listed. Every thumbnail of an
-    account whose media folder is refused, not reached without following a
-    link or not the account's own yet, stays: its runs' folders are not
-    known to be gone. Returns how many folders of thumbnails went."""
-    import shutil
+    guests' folders, a dataflow's delete, a sweep. The stores' folder, each
+    store's media cache and each collection's folder of thumbnails are
+    opened, listed and removed from by *sweep* (``exec_folders.Sweep``, one
+    of its own when none is given), by descriptor, one entry at a time; each
+    run's folder is looked up by its name in the account's media folder
+    (:func:`_runs_there`), and no folder that holds runs' folders is listed.
+    Every thumbnail of an account whose media folder is refused, not reached
+    without following a link or not the account's own yet, or whose runs'
+    folders it could not all look up, stays: its runs' folders are not known
+    to be gone. What it cannot open, list, look up or remove counts in
+    *sweep*, and the pass goes on to the next collection and the next
+    account
+    (``test_the_thumbnails_sweep_goes_on_past_a_run_it_cannot_look_up``).
+    Returns how many folders of thumbnails went."""
+    from utk_curio.sandbox.isolation import exec_folders
 
-    from utk_curio.sandbox.util.collections import KEPT_NAME_RE
-
-    base = users_base()
-    if not base.is_dir():
-        return 0
+    sweep = exec_folders.Sweep() if sweep is None else sweep
+    stores = sweep.opened(exec_folders.open_base, users_base())
+    if not stores:
+        return 0  # no stores yet, or their folder is not read
     gone = 0
-    for account in base.iterdir():
-        cache = account / "media-cache"
-        if not cache.is_dir():
-            continue
-        try:
-            user_key_segment(account.name)
-        except ValueError:
-            continue  # no account's store
-        thumbnails: dict = {}
-        for dataset in cache.iterdir():
-            if dataset.is_dir():
-                for folder in dataset.iterdir():
-                    if folder.is_dir() and KEPT_NAME_RE.match(folder.name):
-                        thumbnails.setdefault(folder.name, []).append(folder)
-        there = _runs_there(account.name, set(thumbnails))
-        if there is None:
-            continue  # its media folder is refused: every thumbnail stays
-        for name, folders in thumbnails.items():
-            if name not in there:
-                for folder in folders:
-                    shutil.rmtree(folder, ignore_errors=True)
-                    gone += 1
+    with stores:
+        for key in sweep.folder_names(stores):
+            try:
+                user_key_segment(key)
+            except ValueError:
+                continue  # no account's store
+            cache = sweep.reached(stores, [key, "media-cache"])
+            if not cache:
+                continue  # no thumbnails, or their folder is not read
+            with cache:
+                gone += _forget_gone_in(sweep, key, cache)
     return gone
 
 
-def _runs_there(account: str, names: set) -> set | None:
+def _forget_gone_in(sweep, account: str, cache) -> int:
+    """Remove from *cache*, the media cache of the account whose storage key
+    is *account*, open by descriptor, the thumbnails of each run's folder
+    that is gone (:func:`forget_gone_runs_thumbnails`): each collection's
+    folder of thumbnails listed by *sweep*, then each of its folders named
+    after a run that :func:`_runs_there` does not find removed through it.
+    How many went."""
+    from utk_curio.sandbox.util.collections import KEPT_NAME_RE
+
+    thumbnails: dict = {}
+    for dataset in sweep.folder_names(cache):
+        folder = sweep.reached(cache, [dataset])
+        if not folder:
+            continue  # gone, or not read: its thumbnails stay
+        with folder:
+            for name in sweep.folder_names(folder):
+                if KEPT_NAME_RE.match(name):
+                    thumbnails.setdefault(name, []).append(dataset)
+    there = _runs_there(sweep, account, set(thumbnails))
+    if there is None:
+        return 0  # which runs' folders are there is not known: every thumbnail stays
+    gone = 0
+    for name, datasets in thumbnails.items():
+        if name in there:
+            continue
+        for dataset in datasets:
+            folder = sweep.reached(cache, [dataset])
+            if not folder:
+                continue
+            with folder:
+                gone += sweep.removed(folder, name)
+    return gone
+
+
+def _runs_there(sweep, account: str, names: set) -> set | None:
     """Those of the runs' folders *names* (:func:`kept_media_name`) that are
     in the media folder of the account whose storage key is *account*, the
     account's own or a hosted guest's (:func:`derived_root`): each looked up
-    by its name (``exec_folders.Folder.stat_entry``), by descriptor,
+    by its name by *sweep* (``exec_folders.Sweep.status``), by descriptor,
     following no link (:func:`media_folder`). The guests' folders are read
     one entry at a time, and only while a name is not found. None when the
     media folder is refused, not reached without following a link or not
-    the account's own yet (``exec_folders.LinkRefused``): which are there is
-    not known."""
+    the account's own yet (``exec_folders.LinkRefused``), and when *sweep*
+    could not read a folder on the way to the runs' folders or a look-up of
+    one: which are there is not known."""
     from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
     found: set = set()
     if not names:
         return found
-    try:
-        media = media_folder(account)
-    except FileNotFoundError:
+    before = sweep.unread[0]
+    media = sweep.opened(media_folder, account)
+    if media is exec_folders.GONE:
         return found  # no media folder: none of them is there
-    except exec_folders.LinkRefused:
+    if not media:
         return None
-    with media, contextlib.closing(_open_homes(media)) as homes:
+    with media, contextlib.closing(_homes(sweep, media)) as homes:
         for home in homes:
-            runs = _folder_of(media, [*home, KEPT_MEDIA])
-            if runs is None:
+            runs = sweep.reached(media, [*home, KEPT_MEDIA])
+            if not runs:
                 continue
             with runs:
                 for name in names - found:
-                    status = runs.stat_entry(name)
-                    if status is not None and stat.S_ISDIR(status.st_mode):
+                    status = sweep.status(runs, name)
+                    if status and stat.S_ISDIR(status.st_mode):
                         found.add(name)
             if found == names:
                 break
-    return found
+    return None if sweep.unread[0] != before else found
 
 
 #: The most entries the size or the last write of one run's folder reads
@@ -640,10 +700,10 @@ def kept_bytes(user_key: str | None, names) -> int | None:
     """The bytes of the regular files in one run's folder, *names* the
     folders below *user_key*'s media folder that lead to it
     (:func:`derived_names`), every level down: read by descriptor, following
-    no link (``exec_folders.walk``), so a link and what it leads to count
-    nothing. 0 when there is no such folder, or none reached without
-    following a link or on the media folder's filesystem
-    (``exec_folders.LinkRefused``): the removal of the run's output
+    no link, through a sweep of its own (``exec_folders.Sweep.walked``), so
+    a link and what it leads to count nothing. 0 when there is no such
+    folder, or none reached without following a link or on the media
+    folder's filesystem (``exec_folders.LinkRefused``): the removal of the run's output
     (:func:`forget_kept`) takes away a link where the run's folder belongs,
     alone, and leaves whole a run's folder behind a link on the way or on
     another filesystem, so it frees none of those bytes
@@ -670,26 +730,21 @@ def kept_bytes(user_key: str | None, names) -> int | None:
     names = list(names or ())
     if not user_key or not names:
         return 0
+    sweep = exec_folders.Sweep()
+    media = sweep.opened(media_folder, user_key)
+    if not media:
+        return None if sweep.unread[0] else 0  # not read: its size is not known; else none there
+    with media:
+        folder = sweep.reached(media, names)
+    if not folder:
+        return None if sweep.unread[0] else 0
     budget = [RUN_FOLDER_ENTRIES]
-    unread = [0]
     total = 0
-    try:
-        media = _open_media(user_key)
-        if media is None:
-            return 0
-        with media:
-            folder = _folder_of(media, names)
-        if folder is None:
-            return 0
-        with folder:
-            for _names, status in exec_folders.walk(folder, budget=budget, too_deep_spends=True, unread=unread):
-                if stat.S_ISREG(status.st_mode):
-                    total += status.st_size
-    except ValueError:  # no account's key
-        return 0
-    except OSError:  # a folder on the way that cannot be opened: its size is not known
-        return None
-    return None if budget[0] < 0 or unread[0] else total
+    with folder:
+        for _names, status in sweep.walked(folder, budget=budget, too_deep_spends=True):
+            if stat.S_ISREG(status.st_mode):
+                total += status.st_size
+    return None if budget[0] < 0 or sweep.unread[0] else total
 
 
 def run_folder_beside(media_dir: str | None) -> str | None:
@@ -706,48 +761,47 @@ def run_folder_beside(media_dir: str | None) -> str | None:
     return str(Path(media_dir).parent / kept_media_name(new_session_id()))
 
 
-def last_written(account: str, names) -> float | None:
+def last_written(account: str, names, *, sweep=None) -> float | None:
     """When anything in the run's folder *names*, one :func:`run_folders`
     lists in the media folder of the account whose storage key is *account*,
     or the folder itself, was last written: a step writes deep in its folder,
     which leaves the folder's own time alone. Read by descriptor from that
-    media folder, following no link (``exec_folders.walk``), so a link and
-    what it leads to count no time. Of a folder that holds more than
-    :data:`RUN_FOLDER_ENTRIES` entries, the most it reads, or a folder more
-    than ``exec_folders.DEPTH`` folders deep, the newest of the times it read
-    and of the folder's own change time, which only moves on:
+    media folder, following no link, through *sweep*
+    (``exec_folders.Sweep.walked``, one of its own when none is given), so a
+    link and what it leads to count no time. Of a folder that holds more
+    than :data:`RUN_FOLDER_ENTRIES` entries, the most it reads, or a folder
+    more than ``exec_folders.DEPTH`` folders deep, the newest of the times it
+    read and of the folder's own change time, which only moves on:
     a run writes in its folder while it lasts, so the sweep
     (``kept.sweep_kept_media``) takes it days after its run, as any other.
     None when the folder is not there or is not reached without following a
     link; and when it, or a folder on the way to it, cannot be opened, or a
     folder in it cannot be opened or listed, or the details of a file in it
-    cannot be read (``exec_folders.walk``'s *unread*), out of open files or
-    refused: its last write is not known, and the sweep keeps the folder
+    cannot be read, out of open files or refused, which *sweep* counts: its
+    last write is not known, and the sweep keeps the folder
     (``test_the_sweep_keeps_a_runs_folder_whose_last_write_it_cannot_read``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     names = tuple(names or ())
     if not names:
         return None
-    try:
-        media = _open_media(account)
-        if media is None:
-            return None
-        with media:
-            run = _folder_of(media, list(names))
-    except OSError:  # it, or a folder on the way, cannot be opened: its last write is not known
-        return None
-    if run is None:
+    sweep = exec_folders.Sweep() if sweep is None else sweep
+    before = sweep.unread[0]
+    media = sweep.opened(media_folder, account)
+    if not media:
+        return None  # it, or a folder on the way, is not there or not read: its last write is not known
+    with media:
+        run = sweep.reached(media, list(names))
+    if not run:
         return None
     budget = [RUN_FOLDER_ENTRIES]
-    unread = [0]
     own = newest = None
     with run:
-        for _names, status in exec_folders.walk(run, budget=budget, too_deep_spends=True, unread=unread):
+        for _names, status in sweep.walked(run, budget=budget, too_deep_spends=True):
             if own is None:
                 own = status
             newest = status.st_mtime if newest is None else max(newest, status.st_mtime)
-    if unread[0]:
+    if own is None or sweep.unread[0] != before:
         return None  # what the walk could not read may hold its newest write
     if budget[0] < 0:
         return max(newest, own.st_ctime)
@@ -766,21 +820,28 @@ def forget_visitors(user_key: str) -> None:
             media.remove(VISITORS)
 
 
-def forget_run_folder(account: str, names) -> bool:
+def forget_run_folder(account: str, names, *, sweep=None) -> bool:
     """Remove the run's folder *names*, one :func:`run_folders` lists in the
     media folder of the account whose storage key is *account*, with
     everything in it, by descriptor from that media folder, following no
-    link (:func:`media_folder`). Whether it is gone."""
+    link (:func:`media_folder`), through *sweep* (``exec_folders.Sweep``,
+    one of its own when none is given). Whether it is gone: not while it
+    stays, nor when the media folder, a folder on the way, the removal or
+    the look-up after it meets an error, which *sweep* counts, and the
+    folder is left as the removal left it
+    (``test_the_sweep_goes_on_past_a_runs_folder_it_cannot_remove``)."""
+    from utk_curio.sandbox.isolation import exec_folders
+
     parts = tuple(names or ())
     if not parts:
         return False
-    media = _open_media(account)
-    if media is None:
+    sweep = exec_folders.Sweep() if sweep is None else sweep
+    media = sweep.opened(media_folder, account)
+    if not media:
         return False
     with media:
-        home = _folder_of(media, list(parts[:-1]))
-        if home is None:
-            return False
-        with home:
-            home.remove(parts[-1])
-            return home.stat_entry(parts[-1]) is None
+        home = sweep.reached(media, list(parts[:-1]))
+    if not home:
+        return False
+    with home:
+        return sweep.removed(home, parts[-1])

@@ -965,43 +965,56 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
     without it (a dataflow whose row was dropped, its spec file gone). Then
     the thumbnails of the folders that are gone, however they went. *now*
     is a time as ``time.time()`` gives it. Returns how many folders went.
-    Each goes by descriptor, following no link
-    (``media_dirs.forget_run_folder``). A folder whose last write is not
-    known stays: one that cannot be opened, or that holds a folder that
-    cannot be opened or listed or a file whose details cannot be read
-    (``media_dirs.last_written``,
+    Each pass opens, lists, reads the status of and removes what it goes
+    through by an ``exec_folders.Sweep`` of its own, by descriptor,
+    following no link (``media_dirs.forget_run_folder``). A folder whose
+    last write is not known stays: one that cannot be opened, or that holds
+    a folder that cannot be opened or listed or a file whose details cannot
+    be read (``media_dirs.last_written``,
     ``test_the_sweep_keeps_a_runs_folder_whose_last_write_it_cannot_read``).
-    An account whose media folder, or a folder in it that holds runs'
-    folders, cannot be opened or listed keeps those its listing had not
-    reached, and the sweep goes on to the next account, logging how many
-    accounts it could not read whole (``media_dirs.run_folders``,
-    ``test_the_sweep_goes_on_past_an_account_whose_runs_folders_it_cannot_read``)."""
+    The folder of the accounts' folders, an account's media folder, or a
+    folder in it that holds runs' folders, that cannot be opened or listed
+    keeps those its listing had not reached, and the sweep goes on to the
+    next guest and the next account (``media_dirs.run_folders``,
+    ``test_the_sweep_goes_on_past_an_account_whose_runs_folders_it_cannot_read``,
+    ``test_the_sweep_goes_on_past_a_hosted_guest_whose_runs_folders_it_cannot_read``,
+    ``test_the_sweep_goes_on_when_the_folder_of_the_accounts_cannot_be_listed``);
+    so does a run's folder whose removal meets an error
+    (``test_the_sweep_goes_on_past_a_runs_folder_it_cannot_remove``). Each
+    pass that could not read all it went through logs how many things it
+    could not read, the runs' folders' pass then the thumbnails'
+    (``test_the_thumbnails_sweep_goes_on_past_a_run_it_cannot_look_up``)."""
     import time
 
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation.exec_folders import Sweep
 
     named = _named_folders(KeptStepOutput.query)
     cutoff = (time.time() if now is None else now) - KEPT_MEDIA_GRACE_SECONDS
     saved: dict = {}
     gone = 0
-    unread = [0]
-    for account, names in media_dirs.run_folders(unread=unread):
+    sweep = Sweep()
+    for account, names in media_dirs.run_folders(sweep=sweep):
         if names[-1] in named:
             continue
         if account not in saved:
             saved[account] = media_records.account_folders(account)
         if names[-1] in saved[account]:
             continue
-        written = media_dirs.last_written(account, names)
+        written = media_dirs.last_written(account, names, sweep=sweep)
         if written is None or written > cutoff:
             continue
-        if media_dirs.forget_run_folder(account, names):
+        if media_dirs.forget_run_folder(account, names, sweep=sweep):
             gone += 1
-    if unread[0]:
-        log.warning("The sweep kept the runs' folders of %d account(s) whose media folder, or a folder in it, "
-                    "could not be read", unread[0])
-    media_dirs.forget_gone_runs_thumbnails()
+    if sweep.unread[0]:
+        log.warning("The sweep of the runs' folders could not read %d folder(s) or file(s), and kept what it did "
+                    "not read", sweep.unread[0])
+    thumbnails = Sweep()
+    media_dirs.forget_gone_runs_thumbnails(sweep=thumbnails)
+    if thumbnails.unread[0]:
+        log.warning("The sweep of the thumbnails could not read %d folder(s) or file(s), and kept the thumbnails "
+                    "of the runs it could not tell were gone", thumbnails.unread[0])
     return gone
 
 
