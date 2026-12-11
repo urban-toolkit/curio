@@ -699,7 +699,9 @@ def install_computed_file_for_node(
     keeping a stable dataset identity across multiple executions. A new
     output takes the place of the one the folder holds, so the latest
     execution's file is always reflected; it goes in beside the old one,
-    which goes only once the manifest names the new one. The output the
+    which goes only once the manifest names the new one, and an install that
+    fails before then takes back what it wrote that the folder did not hold
+    (``take_back.taken_back_if_it_fails``). The output the
     folder already holds, the same data file byte
     for byte, is not written again (:func:`keep_installed_output`), and
     writing it again keeps the dataset's dates (:func:`_computed_dates`).
@@ -781,23 +783,30 @@ def install_computed_file_for_node(
         raise InstallerError("install_computed_file_for_node requires file_bytes or source_path")
 
     from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.datasets.install.take_back import taken_back_if_it_fails
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
     # A new output goes in beside the one the folder holds, the manifest then
     # names it, and only then do the old output's files go. A reader, which
     # takes no lock, finds the whole old output or the whole new one, and an
-    # install that fails leaves the old one as it was.
+    # install that fails before the manifest names the new one takes back
+    # what it wrote that the folder did not hold (``take_back``,
+    # test_an_install_refused_as_its_rows_cannot_be_read_takes_back_what_it_wrote).
     with output_install_lock(dest):
         data_path = dest / data_file
-        if source_path is not None:
-            write_whole(data_path, lambda partial: _link_or_copy(source_path, partial))
-        else:
-            write_whole(data_path, lambda partial: partial.write_bytes(file_bytes))
-        write_decode_sidecar(data_path, decode_sidecar)
-        # Read with its decode sidecar, which names its columns of JSON.
-        media_records.write_record(data_path)
+        with taken_back_if_it_fails(dest) as written:
+            written.note(data_path)
+            if source_path is not None:
+                write_whole(data_path, lambda partial: _link_or_copy(source_path, partial))
+            else:
+                write_whole(data_path, lambda partial: partial.write_bytes(file_bytes))
+            written.note(_decode_sidecar_path(data_path))
+            write_decode_sidecar(data_path, decode_sidecar)
+            # Read with its decode sidecar, which names its columns of JSON.
+            written.note(media_records.record_path(data_path))
+            media_records.write_record(data_path)
 
-        replace_manifest(manifest_obj, dest)
+            replace_manifest(manifest_obj, dest)
         try:
             manifest = load_dataset_manifest(dest)
         except ManifestError as exc:

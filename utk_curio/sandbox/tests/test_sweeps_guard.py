@@ -14,9 +14,10 @@ run's folder, the count and the size of an account's cached files, a
 cache's look at its collection's folder, the opening of the runs' folders
 saved outputs record to the editors each account invited, by a save and by
 the look that lists the accounts' stores, looks whether each account's
-folder is its own and reads those records, the start's removal of what past
-runs left, the storage tab's walk, and the module's own walk and listing of
-statuses. The scan reads each and checks four rules:
+folder is its own and reads those records, the take-back of what an install
+of a node's output that failed wrote in its dataset's folder, the start's
+removal of what past runs left, the storage tab's walk, and the module's own
+walk and listing of statuses. The scan reads each and checks four rules:
 
 1. **No filesystem call of its own**: no call of ``os``, ``shutil``,
    ``glob`` or ``tempfile`` that reaches a file or a folder, no pathlib
@@ -74,6 +75,7 @@ STORAGE = "backend/app/monitor/storage.py"
 KEPT = "backend/app/runs/kept.py"
 RECORDS = "backend/app/datasets/install/media_records.py"
 GRANTS = "backend/app/datasets/install/media_grants.py"
+TAKE_BACK = "backend/app/datasets/install/take_back.py"
 ACCOUNTS = "sandbox/isolation/account_folders.py"
 
 #: The choke point's module, by path in the package, and its dotted name.
@@ -81,7 +83,7 @@ CHOKE = "sandbox/isolation/exec_folders.py"
 EXEC = "utk_curio.sandbox.isolation.exec_folders"
 
 #: The modules the scan reads whole.
-MODULES = (MEDIA_DIRS, CACHE, STORAGE, KEPT, RECORDS, GRANTS, ACCOUNTS)
+MODULES = (MEDIA_DIRS, CACHE, STORAGE, KEPT, RECORDS, GRANTS, TAKE_BACK, ACCOUNTS)
 
 #: The functions of the reach, by module and name, with what each does.
 REACH = {
@@ -102,6 +104,9 @@ REACH = {
     (GRANTS, "_look"): (
         "the listing of the accounts' stores by the look that opens their saved outputs' runs' folders to the "
         "editors each invited, with its read of those records"
+    ),
+    (TAKE_BACK, "Written.take_back"): (
+        "the take-back of what an install of a node's output that failed wrote in its dataset's folder"
     ),
     (ACCOUNTS, "open_run_folders"): (
         "the opening of the runs' folders a saved output records to the editors the account invited, by a save "

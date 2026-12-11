@@ -10,7 +10,8 @@ copy of each saved output in the shared data directory covered for it.
 Now the new output's files go in beside the old one's, the manifest is then
 replaced to name them, and only then do the old output's files go. A reader
 finds the whole old output or the whole new one, and an install that fails
-leaves the old one as it was.
+leaves the old one as it was, and takes back what it wrote beside it
+(``take_back.taken_back_if_it_fails``).
 
 Artifacts are written through the real ``save_to_duckdb``, as node runs write
 them.
@@ -174,6 +175,129 @@ def test_an_install_that_fails_leaves_the_old_bundle(app, monkeypatch):
         _install(_pair(2), "outputs")
 
     assert _whole_output(_dest()) == old
+
+
+def _entries_in(dest: Path) -> dict:
+    """Each entry below *dest*, by its path: a file's bytes, None for a
+    folder."""
+    return {path: path.read_bytes() if path.is_file() else None for path in dest.rglob("*")}
+
+
+def _out_of_open_files(_path):
+    import errno
+    import os
+
+    raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+
+
+def test_an_install_refused_as_its_rows_cannot_be_read_takes_back_what_it_wrote(app, monkeypatch):
+    """A new table goes in beside the old one, and reading which runs'
+    folders its rows name meets an error that says nothing of them, out of
+    open files: the install is refused, 503, and takes back the data file
+    it wrote, so the folder holds the old output's entries alone, as they
+    were."""
+    from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.sandbox.reads import ReadRefused
+
+    _install(_table(2), "dataframe")
+    dest = _dest()
+    before = _entries_in(dest)
+
+    monkeypatch.setattr(media_records, "_refs_in_parquet", _out_of_open_files)
+    with pytest.raises(ReadRefused):
+        _install(_table(3), "dataframe")
+
+    assert _entries_in(dest) == before, "a refused install left what it wrote beside the old output"
+
+
+def test_an_install_that_fails_takes_back_the_parts_it_wrote(app, monkeypatch):
+    """A new bundle goes in beside the old one, and the disk fills as its
+    second part's sidecar is written, its first part whole with its
+    sidecar: the install fails and takes back the folder it put its parts
+    in, so the folder holds the old bundle's entries alone, as they were."""
+    _install(_pair(1), "outputs")
+    dest = _dest()
+    before = _entries_in(dest)
+    writing, written = bundle_module._write_frame_sidecar, []
+
+    def full_at_the_second(data_file, meta_json):
+        written.append(data_file)
+        if len(written) == 2:
+            raise OSError(28, "No space left on device")
+        return writing(data_file, meta_json)
+
+    monkeypatch.setattr(bundle_module, "_write_frame_sidecar", full_at_the_second)
+    with pytest.raises(OSError):
+        _install(_pair(2), "outputs")
+
+    assert len(written) == 2, "the install never reached its second part"
+    assert _entries_in(dest) == before, "a failed install left what it wrote beside the old bundle"
+
+
+def test_an_install_that_cannot_take_back_what_it_wrote_counts_it_and_the_next_install_removes_it(
+    app, monkeypatch, caplog,
+):
+    """A new table's install is refused as its rows cannot be read now, and
+    its take-back cannot remove the data file it wrote, refused: the file
+    stays beside the old output, which the folder still names, and the log
+    says how many entries stayed. The next install of a new output removes
+    it."""
+    import errno
+    import logging
+    import os
+
+    from utk_curio.backend.app.datasets.install import media_records, take_back
+    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.reads import ReadRefused
+
+    _install(_table(2), "dataframe")
+    dest = _dest()
+    old = _whole_output(dest)
+    held = _files_in(dest)
+    refused_one = _table(3)
+    removing = exec_folders.Folder.remove
+
+    def refused(folder, name, **options):
+        if name.endswith(".parquet"):
+            raise OSError(errno.EACCES, os.strerror(errno.EACCES), folder.at(name))
+        return removing(folder, name, **options)
+
+    with monkeypatch.context() as failing, caplog.at_level(logging.WARNING, logger=take_back.__name__):
+        failing.setattr(media_records, "_refs_in_parquet", _out_of_open_files)
+        failing.setattr(exec_folders.Folder, "remove", refused)
+        with pytest.raises(ReadRefused):
+            _install(refused_one, "dataframe")
+
+    left = _files_in(dest) - held
+    assert [file.suffix for file in left] == [".parquet"], left
+    assert _whole_output(dest) == old
+    assert "could not take back 1 of the entries it wrote" in caplog.text, caplog.text
+
+    _install(_table(4), "dataframe")
+
+    assert {file.resolve() for file in _files_in(dest)} == _files_of_the_output(dest)
+    assert not any(file.exists() for file in left), left
+
+
+def test_a_bundle_whose_manifest_fails_after_its_bundle_json_names_its_parts_keeps_them(app, monkeypatch):
+    """A new bundle goes in beside an old one, and its bundle.json, written
+    over the old one's, names its parts; then the disk fills as its manifest
+    is written. The install fails, and its parts stay: from that write on,
+    the folder holds the new bundle, whole."""
+    _install(_pair(1), "outputs")
+    dest = _dest()
+    new = _pair(2)
+
+    def disk_full(*_args, **_kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(bundle_module, "replace_manifest", disk_full)
+    with pytest.raises(OSError):
+        _install(new, "outputs")
+
+    found = _whole_output(dest)
+    assert found is not None and len(found) == 2, "the take-back removed the parts the folder's bundle.json names"
+    assert all(name.startswith(f"data/parts/{new}/") for name in found), sorted(found)
 
 
 # -- What the folder holds afterwards ---------------------------------------
