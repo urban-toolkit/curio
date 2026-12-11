@@ -405,12 +405,15 @@ def build_overlay(user_key: str, dir_name: str, deps: dict,
     raises goes on as it is.
 
     A rebuild empties the overlay first, and one whose pip run fails leaves
-    none: an Apply then puts back the version it replaced without its
-    overlay, and the next provision of that version builds it again
-    (``store_install.install_to_store``, which
+    none. Each install over a copy takes back that copy's overlay
+    (``store_install.take_back_the_overlay_it_replaced``), a rollback's
+    put-back among them, so an Apply puts back the version it replaced
+    without an overlay, and the next provision of that version builds it
+    again (``store_install.install_to_store``, which
     ``workflow_deps.install_workflow_deps`` runs for each package;
     ``test_build_promotion.py``'s
-    ``test_after_a_failed_rebuild_the_next_provision_builds_the_prior_versions_overlay_again``)."""
+    ``test_after_a_failed_rebuild_the_next_provision_builds_the_prior_versions_overlay_again``
+    and ``test_an_apply_over_a_copy_takes_back_its_overlay_and_after_a_rollback_the_next_provision_builds_it``)."""
     overlay = overlay_dir_for(user_key, dir_name)
     with contextlib.ExitStack() as held:
         try:

@@ -211,6 +211,8 @@ def install_package_from_archive(
     6. Atomically move the tmp dir to the final destination.
     7. Pin the backend entry, or clear an old pin for a copy with none
        (``backend_runtime.record_entry_pin``).
+    8. Take back the dependency overlay of a copy it replaced
+       (:func:`take_back_the_overlay_it_replaced`).
 
     Parameters
     ----------
@@ -229,8 +231,9 @@ def install_package_from_archive(
         the store copy on the catalog's refresh track (#194). Everything
         else is the user's own content, and the seeder leaves it alone (#564).
     take_back:
-        Whether a copy it replaces gets what a removal of it gets
-        (:func:`take_back_what_it_replaced`): all but an applied build.
+        Whether the libraries of a copy it replaces are taken back at once
+        (:func:`take_back_what_it_replaced`): all but an applied build. Its
+        dependency overlay goes either way.
     putting_back:
         ``True`` for a rollback's backup, the copy the store held: it goes
         back with a backend part even where this Curio refuses new ones.
@@ -325,8 +328,10 @@ def install_package_from_archive(
     # against the pin (memo dev/91), and a copy with no backend part clears an
     # old one (``backend_runtime.record_entry_pin``).
     packages_backend_runtime.record_entry_pin(user_key, result.manifest.dir_name)
-    if result.replaced_existing and take_back:  # once the store lock, a leaf the take-back takes, is let go
-        take_back_what_it_replaced(user_key, result.replaced_libraries)
+    if result.replaced_existing:  # once the store lock, a leaf the take-backs take, is let go
+        take_back_the_overlay_it_replaced(user_key, result.manifest.dir_name)
+        if take_back:
+            take_back_what_it_replaced(user_key, result.replaced_libraries)
     return result
 
 
@@ -400,6 +405,37 @@ def take_back_what_it_replaced(user_key: str, libraries) -> None:
     except Exception:  # noqa: BLE001 - the new copy is in place, and its install must stand
         log.warning("Could not take back the libraries %s of a copy an install replaced for %s",
                     sorted(libraries), user_key, exc_info=True)
+
+
+def take_back_the_overlay_it_replaced(user_key: str, dir_name: str) -> None:
+    """After an install replaced the copy of *dir_name* in *user_key*'s
+    store, or the seeder's refresh did (``seeding.seed_dev_packages``), take
+    back the dependency overlay that copy's install built
+    (``backend_runtime.take_back_overlay``), before the new version's
+    provision builds its own. A version whose handlers declare no libraries
+    builds none (``provisioning.provision_python_deps``), and its handlers
+    imported from the overlay of the version it replaced
+    (``test_user_node_envs.py``'s ``TestAnInstallOverACopyTakesBackItsOverlay``).
+
+    Every install over a copy takes it back at once, whatever path made
+    it: an Update, Import package with replace, the wizard's Save and
+    install, a model downloaded again, an applied build, whose own
+    provision then builds the new version's, and its rollback's put-back,
+    after which the version put back has no overlay until its next
+    provision builds it again, as after a failed rebuild
+    (``backend_runtime.build_overlay``).
+
+    An overlay whose lock cannot be taken, or that cannot be removed, stays
+    in the record of what take-backs left: no handler's call imports from
+    it, a provision of the package builds it again, and the next start
+    takes it back (``backend_runtime.built_overlay``,
+    ``libraries.take_back_what_was_left``). The copy is replaced already and
+    the install stands, so a failure is logged."""
+    try:
+        packages_backend_runtime.take_back_overlay(user_key, dir_name)
+    except Exception:  # noqa: BLE001 - the new copy is in place, and its install must stand
+        log.warning("Could not take back the dependency overlay of the copy of %s an install replaced for %s",
+                    dir_name, user_key, exc_info=True)
 
 
 def uninstall_package(user_key: str, dir_name: str) -> bool:
@@ -816,8 +852,11 @@ def install_from_catalog(user_key: str, dir_name: str, *, replace: bool) -> tupl
     code imports from are taken back when nothing asks for them now, and a
     copy in the account's tree that the new version's ranges let the image's
     win over goes at once, not at the next start
-    (:func:`install_package_from_archive`, *take_back*). The caller installs
-    the new version's libraries after."""
+    (:func:`install_package_from_archive`, *take_back*). The dependency
+    overlay the replaced version's install built goes too
+    (:func:`take_back_the_overlay_it_replaced`). The caller installs the new
+    version's libraries after, and builds its overlay, none for handlers
+    that declare no libraries."""
     packages_provisioning.assert_may_install()
     src = packages_catalog_dir.catalog_root() / dir_name
     if not src.is_dir():
