@@ -261,15 +261,26 @@ def patch_manifest_file(
 COUNT_OWED = "countOwed"
 
 
-def mark_count_owed(data_path: Path) -> None:
+def mark_count_owed(data_path: Path, *, strict: bool = False) -> None:
     """Keep in the counts sidecar of the dataset file *data_path* that its
-    count is owed (:data:`COUNT_OWED`): its count was not made now, so the
+    count is owed (:data:`COUNT_OWED`): its count is not kept yet, so the
     store's listing counts the file (``UserDatasetRepository._counted_once``),
     a node's output among them, which it counts only so. Written only under
-    the install lock of the file's folder, where the folder still holds the
-    file (:func:`keep_counts`). Best-effort, as :func:`write_file_meta`."""
+    the install lock of the file's folder: by the install an Install of a
+    node's output makes, as it puts the file in the folder, before the
+    folder's manifest names it (``installer.install_computed_file_for_node``
+    with *owe_count*), and where the folder still holds the file
+    (:func:`keep_counts`). Best-effort, as :func:`write_file_meta`; with
+    *strict*, as that install writes it, written whole or not at all
+    (``installer.write_whole``), and what stops it is raised."""
+    text = json.dumps({COUNT_OWED: True})
+    if strict:
+        from utk_curio.backend.app.datasets.install.installer import write_whole
+
+        write_whole(meta_path(data_path), lambda partial: partial.write_text(text, encoding="utf-8"), make_folder=False)
+        return
     try:
-        meta_path(data_path).write_text(json.dumps({COUNT_OWED: True}), encoding="utf-8")
+        meta_path(data_path).write_text(text, encoding="utf-8")
     except Exception:
         logger.debug("Could not mark the count of %s owed", data_path, exc_info=True)
 
@@ -311,7 +322,12 @@ def count_and_keep(
     (``UserDatasetRepository._counted_once``), taking the folder's install
     lock only where it is free, and so does the Install of a node's output,
     with *owe* (``CatalogMutations.install_dataset``), which waits for the
-    lock, as an action waits for another."""
+    lock, as an action waits for another. That Install's install has kept
+    the count owed already, under the same lock, as it put the file in the
+    folder (``installer.install_computed_file_for_node`` with *owe_count*):
+    a count it does not keep, where the read cannot be made now or the
+    lock cannot be taken, its file finding no room, is made by a later
+    listing."""
     if fmt not in COUNTED_FORMATS:
         return None, None
     data_path = folder / data_file

@@ -31,6 +31,7 @@ from utk_curio.backend.app.datasets.domain.constants import NETCDF_SIGNATURES, T
 from utk_curio.backend.app.datasets.domain.onnx_model import is_onnx_model
 from utk_curio.backend.app.datasets.infrastructure import storage
 from utk_curio.backend.app.datasets.infrastructure.catalog_utils import title_from_filename
+from utk_curio.backend.app.datasets.infrastructure.file_meta import COUNTED_FORMATS, mark_count_owed
 from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
 
 
@@ -643,7 +644,17 @@ def _refuse_a_large_manifest(manifest: DatasetManifest, what: str) -> None:
         raise InstallerError(f"Failed to create {what} manifest: {exc}") from exc
 
 
-def keep_installed_output(user_key: str, dest: Path, manifest: DatasetManifest) -> InstallResult:
+def _owes_a_count(manifest: DatasetManifest) -> bool:
+    """Whether the install an Install of a node's output makes keeps that the
+    count of the file *manifest* names is owed (*owe_count*): the read
+    ``dataset.count`` counts its format (``file_meta.COUNTED_FORMATS``), and
+    *manifest* holds no count."""
+    return manifest.format in COUNTED_FORMATS and manifest.row_count is None and manifest.feature_count is None
+
+
+def keep_installed_output(
+    user_key: str, dest: Path, manifest: DatasetManifest, *, owe_count: bool = False,
+) -> InstallResult:
     """Keep the output a dataset folder already holds, under *manifest*.
 
     A save sends the output of every node the canvas keeps, and a run records
@@ -659,10 +670,17 @@ def keep_installed_output(user_key: str, dest: Path, manifest: DatasetManifest) 
     (:func:`output_install_lock`), after reading the folder again: a play
     that installed a newer output since the caller looked keeps it, and this
     manifest is not written over it, naming files that install removed.
+    With *owe_count*, as an Install asks (:func:`install_computed_file_for_node`),
+    that the count of the output it keeps is owed is kept beside its file
+    first, under the same lock (:func:`_owes_a_count`,
+    ``file_meta.mark_count_owed``), or the install fails and the folder is
+    left as it was.
     """
     with output_install_lock(dest):
         held = _held_manifest(dest)
         if held is not None and held.data_file == manifest.data_file:
+            if owe_count and _owes_a_count(manifest):
+                mark_count_owed(dest / manifest.data_file, strict=True)
             try:
                 held_text = (dest / "manifest.json").read_text(encoding="utf-8")
             except OSError:
@@ -759,6 +777,7 @@ def install_computed_file_for_node(
     title: str | None = None,
     source_path: Path | None = None,
     decode_sidecar: str | None = None,
+    owe_count: bool = False,
 ) -> InstallResult:
     """Save a node-computed output into the user's dataset store keyed by *node_id*.
 
@@ -789,6 +808,16 @@ def install_computed_file_for_node(
     A *dataflow_id* is required: persisting without one would mint the legacy
     un-namespaced ``computed.<node>`` id, which permanently duplicates the
     namespaced dataset the dataflow save writes moments later (issue #166).
+
+    With *owe_count*, as the Install of a node's output asks
+    (``CatalogMutations.install_dataset``), the install keeps beside the
+    output's file that its count is owed (``file_meta.mark_count_owed``)
+    where the read ``dataset.count`` counts its format (:func:`_owes_a_count`),
+    under the folder's install lock and before the manifest names the file,
+    or fails, the manifest naming what it named. The Install then counts
+    the file and keeps the count in its place (``file_meta.count_and_keep``),
+    and where it cannot, the store's listing counts the file later. A play's
+    install keeps none, and its output is not counted.
     """
     if not dataflow_id:
         raise InstallerError(
@@ -845,7 +874,7 @@ def install_computed_file_for_node(
         upstream_inputs=list(upstream_inputs) if upstream_inputs else None,
     )
     if holds_data:
-        return keep_installed_output(user_key, dest, manifest_obj)
+        return keep_installed_output(user_key, dest, manifest_obj, owe_count=owe_count)
     if source_path is None and file_bytes is None:
         raise InstallerError("install_computed_file_for_node requires file_bytes or source_path")
     _refuse_a_large_manifest(manifest_obj, "computed dataset")
@@ -868,6 +897,8 @@ def install_computed_file_for_node(
         # Read with its decode sidecar, which names its columns of JSON, for
         # the account whose runs wrote the output.
         media_records.write_record(data_path, account=read_account(user_key))
+        if owe_count and _owes_a_count(manifest_obj):
+            mark_count_owed(data_path, strict=True)
 
         replace_manifest(manifest_obj, dest)
         try:
@@ -890,6 +921,7 @@ def install_computed_file(
     node_id: str | None = None,
     replace: bool = False,
     decode_sidecar: str | None = None,
+    owe_count: bool = False,
 ) -> InstallResult:
     """Save a node-computed output file into the user's dataset store.
 
@@ -902,6 +934,9 @@ def install_computed_file(
     (:func:`install_computed_file_for_node`), the data file's decode sidecar
     *decode_sidecar* with it (:func:`write_decode_sidecar`), so no action
     that takes the lock, a delete of the dataset among them, comes between.
+    With *owe_count*, as the Install of an output asks, it keeps that the
+    count of the file the folder holds is owed, under that lock, as a node's
+    output's install does.
 
     .. deprecated::
         Prefer :func:`install_computed_file_for_node` which keys the dataset
@@ -919,6 +954,8 @@ def install_computed_file(
             try:
                 manifest = load_dataset_manifest(dest)
                 if (dest / manifest.data_file).is_file():
+                    if owe_count and _owes_a_count(manifest):
+                        mark_count_owed(dest / manifest.data_file, strict=True)
                     return _index(
                         user_key,
                         InstallResult(manifest=manifest, dest=dest, replaced=False),
@@ -961,6 +998,8 @@ def install_computed_file(
         data_path = dest / "data" / safe_filename
         data_path.write_bytes(file_bytes)
         write_decode_sidecar(data_path, decode_sidecar)
+        if owe_count and _owes_a_count(manifest_obj):
+            mark_count_owed(data_path, strict=True)
         write_manifest(manifest_obj, dest)
 
         try:

@@ -607,13 +607,17 @@ def install_node_output(
     node_type: str | None = None,
     dataflow_name: str | None = None,
     upstream_inputs: list[dict] | None = None,
+    owe_count: bool = False,
 ) -> Any:
     """Install a single file or multi-part ``outputs`` bundle from shared storage.
 
     *node_name* (the producing node's canvas display name) becomes the dataset
     title when provided; otherwise the installer derives a title from the
     generated filename. *dataflow_id* namespaces the dataset id and, with the
-    other lineage arguments, is persisted on the manifest.
+    other lineage arguments, is persisted on the manifest. *owe_count*, as
+    the Install of a node's output asks, keeps that a single file's count is
+    owed as it is installed (``installer.install_computed_file_for_node``);
+    a bundle's rows are not counted.
     """
     from utk_curio.backend.app.datasets.infrastructure.output_paths import resolve_shared_output_path
     from utk_curio.backend.app.datasets.domain.provenance import computed_output_format
@@ -728,4 +732,5 @@ def install_node_output(
         title=node_name,
         source_path=source_path,
         decode_sidecar=decode_sidecar,
+        owe_count=owe_count,
     )

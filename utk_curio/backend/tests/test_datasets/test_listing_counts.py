@@ -3,8 +3,9 @@ its rows counts it once and keeps the count (``file_meta.count_and_keep``,
 ``count_once``): the store's listing, an import whose manifest holds no
 count, as an import whose
 count could not be made as it was imported is left, and a node's output
-whose count is owed, as an Install of it whose count could not be made
-leaves it, for the account whose store it is, the count then kept in the
+whose count is owed, as an Install of it leaves it until the Install keeps
+its count, its lock's file finding no room among what stops that, for the
+account whose store it is, the count then kept in the
 dataset's manifest (``UserDatasetRepository._counted_once``), a play's
 output left uncounted; the listing of Workspace data, a
 file with no counts sidecar, for no account, its files no account's own
@@ -617,6 +618,69 @@ def test_a_node_outputs_install_whose_count_could_not_be_made_is_counted_once_by
     second = _listed(client, bearer, dataset_id)
 
     manifest = dataset_dir(_user_dir_key(user), f"{dataset_id}@1") / "manifest.json"
+    kept = json.loads(manifest.read_text(encoding="utf-8")).get("rowCount")
+    assert [first.get("rowCount"), second.get("rowCount")] == [2, 2], (first, second)
+    assert asked.count(Path(first["path"]).resolve()) == 1, asked
+    assert kept == 2, manifest.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("count", ["made", "cannot-be-made-now"])
+def test_a_node_outputs_install_whose_folders_lock_finds_no_room_as_it_keeps_its_count_is_counted_by_the_next_listing(
+    client, user_and_token, monkeypatch, count,
+):
+    """An Install of a node's output, a list of two rows, whose count is
+    made, or cannot be made now, 503, and whose keep of it then finds no
+    room for the file of the folder's install lock, answers 200 with no
+    count. Its count is still owed, as its install kept it under that lock
+    as it put the file in the folder: the next listing of the Data Catalog
+    counts its rows, once, and keeps the count in its manifest, so that
+    listing and the one after it give the count."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.common import file_locks
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import (
+        auth_headers,
+        create_project,
+        store_sandbox_artifact,
+    )
+    from utk_curio.sandbox.reads import ReadRefused
+
+    user, bearer = user_and_token
+    project_id = create_project(client, bearer, name="Stops kept with no room")
+    art_id = store_sandbox_artifact(ROWS, node_id="py-1")
+    dataset_id = computed_dataset_id("py-1", project_id)
+    folder = dataset_dir(_user_dir_key(user), f"{dataset_id}@1")
+    lock = (folder.parent / f".{folder.name}.install.lock").resolve()
+    read = reads.read
+    not_now = ReadRefused(503, "runner-unavailable", "No read slot is free now.")
+    asked = _counts_asked(monkeypatch, read, not_now if count == "cannot-be-made-now" else None)
+    real = file_locks.interprocess_lock
+    no_room: list = []
+
+    def no_room_once_the_count_is_asked(lock_path, *args, **kwargs):
+        if asked and not no_room and Path(lock_path).resolve() == lock:
+            no_room.append(lock_path)
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(lock_path))
+        return real(lock_path, *args, **kwargs)
+
+    monkeypatch.setattr(file_locks, "interprocess_lock", no_room_once_the_count_is_asked)
+    installed = client.post(f"/api/dataflows/{project_id}/datasets/install", data=json.dumps({
+        "datasetId": dataset_id,
+        "sourceItem": {
+            "id": dataset_id, "origin": "computed", "uri": f"curio://outputs/{art_id}",
+            "producerNodeId": "py-1", "format": "json", "title": "Stops",
+        },
+    }), headers=auth_headers(bearer))
+    assert installed.status_code == 200, installed.get_data(as_text=True)
+    assert (installed.get_json().get("rowCount"), len(no_room)) == (None, 1), installed.get_json()
+
+    asked = _counts_asked(monkeypatch, read)
+    first = _listed(client, bearer, dataset_id)
+    second = _listed(client, bearer, dataset_id)
+
+    manifest = folder / "manifest.json"
     kept = json.loads(manifest.read_text(encoding="utf-8")).get("rowCount")
     assert [first.get("rowCount"), second.get("rowCount")] == [2, 2], (first, second)
     assert asked.count(Path(first["path"]).resolve()) == 1, asked

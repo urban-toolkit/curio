@@ -266,9 +266,9 @@ class UserDatasetRepository:
         it is free, nothing written beside the file otherwise
         (``file_meta.count_and_keep``). A node's output (origin
         ``computed``) is counted so only where its sidecar says its count is
-        owed (``file_meta.count_owed``), as an Install of it whose count could
-        not be made leaves it, and so is an import's; a play's output is not
-        counted. Counts that are
+        owed (``file_meta.count_owed``), as an Install of it leaves it until
+        the Install keeps its count, and so is an import's; a play's output
+        is not counted. Counts that are
         not kept, as the folder changed since the count or another action
         holds its lock, are not given. A count whose read could not be made
         now keeps nothing, so the next listing counts the file again. A

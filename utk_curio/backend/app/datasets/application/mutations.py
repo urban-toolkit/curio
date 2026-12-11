@@ -1176,6 +1176,7 @@ class CatalogMutations:
                             # dataflow, whose outputs list for that guest alone.
                             dataflow_id=self.installed.lands_on(dataflow_id),
                             node_type=item.get("producerNodeType"),
+                            owe_count=True,
                         )
                     except InstallerError as exc:
                         raise DatasetCatalogError(str(exc), exc.status) from exc
@@ -1208,16 +1209,19 @@ class CatalogMutations:
                             title=resolved_title,
                             node_id=producer_node_id,
                             decode_sidecar=output_decode_sidecar(data_path),
+                            owe_count=True,
                         )
                     except InstallerError as exc:
                         raise DatasetCatalogError(str(exc)) from exc
 
                 inst_data_path = resolve_installed_data_path(user_key, result.manifest)
 
-                # Count its rows once and keep the counts in its manifest under
-                # the folder's install lock, as the store's listing does; a count
-                # whose read could not be made now is owed, and the store's
-                # listing makes it (``file_meta.count_and_keep``).
+                # Its install kept, under the folder's install lock, that its
+                # count is owed (``owe_count``). Count its rows once and keep
+                # the counts in its manifest under that lock, as the store's
+                # listing does; a count not kept, its read not made now or its
+                # lock not taken, stays owed, and the store's listing makes it
+                # (``file_meta.count_and_keep``).
                 counts = count_and_keep(
                     result.dest, result.manifest.data_file, fmt, account=self._read_account(), owe=True,
                 )
