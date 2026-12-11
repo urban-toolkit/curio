@@ -30,7 +30,8 @@ session, so a play or a save installs it as a run's output is installed.
 - an invited editor reads the files the owner's saved output names through
   her dataflow, by the media route and by the player's signed link, and an
   account she never invited reads none of them; while the saved output's
-  record cannot be read, his read answers 503;
+  record cannot be read, his read answers 503, and while a link is where
+  it belongs, 422 in words that say so;
 - Save a copy into another account brings the files its saved outputs name.
 
 Names main lacks are imported inside the tests, so the module imports there
@@ -737,6 +738,40 @@ def test_an_invited_editors_read_through_her_dataflow_answers_503_while_her_reco
     )
     assert opened.get_json() == {"error": f"This file cannot be opened now: {media.RECORDS_NOT_READ}"}
     assert drawn.get_json() == {"error": f"This file cannot be drawn now: {media.RECORDS_NOT_READ}"}
+    assert _reads(client, people.tokens["bob"], through, "red"), (
+        _read(client, people.tokens["bob"], through).status_code
+    )
+
+
+def test_an_invited_editors_read_through_her_dataflow_answers_422_while_a_link_is_where_her_record_belongs(
+    client, people, sandbox,
+):
+    """alice's play saves Draw's red overlay on her dataflow. While a link
+    stands where the record of that saved output belongs, bob's reads of
+    the overlay and of its thumbnail through her dataflow answer 422, in
+    words that say the record was not read as no read follows it, not 503
+    as a file that cannot be opened now, which asking again would not
+    change; once the record is back, his read is the overlay."""
+    from utk_curio.backend.app.discovery.application import media
+
+    project_id = _alices(client, people)
+    row = _play(client, sandbox, people.tokens["alice"], project_id, "red", save=True).row
+    through = f"{row['image_url']}&dataflowId={project_id}"
+    record = _the_record()
+    moved = record.with_name(f"{record.name}.moved")
+    record.rename(moved)
+    record.symlink_to(moved)
+
+    opened = _read(client, people.tokens["bob"], through)
+    drawn = _read(client, people.tokens["bob"], f"{row['thumbnail']}&dataflowId={project_id}")
+
+    assert (opened.status_code, drawn.status_code) == (422, 422), (
+        opened.get_data(as_text=True)[:300], drawn.get_data(as_text=True)[:300],
+    )
+    assert opened.get_json() == {"error": f"This file cannot be opened: {media.RECORDS_NOT_FOLLOWED}"}
+    assert drawn.get_json() == {"error": f"This file cannot be drawn: {media.RECORDS_NOT_FOLLOWED}"}
+    record.unlink()
+    moved.rename(record)
     assert _reads(client, people.tokens["bob"], through, "red"), (
         _read(client, people.tokens["bob"], through).status_code
     )

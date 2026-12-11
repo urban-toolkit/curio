@@ -77,6 +77,20 @@ class DrawingUnavailable(DiscoveryError):
     status = 503
 
 
+class RecordsNotFollowed(DiscoveryError):
+    """An invited editor's read through a dataflow of a file in a folder that
+    none of the records of its owner's saved outputs read names, while one
+    of those records, or a folder on the way to one, is what no read
+    follows: a link, a record that is not a regular file, or a folder on
+    another filesystem or deeper than a walk goes
+    (:func:`_owners_store_through`). 422 in words that say so, as a read
+    answers a file that is a link (``sandbox/reads.open_held``): it stays
+    until it is taken away, so asking again would not read it, which a 503
+    would say."""
+
+    status = 422
+
+
 @dataclass(frozen=True)
 class IndexRow:
     file_id: str
@@ -288,9 +302,11 @@ def _locate_derived(
     yet (:class:`FolderBeingHandedOver`), not that the file has not been
     made, but where its look at the hand-over (``media_dirs.handed_over``),
     made when it finds no file, cannot be made now: that look then reads as
-    handed over, and it answers 404, that the file has not been made. A
-    look-up that cannot be made now answers 503, for a picture (*to_draw*)
-    or the file itself (:func:`_looked_up_now`)."""
+    handed over, and it answers 404, that the file has not been made; or,
+    where a record of the owner's is what no read follows, 422 in words that
+    say so (:class:`RecordsNotFollowed`). A look-up that cannot be made now
+    answers 503, for a picture (*to_draw*) or the file itself
+    (:func:`_looked_up_now`)."""
     from utk_curio.sandbox.util.collections import derived_id, derived_relpath, derived_type
 
     source = rows.get(source_id)
@@ -314,9 +330,13 @@ def _locate_derived(
         if status is not None:
             found = (store, (*names, *parts), status)
             break
+    not_followed = None
     if found is None and service.dataflow_id and service.user is not None:
         # Asked only on a miss: the canvas names its dataflow on every read.
-        owner = _owners_store_through(service, kept, to_draw=to_draw)
+        try:
+            owner = _owners_store_through(service, kept, to_draw=to_draw)
+        except RecordsNotFollowed as refused:
+            owner, not_followed = None, refused  # answered once the hand-over is looked at
         names = (*media_dirs.derived_names(kept=kept), *parts)
         status = None
         if owner is not None:
@@ -328,6 +348,8 @@ def _locate_derived(
     if found is None:
         if not all(media_dirs.handed_over(store) for store in dict.fromkeys(looked_in)):
             raise FolderBeingHandedOver(f"This file cannot be read now: {media_dirs.HANDING_OVER}.")
+        if not_followed is not None:
+            raise not_followed
         raise ResourceNotFound("this file has not been made; run the node that makes it again")
     store, names, status = found
     row = IndexRow(
@@ -363,6 +385,14 @@ def _run_folder_candidates(service, kept: str) -> list[tuple[str, tuple[str, ...
 #: none read names the file's run's folder (:func:`_owners_store_through`).
 RECORDS_NOT_READ = "the records of the dataflow's saved outputs could not all be read"
 
+#: Why an invited editor's read through a dataflow is refused when none of
+#: the records of its owner's saved outputs read names the file's run's
+#: folder and one of them is what no read follows (:class:`RecordsNotFollowed`).
+RECORDS_NOT_FOLLOWED = (
+    "a record of the dataflow's saved outputs was not read: it is a link, is reached through one, is not a "
+    "regular file, or lies on another filesystem or deeper than a read goes"
+)
+
 
 def _owners_store_through(service, kept: str, *, to_draw: bool = False) -> str | None:
     """The key of the store of the owner of the dataflow *service* reads
@@ -377,7 +407,12 @@ def _owners_store_through(service, kept: str, *, to_draw: bool = False) -> str |
     503, for a picture (*to_draw*) or the file itself, that the file cannot
     be drawn or opened now (:class:`DrawingUnavailable`, :data:`RECORDS_NOT_READ`,
     ``test_an_invited_editors_read_through_her_dataflow_answers_503_while_her_record_cannot_be_read``),
-    not that it was not made."""
+    not that it was not made. When none could not be read now, but one of
+    them, or a folder on the way to one, is what no read follows, a link
+    among it, :class:`RecordsNotFollowed` says so in words, 422, and the log
+    names where
+    (``test_an_invited_editors_read_through_her_dataflow_answers_422_while_a_link_is_where_her_record_belongs``):
+    asking again would not read it."""
     if not service.dataflow_id or service.user is None:
         return None
     from utk_curio.backend.app.datasets.install import media_records
@@ -392,10 +427,11 @@ def _owners_store_through(service, kept: str, *, to_draw: bool = False) -> str |
     owner = _owner_user_dir_key(project)
     if owner == service.user_key:
         return None
-    recorded = media_records.dataflow_folders(owner, project.id)
+    links: list[str] = []
+    recorded = media_records.dataflow_folders(owner, project.id, links=links)
     if recorded is not None and kept in recorded:
         return owner
-    listed = _listed_folders(service, project.id)
+    listed = _listed_folders(service, project.id, links)
     if any(folders is not None and kept in folders for folders in listed):
         return owner
     if recorded is None or None in listed:
@@ -403,20 +439,29 @@ def _owners_store_through(service, kept: str, *, to_draw: bool = False) -> str |
             f"This file cannot be drawn now: {RECORDS_NOT_READ}" if to_draw
             else f"This file cannot be opened now: {RECORDS_NOT_READ}"
         )
+    if links:
+        logger.warning(
+            "An invited editor's read through dataflow %s did not follow what is at %s", project.id, ", ".join(links),
+        )
+        raise RecordsNotFollowed(
+            f"This file cannot be drawn: {RECORDS_NOT_FOLLOWED}" if to_draw
+            else f"This file cannot be opened: {RECORDS_NOT_FOLLOWED}"
+        )
     return None
 
 
-def _listed_folders(service, dataflow_id: str) -> list:
+def _listed_folders(service, dataflow_id: str, links: list) -> list:
     """The runs' folders the record of each dataset the dataflow
     *dataflow_id* lists from its owner's store names, as its editor reads
     them (``DatasetCatalogService.listed_from_the_owners_store``), a set for
     each, or None for one whose record could not be read now
-    (``media_records.folders_of_data_file``)."""
+    (``media_records.folders_of_data_file``); what no read follows goes in
+    *links*."""
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.datasets.service import DatasetCatalogService
 
     return [
-        media_records.folders_of_data_file(item["path"])
+        media_records.folders_of_data_file(item["path"], links=links)
         for item in DatasetCatalogService(service.user).listed_from_the_owners_store(dataflow_id).values()
         if item.get("path")
     ]
