@@ -14,6 +14,11 @@ those system accounts; where this process cannot, the checks of who owns a file 
 are left out, and a start's tests run with isolation off. Names main lacks are
 looked up inside the tests, so the module imports there and each test fails on
 its own.
+
+With isolation on, the reads of a dataset's rows that a copy or a publish
+asks the sandbox for are answered by the sandbox's own route in this process
+(``sandbox_reads.answered_here``), so the rows a test writes lie in a folder
+those reads come from, the launch folder's ``datasets/``.
 """
 
 from __future__ import annotations
@@ -26,7 +31,7 @@ import stat
 
 import pytest
 
-from utk_curio.backend.tests._support import folder_links
+from utk_curio.backend.tests._support import folder_links, sandbox_reads
 
 #: Whether this process hands files to another account, read before the
 #: ``confined`` fixture makes it think it does.
@@ -62,6 +67,11 @@ NOT_HANDED_OVER = f" could not be copied: {HANDED_OVER_AS_IT_STARTS}."
 
 @pytest.fixture()
 def confined(app, monkeypatch):
+    """Node code confined as a hosted deployment runs it
+    (``folder_links.confined``), the reads of a dataset's rows answered by
+    the sandbox's own route in this process (``sandbox_reads.answered_here``).
+    Yields the execution account's uid."""
+    sandbox_reads.answered_here(monkeypatch)
     with folder_links.confined(monkeypatch) as uid:
         yield uid
 
@@ -69,13 +79,15 @@ def confined(app, monkeypatch):
 @pytest.fixture()
 def as_deployed(app, monkeypatch):
     """Node code confined where this process hands files over, as a hosted
-    deployment runs it, each account's as a system account of its own; with
+    deployment runs it, each account's as a system account of its own, the
+    reads of a dataset's rows answered as :func:`confined` answers them; with
     isolation off anywhere else, where node code writes files of the server's
     own account. Yields the execution account's uid, None for the server's
     own."""
     if not HANDS_OVER:
         yield None
         return
+    sandbox_reads.answered_here(monkeypatch)
     with folder_links.confined(monkeypatch) as uid:
         yield uid
 
@@ -258,7 +270,7 @@ def test_a_published_file_is_a_fixed_copy(confined, tmp_path):
     from utk_curio.backend.app.datasets.install import carry
 
     frame = _run(FROM, confined)
-    entry = _rows(tmp_path / "catalog")
+    entry = _rows(tmp_path / "datasets" / "catalog")
 
     carry.publish(FROM, entry)
 
@@ -280,11 +292,11 @@ def test_an_added_entry_links_the_fixed_copy(as_deployed, tmp_path):
     from utk_curio.backend.app.datasets.install import carry
 
     frame = _run(FROM, as_deployed)
-    entry = _rows(tmp_path / "catalog")
+    entry = _rows(tmp_path / "datasets" / "catalog")
     carry.publish(FROM, entry)
 
     for adder in (TO, ALSO):
-        _from_catalog(entry.name, adder, _rows(tmp_path / adder))
+        _from_catalog(entry.name, adder, _rows(tmp_path / "datasets" / adder))
 
     published = _published(entry.name)
     assert _inode(_frame(TO)) != _inode(frame), "the added file is the publisher's own file"
@@ -303,7 +315,7 @@ def test_save_a_copy_into_another_account_copies_the_files(confined, tmp_path):
     from utk_curio.sandbox.isolation import accounts, exec_folders
 
     frame = _run(FROM, confined)
-    rows = _rows(tmp_path / "copy")
+    rows = _rows(tmp_path / "datasets" / "copy")
 
     _into(carry.Account(FROM), TO, [rows])
 
@@ -381,7 +393,7 @@ def test_save_a_copy_from_an_account_not_handed_over_yet_says_so_and_puts_nothin
 
     _run(FROM, confined)
     _not_handed_over_yet(FROM, confined)
-    rows = _rows(tmp_path / "copy")
+    rows = _rows(tmp_path / "datasets" / "copy")
     written = (rows / "data" / "rows.json").read_bytes()
 
     refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
@@ -464,11 +476,11 @@ def test_an_add_into_an_account_not_handed_over_yet_says_so_and_puts_nothing(con
     from utk_curio.backend.app.datasets.install import carry
 
     _run(FROM, confined)
-    entry = _rows(tmp_path / "catalog")
+    entry = _rows(tmp_path / "datasets" / "catalog")
     carry.publish(FROM, entry)
     _not_handed_over_yet(TO, confined)
 
-    refused = _refusal(lambda: _from_catalog(entry.name, TO, _rows(tmp_path / TO)))
+    refused = _refusal(lambda: _from_catalog(entry.name, TO, _rows(tmp_path / "datasets" / TO)))
 
     assert refused == ("FilesNotCopied", 409, f"The files of Rows{NOT_HANDED_OVER}"), refused
     assert _runs_held(TO) == [], f"a refused add left runs' folders: {_runs_held(TO)}"
@@ -487,21 +499,23 @@ def test_an_add_whose_open_on_the_way_cannot_be_made_now_answers_500_then_409_in
     from utk_curio.sandbox.isolation import exec_folders
 
     _run(FROM, confined)
-    entry = _rows(tmp_path / "catalog")
+    entry = _rows(tmp_path / "datasets" / "catalog")
     carry.publish(FROM, entry)
     _not_handed_over_yet(TO, confined)
     scratch = os.path.realpath(exec_folders.scratch_base(os.environ["CURIO_SHARED_DATA"]))
     failing, real_open_base = [errno.EMFILE], exec_folders.open_base
 
     def open_base(path, *args, **kwargs):
-        if failing and os.path.realpath(path) == scratch:
+        # The folder a read of the rows makes for itself in exec-scratch is
+        # the sandbox's, not one on the way to the account's folder.
+        if failing and not sandbox_reads.answering_a_read() and os.path.realpath(path) == scratch:
             number = failing.pop()
             raise OSError(number, os.strerror(number), os.fspath(path))
         return real_open_base(path, *args, **kwargs)
 
     monkeypatch.setattr(exec_folders, "open_base", open_base)
 
-    refused = _refusal(lambda: _from_catalog(entry.name, TO, _rows(tmp_path / TO)))
+    refused = _refusal(lambda: _from_catalog(entry.name, TO, _rows(tmp_path / "datasets" / TO)))
 
     assert failing == [], "no open on the way to the account's folder met an open that cannot be made now"
     assert refused == (
@@ -509,7 +523,7 @@ def test_an_add_whose_open_on_the_way_cannot_be_made_now_answers_500_then_409_in
     ), refused
     assert _runs_held(TO) == [], f"a refused add left runs' folders: {_runs_held(TO)}"
 
-    again = _refusal(lambda: _from_catalog(entry.name, TO, _rows(tmp_path / f"{TO}-again")))
+    again = _refusal(lambda: _from_catalog(entry.name, TO, _rows(tmp_path / "datasets" / f"{TO}-again")))
 
     assert again == ("FilesNotCopied", 409, f"The files of Rows{NOT_HANDED_OVER}"), again
 
@@ -524,7 +538,7 @@ def test_a_publish_from_an_account_not_handed_over_yet_says_so_and_keeps_nothing
 
     _run(FROM, confined)
     _not_handed_over_yet(FROM, confined)
-    entry = _rows(tmp_path / "catalog")
+    entry = _rows(tmp_path / "datasets" / "catalog")
 
     refused = _refusal(lambda: carry.publish(FROM, entry))
 
@@ -579,6 +593,20 @@ def test_a_copy_another_backend_process_refused_for_an_account_not_handed_over_y
     assert carry.not_copied_words(DatasetCatalogError(words, 409)) == words
 
 
+def test_a_copy_another_backend_process_refused_as_its_read_could_not_be_made_now_keeps_its_words():
+    """A copy another backend process of the start refused with 503, its read
+    of the rows refused as one that cannot be made now, comes back as that
+    process answered it, its words and its status alone (``owner_calls``):
+    those words are said as the copy's, as an open's answer says them, never
+    dropped."""
+    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+    from utk_curio.backend.app.datasets.install import carry
+
+    words = "The files of Rows could not be copied: No read slot is free now."
+
+    assert carry.not_copied_words(DatasetCatalogError(words, 503)) == words
+
+
 def test_an_unpublish_that_copies_into_a_publisher_not_handed_over_yet_says_so_with_409(
     confined, db, tmp_path, monkeypatch,
 ):
@@ -602,6 +630,44 @@ def test_an_unpublish_that_copies_into_a_publisher_not_handed_over_yet_says_so_w
     refused = _refusal(lambda: DatasetCatalogService(publisher).unpublish_dataset(ENTRY.split("@", 1)[0]))
 
     assert refused == ("DatasetCatalogError", 409, f"The files of Rows{NOT_HANDED_OVER}"), refused
+    assert (entry / "manifest.json").is_file(), "a refused unpublish took the entry out of the Data Catalog"
+
+
+def test_an_unpublish_whose_read_of_the_rows_cannot_be_made_now_says_so_with_503(
+    confined, db, tmp_path, monkeypatch,
+):
+    """An unpublish that copies the entry into the store of its publisher,
+    whose read of the media URLs the rows hold (``media.refs``) is refused
+    as a read that cannot be made now, 503, refuses with 503, as an add
+    does, in words that give the read's reason, and leaves the entry in the
+    Data Catalog."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.sandbox.reads import ReadRefused
+
+    publisher = _account(db, "publisher")
+    key = _user_dir_key(publisher)
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    _run(key, confined)
+    entry = _rows(catalog, publisher=str(publisher))
+    carry.publish(key, entry)
+    read = reads.read
+
+    def not_now(kind, *args, **kwargs):
+        if kind == "media.refs":
+            raise ReadRefused(503, "runner-unavailable", "No read slot is free now.")
+        return read(kind, *args, **kwargs)
+
+    monkeypatch.setattr(reads, "read", not_now)
+
+    refused = _refusal(lambda: DatasetCatalogService(publisher).unpublish_dataset(ENTRY.split("@", 1)[0]))
+
+    assert refused == (
+        "DatasetCatalogError", 503, "The files of Rows could not be copied: No read slot is free now.",
+    ), refused
     assert (entry / "manifest.json").is_file(), "a refused unpublish took the entry out of the Data Catalog"
 
 
@@ -790,7 +856,7 @@ def test_an_add_copies_a_published_file_that_is_no_fixed_copy(as_deployed, db, t
     fixed.write_bytes(FRAME)
     os.chmod(fixed, 0o644)
 
-    _from_catalog(ENTRY, TO, _rows(tmp_path / TO))
+    _from_catalog(ENTRY, TO, _rows(tmp_path / "datasets" / TO))
 
     theirs = _frame(TO)
     assert theirs.read_bytes() == FRAME
@@ -874,7 +940,7 @@ def test_publishing_makes_its_folders_0755_whatever_the_creation_mask(confined, 
 
     _run(FROM, confined)
     _collection(FROM)
-    entry = _rows(tmp_path / "catalog")
+    entry = _rows(tmp_path / "datasets" / "catalog")
     previous = os.umask(0)
     try:
         carry.publish(FROM, entry)
@@ -904,7 +970,7 @@ def test_a_copy_stopped_partway_takes_back_the_runs_folders_it_put(confined, tmp
     second.write_bytes(FRAME)
     if HANDS_OVER:
         os.chown(second, confined, -1)
-    rows = _rows(tmp_path / "copy", runs=(RUN, RUN2))
+    rows = _rows(tmp_path / "datasets" / "copy", runs=(RUN, RUN2))
     copy_in = exec_folders.Folder.copy_in
     copied = []
 
@@ -936,7 +1002,7 @@ def test_a_copy_stopped_partway_takes_back_the_collections_it_made(confined, tmp
     _run(FROM, confined)
     for name in (COLLECTION, COLLECTION2):
         _collection(FROM, name)
-    rows = _rows(tmp_path / "copy", collections=(COLLECTION, COLLECTION2))
+    rows = _rows(tmp_path / "datasets" / "copy", collections=(COLLECTION, COLLECTION2))
     _into(carry.Account(FROM), ALSO, [rows])
     indexed = [name for name in (COLLECTION, COLLECTION2) if index_repo.get_by_dir(ALSO, f"{name}@1") is not None]
     assert indexed == [COLLECTION, COLLECTION2], f"a copy with room indexed {indexed}"
@@ -966,7 +1032,7 @@ def test_a_copy_stopped_partway_puts_back_the_index_it_added_rows_to(confined, t
     index_repo.safe_upsert_from_dir(TO, theirs)
     index = theirs / "data" / "index.parquet"
     before = index.read_bytes()
-    rows = _rows(tmp_path / "copy", collections=(COLLECTION, COLLECTION2))
+    rows = _rows(tmp_path / "datasets" / "copy", collections=(COLLECTION, COLLECTION2))
     written = _no_room_on_the_second(monkeypatch, carry, "_write_over")
 
     refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
@@ -990,7 +1056,7 @@ def test_a_copy_stopped_by_an_index_it_cannot_read_takes_back_what_it_put(confin
     _run(FROM, confined)
     _collection(FROM, COLLECTION)
     _collection(FROM, COLLECTION2, index=b"not a parquet file")
-    rows = _rows(tmp_path / "copy", collections=(COLLECTION, COLLECTION2))
+    rows = _rows(tmp_path / "datasets" / "copy", collections=(COLLECTION, COLLECTION2))
 
     refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
 
@@ -1007,7 +1073,7 @@ def test_a_copy_whose_store_cannot_be_locked_says_why(confined, tmp_path, monkey
     from utk_curio.backend.app.datasets.install import carry
 
     _run(FROM, confined)
-    rows = _rows(tmp_path / "copy")
+    rows = _rows(tmp_path / "datasets" / "copy")
 
     def no_room(*_args, **_kwargs):
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(tmp_path))
@@ -1028,12 +1094,67 @@ def test_a_publish_stopped_by_an_index_it_cannot_read_says_so_and_keeps_nothing(
 
     _run(FROM, confined)
     _collection(FROM, COLLECTION, index=b"not a parquet file")
-    entry = _rows(tmp_path / "catalog")
+    entry = _rows(tmp_path / "datasets" / "catalog")
 
     refused = _refusal(lambda: carry.publish(FROM, entry))
 
     assert refused == ("FilesNotCopied", 500, "The files of Rows could not be copied."), refused
     assert _held_whole(carry.companion(entry.name)) is None, "a publish that failed kept files for the dataset"
+
+
+@pytest.mark.parametrize(
+    "failure", ["refused-as-not-made-now", "ended-without-a-result", "the-sandbox-could-not-be-asked"],
+)
+@pytest.mark.parametrize("copy", ["into-another-account", "a-publish"])
+def test_a_copy_whose_read_of_the_rows_fails_says_why_in_the_reads_words_and_keeps_nothing(
+    confined, tmp_path, monkeypatch, copy, failure,
+):
+    """A copy into another account, or a publish, whose read of the media
+    URLs its rows hold (``media.refs``) is refused as a read that cannot be
+    made now, 503, ends without a result, or cannot be asked of the sandbox,
+    says that the files could not be copied, with the words of the read, or
+    of the error that says the sandbox could not be asked, as the reason,
+    with status 503 where the read could not be made now and 500 otherwise,
+    and keeps nothing of the copy."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
+
+    unreachable = "Could not reach the sandbox on /read. Check that the sandbox process is running"
+    raised, words, status = {
+        "refused-as-not-made-now": (
+            ReadRefused(503, "runner-unavailable", "No read slot is free now."), "No read slot is free now", 503,
+        ),
+        "ended-without-a-result": (
+            ReadFailed("This read ended without a result."), "This read ended without a result", 500,
+        ),
+        "the-sandbox-could-not-be-asked": (
+            SandboxTransportError(
+                {"error": "sandbox_unreachable", "message": f"{unreachable}.", "path": "/read"}, 502,
+            ),
+            unreachable,
+            500,
+        ),
+    }[failure]
+    read = reads.read
+
+    def failing(kind, *args, **kwargs):
+        if kind == "media.refs":
+            raise raised
+        return read(kind, *args, **kwargs)
+
+    _run(FROM, confined)
+    monkeypatch.setattr(reads, "read", failing)
+    if copy == "into-another-account":
+        rows = _rows(tmp_path / "datasets" / "copy")
+        refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
+        assert _runs_held(TO) == [], f"a copy that failed put runs' folders: {_runs_held(TO)}"
+    else:
+        entry = _rows(tmp_path / "datasets" / "catalog")
+        refused = _refusal(lambda: carry.publish(FROM, entry))
+        assert _held_whole(carry.companion(entry.name)) is None, "a publish that failed kept files for the dataset"
+    assert refused == ("FilesNotCopied", status, f"The files of Rows could not be copied: {words}."), refused
 
 
 def test_a_folder_copy_a_full_disk_stops_takes_back_what_it_made_and_says_why(app, tmp_path, monkeypatch):
@@ -1128,7 +1249,7 @@ def test_a_publish_that_cannot_put_its_companion_in_place_keeps_the_last_one(con
     from utk_curio.backend.app.datasets.install import carry
 
     _run(FROM, confined)
-    entry = _rows(tmp_path / "catalog")
+    entry = _rows(tmp_path / "datasets" / "catalog")
     carry.publish(FROM, entry)
     kept = carry.companion(entry.name)
     before = _held_whole(kept)

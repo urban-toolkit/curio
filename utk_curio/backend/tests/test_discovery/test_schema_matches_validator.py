@@ -153,7 +153,7 @@ def test_the_table_formats_match(schema):
 
 
 class TestJsonLinesOptions:
-    """A jsonl table's ``options`` as ``domain/json_rows.py`` reads them."""
+    """A jsonl table's ``options`` as ``sandbox/reads/json_rows.py`` reads them."""
 
     DETECTIONS = {
         "id": "detections", "name": "Detections", "kind": "table", "format": "jsonl",
@@ -176,14 +176,14 @@ class TestJsonLinesOptions:
         return schema["properties"]["resources"]["items"]["properties"]["options"]["properties"]
 
     def test_the_option_and_level_keys_are_the_validators(self, schema):
-        from utk_curio.backend.app.discovery.domain import json_rows as R
+        from utk_curio.sandbox.reads import json_rows as R
 
         assert set(R.OPTION_KEYS) <= set(self._options(schema))
         level = self._options(schema)["unpack"]["items"]
         assert sorted(level["properties"]) == sorted(R.LEVEL_KEYS) and level["additionalProperties"] is False
 
     def test_a_columns_type_and_keys_are_the_validators(self, schema):
-        from utk_curio.backend.app.discovery.domain import json_rows as R
+        from utk_curio.sandbox.reads import json_rows as R
 
         column = schema["$defs"]["jsonlColumn"]
         assert column["properties"]["type"]["enum"] == list(R.COLUMN_TYPES)
@@ -193,7 +193,7 @@ class TestJsonLinesOptions:
         }
 
     def test_the_bounds_are_the_validators(self, schema):
-        from utk_curio.backend.app.discovery.domain import json_rows as R
+        from utk_curio.sandbox.reads import json_rows as R
 
         options = self._options(schema)
         assert options["parse"]["maxItems"] == R.MAX_PARSE

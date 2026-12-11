@@ -10,6 +10,9 @@ themselves end in ``.json`` (a supported suffix), so an unguarded scan would:
      ``.meta.json.meta.json...`` growth on disk.
 
 list_items must skip ``.meta.json``/``.decode.json`` files entirely.
+
+A listing whose count of a file could not be made now writes no counts
+sidecar for it, so the next listing counts the file.
 """
 from __future__ import annotations
 
@@ -39,6 +42,32 @@ def test_sidecars_are_not_cataloged_or_regrown(tmp_path, monkeypatch):
     assert (tmp_path / "foo.csv.meta.json").is_file()
     assert not (tmp_path / "foo.csv.meta.json.meta.json").exists()
     assert not list(tmp_path.glob("*.meta.json.meta.json"))
+
+
+def test_a_listing_whose_count_cannot_be_made_now_counts_the_file_at_the_next(tmp_path, monkeypatch):
+    """A listing whose read of a file's rows could not be made now, 503
+    (``file_meta.NotCountedNow``), lists the file with no count and writes
+    no counts sidecar for it, so the next listing counts it."""
+    from utk_curio.backend.app import reads
+    from utk_curio.sandbox.reads import ReadRefused
+
+    (tmp_path / "foo.csv").write_text("a,b\n1,2\n3,4\n")
+    repo = _workspace_repo(tmp_path, monkeypatch)
+    read = reads.read
+
+    def not_now(*_args, **_kwargs):
+        raise ReadRefused(503, "runner-unavailable", "No read slot is free now.")
+
+    monkeypatch.setattr(reads, "read", not_now)
+    first = repo.list_items()
+    counted_at_first = (tmp_path / "foo.csv.meta.json").exists()
+    monkeypatch.setattr(reads, "read", read)
+    second = repo.list_items()
+
+    assert [item.get("rowCount") for item in first] == [None]
+    assert not counted_at_first, "a count that could not be made now wrote its sidecar"
+    assert [item.get("rowCount") for item in second] == [2]
+    assert (tmp_path / "foo.csv.meta.json").is_file()
 
 
 def test_decode_sidecar_is_skipped(tmp_path, monkeypatch):

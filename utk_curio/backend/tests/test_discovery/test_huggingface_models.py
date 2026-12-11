@@ -17,6 +17,7 @@ from utk_curio.backend.app.discovery.domain import manifest as M
 from utk_curio.backend.app.discovery.domain.errors import (
     CapabilityUnsupported,
     CredentialRequired,
+    DiscoveryError,
     DownloadTooLarge,
 )
 from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
@@ -383,6 +384,17 @@ class TestItLandsAsAModelPackage:
         job = self._add(client, auth, PICKLE_REPO)
         assert job["status"] == "failed" and "load without running code" in job["error"]
 
+    def test_an_add_whose_config_is_larger_than_curio_reads_fails_saying_so(self, client, auth, live, monkeypatch):
+        """An add whose ``config.json`` is larger than Curio reads
+        (``model_acquire.MAX_CONFIG_BYTES``, made smaller here than the
+        recorded repo's file) fails its job in words that say so."""
+        from utk_curio.backend.app.discovery.application import model_acquire
+
+        monkeypatch.setattr(model_acquire, "MAX_CONFIG_BYTES", 8)
+        job = self._add(client, auth, ONNX_REPO)
+        assert job["status"] == "failed", job
+        assert f"{ONNX_REPO}: its config.json is larger than Curio reads (8 bytes)" in job["error"]
+
     def test_the_same_add_again_asks_nothing(self, client, auth, live, monkeypatch):
         first = self._add(client, auth, ONNX_REPO)["model"]
 
@@ -741,6 +753,42 @@ def test_labels_and_input_come_from_the_repo_configs():
         "width": 320, "height": 256, "dtype": "float32", "layout": "NCHW", "scale": 0.5,
     }
     assert onnx_input({"size": {"shortest_edge": 224}})["width"] == 224
+
+
+def _a_config_of(path: Path, size: int) -> None:
+    """A model's ``config.json`` of *size* bytes at *path*: its labels, then
+    spaces."""
+    text = json.dumps({"id2label": {"0": "wall", "1": "sky"}})
+    path.write_bytes(text.encode("utf-8") + b" " * (size - len(text)))
+
+
+@pytest.mark.parametrize("name", ["config.json", "preprocessor_config.json"])
+def test_a_models_config_as_large_as_curio_reads_is_read(tmp_path, name):
+    """A model's config of :data:`model_acquire.MAX_CONFIG_BYTES` bytes, 16
+    MiB, is read whole: its labels are the repo's."""
+    from utk_curio.backend.app.discovery.application import model_acquire
+
+    assert model_acquire.MAX_CONFIG_BYTES == 16 * 1024 * 1024
+    _a_config_of(tmp_path / name, model_acquire.MAX_CONFIG_BYTES)
+
+    config = model_acquire.read_config(tmp_path, name, "a/b")
+
+    assert model_acquire.labels_of(config) == ["wall", "sky"]
+
+
+@pytest.mark.parametrize("name", ["config.json", "preprocessor_config.json"])
+def test_a_models_config_larger_than_curio_reads_is_refused_in_words(tmp_path, name):
+    """A model's config one byte past :data:`model_acquire.MAX_CONFIG_BYTES`
+    is refused in words that say so, before it is parsed: bytes that are no
+    JSON are refused for their size, not as JSON that does not read."""
+    from utk_curio.backend.app.discovery.application import model_acquire
+
+    (tmp_path / name).write_bytes(b"{" * (model_acquire.MAX_CONFIG_BYTES + 1))
+
+    with pytest.raises(DiscoveryError) as caught:
+        model_acquire.read_config(tmp_path, name, "a/b")
+
+    assert str(caught.value) == f"a/b: its {name} is larger than Curio reads (16,777,216 bytes)"
 
 
 # ── file names ─────────────────────────────────────────────────────────────
