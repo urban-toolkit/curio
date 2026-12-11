@@ -26,7 +26,6 @@ not here. Two reasons:
 """
 
 import contextlib
-import json
 import os
 import re
 import shutil
@@ -38,6 +37,7 @@ from utk_curio import shipped
 from utk_curio.sandbox.isolation import exec_folders, protocol
 from utk_curio.sandbox.isolation.child import RESULT_FILENAME
 from utk_curio.sandbox.util import output_files
+from utk_curio.common import json_text
 
 # Scratch directories sit BESIDE the shared data dir, not inside it.
 #
@@ -249,7 +249,7 @@ def _read_json_line(connection, *, timeout):
         if byte == b"\n":
             break
         chunks.append(byte)
-    return json.loads(b"".join(chunks).decode("utf-8"))
+    return json_text.loads(b"".join(chunks).decode("utf-8"))
 
 
 def user_work_dir(shared_data_dir, user_key):

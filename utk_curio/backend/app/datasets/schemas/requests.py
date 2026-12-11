@@ -10,9 +10,9 @@ consumes.
 from __future__ import annotations
 
 import base64
-import json
 
 from utk_curio.backend.app.datasets.domain.output_names import is_output_name
+from utk_curio.common import json_text
 
 
 def normalize_live_output_entry(raw: dict) -> dict | None:
@@ -43,7 +43,7 @@ def parse_live_outputs(raw_live: str | None) -> list[dict] | None:
         return None
     try:
         decoded = base64.b64decode(raw_live.encode()).decode("utf-8")
-        parsed = json.loads(decoded)
+        parsed = json_text.loads(decoded)
     except Exception:  # noqa: BLE001
         return None
     if not isinstance(parsed, list):

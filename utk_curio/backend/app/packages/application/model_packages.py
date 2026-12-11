@@ -43,7 +43,6 @@ with the cell Curio writes for it (:func:`model_default_cell`).
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -61,6 +60,7 @@ from utk_curio.backend.app.packages.repositories import catalog_dir as packages_
 from utk_curio.backend.app.packages.repositories.archive import is_non_content_filename
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.store import list_user_packages, package_dir
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -256,7 +256,7 @@ def list_model_packages(user_key: str | None) -> list[ListedModelPackage]:
 
 def _integrity(folder: Path) -> dict[str, str]:
     try:
-        listed = json.loads((folder / "integrity.json").read_text(encoding="utf-8")).get("sha256")
+        listed = json_text.loads((folder / "integrity.json").read_text(encoding="utf-8")).get("sha256")
     except (OSError, ValueError, AttributeError):
         return {}
     return listed if isinstance(listed, dict) else {}
@@ -581,7 +581,7 @@ def model_copy(user_key: str | None, model_id: str) -> tuple[dict, dict[str, Pat
     manifest, folder = found
     refuse_fetched_weights(manifest, "A node that loads {name} cannot be saved as a package")
     weights = folder if holds_weights(folder, manifest) else export_weights_folder(folder)
-    raw = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    raw = json_text.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     files: dict[str, Path] = {
         path.relative_to(weights).as_posix(): path
         for path in sorted((weights / MODELS_DIR).rglob("*"))

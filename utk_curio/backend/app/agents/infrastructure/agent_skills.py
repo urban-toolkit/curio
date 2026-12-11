@@ -21,7 +21,6 @@ one a skill's name as the Agent Skills format has it.
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -30,6 +29,7 @@ from pathlib import Path
 from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.common import owner_only_file
 from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -105,7 +105,7 @@ class AgentSkillStore:
             return {}
         try:
             with open(path, "r", encoding="utf-8") as handle:
-                doc = json.load(handle)
+                doc = json_text.load(handle)
         except (OSError, ValueError) as exc:
             log.warning("agent-skills store for %s is unreadable (%s)", user_key, exc.__class__.__name__)
             raise AgentSkillsError("the file of your agents' skills is unreadable")

@@ -29,6 +29,7 @@ from utk_curio.backend.app.runs.models import (
     DataflowRun,
     DataflowRunStep,
 )
+from utk_curio.common import json_text
 
 #: How much of a step's stdout and stderr is kept: the end, where a
 #: traceback's last line is.
@@ -89,7 +90,7 @@ def _scrubbed(run_id: str, fields: dict, names: tuple) -> dict:
     if "install_warnings" in texts:
         # JSON: each text in it is a unit, so the column still reads as JSON.
         try:
-            texts["install_warnings"] = json.dumps(scrub(json.loads(texts["install_warnings"])))
+            texts["install_warnings"] = json.dumps(scrub(json_text.loads(texts["install_warnings"])))
         except ValueError:
             texts["install_warnings"] = scrub(texts["install_warnings"])
     return {**fields, **{name: text if name == "install_warnings" else scrub(text) for name, text in texts.items()}}

@@ -29,6 +29,8 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
+from utk_curio.common import json_text
+
 
 def _register_pandas_arrow_types():
     """Register pandas' pyarrow types for periods and intervals,
@@ -74,7 +76,7 @@ def safe_json_loads(val):
     printed for it: a table can hold it in thousands of cells."""
     try:
         if isinstance(val, str) and val.strip().startswith('{'):
-            return json.loads(val)
+            return json_text.loads(val)
     except Exception:  # noqa: BLE001 - text that is no JSON stays as it is
         return val
     return val
@@ -195,7 +197,7 @@ def _decode_object_cell_from_parquet(val):
         return None
     if isinstance(val, str):
         try:
-            return json.loads(val)
+            return json_text.loads(val)
         except Exception:
             return safe_json_loads(val)
     return val
@@ -323,7 +325,7 @@ def _parse_parquet_meta(meta_json):
         return None, []
 
     try:
-        payload = json.loads(meta_json)
+        payload = json_text.loads(meta_json)
     except Exception:
         return None, []
 
@@ -797,7 +799,7 @@ def _pandas_key(schema):
     if not raw:
         return None
     try:
-        key = json.loads(raw)
+        key = json_text.loads(raw)
     except ValueError:
         # A key that is no JSON names no index: the file's columns are the
         # table's own.

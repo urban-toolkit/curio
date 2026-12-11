@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import contextlib
 import io
-import json
 import logging
 import os
 import shutil
@@ -32,6 +31,7 @@ from utk_curio.backend.app.packages.repositories.manifests import (
     load_package_manifest,
     merge_missing_manifest_created_at,
 )
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -147,7 +147,7 @@ def publish_package_archive_to_catalog_dir(
 
             integrity = _build_integrity(staging_root)
             (staging_root / "integrity.json").write_text(
-                json.dumps({"sha256": integrity}, indent=2, sort_keys=True),
+                json_text.dumps({"sha256": integrity}, indent=2, sort_keys=True),
                 encoding="utf-8",
             )
 

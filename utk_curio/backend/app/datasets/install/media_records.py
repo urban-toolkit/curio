@@ -25,6 +25,8 @@ import logging
 from pathlib import Path
 from typing import NamedTuple
 
+from utk_curio.common import json_text
+
 logger = logging.getLogger(__name__)
 
 #: What a data file's record of its rows' folders is named after it.
@@ -154,7 +156,7 @@ def _read_record(record: Path) -> set[str]:
     if not record.is_file():
         return set()
     try:
-        named = json.loads(record.read_text(encoding="utf-8")).get("folders")
+        named = json_text.loads(record.read_text(encoding="utf-8")).get("folders")
     except (OSError, ValueError, AttributeError, RecursionError):
         logger.warning("Could not read the record %s", record)
         return set()

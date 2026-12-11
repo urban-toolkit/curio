@@ -109,6 +109,7 @@ from utk_curio.backend.extensions import db
 from utk_curio.common import shared_constants
 from utk_curio.common.exec_pool import exec_parallelism
 from utk_curio.common.kept_sessions import new_session_id
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -832,7 +833,7 @@ def _tab_outputs(project_id: str, browser_outputs, token: Optional[str]) -> dict
         entry = readable_output(project_id, path, token)
         if entry.node_id != node_id or entry.private_to is None:
             raise RunError(f"{path} is not a result this page sent for {node_id}.", 403)
-        outputs[node_id] = json.loads(entry.output)
+        outputs[node_id] = json_text.loads(entry.output)
     return outputs
 
 

@@ -43,6 +43,7 @@ from utk_curio.backend.app.datasets.infrastructure.storage import (
     DATASET_DIR_RE,
     list_user_datasets,
 )
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ def _loads(raw: Optional[str], fallback: Any) -> Any:
     if not raw:
         return fallback
     try:
-        return json.loads(raw)
+        return json_text.loads(raw)
     except (TypeError, ValueError):
         return fallback
 

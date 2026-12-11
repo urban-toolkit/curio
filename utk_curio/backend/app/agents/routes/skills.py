@@ -20,7 +20,6 @@ it to them.
 from __future__ import annotations
 
 import io
-import json
 
 from flask import g
 from flask import jsonify
@@ -38,6 +37,7 @@ from utk_curio.backend.app.projects import repositories as projects_repo
 from utk_curio.backend.app.projects.services import _user_dir_key
 from utk_curio.backend.app.users.capabilities import agent_skills_refusal
 from utk_curio.backend.app.users.dependencies import require_auth
+from utk_curio.common import json_text
 
 
 def _agent_skills_payload(rows: dict) -> dict:
@@ -50,7 +50,7 @@ def _upload_parts() -> list[tuple[str, bytes]]:
     no further than an upload may hold."""
     files = request.files.getlist("files")
     try:
-        paths = json.loads(request.form.get("paths") or "[]")
+        paths = json_text.loads(request.form.get("paths") or "[]")
     except ValueError:
         paths = None
     if not (isinstance(paths, list) and len(paths) == len(files) and all(isinstance(p, str) for p in paths)):
@@ -126,7 +126,7 @@ def check_skill_import():
 def import_skill():
     """Keep an upload as the account's skill, and give it to the agents it names."""
     try:
-        agents = json.loads(request.form.get("agents") or "[]")
+        agents = json_text.loads(request.form.get("agents") or "[]")
     except ValueError:
         return _error("'agents' must be a JSON list of agents' coordinates")
     return jsonify(agents_services.import_skill(

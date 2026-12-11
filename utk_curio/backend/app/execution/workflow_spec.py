@@ -7,7 +7,6 @@ skips Interaction edges, ``in_N`` input ordering, the legacy/namespaced
 type mapping, and the code/grammar/datapool/passive classification.
 """
 
-import json
 import os
 import re
 from dataclasses import dataclass, field
@@ -22,6 +21,7 @@ from utk_curio.backend.app.execution.code_references import (
     resolve_references,
 )
 from utk_curio.backend.app.execution.run_plan import is_interaction_edge
+from utk_curio.common import json_text
 
 
 def named_input_slot(edge: dict) -> int | None:
@@ -137,7 +137,7 @@ def package_code_types() -> dict[str, str]:
             if not os.path.isfile(path):
                 continue
             with open(path, encoding="utf-8") as handle:
-                manifest = json.load(handle)
+                manifest = json_text.load(handle)
             for template in manifest.get("templates") or []:
                 if (template.get("behavior"), template.get("engine"), template.get("editor")) == (
                     "code", "python", "code",
@@ -489,7 +489,7 @@ def parse_workflow(filepath: str) -> WorkflowSpec:
     string-equality checks against the Monaco editor value.
     """
     with open(filepath, "r", encoding="utf-8") as f:
-        data = json.loads(f.read())
+        data = json_text.loads(f.read())
 
     dataflow = data["dataflow"]
 

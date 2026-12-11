@@ -26,6 +26,8 @@ import threading
 import time
 from pathlib import Path
 
+from utk_curio.common import json_text
+
 logger = logging.getLogger(__name__)
 
 #: In the state folder (``user_storage.curio_root``): the accounts whose
@@ -186,7 +188,7 @@ def _accounts_done(mark) -> set:
     """The accounts the file *mark* (:data:`MARK`) names; none when it is
     not there or does not read as :func:`_keep_done` writes it."""
     try:
-        named = json.loads(mark.read_text(encoding="utf-8")).get("accounts")
+        named = json_text.loads(mark.read_text(encoding="utf-8")).get("accounts")
     except (OSError, ValueError, AttributeError):
         return set()
     if not isinstance(named, list):

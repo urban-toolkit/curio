@@ -21,13 +21,13 @@ example is an error to report, not a file to fix.
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping
 
 from utk_curio import shipped
+from utk_curio.common import json_text
 
 #: Found through ``utk_curio/shipped.py``, like a fixture's example.
 FIXTURE_SCHEMA_PATH = shipped.path("docs/schemas/example-prompt-fixture.v1.json")
@@ -160,7 +160,7 @@ def sha256_of_file(path: Path) -> str:
 
 
 def _schema() -> dict:
-    return json.loads(FIXTURE_SCHEMA_PATH.read_text(encoding="utf-8"))
+    return json_text.loads(FIXTURE_SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
 def validate_fixture_dict(data: Mapping, *, where: str = "<fixture>") -> None:
@@ -181,7 +181,7 @@ def validate_fixture_dict(data: Mapping, *, where: str = "<fixture>") -> None:
 
 def load_fixture(path: Path, *, validate: bool = True) -> Fixture:
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json_text.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise FixtureError(f"{path}: unreadable fixture ({exc})") from exc
     if not isinstance(data, dict):

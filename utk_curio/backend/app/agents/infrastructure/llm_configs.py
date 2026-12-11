@@ -47,6 +47,7 @@ from urllib.parse import urlsplit
 
 from utk_curio.backend.app.common import owner_only_file
 from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -176,7 +177,7 @@ def parse_pick(choice: object) -> tuple[str, str] | None:
     if not is_pick(choice):
         return None
     try:
-        pair = json.loads(choice[len(PICK_PREFIX):])
+        pair = json_text.loads(choice[len(PICK_PREFIX):])
     except ValueError:
         return None
     if (
@@ -278,7 +279,7 @@ class LlmConfigStore:
             return {"version": STORE_VERSION, "configs": {}, "default": None, "agents": {}}
         try:
             with open(path, "r", encoding="utf-8") as handle:
-                doc = json.load(handle)
+                doc = json_text.load(handle)
         except (OSError, ValueError) as exc:
             log.warning("llm-configs store for %s is unreadable (%s)", user_key, exc.__class__.__name__)
             raise LlmConfigError("the LLM configurations file is unreadable", 500)

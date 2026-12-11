@@ -43,7 +43,6 @@ had silently vanished, and left one observed store holding a single file.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import shutil
@@ -88,6 +87,7 @@ from utk_curio.backend.app.packages.application import (
     store_install as packages_store_install,
 )
 from utk_curio.backend.app.packages.application.store_install import _purge_stale_staging
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -130,7 +130,7 @@ def example_dep_package_ids() -> tuple[str, ...]:
     declared_dirs: list[str] = []
     for json_path in (s.path for s in shipped_dataflows()):
         try:
-            spec = json.loads(json_path.read_text(encoding="utf-8"))
+            spec = json_text.loads(json_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         dataflow = spec.get("dataflow") if isinstance(spec, dict) else None
@@ -215,7 +215,7 @@ def _package_is_healthy(dest: Path) -> bool:
     if not integrity.is_file():
         return True
     try:
-        raw = json.loads(integrity.read_text(encoding="utf-8"))
+        raw = json_text.loads(integrity.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     listed = raw.get("sha256") if isinstance(raw, dict) else None
@@ -251,7 +251,7 @@ def _integrity_map(package_root: Path) -> dict[str, str] | None:
     if not path.is_file():
         return None
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json_text.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     listed = raw.get("sha256") if isinstance(raw, dict) else None

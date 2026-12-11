@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional
 
 from utk_curio.backend.app.common.file_locks import exclusive_lock
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +144,7 @@ def _write_json_atomically(path: Path, payload: dict) -> None:
     """
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp.write_text(json_text.dumps(payload, indent=2), encoding="utf-8")
         os.replace(tmp, path)
     finally:
         # A crash between write and replace would otherwise leave the temp
@@ -212,7 +213,7 @@ def drop_history(user_key: str, project_id: str) -> None:
         for key in HISTORY_KEYS:
             _drop_section(d, key)
         if _sections_in_spec_file(d):
-            spec = json.loads((d / SPEC_FILE).read_text(encoding="utf-8"))
+            spec = json_text.loads((d / SPEC_FILE).read_text(encoding="utf-8"))
             _write_json_atomically(
                 d / SPEC_FILE, {k: v for k, v in spec.items() if k not in HISTORY_KEYS},
             )
@@ -273,7 +274,7 @@ def set_history_aside(user_key: str, project_id: str) -> None:
                 aside.mkdir(parents=True, exist_ok=True)
                 _rewrite(target, _SECTIONS[key].records(in_file[key]))
         if in_file:
-            spec = json.loads((d / SPEC_FILE).read_text(encoding="utf-8"))
+            spec = json_text.loads((d / SPEC_FILE).read_text(encoding="utf-8"))
             _write_json_atomically(
                 d / SPEC_FILE, {k: v for k, v in spec.items() if k not in HISTORY_KEYS},
             )
@@ -307,7 +308,7 @@ def write_history(user_key: str, project_id: str, sections: dict) -> bool:
         for key, value in sent.items():
             _write_section(d, key, value)
         if set(_sections_in_spec_file(d)) & set(sent):
-            spec = json.loads((d / SPEC_FILE).read_text(encoding="utf-8"))
+            spec = json_text.loads((d / SPEC_FILE).read_text(encoding="utf-8"))
             _write_json_atomically(d / SPEC_FILE, {k: v for k, v in spec.items() if k not in sent})
     return True
 
@@ -323,7 +324,7 @@ def _sections_in_spec_file(folder: Path) -> dict:
     if not any(f'"{key}"'.encode("ascii") in data for key in HISTORY_KEYS):
         return {}
     try:
-        spec = json.loads(data)
+        spec = json_text.loads(data)
     except ValueError:
         return {}
     if not isinstance(spec, dict):
@@ -386,7 +387,7 @@ def _parsed(text: str):
     """A spec file's text as its readers read it: a Spatial Join saved before
     its code with its code and widgets (``saved_joins.converted_spec``), as
     every read of a spec file and of a doc reads one."""
-    return saved_joins.converted_spec(json.loads(text))
+    return saved_joins.converted_spec(json_text.loads(text))
 
 
 class SpecFile(NamedTuple):
@@ -505,7 +506,7 @@ def _replay(data: bytes, section) -> tuple:
     for raw in data.split(b"\n")[:-1]:
         end = offset + len(raw) + 1
         try:
-            record = json.loads(raw)
+            record = json_text.loads(raw)
         except ValueError:
             logger.warning("A history log holds a line that cannot be read; what follows it is not read")
             break
@@ -1325,7 +1326,7 @@ def read_manifest(
     p = d / "manifest.json"
     if not p.exists():
         return None
-    return json.loads(p.read_text(encoding="utf-8"))
+    return json_text.loads(p.read_text(encoding="utf-8"))
 
 
 # ---------------------------------------------------------------------------

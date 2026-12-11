@@ -48,6 +48,8 @@ import logging
 import os
 import shutil
 
+from utk_curio.common import json_text
+
 logger = logging.getLogger(__name__)
 
 #: The most bytes the list of a file of layers may take (:func:`unpack_layers`).
@@ -308,7 +310,7 @@ def unpack_layers(path) -> tuple:
         line = source.readline(MAX_LIST_BYTES + 1)
         if not line.endswith(b"\n"):
             raise ValueError("the converted file's list of layers is cut short or too long")
-        head = json.loads(line)
+        head = json_text.loads(line)
         if not _a_listing(head):
             raise ValueError("the converted file does not list its layers")
         listing = head["layers"]

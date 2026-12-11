@@ -42,6 +42,7 @@ from utk_curio.backend.app.discovery.domain.templates import (
 )
 from utk_curio.sandbox.reads import json_rows
 from utk_curio.sandbox.util.collections import AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
+from utk_curio.common import json_text
 
 #: Portals: a query API whose datasets are discovered live.
 PORTAL_PROVIDER_TYPES = ("socrata", "ckan", "arcgis", "wfs", "direct")
@@ -1319,11 +1320,10 @@ def load_source_manifest_from_dir(source_root: Path) -> DiscoverySourceManifest:
     if not manifest_path.is_file():
         raise ManifestError(f"missing manifest.json in {source_root}")
     try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        raw = json_text.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
+        # Nested too deep to read among them (json_text.NestedTooDeep).
         raise ManifestError(f"manifest.json is not valid JSON: {exc}") from exc
-    except RecursionError as exc:
-        raise ManifestError("manifest.json is not valid JSON: it is nested too deep to read") from exc
     if not isinstance(raw, dict):
         raise ManifestError("manifest.json must be a JSON object")
     return _parse_manifest(raw, where="manifest.json")

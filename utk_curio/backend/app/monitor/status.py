@@ -36,7 +36,6 @@ and keeps what they found:
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import threading
@@ -46,6 +45,7 @@ from typing import Callable, Optional
 
 from utk_curio.backend.app.common import file_locks, service_checks
 from utk_curio.backend.app.monitor import history, llm_performance
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -285,7 +285,7 @@ def _parsed(data: bytes) -> dict | None:
     if not data:
         return _fresh()
     try:
-        document = json.loads(data)
+        document = json_text.loads(data)
     except (ValueError, RecursionError):
         return None
     if not isinstance(document, dict):

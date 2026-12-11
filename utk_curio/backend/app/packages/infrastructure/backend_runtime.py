@@ -59,6 +59,7 @@ from utk_curio.backend.app.packages.infrastructure.workspace import (
     WorkerLimits,
     WorkerResult,
 )
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -502,7 +503,7 @@ def remove_backend_residue(user_key: str, dir_name: str) -> dict[str, bool]:
     try:
         with _pins_held(user_key):
             try:
-                pins = json.loads(pins_path.read_text(encoding="utf-8"))
+                pins = json_text.loads(pins_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 pins = None
             if isinstance(pins, dict) and dir_name in pins:
@@ -566,7 +567,7 @@ def _write_pins(path: Path, pins: dict) -> None:
     (:func:`pinned_entry_digest`) sees the old pins or these, never part."""
     part = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        part.write_text(json.dumps(pins, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        part.write_text(json_text.dumps(pins, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(part, path)
     finally:
         part.unlink(missing_ok=True)
@@ -601,7 +602,7 @@ def _pin(user_key: str, dir_name: str, pkg_path: Path, manifest) -> str | None:
     """:func:`record_entry_pin`, holding the account's pins."""
     pins_path = _pins_path(user_key)
     try:
-        pins = json.loads(pins_path.read_text(encoding="utf-8"))
+        pins = json_text.loads(pins_path.read_text(encoding="utf-8"))
         if not isinstance(pins, dict):
             pins = {}
     except (OSError, ValueError):
@@ -629,7 +630,7 @@ def pinned_entry_digest(user_key: str, dir_name: str) -> str | None:
     """The promote/install-time pin for verify-on-read; None = unpinned
     (a hand-placed dev package — invocation still digests and records)."""
     try:
-        pins = json.loads(_pins_path(user_key).read_text(encoding="utf-8"))
+        pins = json_text.loads(_pins_path(user_key).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     value = pins.get(dir_name) if isinstance(pins, dict) else None

@@ -46,6 +46,7 @@ from pathlib import Path
 
 from utk_curio.backend.app.agents.domain import agent_text, skills as skill_format
 from utk_curio.common import shared_constants
+from utk_curio.common import json_text
 
 # ── identifier grammars ─────────────────────────────────────────────────────
 # One segment of an agent id, as of a Discovery source id (``source_id._SEG``).
@@ -731,7 +732,7 @@ def load_agent_manifest(agent_dir_path: Path) -> AgentManifest:
     if not manifest_path.is_file():
         raise AgentManifestError(f"missing manifest.json in {agent_dir_path}")
     try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        raw = json_text.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise AgentManifestError(f"{manifest_path}: invalid JSON: {exc}") from exc
 

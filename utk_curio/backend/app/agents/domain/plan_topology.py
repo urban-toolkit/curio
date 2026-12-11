@@ -32,11 +32,11 @@ on eight example fixtures rather than as a wrong score.
 """
 from __future__ import annotations
 
-import json
 
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain.contracts import AUTK_TEMPLATE
 from utk_curio.backend.app.execution import code_references, run_plan
+from utk_curio.common import json_text
 
 #: The type a saved dataflow gives an interaction edge, as the rule names it.
 INTERACTION_EDGE_TYPE = run_plan.INTERACTION_EDGE_TYPE
@@ -299,7 +299,7 @@ def document_views(content: object) -> list[dict] | None:
     if not isinstance(content, str) or not content.strip():
         return None
     try:
-        spec = json.loads(code_references.with_chip_placeholders(content))
+        spec = json_text.loads(code_references.with_chip_placeholders(content))
     except (ValueError, TypeError):
         return None
     if not isinstance(spec, dict):

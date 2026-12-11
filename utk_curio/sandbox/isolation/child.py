@@ -65,6 +65,7 @@ from utk_curio.sandbox.isolation import node_cgroups, seccomp_filter
 from utk_curio.sandbox.util import input_names
 from utk_curio.sandbox.util.secrets import make_curio_secret, shape_secrets
 from utk_curio.sandbox.util.user_code import compile_user_code
+from utk_curio.common import json_text
 
 RESULT_FILENAME = "result.json"
 
@@ -560,7 +561,7 @@ def rebuild_input(spec, scratch_dir):
         # bundle's part keeps as {"value": ...}: parsed here, never in the
         # parent (staging._stage_saved_file).
         with open(os.path.join(scratch_dir, spec["file"]), encoding="utf-8") as handle:
-            value = json.load(handle)
+            value = json_text.load(handle)
         if spec.get("part"):
             if not isinstance(value, dict) or "value" not in value:
                 raise KeyError(f"No artifact with id {spec.get('name')}")
@@ -571,7 +572,7 @@ def rebuild_input(spec, scratch_dir):
 
     if kind == "json":
         with open(os.path.join(scratch_dir, spec["file"]), encoding="utf-8") as handle:
-            value = json.load(handle)
+            value = json_text.load(handle)
         if not spec.get("stored"):
             return value
         # An input's stored list or dict, read by the rule the in-process path
@@ -593,7 +594,7 @@ def rebuild_input(spec, scratch_dir):
         from utk_curio.sandbox.util.stored_inputs import read_element
 
         with open(os.path.join(scratch_dir, spec["file"]), encoding="utf-8") as handle:
-            value = json.load(handle)
+            value = json_text.load(handle)
         return read_element(value, raster_from=lambda envelope: _staged_raster(scratch_dir, envelope["data"]))
 
     if kind == "dataframe":
@@ -676,7 +677,7 @@ def serialize_output(value, scratch_dir, *, slot="out"):
         path = os.path.join(scratch_dir, name)
         try:
             with open(path, "w", encoding="utf-8") as handle:
-                json.dump(codec._json_safe_value(value), handle, ensure_ascii=False,
+                json_text.dump(codec._json_safe_value(value), handle, ensure_ascii=False,
                           allow_nan=False)
             return {"kind": kind, "file": name}
         except TypeError:
@@ -975,7 +976,7 @@ def write_result(manifest, scratch_dir):
     path = os.path.join(scratch_dir, RESULT_FILENAME)
     temporary = path + ".partial"
     with open(temporary, "w", encoding="utf-8") as handle:
-        json.dump(manifest, handle, ensure_ascii=False, allow_nan=False)
+        json_text.dump(manifest, handle, ensure_ascii=False, allow_nan=False)
     # Atomic rename, so the parent never observes a truncated manifest.
     os.replace(temporary, path)
 

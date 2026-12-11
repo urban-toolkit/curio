@@ -48,6 +48,7 @@ from utk_curio.backend.app.discovery.domain.resource import (
     SearchQuery,
 )
 from utk_curio.backend.app.discovery.providers.base import BaseProvider
+from utk_curio.common import json_text
 
 #: An ArcGIS item id is 32 hex characters; an ArcGIS Hub dataset id may append
 #: a layer index (``<itemId>_<n>``) when one item publishes several layers.
@@ -348,7 +349,7 @@ def _json(body):
     if isinstance(body, (dict, list)):
         return body
     try:
-        return json.loads(body)
+        return json_text.loads(body)
     except (TypeError, ValueError) as exc:
         raise ProviderError("the portal did not answer with JSON") from exc
 

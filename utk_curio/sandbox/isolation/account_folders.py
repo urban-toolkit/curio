@@ -62,7 +62,6 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import json
 import os
 import stat
 import sys
@@ -70,6 +69,7 @@ import time
 import uuid
 
 from utk_curio.sandbox.isolation import accounts, exec_folders
+from utk_curio.common import json_text
 
 #: In ``exec-scratch``: written by :func:`hand_over_at_start` once every
 #: account's folders are their system accounts' and nothing past runs left
@@ -668,7 +668,7 @@ def _write_mark(base, done: _Pass) -> None:
     fd = os.open(MARK, _NEW, 0o600, dir_fd=base.fd)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         os.fchmod(handle.fileno(), 0o600)
-        json.dump({"accounts": done.accounts, "entries": done.entries, "copies": done.copies,
+        json_text.dump({"accounts": done.accounts, "entries": done.entries, "copies": done.copies,
                    "copied_bytes": done.copied_bytes, "removed": done.removed}, handle)
         handle.write("\n")
 

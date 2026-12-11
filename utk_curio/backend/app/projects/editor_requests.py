@@ -52,7 +52,6 @@ tab reads the requests again.
 from __future__ import annotations
 
 import importlib
-import json
 import logging
 import os
 import threading
@@ -60,6 +59,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +173,7 @@ def _path(owner_key: str, project_id: str) -> Path:
 def _read(owner_key: str, project_id: str) -> list[dict[str, Any]]:
     path = _path(owner_key, project_id)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json_text.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return []
     except (OSError, ValueError):
@@ -193,7 +194,7 @@ def _write(owner_key: str, project_id: str, requests: list[dict[str, Any]]) -> N
         return
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        tmp.write_text(json.dumps({"requests": requests}, indent=2), encoding="utf-8")
+        tmp.write_text(json_text.dumps({"requests": requests}, indent=2), encoding="utf-8")
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)

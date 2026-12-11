@@ -44,6 +44,7 @@ from utk_curio.backend.app.agents.evaluation.report import (
     RunReport,
     digest_of,
 )
+from utk_curio.common import json_text
 
 LIVE_ENV_FLAG = "CURIO_EVAL_LIVE"
 EXTERNAL_ENV_FLAG = "CURIO_EVAL_EXTERNAL"
@@ -96,11 +97,11 @@ class HttpClient:
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 body = response.read().decode("utf-8")
-                return response.status, (json.loads(body) if body else {})
+                return response.status, (json_text.loads(body) if body else {})
         except urllib.error.HTTPError as error:
             body = error.read().decode("utf-8", "replace")
             try:
-                parsed = json.loads(body)
+                parsed = json_text.loads(body)
             except ValueError:
                 parsed = {"error": body[:500]}
             return error.code, parsed

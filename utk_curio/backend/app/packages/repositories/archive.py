@@ -30,6 +30,7 @@ from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.publisher_record import RECORD_FILENAME
 from utk_curio.backend.app.packages.repositories.skills import SKILLS_DIR
+from utk_curio.common import json_text
 
 
 # A package archive may ship these top-level files and these top-level dirs.
@@ -185,7 +186,7 @@ def archive_kind(zf: zipfile.ZipFile) -> str:
         return "node"
     try:
         with zf.open(info, "r") as handle:
-            raw = json.loads(handle.read(_MAX_MANIFEST_BYTES + 1).decode("utf-8"))
+            raw = json_text.loads(handle.read(_MAX_MANIFEST_BYTES + 1).decode("utf-8"))
     except (ValueError, OSError, RuntimeError, NotImplementedError, zipfile.BadZipFile):
         return "node"
     return "model" if isinstance(raw, dict) and raw.get("kind") == "model" else "node"
@@ -242,7 +243,7 @@ def fetched_entry(package_root: Path) -> str | None:
     read leniently: None for any other package, and for a manifest that does
     not read, such as one nested too deep to read."""
     try:
-        raw = json.loads((package_root / "manifest.json").read_text(encoding="utf-8"))
+        raw = json_text.loads((package_root / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
     model = raw.get("model") if isinstance(raw, dict) and raw.get("kind") == "model" else None
@@ -299,7 +300,7 @@ def refresh_package_integrity(package_root: Path) -> dict[str, str]:
     """Rewrite ``integrity.json`` after ``manifest.json`` (or asset) mutation on disk."""
     integrity = _build_integrity(package_root)
     (package_root / "integrity.json").write_text(
-        json.dumps({"sha256": integrity}, indent=2, sort_keys=True),
+        json_text.dumps({"sha256": integrity}, indent=2, sort_keys=True),
         encoding="utf-8",
     )
     return integrity
@@ -313,7 +314,7 @@ def refresh_integrity_of(package_root: Path, relatives) -> dict[str, str]:
     read, such as one nested too deep to read, gets the whole record anew
     (:func:`refresh_package_integrity`)."""
     try:
-        raw = json.loads((package_root / "integrity.json").read_text(encoding="utf-8"))
+        raw = json_text.loads((package_root / "integrity.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         raw = None
     listed = raw.get("sha256") if isinstance(raw, dict) else None
@@ -323,7 +324,7 @@ def refresh_integrity_of(package_root: Path, relatives) -> dict[str, str]:
     for rel in relatives:
         integrity[str(rel)] = _hash_file(package_root / str(rel))
     (package_root / "integrity.json").write_text(
-        json.dumps({"sha256": integrity}, indent=2, sort_keys=True),
+        json_text.dumps({"sha256": integrity}, indent=2, sort_keys=True),
         encoding="utf-8",
     )
     return integrity
@@ -337,7 +338,7 @@ def integrity_mismatch(package_root: Path) -> str | None:
     with no record that reads, such as one nested too deep to read, has nothing
     to be checked against, which is a reason too."""
     try:
-        raw = json.loads((package_root / "integrity.json").read_text(encoding="utf-8"))
+        raw = json_text.loads((package_root / "integrity.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         raw = None
     listed = raw.get("sha256") if isinstance(raw, dict) else None
@@ -427,11 +428,10 @@ def load_package_manifest_from_dir(package_root: Path) -> PackageManifest:
     if not manifest_path.is_file():
         raise InstallerError("archive is missing manifest.json")
     try:
-        meta = json.loads(manifest_path.read_text(encoding="utf-8"))
+        meta = json_text.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
+        # Nested too deep to read among them (json_text.NestedTooDeep).
         raise InstallerError(f"manifest.json is not valid JSON: {exc}") from exc
-    except RecursionError as exc:
-        raise InstallerError("manifest.json is not valid JSON: it is nested too deep to read") from exc
     package_id = meta.get("id")
     compat = meta.get("compatibility") or {}
     major = compat.get("major")

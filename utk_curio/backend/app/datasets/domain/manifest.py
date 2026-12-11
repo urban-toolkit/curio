@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import uuid
 from dataclasses import dataclass
@@ -10,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from utk_curio.backend.app.datasets.infrastructure.storage import DatasetId
+from utk_curio.common import json_text
 
 
 SUPPORTED_FORMATS = {
@@ -352,7 +352,7 @@ def manifest_json(raw: dict[str, Any]) -> str:
     its characters as they are. One that would take more than
     :data:`MAX_DATASET_MANIFEST_BYTES`, which :func:`_read_manifest_json`
     refuses, raises :class:`ManifestTooLarge` in its place."""
-    text = json.dumps(raw, indent=2, ensure_ascii=False)
+    text = json_text.dumps(raw, indent=2, ensure_ascii=False)
     if len(text.encode("utf-8")) > MAX_DATASET_MANIFEST_BYTES:
         raise ManifestTooLarge(_past_the_cap("would take"))
     return text
@@ -405,12 +405,12 @@ def _read_manifest_json(dataset_root: Path) -> dict[str, Any]:
     if len(data) > MAX_DATASET_MANIFEST_BYTES:
         raise ManifestTooLarge(_past_the_cap("takes"))
     try:
-        raw = json.loads(data.decode("utf-8"))
+        raw = json_text.loads(data.decode("utf-8"))
+    except json_text.NestedTooDeep as exc:
+        raise ManifestError(_NESTED_TOO_DEEP) from exc
     except ValueError as exc:
         # Not UTF-8, not JSON, or a number longer than Python reads.
         raise ManifestError(f"manifest.json is not valid JSON: {exc}") from exc
-    except RecursionError as exc:
-        raise ManifestError(_NESTED_TOO_DEEP) from exc
     if not isinstance(raw, dict):
         raise ManifestError("manifest.json must be a JSON object")
     return raw

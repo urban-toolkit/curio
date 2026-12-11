@@ -84,6 +84,7 @@ import tempfile
 from utk_curio.backend.app.packages.repositories.archive import is_non_content_filename
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.domain.python_modules import module_names_in
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -205,7 +206,7 @@ def _onto_installed_package(
         return draft, None
     manifest = draft.get("manifest")
     try:
-        base = json.loads((installed_dir / "manifest.json").read_text(encoding="utf-8"))
+        base = json_text.loads((installed_dir / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return draft, None
     if not isinstance(manifest, dict) or not isinstance(base, dict):
@@ -338,7 +339,7 @@ def _as_model_package(
     sources import."""
     manifest = dict(draft.get("manifest") or {})
     manifest["kind"] = "model"
-    manifest["model"] = json.loads(json.dumps(model.block))
+    manifest["model"] = json_text.loads(json.dumps(model.block))
     declared = _declared_together(manifest.get("dataflowCategories"), model.dataflow_categories)
     if declared:
         manifest["dataflowCategories"] = declared
@@ -590,7 +591,7 @@ def _write_archive(handle: IO[bytes], prepared: _Prepared) -> None:
         # 1. manifest.json — canonical ``createdAt`` may be stamped here if absent.
         _add_entry(
             zf, "manifest.json",
-            json.dumps(prepared.manifest_authoring, indent=2, sort_keys=True).encode("utf-8"),
+            json_text.dumps(prepared.manifest_authoring, indent=2, sort_keys=True).encode("utf-8"),
         )
 
         # 2. sources/<filename> — one starter per template, deterministic ordering.

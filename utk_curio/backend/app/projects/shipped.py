@@ -9,12 +9,12 @@ package walk (``packages/seed.py``) reads it before any app exists.
 """
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 from utk_curio import shipped
+from utk_curio.common import json_text
 
 #: The index beside the numbered examples that names the use cases among them:
 #: ``{"useCases": [<key>, ...]}``. Every other numbered file is an example.
@@ -47,7 +47,7 @@ def use_case_keys(root: Optional[Path] = None) -> frozenset[str]:
     default) names; none when it has no index, or one that does not read."""
     root = root or examples_dir()
     try:
-        raw = json.loads((root / USE_CASE_INDEX).read_text(encoding="utf-8"))
+        raw = json_text.loads((root / USE_CASE_INDEX).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return frozenset()
     keys = raw.get("useCases") if isinstance(raw, dict) else None

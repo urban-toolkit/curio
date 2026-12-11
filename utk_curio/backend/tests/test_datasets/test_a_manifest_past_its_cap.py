@@ -38,6 +38,7 @@ from utk_curio.backend.app.datasets.domain.manifest import (
     replace_manifest,
     write_manifest,
 )
+from utk_curio.common import json_text
 
 REPO = Path(__file__).resolve().parents[4]
 #: A small shipped dataset: a manifest and a CSV of 16 rows.
@@ -111,7 +112,7 @@ def test_a_manifest_past_32_mib_is_refused_in_words_before_it_is_parsed(tmp_path
     def _parsed(*_args, **_kwargs):
         pytest.fail("the parser read a manifest.json past the cap")
 
-    monkeypatch.setattr(manifest_module, "json", SimpleNamespace(loads=_parsed, dumps=json.dumps))
+    monkeypatch.setattr(json_text, "loads", _parsed)
     for load in (load_dataset_manifest_from_dir, load_dataset_manifest):
         with pytest.raises(ManifestError) as refused:
             load(folder)

@@ -24,7 +24,6 @@ and a bucket row read the same way. Every request goes through the transport
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from typing import Any, Callable
@@ -42,6 +41,7 @@ from utk_curio.backend.app.discovery.infrastructure.remote_parquet import (
 )
 from utk_curio.backend.app.discovery.providers.autark_osm import LoadedLayer
 from utk_curio.backend.app.discovery.providers.mapillary import host_allowed
+from utk_curio.common import json_text
 
 PARAMETER_IDS = ("area",)
 
@@ -145,11 +145,11 @@ class OvertureService:
         if not on_base(url, self.base):
             raise ProviderError(f"Overture's catalog pointed off {self.base}: {url}")
         try:
-            payload = json.loads(self.transport.json_get(url))
+            payload = json_text.loads(self.transport.json_get(url))
+        except json_text.NestedTooDeep as exc:
+            raise ProviderError(f"Overture's catalog answered {url} with JSON nested too deep to read") from exc
         except ValueError as exc:
             raise ProviderError(f"Overture's catalog answered {url} with something that is not JSON") from exc
-        except RecursionError as exc:
-            raise ProviderError(f"Overture's catalog answered {url} with JSON nested too deep to read") from exc
         if not isinstance(payload, dict):
             raise ProviderError(f"Overture's catalog answered {url} in an unknown shape")
         return payload

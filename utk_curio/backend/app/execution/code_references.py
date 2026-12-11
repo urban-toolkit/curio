@@ -65,6 +65,7 @@ import re
 from typing import Iterable
 
 from utk_curio.common import shared_constants
+from utk_curio.common import json_text
 
 #: A reference as written. Kept in sync with ``REFERENCE_PATTERN``.
 REFERENCE_RE = re.compile(r"\[!!\s*(.*?)\s*!!\]")
@@ -818,7 +819,7 @@ def _vega_field_places(code: str, refs: list, contexts: list) -> list:
         last = ref.end()
     marked.append(code[last:])
     try:
-        spec = json.loads("".join(marked), parse_constant=_not_json)
+        spec = json_text.loads("".join(marked), parse_constant=_not_json)
     except (ValueError, RecursionError):
         return unplaced()
     if _spec_depth(spec, _MAX_SPEC_DEPTH) > _MAX_SPEC_DEPTH:

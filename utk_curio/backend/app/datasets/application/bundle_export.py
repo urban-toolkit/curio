@@ -40,6 +40,7 @@ from typing import Any, Callable
 
 from utk_curio.backend.app.datasets.application.export import _download_name
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+from utk_curio.common import json_text
 
 #: What a zip is served as.
 ZIP_MIMETYPE = "application/zip"
@@ -139,7 +140,7 @@ def live_bundle_zip(title: str, art_id: str) -> dict[str, Any] | None:
     if container is None:
         return None
     try:
-        children = json.loads(row[4]) if isinstance(row[4], str) else row[4]
+        children = json_text.loads(row[4]) if isinstance(row[4], str) else row[4]
     except (TypeError, ValueError):
         children = None
     parts = resolve_output_bundle_parts(art_id)

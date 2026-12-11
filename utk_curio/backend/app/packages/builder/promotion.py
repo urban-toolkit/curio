@@ -66,6 +66,7 @@ from utk_curio.backend.app.packages.application import (
     provisioning as packages_provisioning,
 )
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +102,7 @@ def load_journal(user_key: str, artifact_digest: str) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json_text.loads(path.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else None
     except (OSError, json.JSONDecodeError):
         log.warning("Corrupt promotion journal %s — ignoring", path)
@@ -113,7 +114,7 @@ def _save_journal(user_key: str, journal: dict[str, Any]) -> dict[str, Any]:
     base.mkdir(parents=True, exist_ok=True)
     path = _journal_path(user_key, journal["artifactDigest"])
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(journal, indent=2), encoding="utf-8")
+    tmp.write_text(json_text.dumps(journal, indent=2), encoding="utf-8")
     os.replace(tmp, path)
     return journal
 

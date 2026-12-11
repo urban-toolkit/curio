@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+from utk_curio.common import json_text
+
 logger = logging.getLogger(__name__)
 
 from utk_curio.backend.extensions import db
@@ -2068,7 +2070,6 @@ def _dashboard_raster_reader(saved_path_of=_no_saved_path, *, account):
     refusal. A sandbox that cannot be asked raises ``KeyError``. Each read is
     made for *account*, the dataflow's owner's, as there.
     """
-    import json
 
     from utk_curio.backend.app.api.routes import SANDBOX_RASTER_TIMEOUT, _sandbox_call
     from utk_curio.backend.app.projects.dashboard_payload import RASTER_MAX_CELLS, RASTER_MAX_SIDE
@@ -2094,7 +2095,7 @@ def _dashboard_raster_reader(saved_path_of=_no_saved_path, *, account):
                 header = resp.headers.get(RASTER_META_HEADER)
                 return {
                     "status": 200,
-                    "meta": json.loads(header) if header else None,
+                    "meta": json_text.loads(header) if header else None,
                     "geotiff": resp.content,
                 }
             try:

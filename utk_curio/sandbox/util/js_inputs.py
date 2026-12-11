@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import re
 
+from utk_curio.common import json_text
+
 #: A JSON string, as a pattern: its characters and its backslash sequences.
 #: Each repeat in these patterns is possessive, so a check reads its text
 #: once, holding nothing more than the text.
@@ -71,7 +73,7 @@ def to_js_value(obj, names=None, folder=None):
     if isinstance(obj, (int, float, str)):
         return obj
     if isinstance(obj, gpd.GeoDataFrame):
-        fc = json.loads(temporal_columns_for_json(periods_and_intervals_as_text(obj)).to_json())
+        fc = json_text.loads(temporal_columns_for_json(periods_and_intervals_as_text(obj)).to_json())
         # A frame's layer name rides as the FeatureCollection's own `name`, so
         # a layer chip finds it (curio_layer in util/js_wrapper.mjs), and so do
         # the workspace its table is in and its layer type, as a layer record

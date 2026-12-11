@@ -36,6 +36,8 @@ import logging
 import os
 from pathlib import Path
 
+from utk_curio.common import json_text
+
 log = logging.getLogger(__name__)
 
 #: Catalog-side bookkeeping, not package content. Exported here because
@@ -63,7 +65,7 @@ def record_publisher(catalog_root: Path, dir_name: str, user_key: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(
-            json.dumps({"version": _SCHEMA_VERSION, "userKey": str(user_key)}, indent=2),
+            json_text.dumps({"version": _SCHEMA_VERSION, "userKey": str(user_key)}, indent=2),
             encoding="utf-8",
         )
         os.replace(tmp, path)
@@ -77,7 +79,7 @@ def publisher_of(catalog_root: Path, dir_name: str) -> str | None:
         path = _record_path(catalog_root, dir_name)
         if not path.is_file():
             return None
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json_text.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
     if not isinstance(raw, dict):

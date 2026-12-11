@@ -41,6 +41,7 @@ from utk_curio.backend.app.agents.domain.manifest import (
     AgentManifestError,
     load_agent_manifest,
 )
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -140,7 +141,7 @@ def read_definition_bundle_from_dir(target: Path, *, carry_shared: bool = True) 
     if not manifest_path.is_file():
         return None
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = json_text.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
 
@@ -215,7 +216,7 @@ def write_definition_atomic(
     lock (:func:`writing`) across its look at the store and this write.
     """
     target = agent_definition_dir(user_key, dir_name)  # validated + contained
-    files = {"manifest.json": json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", **prompt_files}
+    files = {"manifest.json": json_text.dumps(manifest, indent=2, ensure_ascii=False) + "\n", **prompt_files}
     return write_folder_atomic(user_agents_dir(user_key), target, files, replace=replace)
 
 

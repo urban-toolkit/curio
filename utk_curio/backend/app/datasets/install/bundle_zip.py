@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+from utk_curio.common import json_text
 
 #: The zip's index of its parts, at its top (``bundle_zip.BUNDLE_FILE``).
 BUNDLE_FILE = "bundle.json"
@@ -195,13 +196,13 @@ def unpack(archive: Path, work: Path) -> dict[str, Any]:
         staged.mkdir(parents=True)
         try:
             safe_archive.copy_member(zf, members[BUNDLE_FILE], work / BUNDLE_FILE, budget)
-            spec = json.loads((work / BUNDLE_FILE).read_text(encoding="utf-8"))
+            spec = json_text.loads((work / BUNDLE_FILE).read_text(encoding="utf-8"))
         except safe_archive.ArchiveRefused as exc:
             raise BundleZipRefused(str(exc)) from exc
+        except json_text.NestedTooDeep as exc:
+            raise BundleZipRefused("its bundle.json is nested too deep to read") from exc
         except (UnicodeDecodeError, ValueError) as exc:
             raise BundleZipRefused("its bundle.json is not JSON") from exc
-        except RecursionError as exc:
-            raise BundleZipRefused("its bundle.json is nested too deep to read") from exc
         container, parts = _check_parts(spec)
         listed = {part["file"] for part in parts if part["kind"] in FILE_KINDS}
         for name in members:
@@ -263,10 +264,10 @@ def install(user_key: str, archive: Path, *, title: str, source_updated_at: str 
         # Written as the bytes measured here: in text mode, a line break
         # takes two bytes on Windows.
         try:
-            kept = json.dumps(spec, indent=2, ensure_ascii=False).encode("utf-8")
-        except RecursionError as exc:
-            # Indented, it is written by json's encoder in Python, which stops
-            # at about 1,000 levels: a part's key can nest deeper.
+            kept = json_text.dumps(spec, indent=2, ensure_ascii=False).encode("utf-8")
+        except json_text.TooDeepToWrite as exc:
+            # Indented, it is written by json's encoder in Python, a frame a
+            # level: a part's key can nest deeper than the stack takes.
             raise BundleZipRefused("its bundle.json, as Curio keeps it, would be nested too deep to write") from exc
         if len(kept) > MAX_MANIFEST_BYTES:
             raise BundleZipRefused(

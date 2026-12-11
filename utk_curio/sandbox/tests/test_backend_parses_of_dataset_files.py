@@ -31,7 +31,8 @@ In each function it reaches, it counts each reference, called or not, to:
 - and, in the functions of ``backend/app/datasets`` and
   ``backend/app/discovery`` and those they reach outside the backend's other
   features (:data:`JSON_FOLDERS`), each parse of a file's text with ``json``:
-  ``json.load``, and ``json.loads`` of a file's text or bytes: what a
+  ``json.load``, and ``json.loads`` of a file's text or bytes, or their
+  twins in ``utk_curio/common/json_text.py`` (:data:`JSON_LOAD`): what a
   ``read_text``, ``read_bytes`` or ``read`` call gives, a name the same
   function assigns one of these to (by ``=``, an annotated ``=`` or ``:=``),
   either of these decoded, and a conditional expression either of whose
@@ -118,6 +119,11 @@ SQL_READERS = re.compile(r"(?i)(?<![\w.])(read_csv|read_json|read_parquet|parque
 
 #: The calls whose result is a file's text or bytes for ``json.loads``.
 READ_CALLS = frozenset({"read_text", "read_bytes", "read"})
+
+#: ``json.load`` and ``json.loads``, and their twins in
+#: ``utk_curio/common/json_text.py``, which the backend parses JSON with.
+JSON_LOAD = frozenset({"json.load", "utk_curio.common.json_text.load"})
+JSON_LOADS = frozenset({"json.loads", "utk_curio.common.json_text.loads"})
 
 #: The modes in which ``zipfile.ZipFile`` writes a zip and reads none.
 WRITING_MODES = frozenset({"w", "x"})
@@ -325,6 +331,13 @@ FORMS = {
     "json-loads-of-a-name-a-decoded-name-is-assigned-to": (
         "import json\n\ndef f(path):\n    data = path.read_bytes()\n    text = data.decode('utf-8')\n    return json.loads(text)\n"
     ),
+    "json-text-load": (
+        "from utk_curio.common import json_text\n\ndef f(path):\n    with open(path) as handle:\n"
+        "        return json_text.load(handle)\n"
+    ),
+    "json-text-loads-of-read-text": (
+        "from utk_curio.common import json_text\n\ndef f(path):\n    return json_text.loads(path.read_text())\n"
+    ),
 }
 
 #: Each form the scan does not count, in a function ``f`` of a module of
@@ -337,6 +350,7 @@ NOT_COUNTED = {
     "json-of-a-request": "import json\n\ndef f(request):\n    return json.loads(request.data)\n",
     "json-of-text-in-memory": "import json\n\ndef f(text):\n    return json.loads(text)\n",
     "json-of-either-text-in-memory": "import json\n\ndef f(text, other, whole):\n    return json.loads(text if whole else other)\n",
+    "json-text-of-text-in-memory": "from utk_curio.common import json_text\n\ndef f(text):\n    return json_text.loads(text)\n",
 }
 
 
@@ -568,9 +582,9 @@ def _parses(module: _Module, unit: str, *, with_json: bool) -> list[tuple[str, i
                 found.append((f"duckdb {named.group(1).lower()}", node.lineno))
         elif with_json and isinstance(node, ast.Call):
             called = _qualified(node.func, module.bound)
-            if "json.load" in called:
+            if called & JSON_LOAD:
                 found.append(("json.load", node.lineno))
-            elif "json.loads" in called and node.args and _is_read(node.args[0], assigned):
+            elif called & JSON_LOADS and node.args and _is_read(node.args[0], assigned):
                 found.append(("json.loads", node.lineno))
     return found
 

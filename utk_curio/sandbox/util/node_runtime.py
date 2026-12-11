@@ -9,12 +9,12 @@ Overpass the same way.
 """
 
 import contextlib
-import json
 import os
 import pathlib
 
 from utk_curio import shipped
 from utk_curio.common.node_code_environment import for_node_code
+from utk_curio.common import json_text
 
 #: The folder that holds ``utk_curio/``: the repository root in a clone, the
 #: Docker image and CI; site-packages in a pip install.
@@ -52,7 +52,7 @@ def is_curio_package_json(path):
     """Whether *path* is a package.json of Curio's own: named ``curio``, with
     autk-db among its dependencies."""
     try:
-        data = json.loads(pathlib.Path(path).read_text(encoding='utf-8'))
+        data = json_text.loads(pathlib.Path(path).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return False
     if not isinstance(data, dict):
@@ -66,7 +66,7 @@ def file_dependencies(path):
     (a ``file:`` spec), each name with its spec. Curio's own names none: it
     installs every package from npm, and a pip install carries no file to
     install one from."""
-    data = json.loads(pathlib.Path(path).read_text(encoding='utf-8'))
+    data = json_text.loads(pathlib.Path(path).read_text(encoding='utf-8'))
     return {
         name: spec for name, spec in (data.get('dependencies') or {}).items()
         if isinstance(spec, str) and spec.startswith('file:')
@@ -231,7 +231,7 @@ def resolve_pkg_entry_url(specifier, root_node_modules):
     if not pj.is_file():
         return None
     try:
-        meta = json.loads(pj.read_text(encoding='utf-8'))
+        meta = json_text.loads(pj.read_text(encoding='utf-8'))
     except Exception:
         return None
     exp = meta.get('exports')

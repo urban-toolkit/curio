@@ -26,6 +26,8 @@ import json
 import sys
 from collections.abc import Mapping, Sequence
 
+from utk_curio.common import json_text
+
 #: Run as ``python -I -S -c _TRAMPOLINE <spec json> <argv...>``.
 _TRAMPOLINE = r"""
 import json, os, resource, sys
@@ -96,7 +98,7 @@ def bounds_of(argv: Sequence[str]) -> dict | None:
     argv = list(argv)
     if tuple(argv[1:5]) != _PREFIX or len(argv) < 7:
         return None
-    return json.loads(argv[5])
+    return json_text.loads(argv[5])
 
 
 def command_of(argv: Sequence[str]) -> list[str]:

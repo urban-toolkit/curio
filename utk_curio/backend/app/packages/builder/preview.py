@@ -48,6 +48,7 @@ from utk_curio.backend.app.packages.infrastructure.workspace import (
     collect_outputs,
     run_worker,
 )
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -398,7 +399,7 @@ def run_preview(
             "states": list(PREVIEW_STATES),
         })
     plan_path = preview_dir / "plan.json"
-    plan_path.write_text(json.dumps({
+    plan_path.write_text(json_text.dumps({
         "contract": PREVIEW_CONTRACT_VERSION,
         "templates": plan_templates,
         "report": _REPORT_PATH,
@@ -426,7 +427,7 @@ def run_preview(
             reasons=("preview runner exited 0 but wrote no preview/report.json",),
         )
     try:
-        report = json.loads(raw_report.decode("utf-8"))
+        report = json_text.loads(raw_report.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         return PreviewResult(
             status="failed", runner_version=runner.version,

@@ -22,7 +22,6 @@ User-facing overview: ``docs/AGENT-CATALOG.md``.
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Iterable
 from functools import lru_cache
@@ -40,6 +39,7 @@ from utk_curio.backend.app.agents.domain.manifest import (
     load_agent_manifest,
     parse_agent_manifest,
 )
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -111,7 +111,7 @@ def _folders() -> tuple[tuple[Path, str], ...]:
 
 def _parse(folder: Path, text: str) -> AgentManifest:
     # A fresh manifest on every call: callers own what they are given.
-    return parse_agent_manifest(json.loads(text), where=str(folder / "manifest.json"))
+    return parse_agent_manifest(json_text.loads(text), where=str(folder / "manifest.json"))
 
 
 @lru_cache(maxsize=32)
@@ -152,7 +152,7 @@ def builtin_coord(agent_id: str) -> str | None:
 def manifest_dict(coord: str) -> dict | None:
     """The shipped ``manifest.json`` of *coord* as it is on disk, a fresh dict, or None."""
     entry = _entry(str(coord or ""))
-    return json.loads(entry[1]) if entry is not None else None
+    return json_text.loads(entry[1]) if entry is not None else None
 
 
 def internal_agent_ids() -> frozenset[str]:

@@ -51,6 +51,7 @@ from utk_curio.backend.app.packages.repositories.archive import refresh_integrit
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.store import list_user_packages
 from utk_curio.backend.app.users.capabilities import install_refusal, package_install_refusal
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -106,7 +107,7 @@ def model_node(node_type: object) -> ModelNode:
     try:
         folder = root / str(dir_name)
         parsed = load_package_manifest(folder)
-        raw = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        raw = json_text.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, ManifestError) as exc:
         raise PackageServiceError(f"the catalog has no package {package_id} for the node {text} its source names", 422) from exc
     if parsed.model is None:
@@ -124,13 +125,13 @@ def model_node(node_type: object) -> ModelNode:
     deps = raw.get("dependencies") if isinstance(raw.get("dependencies"), dict) else {}
     declared = raw.get("dataflowCategories")
     return ModelNode(
-        template=json.loads(json.dumps(template)),
+        template=json_text.loads(json.dumps(template)),
         code=path.read_text(encoding="utf-8"),
         model_id=package_id,
         packages=dict(deps.get("packages") or {}),
         package=folder.name,
         model_type=parsed.model.type,
-        dataflow_categories=json.loads(json.dumps(declared)) if isinstance(declared, dict) else {},
+        dataflow_categories=json_text.loads(json.dumps(declared)) if isinstance(declared, dict) else {},
     )
 
 
@@ -148,7 +149,7 @@ def install_downloaded_model(
         root = scratch / "package"
         root.mkdir()
         shutil.move(str(files), str(root / MODELS_DIR))
-        (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        (root / "manifest.json").write_text(json_text.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         for relative, text in (sources or {}).items():
             target = root / PurePosixPath(relative)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -228,7 +229,7 @@ def upgrade_downloaded_models(user_key: str) -> list[str]:
 
 def _manifest_of(folder: Path) -> dict | None:
     try:
-        raw = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        raw = json_text.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return raw if isinstance(raw, dict) else None
@@ -280,7 +281,7 @@ def _bring(folder: Path, raw: dict, node: ModelNode) -> bool:
     refuses is not."""
     dependencies = dict(raw.get("dependencies") or {})
     dependencies["packages"] = {**node.packages, **dict(dependencies.get("packages") or {})}
-    upgraded = {**raw, "dependencies": dependencies, "templates": [json.loads(json.dumps(node.template))]}
+    upgraded = {**raw, "dependencies": dependencies, "templates": [json_text.loads(json.dumps(node.template))]}
     try:
         package_manifest_from_dict(upgraded, manifest_path=folder / "manifest.json", dir_name=folder.name)
     except ManifestError as exc:
@@ -289,7 +290,7 @@ def _bring(folder: Path, raw: dict, node: ModelNode) -> bool:
     relative = PurePosixPath(node.template["source"]).as_posix()
     (folder / relative).parent.mkdir(parents=True, exist_ok=True)
     _write(folder / relative, node.code_for(str(raw.get("id") or "")))
-    _write(folder / "manifest.json", json.dumps(upgraded, indent=2) + "\n")
+    _write(folder / "manifest.json", json_text.dumps(upgraded, indent=2) + "\n")
     refresh_integrity_of(folder, ["manifest.json", relative])
     log.info("Brought the model %s to the node %s/%s", folder.name, node.package, node.template.get("id"))
     return True

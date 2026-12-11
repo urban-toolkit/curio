@@ -42,6 +42,7 @@ from utk_curio.backend.app.discovery.providers.mapillary import (
     ImageSet,
     skip_reason,
 )
+from utk_curio.common import json_text
 
 PARAMETER_IDS = ("area", "spacing", "headings", "fov", "pitch", "size", "outdoorOnly", "maxImages")
 
@@ -192,7 +193,6 @@ class GoogleStreetViewService:
         )
 
     def _panoramas(self, box, spacing, outdoor, wanted, cancelled) -> list[dict[str, Any]]:
-        import json
 
         found: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -205,7 +205,7 @@ class GoogleStreetViewService:
             if outdoor:
                 params["source"] = "outdoor"
             try:
-                payload = json.loads(self.transport.json_get(f"{self.base}{METADATA_PATH}?" + urlencode(params)))
+                payload = json_text.loads(self.transport.json_get(f"{self.base}{METADATA_PATH}?" + urlencode(params)))
             except ValueError as exc:
                 raise ProviderError("Google Street View answered metadata that is not JSON") from exc
             status = payload.get("status") if isinstance(payload, dict) else None

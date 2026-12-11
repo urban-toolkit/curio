@@ -36,6 +36,7 @@ from utk_curio.backend.app.common.user_storage import (
 )
 
 from utk_curio.backend.app.agents.repositories.storage import AGENT_DIR_RE
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ def _read(user_key: str) -> dict:
     if not path.is_file():
         return {}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json_text.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         log.warning("Corrupt %s for %s — treating as empty", _FILENAME, user_key)
         return {}
@@ -96,7 +97,7 @@ def save_imported_agents(user_key: str, coords: Iterable[str], *, seeded: Iterab
     payload: dict = {"version": _SCHEMA_VERSION, "agents": cleaned}
     if kept:
         payload["seeded"] = kept
-    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    tmp.write_text(json_text.dumps(payload, indent=2), encoding="utf-8")
     os.replace(tmp, path)
     return path
 

@@ -49,6 +49,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable, Dict, Iterable, List, Optional, Sequence, Set
 
+from utk_curio.common import json_text
+
 if TYPE_CHECKING:
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 
@@ -223,7 +225,7 @@ def _autark_spec_has_data_sources(node: dict) -> bool:
     if not isinstance(text, str) or not text.strip():
         return False
     try:
-        parsed = json.loads(with_chip_placeholders(text))
+        parsed = json_text.loads(with_chip_placeholders(text))
     except (ValueError, TypeError):
         return False
     if not isinstance(parsed, dict):

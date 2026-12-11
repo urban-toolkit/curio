@@ -23,13 +23,13 @@ says the outcome before any node has run. Each zygote's start keeps it
 """
 
 import contextlib
-import json
 import os
 import subprocess
 import sys
 import threading
 
 from utk_curio.sandbox.isolation import node_cgroups
+from utk_curio.common import json_text
 
 _lock = threading.Lock()
 _process = None
@@ -552,7 +552,7 @@ def _wait_for_ready(process, socket_path):
             return said
         if line.startswith(node_cgroups.MEMORY_LINE + " "):
             with contextlib.suppress(ValueError):
-                said = json.loads(line[len(node_cgroups.MEMORY_LINE) + 1:])
+                said = json_text.loads(line[len(node_cgroups.MEMORY_LINE) + 1:])
             continue
         # Anything else it printed is diagnostic; pass it through.
         print(f"[zygote] {line.rstrip()}", file=sys.stderr, flush=True)

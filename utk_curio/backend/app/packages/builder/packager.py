@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
 import shutil
 import tempfile
 import zipfile
@@ -47,6 +46,7 @@ from utk_curio.backend.app.packages.repositories.archive import (
     load_package_manifest_from_dir,
 )
 from utk_curio.backend.app.packages.domain.manifest import PackageManifest
+from utk_curio.common import json_text
 
 BUILDER_VERSION = "curio-package-builder/1"
 
@@ -118,7 +118,7 @@ def assemble_archive(
         )
     manifest = _final_manifest(request, dependencies, has_bundle=bundle is not None)
     entries: dict[str, bytes] = dict(files)
-    entries["manifest.json"] = json.dumps(
+    entries["manifest.json"] = json_text.dumps(
         manifest, indent=2, sort_keys=True, ensure_ascii=False
     ).encode("utf-8")
     if bundle is not None:

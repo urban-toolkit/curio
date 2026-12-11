@@ -61,11 +61,11 @@ scenario chip is called) is refused in its own words.
 
 from __future__ import annotations
 
-import json
 import logging
 
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import kept_text
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -92,7 +92,7 @@ def _detail(text: object) -> str:
 
 def _parse_json(content: str) -> tuple[object | None, str | None]:
     try:
-        return json.loads(content), None
+        return json_text.loads(content), None
     except ValueError as exc:
         return None, agent_text.message("document.not-json", exc=exc)
 

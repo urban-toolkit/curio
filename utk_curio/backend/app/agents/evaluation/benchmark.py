@@ -35,7 +35,6 @@ difference.
 from __future__ import annotations
 
 import hashlib
-import json
 import random
 import statistics
 from collections.abc import Iterable, Mapping
@@ -44,6 +43,7 @@ from pathlib import Path
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.evaluation import checks as case_checks
 from utk_curio.backend.app.agents.evaluation import skill_evals
+from utk_curio.common import json_text
 
 #: The shape of ``benchmark.json``, which a later change to it moves.
 FORMAT = 1
@@ -155,7 +155,7 @@ def _share(part: int, whole: int) -> dict:
 
 def _json(path: Path):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json_text.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 

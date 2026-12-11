@@ -56,7 +56,6 @@ and :func:`leaks` reads each output file again for them.
 
 from __future__ import annotations
 
-import json
 import os
 import statistics
 from collections.abc import Iterable, Mapping
@@ -68,6 +67,7 @@ from utk_curio import shipped
 from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.agents.evaluation import checks as case_checks
 from utk_curio.backend.app.packages.service import PACKAGE_DIR_RE as _PACKAGE
+from utk_curio.common import json_text
 
 #: The file of a skill's ``evals/`` folder that holds its evaluations.
 EVALS_FILE = "evals.json"
@@ -242,7 +242,7 @@ def _models(raw, where: str, problems: list[str]) -> tuple[str, ...]:
 def _ships_model(name: str) -> bool:
     """Whether Curio ships a package *name* (``<id>@<major>``) of kind ``model``."""
     try:
-        manifest = json.loads((shipped.path("packages") / name / "manifest.json").read_text(encoding="utf-8"))
+        manifest = json_text.loads((shipped.path("packages") / name / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     return isinstance(manifest, Mapping) and manifest.get("kind") == MODEL_KIND
@@ -267,7 +267,7 @@ def _dataflow_path(value, folder: Path, where: str, problems: list[str]) -> Path
 
 def _nodes(dataflow: Path) -> list[dict]:
     try:
-        spec = json.loads(dataflow.read_text(encoding="utf-8"))
+        spec = json_text.loads(dataflow.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     nodes = (spec.get("dataflow") or {}).get("nodes") if isinstance(spec, dict) else None
@@ -350,7 +350,7 @@ def read(folder) -> SkillEvals:
     file = evals_file(folder)
     where = f"{folder.name}/{skill_format.EVALS_DIR}/{EVALS_FILE}"
     try:
-        data = json.loads(file.read_text(encoding="utf-8"))
+        data = json_text.loads(file.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise EvalsError(f"{where} cannot be read: {exc}") from None
     if not isinstance(data, Mapping):

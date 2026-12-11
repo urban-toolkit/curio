@@ -24,7 +24,6 @@ text leaves the server to a choke.
 from __future__ import annotations
 
 import contextvars
-import json
 import logging
 import os
 import threading
@@ -38,6 +37,7 @@ from utk_curio.backend.app.agents.infrastructure import llm_configs
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.users import connection_keys, source_keys
 from utk_curio.common import redaction
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -109,7 +109,7 @@ def _read(path: Path, keys_of: Callable[[object], Iterable[tuple[str, str]]]) ->
         return held[1]
     try:
         with open(path, encoding="utf-8") as handle:
-            found = tuple(pair for pair in keys_of(json.load(handle)) if pair[1])
+            found = tuple(pair for pair in keys_of(json_text.load(handle)) if pair[1])
     except (OSError, ValueError):
         found = ()
     with _lock:

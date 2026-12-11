@@ -36,9 +36,10 @@ anyway.
 """
 from __future__ import annotations
 
-import json
 import logging
 from typing import NamedTuple
+
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ def example_dep_dataset_dirs() -> tuple[str, ...]:
     dir_names: set[str] = set()
     for json_path in (s.path for s in shipped_dataflows()):
         try:
-            spec = json.loads(json_path.read_text(encoding="utf-8"))
+            spec = json_text.loads(json_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         dataflow = spec.get("dataflow") if isinstance(spec, dict) else None

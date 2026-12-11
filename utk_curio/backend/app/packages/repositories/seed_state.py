@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Optional
 
 from utk_curio.backend.app.packages.repositories.store import user_packages_dir
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -126,7 +127,7 @@ def legacy_catalog_digests() -> dict[str, frozenset[str]]:
     whose digest postdates the file is simply kept, which loses nothing.
     """
     try:
-        raw = json.loads(_LEGACY_DIGESTS_PATH.read_text(encoding="utf-8"))
+        raw = json_text.loads(_LEGACY_DIGESTS_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         log.warning("Could not read %s", _LEGACY_DIGESTS_PATH, exc_info=True)
         return {}
@@ -154,7 +155,7 @@ def load(user_key: str) -> dict[str, PackageSeedRecord]:
     if not path.is_file():
         return {}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json_text.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         log.warning("Could not read package seed-state %s: %s", path, exc)
         return {}
@@ -201,7 +202,7 @@ def save(user_key: str, records: dict[str, PackageSeedRecord]) -> None:
             name: rec.to_json() for name, rec in records.items() if rec.to_json()
         },
     }
-    _atomic_write(path, json.dumps(payload, indent=2, sort_keys=True))
+    _atomic_write(path, json_text.dumps(payload, indent=2, sort_keys=True))
 
 
 def mark_seeded(

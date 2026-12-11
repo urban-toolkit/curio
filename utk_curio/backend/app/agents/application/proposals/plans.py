@@ -9,7 +9,6 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import copy
-import json
 import logging
 import hashlib
 import re as _re
@@ -42,6 +41,7 @@ from utk_curio.backend.app.collaboration import doc_mapping
 from utk_curio.backend.app.collaboration import history
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.scenario_catalog.domain.duplicate_scenario import placed_nodes
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -121,7 +121,7 @@ def _stacks_its_inputs(node: dict | None) -> bool:
     circle it names. A chip outside a string, such as a scale's, is read as
     its text (``with_chip_placeholders``)."""
     try:
-        spec = json.loads(code_references.with_chip_placeholders((node or {}).get("content") or ""))
+        spec = json_text.loads(code_references.with_chip_placeholders((node or {}).get("content") or ""))
     except (TypeError, ValueError):
         return False
     views: list[dict] = []

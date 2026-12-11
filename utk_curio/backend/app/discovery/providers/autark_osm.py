@@ -34,6 +34,7 @@ from utk_curio.backend.app.discovery.domain.manifest import (
     ResourceSpec,
 )
 from utk_curio.backend.app.discovery.domain.resource import DiscoveryResource
+from utk_curio.common import json_text
 
 PARAMETER_IDS = ("area", "tags")
 
@@ -190,7 +191,7 @@ class AutarkOsmService:
                         stage(message)
                 elif line.startswith(_RESULT):
                     with contextlib.suppress(ValueError):
-                        result.update(json.loads(line[len(_RESULT):]))
+                        result.update(json_text.loads(line[len(_RESULT):]))
 
         def _read_stderr() -> None:
             for line in proc.stderr:

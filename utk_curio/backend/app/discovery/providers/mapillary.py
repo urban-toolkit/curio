@@ -44,6 +44,7 @@ from utk_curio.backend.app.discovery.domain.manifest import (
 from utk_curio.backend.app.discovery.domain.resource import DiscoveryResource
 from utk_curio.backend.app.discovery.infrastructure.transport import DiscoveryTransportError
 from utk_curio.backend.app.discovery.providers.autark_osm import Cancelled, LoadedLayer
+from utk_curio.common import json_text
 
 PARAMETER_IDS = ("area", "captured", "imageType", "size", "maxImages")
 
@@ -246,7 +247,7 @@ class MapillaryService:
             raise Cancelled()
         url = f"{self.base}/{path}?" + urlencode({"bbox": _bbox(cell), **params, "limit": SEARCH_LIMIT})
         try:
-            payload = json.loads(self.transport.json_get(url))
+            payload = json_text.loads(self.transport.json_get(url))
         except ValueError as exc:
             raise ProviderError("Mapillary answered a search that is not JSON") from exc
         data = payload.get("data") if isinstance(payload, dict) else None
@@ -366,7 +367,7 @@ class MapillaryService:
             batch = ids[start:start + THUMB_BATCH]
             url = f"{self.base}/images?" + urlencode({"image_ids": ",".join(batch), "fields": f"id,{key}"})
             try:
-                payload = json.loads(self.transport.json_get(url))
+                payload = json_text.loads(self.transport.json_get(url))
             except ValueError as exc:
                 raise ProviderError("Mapillary answered a thumbnail lookup that is not JSON") from exc
             for record in (payload.get("data") if isinstance(payload, dict) else None) or []:

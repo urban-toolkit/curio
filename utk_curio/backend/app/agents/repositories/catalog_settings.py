@@ -26,6 +26,7 @@ from utk_curio.backend.app.common.user_storage import (
     user_key_segment as _user_key_segment,
     users_base as _users_base,
 )
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +78,7 @@ def _read(user_key: str) -> dict:
     if not path.is_file():
         return {}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json_text.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         log.warning("Corrupt %s for %s; reading the defaults", _FILENAME, user_key)
         return {}
@@ -133,7 +134,7 @@ def update(user_key: str, changes: dict) -> dict:
                 stored[key] = value
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(
-            json.dumps({"version": _SCHEMA_VERSION, "values": stored}, indent=2, ensure_ascii=False),
+            json_text.dumps({"version": _SCHEMA_VERSION, "values": stored}, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
         os.replace(tmp, path)

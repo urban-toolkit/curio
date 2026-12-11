@@ -74,6 +74,7 @@ from utk_curio.backend.app.collaboration import client_ids, dataflow_docs, doc_m
 from utk_curio.backend.app.common import record_clock
 from utk_curio.backend.app.projects import saved_joins, scenario_sets, storage
 from utk_curio.backend.config import COLLAB_NAMESPACE
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -320,7 +321,7 @@ def _read_points(folder: Path) -> list[dict]:
         if not line.strip():
             continue
         try:
-            point = json.loads(line)
+            point = json_text.loads(line)
         except ValueError:
             break
         if isinstance(point, dict) and isinstance(point.get("id"), str):

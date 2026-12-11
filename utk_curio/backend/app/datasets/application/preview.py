@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import json
 import logging
 import math
 import re
@@ -14,6 +13,7 @@ from utk_curio.backend.app.datasets.infrastructure import text_encoding
 from utk_curio.backend.app.datasets.install.bundle_zip import MAX_BUNDLE_PARTS
 from utk_curio.common import json_zlib
 from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,7 @@ def _json_page(
             if target.stat().st_size > MAX_PAGE_BYTES:
                 raise ReadRefused(400, "too-large", kinds.page_past_the_limit(MAX_PAGE_BYTES))
             with open(target, encoding="utf-8") as handle:
-                return json.load(handle)
+                return json_text.load(handle)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -247,7 +247,7 @@ def _geo_page(
             if target.stat().st_size > MAX_PAGE_BYTES:
                 raise ReadRefused(400, "too-large", kinds.page_past_the_limit(MAX_PAGE_BYTES))
             with open(target, encoding="utf-8") as handle:
-                page = json.load(handle)
+                page = json_text.load(handle)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return page["rows"], page["totalRows"], {"schema": page["schema"], "nullCounts": page.get("nullCounts")}
@@ -280,7 +280,7 @@ def _first_rows_page(path: Path, limit: int, *, account, owners=()) -> list[dict
             if target.stat().st_size > MAX_PAGE_BYTES:
                 raise ReadRefused(400, "too-large", kinds.page_past_the_limit(MAX_PAGE_BYTES))
             with open(target, encoding="utf-8") as handle:
-                return json.load(handle)["rows"]
+                return json_text.load(handle)["rows"]
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

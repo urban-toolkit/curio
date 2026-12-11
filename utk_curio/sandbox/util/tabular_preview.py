@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -10,6 +9,7 @@ from typing import Any
 import pandas as pd
 
 from utk_curio.sandbox.util.parsers import parseOutput
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -333,7 +333,7 @@ def is_geoparquet(parquet_file) -> bool:
     if not raw:
         return False
     try:
-        geo = json.loads(raw)
+        geo = json_text.loads(raw)
     except (ValueError, RecursionError):
         # A key that is no JSON, which geopandas refuses, or one nested too
         # deep to read: a plain table.

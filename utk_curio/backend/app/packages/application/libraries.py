@@ -53,6 +53,7 @@ from utk_curio.backend.app.packages.application import (
 from utk_curio.backend.app.packages.infrastructure.pip_runner import PipInstallError, PipSpecError
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -92,7 +93,7 @@ def _load_raw(user_key: str) -> dict:
     if not p.is_file():
         return {"python": [], "js": []}
     try:
-        raw = json.loads(p.read_text(encoding="utf-8"))
+        raw = json_text.loads(p.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         log.warning("Corrupt %s for %s - treating as empty", _FILENAME, user_key)
         return {"python": [], "js": []}
@@ -112,7 +113,7 @@ def _save_raw(user_key: str, data: dict) -> None:
         **{kind: sorted(set(data.get(kind) or [])) for kind in _KINDS},
     }
     tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    tmp.write_text(json_text.dumps(payload, indent=2), encoding="utf-8")
     os.replace(tmp, p)
 
 

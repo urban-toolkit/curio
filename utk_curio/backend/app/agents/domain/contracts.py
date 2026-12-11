@@ -32,6 +32,7 @@ from typing import Callable
 from urllib.parse import unquote
 
 from utk_curio.common import shared_constants
+from utk_curio.common import json_text
 
 #: The prompt slot an Autark content run reads (``manifest.prompts``): the key the built-in
 #: manifests declare and the reply-schema run looks up — one spelling, agreed here.
@@ -576,7 +577,7 @@ def autk_grammar_refusal(document: object) -> str | None:
 
 def load_autk_schema(path: Path = AUTK_SCHEMA_PATH) -> dict:
     """The vendored Autark schema, parsed."""
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return json_text.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def _definition(schema: dict, ref: str) -> dict:
@@ -702,7 +703,7 @@ def autk_schema_curio_runs(schema: dict) -> dict:
     schema does not (``AUTK_REQUIRED_KEYS``) required. The agents' text and
     reply schema are made from it, so an agent does not write what a node
     refuses."""
-    schema = json.loads(json.dumps(schema))
+    schema = json_text.loads(json.dumps(schema))
     for rule in AUTK_NOT_RUN_YET:
         for place in _places(schema, rule["in"]):
             if "value" in rule:
@@ -1413,13 +1414,13 @@ class _Sources:
     def manifest(self) -> dict:
         from utk_curio import shipped
 
-        return json.loads(shipped.path(BUILTIN_MANIFEST).read_text(encoding="utf-8"))
+        return json_text.loads(shipped.path(BUILTIN_MANIFEST).read_text(encoding="utf-8"))
 
     @cached_property
     def trill(self) -> dict:
         from utk_curio import shipped
 
-        return json.loads(shipped.path(TRILL_SCHEMA).read_text(encoding="utf-8"))
+        return json_text.loads(shipped.path(TRILL_SCHEMA).read_text(encoding="utf-8"))
 
     @cached_property
     def autk(self) -> dict:
@@ -1444,7 +1445,7 @@ class _Sources:
             ]
             if not folders:
                 raise KeyError(package_id)
-            read[package_id] = json.loads((max(folders)[1] / "manifest.json").read_text(encoding="utf-8"))
+            read[package_id] = json_text.loads((max(folders)[1] / "manifest.json").read_text(encoding="utf-8"))
         return read[package_id]
 
 

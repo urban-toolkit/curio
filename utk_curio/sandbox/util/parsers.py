@@ -57,6 +57,7 @@ from utk_curio.sandbox.util.codec import (
     stored_index_levels,
     text_of_each_value,
 )
+from utk_curio.common import json_text
 
 
 # Utility Functions
@@ -330,7 +331,7 @@ def finite_geojson(text):
         tokens.append(token)
         return None
 
-    collection = json.loads(text, parse_constant=not_a_number)
+    collection = json_text.loads(text, parse_constant=not_a_number)
     if tokens:
         for feature in collection.get("features") or []:
             if _has_lost_coordinate(feature.get("geometry")):
@@ -690,7 +691,7 @@ def _read_json_artifact(rel_path):
     from utk_curio.sandbox.reads import geo_open
 
     geo_open.require("json")
-    return json.loads(_held_json(_resolve_stored_artifact_path(rel_path)).decode("utf-8"))
+    return json_text.loads(_held_json(_resolve_stored_artifact_path(rel_path)).decode("utf-8"))
 
 
 def _inline_json(text):
@@ -702,7 +703,7 @@ def _inline_json(text):
     from utk_curio.sandbox.reads import geo_open
 
     geo_open.require("json")
-    return json.loads(text)
+    return json_text.loads(text)
 
 
 def _held_json(path):
@@ -1026,15 +1027,15 @@ def load_from_duckdb(art_id, session_id=None):
 
             result = geo_open.raster(v_str)
         elif kind == 'list_of_ids':
-            child_ids = json.loads(v_json)
+            child_ids = json_text.loads(v_json)
             con.close()                       # close before recursing — one conn per call
             return [load_from_duckdb(cid, session_id=session_id) for cid in child_ids]
         elif kind == 'dict_of_ids':
-            child_id_map = json.loads(v_json)
+            child_id_map = json_text.loads(v_json)
             con.close()
             return {k: load_from_duckdb(cid, session_id=session_id) for k, cid in child_id_map.items()}
         elif kind == 'outputs':
-            child_ids = json.loads(v_json)
+            child_ids = json_text.loads(v_json)
             # Close this connection before recursing (one connection per call)
             con.close()
             return tuple(load_from_duckdb(cid, session_id=session_id) for cid in child_ids)
@@ -1161,7 +1162,7 @@ def arrow_frame_schema(table):
         try:
             named = {
                 column["name"]: column.get("numpy_type")
-                for column in (json.loads(raw).get("columns") or [])
+                for column in (json_text.loads(raw).get("columns") or [])
                 if column.get("name") and column.get("numpy_type")
             }
         except (ValueError, AttributeError):
@@ -1192,7 +1193,7 @@ def _geoparquet_geometry_columns(table):
     if not raw:
         return ()
     try:
-        metadata = json.loads(raw)
+        metadata = json_text.loads(raw)
     except (ValueError, AttributeError):
         return ()
     columns = metadata.get("columns")
@@ -1436,7 +1437,7 @@ def _decode_output_file(path, name, missing):
     # decompressed (_held_json); plain JSON is read up to the same limit.
     if path.name.endswith(".json.zlib") or header[:1] == b"\x78":
         try:
-            return json.loads(_held_json(path).decode("utf-8"))
+            return json_text.loads(_held_json(path).decode("utf-8"))
         except ValueError:
             raise missing
     try:
@@ -1447,7 +1448,7 @@ def _decode_output_file(path, name, missing):
     if len(held) > MAX_JSON_BYTES:
         raise json_past_the_limit()
     try:
-        value = json.loads(held.decode("utf-8"))
+        value = json_text.loads(held.decode("utf-8"))
     except Exception:
         raise missing
     if _is_bundle_description(value, name):
@@ -1510,7 +1511,7 @@ def _load_bundle(bundle, data_dir, missing):
     try:
         bundle = bundle.resolve()
         bundle.relative_to(data_dir)
-        spec = json.loads(bundle.read_text(encoding="utf-8"))
+        spec = json_text.loads(bundle.read_text(encoding="utf-8"))
         named = spec["parts"]
     except (OSError, ValueError, KeyError, TypeError):
         raise missing
@@ -1662,7 +1663,7 @@ def _rows_read_in_a_child(art_id, session_id, kinds) -> bool:
         return True
     if kind not in _HOLDING_KINDS:
         return False
-    held = json.loads(held)
+    held = json_text.loads(held)
     parts = held.values() if kind == "dict_of_ids" else held
     return any(_rows_read_in_a_child(part, session_id, kinds) for part in parts)
 
@@ -1826,7 +1827,7 @@ def _made_before(art_id, cutoff_ms) -> bool:
 def _parts_of(value_json) -> list:
     """The artifact ids a container row holds."""
     try:
-        parts = json.loads(value_json) if isinstance(value_json, str) else value_json
+        parts = json_text.loads(value_json) if isinstance(value_json, str) else value_json
     except (TypeError, ValueError):
         return []
     if isinstance(parts, dict):

@@ -114,9 +114,9 @@ REASONS = {
         "writes shipped prompt fixtures for agent_eval.py, an operator's tool",
     ('agents/evaluation/grader_truth.py', 'write_outputs', '(out / "reply.md").write_text(answer.reply + "\\n", encoding="utf-8")'):
         "writes a skill's shipped golden answer for an operator's grader",
-    ('agents/evaluation/grader_truth.py', 'write_outputs', '(out / name).write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\\n", encoding="utf-8")'):
+    ('agents/evaluation/grader_truth.py', 'write_outputs', '(out / name).write_text(json_text.dumps(value, indent=2, ensure_ascii=False) + "\\n", encoding="utf-8")'):
         "writes a skill's shipped golden answer for an operator's grader",
-    ('agents/evaluation/report.py', 'RunReport.write', 'json_path.write_text( json.dumps(self.as_dict(secret_values=secret_values), indent=2) + "\\n", encoding="utf-8", )'):
+    ('agents/evaluation/report.py', 'RunReport.write', 'json_path.write_text( json_text.dumps(self.as_dict(secret_values=secret_values), indent=2) + "\\n", encoding="utf-8", )'):
         "agent_eval.py's report, an operator's tool: what its account read through scrubbed_response, a choke",
     ('agents/evaluation/report.py', 'RunReport.write', 'markdown_path.write_text(self.as_markdown(), encoding="utf-8")'):
         "agent_eval.py's summary, an operator's tool: scores, counts, model names and notes",
@@ -148,9 +148,9 @@ REASONS = {
         "calls stream_chat_turn, a choke",
     ('agents/repositories/catalog_settings.py', 'update', 'exclusive_lock(path.parent / f".{_FILENAME}.lock", namespace=_LOCK_NAMESPACE, key=user_key)'):
         "takes the settings' lock file; writes no text",
-    ('agents/repositories/catalog_settings.py', 'update', 'tmp.write_text( json.dumps({"version": _SCHEMA_VERSION, "values": stored}, indent=2, ensure_ascii=False), encoding="utf-8", )'):
+    ('agents/repositories/catalog_settings.py', 'update', 'tmp.write_text( json_text.dumps({"version": _SCHEMA_VERSION, "values": stored}, indent=2, ensure_ascii=False), encoding="utf-8", )'):
         "writes an account's catalog settings, each checked against its contract",
-    ('agents/repositories/imports.py', 'save_imported_agents', 'tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")'):
+    ('agents/repositories/imports.py', 'save_imported_agents', 'tmp.write_text(json_text.dumps(payload, indent=2), encoding="utf-8")'):
         "writes the coordinates of the agents an account added: ids only",
     ('agents/repositories/imports.py', 'seeding', 'exclusive_lock(path.parent / f".{_FILENAME}.lock", namespace=_SEED_LOCK_NAMESPACE, key=str(user_key))'):
         "takes the imports' lock file; writes no text",
@@ -160,11 +160,11 @@ REASONS = {
         "writes ids, times, statuses and token counts only",
     ('agents/repositories/model_catalog.py', '_changing', 'exclusive_lock(folder / f".{filename}.lock", namespace="model-catalog", key=f"{user_key}/{filename}")'):
         "takes the model catalog's lock file; writes no text",
-    ('agents/repositories/model_catalog.py', '_write_whole', 'tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")'):
+    ('agents/repositories/model_catalog.py', '_write_whole', 'tmp.write_text(json_text.dumps(payload, indent=2), encoding="utf-8")'):
         "the model ids a provider listed and what each was found to do, in the account's own folder",
     ('agents/repositories/sessions.py', '_writing', 'exclusive_lock(folder / ".sessions.lock", namespace="agent-sessions", key=f"{user_key}/{project_id}")'):
         "takes the chats' lock file; writes no text",
-    ('agents/repositories/sessions.py', '_write', 'tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")'):
+    ('agents/repositories/sessions.py', '_write', 'tmp.write_text(json_text.dumps(data, indent=2), encoding="utf-8")'):
         "fed by append_turns and _set_part_status, chokes, and clear_turns, which keeps no turn",
     ('agents/repositories/sessions.py', 'clear_turns', '_write(path, session_id, attachment_id, [], clears)'):
         "writes an emptied chat: its ids and clear count, no turn",
@@ -352,7 +352,7 @@ REASONS = {
         "tells the editors' tabs a dataflow id only",
     ('collaboration/owner_calls.py', '<module>', 'Blueprint("owner_calls", __name__)'):
         "answers another backend process of the start over 127.0.0.1, signed; never a person",
-    ('collaboration/owner_uses.py', '_write', 'tmp.write_text(json.dumps(body, indent=2), encoding="utf-8")'):
+    ('collaboration/owner_uses.py', '_write', 'tmp.write_text(json_text.dumps(body, indent=2), encoding="utf-8")'):
         "writes the dataset and package ids an owner's changes named",
     ('collaboration/roles.py', 'set_user_role', 'sio.emit("node_unlocked", {"nodeId": node_id}, to=room, namespace=COLLAB_NAMESPACE)'):
         "a node id only",
@@ -381,7 +381,7 @@ REASONS = {
         "takes an owner-only store's lock file; writes no text",
     ('common/owner_only_file.py', 'write_json', 'os.fdopen(fd, "w", encoding="utf-8")'):
         "writes owner-only stores, the key stores themselves, 0600 for their owner",
-    ('common/owner_only_file.py', 'write_json', 'json.dump(doc, handle, indent=2, sort_keys=True)'):
+    ('common/owner_only_file.py', 'write_json', 'json_text.dump(doc, handle, indent=2, sort_keys=True)'):
         "writes owner-only stores, the key stores themselves, 0600 for their owner",
     ('common/safe_archive.py', 'copy_member', 'open(dest, "wb")'):
         "unpacks a person's upload, or a source's download through CredentialedTransport.download, a choke",

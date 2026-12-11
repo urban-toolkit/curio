@@ -12,7 +12,6 @@ nothing given.
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import tempfile
@@ -21,6 +20,7 @@ from pathlib import Path
 
 from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
 from utk_curio.backend.app.packages.repositories.store import user_packages_dir
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ def load(user_key: str) -> dict[str, GivenPackage]:
     if not path.is_file():
         return {}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json_text.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         log.warning("Could not read the guest packages record %s: %s", path, exc)
         return {}
@@ -70,7 +70,7 @@ def save(user_key: str, given: dict[str, GivenPackage]) -> None:
         with contextlib.suppress(FileNotFoundError):
             path.unlink()
         return
-    body = json.dumps({
+    body = json_text.dumps({
         "version": RECORD_SCHEMA_VERSION,
         "packages": {
             dir_name: {"store": entry.store, "defaults": entry.defaults}

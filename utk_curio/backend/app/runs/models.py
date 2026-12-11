@@ -13,11 +13,11 @@ this module so the backref exists before any project is deleted.
 """
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from uuid import uuid4
 
 from utk_curio.backend.extensions import db
+from utk_curio.common import json_text
 
 TRIGGERS = ("all", "node", "rerun", "auto")
 RUN_STATUSES = (
@@ -90,7 +90,7 @@ class DataflowRun(db.Model):
     @property
     def target_ids(self) -> list:
         """The nodes a run of several nodes ran; empty for any other run."""
-        return json.loads(self.target_node_ids) if self.target_node_ids else []
+        return json_text.loads(self.target_node_ids) if self.target_node_ids else []
 
     @property
     def whole_dataflow(self) -> bool:

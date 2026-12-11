@@ -27,6 +27,7 @@ from utk_curio.backend.app.discovery.domain.resource import (
     SearchQuery,
 )
 from utk_curio.backend.app.discovery.providers.base import BaseProvider
+from utk_curio.common import json_text
 
 #: A Socrata dataset id is a "4x4": four alphanumerics, a hyphen, four more.
 RESOURCE_ID_RE = re.compile(r"^[a-z0-9]{4}-[a-z0-9]{4}$")
@@ -269,7 +270,7 @@ def _json(body):
     if isinstance(body, (dict, list)):
         return body
     try:
-        return json.loads(body)
+        return json_text.loads(body)
     except (TypeError, ValueError) as exc:
         raise ProviderError("the portal did not answer with JSON") from exc
 

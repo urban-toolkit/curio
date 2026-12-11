@@ -97,6 +97,7 @@ from typing import Optional
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.projects import storage
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -440,7 +441,7 @@ def _copied(own: Optional[str]) -> Optional[str]:
     if not own:
         return None
     try:
-        copied = json.loads((storage.project_dir(GUEST_KEY, own) / VISITOR_FILE).read_text(encoding="utf-8"))
+        copied = json_text.loads((storage.project_dir(GUEST_KEY, own) / VISITOR_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     source = copied.get("copies") if isinstance(copied, dict) else None
@@ -764,7 +765,7 @@ def _lists_held(key: str):
 def _listed(sign_in: str) -> list[str]:
     """The ids the visitor's list holds, oldest first."""
     try:
-        held = json.loads(_index(sign_in).read_text(encoding="utf-8"))
+        held = json_text.loads(_index(sign_in).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     ids = held.get("dataflows") if isinstance(held, dict) else None

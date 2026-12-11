@@ -18,9 +18,9 @@ runs on its input on the server too.
 """
 from __future__ import annotations
 
-import json
 
 from utk_curio.common import shared_constants
+from utk_curio.common import json_text
 
 #: autk-db's default workspace: a source that names none, or names it, is in it.
 DEFAULT_WORKSPACE: str = shared_constants.read("autkGrammar")["defaultWorkspace"]
@@ -85,7 +85,7 @@ def _parsed(spec_text):
     if not isinstance(spec_text, str) or not spec_text.strip():
         return None
     try:
-        return json.loads(with_chip_placeholders(spec_text), parse_constant=_not_json)
+        return json_text.loads(with_chip_placeholders(spec_text), parse_constant=_not_json)
     except ValueError:
         return None
 
@@ -199,7 +199,7 @@ def reads_input_tables(node: dict) -> bool:
     if not isinstance(content, str) or not content.strip():
         return False
     try:
-        spec = json.loads(with_chip_placeholders(content), parse_constant=_not_json)
+        spec = json_text.loads(with_chip_placeholders(content), parse_constant=_not_json)
     except ValueError:
         return False
     return bool(section_input_tables(spec))

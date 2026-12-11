@@ -40,6 +40,7 @@ from utk_curio.backend.app.runs.models import (
     DataflowRun,
     DataflowRunStep,
 )
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -91,7 +92,7 @@ def current_code_hashes(project_id: str) -> dict:
 def _reads_of(step: DataflowRunStep):
     """What *step*'s run read, as its record keeps it, or None: not known."""
     try:
-        reads = json.loads(step.reads) if step.reads else None
+        reads = json_text.loads(step.reads) if step.reads else None
     except (TypeError, ValueError):
         return None
     return reads if isinstance(reads, dict) else None
@@ -156,8 +157,8 @@ def step_payload(step: DataflowRunStep, current: Optional[dict] = None, *, text=
         "stdoutTail": step.stdout_tail,
         "stderrTail": step.stderr_tail,
         "skipReason": step.skip_reason,
-        "missingModule": json.loads(step.missing_module) if step.missing_module else None,
-        "installWarnings": json.loads(step.install_warnings) if step.install_warnings else [],
+        "missingModule": json_text.loads(step.missing_module) if step.missing_module else None,
+        "installWarnings": json_text.loads(step.install_warnings) if step.install_warnings else [],
         # When the output the step reused was made, for a step that ran nothing.
         "reusedMadeAt": _iso(step.reused_made_at),
     }
@@ -334,7 +335,7 @@ def replay_from_steps(run: DataflowRun, *, reader=None) -> Iterator[tuple[str, d
              if step.output_path else None),
             ("stdoutTail", shown.get("stdoutTail")), ("stderrTail", shown.get("stderrTail")),
             ("skipReason", step.skip_reason), ("durationMs", step.duration_ms),
-            ("installWarnings", json.loads(step.install_warnings) if step.install_warnings else None),
+            ("installWarnings", json_text.loads(step.install_warnings) if step.install_warnings else None),
             ("reusedMadeAt", _iso(step.reused_made_at)),
             (run_text.WITHHELD, True if shown.get(run_text.WITHHELD) else None),
         ):

@@ -18,7 +18,6 @@ package names, and the libraries.
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import sys
@@ -43,6 +42,7 @@ from utk_curio.backend.app.discovery.providers.huggingface_models import (
     unwritable,
     unwritable_file,
 )
+from utk_curio.common import json_text
 
 #: The libraries each runtime needs, declared in the model package's
 #: ``dependencies.python`` and installed with it. torch 2.6 is the first to
@@ -135,7 +135,7 @@ def read_config(weights: Path, name: str, repo: str) -> dict[str, Any]:
     if len(data) > MAX_CONFIG_BYTES:
         raise DiscoveryError(f"{repo}: its {name} is larger than Curio reads ({MAX_CONFIG_BYTES:,} bytes)")
     try:
-        value = json.loads(data.decode("utf-8"))
+        value = json_text.loads(data.decode("utf-8"))
     except (ValueError, RecursionError) as exc:
         raise DiscoveryError(f"{repo}: its {name} could not be read") from exc
     return value if isinstance(value, dict) else {}

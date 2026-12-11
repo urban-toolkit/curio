@@ -20,6 +20,7 @@ from utk_curio.backend.app.packages.repositories import seed_state
 from utk_curio.backend.app.packages.repositories.archive import refresh_package_integrity
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.store import package_dir
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ def patch_package_metadata(user_key: str, dir_name: str, body: object) -> tuple[
 
     try:
         original_bytes = manifest_path.read_bytes()
-        raw = _json.loads(original_bytes.decode("utf-8"))
+        raw = json_text.loads(original_bytes.decode("utf-8"))
     except (OSError, _json.JSONDecodeError) as exc:
         raise PackageServiceError(f"cannot read manifest: {exc}")
     if not isinstance(raw, dict):
@@ -101,7 +102,7 @@ def patch_package_metadata(user_key: str, dir_name: str, body: object) -> tuple[
     # read the copy as an untouched catalog copy mid-edit and swap it back.
     with package_seed_lock(user_key):
         # Atomic manifest write, then re-validate; restore originals on validation failure.
-        serialized = (_json.dumps(raw, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+        serialized = (json_text.dumps(raw, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
         tmp_path = manifest_path.with_name("manifest.json.tmp")
         try:
             tmp_path.write_bytes(serialized)

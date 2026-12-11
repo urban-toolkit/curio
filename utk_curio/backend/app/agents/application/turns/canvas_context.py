@@ -21,12 +21,12 @@ its place. Which reads take the graph is the manifest's, never an agent id.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable, Mapping
 
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application.turns import policy as agents_policy
 from utk_curio.backend.app.agents.domain import agent_text, builtin
+from utk_curio.common import json_text
 
 #: The reads whose context is the dataflow's graph on any target.
 GRAPH_READS = ("graphContext", "dataflowContext")
@@ -60,7 +60,7 @@ def _a_whole_dataflow(line: str) -> bool:
     if not line.startswith(OLD_TAB_DATAFLOW):
         return False
     try:
-        sent = json.loads(line[len(OLD_TAB_DATAFLOW):])
+        sent = json_text.loads(line[len(OLD_TAB_DATAFLOW):])
     except ValueError:
         return False
     return isinstance(sent, dict) and "dataflow" in sent

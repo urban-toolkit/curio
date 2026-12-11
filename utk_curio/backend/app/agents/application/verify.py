@@ -33,7 +33,6 @@ portal's usage policy asks of a client and as Curio's own Overpass client does.
 
 from __future__ import annotations
 
-import json
 import posixpath
 import re
 import time
@@ -42,6 +41,7 @@ from urllib.parse import urlparse
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.common.redaction import cut_at_space, kept_cut, redact_cut, redact_text, redact_tree
+from utk_curio.common import json_text
 
 _SAMPLE_KEYS_MAX = 12
 _DETAIL_MAX = 200
@@ -71,7 +71,7 @@ def _sample_shape(body: str, content_type: str) -> dict:
     if "json" not in (content_type or "").lower():
         return {}
     try:
-        payload = json.loads(body)
+        payload = json_text.loads(body)
     except (ValueError, TypeError):
         return {}
     if isinstance(payload, dict):

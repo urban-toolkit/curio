@@ -46,6 +46,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable
 
+from utk_curio.common import json_text
+
 #: What a jsonl table's ``options`` may hold, what each ``unpack`` level may,
 #: and what a column given as an object may.
 OPTION_KEYS = ("parse", "columns", "unpack")
@@ -315,7 +317,7 @@ def _no_number(_constant: str) -> None:
 def read_line(raw: bytes | str) -> dict[str, Any]:
     """One line's JSON object, ``NaN`` read as null."""
     try:
-        record = json.loads(raw, parse_constant=_no_number)
+        record = json_text.loads(raw, parse_constant=_no_number)
     except UnicodeDecodeError as exc:
         raise LineSkipped(NOT_UTF8) from exc
     except (ValueError, RecursionError) as exc:
@@ -518,7 +520,7 @@ def rows_of(
         text = holder[at]
         if isinstance(text, str):
             try:
-                holder[at] = json.loads(text, parse_constant=_no_number)
+                holder[at] = json_text.loads(text, parse_constant=_no_number)
             except (ValueError, RecursionError) as exc:
                 raise LineSkipped(_not_json_text(path)) from exc
     if rows.columns is None and not rows.levels:

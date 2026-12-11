@@ -54,6 +54,8 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+from utk_curio.common import json_text
+
 try:  # POSIX advisory file locking; unavailable on Windows.
     import fcntl
 except ImportError:  # pragma: no cover - non-POSIX fallback
@@ -152,7 +154,7 @@ def _read_entries(user_key: str, day: str) -> list[dict]:
         if not line:
             continue
         try:
-            entry = json.loads(line)
+            entry = json_text.loads(line)
         except (ValueError, TypeError):
             continue  # append-only tolerance: a torn/corrupt line is skipped
         if isinstance(entry, dict):

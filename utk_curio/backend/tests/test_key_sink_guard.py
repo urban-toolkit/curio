@@ -175,7 +175,7 @@ def _is_sink(call: ast.Call, file: str, source: str, generators: frozenset) -> b
     return (
         (name in ("write_text", "write_bytes") and base is not None)
         or (name == "write" and of == "os")
-        or (name == "dump" and of == "json")
+        or (name == "dump" and of in ("json", "json_text"))
         or of == "owner_only_file"
         or (name in _FILE_HELPERS and of in _HELPER_MODULES)
         or ((file, name) == _SESSION_WRITER and base is None)

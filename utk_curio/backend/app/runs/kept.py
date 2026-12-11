@@ -69,6 +69,7 @@ from utk_curio.backend.app.execution.sandbox_client import sandbox_request
 from utk_curio.backend.app.runs.models import KeptStepOutput, naive_utc_now
 from utk_curio.backend.app.runs.service import RunError
 from utk_curio.backend.extensions import commit_with_retry, db
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -369,7 +370,7 @@ def _newest_holding(query, name: str, made_by: Optional[str] = MADE_BY_OWNER) ->
         .order_by(KeptStepOutput.created_at.desc())
         .all()
     ):
-        if name == entry.output_path or name in json.loads(entry.artifact_ids or "[]"):
+        if name == entry.output_path or name in json_text.loads(entry.artifact_ids or "[]"):
             return entry
     return None
 
@@ -637,7 +638,7 @@ def kept_output(project_id: str, key: str, private_to: Optional[str] = None, *,
     entry = _kept_entry(project_id, key, private_to, made_by=made_by, node_id=node_id)
     if entry is None:
         return None
-    return json.loads(entry.output), json.loads(entry.artifact_ids or "[]")
+    return json_text.loads(entry.output), json_text.loads(entry.artifact_ids or "[]")
 
 
 def kept_reply(project_id: str, key: str, private_to: Optional[str] = None, *,
@@ -655,7 +656,7 @@ def kept_reply(project_id: str, key: str, private_to: Optional[str] = None, *,
         return None
     return {
         "stdout": [], "stderr": "",
-        "output": json.loads(entry.output), "artifactIds": json.loads(entry.artifact_ids or "[]"),
+        "output": json_text.loads(entry.output), "artifactIds": json_text.loads(entry.artifact_ids or "[]"),
         "reused": {"madeAt": _iso(entry.created_at)},
     }
 
@@ -839,7 +840,7 @@ def _media_of(session_id: str, media_folders: Optional[str]) -> set:
 
     named = {media_dirs.kept_media_name(session_id)}
     try:
-        named.update(str(name) for name in json.loads(media_folders or "[]"))
+        named.update(str(name) for name in json_text.loads(media_folders or "[]"))
     except (TypeError, ValueError):
         log.warning("a kept output's folders could not be read: %r", media_folders)
     return named
@@ -1099,7 +1100,7 @@ def readable_output(project_id: str, file_name: str, token: Optional[str]) -> Ke
     )
     token_digest = digest(token) if token else None
     for entry in candidates:
-        if file_name != entry.output_path and file_name not in json.loads(entry.artifact_ids or "[]"):
+        if file_name != entry.output_path and file_name not in json_text.loads(entry.artifact_ids or "[]"):
             continue
         if entry.private_to is None or (
             token_digest is not None and secrets.compare_digest(entry.private_to, token_digest)

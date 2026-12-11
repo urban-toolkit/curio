@@ -40,6 +40,7 @@ from utk_curio.sandbox.util.parsers import (
     _resolve_stored_artifact_path,
     _stored_artifact_rel_path,
 )
+from utk_curio.common import json_text
 
 
 class StagingError(RuntimeError):
@@ -254,7 +255,7 @@ def _stage_saved_bundle(bundle, scratch_dir, *, name, slot, names=None):
     from utk_curio.sandbox.util.catalog_helpers import bundle_container, listed_bundle_parts
 
     try:
-        spec = json.loads(bundle.read_text(encoding="utf-8"))
+        spec = json_text.loads(bundle.read_text(encoding="utf-8"))
         named = spec["parts"]
         listed = listed_bundle_parts(bundle)
         if not isinstance(named, list) or not named or len(listed) != len(named):
@@ -443,7 +444,7 @@ def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *
         return {"kind": "raster", "file": name}
 
     if kind in ("outputs", "list_of_ids"):
-        child_ids = json.loads(v_json)
+        child_ids = json_text.loads(v_json)
         return {
             "kind": "sequence",
             "container": "tuple" if kind == "outputs" else "list",
@@ -455,7 +456,7 @@ def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *
         }
 
     if kind == "dict_of_ids":
-        child_id_map = json.loads(v_json)
+        child_id_map = json_text.loads(v_json)
         return {
             "kind": "mapping",
             "items": {
@@ -665,7 +666,7 @@ def _wrapper_in(held):
     if len(held) > WRAPPER_PARSED_HERE or not _may_name_outputs([held]):
         return None
     try:
-        value = json.loads(held.decode("utf-8"))
+        value = json_text.loads(held.decode("utf-8"))
     except (ValueError, RecursionError):
         return None
     return value if is_outputs_wrapper(value) else None
@@ -695,7 +696,7 @@ def _wrapper_refs(held=None, path=None):
         return None
     elif len(held) <= WRAPPER_PARSED_HERE:
         try:
-            value = json.loads(held.decode("utf-8"))
+            value = json_text.loads(held.decode("utf-8"))
         except (ValueError, RecursionError):
             return None
         return _checked_refs(wrapper_refs(value))

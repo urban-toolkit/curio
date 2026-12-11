@@ -71,6 +71,7 @@ from typing import Callable, Iterable, Mapping, Optional
 from utk_curio.backend.app.common import shared_budgets
 from utk_curio.backend.app.common.file_locks import exclusive_lock
 from utk_curio.common import node_code_environment
+from utk_curio.common import json_text
 
 from .bounded_exec import bounded_argv
 
@@ -972,7 +973,7 @@ def _run_probe(mapping: Mapping[str, str]) -> Optional[dict[str, str]]:
     if proc.returncode != 0 or not (proc.stdout or "").strip():
         return None
     try:
-        parsed = json.loads(proc.stdout)
+        parsed = json_text.loads(proc.stdout)
     except ValueError:
         return None
     return {k: v for k, v in parsed.items() if isinstance(v, str)}
@@ -1242,7 +1243,7 @@ def _run_target_probe(names, search_path,
         )
         return None
     try:
-        parsed = json.loads(proc.stdout)
+        parsed = json_text.loads(proc.stdout)
     except ValueError:
         return None
     return {k: v for k, v in parsed.items() if isinstance(v, str)}
@@ -1566,7 +1567,7 @@ def _resolved_in_front(deps: Mapping[str, str], target_dir: str) -> list[tuple[s
         tail = (proc.stderr or proc.stdout or "")[-2000:]
         raise PipInstallError(f"pip install --dry-run failed (exit {proc.returncode}): {tail.strip()}")
     try:
-        report = json.loads(proc.stdout)
+        report = json_text.loads(proc.stdout)
         return [(item["metadata"]["name"], item["metadata"]["version"]) for item in report.get("install") or []]
     except (ValueError, KeyError, TypeError) as exc:
         raise PipInstallError(f"pip's report of what it would install did not read: {exc}") from exc

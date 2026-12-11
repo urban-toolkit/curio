@@ -41,6 +41,7 @@ from utk_curio.backend.app.discovery.domain.errors import (
     UnsupportedFormatError,
 )
 from utk_curio.backend.app.discovery.infrastructure.remote_parquet import RemoteParquet
+from utk_curio.common import json_text
 
 Box = tuple[float, float, float, float]
 
@@ -270,7 +271,7 @@ def combined_geo(geos: list[dict[str, Any]], *, what: str) -> tuple[dict[str, An
     geo: dict[str, Any] | None = None
     extent = [float("inf"), float("inf"), float("-inf"), float("-inf")]
     for own in geos:
-        own = json.loads(json.dumps(own))
+        own = json_text.loads(json.dumps(own))
         column = own["columns"][own["primary_column"]]
         if geo is None:
             geo = own

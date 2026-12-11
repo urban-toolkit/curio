@@ -36,6 +36,7 @@ from utk_curio.backend.app.common.user_storage import (
     user_key_segment as _user_key_segment,
     users_base as _users_base,
 )
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ def load_dataset_defaults(user_key: str) -> set[str]:
     if not path.is_file():
         return set()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json_text.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         log.warning("Corrupt %s for %s - treating as empty", _FILENAME, user_key)
         return set()
@@ -84,7 +85,7 @@ def save_dataset_defaults(user_key: str, dataset_ids: Iterable[str]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     payload = {"version": _SCHEMA_VERSION, "datasets": cleaned}
-    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    tmp.write_text(json_text.dumps(payload, indent=2), encoding="utf-8")
     # Atomic swap, so a crash mid-write cannot leave a truncated list that the
     # read path would silently treat as "no defaults".
     os.replace(tmp, path)

@@ -15,9 +15,10 @@ no extent, which is an answer, not an error.
 
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
+
+from utk_curio.common import json_text
 
 VECTOR_FORMATS = ("geojson", "shp", "gpkg")
 PARQUET_FORMATS = ("parquet", "collection")
@@ -52,7 +53,7 @@ def _parquet_extent(path: Path):
     raw = metadata.get(b"geo")
     if not raw:
         return None
-    geo = json.loads(raw)
+    geo = json_text.loads(raw)
     primary = geo.get("primary_column") or "geometry"
     column = (geo.get("columns") or {}).get(primary) or {}
     # GeoParquet: no ``crs`` means OGC:CRS84, longitude and latitude.

@@ -73,7 +73,6 @@ import atexit
 import contextlib
 import functools
 import itertools
-import json
 import logging
 import os
 import re
@@ -86,6 +85,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Optional, Sequence
 
 from utk_curio.backend.app.common import file_locks
+from utk_curio.common import json_text
 
 #: The version of the document a history's file holds, unless its history names another.
 FORMAT = 2
@@ -344,7 +344,7 @@ class History:
         document of another format than this history's, None for one that is
         not a history's."""
         try:
-            document = json.loads(data)
+            document = json_text.loads(data)
         except ValueError:
             return None
         if not isinstance(document, dict):
@@ -604,7 +604,7 @@ def _replace(path: Path, document: dict) -> None:
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(document, handle, separators=(",", ":"))
+            json_text.dump(document, handle, separators=(",", ":"))
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)

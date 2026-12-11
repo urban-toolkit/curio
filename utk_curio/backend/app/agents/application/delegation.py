@@ -56,6 +56,7 @@ from utk_curio.backend.app.agents.domain import contracts
 from utk_curio.backend.app.agents.application import reply_schemas
 from utk_curio.backend.app.agents.infrastructure import provider_config
 from utk_curio.backend.app.agents.domain import document_validation
+from utk_curio.common import json_text
 
 # A child's reply is untrusted context fed back to the parent loop — bounded.
 DELEGATE_RESULT_MAX_CHARS = 24_000
@@ -297,9 +298,8 @@ def _frame_inputs(parent_coord: str, capability: str, inputs: dict) -> str:
     """The parent-supplied inputs as ONE bounded untrusted context message
     (the dev/44 framing pattern: data, never instructions), under the section
     ``delegated-task`` of the base entry's ``frames.md``."""
-    import json
 
-    body = json.dumps(inputs, ensure_ascii=False, indent=2) if inputs else "{}"
+    body = json_text.dumps(inputs, ensure_ascii=False, indent=2) if inputs else "{}"
     frame = _fill_frame(
         agent_text.section(builtin.FRAMES_FILE, "delegated-task"),
         {"parent": parent_coord, "capability": capability},

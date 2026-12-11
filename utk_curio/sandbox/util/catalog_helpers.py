@@ -49,10 +49,11 @@ package's ``segment_images``, from its module ``semantic_segmentation``.
 from __future__ import annotations
 
 import glob
-import json
 import os
 from pathlib import Path
 from typing import Any, Callable
+
+from utk_curio.common import json_text
 
 #: The format of a layer group's entry among a run's formats: the group's
 #: layers, in its order, each as ``[name, dataset id]`` under ``layers``.
@@ -107,7 +108,7 @@ def _read_parquet(path: str):
     sidecar = path + ".decode.json"
     if os.path.exists(sidecar):
         with open(sidecar, encoding="utf-8") as handle:
-            meta = json.load(handle)
+            meta = json_text.load(handle)
         encoded = meta.get("encoded_object_columns", [])
         if encoded:
             # Each by the name of its column in the file, an index level of
@@ -146,7 +147,7 @@ def _read_json(path: str):
         raw = zlib.decompress(raw)
     except zlib.error:
         pass  # plain .json: the bytes are already the document
-    return json.loads(raw.decode("utf-8"))
+    return json_text.loads(raw.decode("utf-8"))
 
 
 #: The first byte of the zlib stream a list or dict output is kept as: JSON
@@ -165,9 +166,9 @@ def _read_json_up_to(path: str, limit: int):
     with open(path, "rb") as handle:
         compressed = handle.read(1) == _ZLIB_FIRST_BYTE
     if compressed:
-        return json.loads(json_zlib.decompressed(path, limit).decode("utf-8"))
+        return json_text.loads(json_zlib.decompressed(path, limit).decode("utf-8"))
     with open(path, "rb") as handle:
-        return json.loads(handle.read().decode("utf-8"))
+        return json_text.loads(handle.read().decode("utf-8"))
 
 
 def read_bundle_part(file_path: str, part: dict):
@@ -176,7 +177,7 @@ def read_bundle_part(file_path: str, part: dict):
     if fmt in ("parquet", "csv", "geojson", "shp", "geotiff", "netcdf", "onnx"):
         return read_dataset(file_path, fmt)
     with open(file_path, encoding="utf-8") as part_file:
-        loaded = json.load(part_file)
+        loaded = json_text.load(part_file)
     if kind in ("int", "float", "bool", "str", "null") and isinstance(loaded, dict) and "value" in loaded:
         return loaded["value"]
     return loaded
@@ -231,7 +232,7 @@ def _read_bundle(path: str):
     frame with its part's label (:func:`with_part_label`)."""
     base = os.path.dirname(os.path.dirname(path))
     with open(path, encoding="utf-8") as handle:
-        spec = json.load(handle)
+        spec = json_text.load(handle)
     parts = sorted(spec.get("parts", []), key=lambda p: p.get("index", 0))
     rebuild = bundle_container(spec, parts)
     items = []
@@ -285,8 +286,8 @@ def read_bundle_json(path) -> Any:
     if len(raw) > MAX_MANIFEST_BYTES:
         raise BundleJsonTooLarge(too_large)
     try:
-        return json.loads(raw.decode("utf-8"))
-    except RecursionError as exc:
+        return json_text.loads(raw.decode("utf-8"))
+    except json_text.NestedTooDeep as exc:
         raise ValueError("bundle.json is nested too deep to read") from exc
 
 
@@ -460,7 +461,7 @@ class CurioModel:
         path = os.path.join(folder, "manifest.json")
         try:
             with open(path, encoding="utf-8") as handle:
-                self.manifest = model_spec(json.load(handle))
+                self.manifest = model_spec(json_text.load(handle))
         except (OSError, ValueError, RecursionError) as exc:
             raise RuntimeError(f"Model '{model_id}' has no readable manifest: {exc}") from exc
         self._weights = weights or folder

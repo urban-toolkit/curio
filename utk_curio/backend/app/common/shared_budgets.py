@@ -49,6 +49,7 @@ from utk_curio.backend.app.common.file_locks import exclusive_lock, interprocess
 from utk_curio.backend.app.common.owner_only_file import ensure_private_dir
 from utk_curio.backend.app.common.user_storage import curio_root
 from utk_curio.common import backend_processes
+from utk_curio.common import json_text
 
 #: The folder of the start's state (``user_storage.curio_root``) the budgets
 #: are kept in, one folder each.
@@ -88,7 +89,7 @@ def _folder(name: str, *, create: bool = True) -> Path:
 
 def _read(path: Path) -> dict:
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = json_text.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):  # none yet, or not one Curio wrote
         return {}
     return doc if isinstance(doc, dict) else {}

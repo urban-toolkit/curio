@@ -51,6 +51,7 @@ from utk_curio.backend.app.discovery.domain.errors import (
     FolderNotOpenedNow,
 )
 from utk_curio.backend.app.discovery.infrastructure import media_dirs
+from utk_curio.common import json_text
 
 ENV_CAP = "CURIO_MEDIA_CACHE_MAX_GB"
 DEFAULT_CAP_GB = 20
@@ -567,7 +568,7 @@ def _read_room(user_key: str) -> dict[str, int]:
     """What the account's room file holds, by key. The room is held."""
     path, _lock = media_dirs.room_files(user_key)
     try:
-        room = json.loads(path.read_text(encoding="utf-8"))
+        room = json_text.loads(path.read_text(encoding="utf-8"))
         return {str(key): int(size) for key, size in room.items()}
     except (OSError, ValueError, TypeError, AttributeError):  # none, or not one Curio wrote
         return {}

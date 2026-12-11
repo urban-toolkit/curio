@@ -74,7 +74,6 @@ import contextlib
 import contextvars
 import functools
 import hashlib
-import json
 import logging
 import os
 import re
@@ -90,6 +89,7 @@ from utk_curio import shipped as shipped_folders
 from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.common.file_locks import exclusive_lock
 from utk_curio.backend.app.common.user_storage import curio_root
+from utk_curio.common import json_text
 
 #: The folder that holds the ``datasets/`` and ``packages/`` whose manifests
 #: name the files the pip package leaves out; ``None`` is Curio's own
@@ -358,7 +358,7 @@ def read_record(path: Path | None = None) -> Record | None:
 @functools.lru_cache(maxsize=8)
 def _parse_record(path: str, _stamp: int) -> Record:
     try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw = json_text.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ValueError(f"{path} could not be read: {exc}") from exc
     if not isinstance(raw, dict) or not is_commit(raw.get("commit")):

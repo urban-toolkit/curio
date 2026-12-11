@@ -19,9 +19,9 @@ key, its data being the tab's. Nothing runs and nothing is written.
 """
 from __future__ import annotations
 
-import json
 
 from utk_curio.backend.app.runs import kept
+from utk_curio.common import json_text
 
 
 def _datasets_by_node(codes: dict, project_id: str, owner) -> dict:
@@ -128,7 +128,7 @@ def last_results(
                     call, packages=packages, node_type=step.node_type, datasets=datasets[node_id],
                 ))
             if entry is not None:
-                output = json.loads(entry.output or "{}")
+                output = json_text.loads(entry.output or "{}")
                 shown[node_id] = OutputRef(
                     node_id=node_id, filename=entry.output_path, data_type=output.get("dataType") or "",
                 )

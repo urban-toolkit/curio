@@ -39,6 +39,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from utk_curio.common import json_text
+
 #: The zip's index of its parts, at its top.
 BUNDLE_FILE = "bundle.json"
 #: The version of the zip its ``bundle.json`` records.
@@ -230,7 +232,7 @@ def json_value(value, *, part: str | None = None):
             raise
 
     try:
-        return json.loads(json.dumps(_json_safe_value(value), ensure_ascii=False, default=default))
+        return json_text.loads(json.dumps(_json_safe_value(value), ensure_ascii=False, default=default))
     except TypeError:
         if part is None or not refused:
             raise
@@ -303,7 +305,7 @@ def write_zip(path: str, container: str, parts: list[Part]) -> None:
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as archive:
             entries = [_write_part(archive, work, part, stem) for part, stem in zip(parts, stems)]
             spec = {"version": VERSION, "container": container, "parts": entries}
-            archive.writestr(_member(BUNDLE_FILE), json.dumps(spec, indent=2, ensure_ascii=False) + "\n")
+            archive.writestr(_member(BUNDLE_FILE), json_text.dumps(spec, indent=2, ensure_ascii=False) + "\n")
         os.replace(partial, path)
 
 
@@ -314,7 +316,7 @@ def saved_bundle_parts(bundle_path) -> tuple[str, list[Part]]:
     the dataset holds (``catalog_helpers.listed_bundle_parts``)."""
     from utk_curio.sandbox.util.catalog_helpers import bundle_container, listed_bundle_parts, read_bundle_part
 
-    spec = json.loads(Path(bundle_path).read_text(encoding="utf-8"))
+    spec = json_text.loads(Path(bundle_path).read_text(encoding="utf-8"))
     named = spec.get("parts") if isinstance(spec, dict) else None
     listed = sorted(listed_bundle_parts(bundle_path), key=lambda item: item[0].get("index", 0))
     if not isinstance(named, list) or not named or len(listed) != len(named):

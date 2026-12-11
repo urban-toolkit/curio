@@ -49,6 +49,7 @@ from utk_curio.backend.app.common.user_storage import (
     user_key_segment as _user_key_segment,
     users_base as _users_base,
 )
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -93,7 +94,7 @@ def _write_whole(path: Path, payload: dict) -> None:
     so a reader sees the old file or the new one, never half of one."""
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp.write_text(json_text.dumps(payload, indent=2), encoding="utf-8")
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -104,7 +105,7 @@ def _load(user_key: str) -> dict:
     if not p.is_file():
         return {}
     try:
-        raw = json.loads(p.read_text(encoding="utf-8"))
+        raw = json_text.loads(p.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         # Same convention as the rest of the per-user stores: a corrupt file is
         # an empty one. Suggestions are a nicety; nothing may fail to load
@@ -166,7 +167,7 @@ def _sidecar_path(user_key: str, filename: str) -> Path:
 
 def _load_sidecar(user_key: str, filename: str, section: str) -> dict:
     try:
-        raw = json.loads(_sidecar_path(user_key, filename).read_text(encoding="utf-8"))
+        raw = json_text.loads(_sidecar_path(user_key, filename).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):

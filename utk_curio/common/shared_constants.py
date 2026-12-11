@@ -36,9 +36,10 @@ key twice raises, where both would keep the last value and say nothing.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
+
+from utk_curio.common import json_text
 
 #: The folder of the shared files, in a clone, the Docker image and a pip install.
 CONTRACTS_DIR = Path(__file__).resolve().parent.parent / "frontend" / "urban-workflows" / "src" / "contracts"
@@ -63,7 +64,7 @@ def _no_constant(name: str):
 
 def parse(text: str) -> Any:
     """*text*, parsed as ``JSON.parse`` parses it, refusing a key given twice."""
-    return json.loads(text, object_pairs_hook=_one_value_per_key, parse_constant=_no_constant)
+    return json_text.loads(text, object_pairs_hook=_one_value_per_key, parse_constant=_no_constant)
 
 
 def read(name: str) -> Any:

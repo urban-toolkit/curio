@@ -6,9 +6,9 @@ either way."""
 from __future__ import annotations
 
 import csv
-import json
 
 from utk_curio.common import json_bytes, json_zlib
+from utk_curio.common import json_text
 
 
 def counted(path, fmt, most) -> tuple:
@@ -56,6 +56,6 @@ def _features(path, most):
     if len(raw) > most:
         return None
     geo_open.require("json")
-    data = json.loads(raw.decode("utf-8"))
+    data = json_text.loads(raw.decode("utf-8"))
     features = data.get("features", []) if isinstance(data, dict) else []
     return len(features)

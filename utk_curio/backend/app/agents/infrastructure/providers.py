@@ -244,6 +244,7 @@ from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.common import service_checks, sink_keys
 from utk_curio.backend.app.monitor import llm_performance as monitor_llm_performance
 from utk_curio.common.redaction import map_texts
+from utk_curio.common import json_text
 
 
 class NativeToolsRefused(RuntimeError):
@@ -573,7 +574,7 @@ def _call_from_json(call_id: str, name: str, raw: str) -> ToolCall:
     if not (raw or "").strip():
         return ToolCall(call_id, name, {})
     try:
-        arguments = json.loads(raw)
+        arguments = json_text.loads(raw)
     except ValueError as exc:
         return ToolCall(call_id, name, {}, error=agent_text.message("request.call-arguments-not-json", exc=exc))
     if not isinstance(arguments, dict):
@@ -1028,7 +1029,7 @@ def _gemini_arguments(value, schema):
     if _open_object(schema):
         if isinstance(value, str):
             try:
-                return json.loads(value)
+                return json_text.loads(value)
             except ValueError:
                 return value  # left for the reader to refuse, with the reason
         return value

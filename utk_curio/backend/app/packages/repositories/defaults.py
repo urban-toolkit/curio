@@ -28,6 +28,7 @@ from utk_curio.backend.app.packages.repositories.store import (
     _user_key_segment,
     _users_base,
 )
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ def load_defaults(user_key: str) -> set[str]:
     if not path.is_file():
         return set()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json_text.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         log.warning("Corrupt %s for %s - treating as empty", _FILENAME, user_key)
         return set()
@@ -69,7 +70,7 @@ def save_defaults(user_key: str, dirs: Iterable[str]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     payload = {"version": _SCHEMA_VERSION, "packages": cleaned}
-    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    tmp.write_text(json_text.dumps(payload, indent=2), encoding="utf-8")
     os.replace(tmp, path)
     return path
 

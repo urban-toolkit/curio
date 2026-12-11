@@ -42,6 +42,7 @@ from pathlib import Path
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.common.file_locks import exclusive_lock
 from utk_curio.backend.app.projects import storage as projects_storage
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -96,7 +97,7 @@ def _write(path: Path, session_id: str, attachment_id, turns: list[dict], clears
     if clears:
         data["clears"] = clears
     try:
-        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        tmp.write_text(json_text.dumps(data, indent=2), encoding="utf-8")
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -108,7 +109,7 @@ def _read(path: Path) -> dict:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json_text.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
     return data if isinstance(data, dict) else {}

@@ -44,7 +44,6 @@ only the pages it names as ``curio:<path>`` are Curio's renders.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
@@ -55,6 +54,7 @@ from types import MappingProxyType
 
 from utk_curio import shipped
 from utk_curio.backend.app.agents.domain import contracts, skills
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -130,7 +130,7 @@ def _base_in(root: Path) -> Path | None:
 def is_base(folder: Path) -> bool:
     """Whether *folder* is a base entry: its manifest says ``kind: base``."""
     try:
-        raw = json.loads((Path(folder) / "manifest.json").read_text(encoding="utf-8"))
+        raw = json_text.loads((Path(folder) / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     return isinstance(raw, dict) and raw.get("kind") == KIND_BASE
@@ -146,7 +146,7 @@ def pages() -> tuple[str, ...]:
 @lru_cache(maxsize=8)
 def _pages_of(base: Path) -> tuple[str, ...]:
     where = base / "manifest.json"
-    listed = json.loads(where.read_text(encoding="utf-8")).get(PAGES_FIELD)
+    listed = json_text.loads(where.read_text(encoding="utf-8")).get(PAGES_FIELD)
     if (
         not isinstance(listed, list)
         or not listed
@@ -428,7 +428,7 @@ def json_block(text: str, where: str):
     if len(blocks) != 1:
         raise AgentTextError(f"{where} holds {len(blocks)} blocks fenced as json, where it holds one")
     try:
-        return json.loads(blocks[0])
+        return json_text.loads(blocks[0])
     except ValueError as exc:
         raise AgentTextError(f"{where}: its block fenced as json is not JSON ({exc})") from None
 

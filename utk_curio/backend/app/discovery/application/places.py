@@ -24,7 +24,6 @@ Each answer gives what both forms of an area need:
 
 from __future__ import annotations
 
-import json
 import threading
 import time
 from typing import Any
@@ -33,6 +32,7 @@ from urllib.parse import quote
 from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.common import shared_budgets
 from utk_curio.backend.app.discovery.domain.errors import ProviderError
+from utk_curio.common import json_text
 
 NOMINATIM = "https://nominatim.openstreetmap.org"
 USER_AGENT = "Curio Discovery Catalog (https://curio.urbantk.org)"
@@ -132,7 +132,7 @@ def check_status(transport, *, seconds: float) -> None:
         payload = transport.json_get(status_url(), headers={"User-Agent": USER_AGENT})
     if isinstance(payload, (str, bytes)):
         try:
-            payload = json.loads(payload)
+            payload = json_text.loads(payload)
         except ValueError as exc:
             raise ProviderError("Nominatim's status did not answer with JSON") from exc
     status = payload.get("status") if isinstance(payload, dict) else None
@@ -172,7 +172,7 @@ def _take_slot() -> float:
 def _rows(payload: Any) -> list[dict[str, Any]]:
     if isinstance(payload, (str, bytes)):
         try:
-            payload = json.loads(payload)
+            payload = json_text.loads(payload)
         except ValueError as exc:
             raise ProviderError("the place search did not answer with JSON") from exc
     if not isinstance(payload, list):

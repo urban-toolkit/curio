@@ -17,12 +17,12 @@ and ``agents.agent_skills``.
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import tempfile
 from pathlib import Path
 
 from utk_curio.backend.app.common.file_locks import exclusive_lock
+from utk_curio.common import json_text
 
 
 def ensure_private_dir(directory: Path) -> None:
@@ -45,7 +45,7 @@ def write_json(path: Path, doc: dict) -> None:
     fd, tmp = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(doc, handle, indent=2, sort_keys=True)
+            json_text.dump(doc, handle, indent=2, sort_keys=True)
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(tmp, 0o600)

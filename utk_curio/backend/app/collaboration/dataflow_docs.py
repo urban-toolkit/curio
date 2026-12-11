@@ -263,6 +263,7 @@ from utk_curio.backend.app.projects import scenarios as project_scenarios
 from utk_curio.backend.app.projects import storage
 from utk_curio.backend.config import COLLAB_NAMESPACE
 from utk_curio.common.redaction import map_texts
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -732,7 +733,7 @@ def logged_updates(user_key: str, project_id: str, doc_id: str, day: str) -> lis
 
 def _read_pointer(folder: Path) -> Optional[dict]:
     try:
-        pointer = json.loads((folder / POINTER_FILE).read_text(encoding="utf-8"))
+        pointer = json_text.loads((folder / POINTER_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     folded = pointer.get("folded") if isinstance(pointer, dict) else None
@@ -3460,7 +3461,7 @@ def _accepted_awareness(entry: _OpenDoc, sid: str, me: dict,
         if owner is not None and owner != sid and not _may_take(entry, owner, sid, me):
             continue
         try:
-            state = json.loads(text) if text else None
+            state = json_text.loads(text) if text else None
         except ValueError:
             continue
         if state is None:

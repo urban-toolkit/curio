@@ -60,6 +60,7 @@ from pycrdt import Map
 from utk_curio.backend.app.collaboration import doc_mapping
 from utk_curio.backend.app.common.file_locks import keyed_thread_lock
 from utk_curio.backend.app.projects import storage
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -201,7 +202,7 @@ def _installed_at(entry: tuple) -> Optional[str]:
     """When the ``datasets`` ref of *entry* says it was installed, if it says
     it as text, as an install writes it: any other value is none."""
     try:
-        ref = json.loads(entry[2])
+        ref = json_text.loads(entry[2])
     except (TypeError, ValueError):
         return None
     stamp = ref.get("installedAt") if isinstance(ref, dict) else None
@@ -225,7 +226,7 @@ def _read(path: Path) -> Optional[Record]:
     """The record *path* holds; None when there is none, or one that does not
     read, which is then recorded again."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json_text.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
@@ -248,7 +249,7 @@ def _write(path: Path, record: Record) -> None:
     body = {kind: sorted(item for held, item in record.items if held == kind) for kind in (DATASETS, PACKAGES)}
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
-        tmp.write_text(json.dumps(body, indent=2), encoding="utf-8")
+        tmp.write_text(json_text.dumps(body, indent=2), encoding="utf-8")
         os.replace(tmp, path)
     except OSError:
         logger.error("could not write %s", path, exc_info=True)

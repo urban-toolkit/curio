@@ -24,7 +24,6 @@ callers would keep their refs.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import time
@@ -35,6 +34,7 @@ from urllib.parse import urlsplit
 
 from utk_curio.backend.app.common import owner_only_file
 from utk_curio.backend.app.common.user_storage import GUEST_KEY, user_key_segment, users_base
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -252,7 +252,7 @@ class ConnectionKeyStore:
             return {"version": STORE_VERSION, "keys": {}}
         try:
             with open(path, "r", encoding="utf-8") as handle:
-                doc = json.load(handle)
+                doc = json_text.load(handle)
         except (OSError, ValueError) as exc:
             log.warning("connection-keys store for %s is unreadable (%s) — treated as empty",
                         user_key, exc.__class__.__name__)

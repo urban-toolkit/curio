@@ -12,10 +12,11 @@ which reads the file with these functions, uncapped.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import struct
+
+from utk_curio.common import json_text
 
 #: What a media URL starts with (``collections.media_url``).
 MEDIA_URL_START = "/api/datasets/"
@@ -107,7 +108,7 @@ def refs_in_json(path) -> set:
 
     geo_open.require("json")
     with open(path, encoding="utf-8") as handle:
-        return {tuple(ref) for ref in media_refs(json.load(handle))}
+        return {tuple(ref) for ref in media_refs(json_text.load(handle))}
 
 
 def footer_length(handle) -> int:
@@ -200,7 +201,7 @@ def _encoded_columns(path, *, capped) -> set:
     if capped and len(raw) > MAX_SIDECAR_BYTES:
         raise PastTheCaps(f"its decode sidecar is past {MAX_SIDECAR_BYTES} bytes")
     try:
-        payload = json.loads(raw)
+        payload = json_text.loads(raw)
     except (ValueError, RecursionError):
         return set()
     named = payload.get("encoded_object_columns") if isinstance(payload, dict) else None
@@ -259,7 +260,7 @@ def _refs_in_column(column, *, encoded: bool) -> set:
             continue
         if encoded:
             try:
-                found |= {tuple(ref) for ref in media_refs(json.loads(value))}
+                found |= {tuple(ref) for ref in media_refs(json_text.loads(value))}
             except (ValueError, RecursionError):
                 found |= {tuple(ref) for ref in media_refs(value)}
             continue

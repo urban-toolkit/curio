@@ -16,6 +16,7 @@ from utk_curio.backend.app.packages.domain.manifest import (
     _parse_created_at_from_manifest,
 )
 from utk_curio.backend.app.packages.repositories.python_modules import module_names
+from utk_curio.common import json_text
 
 
 def load_package_manifest(package_dir_path: Path, *, sources_from: Path | None = None) -> PackageManifest:
@@ -31,11 +32,10 @@ def load_package_manifest(package_dir_path: Path, *, sources_from: Path | None =
     if not manifest_path.is_file():
         raise ManifestError(f"missing manifest.json in {package_dir_path}")
     try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        raw = json_text.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
+        # Nested too deep to read among them (json_text.NestedTooDeep).
         raise ManifestError(f"{manifest_path}: invalid JSON: {exc}") from exc
-    except RecursionError as exc:
-        raise ManifestError(f"{manifest_path}: invalid JSON: it is nested too deep to read") from exc
     manifest = package_manifest_from_dict(
         raw, manifest_path=manifest_path, dir_name=package_dir_path.name,
     )
@@ -86,7 +86,7 @@ def merge_missing_manifest_created_at(package_root: Path) -> bool:
     if not manifest_path.is_file():
         return False
     try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        raw = json_text.loads(manifest_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, RecursionError):
         # JSON nested too deep to read is left as JSON that does not parse
         # is. What parses here, the compact dump and the read below take as
@@ -109,7 +109,7 @@ def merge_missing_manifest_created_at(package_root: Path) -> bool:
         )
     manifest_path.write_bytes(text)
     _, check = _parse_created_at_from_manifest(
-        json.loads(manifest_path.read_text(encoding="utf-8")).get("createdAt"),
+        json_text.loads(manifest_path.read_text(encoding="utf-8")).get("createdAt"),
         where=str(manifest_path),
     )
     if check <= 0:

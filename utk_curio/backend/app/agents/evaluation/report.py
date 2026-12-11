@@ -22,7 +22,6 @@ theirs.
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -32,6 +31,7 @@ from typing import Iterable, Mapping
 from utk_curio.backend.app.agents.application import source_grounding
 from utk_curio.backend.app.agents.evaluation.scoring import Score
 from utk_curio.common.redaction import REDACTED_TEMPLATE, redact
+from utk_curio.common import json_text
 
 #: A long quoted token on a line the credential rule flagged. Deliberately NOT
 #: a second opinion about what a credential is -- that stays in
@@ -218,7 +218,7 @@ class RunReport:
         directory.mkdir(parents=True, exist_ok=True)
         json_path = directory / "report.json"
         json_path.write_text(
-            json.dumps(self.as_dict(secret_values=secret_values), indent=2) + "\n",
+            json_text.dumps(self.as_dict(secret_values=secret_values), indent=2) + "\n",
             encoding="utf-8",
         )
         markdown_path = directory / "report.md"

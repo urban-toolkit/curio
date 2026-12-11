@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from utk_curio.common import json_zlib
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -167,7 +168,7 @@ def read_file_meta(data_path: Path) -> tuple[int | None, int | None]:
     """Read (row_count, feature_count) from the sidecar, or (None, None) if absent."""
     meta = meta_path(data_path)
     try:
-        raw = json.loads(meta.read_text(encoding="utf-8"))
+        raw = json_text.loads(meta.read_text(encoding="utf-8"))
         return raw.get("rowCount"), raw.get("featureCount")
     except Exception:
         return None, None
@@ -182,7 +183,7 @@ def write_file_meta(data_path: Path, row_count: int | None, feature_count: int |
             payload["rowCount"] = row_count
         if feature_count is not None:
             payload["featureCount"] = feature_count
-        meta.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        meta.write_text(json_text.dumps(payload, indent=2), encoding="utf-8")
     except Exception:
         # Sidecar writes are best-effort; never fail the caller on cache I/O errors.
         logger.debug(
@@ -254,7 +255,7 @@ def count_owed(data_path: Path) -> bool:
     """Whether the counts sidecar of the dataset file *data_path* says its
     count is owed (:func:`mark_count_owed`)."""
     try:
-        raw = json.loads(meta_path(data_path).read_text(encoding="utf-8"))
+        raw = json_text.loads(meta_path(data_path).read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return False
     return isinstance(raw, dict) and raw.get(COUNT_OWED) is True

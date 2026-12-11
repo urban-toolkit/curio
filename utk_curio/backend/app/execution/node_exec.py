@@ -32,6 +32,7 @@ from utk_curio.backend.app.monitor import errors as _monitor_errors
 from utk_curio.backend.app.monitor import usage as _monitor_usage
 from utk_curio.backend.config import CURIO_DEFAULT_SAVE_NODE_OUTPUT
 from utk_curio.sandbox import run_place
+from utk_curio.common import json_text
 
 # The sandbox round trip for one node run, in seconds. It was 120 historically;
 # bumped so legitimate long-running nodes (large CSV loads, heavy spatial ops,
@@ -236,7 +237,7 @@ def _kept_as_a_wrapper(dataflow_id: str | None, name: str, user=None) -> bool:
     if entry is None:
         return False
     try:
-        kind = (json.loads(entry.output or "{}") or {}).get("dataType")
+        kind = (json_text.loads(entry.output or "{}") or {}).get("dataType")
     except (TypeError, ValueError):
         return True
     return str(kind or "") in WRAPPER_KINDS
@@ -1093,7 +1094,7 @@ def read_artifact_value(
     finally:
         response.close()
     try:
-        body = json.loads(b"".join(chunks).decode("utf-8", "replace"))
+        body = json_text.loads(b"".join(chunks).decode("utf-8", "replace"))
     except ValueError as exc:
         raise InputReadError("the sandbox's answer is no JSON") from exc
     if not response.ok:

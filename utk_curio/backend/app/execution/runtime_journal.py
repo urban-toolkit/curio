@@ -52,6 +52,7 @@ from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.execution.run_text import WITHHELD as _TEXT_WITHHELD
 from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.common import redaction
+from utk_curio.common import json_text
 
 _STDERR_TAIL_CHARS = 4000
 _STDOUT_TAIL_CHARS = 2000
@@ -326,7 +327,7 @@ def _read_json(user_key: str, project_id: str, filename: str) -> dict | None:
         )
         if not path.is_file():
             return None
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json_text.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else None
     except Exception:
         return None
@@ -388,7 +389,7 @@ def reads_of_outputs(user_key: str, project_id: str, names, *, given: dict | Non
                 if path.name.endswith(_RENDER_SUFFIX):
                     continue
                 try:
-                    data = json.loads(path.read_text(encoding="utf-8"))
+                    data = json_text.loads(path.read_text(encoding="utf-8"))
                 except Exception:
                     continue
                 output = data.get("output") if isinstance(data, dict) else None
@@ -481,7 +482,7 @@ def status_map(user_key: str, project_id: str) -> dict[str, dict]:
         runs = [p for p in sorted(directory.glob("*.json")) if p not in set(renders)]
         for path in [*renders, *runs]:
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
+                data = json_text.loads(path.read_text(encoding="utf-8"))
             except Exception:
                 continue
             node_id = data.get("nodeId") if isinstance(data, dict) else None

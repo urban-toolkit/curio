@@ -42,6 +42,7 @@ import pytest
 
 from utk_curio.backend.app.datasets.application import preview
 from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+from utk_curio.common import json_text
 
 MIB = 1024 * 1024
 
@@ -252,18 +253,18 @@ def _padded_to(path: Path, size: int) -> Path:
 
 
 class _Parses:
-    """``json`` as the module it stands in for sees it, with the length of
-    each text its ``loads`` parses kept in ``lengths``."""
+    """``json_text`` as the module it stands in for sees it, with the length
+    of each text its ``loads`` parses kept in ``lengths``."""
 
     def __init__(self) -> None:
         self.lengths: list[int] = []
 
     def __getattr__(self, name):
-        return getattr(json, name)
+        return getattr(json_text, name)
 
     def loads(self, text, *args, **kwargs):
         self.lengths.append(len(text))
-        return json.loads(text, *args, **kwargs)
+        return json_text.loads(text, *args, **kwargs)
 
 
 def test_a_file_named_bundle_json_lists_its_parts_up_to_16_mib_and_past_it_none_unparsed(tmp_path, monkeypatch):
@@ -280,7 +281,7 @@ def test_a_file_named_bundle_json_lists_its_parts_up_to_16_mib_and_past_it_none_
 
     bundle = _bundle_of_stops(tmp_path)
     parses = _Parses()
-    monkeypatch.setattr(catalog_helpers, "json", parses)
+    monkeypatch.setattr(catalog_helpers, "json_text", parses)
 
     at = catalog_helpers.listed_bundle_parts(_padded_to(bundle, MAX_MANIFEST_BYTES))
     past = catalog_helpers.listed_bundle_parts(_padded_to(bundle, MAX_MANIFEST_BYTES + 1))
@@ -330,7 +331,7 @@ def test_a_json_file_named_bundle_json_past_16_mib_is_previewed_as_json_unparsed
     item = {"format": "json", "path": str(bundle)}
     paths = PathResolver(user=None, registry=None, installed=None)
     parses = _Parses()
-    monkeypatch.setattr(catalog_helpers, "json", parses)
+    monkeypatch.setattr(catalog_helpers, "json_text", parses)
 
     _padded_to(bundle, MAX_MANIFEST_BYTES)
     at = paths._resolve_item_path(item)

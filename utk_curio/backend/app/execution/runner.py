@@ -36,6 +36,7 @@ from utk_curio.backend.app.execution.workflow_spec import (
 from utk_curio.backend.app.execution.code_references import CodeReferenceError
 from utk_curio.common import redaction
 from utk_curio.sandbox import run_place
+from utk_curio.common import json_text
 
 SANDBOX_CONNECT_TIMEOUT_S = 30
 SANDBOX_GET_TIMEOUT_S = int(os.environ.get("CURIO_E2E_SANDBOX_GET_TIMEOUT", "300"))
@@ -163,7 +164,6 @@ def load_artifact_preview(
     Never raises: an unreachable sandbox, a 401, a 500 or a body that is not
     JSON all return None.
     """
-    import json as _json
 
     import requests as _req
 
@@ -189,7 +189,7 @@ def load_artifact_preview(
                 if total > max_bytes:
                     return None  # too big to describe cheaply: no schema
                 chunks.append(chunk)
-        payload = _json.loads(b"".join(chunks).decode("utf-8", "replace"))
+        payload = json_text.loads(b"".join(chunks).decode("utf-8", "replace"))
     except Exception:
         return None
     return payload if isinstance(payload, dict) else None

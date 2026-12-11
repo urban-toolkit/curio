@@ -24,7 +24,6 @@ a test is a ``TypeError`` at construction rather than a silent real request.
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 from typing import Any, Callable, Protocol
@@ -39,6 +38,7 @@ from utk_curio.backend.app.discovery.domain.errors import (
     ProviderError,
 )
 from utk_curio.backend.app.discovery.domain.limits import max_download_bytes
+from utk_curio.common import json_text
 
 #: Portal metadata is not prompt text, so it does not take the agent-shaped
 #: 256 KiB bound. A CKAN ``package_search?rows=20`` routinely exceeds it, and
@@ -307,7 +307,7 @@ class FixtureDiscoveryTransport:
         index_path = self.root / "index.json"
         if not index_path.is_file():
             raise DiscoveryTransportError(f"no fixture index at {index_path}")
-        self.index: dict[str, dict] = json.loads(index_path.read_text(encoding="utf-8"))
+        self.index: dict[str, dict] = json_text.loads(index_path.read_text(encoding="utf-8"))
         #: Every URL asked for, in order. Lets a test assert that a cached
         #: search issued ZERO requests, which is otherwise unobservable.
         self.calls: list[str] = []

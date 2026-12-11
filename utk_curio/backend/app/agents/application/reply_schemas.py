@@ -45,6 +45,7 @@ from functools import lru_cache
 from urllib.parse import unquote
 
 from utk_curio.backend.app.agents.domain import content
+from utk_curio.common import json_text
 
 GRAMMAR_AUTK = "autk-grammar"
 
@@ -284,7 +285,7 @@ class ReplySchema:
         """A reply as the document it encodes, or the reply itself when it is
         not one (the validator then says what is wrong with it)."""
         try:
-            value = json.loads(text)
+            value = json_text.loads(text)
         except (TypeError, ValueError):
             return text
         if not isinstance(value, dict):
@@ -324,7 +325,7 @@ class _Codec:
         if mark == _MARK_JSON:
             if isinstance(value, str):
                 try:
-                    return json.loads(value)
+                    return json_text.loads(value)
                 except ValueError:
                     return value  # left for the validator to refuse
             return value

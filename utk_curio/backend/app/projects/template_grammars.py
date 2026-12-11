@@ -37,10 +37,11 @@ that account's store, the catalog, then the packages Curio ships.
 """
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Optional
+
+from utk_curio.common import json_text
 
 #: The grammar a template names to draw as the Vega-Lite node does.
 VEGA_LITE = "vega-lite"
@@ -280,7 +281,7 @@ class TemplateGrammars:
             manifests = []
             for root in self._roots:
                 try:
-                    raw = json.loads((root / dir_name / "manifest.json").read_text(encoding="utf-8"))
+                    raw = json_text.loads((root / dir_name / "manifest.json").read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     continue
                 if isinstance(raw, dict):

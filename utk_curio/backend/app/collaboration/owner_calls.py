@@ -42,6 +42,7 @@ from flask import Blueprint, jsonify, request
 
 from utk_curio.backend.app.collaboration import owner_guard
 from utk_curio.common import backend_processes
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +183,7 @@ def _post(port: int, secret: str, path: str, payload: dict, timeout: float) -> d
     )
     try:
         with _OPENER.open(call, timeout=timeout) as reply:
-            return json.loads(reply.read() or b"{}")
+            return json_text.loads(reply.read() or b"{}")
     except urllib.error.HTTPError as exc:
         raise OwnerCallFailed(f"was refused there: {_error_of(exc)}", exc.code) from None
     except (urllib.error.URLError, OSError, ValueError) as exc:
@@ -191,7 +192,7 @@ def _post(port: int, secret: str, path: str, payload: dict, timeout: float) -> d
 
 def _error_of(exc: urllib.error.HTTPError) -> str:
     try:
-        return str(json.loads(exc.read() or b"{}").get("error") or exc.reason)
+        return str(json_text.loads(exc.read() or b"{}").get("error") or exc.reason)
     except (OSError, ValueError, AttributeError):
         return str(exc.reason)
 

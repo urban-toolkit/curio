@@ -27,7 +27,6 @@ and an add lands in the Model Catalog rather than the Data Catalog.
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 from typing import Any, Iterable
@@ -46,6 +45,7 @@ from utk_curio.backend.app.discovery.domain.resource import (
     SearchQuery,
 )
 from utk_curio.backend.app.discovery.providers.base import BaseProvider
+from utk_curio.common import json_text
 
 #: The most one model may be, all its files together.
 MAX_MODEL_BYTES = 2 * 1024 * 1024 * 1024
@@ -170,7 +170,7 @@ class HuggingFaceModels(BaseProvider):
             params["cursor"] = query.cursor
         body, headers = self.transport.get_page(f"{self.base}/api/models?" + urlencode(params))
         try:
-            hits = json.loads(body)
+            hits = json_text.loads(body)
         except ValueError as exc:
             raise ProviderError("Hugging Face answered a search that is not JSON") from exc
         if not isinstance(hits, list):
@@ -213,7 +213,7 @@ class HuggingFaceModels(BaseProvider):
         self.validate_resource_id(repo)
         body = self.transport.json_get(f"{self.base}/api/models/{repo}?blobs=true")
         try:
-            info = json.loads(body)
+            info = json_text.loads(body)
         except ValueError as exc:
             raise ProviderError("Hugging Face answered a model that is not JSON") from exc
         if not isinstance(info, dict) or info.get("id") != repo and info.get("modelId") != repo:

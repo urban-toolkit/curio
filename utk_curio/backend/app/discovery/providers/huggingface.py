@@ -12,7 +12,6 @@ and private repos.
 from __future__ import annotations
 
 import io
-import json
 import re
 from datetime import datetime
 from typing import BinaryIO, ClassVar, Iterator
@@ -31,6 +30,7 @@ from utk_curio.backend.app.discovery.providers.storage_base import (
     is_skipped,
     validate_relpath,
 )
+from utk_curio.common import json_text
 
 #: Pages one listing reads at most: past them it stops, noted in
 #: ``HuggingFaceStorage.cut_short``.
@@ -79,7 +79,7 @@ class HuggingFaceStorage:
                 return
             body, headers = self.transport.get_page(url)
             try:
-                entries = json.loads(body)
+                entries = json_text.loads(body)
             except ValueError as exc:
                 raise ProviderError(f"{self.manifest.name} answered a listing that is not JSON") from exc
             if not isinstance(entries, list):

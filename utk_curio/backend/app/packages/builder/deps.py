@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import logging
 import os
 import re
@@ -62,6 +61,7 @@ from utk_curio.backend.app.packages.domain.versions import (
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
 from utk_curio.backend.app.packages.repositories.store import list_user_packages
 from utk_curio.backend.app.packages.infrastructure import pip_runner
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -291,7 +291,7 @@ class HttpRegistryFetcher:
     def fetch_metadata(self, name: str) -> dict:
         quoted = name.replace("/", "%2F")
         data = self._open(f"{self._base}/{quoted}", MAX_METADATA_BYTES)
-        return json.loads(data)
+        return json_text.loads(data)
 
     def fetch_tarball(self, url: str, max_bytes: int) -> bytes:
         return self._open(url, max_bytes)

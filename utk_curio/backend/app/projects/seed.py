@@ -1,7 +1,6 @@
 """Seed the dataflows Curio ships (see ``shipped.py``) into each account's projects."""
 from __future__ import annotations
 
-import json
 import logging
 import re
 import uuid
@@ -27,6 +26,7 @@ from utk_curio.backend.app.projects.shipped import (  # noqa: F401 - re-exported
     shipped_dataflows,
 )
 from utk_curio.backend.config import _env_flag
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -226,7 +226,7 @@ def seed_example_projects(
                 continue
             json_path = entry.path
             try:
-                spec = json.loads(json_path.read_text(encoding="utf-8"))
+                spec = json_text.loads(json_path.read_text(encoding="utf-8"))
             except Exception:
                 logger.exception("Failed to read example %s", json_path)
                 continue

@@ -89,6 +89,7 @@ from utk_curio.sandbox.util.duckdb_threads import (  # noqa: F401  (_describe_th
     release_default_connection,
     thread_names as _thread_names,
 )
+from utk_curio.common import json_text
 
 SOCKET_BACKLOG = 64
 
@@ -405,7 +406,7 @@ class Zygote:
             return
 
         try:
-            request = json.loads(line)
+            request = json_text.loads(line)
         except (ValueError, RecursionError) as exc:
             # A line nested too deep to read is malformed too: raised here, it
             # would end the zygote's loop, and the zygote with it.

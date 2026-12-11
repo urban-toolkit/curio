@@ -42,6 +42,7 @@ from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
 # ``output_paths._resolve_duckdb_artifact_path`` can never drift apart.
 from utk_curio.backend.app.datasets.infrastructure.output_paths import PATH_BEARING_KINDS
 from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
+from utk_curio.common import json_text
 
 
 @dataclass(frozen=True)
@@ -239,7 +240,7 @@ def _row_value(kind: str, row: tuple) -> Any:
     if kind == "null":
         return None
     # Defensive: an unexpected kind keeps whatever the row carries.
-    return json.loads(v_json) if v_json else v_str
+    return json_text.loads(v_json) if v_json else v_str
 
 
 def _row_value_bytes(kind: str, row: tuple) -> bytes:
@@ -255,7 +256,7 @@ def _row_value_bytes(kind: str, row: tuple) -> bytes:
     Preview is unaffected either way: ``_preview_json`` renders a non-dict as a
     one-row ``value`` column already.
     """
-    return json.dumps(_row_value(kind, row), indent=2, default=str).encode("utf-8")
+    return json_text.dumps(_row_value(kind, row), indent=2, default=str).encode("utf-8")
 
 
 def _serialize_scalar_part(dest: Path, kind: str, art_id: str) -> None:
@@ -270,7 +271,7 @@ def _serialize_scalar_part(dest: Path, kind: str, art_id: str) -> None:
         dest.write_text(json.dumps({"artifactId": art_id, "kind": kind}), encoding="utf-8")
         return
     payload = {"value": _row_value(kind, row)}
-    dest.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+    dest.write_text(json_text.dumps(payload, indent=2, default=str), encoding="utf-8")
 
 
 def resolve_output_bundle_parts(parent_art_id: str) -> list[BundlePart]:
@@ -295,7 +296,7 @@ def resolve_output_bundle_parts(parent_art_id: str) -> list[BundlePart]:
         decoded = raw_children
     elif isinstance(raw_children, str) and raw_children:
         try:
-            decoded = json.loads(raw_children)
+            decoded = json_text.loads(raw_children)
         except (json.JSONDecodeError, TypeError):
             return []
     else:
@@ -350,7 +351,7 @@ def _bundle_container(parent_art_id: str) -> str:
 def _bundle_parent(dest: Path) -> str | None:
     """The artifact the bundle in *dest* was written from, or ``None``."""
     try:
-        spec = json.loads((dest / "data" / "bundle.json").read_text(encoding="utf-8"))
+        spec = json_text.loads((dest / "data" / "bundle.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
     parent = spec.get("parentArtifactId") if isinstance(spec, dict) else None
@@ -375,7 +376,7 @@ def _holds_bundle(dest: Path, bundle_spec: dict[str, Any]) -> bool:
     written with, and every part that lists. An artifact id names one output
     for good, so a bundle of the same parent artifact holds the same parts."""
     try:
-        if (dest / "data" / "bundle.json").read_text(encoding="utf-8") != json.dumps(bundle_spec, indent=2):
+        if (dest / "data" / "bundle.json").read_text(encoding="utf-8") != json_text.dumps(bundle_spec, indent=2):
             return False
     except OSError:
         return False
@@ -412,7 +413,7 @@ def _refuse_a_large_bundle_json(bundle_spec: dict[str, Any]) -> None:
     from utk_curio.common.json_zlib import limit_in_words
     from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
 
-    if len(json.dumps(bundle_spec, indent=2).encode("utf-8")) > MAX_MANIFEST_BYTES:
+    if len(json_text.dumps(bundle_spec, indent=2).encode("utf-8")) > MAX_MANIFEST_BYTES:
         raise InstallerError(
             f"This output's parts take more than {limit_in_words(MAX_MANIFEST_BYTES)} to list in its "
             "bundle.json, more than a bundle keeps."
@@ -565,7 +566,7 @@ def install_computed_bundle_for_node(
                 write_whole(dest_file, lambda f: _serialize_scalar_part(f, part.kind, part.artifact_id))
             else:
                 # Best-effort: write placeholder pointing at artifact id.
-                placeholder = json.dumps(
+                placeholder = json_text.dumps(
                     {
                         "artifactId": part.artifact_id,
                         "kind": part.kind,
@@ -579,7 +580,7 @@ def install_computed_bundle_for_node(
         bundle_path = dest / "data" / "bundle.json"
         # The bytes _refuse_a_large_bundle_json measured: in text mode, a
         # line break takes two bytes on Windows.
-        bundle_bytes = json.dumps(bundle_spec, indent=2).encode("utf-8")
+        bundle_bytes = json_text.dumps(bundle_spec, indent=2).encode("utf-8")
         write_whole(bundle_path, lambda f: f.write_bytes(bundle_bytes))
 
         replace_manifest(manifest_obj, dest)

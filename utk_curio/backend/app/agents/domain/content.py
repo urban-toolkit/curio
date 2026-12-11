@@ -37,6 +37,7 @@ from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain.contracts import MAX_NOTES
+from utk_curio.common import json_text
 
 TAIL_FENCE = "```curio.v1"
 TAIL_MAX_BYTES = 4096
@@ -1109,7 +1110,7 @@ def extract_plan_attempt(reply: str) -> tuple[str, object]:
             continue
         stripped = (reply[: match.start()] + reply[match.end() :]).strip()
         try:
-            payload = json.loads(body)
+            payload = json_text.loads(body)
         except (ValueError, TypeError):
             if marked:
                 return stripped, body  # a plan-ish block with broken JSON: diagnose it
@@ -1146,7 +1147,7 @@ def plan_tail_diagnosis(tail_body: str | None) -> list[str] | None:
     ):
         return None
     try:
-        payload = json.loads(tail_body)
+        payload = json_text.loads(tail_body)
     except (ValueError, TypeError) as exc:
         return [agent_text.message("plan.block-not-json", exc=exc)]
     if not isinstance(payload, dict) or "dataflowPlan" not in payload:
@@ -1172,7 +1173,7 @@ def tool_tail_diagnosis(tail_body: str | None) -> list[str] | None:
     if not isinstance(tail_body, str) or not any(f'"{key}"' in tail_body for key in REQUEST_KEYS):
         return None
     try:
-        payload = json.loads(tail_body)
+        payload = json_text.loads(tail_body)
     except (ValueError, TypeError) as exc:
         return [agent_text.message("request.block-not-json", exc=exc)]
     if not isinstance(payload, dict):
@@ -1214,7 +1215,7 @@ def extract_tool_request_attempt(reply: str) -> tuple[str, object]:
             continue
         stripped = (reply[: match.start()] + reply[match.end():]).strip()
         try:
-            payload = json.loads(body)
+            payload = json_text.loads(body)
         except (ValueError, TypeError):
             if marked:
                 return stripped, body  # a request-ish block with broken JSON
@@ -1301,7 +1302,7 @@ def parse_parts(body: str) -> list[dict] | None:
         ):
             return None
     try:
-        payload = json.loads(body)
+        payload = json_text.loads(body)
     except (ValueError, TypeError):
         return None
     if not isinstance(payload, dict):
@@ -1418,7 +1419,7 @@ def without_copies_of(text: str, ran: list) -> str:
     at = 0
     for match in _ANY_BLOCK_RE.finditer(text):
         try:
-            payload = json.loads(match.group(1))
+            payload = json_text.loads(match.group(1))
         except (ValueError, TypeError):
             continue
         if _block_identity(payload) in ran_ids:
@@ -1450,7 +1451,7 @@ def calls_in_curio_blocks(text: str) -> list[str | None]:
     for match in _ANY_BLOCK_RE.finditer(text):
         body = match.group(1)
         try:
-            payload = json.loads(body)
+            payload = json_text.loads(body)
         except (ValueError, TypeError):
             if any(f'"{key}"' in body for key in REQUEST_KEYS):
                 found.append(None)
@@ -1534,7 +1535,7 @@ def _json_rows(text: str) -> list[list[str]]:
                 value = token
             else:
                 try:
-                    value = json.loads(token)
+                    value = json_text.loads(token)
                 except ValueError:
                     value = token[1:-1]
             value = _one_line(str(value))
@@ -1796,7 +1797,7 @@ def _declaring(text: str) -> dict | None:
     if not (text.startswith("{") and text.endswith("}")):
         return None
     try:
-        payload = json.loads(text)
+        payload = json_text.loads(text)
     except (ValueError, TypeError, RecursionError):
         return None
     return payload if isinstance(payload, dict) and set(payload) == DECLARING_KEYS else None
@@ -1831,7 +1832,7 @@ def document_text(value: object) -> str | None:
     if not isinstance(value, (dict, list)):
         return None
     try:
-        return json.dumps(value, indent=2, ensure_ascii=False)
+        return json_text.dumps(value, indent=2, ensure_ascii=False)
     except (TypeError, ValueError, RecursionError):
         return None
 
@@ -1871,7 +1872,7 @@ def extract_node_content(text: object, *, document: bool = False) -> str:
         # 1. Whole-text JSON wrapper with one plausible content field.
         if current.startswith("{") and current.endswith("}"):
             try:
-                payload = json.loads(current)
+                payload = json_text.loads(current)
             except (ValueError, TypeError, RecursionError):
                 payload = None
             if (document and isinstance(payload, dict) and set(payload) == DECLARING_KEYS

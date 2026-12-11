@@ -40,6 +40,7 @@ from utk_curio.backend.app.packages.repositories.store import (
     _user_key_segment,
     _users_base,
 )
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -192,7 +193,7 @@ def discard_artifact(user_key: str, digest: str) -> bool:
 def _staged_at(user_key: str, digest: str, artifact: Path) -> float:
     meta = _meta_path(user_key, digest)
     with contextlib.suppress(OSError, ValueError):
-        payload = json.loads(meta.read_text(encoding="utf-8"))
+        payload = json_text.loads(meta.read_text(encoding="utf-8"))
         created = payload.get("createdAt")
         if isinstance(created, (int, float)):
             return float(created)

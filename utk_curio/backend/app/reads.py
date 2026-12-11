@@ -35,12 +35,13 @@ files it reads for it, or None on purpose.
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import shutil
 from pathlib import Path
 from typing import NamedTuple
+
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -372,7 +373,7 @@ def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
         with _CopiedHere(into) as target:
             for chunk in response.iter_content(CHUNK_BYTES):
                 target.write(chunk)
-        return json.loads(response.headers[ANSWER_HEADER] or "null")
+        return json_text.loads(response.headers[ANSWER_HEADER] or "null")
     except requests.RequestException as broken:
         if sandbox_client.read_timed_out(broken):
             raise _timed_out(kind, broken) from broken

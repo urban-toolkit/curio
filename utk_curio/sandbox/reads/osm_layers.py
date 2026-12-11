@@ -15,6 +15,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from utk_curio.common import json_text
+
 #: Decimal places kept for a longitude or latitude: about a centimetre.
 COORDINATE_PLACES = 7
 
@@ -74,7 +76,7 @@ def layer_geojson(path, *, in_wgs84: bool) -> bytes:
 
     geo_open.require("json")
     with open(path, encoding="utf-8") as handle:
-        collection = json.loads(handle.read())
+        collection = json_text.loads(handle.read())
     if not in_wgs84:
         collection = to_wgs84(collection)
     collection = with_numbers(collection)

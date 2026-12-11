@@ -29,6 +29,7 @@ from utk_curio.backend.app.common.user_storage import user_key_segment, users_ba
 
 from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.agents.repositories.storage import write_folder_atomic
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -82,7 +83,7 @@ def is_copy(folder: Path) -> bool:
     if not path.is_file():
         return False
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = json_text.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         # A mark that cannot be read still marks a copy: a copy is never
         # this account's to publish.

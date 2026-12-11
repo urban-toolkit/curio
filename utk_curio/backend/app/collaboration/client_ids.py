@@ -45,6 +45,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Container, Iterable, Optional
 
+from utk_curio.common import json_text
+
 logger = logging.getLogger(__name__)
 
 #: In a doc's log folder: its bindings, a JSON line each.
@@ -117,7 +119,7 @@ class Bindings:
             rows.pop()
         for row in rows:
             try:
-                line = json.loads(row)
+                line = json_text.loads(row)
                 client = line["client"]
             except (ValueError, KeyError, TypeError):
                 clean = False

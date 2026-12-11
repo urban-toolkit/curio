@@ -43,6 +43,7 @@ from utk_curio.sandbox.util.node_runtime import (
 from utk_curio.sandbox.util.js_inputs import JSON_NUMBER, JSON_STRING, JSON_WORDS
 from utk_curio.sandbox.util.secrets import make_curio_secret
 from utk_curio.sandbox.util.stored_inputs import InputNotLoaded, NotALiteral, raster_from_output, read_bundle
+from utk_curio.common import json_text
 
 _globals_cache: dict = {}
 
@@ -1648,8 +1649,6 @@ def _js_result(text, read_isolation=None):
     ``ValueError`` for a line that is no JSON object, JSON nested too deep
     to read among them, and ``reads.ReadRefused`` for one that read refused
     or could not make."""
-    import json
-
     from utk_curio.sandbox.reads.kinds import result_told
 
     found = _wrapper_result(text)
@@ -1657,12 +1656,9 @@ def _js_result(text, read_isolation=None):
         return found
     if len(text) > RESULT_PARSED_HERE:
         return _js_result_read(text, read_isolation)
-    try:
-        run_result = json.loads(text)
-    except RecursionError:
-        # Nested deeper than the parser reads: no JSON object either, as the
-        # read of a longer line answers (kinds.js_result).
-        raise ValueError("a result line nested too deep to read") from None
+    # Nested deeper than the parser reads, json_text.NestedTooDeep is a
+    # ValueError too: no JSON object, as the read of a longer line answers.
+    run_result = json_text.loads(text)
     if not isinstance(run_result, dict):
         raise ValueError("a result line that is no JSON object")
     told = result_told(run_result)
@@ -1684,7 +1680,6 @@ def _wrapper_result(text):
     out (``test_confined_reads.py``'s
     ``test_a_result_line_is_read_as_its_wrappers_only_when_its_value_closes_at_its_end``
     and ``test_a_result_line_whose_error_is_no_string_is_not_read_as_its_wrappers``)."""
-    import json
 
     for success, (start, key) in _RESULT_STARTS.items():
         if text.startswith(start) and text.endswith('}'):
@@ -1701,9 +1696,9 @@ def _wrapper_result(text):
         if not success:
             if _ERROR.fullmatch(rest) is None:
                 return None
-            return {'success': False, 'logs': json.loads(logs), 'error': json.loads(rest)}, None
+            return {'success': False, 'logs': json_text.loads(logs), 'error': json_text.loads(rest)}, None
         kept, value = _value_part(rest)
-        run_result = {'success': True, 'logs': json.loads(logs)}
+        run_result = {'success': True, 'logs': json_text.loads(logs)}
         if kept is None:
             run_result['value'] = value
         return run_result, kept
@@ -1718,7 +1713,6 @@ def _value_part(text):
     the first at its end (``json_bytes.one_list_or_dict``); else one string,
     number or word (:data:`_SCALAR`) parsed as its value, with nothing kept.
     Raises ``ValueError`` for any other text."""
-    import json
 
     from utk_curio.common.json_bytes import one_list_or_dict
 
@@ -1728,7 +1722,7 @@ def _value_part(text):
         return ('list' if text[0] == '[' else 'dict', text), None
     if _SCALAR.fullmatch(text) is None:
         raise ValueError("a value that is no list, dict, string, number or word")
-    return None, json.loads(text)
+    return None, json_text.loads(text)
 
 
 def _js_result_read(text, read_isolation):

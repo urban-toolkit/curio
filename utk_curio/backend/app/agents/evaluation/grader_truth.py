@@ -60,7 +60,6 @@ both raise :class:`TruthError` naming every problem.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -69,6 +68,7 @@ from pathlib import Path
 from utk_curio.backend.app.agents.domain import tool_names
 from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.agents.evaluation import skill_evals
+from utk_curio.common import json_text
 
 #: The file of a skill's ``evals/`` folder that holds its grader truth.
 TRUTH_FILE = "truth.json"
@@ -172,7 +172,7 @@ def read(evals: skill_evals.SkillEvals) -> Truth | None:
         return None
     where = f"{evals.name}/{skill_format.EVALS_DIR}/{TRUTH_FILE}"
     try:
-        data = json.loads(file.read_text(encoding="utf-8"))
+        data = json_text.loads(file.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise TruthError(f"{where} cannot be read: {exc}") from None
     problems: list[str] = []
@@ -200,7 +200,7 @@ def write_outputs(answer: Answer, folder) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     (out / "reply.md").write_text(answer.reply + "\n", encoding="utf-8")
     for name, value in (("changes.json", answer.changes), ("calls.json", answer.calls)):
-        (out / name).write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        (out / name).write_text(json_text.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return Path(folder)
 
 

@@ -52,7 +52,6 @@ The kinds, each with what it holds (``absent: true`` turns any of them into
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -60,6 +59,7 @@ from pathlib import Path
 
 from utk_curio.backend.app.execution import code_references
 from utk_curio.backend.app.execution.run_plan import interaction_handle_view
+from utk_curio.common import json_text
 
 #: The statuses of a call whose work landed: a read's, and a write's.
 LANDED = ("ok", "applied")
@@ -148,7 +148,7 @@ def read(raw, assertions: int, where: str, problems: list[str]) -> tuple[Check, 
 
 def _json(path: Path):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json_text.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
@@ -292,7 +292,7 @@ def _holds(check: Check, run: RunRecord) -> bool:
     if kind == "spec":
         for text in run.written(holds.get("node"), holds.get("type")):
             try:
-                value, there = _at(json.loads(code_references.with_chip_placeholders(text)), str(holds["path"]))
+                value, there = _at(json_text.loads(code_references.with_chip_placeholders(text)), str(holds["path"]))
             except ValueError:
                 continue
             if there and ("equals" not in holds or value == holds["equals"]):

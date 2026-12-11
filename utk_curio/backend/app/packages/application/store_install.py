@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import contextlib
 import io
-import json
 import logging
 import shutil
 import tempfile
@@ -59,6 +58,7 @@ from utk_curio.backend.app.packages.application import (
 )
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
 from utk_curio.backend.app.packages.application.provisioning import InstallOutcome
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -287,7 +287,7 @@ def install_package_from_archive(
             merge_missing_manifest_created_at(staging_root)
             integrity = _build_integrity(staging_root)
             (staging_root / "integrity.json").write_text(
-                json.dumps({"sha256": integrity}, indent=2, sort_keys=True),
+                json_text.dumps({"sha256": integrity}, indent=2, sort_keys=True),
                 encoding="utf-8",
             )
             # Replace and record under the store lock (memo dev/99), the one

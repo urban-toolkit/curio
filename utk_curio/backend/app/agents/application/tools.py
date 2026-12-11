@@ -62,6 +62,7 @@ from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.common import service_checks
 from utk_curio.backend.app.execution.code_references import WIDGET_KINDS
+from utk_curio.common import json_text
 
 _EFFECTS = ("read", "mutate")
 
@@ -886,7 +887,7 @@ def _read_json_text(value, schema):
         if not isinstance(value, str):
             return value
         try:
-            return json.loads(value)
+            return json_text.loads(value)
         except (ValueError, RecursionError):
             return value
     if isinstance(value, dict):
@@ -1902,7 +1903,7 @@ def _execute_web_search(params: dict) -> tuple[str, str]:
     if not body:
         return "error", agent_text.message("tools.search-provider-empty", status=result.status)
     try:
-        payload = json.loads(body)
+        payload = json_text.loads(body)
     except ValueError:
         return "error", agent_text.message("tools.search-provider-not-json", status=result.status)
     if result.status != 200:
@@ -2058,7 +2059,7 @@ def web_search_outcome(*, seconds: float, request_fn, resolver) -> service_check
     if result.status != 200:
         return service_checks.offline(service_checks.HTTP_STATUS, http_status=result.status)
     try:
-        rows = _search_rows_of(json.loads((result.body or "").strip()))
+        rows = _search_rows_of(json_text.loads((result.body or "").strip()))
     except (ValueError, RecursionError):
         # Not JSON, or JSON nested past what the parser reads.
         return service_checks.query_issue(service_checks.UNREADABLE)

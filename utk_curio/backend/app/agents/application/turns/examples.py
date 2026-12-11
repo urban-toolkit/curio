@@ -42,6 +42,7 @@ from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code,
 from utk_curio.backend.app.execution.code_references import VEGA_LITE, normalize_widgets, widget_with_default
 from utk_curio.backend.app.projects import services as projects_services
 from utk_curio.backend.app.projects import shipped as projects_shipped
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -265,7 +266,7 @@ def _scored_parts(fixture_id: str) -> set[str]:
     for key, path in projects_services.shipped_dataflow_paths().items():
         if fixture_id in (key, Path(key).name, path.stem):
             try:
-                return _answer_parts(json.loads(path.read_text(encoding="utf-8")))
+                return _answer_parts(json_text.loads(path.read_text(encoding="utf-8")))
             except (OSError, ValueError):
                 return set()
     return set()
@@ -352,11 +353,11 @@ def _canvas_starter_lines() -> dict[str, frozenset[str]]:
 
     vega = frozenset(
         line for rule in contracts.VEGA_STARTER_LADDER
-        for line in _long_lines(json.dumps({"$schema": contracts.VEGA_SCHEMA_URL, "mark": rule.produces}, indent=2))
+        for line in _long_lines(json_text.dumps({"$schema": contracts.VEGA_SCHEMA_URL, "mark": rule.produces}, indent=2))
     )
     autark = frozenset(
         line for coloring in contracts.AUTK_STARTER_COLORING.values()
-        for line in _long_lines(json.dumps(coloring, indent=2))
+        for line in _long_lines(json_text.dumps(coloring, indent=2))
     )
     by_grammar = {VEGA_LITE: vega, contracts.AUTK_GRAMMAR_ID: autark}
     grammars = packages_services.catalog_template_grammars()
@@ -397,7 +398,7 @@ def _read_used(folder: Path, index: str | None) -> tuple[Example, ...]:
         if entry.section != USED or key is None:
             continue
         try:
-            spec = json.loads(entry.path.read_text(encoding="utf-8"))
+            spec = json_text.loads(entry.path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             log.warning("Worked example %s is unreadable (%s); runs go without it", entry.target, exc)
             continue
@@ -567,7 +568,7 @@ def _declared_widgets_in(root: str, _stamp: int) -> dict[str, dict[str, dict]]:
     found: dict[str, dict[str, dict]] = {}
     for path in sorted(Path(root).glob("*/manifest.json")):
         try:
-            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest = json_text.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         package = manifest.get("id") if isinstance(manifest, dict) else None

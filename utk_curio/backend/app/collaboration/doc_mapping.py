@@ -54,6 +54,7 @@ from typing import Any, Iterable, Optional
 from pycrdt import Array, Doc, Map, Text
 
 from utk_curio.common import shared_constants
+from utk_curio.common import json_text
 
 logger = logging.getLogger(__name__)
 
@@ -203,7 +204,7 @@ def decode(value: Any) -> Any:
     however deep they nest (:func:`_plain`)."""
     if isinstance(value, str):
         try:
-            return json.loads(value)
+            return json_text.loads(value)
         except (ValueError, RecursionError):
             _warn_once("a value that is not JSON text", value)
             return value

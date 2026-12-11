@@ -32,6 +32,7 @@ from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
 from utk_curio.backend.app.projects import storage as projects_storage
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -81,7 +82,7 @@ def _written_plan(reply: str, plan_part: dict) -> dict:
         if plan_part not in (content.parse_parts(body) or []):
             continue
         try:
-            payload = _json.loads(body)
+            payload = json_text.loads(body)
         except (TypeError, ValueError):
             continue
         if isinstance(payload, dict) and isinstance(payload.get("dataflowPlan"), dict):
@@ -427,7 +428,7 @@ def _handle_tool_reply(
     delegation = bool(errors) and '"delegateRequest"' in tail_body
     if errors:
         try:
-            payload = _json.loads(tail_body)
+            payload = json_text.loads(tail_body)
         except (ValueError, TypeError):
             payload = None
         if delegation:

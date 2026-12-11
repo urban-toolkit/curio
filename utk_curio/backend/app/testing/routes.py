@@ -69,6 +69,7 @@ from utk_curio.backend.app.projects import services as project_services
 from utk_curio.backend.app.projects.schemas import ProjectCreate
 from utk_curio.backend.app.runs import jobs as run_jobs
 from utk_curio.common import backend_processes
+from utk_curio.common import json_text
 
 
 testing_bp = Blueprint("testing", __name__, url_prefix="/api/testing")
@@ -1963,7 +1964,6 @@ def catalog_package():
     """
     import base64 as _base64
     import binascii as _binascii
-    import json as _json
 
     from utk_curio.backend.app.packages.repositories.archive import refresh_package_integrity
     from utk_curio.backend.app.packages.repositories.catalog_dir import catalog_root as _catalog_root
@@ -2006,7 +2006,7 @@ def catalog_package():
         if not _safe(rel) or not isinstance(text, str):
             return jsonify({"error": f"invalid file: {rel!r}"}), 400
     try:
-        manifest = _json.loads(files["manifest.json"])
+        manifest = json_text.loads(files["manifest.json"])
     except ValueError:
         return jsonify({"error": "manifest.json is not JSON"}), 400
     declared = f"{manifest.get('id')}@{(manifest.get('compatibility') or {}).get('major')}"
@@ -2046,13 +2046,12 @@ def _remove_planted(root, entry) -> list[str]:
     empty. A file that is no longer as planted, such as one a download put
     in its place, stays. The files removed, by their path in the entry."""
     import hashlib
-    import json as _json
 
     from utk_curio.backend.app.packages.domain import model_fetch
 
     record_path = entry / _PLANTED_RECORD
     try:
-        record = _json.loads(record_path.read_text(encoding="utf-8"))
+        record = json_text.loads(record_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     removed = []
@@ -2105,7 +2104,6 @@ def fetched_weights():
     import base64 as _base64
     import binascii as _binascii
     import hashlib
-    import json as _json
     import os
 
     from utk_curio.backend.app.packages.domain import model_fetch
@@ -2182,5 +2180,5 @@ def fetched_weights():
         # The deepest first, so each is empty when its turn to go comes.
         "folders": sorted(made, key=lambda rel: rel.count("/"), reverse=True),
     }
-    (entry / _PLANTED_RECORD).write_text(_json.dumps(record, indent=2), encoding="utf-8")
+    (entry / _PLANTED_RECORD).write_text(json_text.dumps(record, indent=2), encoding="utf-8")
     return jsonify({"planted": dir_name, "files": sorted(listed)}), 200

@@ -24,6 +24,8 @@ import contextlib
 import json
 import os
 
+from utk_curio.common import json_text
+
 
 def artifact_raster(values, options, folder):
     """What ``/raster`` answers: the raster a stored value is, or holds at
@@ -117,16 +119,17 @@ def js_result(values, options, folder):
     Answers what it tells of its run but its value (:func:`result_told`).
     Its value, when the line holds one, is written as compact JSON
     (``reads.RESULT_VALUE_FILE``), which the server keeps unparsed when it
-    is a list or dict: by ``json.dumps``, whose encoder takes a level of
-    nesting as the parser does, so a value as deep as the line was read is
-    written, its text held whole while it is written. None, with no file,
-    for text that is no JSON object, such as JSON nested too deep to read."""
+    is a list or dict: compact, by ``json_text.dumps``, whose C encoder
+    takes a level of nesting as the parser does, so a value as deep as the
+    line was read is written, its text held whole while it is written. None,
+    with no file, for text that is no JSON object, such as JSON nested too
+    deep to read."""
     from utk_curio.sandbox.reads import RESULT_VALUE_FILE, geo_open, written_now
 
     geo_open.require("json")
     try:
         with open(values[0], encoding="utf-8") as handle:
-            run_result = json.load(handle)
+            run_result = json_text.load(handle)
     except (ValueError, RecursionError):
         return None, []
     if not isinstance(run_result, dict):
@@ -134,9 +137,9 @@ def js_result(values, options, folder):
     told = result_told(run_result)
     if "value" not in run_result:
         return told, []
-    # Not json.dump, whose encoder, written in Python, stops at about 1,000
-    # levels. The value goes once its text is made.
-    text = json.dumps(run_result.pop("value"), ensure_ascii=False, separators=(",", ":"))
+    # Compact, by the C encoder: an encoder written in Python stops at about
+    # 1,000 levels. The value goes once its text is made.
+    text = json_text.dumps(run_result.pop("value"), ensure_ascii=False, separators=(",", ":"))
     with written_now(), open(os.path.join(folder, RESULT_VALUE_FILE), "w", encoding="utf-8") as handle:
         handle.write(text)
     return told, [(RESULT_VALUE_FILE, "application/json")]
@@ -176,7 +179,7 @@ def json_wrapper(values, options, folder):
     geo_open.require("json")
     try:
         with open(values[0], encoding="utf-8") as handle:
-            value = json.load(handle)
+            value = json_text.load(handle)
     except (ValueError, RecursionError):
         return None, []
     return wrapper_refs(value), []
@@ -356,7 +359,7 @@ def _page_of_json(values, options, folder, page_of):
         raise ReadRefused(
             400, "too-large", f"This dataset holds more than {exc.limit} of JSON, more than a preview reads.",
         ) from exc
-    page = envelopes.envelope_json(page_of(json.loads(text))).encode("utf-8")
+    page = envelopes.envelope_json(page_of(json_text.loads(text))).encode("utf-8")
     most = min(options.get("maxPageBytes") or MAX_MANIFEST_BYTES, MAX_MANIFEST_BYTES)
     if len(page) > most:
         raise ReadRefused(400, "too-large", page_past_the_limit(most))
@@ -593,7 +596,7 @@ def _stored_part(part, values, json_limit):
     from utk_curio.sandbox.util import codec
 
     if "value_json" in part:
-        return json.loads(part["value_json"])
+        return json_text.loads(part["value_json"])
     path = Path(values[part["input"]])
     read_as = part.get("read_as")
     if read_as == "geodataframe":
@@ -612,10 +615,10 @@ def _stored_part(part, values, json_limit):
     if read_as != "json":
         raise ReadRefused(400, "not-a-zip", f"A part of this output is a {read_as}, which a zip cannot hold.")
     if not path.name.endswith(".zlib"):
-        return json.loads(path.read_bytes().decode("utf-8"))
+        return json_text.loads(path.read_bytes().decode("utf-8"))
     from utk_curio.common import json_zlib
 
-    return json.loads(json_zlib.decompressed(path, json_limit).decode("utf-8"))
+    return json_text.loads(json_zlib.decompressed(path, json_limit).decode("utf-8"))
 
 
 #: Each kind of read by its name.

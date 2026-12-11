@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import functools
-import json
 import shutil
 
 from flask import Blueprint, g, jsonify, request, send_file
@@ -23,6 +22,7 @@ from utk_curio.backend.app.packages.routes import common as packages_routes_comm
 from utk_curio.backend.app.projects.repositories import NotFoundError
 from utk_curio.backend.app.projects.services import ProjectError
 from utk_curio.backend.app.users.dependencies import get_current_token, require_auth
+from utk_curio.common import json_text
 
 
 datasets_bp = Blueprint("datasets_api", __name__, url_prefix="/api")
@@ -248,7 +248,7 @@ def _parse_discovery_source(raw: str | None) -> dict | None:
     if not raw or not raw.strip():
         return None
     try:
-        value = json.loads(raw)
+        value = json_text.loads(raw)
     except ValueError:
         return None
     return value if isinstance(value, dict) else None

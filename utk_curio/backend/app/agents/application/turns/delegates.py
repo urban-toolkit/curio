@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import json as _json
 import re as _re2
 import time
 import uuid
@@ -41,6 +40,7 @@ from utk_curio.backend.app.agents.application.turns import roster as agents_rost
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.execution import node_names
 from utk_curio.backend.app.projects import storage as projects_storage
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +76,7 @@ def _extract_candidates_reply(child_text: str) -> dict | None:
     if answer is None:
         return None
     try:
-        payload = _json.loads(answer)
+        payload = json_text.loads(answer)
     except ValueError:
         return None
     block = payload.get("datasetCandidates") if isinstance(payload, dict) else None
@@ -347,7 +347,7 @@ def finders_own_inputs(user_key: str, project_id: str, manifest, target) -> str 
     if not unlisted:
         return None
     inputs = {NAMED_NOT_LISTED: named_not_listed(unlisted)}
-    return f"{agent_text.section(builtin.FRAMES_FILE, ATTACHED_NODE_FRAME)}\n{_json.dumps(inputs, ensure_ascii=False, indent=2)}"
+    return f"{agent_text.section(builtin.FRAMES_FILE, ATTACHED_NODE_FRAME)}\n{json_text.dumps(inputs, ensure_ascii=False, indent=2)}"
 
 
 #: How many of the Discovery Catalog's rows a delegated Dataset Finder is
@@ -929,7 +929,7 @@ def _extract_reuse_finding(child_text: str) -> dict | None:
         candidates.append(match.group(1).strip())
     for candidate in candidates:
         try:
-            payload = _json.loads(candidate)
+            payload = json_text.loads(candidate)
         except (ValueError, TypeError):
             continue
         if not isinstance(payload, dict):
@@ -994,7 +994,7 @@ def _delegated_search_results(question: object) -> dict:
         return {"error": text}
 
     try:
-        rows = _json.loads(text).get("results") or []
+        rows = json_text.loads(text).get("results") or []
     except (ValueError, AttributeError):
         return {"error": agent_text.message("delegate.search-malformed")}
     bounded = []
@@ -1023,7 +1023,7 @@ def _extract_notes_reply(child_text: str) -> dict | None:
         r"```(?:json)?[ \t]*\n(.*?)\n?```", child_text, _re2.DOTALL)]
     for candidate in candidates:
         try:
-            payload = _json.loads(candidate)
+            payload = json_text.loads(candidate)
         except ValueError:
             continue
         if isinstance(payload, dict) and isinstance(payload.get("notes"), list):
@@ -1171,7 +1171,7 @@ def _extract_draft_params_verbose(child_text: str) -> tuple[dict | None, str]:
     shape_errors: list[str] = []
     for candidate in candidates:
         try:
-            payload = _json.loads(candidate)
+            payload = json_text.loads(candidate)
         except (ValueError, TypeError) as exc:
             decode_errors.append(str(exc))
             continue
@@ -1444,7 +1444,7 @@ def _candidates_block_error(child_text: str) -> str | None:
     if answer is None:
         return None
     try:
-        _json.loads(answer)
+        json_text.loads(answer)
     except ValueError as exc:
         at = getattr(exc, "pos", None)
         near = f", near {answer[max(0, at - _BLOCK_ERROR_CONTEXT):at + 1]!r}" if isinstance(at, int) else ""

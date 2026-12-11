@@ -26,7 +26,6 @@ colors the node's box in the dataflow's thumbnail (:func:`template_categories`).
 from __future__ import annotations
 
 import functools
-import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +37,7 @@ from utk_curio.backend.app.projects.template_grammars import (
     TemplateGrammars,
     union_of_declarations,
 )
+from utk_curio.common import json_text
 
 #: The sections a user can write. Everything else on the rail is derived.
 HAND_SECTIONS = ("tags", "city", "topic", "complexity")
@@ -145,7 +145,7 @@ def _spec_key_pattern(key: str) -> re.Pattern:
 
 @functools.lru_cache(maxsize=1)
 def _rules() -> _Rules:
-    raw = json.loads(RULES_FILE.read_text(encoding="utf-8"))
+    raw = json_text.loads(RULES_FILE.read_text(encoding="utf-8"))
     code = [(_code_pattern(row), row) for row in raw["code"]]
     return _Rules(
         code=tuple((pattern, row) for pattern, row in code if pattern is not None),

@@ -28,6 +28,8 @@ import json
 import os
 import re
 
+from utk_curio.common import json_text
+
 
 class ProtocolError(ValueError):
     """A manifest was malformed, oversized, or tried to escape the scratch dir.
@@ -373,7 +375,7 @@ def _manifest_object(raw):
         raise ProtocolError("child manifest exceeds the size cap")
 
     try:
-        payload = json.loads(raw)
+        payload = json_text.loads(raw)
     except json.JSONDecodeError as exc:
         raise ProtocolError(f"child manifest is not valid JSON: {exc}") from exc
 
@@ -588,4 +590,4 @@ def decode_request(raw):
     """
     if isinstance(raw, bytes):
         raw = raw.decode("utf-8")
-    return json.loads(raw)
+    return json_text.loads(raw)

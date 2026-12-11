@@ -17,6 +17,8 @@ import json
 import os
 from typing import Any, Callable
 
+from utk_curio.common import json_text
+
 #: The columns of a GeoParquet ``bbox`` covering, as the footer names them,
 #: when the file's ``geo`` metadata names none.
 BBOX_COLUMNS = ("bbox.xmin", "bbox.ymin", "bbox.xmax", "bbox.ymax")
@@ -119,7 +121,7 @@ def geo_of(metadata) -> dict[str, Any]:
     or one that is no JSON object, or is nested too deep to read."""
     raw = (metadata.metadata or {}).get(b"geo")
     try:
-        geo = json.loads(raw) if raw else {}
+        geo = json_text.loads(raw) if raw else {}
     except (ValueError, RecursionError):
         return {}
     return geo if isinstance(geo, dict) else {}
@@ -307,7 +309,7 @@ def written_geo(geo: dict[str, Any], extent) -> dict[str, Any]:
     version and the geometry column GeoParquet's defaults give where *geo*
     names none. It reads no file: the backend makes it too, from what a
     file's footer read answered (``parquet_area.write``)."""
-    geo = json.loads(json.dumps(geo)) if geo else {}
+    geo = json_text.loads(json.dumps(geo)) if geo else {}
     primary = geo.get("primary_column") or "geometry"
     geo.setdefault("version", "1.1.0")
     geo["primary_column"] = primary
