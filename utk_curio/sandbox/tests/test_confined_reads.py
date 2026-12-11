@@ -27,12 +27,13 @@ that cannot be opened for a reason of its own 404, while a node run's is
 left out of its mapping; with isolation off, such a read whose open of its
 file cannot be made now is refused 503, while any other error of that open
 keeps its answer, and a read whose kind cannot write a file or a folder of
-its own is refused 503, a table DuckDB writes, a Discovery job's or a
-JavaScript node's, among them, while an error of a zip's part's read, or
-of the open of a GeoTIFF it copies, keeps the answer of its file, and any
-other write made inside GDAL or DuckDB the answer its error gives; a read
-whose bytes it was handed cannot be written is refused 503, with isolation
-on or off, and so is one whose process cannot write its result. The tests from
+its own is refused 503, a table DuckDB writes or syncs to the disk, a
+Discovery job's or a JavaScript node's, among them, while an error of a
+zip's part's read, or of the open of a GeoTIFF it copies, keeps the answer
+of its file, and any other write made inside GDAL or DuckDB the answer its
+error gives; a read whose bytes it was handed cannot be written is refused
+503, with isolation on or off, and so is one whose process cannot write its
+result. The tests from
 test_a_route_that_would_open_a_raster_itself_answers_an_error to
 test_a_read_whose_process_cannot_write_its_result_is_refused_503 need no
 zygote.
@@ -1883,7 +1884,7 @@ def _a_remote_geoparquet_files_bytes(folder):
     }]}
 
 
-def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
+def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, *, duckdb_says="write"):
     """The read *kind* of what *made* makes in *workspace*, made with
     isolation off, so in this process, whose write of a file or a folder
     of its own named *name* (a pattern) meets the error *number*: a file
@@ -1892,8 +1893,10 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     DuckDB writes as it is copied, a ``COPY`` of a Discovery job's DuckDB
     or the one a JavaScript node's table is written with
     (``codec._write_dataframe_parquet``), in DuckDB's words, which carry no
-    number. Every other file and folder is written as it was. Returns the
-    status, code and words of the refusal it raised, else its answer."""
+    number: those of a write that failed, or with *duckdb_says* ``fsync``,
+    those of a sync of the table to the disk that failed. Every other file
+    and folder is written as it was. Returns the status, code and words of
+    the refusal it raised, else its answer."""
     import builtins
     import fnmatch
     import io
@@ -1964,7 +1967,7 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
             target = re.search(r" TO '((?:[^']|'')*)' \(FORMAT parquet\)$", sql)
             path = target.group(1).replace("''", "'") if target and sql.startswith("COPY") else None
             if named(path):
-                raise duckdb.IOException(f'IO Error: Could not write file "{path}": {os.strerror(number)}')
+                raise duckdb.IOException(f'IO Error: Could not {duckdb_says} file "{path}": {os.strerror(number)}')
             return self._con.execute(sql, *args, **kwargs)
 
     def duckdb_for_a_read(folder):
@@ -1974,7 +1977,9 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
 
     def write_dataframe_parquet(frame, parquet_path):
         if named(parquet_path):
-            raise duckdb.IOException(f'IO Error: Could not write file "{parquet_path}": {os.strerror(number)}')
+            raise duckdb.IOException(
+                f'IO Error: Could not {duckdb_says} file "{parquet_path}": {os.strerror(number)}',
+            )
         return real_frame_writer(frame, parquet_path)
 
     # Each module's own name is looked up before the builtin.
@@ -2063,6 +2068,42 @@ def test_a_read_whose_own_file_cannot_be_written_is_refused_503_with_isolation_o
     if by_arrow:
         why = f"Error writing bytes to file. Detail: [errno {number}] {why}"
     assert answered == (503, "runner-unavailable", f"What this read made could not be written now: {why}")
+
+
+#: Each read whose table DuckDB writes: its kind, what it reads, and the name
+#: of the table it writes.
+READS_DUCKDB_WRITES = [
+    pytest.param(
+        "discovery.combine", _a_discovery_sources_csv_file, "combined.parquet", id="discovery.combine-a-table",
+    ),
+    pytest.param(
+        "discovery.gtfs", _a_gtfs_feeds_stops, "stops.table.parquet", id="discovery.gtfs-the-stops-table",
+    ),
+    pytest.param("discovery.gtfs", _a_gtfs_feeds_routes, "table.parquet", id="discovery.gtfs-a-table"),
+    pytest.param("js.dataset", _a_javascript_nodes_list_of_objects, "out.parquet", id="js.dataset-a-table"),
+]
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+@pytest.mark.parametrize("kind, made, name", READS_DUCKDB_WRITES)
+def test_a_read_whose_table_duckdb_could_not_sync_is_refused_503_with_isolation_off(
+    workspace, monkeypatch, kind, made, name, error,
+):
+    """With isolation off, a read whose table DuckDB wrote but could not
+    sync to the disk, out of room or for an input or output error, in
+    DuckDB's words, which carry no number but end with the C library's for
+    that error, is refused as one whose table DuckDB could not write, 503
+    ``runner-unavailable``, in words that say so and why
+    (``combine.duckdb_write_error``)."""
+    import errno
+
+    number = getattr(errno, error)
+
+    answered = _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, duckdb_says="fsync")
+
+    assert answered == (
+        503, "runner-unavailable", f"What this read made could not be written now: {os.strerror(number)}",
+    )
 
 
 @pytest.mark.parametrize("error", ["EIO", "EMFILE"])
@@ -2187,9 +2228,10 @@ def test_a_write_made_inside_gdal_or_duckdb_keeps_the_answer_its_error_gives_wit
     the C library's for that error (``combine.written_by_duckdb_now``); and
     one DuckDB could not write for another error, 500 with its error. Only
     an error that carries its number, as Python's and Arrow's do, and a
-    write DuckDB's words say failed out of room or for an input or output
-    error refuse the read 503
-    (test_a_read_whose_own_file_cannot_be_written_is_refused_503_with_isolation_off)."""
+    write, or a sync of what it wrote to the disk, DuckDB's words say failed
+    out of room or for an input or output error refuse the read 503
+    (test_a_read_whose_own_file_cannot_be_written_is_refused_503_with_isolation_off,
+    test_a_read_whose_table_duckdb_could_not_sync_is_refused_503_with_isolation_off)."""
     import duckdb
     import rasterio.errors
 

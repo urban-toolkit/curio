@@ -77,13 +77,19 @@ WRITE_ERRORS_NOW = (errno.ENOSPC, errno.EIO)
 #: "<path>": <why>``, *why* the C library's words for its error.
 DUCKDB_WRITE_FAILED = 'Could not write file "'
 
+#: How DuckDB's words say a sync of a file it wrote to the disk failed:
+#: ``Could not fsync file "<path>": <why>``, *why* the C library's words for
+#: its error.
+DUCKDB_SYNC_FAILED = 'Could not fsync file "'
+
 
 def duckdb_write_error(words) -> int | None:
     """The error of :data:`WRITE_ERRORS_NOW` that a write DuckDB's error
-    *words* say failed met, told by the C library's words for it, which
-    DuckDB's end with (:data:`DUCKDB_WRITE_FAILED`); None for the words of
-    any other error of DuckDB's."""
-    if DUCKDB_WRITE_FAILED not in words:
+    *words* say failed met, or a sync of what it wrote to the disk, told by
+    the C library's words for it, which DuckDB's end with
+    (:data:`DUCKDB_WRITE_FAILED`, :data:`DUCKDB_SYNC_FAILED`); None for the
+    words of any other error of DuckDB's."""
+    if DUCKDB_WRITE_FAILED not in words and DUCKDB_SYNC_FAILED not in words:
         return None
     said = words.rstrip()
     return next((number for number in WRITE_ERRORS_NOW if said.endswith(f": {os.strerror(number)}")), None)
@@ -96,12 +102,13 @@ def written_by_duckdb_now():
     :func:`duckdb_for_a_read`, with what DuckDB spills there, or on the one
     a JavaScript node's table is written with
     (``codec._write_dataframe_parquet``). DuckDB's errors carry no number, but
-    the words of a write that failed end with the C library's for its error:
-    a write that failed out of room or for an input or output error
-    (:func:`duckdb_write_error`) says nothing of the files the read reads,
-    and refuses the read as ``reads.written_now`` refuses a write whose error
-    carries that number, 503 ``runner-unavailable``, in its words. Any other
-    error is raised as it is."""
+    the words of a write that failed, or of a sync of what it wrote to the
+    disk, end with the C library's for its error: one that failed out of
+    room or for an input or output error (:func:`duckdb_write_error`) says
+    nothing of the files the read reads, and refuses the read as
+    ``reads.written_now`` refuses a write whose error carries that number,
+    503 ``runner-unavailable``, in its words. Any other error is raised as
+    it is."""
     import duckdb
 
     from utk_curio.sandbox.reads import written_now
