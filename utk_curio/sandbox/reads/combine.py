@@ -13,6 +13,8 @@ their columns matched by name, a column a file lacks null in its rows
 """
 from __future__ import annotations
 
+import contextlib
+import errno
 import os
 from datetime import date, datetime
 
@@ -64,6 +66,52 @@ def duckdb_for_a_read(folder):
         con.close()
         raise
     return con
+
+
+#: The errors of a write that leave a read unmade now, whatever the files it
+#: reads hold: out of room (``ENOSPC``) and an input or output error
+#: (``EIO``).
+WRITE_ERRORS_NOW = (errno.ENOSPC, errno.EIO)
+
+#: How DuckDB's words say a write of a file failed: ``Could not write file
+#: "<path>": <why>``, *why* the C library's words for its error.
+DUCKDB_WRITE_FAILED = 'Could not write file "'
+
+
+def duckdb_write_error(words) -> int | None:
+    """The error of :data:`WRITE_ERRORS_NOW` that a write DuckDB's error
+    *words* say failed met, told by the C library's words for it, which
+    DuckDB's end with (:data:`DUCKDB_WRITE_FAILED`); None for the words of
+    any other error of DuckDB's."""
+    if DUCKDB_WRITE_FAILED not in words:
+        return None
+    said = words.rstrip()
+    return next((number for number in WRITE_ERRORS_NOW if said.endswith(f": {os.strerror(number)}")), None)
+
+
+@contextlib.contextmanager
+def written_by_duckdb_now():
+    """A block in which DuckDB, on a connection of :func:`duckdb_for_a_read`,
+    writes files of the read's own in its folder: a table a ``COPY`` writes
+    there, and what DuckDB spills there. DuckDB's errors carry no number, but
+    the words of a write that failed end with the C library's for its error:
+    a write that failed out of room or for an input or output error
+    (:func:`duckdb_write_error`) says nothing of the files the read reads,
+    and refuses the read as ``reads.written_now`` refuses a write whose error
+    carries that number, 503 ``runner-unavailable``, in its words. Any other
+    error is raised as it is."""
+    import duckdb
+
+    from utk_curio.sandbox.reads import written_now
+
+    try:
+        yield
+    except duckdb.IOException as exc:
+        number = duckdb_write_error(str(exc))
+        if number is None:
+            raise
+        with written_now():
+            raise OSError(number, os.strerror(number)) from exc
 
 
 def derived_names(captures, data_columns) -> tuple[dict[str, str], str]:
@@ -155,7 +203,11 @@ def combine_tables(paths, name: str, fmt: str, captures, files, dest, *, csv=Non
     ``header``. Files DuckDB cannot read are refused (422, ``not-read``), a
     file with a column the combine uses (422, ``column-clash``), and files
     it cannot combine (422, ``not-combined``), each in words that name the
-    resource *name*. Returns the table's rows and its columns."""
+    resource *name*. The table at *dest*, and what DuckDB spills as it
+    writes it, are the read's own: a write of them that failed out of room
+    or for an input or output error refuses the read 503
+    (:func:`written_by_duckdb_now`). Returns the table's rows and its
+    columns."""
     import duckdb
 
     from utk_curio.sandbox.reads import ReadRefused
@@ -207,14 +259,15 @@ def combine_tables(paths, name: str, fmt: str, captures, files, dest, *, csv=Non
         # is only by file. So the rows are numbered as they are read, and
         # sorted by file and then by that number.
         # COPY takes its target as a literal; it is the read's own path.
-        con.execute(
-            f"COPY (SELECT t.* EXCLUDE ({FILE_COLUMN}, {ROW_COLUMN}){captured}, "
-            f"f.s AS {_ident(source_column)} "
-            f"FROM (SELECT *, row_number() OVER () AS {ROW_COLUMN} FROM {source}) t "
-            f"JOIN _files f ON t.{FILE_COLUMN} = f.p "
-            f"ORDER BY f.s, t.{ROW_COLUMN}) TO {_sql_literal(str(dest))} (FORMAT parquet)",
-            [paths],
-        )
+        with written_by_duckdb_now():
+            con.execute(
+                f"COPY (SELECT t.* EXCLUDE ({FILE_COLUMN}, {ROW_COLUMN}){captured}, "
+                f"f.s AS {_ident(source_column)} "
+                f"FROM (SELECT *, row_number() OVER () AS {ROW_COLUMN} FROM {source}) t "
+                f"JOIN _files f ON t.{FILE_COLUMN} = f.p "
+                f"ORDER BY f.s, t.{ROW_COLUMN}) TO {_sql_literal(str(dest))} (FORMAT parquet)",
+                [paths],
+            )
         count = con.execute("SELECT count(*) FROM read_parquet(?)", [str(dest)]).fetchone()[0]
         names = [r[0] for r in con.execute("DESCRIBE SELECT * FROM read_parquet(?)", [str(dest)]).fetchall()]
     except duckdb.Error as exc:

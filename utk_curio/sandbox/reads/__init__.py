@@ -33,7 +33,11 @@ or whose result cannot be opened now. A route
 that sends a file a read made answers so too when it cannot open that file
 now (``api._streamed``). GDAL's and DuckDB's errors carry no number: an
 open or a write made inside them answers as its error says, 422 for a
-raster's and 500 for any other (:func:`refusal_of`).
+raster's and 500 for any other (:func:`refusal_of`), but for a write of a
+Discovery job's table whose DuckDB words end with the C library's for an
+error out of room or an input or output error, which is refused 503 as
+:func:`written_now` refuses one that carries that number
+(``combine.written_by_duckdb_now``).
 """
 from __future__ import annotations
 

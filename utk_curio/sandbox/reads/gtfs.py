@@ -38,32 +38,43 @@ def table(source, name: str, folder, dest) -> tuple[int, bool] | None:
     a ``shapes.txt`` with no line of two points, which makes no layer.
     DuckDB spills into *folder*, the read's own.
 
-    A file that does not read as CSV is refused 422 ``not-csv``, and one
-    whose rows do not convert 422 ``not-converted``, each in words that
-    name the table (``reads.ReadRefused``). The table at *dest* is the
-    read's own: an error of its write that carries its number refuses the
-    read 503 (``reads.written_now``)."""
+    A file DuckDB cannot read as CSV, whose columns it does not describe for
+    input it cannot read (``duckdb.InvalidInputException``), is refused 422
+    ``not-csv``; one whose columns it does not describe for another error,
+    out of memory among them, 422 ``not-read``; and one whose rows do not
+    convert 422 ``not-converted``; each in words that name the table
+    (``reads.ReadRefused``). What the read writes in *folder* is its own:
+    the table at *dest*, the stops' table it writes on the way, and what
+    DuckDB spills. A write of them that failed out of room or for an input
+    or output error refuses the read 503, told by the error's number where
+    pyarrow writes (``reads.written_now``) and by the words DuckDB ends its
+    error with where DuckDB writes (``combine.written_by_duckdb_now``)."""
     import duckdb
 
     from utk_curio.sandbox.reads import ReadRefused
-    from utk_curio.sandbox.reads.combine import duckdb_for_a_read
+    from utk_curio.sandbox.reads.combine import duckdb_for_a_read, written_by_duckdb_now
 
     con = duckdb_for_a_read(folder)
     try:
         try:
             columns = _columns(con, source)
-        except duckdb.Error as exc:
+        except duckdb.InvalidInputException as exc:
             raise ReadRefused(
                 422, "not-csv", f"the GTFS feed's {name}.txt could not be read as CSV ({exc})",
             ) from exc
+        except duckdb.Error as exc:
+            raise ReadRefused(
+                422, "not-read", f"the GTFS feed's {name}.txt could not be read ({exc})",
+            ) from exc
         try:
-            made = None
-            if name == "shapes":
-                made = _shapes(con, source, columns, dest)
-            elif name == "stops":
-                made = _stops(con, source, columns, folder, dest)
-            if made is None and name != "shapes":
-                made = _table(con, source, columns, dest)
+            with written_by_duckdb_now():
+                made = None
+                if name == "shapes":
+                    made = _shapes(con, source, columns, dest)
+                elif name == "stops":
+                    made = _stops(con, source, columns, folder, dest)
+                if made is None and name != "shapes":
+                    made = _table(con, source, columns, dest)
         except duckdb.Error as exc:
             raise ReadRefused(
                 422, "not-converted", f"the GTFS feed's {name}.txt could not be converted ({exc})",

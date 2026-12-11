@@ -27,9 +27,10 @@ that cannot be opened for a reason of its own 404, while a node run's is
 left out of its mapping; with isolation off, such a read whose open of its
 file cannot be made now is refused 503, while any other error of that open
 keeps its answer, and a read whose kind cannot write a file or a folder of
-its own is refused 503, while an error of a zip's part's read, or of the
-open of a GeoTIFF it copies, keeps the answer of its file, and a write made
-inside GDAL or DuckDB the answer its error gives; a read whose bytes it was
+its own is refused 503, a Discovery job's table DuckDB writes among them,
+while an error of a zip's part's read, or of the open of a GeoTIFF it
+copies, keeps the answer of its file, and any other write made inside GDAL
+or DuckDB the answer its error gives; a read whose bytes it was
 handed cannot be written is refused 503, with isolation on or off, and so
 is one whose process cannot write its result. The tests from
 test_a_route_that_would_open_a_raster_itself_answers_an_error to
@@ -1795,6 +1796,28 @@ def _a_gtfs_feeds_stops(folder):
     return [reads.file(path)], {"name": "stops"}
 
 
+def _a_gtfs_feeds_routes(folder):
+    """A GTFS feed's ``routes.txt`` of two routes, which its read writes as
+    a table: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "routes.txt"
+    path.write_text("route_id,route_short_name\n0042,Red\n0043,Blue\n", encoding="utf-8")
+    return [reads.file(path)], {"name": "routes"}
+
+
+def _a_discovery_sources_csv_file(folder):
+    """A Discovery source's one CSV file of two rows, to combine into a
+    table: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "rides.csv"
+    path.write_text("stop,riders\n0042,3\n0043,5\n", encoding="utf-8")
+    return [reads.file(path)], {
+        "name": "rides", "format": "csv", "captures": [], "files": [{"relpath": "rides.csv", "values": {}}],
+    }
+
+
 def _a_collections_index_and_its_table(folder):
     """A collection's index of two frames before its join, and its metadata
     table, which says where each was, so its read writes the index as
@@ -1854,21 +1877,25 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     """The read *kind* of what *made* makes in *workspace*, made with
     isolation off, so in this process, whose write of a file or a folder
     of its own named *name* (a pattern) meets the error *number*: a file
-    Python writes as its bytes are written, a folder as it is made, and a
-    Parquet file as Arrow writes its bytes, in Arrow's words. Every other
-    file and folder is written as it was. Returns the status, code and
-    words of the refusal it raised, else its answer."""
+    Python writes as its bytes are written, a folder as it is made, a
+    Parquet file as Arrow writes its bytes, in Arrow's words, and a table a
+    ``COPY`` of a Discovery job's DuckDB writes as it is copied, in
+    DuckDB's words, which carry no number. Every other file and folder is
+    written as it was. Returns the status, code and words of the refusal it
+    raised, else its answer."""
     import builtins
     import fnmatch
     import io
+    import re
     import tempfile
 
+    import duckdb
     import geopandas as gpd
     import pyarrow.parquet as pq
 
     from utk_curio.sandbox import reads
     from utk_curio.sandbox.app import api
-    from utk_curio.sandbox.reads import imports, kinds
+    from utk_curio.sandbox.reads import combine, imports, kinds
 
     monkeypatch.setattr(api, "_isolation_state", False)
     inputs, options = made(workspace)
@@ -1909,6 +1936,28 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
             raise OSError(number, f"Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}")
         return real_writer(where, *args, **kwargs)
 
+    real_connection = combine.duckdb_for_a_read
+
+    class Copying:
+        """A Discovery job's DuckDB connection, whose ``COPY`` of a table to
+        a file named *name* fails as DuckDB's write of it would."""
+
+        def __init__(self, con):
+            self._con = con
+
+        def __getattr__(self, attribute):
+            return getattr(self._con, attribute)
+
+        def execute(self, sql, *args, **kwargs):
+            target = re.search(r" TO '((?:[^']|'')*)' \(FORMAT parquet\)$", sql)
+            path = target.group(1).replace("''", "'") if target and sql.startswith("COPY") else None
+            if named(path):
+                raise duckdb.IOException(f'IO Error: Could not write file "{path}": {os.strerror(number)}')
+            return self._con.execute(sql, *args, **kwargs)
+
+    def duckdb_for_a_read(folder):
+        return Copying(real_connection(folder))
+
     # Each module's own name is looked up before the builtin.
     monkeypatch.setattr(kinds, "open", opened, raising=False)
     monkeypatch.setattr(imports, "open", opened, raising=False)
@@ -1916,6 +1965,7 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     monkeypatch.setattr(gpd.GeoDataFrame, "to_parquet", to_parquet)
     monkeypatch.setattr(pq, "write_table", write_table)
     monkeypatch.setattr(pq, "ParquetWriter", parquet_writer)
+    monkeypatch.setattr(combine, "duckdb_for_a_read", duckdb_for_a_read)
     try:
         result = reads.read(kind, inputs, options)
     except reads.ReadRefused as refused:
@@ -1946,9 +1996,17 @@ READS_THAT_WRITE = [
     pytest.param(
         "discovery.combine", _a_discovery_sources_geo_file, "combined.parquet", True, id="discovery.combine",
     ),
+    pytest.param(
+        "discovery.combine", _a_discovery_sources_csv_file, "combined.parquet", False,
+        id="discovery.combine-a-table",
+    ),
     pytest.param("carry.paths", _a_carried_table, "paths.parquet", False, id="carry.paths"),
     pytest.param("discovery.osm_layer", _an_openstreetmap_layer, "layer.geojson", False, id="discovery.osm_layer"),
     pytest.param("discovery.gtfs", _a_gtfs_feeds_stops, "table.parquet", True, id="discovery.gtfs"),
+    pytest.param(
+        "discovery.gtfs", _a_gtfs_feeds_stops, "stops.table.parquet", False, id="discovery.gtfs-the-stops-table",
+    ),
+    pytest.param("discovery.gtfs", _a_gtfs_feeds_routes, "table.parquet", False, id="discovery.gtfs-a-table"),
     pytest.param(
         "discovery.metadata", _a_collections_index_and_its_table, "index.parquet", True, id="discovery.metadata",
     ),
@@ -2113,7 +2171,10 @@ def test_a_write_made_inside_gdal_or_duckdb_keeps_the_answer_its_error_gives_wit
     says: a raster a zip holds that GDAL could not write, 422 with GDAL's
     words, and a JavaScript node's table DuckDB could not write, 500 with
     its error. Only an error that carries its number, as Python's and
-    Arrow's do, refuses the read 503."""
+    Arrow's do, refuses the read 503, and in a Discovery job's read the
+    error of a write DuckDB's words say failed out of room or for an input
+    or output error
+    (test_a_read_whose_own_file_cannot_be_written_is_refused_503_with_isolation_off)."""
     import duckdb
     import rasterio.errors
 
