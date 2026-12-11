@@ -1198,6 +1198,47 @@ def test_a_copy_whose_read_of_the_rows_fails_says_why_in_the_reads_words_and_kee
     assert refused == ("FilesNotCopied", status, f"The files of Rows could not be copied: {words}."), refused
 
 
+@pytest.mark.parametrize("copy", ["into-another-account", "a-publish"])
+def test_a_copy_whose_read_of_the_rows_times_out_says_so_in_the_reads_words_with_503(
+    app, tmp_path, monkeypatch, copy,
+):
+    """A copy into another account, or a publish, whose read of the media
+    URLs its rows hold gets nothing back from the sandbox in the read's time
+    (``reads.TIMEOUT_SECONDS``) says that the files could not be copied,
+    with the words of a read's timeout as the reason (``reads._timed_out``),
+    which say nothing of a node, as a node's run says
+    (``sandbox_client.timeout_words``), with status 503, as for a read whose
+    sandbox could not be asked, and keeps nothing of the copy. Each read is
+    asked of the sandbox's ``/read`` with isolation on, through the
+    backend's own client, which times out."""
+    import requests
+
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.execution import sandbox_client
+
+    asked = []
+
+    def post(url, **kwargs):
+        asked.append((url.rsplit("/", 1)[-1], kwargs.get("timeout")))
+        raise requests.exceptions.ReadTimeout("Read timed out.")
+
+    with folder_links.confined(monkeypatch) as uid:
+        _run(FROM, uid)
+        monkeypatch.setattr(sandbox_client._sandbox_session, "post", post)
+        if copy == "into-another-account":
+            rows = _rows(tmp_path / "datasets" / "copy")
+            refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
+            assert _runs_held(TO) == [], f"a copy that failed put runs' folders: {_runs_held(TO)}"
+        else:
+            entry = _rows(tmp_path / "datasets" / "catalog")
+            refused = _refusal(lambda: carry.publish(FROM, entry))
+            assert _held_whole(carry.companion(entry.name)) is None, "a publish that failed kept files for the dataset"
+    timed_out = f"The sandbox's answer to this read timed out: it sent nothing for {reads.TIMEOUT_SECONDS}s"
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows could not be copied: {timed_out}."), refused
+    assert asked and set(asked) == {("read", reads.TIMEOUT_SECONDS)}, asked
+
+
 def test_a_folder_copy_a_full_disk_stops_takes_back_what_it_made_and_says_why(app, tmp_path, monkeypatch):
     """The one copy of a dataset's folder (``carry.copy_folder``), where the
     disk has no room for its files, which ``shutil.copytree`` raises as a
