@@ -504,9 +504,10 @@ def join_metadata(
 
 def _table_file(spec: ResourceSpec, provider, entry, folder: Path, index: int) -> Path:
     """The metadata table *entry*, refused past :data:`MAX_METADATA_BYTES`
-    as listed: the file where it is on this machine, else fetched from the
-    bucket into *folder*, up to that size, and refused in words that name it
-    when the fetch fails."""
+    as listed: the file where it is on this machine, which the read refuses
+    again when it holds more than that size where it reads it
+    (:func:`_joined`), else fetched from the bucket into *folder*, up to
+    that size, and refused in words that name it when the fetch fails."""
     if entry.size > MAX_METADATA_BYTES:
         raise IndexError_(
             f"{spec.name}: the metadata table {entry.relpath} is {entry.size:,} bytes; "
@@ -545,8 +546,10 @@ def _joined(spec: ResourceSpec, template, on: str, found, paths, columns, dest: 
     """The read ``discovery.metadata`` of *paths*, the index before its join
     and the tables *found* lists, made for *account* from a copy of each in
     the read inbox when isolation is on (``reads.in_the_inbox``), which
-    writes the index at *dest*. A table that does not read, or tables with
-    no column to join on, raise :class:`IndexError_` in the read's words; a
+    writes the index at *dest*, reading each table up to
+    :data:`MAX_METADATA_BYTES`. A table that holds more where the read reads
+    it, one that does not read, or tables with no column to join on, raise
+    :class:`IndexError_` in the read's words; a
     read refused 503, one that cannot be made now, its read inbox folder or
     copies among them, is raised as it is, since it says nothing of the
     tables; any other failure of the read raises :class:`IndexError_`,
@@ -573,11 +576,12 @@ def _joined(spec: ResourceSpec, template, on: str, found, paths, columns, dest: 
             ],
             "columns": list(columns),
             "kind": spec.kind,
+            "maxTableBytes": MAX_METADATA_BYTES,
         }, into=dest, account=account)
     except ReadRefused as exc:
         if exc.status == 503:
             raise
-        if exc.code in ("unreadable-table", "no-join-column"):
+        if exc.code in ("too-large", "unreadable-table", "no-join-column"):
             raise IndexError_(str(exc)) from exc
         raise IndexError_(f"{spec.name}: its metadata table could not be joined ({exc})") from exc
     except (ReadFailed, SandboxTransportError) as exc:

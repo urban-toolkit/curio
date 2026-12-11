@@ -1834,7 +1834,7 @@ def _a_collections_index_and_its_table(folder):
     table.write_text("file_name,lat,lon\nf_1.jpg,41.88,-87.63\nf_2.jpg,41.89,-87.62\n", encoding="utf-8")
     return [reads.file(index), reads.file(table)], {
         "name": "Frames", "on": "file_name", "captures": [], "tables": [{"relpath": "telemetry.csv", "values": {}}],
-        "columns": ["name", "kind", "bytes", "probe_error"], "kind": "frames",
+        "columns": ["name", "kind", "bytes", "probe_error"], "kind": "frames", "maxTableBytes": 1 << 20,
     }
 
 
