@@ -20,6 +20,8 @@ holds while it does, and only where the folder still holds the file it
 counted: an action that replaces the folder as a listing counts it gets no
 count of the file the folder held before. A listing waits for no action: one
 that finds the lock held lists no count, and the next counts the file again.
+An import keeps its count the same way, and answers none it did not keep,
+but waits for the lock, as an action waits for another.
 
 The folders the catalog counts files in are folders the sandbox's reads take
 a file from (``sandbox/reads.read_folders``), with the server's state and its
@@ -459,6 +461,110 @@ def test_a_store_listing_that_finds_the_folders_install_lock_held_waits_for_noth
 
     assert [item.get("rowCount") for item in held + after] == [None, 2], (held, after)
     assert during == before, during
+    assert json.loads(manifest.read_text(encoding="utf-8")).get("rowCount") == 2
+
+
+def _imported(client, bearer):
+    """An import of :data:`CSV` as ``stops.csv`` by the account *bearer*
+    signs in, through the Data Catalog's route: its answer."""
+    return client.post(
+        "/api/datasets/import", headers={"Authorization": f"Bearer {bearer}"},
+        data={"file": (io.BytesIO(CSV), "stops.csv")}, content_type="multipart/form-data",
+    )
+
+
+def test_an_imports_count_of_a_folder_replaced_after_it_is_not_kept_and_the_next_listing_counts_it(
+    client, user_and_token, monkeypatch,
+):
+    """An import that counts its file, the folder then replaced by an action
+    before the import keeps the count, keeps none of that count, neither in
+    the manifest in place nor beside the file there, and answers with no
+    count, as a listing keeps no count of a folder replaced after it: the
+    count is of the file the folder held before. The next listing counts the
+    file the folder holds now."""
+    from types import SimpleNamespace
+
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.infrastructure.file_meta import meta_path
+
+    _user, bearer = user_and_token
+    read = reads.read
+    replaced: list = []
+
+    def counted_as_the_folder_is_replaced(kind, files, *args, **kwargs):
+        answer = read(kind, files, *args, **kwargs)
+        if kind == "dataset.count" and not replaced:
+            folder = Path(str(files[0])).parent.parent
+            held = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+            replacement = {**held, "name": "Stops, replaced"}
+            installed = SimpleNamespace(dest=folder, manifest=SimpleNamespace(data_file=held["dataFile"]))
+            _replace_the_folder(installed, replacement)
+            replaced.append((folder, replacement))
+        return answer
+
+    monkeypatch.setattr(reads, "read", counted_as_the_folder_is_replaced)
+
+    imported = _imported(client, bearer)
+
+    assert imported.status_code == 201, imported.get_data(as_text=True)
+    assert len(replaced) == 1, replaced
+    folder, replacement = replaced[0]
+    item = imported.get_json()
+    kept = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    beside = meta_path(folder / replacement["dataFile"]).exists()
+    after = _listed(client, bearer, item["id"])
+    assert item.get("rowCount") is None, item
+    assert (kept, beside) == (replacement, False), (kept, beside)
+    assert after.get("rowCount") == 3, after
+
+
+def test_an_import_that_finds_its_folders_install_lock_held_waits_for_it_then_keeps_its_count(
+    client, user_and_token, monkeypatch,
+):
+    """An import that comes to keep its count while an action holds the
+    folder's install lock waits for the action, as an action waits for
+    another, where a listing waits for none: the manifest holds no count
+    while the action holds the lock, and once the action lets it go the
+    import keeps the count in the manifest and answers with it."""
+    import threading
+
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.install import installer
+
+    _user, bearer = user_and_token
+    read = reads.read
+    # Long enough for an import that does not wait to write its count.
+    hold_seconds = 2
+    holders: list = []
+    during: list = []
+
+    def hold(folder: Path, holding) -> None:
+        with installer.output_install_lock(folder):
+            holding.set()
+            threading.Event().wait(hold_seconds)
+            during.append(json.loads((folder / "manifest.json").read_text(encoding="utf-8")).get("rowCount"))
+
+    def counted_as_an_action_takes_the_lock(kind, files, *args, **kwargs):
+        answer = read(kind, files, *args, **kwargs)
+        if kind == "dataset.count" and not holders:
+            holding = threading.Event()
+            holder = threading.Thread(target=hold, args=(Path(str(files[0])).parent.parent, holding), daemon=True)
+            holders.append(holder)
+            holder.start()
+            holding.wait(60)
+        return answer
+
+    monkeypatch.setattr(reads, "read", counted_as_an_action_takes_the_lock)
+
+    imported = _imported(client, bearer)
+    for holder in holders:
+        holder.join(timeout=60)
+
+    assert imported.status_code == 201, imported.get_data(as_text=True)
+    item = imported.get_json()
+    manifest = Path(item["path"]).parent.parent / "manifest.json"
+    assert during == [None], during
+    assert item.get("rowCount") == 2, item
     assert json.loads(manifest.read_text(encoding="utf-8")).get("rowCount") == 2
 
 

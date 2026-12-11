@@ -18,7 +18,8 @@ account's store kept no copy of a dataset its dataflow lists.
   dataset;
 - an add whose count of its copy's rows, made under the lock, cannot be made
   now answers 503 in the read's words, and the store and the dataflow hold
-  nothing of the dataset;
+  nothing of the dataset; one whose count is made writes it into the copy's
+  manifest while the lock is still held;
 - an add of a dataset whose rows name files of two collections the Data
   Catalog does not hold brings the first into the account's store, and is
   held as it writes the second's index, which then finds no room. An add of
@@ -267,6 +268,37 @@ def test_an_add_whose_count_cannot_be_made_now_says_why_and_keeps_nothing(file_d
     assert left == ([], False)
     assert again == (200, "")
     assert json.loads((_his(bob) / "manifest.json").read_text(encoding="utf-8")).get("rowCount") == 1
+
+
+def test_an_adds_count_is_written_into_its_copys_manifest_while_the_install_lock_is_held(
+    file_db_app, bob, catalog, monkeypatch,
+):
+    """bob adds a dataset the Data Catalog holds, whose manifest gives no
+    count of its rows, of which his store holds no copy. The add writes its
+    count into his copy's manifest while his folder's install lock is held,
+    so no action that takes the lock makes, replaces or removes the folder
+    between the count and that write, and answers 200, the count kept."""
+    from utk_curio.backend.app.datasets.install import installer
+
+    _published(catalog, DATASET, "Curio")
+    flow = create_project(file_db_app.test_client(), TOKEN, name="Bob's streets")
+    his = _his(bob)
+    write_whole = installer.write_whole
+    held = []
+
+    def written(target, write, **kwargs):
+        if Path(target) == his / "manifest.json":
+            with installer.output_install_lock_if_free(his) as free:
+                held.append(not free)
+        return write_whole(target, write, **kwargs)
+
+    monkeypatch.setattr(installer, "write_whole", written)
+
+    added = _add(file_db_app, flow)
+
+    assert added == (200, "")
+    assert held == [True]
+    assert json.loads((his / "manifest.json").read_text(encoding="utf-8")).get("rowCount") == 1
 
 
 def _frames_with_their_collections(catalog: Path) -> None:

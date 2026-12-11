@@ -42,7 +42,9 @@ from utk_curio.backend.app.datasets.infrastructure.file_meta import (
     count_and_keep,
     count_file,
     counted,
+    file_identity,
     json_zlib_bytes,
+    keep_counts,
     patch_manifest_file,
     write_file_meta,
 )
@@ -583,11 +585,19 @@ class CatalogMutations:
         feature_count_override: int | None = None,
         row_count_override: int | None = None,
     ) -> dict[str, Any]:
-        """Counts, sidecar and catalog item for a freshly installed import."""
+        """Counts, sidecar and catalog item for a freshly installed import.
+
+        The counts are kept as the store's listing keeps the counts it makes
+        (``file_meta.keep_counts``): beside the file, then in the manifest
+        under the folder's install lock, which the import waits for, as an
+        action waits for another, and only where the folder still holds the
+        file counted. Counts not kept are not answered: the item gives the
+        manifest's."""
         from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
 
-        # Compute row/feature counts and patch the manifest if they were missing.
+        # Compute row/feature counts and keep them if the manifest had none.
         data_path = result.dest / result.manifest.data_file
+        counted_file = file_identity(data_path)
         row_count, feature_count = count_file(data_path, fmt, account=self._read_account())
         if row_count is None and row_count_override is not None:
             row_count = row_count_override
@@ -597,8 +607,10 @@ class CatalogMutations:
         if (result.manifest.row_count is None and row_count is not None) or (
             result.manifest.feature_count is None and feature_count is not None
         ):
-            patch_manifest_file(result.dest / "manifest.json", row_count, feature_count)
             write_file_meta(data_path, row_count, feature_count)
+            counts = (row_count, feature_count)
+            if not keep_counts(result.dest, result.manifest.data_file, counted_file, counts, wait=True):
+                row_count = feature_count = None
 
         manifest = load_dataset_manifest(result.dest)
         item = item_from_manifest(manifest, result.dest, origin="imported")

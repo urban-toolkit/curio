@@ -319,7 +319,9 @@ def count_and_keep(
     return counts
 
 
-def keep_counts(folder: Path, data_file: str, counted: tuple | None, counts: tuple) -> bool:
+def keep_counts(
+    folder: Path, data_file: str, counted: tuple | None, counts: tuple, *, wait: bool = False,
+) -> bool:
     """Keep *counts*, those of the data file *data_file* of the store's
     folder *folder* as a count found it (*counted*, :func:`file_identity`),
     in the folder's manifest (:func:`patch_manifest_file`), under the
@@ -332,7 +334,11 @@ def keep_counts(folder: Path, data_file: str, counted: tuple | None, counts: tup
     the manifest's read is not made again (:func:`patch_manifest_file`).
     The lock is taken only where it is free now
     (``installer.output_install_lock_if_free``), so a listing waits for no
-    action. Read again under it, the manifest is written only when it still
+    action; with *wait*, an import's keep of the counts of the folder it
+    made (``CatalogMutations._finish_imported``), it waits for the lock, as
+    an action waits for another, so the counts the import was given of a
+    format no listing counts are not lost to a hold. Read again under it,
+    the manifest is written only when it still
     names *data_file*, that file is still the one counted, and it holds no
     counts yet.
 
@@ -340,12 +346,15 @@ def keep_counts(folder: Path, data_file: str, counted: tuple | None, counts: tup
     listing gives. False where the manifest holds other counts; where the
     folder changed since the count, the counts sidecar beside the file
     there then removed (:func:`meta_path`), as it is no count of that file;
-    and where another hold has the lock or its file cannot be made, the
-    count then marked owed (:func:`mark_count_owed`), so the store's
-    listing counts the file again."""
-    from utk_curio.backend.app.datasets.install.installer import output_install_lock_if_free
+    and where another hold has the lock, without *wait*, or its file cannot
+    be made, the count then marked owed (:func:`mark_count_owed`), so the
+    store's listing counts the file again."""
+    from utk_curio.backend.app.datasets.install.installer import output_install_lock, output_install_lock_if_free
 
     try:
+        if wait:
+            with output_install_lock(folder):
+                return _kept_under_the_lock(folder, data_file, counted, counts)
         with output_install_lock_if_free(folder) as held:
             if held:
                 return _kept_under_the_lock(folder, data_file, counted, counts)
