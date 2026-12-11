@@ -335,10 +335,11 @@ def _install_user_node_deps_at_boot(user_key: str, entries) -> None:
 
     The tree is in front of this interpreter, the image's, whose libraries win
     wherever they meet a package's range: a copy an earlier start put in front
-    of one goes (``give_way_to_the_image``), and only what neither holds at an
-    accepted version is installed (*in_front*), so a start whose libraries are
-    all there runs no pip, and a package's ``torch>=2.6`` keeps the image's
-    CUDA torch.
+    of one goes (``give_way_to_the_image``; one whose RECORD does not read
+    stays, named in a warning, for a later give-way), and only what neither
+    holds at an accepted version is installed (*in_front*), so a start whose
+    libraries are all there runs no pip, and a package's ``torch>=2.6`` keeps
+    the image's CUDA torch.
     """
     from utk_curio.backend.app.packages.infrastructure import backend_runtime
     from utk_curio.backend.app.packages.service import give_way_to_the_image, merge_python_deps

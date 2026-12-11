@@ -430,6 +430,15 @@ def give_way_to_the_image(user_key: str) -> list[str]:
     read. Its own requirements stay in the tree, as ``pip uninstall`` leaves
     them. The names taken out, sorted.
 
+    A copy whose RECORD does not read stays whole in the tree, in front of
+    the image's (``pip_runner.uninstall_python_deps_from_target``): it is not
+    among the names taken out, a warning names it, and the next give-way, a
+    removal's or a start's, finds it in the tree again and takes it out once
+    its RECORD reads. The tree keeps it for that: the record of what
+    take-backs left gets no entry, since a package asks for the library, and
+    a take-back takes out only what nothing asks for (``test_left_behind.py``'s
+    ``test_a_give_way_leaves_a_copy_whose_record_does_not_read_and_says_so``).
+
     A lock owner (memo dev/99): the account's store is walked under its seed
     lock, as :func:`not_asked_for` walks it, and the lock covers the walk
     alone, never the removal after it. The walk comes once the tree's own
@@ -461,8 +470,11 @@ def give_way_to_the_image(user_key: str) -> list[str]:
             return []
         own = [split_lib_spec(spec)[0] for spec in _load_raw(user_key)["python"]]
         names = packages_pip_runner.copies_this_interpreter_meets(declared, str(overlay), keep=own)
-        if names:
-            packages_pip_runner.uninstall_python_deps_from_target(names, str(overlay))
+        unread = packages_pip_runner.uninstall_python_deps_from_target(names, str(overlay)).unread if names else []
+    if unread:
+        log.warning("Left %s in account %s's node libraries, in front of the image's copies: the list of their "
+                    "files could not be read, and the next give-way tries again", unread, user_key)
+    names = [name for name in names if name not in unread]
     if names:
         log.info("Took %s out of account %s's node libraries: the image's copies meet every range", names, user_key)
     return names

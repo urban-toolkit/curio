@@ -2074,7 +2074,10 @@ after the fork. Three things follow, and none of them is a mode bit:
   removal of a package, from its last dataflow, from the account or by a
   start's take-off of a guest package, each install over a store copy, for
   the copy it replaced, and each removal of a library in Installed
-  libraries (`libraries.give_way_after_a_removal`). An add decides what to
+  libraries (`libraries.give_way_after_a_removal`). A copy whose list of
+  files (its `RECORD`) does not read stays whole: the give-way names it in a
+  warning as left, not as taken out, and the next give-way takes it out once
+  that list reads. An add decides what to
   put into the tree while it holds the tree, as the give-way and a
   removal's take-back do: the lock the tree's changes take in one process,
   then the one pip's runs into it take across processes

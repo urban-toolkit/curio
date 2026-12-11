@@ -20,7 +20,8 @@ take-back at the same place, or the next start
   no lock of that tree, and leaves no lock's file in pip's folder.
 - A take-back that finds a library in the account's tree with a RECORD it
   cannot read leaves the library as it was, and its entry in the record:
-  the next take-back there takes it out once its RECORD reads.
+  the next take-back there takes it out once its RECORD reads. A give-way
+  to the image leaves such a copy too, and names it as left.
 """
 from __future__ import annotations
 
@@ -433,12 +434,24 @@ def _it_stays_until_its_record_reads(user_key: str, dist_info: Path, unreadable:
     assert not (left_behind.folder() / left_behind._RECORD).exists()
 
 
+def _the_image_holds(monkeypatch, library: str, version: str) -> None:
+    """This interpreter, the image's, holds *library* at *version*, as the
+    give-way asks it (``pip_runner.interpreter_version``)."""
+    from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+    real = pip_runner.interpreter_version
+    monkeypatch.setattr(pip_runner, "interpreter_version",
+                        lambda name: version if pip_runner._canonical_dist_name(name) == library else real(name))
+
+
 class TestALibraryWhoseRecordCannotBeRead:
     """A take-back that finds a library in the account's tree with a RECORD
     it cannot read leaves the library as it was
     (``pip_runner.uninstall_python_deps_from_target``), and its entry stays
     in the record: the next take-back there takes it out once its RECORD
-    reads, and its entry leaves the record."""
+    reads, and its entry leaves the record. A give-way that finds such a
+    copy leaves it too, names it as left rather than taken out, and the next
+    give-way takes it out."""
 
     def test_remove_from_account_writes_it_into_the_record(
         self, isolated, launch_tree, install_package, manifest_dict, monkeypatch,
@@ -469,6 +482,35 @@ class TestALibraryWhoseRecordCannotBeRead:
         assert set(left_behind.libraries_left(user_key, in_tree=True)) == {(user_key, LIBRARY)}, (
             f"the start could not read {LIBRARY}'s RECORD, and took its entry out of the record")
         _it_stays_until_its_record_reads(user_key, dist_info, unreadable)
+
+    def test_a_give_way_leaves_a_copy_whose_record_does_not_read_and_says_so(
+        self, isolated, launch_tree, install_package, manifest_dict, monkeypatch, caplog,
+    ):
+        """A package of the account declares the library, and the image's
+        copy meets its range, so the account's tree gives way to the image
+        (``libraries.give_way_to_the_image``, which a removal and a start
+        run): the tree's copy, whose RECORD does not read, stays whole, it is
+        not among the names taken out, and a warning names it. Once its
+        RECORD reads, the next give-way takes it out."""
+        user_key = "7"
+        install_package(user_key, manifest_dict(PROBE, python_deps={LIBRARY: ">=1.0"}))
+        dist_info = _a_copy_in_the_tree_of(user_key)
+        tree = rt.user_node_overlay_dir(user_key)
+        unreadable = _record_cannot_be_read(monkeypatch, dist_info)
+        _the_image_holds(monkeypatch, LIBRARY, "2.0")
+
+        with caplog.at_level("WARNING"):
+            taken_out = libraries.give_way_to_the_image(user_key)
+
+        assert taken_out == [], f"the give-way names {taken_out} as taken out, and the copy is still in the tree"
+        assert dist_info.is_dir() and (tree / "curio_left_probe.py").exists()
+        assert f"Left ['{LIBRARY}'] in account {user_key}'s node libraries" in caplog.text, caplog.text
+        assert not (left_behind.folder() / left_behind._RECORD).exists()
+        unreadable.clear()
+
+        assert libraries.give_way_to_the_image(user_key) == [LIBRARY]
+        assert not dist_info.exists() and not (tree / "curio_left_probe.py").exists(), (
+            f"the next give-way did not take out {LIBRARY}, whose RECORD reads by then")
 
 
 class TestAnOverlayATakeBackLeft:
