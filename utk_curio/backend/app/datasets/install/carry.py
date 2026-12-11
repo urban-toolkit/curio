@@ -823,10 +823,11 @@ def into_account(
     :class:`FilesNotCopied`, naming the dataset *name*, by default the first
     folder's (:func:`_name_of`), with the reason of an ``OSError`` that
     stopped it, a full disk among the reasons, or the words of a read of
-    the rows that was refused, with status 503 where it could not be made
-    now, or ended without a result, or that the sandbox could not be asked
-    for, or, with status 409, the folder of the account it copies from or
-    into not being that account's own yet (``exec_folders.NotHandedOver``).
+    the rows that was refused, that ended without a result, or that the
+    sandbox could not be asked for, with status 503 where it could not be
+    made now or the sandbox could not be asked (:func:`_status_of`), or,
+    with status 409, the folder of the account it copies from or into not
+    being that account's own yet (``exec_folders.NotHandedOver``).
 
     Its caller holds the install lock of each collection of the store the
     copy relies on, extends or puts (:func:`to_hold`), *held* the folders of
