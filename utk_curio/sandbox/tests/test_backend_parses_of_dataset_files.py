@@ -242,7 +242,9 @@ ALLOWED = {
         caps=("MAX_CONFIG_BYTES",),
     ),
     ("backend/app/discovery/domain/manifest.py", "load_source_manifest_from_dir"): Parse(
-        1, (CURIO,), "a Discovery source's manifest.json, which Curio ships",
+        1, (CURIO,),
+        "a Discovery source's manifest.json: one Curio ships, or one the deployment's operator places in "
+        ".curio/discovery/ (storage.instance_root), which no route writes",
     ),
     ("backend/app/discovery/infrastructure/transport.py", "FixtureDiscoveryTransport.__init__"): Parse(
         1, (CURIO,), "the recorded answers a test rig's Discovery Catalog reads",
