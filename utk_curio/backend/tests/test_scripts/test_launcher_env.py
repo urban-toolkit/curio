@@ -1315,6 +1315,56 @@ def test_the_launcher_the_backend_and_the_sandboxs_reads_read_the_testing_flag_b
     assert (environment._is_testing(), config._is_testing(), rigs_own) == (rig, rig, rig), word
 
 
+#: Words a flag of the environment may hold, and what each turns it to: on,
+#: off, or None for the reader's default, as a word of neither kind and a
+#: variable that is not set (the word None) leave it.
+FLAG_WORDS = [
+    ("1", True), ("true", True), ("yes", True), ("on", True), ("ON", True), (" 1 ", True), ("Yes", True),
+    ("TRUE", True), ("0", False), ("false", False), ("no", False), ("off", False), ("OFF", False),
+    (" No ", False), ("", None), ("maybe", None), (None, None),
+]
+
+
+@pytest.mark.parametrize("word, turned", FLAG_WORDS)
+def test_each_reader_of_a_flag_reads_it_by_the_backends_rule(monkeypatch, word, turned):
+    """The launcher's skip of the dependency install, the sandbox's check of
+    a hosted launch, in its auth and in its isolation mode, the opt-in of a
+    live evaluation and the e2e helpers' flags read a flag by the rule the
+    backend's settings read theirs by (``env_flags.flag``): a word that
+    turns one on, whatever its case and the spaces around it, turns each on,
+    one that turns one off turns each off, and another word, or none, leaves
+    each at its default, off but for ``CURIO_NO_AUTH``, on, so a sandbox
+    started with no launcher is no hosted one. A live evaluation runs where
+    its flag is on, and is refused where it is not."""
+    from utk_curio.backend.app.agents.evaluation import live
+    from utk_curio.backend.tests.test_frontend.utils import environment as e2e_environment
+    from utk_curio.cli import dependencies
+    from utk_curio.sandbox.app import auth
+    from utk_curio.sandbox.isolation import mode
+
+    for name in ("CURIO_SKIP_DEP_INSTALL", "CURIO_NO_AUTH", "CURIO_E2E_SOME_FLAG", live.LIVE_ENV_FLAG):
+        if word is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, word)
+    on = turned is True
+    no_auth = True if turned is None else turned
+    try:
+        live.require_opt_in()
+        opted_in = True
+    except live.LiveEvalRefused:
+        opted_in = False
+
+    assert dependencies._skip_dep_install() is on, word
+    assert e2e_environment.env_flag("CURIO_E2E_SOME_FLAG") is on, word
+    assert e2e_environment.env_flag("CURIO_E2E_SOME_FLAG", True) is (turned is not False), word
+    assert auth.hosted_mode() is (not no_auth), word
+    assert mode.mode_from_environment()[1] is (not no_auth), word
+    given = {} if word is None else {"CURIO_NO_AUTH": word}
+    assert mode.mode_from_environment(given)[1] is (not no_auth), word
+    assert opted_in is on, word
+
+
 # ── Operator settings that were environment-only (#615) ─────────────────────
 #
 # Each is a curio.py argument now, written the way #614's are: only when the

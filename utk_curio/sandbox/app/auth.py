@@ -42,8 +42,17 @@ def hosted_mode() -> bool:
 
     ``cli/environment.py::set_environment_variables`` writes ``CURIO_NO_AUTH=0`` for both,
     and the sandbox inherits it. Absent means a plain local launch.
+
+    ``CURIO_NO_AUTH`` is read by the rule the backend's settings read a flag
+    by (``env_flags.flag``), with its own default: on, so a sandbox started
+    with no launcher is no hosted one (the module's "Unset means allow"),
+    where the backend's settings read an unset one as off. The launcher sets
+    it to 0 or 1 as it starts (``cli/environment.py``), so the two agree on
+    a launch.
     """
-    return os.environ.get("CURIO_NO_AUTH", "1").strip().lower() in ("0", "false", "no", "off")
+    from utk_curio.common import env_flags
+
+    return not env_flags.flag("CURIO_NO_AUTH", True)
 
 
 def get_expected_token():

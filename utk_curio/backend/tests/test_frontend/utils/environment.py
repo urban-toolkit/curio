@@ -30,20 +30,12 @@ def state_root() -> str:
     """
     return os.environ.get("CURIO_STATE_DIR") or os.path.join(REPO_ROOT, ".curio")
 
-_TRUE_VALUES = {"1", "true", "yes", "on"}
-_FALSE_VALUES = {"0", "false", "no", "off"}
-
-
 def env_flag(name: str, default: bool = False) -> bool:
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    value = raw.strip().lower()
-    if value in _TRUE_VALUES:
-        return True
-    if value in _FALSE_VALUES:
-        return False
-    return default
+    """The flag of the stack's environment *name*, read by the rule the
+    backend's settings read theirs by (``env_flags.flag``)."""
+    from utk_curio.common import env_flags
+
+    return env_flags.flag(name, default)
 
 
 def _backend_base_url_for_config() -> str:

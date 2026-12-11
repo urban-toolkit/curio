@@ -27,6 +27,8 @@ that CI can never reach.
 import os
 import sys
 
+from utk_curio.common import env_flags
+
 OFF = "off"
 FORK = "fork"
 AUTO = "auto"
@@ -187,10 +189,13 @@ def resolve_mode(requested=None, *, hosted=False, caps=None):
 
 
 def mode_from_environment(env=None):
-    """Read the requested mode and hosted flag out of the process environment."""
+    """Read the requested mode and hosted flag out of the process environment,
+    or *env*. Hosted is ``CURIO_NO_AUTH`` off, read as the sandbox's auth
+    reads it (``auth.hosted_mode``: ``env_flags.flag``, on by default, so
+    unset means a local launch)."""
     env = env if env is not None else os.environ
     requested = env.get(MODE_ENV, AUTO)
-    hosted = env.get("CURIO_NO_AUTH", "1").strip().lower() in ("0", "false", "no", "off")
+    hosted = not env_flags.flag("CURIO_NO_AUTH", True, env=env)
     return requested, hosted
 
 

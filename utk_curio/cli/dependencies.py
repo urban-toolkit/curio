@@ -99,8 +99,13 @@ def _skip_dep_install() -> bool:
     same interpreter and ``npm install`` into the same ``node_modules`` at the
     same time. The driver does one warm-up (``curio.py setup`` and a root
     ``npm install``) before the first pair starts.
+
+    Read by the rule the backend's settings read a flag by
+    (``env_flags.flag``), off by default.
     """
-    return os.environ.get("CURIO_SKIP_DEP_INSTALL", "").strip().lower() in ("1", "true", "yes", "on")
+    from utk_curio.common import env_flags
+
+    return env_flags.flag("CURIO_SKIP_DEP_INSTALL")
 
 
 #: What fails without the sandbox's Node.js packages.
