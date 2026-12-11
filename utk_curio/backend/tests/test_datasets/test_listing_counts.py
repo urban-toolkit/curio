@@ -468,25 +468,43 @@ def test_a_manifest_patch_whose_folder_goes_after_its_read_makes_no_folder_again
     the manifest is read, as a delete of the dataset removes it, leaves no
     folder there (``file_meta.patch_manifest_file``): a listing that counts
     an import as it is deleted brings back no folder that holds a manifest
-    alone."""
+    alone. The folder goes once the manifest is read, as the patch reads it
+    (``manifest._read_manifest_json``) or as a text (``Path.read_text``)."""
+    from utk_curio.backend.app.datasets.domain import manifest as manifests
     from utk_curio.backend.app.datasets.infrastructure.file_meta import patch_manifest_file
 
     folder = tmp_path / "imported.x0123456789ab@1"
     folder.mkdir()
     manifest = folder / "manifest.json"
     manifest.write_text(json.dumps({"id": "imported.x0123456789ab", "name": "Stops"}), encoding="utf-8")
+    removed = []
+
+    def deleted():
+        if folder.exists():
+            shutil.rmtree(folder)
+            removed.append(folder.name)
+
     read_text = Path.read_text
+    read_manifest_json = manifests._read_manifest_json
 
     def read_then_deleted(self, *args, **kwargs):
         text = read_text(self, *args, **kwargs)
         if self == manifest:
-            shutil.rmtree(folder)
+            deleted()
         return text
 
+    def read_json_then_deleted(dataset_dir, *args, **kwargs):
+        raw = read_manifest_json(dataset_dir, *args, **kwargs)
+        if Path(dataset_dir) == folder:
+            deleted()
+        return raw
+
     monkeypatch.setattr(Path, "read_text", read_then_deleted)
+    monkeypatch.setattr(manifests, "_read_manifest_json", read_json_then_deleted)
 
     patch_manifest_file(manifest, 2, None)
 
+    assert removed == [folder.name], "the patch read no manifest, so nothing removed its folder"
     assert not folder.exists(), sorted(path.name for path in folder.iterdir())
 
 
