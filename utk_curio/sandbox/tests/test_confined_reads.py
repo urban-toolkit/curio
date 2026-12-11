@@ -1884,6 +1884,20 @@ def _a_remote_geoparquet_files_bytes(folder):
     }]}
 
 
+def _duckdbs_error(says, path, number):
+    """What DuckDB 1.5.3 raises when it could not do what *says* names to
+    the table at *path* it writes, for the error *number* (its
+    ``LocalFileSystem``): for ``write`` or ``fsync``, an ``IOException``
+    whose words name the file and end with the C library's for the error;
+    for ``fsync-fatal``, the ``FatalException`` it raises for a sync's input
+    or output error alone, whose words name neither."""
+    import duckdb
+
+    if says == "fsync-fatal":
+        return duckdb.FatalException("FATAL Error: fsync failed!")
+    return duckdb.IOException(f'IO Error: Could not {says} file "{path}": {os.strerror(number)}')
+
+
 def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, *, duckdb_says="write"):
     """The read *kind* of what *made* makes in *workspace*, made with
     isolation off, so in this process, whose write of a file or a folder
@@ -1892,18 +1906,18 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, 
     Parquet file as Arrow writes its bytes, in Arrow's words, and a table
     DuckDB writes as it is copied, a ``COPY`` of a Discovery job's DuckDB
     or the one a JavaScript node's table is written with
-    (``codec._write_dataframe_parquet``), in DuckDB's words, which carry no
-    number: those of a write that failed, or with *duckdb_says* ``fsync``,
-    those of a sync of the table to the disk that failed. Every other file
-    and folder is written as it was. Returns the status, code and words of
-    the refusal it raised, else its answer."""
+    (``codec._write_dataframe_parquet``), as DuckDB raises it, with no
+    number: a write that failed, or with *duckdb_says* ``fsync`` or
+    ``fsync-fatal``, a sync of the table to the disk that failed
+    (:func:`_duckdbs_error`). Every other file and folder is written as it
+    was. Returns the status, code and words of the refusal it raised, else
+    its answer."""
     import builtins
     import fnmatch
     import io
     import re
     import tempfile
 
-    import duckdb
     import geopandas as gpd
     import pyarrow.parquet as pq
 
@@ -1967,7 +1981,7 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, 
             target = re.search(r" TO '((?:[^']|'')*)' \(FORMAT parquet\)$", sql)
             path = target.group(1).replace("''", "'") if target and sql.startswith("COPY") else None
             if named(path):
-                raise duckdb.IOException(f'IO Error: Could not {duckdb_says} file "{path}": {os.strerror(number)}')
+                raise _duckdbs_error(duckdb_says, path, number)
             return self._con.execute(sql, *args, **kwargs)
 
     def duckdb_for_a_read(folder):
@@ -1977,9 +1991,7 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, 
 
     def write_dataframe_parquet(frame, parquet_path):
         if named(parquet_path):
-            raise duckdb.IOException(
-                f'IO Error: Could not {duckdb_says} file "{parquet_path}": {os.strerror(number)}',
-            )
+            raise _duckdbs_error(duckdb_says, parquet_path, number)
         return real_frame_writer(frame, parquet_path)
 
     # Each module's own name is looked up before the builtin.
@@ -2084,22 +2096,35 @@ READS_DUCKDB_WRITES = [
 ]
 
 
-@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+#: How DuckDB says it could not sync a table it wrote to the disk, by the
+#: error: in words that end with the C library's for it, and, for an input
+#: or output error, in the fatal error DuckDB 1.5.3 raises for it alone
+#: (:func:`_duckdbs_error`).
+DUCKDB_SYNC_FAILURES = [
+    pytest.param("fsync", "ENOSPC", id="ENOSPC"),
+    pytest.param("fsync", "EIO", id="EIO"),
+    pytest.param("fsync-fatal", "EIO", id="EIO-in-a-fatal-error"),
+]
+
+
+@pytest.mark.parametrize("says, error", DUCKDB_SYNC_FAILURES)
 @pytest.mark.parametrize("kind, made, name", READS_DUCKDB_WRITES)
 def test_a_read_whose_table_duckdb_could_not_sync_is_refused_503_with_isolation_off(
-    workspace, monkeypatch, kind, made, name, error,
+    workspace, monkeypatch, kind, made, name, says, error,
 ):
     """With isolation off, a read whose table DuckDB wrote but could not
-    sync to the disk, out of room or for an input or output error, in
-    DuckDB's words, which carry no number but end with the C library's for
-    that error, is refused as one whose table DuckDB could not write, 503
+    sync to the disk, out of room or for an input or output error, as
+    DuckDB says it, with no number: in words that end with the C library's
+    for that error, or, for an input or output error, in the fatal error
+    DuckDB 1.5.3 raises for it alone, ``FATAL Error: fsync failed!``, is
+    refused as one whose table DuckDB could not write, 503
     ``runner-unavailable``, in words that say so and why
     (``combine.duckdb_write_error``)."""
     import errno
 
     number = getattr(errno, error)
 
-    answered = _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, duckdb_says="fsync")
+    answered = _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, duckdb_says=says)
 
     assert answered == (
         503, "runner-unavailable", f"What this read made could not be written now: {os.strerror(number)}",
@@ -2216,7 +2241,7 @@ def _a_layer_group_of_a_raster(folder):
     return [reads.file(layer)], {"of": "layers", "layers": [{"name": "cells", "format": "geotiff"}]}
 
 
-@pytest.mark.parametrize("by", ["gdal", "duckdb", "duckdb-another-error"])
+@pytest.mark.parametrize("by", ["gdal", "duckdb", "duckdb-another-error", "duckdb-another-fatal-error"])
 def test_a_write_made_inside_gdal_or_duckdb_keeps_the_answer_its_error_gives_with_isolation_off(
     workspace, monkeypatch, by,
 ):
@@ -2226,10 +2251,13 @@ def test_a_write_made_inside_gdal_or_duckdb_keeps_the_answer_its_error_gives_wit
     words, whatever they say; a JavaScript node's table DuckDB could not
     write out of room, 503 in words that say why, as DuckDB's words end with
     the C library's for that error (``combine.written_by_duckdb_now``); and
-    one DuckDB could not write for another error, 500 with its error. Only
+    one DuckDB could not write for another error, or for a fatal error other
+    than the one it raises for a sync's input or output error, 500 with its
+    error. Only
     an error that carries its number, as Python's and Arrow's do, and a
-    write, or a sync of what it wrote to the disk, DuckDB's words say failed
-    out of room or for an input or output error refuse the read 503
+    write, or a sync of what it wrote to the disk, DuckDB says failed out of
+    room or for an input or output error, in its words or, for a sync's
+    input or output error, its fatal error, refuse the read 503
     (test_a_read_whose_own_file_cannot_be_written_is_refused_503_with_isolation_off,
     test_a_read_whose_table_duckdb_could_not_sync_is_refused_503_with_isolation_off)."""
     import duckdb
@@ -2254,15 +2282,22 @@ def test_a_write_made_inside_gdal_or_duckdb_keeps_the_answer_its_error_gives_wit
         kind, (inputs, options) = "js.dataset", _a_javascript_nodes_list_of_objects(workspace)
         why = "No space left on device" if by == "duckdb" else "File too large"
         said = f'IO Error: Could not write file "out.parquet": {why}'
+        raised = duckdb.IOException(said)
+        if by == "duckdb-another-fatal-error":
+            said = (
+                "FATAL Error: Failed: database has been invalidated because of a previous fatal error. "
+                "The database must be restarted prior to being used again."
+            )
+            raised = duckdb.FatalException(said)
 
         def write_dataframe_parquet(*_args, **_kwargs):
-            raise duckdb.IOException(said)
+            raise raised
 
         monkeypatch.setattr(codec, "_write_dataframe_parquet", write_dataframe_parquet)
         if by == "duckdb":
             expected = (503, "runner-unavailable", f"What this read made could not be written now: {why}")
         else:
-            expected = (500, "IOException", said)
+            expected = (500, type(raised).__name__, said)
 
     with pytest.raises(reads.ReadRefused) as refused:
         reads.read(kind, inputs, options)

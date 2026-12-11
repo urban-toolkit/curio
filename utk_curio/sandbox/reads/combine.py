@@ -79,19 +79,36 @@ DUCKDB_WRITE_FAILED = 'Could not write file "'
 
 #: How DuckDB's words say a sync of a file it wrote to the disk failed:
 #: ``Could not fsync file "<path>": <why>``, *why* the C library's words for
-#: its error.
+#: its error; an input or output error it says otherwise
+#: (:data:`DUCKDB_SYNC_FAILED_FATALLY`).
 DUCKDB_SYNC_FAILED = 'Could not fsync file "'
 
+#: What DuckDB says of a sync of a file it wrote to the disk that met an
+#: input or output error (``EIO``), and that error alone: a fatal error,
+#: ``duckdb.FatalException``, whose words, ``FATAL Error: fsync failed!``,
+#: name neither the file nor the error (DuckDB 1.5.3,
+#: ``LocalFileSystem::FileSync``). The database it was raised on answers no
+#: query after it; each connection a read writes with is a database of its
+#: own, closed before the read answers (:func:`duckdb_for_a_read`,
+#: ``codec._write_dataframe_parquet``), so no later read meets that one.
+DUCKDB_SYNC_FAILED_FATALLY = "fsync failed!"
 
-def duckdb_write_error(words) -> int | None:
-    """The error of :data:`WRITE_ERRORS_NOW` that a write DuckDB's error
-    *words* say failed met, or a sync of what it wrote to the disk, told by
-    the C library's words for it, which DuckDB's end with
-    (:data:`DUCKDB_WRITE_FAILED`, :data:`DUCKDB_SYNC_FAILED`); None for the
-    words of any other error of DuckDB's."""
-    if DUCKDB_WRITE_FAILED not in words and DUCKDB_SYNC_FAILED not in words:
+
+def duckdb_write_error(error) -> int | None:
+    """The error of :data:`WRITE_ERRORS_NOW` that DuckDB's *error* says a
+    write of a file met, or a sync of what it wrote to the disk: told by the
+    C library's words for it, which DuckDB's words end with
+    (:data:`DUCKDB_WRITE_FAILED`, :data:`DUCKDB_SYNC_FAILED`), and, for a
+    sync's input or output error, by the fatal error DuckDB raises for it
+    alone (:data:`DUCKDB_SYNC_FAILED_FATALLY`). None for any other error of
+    DuckDB's."""
+    import duckdb
+
+    said = str(error).rstrip()
+    if isinstance(error, duckdb.FatalException):
+        return errno.EIO if said.endswith(f": {DUCKDB_SYNC_FAILED_FATALLY}") else None
+    if DUCKDB_WRITE_FAILED not in said and DUCKDB_SYNC_FAILED not in said:
         return None
-    said = words.rstrip()
     return next((number for number in WRITE_ERRORS_NOW if said.endswith(f": {os.strerror(number)}")), None)
 
 
@@ -103,20 +120,21 @@ def written_by_duckdb_now():
     a JavaScript node's table is written with
     (``codec._write_dataframe_parquet``). DuckDB's errors carry no number, but
     the words of a write that failed, or of a sync of what it wrote to the
-    disk, end with the C library's for its error: one that failed out of
-    room or for an input or output error (:func:`duckdb_write_error`) says
-    nothing of the files the read reads, and refuses the read as
-    ``reads.written_now`` refuses a write whose error carries that number,
-    503 ``runner-unavailable``, in its words. Any other error is raised as
-    it is."""
+    disk, end with the C library's for its error, and a sync's input or
+    output error is the fatal error DuckDB raises for it alone: a write or a
+    sync that failed out of room or for an input or output error
+    (:func:`duckdb_write_error`) says nothing of the files the read reads,
+    and refuses the read as ``reads.written_now`` refuses a write whose error
+    carries that number, 503 ``runner-unavailable``, in its words. Any other
+    error is raised as it is."""
     import duckdb
 
     from utk_curio.sandbox.reads import written_now
 
     try:
         yield
-    except duckdb.IOException as exc:
-        number = duckdb_write_error(str(exc))
+    except (duckdb.IOException, duckdb.FatalException) as exc:
+        number = duckdb_write_error(exc)
         if number is None:
             raise
         with written_now():

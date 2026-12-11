@@ -47,8 +47,8 @@ def table(source, name: str, folder, dest) -> tuple[int, bool] | None:
     the table at *dest*, the stops' table it writes on the way, and what
     DuckDB spills. A write of them that failed out of room or for an input
     or output error refuses the read 503, told by the error's number where
-    pyarrow writes (``reads.written_now``) and by the words DuckDB ends its
-    error with where DuckDB writes (``combine.written_by_duckdb_now``)."""
+    pyarrow writes (``reads.written_now``) and by DuckDB's error, its words
+    or its class, where DuckDB writes (``combine.written_by_duckdb_now``)."""
     import duckdb
 
     from utk_curio.sandbox.reads import ReadRefused
