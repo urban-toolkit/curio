@@ -45,7 +45,8 @@ collection's folder, the opening of the runs' folders saved outputs record
 to the editors each account invited, by a save and by the look that lists
 the accounts' stores, looks whether each account's folder is its own and
 reads those records, the take-back of what an install of a node's output
-that failed wrote in its dataset's folder, the start's removal of what past
+that failed wrote in its dataset's folder and the removal there of the
+second names the old output's files kept, the start's removal of what past
 runs left and its listing of the accounts' folders, and the storage tab's
 walk open, list, read the status of, read, change and remove what they go
 through by a :class:`Sweep`, as does each walk by :func:`walk`; the folder a

@@ -15,10 +15,11 @@ cache's look at its collection's folder, the opening of the runs' folders
 saved outputs record to the editors each account invited, by a save and by
 the look that lists the accounts' stores, looks whether each account's
 folder is its own and reads those records, the take-back of what an install
-of a node's output that failed wrote in its dataset's folder, the start's
-removal of what past runs left and its listing of the accounts' folders, the
-storage tab's walk, and the module's own walk and listing of statuses. The
-scan reads each and checks four rules:
+of a node's output that failed wrote in its dataset's folder and the removal
+there of the second names the old output's files kept, the start's removal
+of what past runs left and its listing of the accounts' folders, the storage
+tab's walk, and the module's own walk and listing of statuses. The scan
+reads each and checks four rules:
 
 1. **No filesystem call of its own**: no call of ``os``, ``shutil``,
    ``glob`` or ``tempfile`` that reaches a file or a folder, no pathlib
@@ -113,8 +114,9 @@ REACH = {
         "the listing of the accounts' stores by the look that opens their saved outputs' runs' folders to the "
         "editors each invited, with its read of those records"
     ),
-    (TAKE_BACK, "Written.take_back"): (
-        "the take-back of what an install of a node's output that failed wrote in its dataset's folder"
+    (TAKE_BACK, "Written._removed"): (
+        "the take-back of what an install of a node's output that failed wrote in its dataset's folder, and the "
+        "removal there of the second names the old output's files kept"
     ),
     (ACCOUNTS, "open_run_folders"): (
         "the opening of the runs' folders a saved output records to the editors the account invited, by a save "

@@ -572,6 +572,54 @@ def test_an_install_that_cannot_put_back_a_file_names_it_and_the_next_install_pu
     assert {file.relative_to(dest).as_posix() for file in _files_in(dest)} == {"manifest.json", f"data/{SAME_NAME}"}
 
 
+def test_a_failed_install_takes_back_what_it_moved_where_the_folder_held_none(app, monkeypatch, caplog):
+    """A new table of the old one's data file name goes in with a sidecar,
+    where the old one has none, and the move of its record into place
+    fails, an input or output error, its data file and sidecar in place by
+    then. The install puts back the old data file and manifest, and takes
+    back the sidecar with what it wrote, through the take-back's sweep:
+    refused there, the sidecar stays beside the old output, which the
+    folder still names, as they were, and the log says how many entries
+    stayed. The next install of a new output removes it."""
+    import errno
+    import logging
+    import os
+
+    from utk_curio.backend.app.datasets.install import media_records, take_back
+    from utk_curio.sandbox.isolation import exec_folders
+
+    _install_named(_parquet(pd.DataFrame({"n": [1, 2]})), None)
+    dest = _dest()
+    before = _entries_in(dest)
+    data = dest / "data" / SAME_NAME
+    sidecar = installer_module._decode_sidecar_path(data)
+    assert sidecar not in before and media_records.record_path(data) not in before, sorted(before)
+    removing = exec_folders.Folder.remove
+
+    def refused(folder, name, **options):
+        if name == sidecar.name:
+            raise OSError(errno.EACCES, os.strerror(errno.EACCES), folder.at(name))
+        return removing(folder, name, **options)
+
+    with monkeypatch.context() as failing, caplog.at_level(logging.WARNING, logger=take_back.__name__):
+        tried = _moves_into_place_fail_at(failing, installer_module, 3)
+        failing.setattr(exec_folders.Folder, "remove", refused)
+        with pytest.raises(OSError):
+            _install_named(_rows_naming(OTHER_RUN), NEW_SIDECAR)
+
+    assert tried == [data.name, sidecar.name, media_records.record_path(data).name], tried
+    after = _entries_in(dest)
+    assert set(after) == {*before, sidecar}, sorted(after)
+    assert {path: after[path] for path in before} == before, "the old output was not put back as it was"
+    assert "could not take back 1 of the entries it wrote" in caplog.text, caplog.text
+
+    newest = _parquet(pd.DataFrame({"n": [3]}))
+    _install_named(newest, None)
+
+    assert data.read_bytes() == newest
+    assert {file.relative_to(dest).as_posix() for file in _files_in(dest)} == {"manifest.json", f"data/{SAME_NAME}"}
+
+
 # -- What the folder holds afterwards ---------------------------------------
 
 @pytest.mark.parametrize(

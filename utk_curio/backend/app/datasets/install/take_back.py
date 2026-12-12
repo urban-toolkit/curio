@@ -16,7 +16,10 @@ names it (:meth:`Written.put_in_place`), the records after every other file
 of the output: each file a move replaces or removes, and the manifest the
 folder held, keeps a second name until every move is made
 (:meth:`Written.set_aside`), and a move that fails puts back each one made
-(:meth:`Written.put_back`) and fails the install. Once every move is made,
+(:meth:`Written.put_back`), takes back what a move put where the folder
+held no file (:meth:`Written.take_back`) and fails the install. The second
+names go through an ``exec_folders.Sweep`` as the take-back does
+(:meth:`Written._removed`). Once every move is made,
 the install has succeeded, and only then are the runs' folders its records
 name opened to the editors the account invited
 (:meth:`Written.open_once_done`, :meth:`Written.finish`). An install that
@@ -177,14 +180,21 @@ class Written:
         and then each record :meth:`held_back` held; a file named after the
         old one, or a record, that the install did not write for the new
         one goes. Each file a move replaces or removes first keeps a second
-        name (:meth:`set_aside`). A move that fails is named in the log and
-        raises, and :func:`taken_back_if_it_fails` puts back each file the
-        install replaced or removed, the manifest among them
-        (:meth:`put_back`,
-        ``test_an_install_whose_move_into_place_fails_keeps_the_old_output_as_it_was``)."""
+        name (:meth:`set_aside`), and a name where the folder holds no file
+        is noted (:meth:`note`), so what the move puts there is taken back
+        with what the install wrote (:meth:`take_back`). A move that fails
+        is named in the log and raises, and :func:`taken_back_if_it_fails`
+        puts back each file the install replaced or removed, the manifest
+        among them (:meth:`put_back`,
+        ``test_an_install_whose_move_into_place_fails_keeps_the_old_output_as_it_was``),
+        and takes back what it moved where the folder held none
+        (``test_a_failed_install_takes_back_what_it_moved_where_the_folder_held_none``)."""
         for source, target, there in [*self.moves, *self.records]:
             try:
-                self.placed.append((target, self.set_aside(target)))
+                second = self.set_aside(target)
+                if second is None:
+                    self.note(target)  # no file there: what the move puts there is taken back (take_back)
+                self.placed.append((target, second))
                 if there or os.path.lexists(source):
                     os.replace(source, target)
                 else:
@@ -199,8 +209,9 @@ class Written:
     def put_back(self) -> int:
         """Put back each file of the folder the install replaced or removed
         (:attr:`placed`), the last first and the manifest last: the second
-        name its old file keeps (:meth:`set_aside`) moved back over it, or,
-        where no file was there, the file of its name removed; then the
+        name its old file keeps (:meth:`set_aside`) moved back over it; a
+        name where no file was there is left to :meth:`take_back`, which
+        removes what the install put there with what it noted. Then the
         second names left go (:meth:`_drop_second_names`). How many it could
         not put back: the log names each, with the second name an old file
         stays under, and the next install of a new output into the folder
@@ -208,43 +219,32 @@ class Written:
         ``test_an_install_that_cannot_put_back_a_file_names_it_and_the_next_install_puts_the_folder_right``)."""
         stays, kept = 0, []
         for path, second in reversed(self.placed):
+            if second is None:
+                continue  # no file was there: what the install put there is noted, for take_back
             try:
-                if second is None:
-                    path.unlink(missing_ok=True)
-                else:
-                    # Does nothing where both are names of one file, the old one never replaced.
-                    os.replace(second, path)
+                # Does nothing where both are names of one file, the old one never replaced.
+                os.replace(second, path)
             except OSError as exc:
                 stays += 1
-                if second is None:
-                    logger.warning(
-                        "An install into %s that failed could not remove its %s, which the folder did not hold, "
-                        "until the next install of a new output into the folder: %s", self.dest, path.name, exc,
-                    )
-                else:
-                    kept.append(second)
-                    logger.warning(
-                        "An install into %s that failed could not put back its old %s, which stays as %s beside the "
-                        "output until the next install of a new output into the folder: %s",
-                        self.dest, path.name, second.name, exc,
-                    )
+                kept.append(second)
+                logger.warning(
+                    "An install into %s that failed could not put back its old %s, which stays as %s beside the "
+                    "output until the next install of a new output into the folder: %s",
+                    self.dest, path.name, second.name, exc,
+                )
         self._drop_second_names(kept)
         return stays
 
     def _drop_second_names(self, kept=()) -> None:
         """Remove each second name :meth:`set_aside` made that is still
         there, but those of the old files in *kept*, which could not be put
-        back. One that cannot be removed is counted in the log, and the next
-        install of a new output into the folder removes it
-        (``installer.drop_other_files``)."""
-        stays = 0
-        for _path, second in self.placed:
-            if second is None or second in kept:
-                continue
-            try:
-                second.unlink(missing_ok=True)
-            except OSError:
-                stays += 1
+        back, through one ``exec_folders.Sweep`` (:meth:`_removed`). One
+        that stays is counted in the log, and the next install of a new
+        output into the folder removes it (``installer.drop_other_files``)."""
+        stays = self._removed([
+            second.relative_to(self.dest.parent).parts
+            for _path, second in self.placed if second is not None and second not in kept
+        ])
         if stays:
             logger.warning(
                 "An install into %s could not remove %d old file(s) it kept beside the output while it put the new "
@@ -264,32 +264,11 @@ class Written:
 
     def take_back(self) -> int:
         """Remove what :meth:`note` noted, the last first, each with what is
-        in it, through one ``exec_folders.Sweep``, by descriptor from the
-        store's folder of datasets. How many stay: each the sweep does not
-        find gone once removed, as one it could not reach. The log names how
-        many, and they go with the next install of a new output into the
-        folder (``installer.drop_other_files``,
+        in it, through one ``exec_folders.Sweep`` (:meth:`_removed`). How
+        many stay: the log names how many, and they go with the next install
+        of a new output into the folder (``installer.drop_other_files``,
         ``test_an_install_that_cannot_take_back_what_it_wrote_counts_it_and_the_next_install_removes_it``)."""
-        from utk_curio.sandbox.isolation import exec_folders
-
-        if not self.made:
-            return 0
-        sweep = exec_folders.Sweep()
-        stays = 0
-        base = sweep.opened(exec_folders.open_base, self.dest.parent)
-        if not base:
-            stays = 0 if base is exec_folders.GONE else len(self.made)
-        else:
-            with base:
-                for names in reversed(self.made):
-                    folder = sweep.reached(base, names[:-1])
-                    if not folder:
-                        if folder is exec_folders.NOT_READ:
-                            stays += 1
-                        continue  # gone, with what was in it, or not reached
-                    with folder:
-                        if not sweep.removed(folder, names[-1]):
-                            stays += 1
+        stays = self._removed(list(reversed(self.made)))
         if stays:
             logger.warning(
                 "An install into %s that failed could not take back %d of the entries it wrote there; they stay "
@@ -298,22 +277,53 @@ class Written:
             )
         return stays
 
+    def _removed(self, entries) -> int:
+        """Remove each entry of *entries*, by its names below the store's
+        folder of datasets, in that order, each with what is in it, through
+        one ``exec_folders.Sweep``, by descriptor from that folder. How many
+        stay: each the sweep does not find gone once removed, as one it
+        could not reach."""
+        from utk_curio.sandbox.isolation import exec_folders
+
+        if not entries:
+            return 0
+        sweep = exec_folders.Sweep()
+        base = sweep.opened(exec_folders.open_base, self.dest.parent)
+        if not base:
+            return 0 if base is exec_folders.GONE else len(entries)
+        stays = 0
+        with base:
+            for names in entries:
+                folder = sweep.reached(base, names[:-1])
+                if not folder:
+                    if folder is exec_folders.NOT_READ:
+                        stays += 1
+                    continue  # gone, with what was in it, or not reached
+                with folder:
+                    if not sweep.removed(folder, names[-1]):
+                        stays += 1
+        return stays
+
 
 @contextmanager
 def taken_back_if_it_fails(dest) -> Iterator[Written]:
     """A :class:`Written` for an install into the dataset folder *dest*,
-    whose manifest keeps a second name first (:meth:`Written.set_aside`).
-    Once the block ends without an error, what it wrote under names of its
-    own goes in place (:meth:`Written.put_in_place`), and once every file
-    is, the install has succeeded (:meth:`Written.finish`). When the block
-    raises, or a move into place fails, each file the install replaced
-    or removed is put back, the manifest the block replaced among them
+    whose manifest keeps a second name first (:meth:`Written.set_aside`),
+    or, where the folder holds none, is noted (:meth:`Written.note`). Once
+    the block ends without an error, what it wrote under names of its own
+    goes in place (:meth:`Written.put_in_place`), and once every file is,
+    the install has succeeded (:meth:`Written.finish`). When the block
+    raises, or a move into place fails, each file the install replaced or
+    removed is put back, the manifest the block replaced among them
     (:meth:`Written.put_back`), what it noted is taken back
     (:meth:`Written.take_back`), and the error goes on."""
     written = Written(dest)
     try:
         manifest = written.dest / "manifest.json"
-        written.placed.append((manifest, written.set_aside(manifest)))
+        second = written.set_aside(manifest)
+        if second is None:
+            written.note(manifest)  # none there: the manifest the block writes is taken back (take_back)
+        written.placed.append((manifest, second))
         yield written
         written.put_in_place()
     except BaseException:
