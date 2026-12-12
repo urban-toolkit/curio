@@ -113,9 +113,9 @@ def test_a_removal_waits_for_a_first_build_that_has_made_no_folder_yet(tmp_curio
     overlay = rt.overlay_dir_for(USER, PKG)
     read_the_record = left_behind.overlay_left
 
-    def _once_it_holds_the_lock(user_key, dir_name):
+    def _once_it_holds_the_lock(user_key, dir_name, **kwargs):
         window.stop_here()
-        return read_the_record(user_key, dir_name)
+        return read_the_record(user_key, dir_name, **kwargs)
 
     monkeypatch.setattr(left_behind, "overlay_left", _once_it_holds_the_lock)
 

@@ -30,8 +30,10 @@ take-back at the same place, or the next start
 from __future__ import annotations
 
 import ast
+import errno
 import hashlib
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -177,6 +179,20 @@ class TestTheRecord:
         left_behind.folder().mkdir(mode=0o700, parents=True)
         (left_behind.folder() / left_behind._RECORD).write_text("{", encoding="utf-8")
 
+        assert left_behind.overlays_left() == {}
+        left_behind.note_overlay("7", f"{PROBE}@1")
+        assert set(left_behind.overlays_left()) == {("7", f"{PROBE}@1")}
+
+    def test_a_record_that_is_not_utf8_reads_as_one_that_does_not_parse(self, tmp_curio, launch_tree):
+        """A handler's call reads it (``backend_runtime.built_overlay``), as
+        every take-back does: it reads as empty, and the next note writes
+        the record anew."""
+        overlay = rt.overlay_dir_for("7", f"{PROBE}@1")
+        overlay.mkdir(parents=True)
+        left_behind.folder().mkdir(mode=0o700, parents=True)
+        (left_behind.folder() / left_behind._RECORD).write_bytes(b'{"overlays": {"7": {"\xff": 1}}}')
+
+        assert rt.built_overlay("7", f"{PROBE}@1") == overlay
         assert left_behind.overlays_left() == {}
         left_behind.note_overlay("7", f"{PROBE}@1")
         assert set(left_behind.overlays_left()) == {("7", f"{PROBE}@1")}
@@ -647,6 +663,92 @@ class TestAnOverlayATakeBackLeft:
 
         assert not overlay.exists(), "the start left the overlay the record names"
         assert left_behind.overlays_left() == {}
+
+
+def _the_record_does_not_read(monkeypatch) -> set:
+    """From now on the record of what take-backs left is there but does not
+    read: its ``Path.read_text`` raises ``PermissionError``, while the set
+    this returns holds its path. Emptied, it reads again."""
+    refused = {os.path.realpath(left_behind.folder() / left_behind._RECORD)}
+    original = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        if os.path.realpath(self) in refused:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    return refused
+
+
+class TestARecordThatDoesNotRead:
+    """The record names a package's dependency overlay a take-back left, and
+    it is there but does not read. A build of the overlay fails, saying why;
+    a handler's call reads it as naming none, and so does a take-back of the
+    overlay, whose entry the next start takes out."""
+
+    def test_a_build_of_the_overlay_fails_before_it_empties_the_folder(
+        self, in_process, tmp_curio, launch_tree, monkeypatch,
+    ):
+        """As a build whose record cannot be written does: a build that went
+        on would leave the entry, and the record would keep the handlers off
+        the overlay it built. Once the record reads, the next build takes the
+        entry out, and the handlers import from what it built."""
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        dir_name = f"{PROBE}@1"
+        overlay = rt.overlay_dir_for("7", dir_name)
+        overlay.mkdir(parents=True)
+        (overlay / "left-by-a-take-back.py").write_text("", encoding="utf-8")
+        left_behind.note_overlay("7", dir_name)
+        refused = _the_record_does_not_read(monkeypatch)
+        built: list = []
+
+        def _to_target(deps, target_dir, **kw):
+            built.append(sorted(deps))
+            for name in deps:
+                Path(target_dir, f"{name}.py").write_text("", encoding="utf-8")
+            return pip_runner.InstallReport(installed=sorted(deps), skipped=[])
+
+        monkeypatch.setattr(pip_runner, "install_python_deps_to_target", _to_target)
+
+        with pytest.raises(pip_runner.PipInstallError, match="^the record of what take-backs left could not be read: "):
+            rt.build_overlay("7", dir_name, {"humanize": ""})
+
+        assert built == [], "the build ran pip though the record did not read"
+        assert (overlay / "left-by-a-take-back.py").is_file(), "the build emptied the folder though it failed"
+        refused.clear()
+        assert set(left_behind.overlays_left()) == {("7", dir_name)}
+
+        rt.build_overlay("7", dir_name, {"humanize": ""})
+
+        assert rt.built_overlay("7", dir_name) == overlay, "a handler's call does not import from what the build made"
+        assert (overlay / "humanize.py").is_file() and not (overlay / "left-by-a-take-back.py").exists()
+        assert left_behind.overlays_left() == {}
+
+    def test_a_handler_imports_from_the_overlay_there_and_a_take_back_removes_it(
+        self, in_process, tmp_curio, launch_tree, monkeypatch,
+    ):
+        """``backend_runtime.built_overlay`` and ``take_back_overlay`` read
+        the record as naming no entry while it does not read: the overlay
+        there is the one a handler's call imports from, and a take-back
+        removes it, its entry staying until the next start takes it out."""
+        dir_name = f"{PROBE}@1"
+        overlay = rt.overlay_dir_for("7", dir_name)
+        overlay.mkdir(parents=True)
+        left_behind.note_overlay("7", dir_name)
+        refused = _the_record_does_not_read(monkeypatch)
+
+        assert rt.built_overlay("7", dir_name) == overlay
+        assert rt.take_back_overlay("7", dir_name) is True
+        assert not overlay.exists()
+        refused.clear()
+        assert set(left_behind.overlays_left()) == {("7", dir_name)}, (
+            "the take-back could not read the record, and took an entry out of it")
+
+        libraries.take_back_what_was_left()
+
+        assert left_behind.overlays_left() == {}, "the start left the entry of an overlay that is gone"
 
 
 class TestAPruneWhoseHoldCannotBeTaken:

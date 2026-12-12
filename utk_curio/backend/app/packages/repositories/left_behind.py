@@ -95,15 +95,13 @@ def _empty() -> dict:
 def _read() -> dict:
     """The record, each entry checked: an account that names no account's
     folder, or a name that is no library's or package's, is left out. Empty
-    when there is none, and when it does not parse, which is logged. Raises
-    ``OSError`` when it is there and cannot be read."""
+    when there is none, and when it does not parse, as one that is not UTF-8,
+    which is logged. Raises ``OSError`` when it is there and cannot be read."""
     path = folder() / _RECORD
     try:
-        text = path.read_text(encoding="utf-8")
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return _empty()
-    try:
-        raw = json.loads(text)
     except ValueError:
         log.warning("%s does not parse, and is read as empty", path)
         return _empty()
@@ -154,12 +152,15 @@ def _changing():
             _write(record)
 
 
-def _left(part: str, accounts=None) -> Left:
+def _left(part: str, accounts=None, *, strict: bool = False) -> Left:
     """What *part* holds, of *accounts* or of every account; empty when the
-    record cannot be read, which is logged."""
+    record cannot be read, which is logged, or with *strict* an ``OSError``
+    then."""
     try:
         record = _read()
     except OSError as exc:
+        if strict:
+            raise
         log.warning("The record of what take-backs left could not be read: %s", exc)
         return {}
     return {
@@ -237,13 +238,16 @@ def overlays_left() -> Left:
     return _left(OVERLAYS)
 
 
-def overlay_left(user_key, dir_name: str) -> Left:
+def overlay_left(user_key, dir_name: str, *, strict: bool = False) -> Left:
     """The entry of the dependency overlay of *user_key*'s package
-    *dir_name*, when a take-back left it: empty when none did."""
+    *dir_name*, when a take-back left it: empty when none did, and when the
+    record cannot be read, which is logged. With *strict* that raises
+    ``OSError`` instead, as a build of the overlay asks
+    (``backend_runtime._build_overlay``)."""
     account = _account(user_key)
     if account is None:
         return {}
-    return {key: seq for key, seq in _left(OVERLAYS, {account}).items() if key[1] == dir_name}
+    return {key: seq for key, seq in _left(OVERLAYS, {account}, strict=strict).items() if key[1] == dir_name}
 
 
 def note_overlay(user_key, dir_name: str) -> None:

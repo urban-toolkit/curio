@@ -233,7 +233,9 @@ def built_overlay(user_key: str, dir_name: str) -> Path | None:
     removal could not take back (``repositories/left_behind.py``) is no
     copy's, so a handler's call does not import from it
     (:func:`_read_installed_backend`), and a provision of the package builds
-    it again (``provisioning._overlay_import_failures``)."""
+    it again (``provisioning._overlay_import_failures``). While the record
+    cannot be read, which is logged, it names no overlay here: an overlay
+    that is there is answered, one a take-back left among them."""
     overlay = overlay_dir_for(user_key, dir_name)
     if not overlay.is_dir() or left_behind.overlay_left(user_key, dir_name):
         return None
@@ -428,13 +430,18 @@ def _build_overlay(user_key: str, dir_name: str, deps: dict, on_line) -> dict[st
     """:func:`build_overlay`, holding the overlay's tree. An overlay a
     take-back left (``repositories/left_behind.py``) goes with the rest of
     what the folder held, and its entry leaves the record before the folder
-    is made anew: a record that cannot be written fails the build, which
-    says why, since a handler's call would not import from an overlay the
-    record still names (:func:`built_overlay`)."""
+    is made anew: a record that cannot be read, before the folder is
+    emptied, or written fails the build, which says why, since a handler's
+    call would not import from an overlay the record still names
+    (:func:`built_overlay`)."""
     import shutil
 
     overlay = overlay_dir_for(user_key, dir_name)
-    left = left_behind.overlay_left(user_key, dir_name)
+    try:
+        left = left_behind.overlay_left(user_key, dir_name, strict=True)
+    except OSError as exc:
+        raise pip_runner.PipInstallError(
+            f"the record of what take-backs left could not be read: {exc}") from exc
     try:
         if overlay.is_dir():
             shutil.rmtree(overlay)
@@ -536,7 +543,11 @@ def take_back_overlay(user_key: str, dir_name: str) -> bool:
     (:func:`built_overlay`). An overlay it removes, or finds gone, leaves the
     record (``test_user_node_envs.py``'s ``TestAnOverlayAnAddsTakeBackLeft``).
     Where it finds nothing to hold (:func:`_no_overlay_to_hold`), it takes
-    no lock, and the overlay's entry leaves the record."""
+    no lock, and the overlay's entry leaves the record. A record that cannot
+    be read, which is logged, names no entry here: the overlay goes all the
+    same, and an entry the record holds for it stays there until the next
+    build of the overlay (:func:`_build_overlay`) or the next start takes it
+    out (``test_left_behind.py``'s ``TestARecordThatDoesNotRead``)."""
     import shutil
 
     overlay = overlay_dir_for(user_key, dir_name)
