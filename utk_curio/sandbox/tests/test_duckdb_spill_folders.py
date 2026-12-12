@@ -42,7 +42,7 @@ Each place a node's table is written is tested here too: the folder its
 DuckDB spills in, and what a spill there that fails out of room or for an
 input or output error answers (``codec.TableNotWritten``): a node's run fails
 in its words, and a route that keeps the rows a page made answers 503 in
-them, any other error of the write 500.
+them, and 500 for a write refused its folder's permissions.
 """
 from __future__ import annotations
 
@@ -463,22 +463,22 @@ def test_a_table_that_could_not_spill_beside_its_file_in_the_shared_data_folder_
 
 
 #: Each route that keeps the rows a page made as a table of the store, and
-#: whether the session it keeps them under is a kept run's.
+#: whether it keeps them for a kept run.
 STORE_ROUTES = [
     pytest.param("/artifacts/store", False, id="artifacts-store"),
-    pytest.param("/artifact-sessions/store", True, id="artifact-sessions-store"),
+    pytest.param("/artifact-sessions/store", True, id="kept-runs-store"),
 ]
 
 
 def _rows_kept_by(route, kept):
     """*route*'s answer to rows a page made, a table with no geometry, kept
-    under a sign-in's session, or with *kept* under a kept run's."""
+    for its sign-in, or with *kept* for a kept run."""
     from utk_curio.common.kept_sessions import new_session_id
     from utk_curio.sandbox.app import app
 
-    session = new_session_id() if kept else "a-sign-in-token"
+    kept_for = new_session_id() if kept else "a-sign-in"
     return app.test_client().post(route, json={
-        "sessionId": session, "value": {"dataType": "dataframe", "data": {"a": [1, 2]}},
+        "sessionId": kept_for, "value": {"dataType": "dataframe", "data": {"a": [1, 2]}},
     })
 
 
@@ -510,10 +510,9 @@ def test_a_store_route_whose_table_could_not_be_written_now_answers_503_in_words
 
 @pytest.mark.parametrize("route, kept", STORE_ROUTES)
 def test_a_store_route_whose_table_fails_for_another_error_answers_500(workspace, monkeypatch, route, kept):
-    """An error of the write that says nothing of now, as DuckDB's making
-    of the folder it spills in refused for its permissions, is no table
-    that could not be written now: the route answers 500 and keeps no
-    row."""
+    """DuckDB's making of the folder it spills in, refused for its
+    permissions, is another error than out of room or an input or output
+    error: the route answers 500 and keeps no row."""
     _codecs_copies(monkeypatch, fails=("spill-folder", errno.EACCES))
 
     response = _rows_kept_by(route, kept)
