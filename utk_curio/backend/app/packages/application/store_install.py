@@ -456,9 +456,9 @@ def hold_the_overlay_for_its_new_copy(held: contextlib.ExitStack, user_key: str,
     install over a copy (:func:`install_package_from_archive`) and the
     seeder's refresh (``seeding.seed_dev_packages``) hold it from before the
     swap until the take-back of the overlay the replaced copy's install
-    built (:func:`take_back_the_overlay_it_replaced`). A provision of the new
-    copy from another request, once the copy is in place, then builds its
-    overlay after that take-back, which does not remove it
+    built (:func:`take_back_the_overlay_it_replaced`). A build of the new
+    copy's overlay, by a provision of it from another request once it is in
+    place, then comes after that take-back, which does not remove it
     (``test_user_node_envs.py``'s ``TestAnOverlayAProvisionOfTheNewCopyBuilds``).
     A new copy whose provision builds no overlay needs no hold: no build of
     it comes, and the take-back removes only what the replaced copy's
@@ -469,10 +469,11 @@ def hold_the_overlay_for_its_new_copy(held: contextlib.ExitStack, user_key: str,
     libraries (:func:`take_back_what_it_replaced`) comes once it is let go.
     It is taken whether an overlay is there or not, making its lock's file,
     which the new copy's provision makes anyway. When its lock cannot be
-    taken (an ``OSError``, as one where the lock's file opens), the copy
-    goes in place without it, as before: the take-back meets the same lock,
-    and the overlay stays in the record of what take-backs left
-    (``test_an_overlay_the_update_cannot_lock_stays_off_the_handler_until_the_next_start_takes_it_back``)."""
+    taken (an ``OSError``, as one where the lock's file opens), which is
+    logged, the copy goes in place without it: the take-back after the swap
+    meets the same lock, and the overlay stays in the record of what
+    take-backs left
+    (``test_an_update_whose_hold_cannot_be_taken_lands_and_leaves_the_old_overlay_in_the_record``)."""
     overlay = packages_backend_runtime.overlay_dir_for(user_key, dir_name)
     try:
         held.enter_context(packages_pip_runner.holding_tree(overlay))

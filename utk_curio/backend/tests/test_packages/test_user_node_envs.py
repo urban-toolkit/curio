@@ -2325,6 +2325,36 @@ class TestAnOverlayAProvisionOfTheNewCopyBuilds:
         assert dir_name in refreshed, f"the seeder did not refresh account 7's copy: {refreshed}"
         self._its_overlay_stays(provision, overlay, "7", dir_name)
 
+    def test_an_update_whose_hold_cannot_be_taken_lands_and_leaves_the_old_overlay_in_the_record(
+        self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """The overlay's lock cannot be taken, and the hold logs it: 1.1.0
+        goes in place all the same, and the take-back after the swap, which
+        meets the same lock, leaves 1.0.0's overlay in the record of what
+        take-backs left, off the handler, for the next start."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.application.backend_invoke import invoke_backend_handler
+        from utk_curio.backend.app.packages.repositories import left_behind
+
+        dir_name, overlay = TestAnInstallOverACopyTakesBackItsOverlay._version_1_0_0_with_its_overlay(
+            "7", tmp_path, monkeypatch, make_archive, manifest_dict)
+        self._the_catalog_moves_to_1_1_0(tmp_path, monkeypatch, make_archive, manifest_dict)
+        lock = _no_lock_can_be_taken_on_a_packages_overlay("7", dir_name)
+
+        result, _brought = store_install.install_from_catalog("7", dir_name, replace=True)
+
+        assert result.manifest.version == "1.1.0", result.manifest
+        assert set(left_behind.overlays_left()) == {("7", dir_name)}, (
+            "the take-back could not lock 1.0.0's overlay, and the record does not name it")
+        called = invoke_backend_handler("7", dir_name, "word-count", {})
+        assert called["reply"]["result"] == {"finds": []}, called
+        lock.rmdir()
+
+        libraries.take_back_what_was_left()
+
+        assert not overlay.exists(), "the next start left the overlay the Update could not take back"
+        assert left_behind.overlays_left() == {}
+
 
 class TestAnAddDecidesUnderTheTreesLock:
     """An add of a package decided what to install into the account's tree
