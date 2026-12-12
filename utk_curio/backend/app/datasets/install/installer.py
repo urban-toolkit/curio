@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import errno
 import filecmp
 import hashlib
 import json
@@ -34,6 +33,7 @@ from utk_curio.backend.app.datasets.infrastructure import storage
 from utk_curio.backend.app.datasets.infrastructure.catalog_utils import title_from_filename
 from utk_curio.backend.app.datasets.infrastructure.file_meta import COUNTED_FORMATS, mark_count_owed, meta_path
 from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+from utk_curio.backend.extensions import DISK_NOT_WRITTEN_NOW
 
 
 def _validate_store_filename(safe_filename: str) -> str:
@@ -151,13 +151,12 @@ def write_whole(target: Path, write: Callable[[Path], object], *, make_folder: b
 
 
 #: The numbers of the errors that stop a write into the store now: no room
-#: left on its disk or within its quota, and an input or output error. The
-#: Install of an output whose install one stops answers 503, in words that
-#: say why (``CatalogMutations.install_dataset``), and the install keeps
+#: left on its disk or within its quota, and an input or output error, the
+#: one set the app's last handler reads too (``extensions.DISK_NOT_WRITTEN_NOW``).
+#: The Install of an output whose install one stops answers 503, in words
+#: that say why (``CatalogMutations.install_dataset``), and the install keeps
 #: nothing (:func:`_taken_back_if_it_fails`).
-NOT_WRITTEN_NOW = frozenset(
-    number for number in (errno.ENOSPC, getattr(errno, "EDQUOT", None), errno.EIO) if number is not None
-)
+NOT_WRITTEN_NOW = DISK_NOT_WRITTEN_NOW
 
 
 #: How many times an action that copies a dataset into a store tries, where

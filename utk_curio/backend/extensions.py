@@ -1,4 +1,6 @@
+import errno
 import logging
+import os
 import random
 import re
 import sqlite3
@@ -11,7 +13,7 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
 
 
 logger = logging.getLogger(__name__)
@@ -179,8 +181,17 @@ def commit_with_retry(apply_changes, attempts: int = _WRITE_CONFLICT_ATTEMPTS):
 
 
 # ---------------------------------------------------------------------------
-# Writes SQLite could not make now
+# Writes Curio's disk or database could not make now
 # ---------------------------------------------------------------------------
+
+#: The numbers of the errors that stop Curio's disk now: no room left on it
+#: or within its quota, and an input or output error. An install or a copy
+#: of a dataset's files that meets one answers 503 in its own words
+#: (``installer.NOT_WRITTEN_NOW``, ``carry.FilesNotCopied``), and the app's
+#: last handler answers 503 for one no route words (:func:`not_written_now`).
+DISK_NOT_WRITTEN_NOW = frozenset(
+    number for number in (errno.ENOSPC, getattr(errno, "EDQUOT", None), errno.EIO) if number is not None
+)
 
 #: What SQLite says of a write it could not make now, word for word as SQLite
 #: gives it: no room for the database, on its disk or within its size limit
@@ -195,6 +206,22 @@ def database_not_written_now(exc: BaseException) -> str | None:
     (SQLite's error its ``orig``) or as SQLite does; None for any other."""
     words = str(getattr(exc, "orig", exc))
     return words if words in DATABASE_NOT_WRITTEN_NOW else None
+
+
+def not_written_now(exc: BaseException) -> str | None:
+    """Why Curio could not finish a request now, where *exc* says so: no
+    room on Curio's disk or within its quota, or an input or output error,
+    an ``OSError`` whose number :data:`DISK_NOT_WRITTEN_NOW` holds, in that
+    number's words, or SQLite's own error for no room or an input or output
+    error (:data:`DATABASE_NOT_WRITTEN_NOW`), as SQLite raises it or as
+    SQLAlchemy wraps it, in SQLite's words. None for any other error, even
+    one whose text says the same. The words name no path and no statement."""
+    if isinstance(exc, OSError):
+        return os.strerror(exc.errno) if exc.errno in DISK_NOT_WRITTEN_NOW else None
+    refused = exc.orig if isinstance(exc, DBAPIError) else exc
+    if isinstance(refused, sqlite3.OperationalError):
+        return database_not_written_now(refused)
+    return None
 
 
 # The app's Flask-SocketIO server, made by init_socketio(app) for every backend:
