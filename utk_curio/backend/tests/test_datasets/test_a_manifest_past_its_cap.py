@@ -13,7 +13,9 @@ import, a node's new output or bundle, an older computed install, a kept
 output's new title, a collection's details and a publish whose manifest
 would pass it are refused in words: the import leaves the account's store
 as it was, the installs the output their folder held, the collection its
-manifest, and the publish the catalog. A copy of a
+manifest, and the publish the catalog. An older computed install of bytes
+the store does not hold, refused so or for its name, leaves the store as it
+was, with no install lock's file made in it. A copy of a
 dataset's folder whose manifest would pass it is refused in the cap's words
 with 400, here and as another backend process answers it, taking back
 what it made of the copy and leaving the copy its store held.
@@ -335,6 +337,41 @@ def test_an_older_computed_installs_manifest_past_32_mib_is_refused_and_its_held
         f"Failed to create computed dataset manifest: {WRITE_PAST}", 400,
     )
     assert kept.name == "Held"
+
+
+@pytest.mark.parametrize(
+    ("name", "title", "words"),
+    [
+        ("b.json", "x" * CAP, f"Failed to create computed dataset manifest: {WRITE_PAST}"),
+        (
+            "../b.json", None,
+            "Path traversal blocked: output filename contains a path separator: '../b.json'",
+        ),
+    ],
+    ids=["a-manifest-past-the-cap", "a-name-of-two-segments"],
+)
+def test_an_older_computed_install_refused_leaves_the_store_as_it_was(app, user_and_token, name, title, words):
+    """``installer.install_computed_file`` of bytes the store does not hold,
+    refused in words, 400, for a manifest that would pass the cap or a name
+    that is not one segment, leaves the account's store holding what it held
+    before, every file in it, the install lock's file it would take among
+    them."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
+    from utk_curio.backend.app.datasets.install.installer import InstallerError, install_computed_file
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user, _token = user_and_token
+    with app.app_context():
+        user_key = _user_dir_key(user)
+        store = user_datasets_dir(user_key)
+        before = sorted(path.name for path in store.iterdir()) if store.is_dir() else []
+
+        with pytest.raises(InstallerError) as refused:
+            install_computed_file(user_key, b'{"v": "new"}', name, "json", title=title)
+
+        after = sorted(path.name for path in store.iterdir()) if store.is_dir() else []
+    assert (str(refused.value), refused.value.status) == (words, 400)
+    assert after == before
 
 
 def test_a_collections_details_that_would_take_its_manifest_past_32_mib_are_refused_in_words(tmp_path):

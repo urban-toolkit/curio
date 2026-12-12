@@ -538,6 +538,29 @@ def _install_lock_file(dest: Path) -> Path:
     return dest.parent / f".{dest.name}.install.lock"
 
 
+@contextmanager
+def _own_folders_install_lock(dest: Path) -> Iterator[None]:
+    """:func:`output_install_lock`'s hold of the folder *dest* an import
+    makes, whose name is its own: no other install is made into a folder of
+    that name. Where the import is refused and its folder is gone, the
+    lock's file goes too once the hold is let go, so a refused import leaves
+    the store as it was. Every other install keeps its lock's file: another
+    install of the same folder may be waiting on it."""
+    try:
+        with output_install_lock(dest):
+            yield
+    except Exception:
+        if not os.path.lexists(dest):
+            lock_file = _install_lock_file(dest)
+            try:
+                lock_file.unlink(missing_ok=True)
+            except OSError as exc:
+                # Held open elsewhere, as Windows keeps a waiter's: it stays,
+                # empty, where the store's listings skip it.
+                logger.debug("Could not remove %s, a refused import's install lock: %s", lock_file, exc)
+        raise
+
+
 def drop_other_files(dest: Path, keep: Iterable[Path]) -> None:
     """Remove every file in the dataset folder *dest* but its manifest and
     *keep*, then the folders that leaves empty: what the output it held
@@ -1006,6 +1029,9 @@ def install_computed_file(
     count of the file the folder holds is owed, under that lock, as a node's
     output's install does. An install that fails keeps nothing, as a node's
     output's does: the folder it made goes (:func:`_taken_back_if_it_fails`).
+    A name that is not one safe segment and a manifest past its cap are
+    refused before the lock is taken, whatever the folder holds, so a
+    refused install makes no lock's file in the store.
 
     .. deprecated::
         Prefer :func:`install_computed_file_for_node` which keys the dataset
@@ -1016,6 +1042,33 @@ def install_computed_file(
     dir_name = f"{dataset_id}@1"
 
     dest = dataset_dir(user_key, dir_name)
+
+    # Its name and its manifest are refused before the folder's install lock
+    # is taken, whatever the store holds, as a node's output's install
+    # refuses them before it takes that lock: a refused install leaves the
+    # store as it was, with no lock's file made in it.
+    safe_filename = _validate_store_filename(safe_filename)
+    now = _dated_now()
+    display_title = title or title_from_filename(safe_filename)
+    manifest_obj = DatasetManifest(
+        id=dataset_id,
+        name=display_title,
+        version="1.0.0",
+        format=fmt,
+        description=f"{fmt.upper()} dataset computed by a dataflow node.",
+        publisher="User",
+        license="",
+        tags=[fmt, "computed"],
+        data_file=f"data/{safe_filename}",
+        major=1,
+        source_label="Computed",
+        created_at=now,
+        updated_at=now,
+        row_count=None,
+        feature_count=None,
+        schema=None,
+    )
+    _refuse_a_large_manifest(manifest_obj, "computed dataset")
 
     with output_install_lock(dest):
         # Fast path: already fully installed and no replacement requested.
@@ -1037,29 +1090,6 @@ def install_computed_file(
                     exc_info=True,
                 )
             shutil.rmtree(dest, ignore_errors=True)
-
-        safe_filename = _validate_store_filename(safe_filename)
-        now = _dated_now()
-        display_title = title or title_from_filename(safe_filename)
-        manifest_obj = DatasetManifest(
-            id=dataset_id,
-            name=display_title,
-            version="1.0.0",
-            format=fmt,
-            description=f"{fmt.upper()} dataset computed by a dataflow node.",
-            publisher="User",
-            license="",
-            tags=[fmt, "computed"],
-            data_file=f"data/{safe_filename}",
-            major=1,
-            source_label="Computed",
-            created_at=now,
-            updated_at=now,
-            row_count=None,
-            feature_count=None,
-            schema=None,
-        )
-        _refuse_a_large_manifest(manifest_obj, "computed dataset")
 
         data_path = dest / "data" / safe_filename
         with _taken_back_if_it_fails(dest, data_path):
@@ -1222,7 +1252,9 @@ def _install_imported(
     (:func:`output_install_lock`), as every other install's is, so no action
     that takes the lock comes between: a start's drop of the hosted guests'
     uploads that finds the folder as it is made waits, then removes it whole
-    (``user_store.drop_uploads``)."""
+    (``user_store.drop_uploads``). A refused import takes its folder away,
+    and the lock's file with it (:func:`_own_folders_install_lock`): the
+    store holds what it held before."""
     # A per-import unique token — never the file content — guarantees each import
     # is a distinct dataset. The dir-name regex requires each dot-segment to
     # start with [a-z]; the 'x' prefix keeps the (hex) uuid segment letter-first.
@@ -1236,7 +1268,7 @@ def _install_imported(
     # (secure_filename) — keep the "validate at every write boundary" invariant.
     safe_filename = _validate_store_filename(safe_filename)
 
-    with output_install_lock(dest):
+    with _own_folders_install_lock(dest):
         dest.mkdir(parents=True, exist_ok=True)
         (dest / "data").mkdir(exist_ok=True)
         data_path = dest / "data" / safe_filename
