@@ -1042,9 +1042,10 @@ def artifact_sessions_store():
     """Keep ``value``, what a viewer's page made of a step only a browser
     runs, as an artifact of the kept session ``sessionId``: the one store
     the value is written to as it came, never run as code. Answers the
-    ``output`` a step's run answers, ``{path, dataType}``."""
+    ``output`` a step's run answers, ``{path, dataType}``, or 503 when its
+    table could not be written now (:func:`_not_written_now`)."""
     from utk_curio.common.kept_sessions import is_kept_session
-    from utk_curio.sandbox.util.codec import detect_kind
+    from utk_curio.sandbox.util.codec import TableNotWritten, detect_kind
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
     body = request.get_json(silent=True) or {}
@@ -1063,14 +1064,30 @@ def artifact_sessions_store():
             frame = stored_frame(value)
         except Exception as e:  # noqa: BLE001 - what the rows lack is the page's to fix
             abort(400, f"value's data is not a {value['dataType']}: {type(e).__name__}: {e}")
-        path = save_to_duckdb(frame, node_id=node_type, session_id=session_id)
+        try:
+            path = save_to_duckdb(frame, node_id=node_type, session_id=session_id)
+        except TableNotWritten as unwritten:
+            return _not_written_now(unwritten)
         return jsonify({'output': {'path': path, 'dataType': value['dataType']}})
-    path = save_to_duckdb(value, node_id=node_type, session_id=session_id)
+    try:
+        path = save_to_duckdb(value, node_id=node_type, session_id=session_id)
+    except TableNotWritten as unwritten:
+        return _not_written_now(unwritten)
     return jsonify({'output': {'path': path, 'dataType': detect_kind(value)}})
 
 
 #: The kinds of rows a node made in the browser that ``/artifacts/store`` keeps.
 STORABLE_KINDS = ('dataframe', 'geodataframe')
+
+
+def _not_written_now(unwritten):
+    """The answer of ``/artifacts/store`` and ``/artifact-sessions/store``
+    when a table of what they keep could not be written now, out of room or
+    for an input or output error (``codec.TableNotWritten``): 503, in its
+    words, as a read is refused when a write of its own fails so
+    (``reads.written_now``). Any other error of the write is a 500
+    (``test_duckdb_spill_folders.py``)."""
+    return jsonify({'error': str(unwritten)}), 503
 
 
 def stored_frame(value):
@@ -1101,8 +1118,10 @@ def artifacts_store():
     a dataframe or a geodataframe), as a frame artifact of the session
     ``sessionId``, as a run keeps its output: a reference to it is what a
     Python or JavaScript node reads, and what a save records. Answers
-    ``{output: {path, dataType}}``."""
+    ``{output: {path, dataType}}``, or 503 when the table could not be
+    written now (:func:`_not_written_now`)."""
     from utk_curio.common.kept_sessions import is_kept_session
+    from utk_curio.sandbox.util.codec import TableNotWritten
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
     def refused(message):
@@ -1123,7 +1142,10 @@ def artifacts_store():
     except Exception as e:  # noqa: BLE001 - what the rows lack is the caller's to fix
         return refused(f"The output's data is not a {value['dataType']}: {type(e).__name__}: {e}")
     node_type = body.get('nodeType') if isinstance(body.get('nodeType'), str) else None
-    path = save_to_duckdb(frame, node_id=node_type, session_id=session_id)
+    try:
+        path = save_to_duckdb(frame, node_id=node_type, session_id=session_id)
+    except TableNotWritten as unwritten:
+        return _not_written_now(unwritten)
     return jsonify({'output': {'path': path, 'dataType': value['dataType']}})
 
 

@@ -40,7 +40,9 @@ does not follow a function reached through ``importlib``, ``__import__``,
 
 Each place a node's table is written is tested here too: the folder its
 DuckDB spills in, and what a spill there that fails out of room or for an
-input or output error answers (``codec.TableNotWritten``).
+input or output error answers (``codec.TableNotWritten``): a node's run fails
+in its words, and a route that keeps the rows a page made answers 503 in
+them, any other error of the write 500.
 """
 from __future__ import annotations
 
@@ -458,3 +460,62 @@ def test_a_table_that_could_not_spill_beside_its_file_in_the_shared_data_folder_
         "[save_dataset_parquet] Could not save dataset file: "
         f"This node's output could not be written now: {os.strerror(number)}\n",
     )
+
+
+#: Each route that keeps the rows a page made as a table of the store, and
+#: whether the session it keeps them under is a kept run's.
+STORE_ROUTES = [
+    pytest.param("/artifacts/store", False, id="artifacts-store"),
+    pytest.param("/artifact-sessions/store", True, id="artifact-sessions-store"),
+]
+
+
+def _rows_kept_by(route, kept):
+    """*route*'s answer to rows a page made, a table with no geometry, kept
+    under a sign-in's session, or with *kept* under a kept run's."""
+    from utk_curio.common.kept_sessions import new_session_id
+    from utk_curio.sandbox.app import app
+
+    session = new_session_id() if kept else "a-sign-in-token"
+    return app.test_client().post(route, json={
+        "sessionId": session, "value": {"dataType": "dataframe", "data": {"a": [1, 2]}},
+    })
+
+
+def _stored_rows():
+    from utk_curio.sandbox.util.db import get_connection
+
+    return get_connection().execute("SELECT count(*) FROM artifacts").fetchone()[0]
+
+
+@pytest.mark.parametrize("route, kept", STORE_ROUTES)
+@pytest.mark.parametrize("says, error", SPILL_FAILURES)
+def test_a_store_route_whose_table_could_not_be_written_now_answers_503_in_words(
+    workspace, monkeypatch, route, kept, says, error,
+):
+    """A route that keeps the rows a page made as a table of the store,
+    whose write of it DuckDB says failed out of room or for an input or
+    output error as it spilled (``codec.TableNotWritten``), answers 503 in
+    those words, as a read whose own write failed so is refused, and keeps
+    no row."""
+    number = getattr(errno, error)
+    _codecs_copies(monkeypatch, fails=(says, number))
+
+    response = _rows_kept_by(route, kept)
+
+    assert (response.status_code, response.get_json(), _stored_rows()) == (
+        503, {"error": f"This node's output could not be written now: {os.strerror(number)}"}, 0,
+    )
+
+
+@pytest.mark.parametrize("route, kept", STORE_ROUTES)
+def test_a_store_route_whose_table_fails_for_another_error_answers_500(workspace, monkeypatch, route, kept):
+    """An error of the write that says nothing of now, as DuckDB's making
+    of the folder it spills in refused for its permissions, is no table
+    that could not be written now: the route answers 500 and keeps no
+    row."""
+    _codecs_copies(monkeypatch, fails=("spill-folder", errno.EACCES))
+
+    response = _rows_kept_by(route, kept)
+
+    assert (response.status_code, _stored_rows()) == (500, 0)
