@@ -92,7 +92,7 @@ def prune_unreferenced_packages(
     for dn in sorted(unreferenced):
         try:
             pruned_libraries[dn] = packages_libraries.node_libraries_of(user_key, dn, strict=True)
-        except Exception as exc:  # noqa: BLE001 — keep prune resilient
+        except Exception as exc:  # noqa: BLE001 - keep prune resilient
             log.warning("prune: the libraries of %s could not be read, and it stays: %s", dn, exc)
     unreferenced = {dn for dn in unreferenced if dn in pruned_libraries}
     with contextlib.ExitStack() as held:
