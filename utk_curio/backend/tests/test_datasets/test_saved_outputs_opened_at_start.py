@@ -141,7 +141,8 @@ def _install(output, rows, folder):
     """Install *rows* as 41's output of the node ``later`` of the dataflow
     ``flow``, as a play saves it: a table, or the one part of a bundle,
     whose source is written in *folder*. The data file whose record names
-    the folders its rows name."""
+    the folders its rows name: the table's, or the bundle's ``bundle.json``,
+    whose record names those of all its parts."""
     from utk_curio.backend.app.common.user_storage import users_base
     from utk_curio.backend.app.datasets.install import bundle, installer
 
@@ -156,7 +157,7 @@ def _install(output, rows, folder):
         "41", [bundle.BundlePart(0, f"{parent}_0", "dict", "json", "rows", source)],
         node_id="later", parent_artifact_id=parent, dataflow_id="flow",
     )
-    return dest / "data" / "parts" / parent / "00_dict.json"
+    return dest / "data" / "bundle.json"
 
 
 def test_the_start_opens_the_runs_folders_saved_outputs_record_once(saved_before):
@@ -553,7 +554,7 @@ def test_a_runs_folder_a_save_could_not_open_is_opened_by_the_next_look(saved_be
 def test_an_install_opens_its_outputs_runs_folders_only_once_it_has_succeeded(saved_before, tmp_path,
                                                                               monkeypatch, output, ends):
     """An account's folder is its own. An install of an output of the
-    account, a table or a bundle's part, whose rows name a later run's
+    account, a table or a bundle of one part, whose rows name a later run's
     folder of the account, fails as its manifest is written, a full disk:
     that folder and its file stay as its run made them, the account's
     alone, and the next look, which opens the runs' folders the account's
@@ -583,8 +584,8 @@ def test_an_install_opens_its_outputs_runs_folders_only_once_it_has_succeeded(sa
 def test_a_look_while_an_install_is_under_way_opens_nothing_of_it(saved_before, tmp_path, monkeypatch, output):
     """An account's folder is its own, and no look has opened its runs'
     folders yet. An install of an output of the account, a table or a
-    bundle's part, whose rows name a later run's folder of the account, has
-    written its data file and its record when a look runs, which opens the
+    bundle of one part, whose rows name a later run's folder of the account,
+    has written its data file and its record when a look runs, which opens the
     runs' folders the account's saved outputs record, as its manifest is
     about to be written; then the manifest fails, a full disk. The look
     opened the run's folder a saved output of the account records, and
@@ -607,6 +608,108 @@ def test_a_look_while_an_install_is_under_way_opens_nothing_of_it(saved_before, 
     assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o710)
     assert _owner_and_mode(later) == (ACCOUNT_41, ACCOUNT_41, 0o700), "a look opened what an install under way names"
     assert _owner_and_mode(later / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o600)
+
+
+def _a_look_then_a_failed_move_at(monkeypatch, at) -> tuple:
+    """Once a bundle's install has named it in its manifest
+    (``bundle.replace_manifest``), count each of its moves into place: a
+    file written under a name of its own, which starts with a dot, moved
+    over a file of the output's name, or a file of the output's name
+    removed. Before the *at*-th, a look runs, as the first since the start
+    (``media_grants.open_saved_outputs``), and then that move fails, an
+    input or output error. The moves counted, by the names they go to, and
+    what the look answered."""
+    from utk_curio.backend.app.common.user_storage import curio_root
+    from utk_curio.backend.app.datasets.install import bundle, media_grants
+
+    replacing, removing, writing = os.replace, os.unlink, bundle.replace_manifest
+    named, tried, looked = [], [], []
+
+    def counted(name):
+        tried.append(name)
+        if len(tried) == at:
+            (curio_root() / media_grants.MARK).unlink(missing_ok=True)
+            looked.append(media_grants.open_saved_outputs(wait=0))
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    def replace(source, target, *args, **kwargs):
+        moved = os.path.basename(source)
+        if named and len(tried) < at and moved.startswith(".") and not moved.endswith(".part"):
+            counted(os.path.basename(target))
+        return replacing(source, target, *args, **kwargs)
+
+    def unlink(path, *args, **kwargs):
+        if named and len(tried) < at and not args and not kwargs and not os.path.basename(path).startswith("."):
+            counted(os.path.basename(path))
+        return removing(path, *args, **kwargs)
+
+    def replace_manifest(*args, **kwargs):
+        writing(*args, **kwargs)
+        named.append(True)
+
+    monkeypatch.setattr(bundle, "replace_manifest", replace_manifest)
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(os, "unlink", unlink)
+    return tried, looked
+
+
+def test_a_look_between_a_bundles_moves_into_place_opens_nothing_of_one_that_fails(saved_before, tmp_path,
+                                                                                     monkeypatch):
+    """An account's folder is its own. Its bundle of two parts, whose rows
+    name no run's folder, is in place, its bundle.json not as the install
+    writes it (as an older Curio wrote it), and the same artifact's bundle
+    goes in again, each of its parts' rows naming a later run's folder of
+    the account: once its manifest names it, its parts, its bundle.json and
+    its record move into place one at a time. At each move in turn, a look
+    runs, as the first since the start, between the move before and that
+    one, which fails: no look opens the later run's folder, which stays as
+    its run made it, the account's alone. Once no move fails, the install
+    opens it."""
+    from utk_curio.backend.app.common.user_storage import users_base
+    from utk_curio.backend.app.datasets.install import bundle
+
+    later = _later_run(saved_before)
+    parent = "1765400000000_0123abcd"
+
+    def parts(tag, rows):
+        made = []
+        for index in range(2):
+            source = tmp_path / f"{tag}-{index}.json"
+            source.write_bytes(rows)
+            made.append(bundle.BundlePart(index, f"{parent}_{index}", "dict", "json", "rows", source))
+        return made
+
+    def install(made):
+        bundle.install_computed_bundle_for_node(
+            "41", made, node_id="later", parent_artifact_id=parent, dataflow_id="flow",
+        )
+
+    install(parts("before", json.dumps([{"n": 1}]).encode()))
+    held = users_base() / "41" / "datasets" / "computed.flow.later@1" / "data" / "bundle.json"
+    held.write_text(json.dumps(json.loads(held.read_text(encoding="utf-8"))), encoding="utf-8")
+    naming = parts("naming", _rows_naming(OTHER_RUN))
+
+    for at in range(1, 20):
+        with monkeypatch.context() as failing:
+            tried, looked = _a_look_then_a_failed_move_at(failing, at)
+            try:
+                install(naming)
+            except OSError:
+                pass
+            else:
+                break
+        assert (len(tried), looked) == (at, [True]), (tried, looked)
+        assert _owner_and_mode(later) == (ACCOUNT_41, ACCOUNT_41, 0o700), (
+            f"a look before the move of {tried[-1]}, which failed, opened what the install names"
+        )
+        assert _owner_and_mode(later / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o600)
+    else:
+        pytest.fail("the install failed at each of 19 moves into place")
+
+    assert len(tried) == at - 1 and "bundle.json" in tried, tried
+    assert at > 4, f"the install made {at - 1} moves into place, fewer than its two parts, bundle.json and record"
+    assert _owner_and_mode(later) == (ACCOUNT_41, ACCOUNT_41, 0o710), "the install that succeeded did not open it"
+    assert _owner_and_mode(later / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o640)
 
 
 class _App:

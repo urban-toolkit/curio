@@ -4,8 +4,10 @@ A node that derives files from a collection's files (a frame, a clip, an
 overlay) writes them in its run's own folder (``media_dirs.derived_root``),
 whose name the URLs of the rows it derives carry (``?kept=<name>``). A saved
 output holds such rows, its own run's or rows it handed on from earlier steps,
-so each of its data files has a record of the folders they name beside it,
-``<file>.media.json``, read from the rows when the output is installed, by the
+so its data file, or a bundle's ``bundle.json`` for all its parts, has a
+record of the folders they name beside it, ``<file>.media.json`` (a bundle an
+older Curio installed has one beside each part instead), read from the rows
+when the output is installed, by the
 rule the dashboard's links read media URLs by (``collections.media_ref``);
 rows that cannot be read now refuse the install, 503, which keeps nothing
 (:func:`write_record`). A folder a saved output records stays as long as the
@@ -207,10 +209,22 @@ def write_record(data_path, *, at=None) -> set[str]:
     once it has succeeded, and a failed one opens none
     (``take_back.Written.open_once_done``,
     ``test_an_install_opens_its_outputs_runs_folders_only_once_it_has_succeeded``)."""
+    return write_folders(folders_in_file(data_path), at=record_path(data_path) if at is None else at)
+
+
+def write_folders(folders, *, at) -> set[str]:
+    """Record the runs' folders *folders* in the file *at*, a record, whole
+    or not at all (``installer.write_whole``), or remove that file when
+    there are none; the folders. A bundle's install records in one record,
+    its ``bundle.json``'s (:func:`record_path`), the folders all its parts'
+    rows name (:func:`folders_in_file` of each), so that record goes in
+    place in one move, after every other file of the bundle
+    (``bundle.install_computed_bundle_for_node``,
+    ``test_a_look_between_a_bundles_moves_into_place_opens_nothing_of_one_that_fails``)."""
     from utk_curio.backend.app.datasets.install.installer import write_whole
 
-    folders = folders_in_file(data_path)
-    record = record_path(data_path) if at is None else Path(at)
+    folders = set(folders)
+    record = Path(at)
     if not folders:
         record.unlink(missing_ok=True)
         return folders
@@ -237,7 +251,8 @@ def _named_in(text, record) -> set[str]:
 
 def recorded_folders(folder, *, sweep=None) -> set[str] | None:
     """The runs' folders the records in the dataset folder *folder* name,
-    every data file's and every bundle part's, every level down, as a Data
+    every data file's and every bundle's, and every bundle part's an older
+    Curio wrote, every level down, as a Data
     Catalog delete reads them before the folder goes
     (``datasets/application/mutations.py``): read through *sweep*
     (``exec_folders.Sweep``, one of its own when none is given) by
@@ -261,7 +276,7 @@ def folders_of_data_file(data_path, *, sweep=None, links=None, held=False) -> se
     record an install under way wrote for it too (:func:`held_path`), as
     the reads that keep runs' folders read them (``kept.folders_named_by``);
     for a bundle (``bundle.json``), every record of its dataset's folder,
-    two levels up, where its parts are, every level down
+    two levels up, its own and any its parts have, every level down
     (:func:`_records_under`, with *held*). Each read through *sweep*
     (``exec_folders.Sweep``, one of its own when none is given). None when
     it could not read a record, which *sweep* counts, or the bundle's
@@ -391,10 +406,10 @@ def account_folders(user_key: str, *, sweep=None, links=None, held=False) -> set
     while it goes in; the look reads none, so it opens nothing an install
     names while it writes the output, nor anything of one that fails then
     (``take_back.Written.held_back``,
-    ``test_a_look_while_an_install_is_under_way_opens_nothing_of_it``). A
-    bundle's parts' records go in place one after another, so what a look
-    between two of those moves opens of the first stays open when a later
-    move fails and the install puts it back."""
+    ``test_a_look_while_an_install_is_under_way_opens_nothing_of_it``), a
+    bundle's among them, whose one record goes in place after every other
+    file of it (:func:`write_folders`,
+    ``test_a_look_between_a_bundles_moves_into_place_opens_nothing_of_one_that_fails``)."""
     return _store_folders(user_key, "", sweep, links, held)
 
 

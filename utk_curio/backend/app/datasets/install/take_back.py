@@ -8,20 +8,20 @@ files go only once the folder names the new one
 ``bundle.install_computed_bundle_for_node``). A file of a name the folder
 holds, a data file or a bundle's part of the old output's name, or a
 bundle's ``bundle.json``, is written under a name of its own beside it, with
-the files named after it (:meth:`Written.beside`), and each data file's
-record of the runs' folders its rows name under a name no read that opens
-those folders takes (:meth:`Written.held_back`); each is moved over the old
-one only once the install has written the whole output and its manifest
-names it (:meth:`Written.put_in_place`), the records after every other file
-of the output: each file a move replaces or removes, and the manifest the
-folder held, keeps a second name until every move is made
-(:meth:`Written.set_aside`), and a move that fails puts back each one made
-(:meth:`Written.put_back`), takes back what a move put where the folder
-held no file (:meth:`Written.take_back`) and fails the install. The second
-names go through an ``exec_folders.Sweep`` as the take-back does
-(:meth:`Written._removed`). Once every move is made,
-the install has succeeded, and only then are the runs' folders its records
-name opened to the editors the account invited
+the files named after it (:meth:`Written.beside`), and the output's record
+of the runs' folders its rows name, its data file's or its bundle's, under a
+name no read that opens those folders takes (:meth:`Written.held_back`);
+each is moved over the old one only once the install has written the whole
+output and its manifest names it (:meth:`Written.put_in_place`), the record
+after every other file of the output: each file a move replaces or removes,
+and the manifest the folder held, keeps a second name until every move is
+made (:meth:`Written.set_aside`), and a move that fails puts back each one
+made (:meth:`Written.put_back`), takes back what a move put where the
+folder held no file (:meth:`Written.take_back`) and fails the install. The
+second names go through an ``exec_folders.Sweep`` as the take-back does
+(:meth:`Written._removed`). Once every move is made, the install has
+succeeded, and only then are the runs' folders its record names opened to
+the editors the account invited
 (:meth:`Written.open_once_done`, :meth:`Written.finish`). An install that
 fails, rows that cannot be read now among the reasons
 (``media_records.write_record``, 503), takes back what it made there that
@@ -125,12 +125,12 @@ class Written:
         Once the install has written the whole output, :meth:`put_in_place`
         moves it over *path* once every file of the output but the records
         is in place, so a look reads it only then, or removes *path* when
-        the install wrote none, its rows naming no run's folder. The record
-        of an output of one data file is its install's last move, so a look
-        opens nothing of such an install that fails as it writes or moves
-        its files. A bundle's parts' records go in place one after another:
-        what a look between two of those moves opens of the first stays open
-        when a later move fails and the install puts it back."""
+        the install wrote none, its rows naming no run's folder. An install
+        holds back one record, its data file's, or a bundle's for all its
+        parts (``media_records.write_folders``), so that record's move is the
+        install's last, and a look opens nothing of an install that fails as
+        it writes or moves its files
+        (``test_a_look_between_a_bundles_moves_into_place_opens_nothing_of_one_that_fails``)."""
         from utk_curio.backend.app.datasets.install import media_records
 
         path = Path(path)

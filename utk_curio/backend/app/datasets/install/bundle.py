@@ -518,23 +518,26 @@ def install_computed_bundle_for_node(
 
     # As a single output (``installer.install_computed_file_for_node``): the
     # new bundle goes in beside the one the folder holds, its parts in a
-    # folder of their own, each with its record of the runs' folders its rows
-    # name, then its bundle.json and the manifest name it, and only then do
-    # the old output's files go. An install that fails before then takes
-    # back what it wrote that the folder did not hold (``take_back``,
+    # folder of their own, then its bundle.json, with one record of the runs'
+    # folders all its parts' rows name, and the manifest name it, and only
+    # then do the old output's files go. An install that fails before then
+    # takes back what it wrote that the folder did not hold (``take_back``,
     # test_an_install_that_fails_takes_back_the_parts_it_wrote). A part of
     # the old bundle's name, in the folder a held bundle of the same artifact
     # names, and the bundle.json are written under names of their own, and
-    # each part's record under a name no look reads, and moved over the old
-    # ones once the manifest names the new bundle (``take_back.Written.beside``,
-    # ``take_back.Written.held_back``,
-    # test_a_bundle_whose_manifest_fails_keeps_the_old_bundle_as_it_was).
+    # the record under a name no look reads, and moved over the old ones once
+    # the manifest names the new bundle, the record last, and the record an
+    # older Curio wrote beside such a part goes with its move
+    # (``take_back.Written.beside``, ``take_back.Written.held_back``,
+    # test_a_bundle_whose_manifest_fails_keeps_the_old_bundle_as_it_was,
+    # test_a_look_between_a_bundles_moves_into_place_opens_nothing_of_one_that_fails).
     with output_install_lock(dest):
         parts_dir = dest / "data" / "parts" / parts_folder
         with taken_back_if_it_fails(dest) as written:
+            folders: set[str] = set()
             for part, filename in part_files:
                 part_file = parts_dir / filename
-                dest_file = written.beside(part_file, _decode_sidecar_path)
+                dest_file = written.beside(part_file, _decode_sidecar_path, media_records.record_path)
                 source = part.source_path
 
                 if source is not None and source.is_file():
@@ -567,12 +570,14 @@ def install_computed_bundle_for_node(
                         indent=2,
                     )
                     write_whole(dest_file, lambda f: f.write_text(placeholder, encoding="utf-8"))
-                record = written.held_back(media_records.record_path(part_file))
-                written.open_once_done(part_file, media_records.write_record(dest_file, at=record))
+                # Read with its decode sidecar, which names its columns of JSON.
+                folders |= media_records.folders_in_file(dest_file)
 
             bundle_path = dest / "data" / "bundle.json"
             bundle_text = json.dumps(bundle_spec, indent=2)
             write_whole(written.beside(bundle_path), lambda f: f.write_text(bundle_text, encoding="utf-8"))
+            record = written.held_back(media_records.record_path(bundle_path))
+            written.open_once_done(bundle_path, media_records.write_folders(folders, at=record))
 
             replace_manifest(manifest_obj, dest)
         try:
