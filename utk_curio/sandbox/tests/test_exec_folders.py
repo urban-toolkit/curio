@@ -17,7 +17,14 @@ import time
 
 import pytest
 
-from utk_curio.backend.tests._support.folder_links import Pulled, cannot_list, cannot_look_up, cannot_open, unreadable
+from utk_curio.backend.tests._support.folder_links import (
+    Pulled,
+    cannot_list,
+    cannot_look_up,
+    cannot_open,
+    cannot_remove,
+    unreadable,
+)
 from utk_curio.sandbox.isolation import exec_folders
 
 from .test_isolation_staging import _on_a_thread
@@ -1166,6 +1173,30 @@ def test_a_sweep_holds_a_file_and_gives_it_the_accounts_group_and_mode_counting_
             monkeypatch.setattr(os, "fchmod", refused)
             assert sweep.grouped(held.fileno(), account, 0o600) is False
     assert (mode(), sweep.unread) == (0o640, [3])
+
+
+def test_a_sweeps_removal_counts_what_stays_once_removed_or_names_it_in_stays(tree, monkeypatch):
+    """A sweep's removal of a folder that holds a file it cannot remove,
+    refused, removes the rest and leaves the folder holding that file: it
+    answers False and counts one, as what it could not remove; given
+    *stays*, a list, it puts the folder's name there instead and counts
+    nothing. Once the file can be removed, the removal answers True and
+    counts nothing."""
+    (tree / "base" / "a" / "b" / "g.txt").write_text("goes", encoding="utf-8")
+    sweep, stays = exec_folders.Sweep(), []
+
+    with exec_folders.open_base(tree / "base") as folder:
+        with monkeypatch.context() as refusing:
+            met = cannot_remove(refusing, "f.txt")
+            counted = sweep.removed(folder, "a")
+            left = sorted(_snapshot(tree / "base"))
+            named = sweep.removed(folder, "a", stays=stays)
+        gone = sweep.removed(folder, "a")
+
+    assert met, "the removal met no file it could not remove"
+    assert (counted, left) == (False, ["a", os.path.join("a", "b"), os.path.join("a", "b", "f.txt")])
+    assert (named, stays, gone, sweep.unread) == (False, ["a"], True, [1])
+    assert os.listdir(tree / "base") == []
 
 
 def test_a_folder_is_removed_one_entry_at_a_time_as_it_is_read(tmp_path, monkeypatch):

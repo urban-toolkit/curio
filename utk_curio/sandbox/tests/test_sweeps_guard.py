@@ -2,7 +2,7 @@
 choke point, ``exec_folders.Sweep`` (``isolation/exec_folders.py``): it
 opens, lists, reads the status of, reads, changes and removes what a pass
 goes through, by descriptor, answers what it read, gone or not read, counts
-what it could not read, and lets the pass go on past it.
+what it could not read or remove, and lets the pass go on past it.
 
 :data:`REACH` lists the functions of the reach, by module and name, with
 what each does: the sweep of old runs' folders, the removal of the runs'

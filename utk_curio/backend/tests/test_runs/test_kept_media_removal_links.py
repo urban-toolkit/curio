@@ -12,9 +12,11 @@ read so, and the sweep then keeps it; the sweep goes on past the folder of
 the accounts' folders, an account's media folder, or a folder in it that
 holds runs' folders, a hosted guest's among them, that it cannot open or
 list, keeping the runs' folders it did not list, and past a run's folder it
-cannot remove, keeping it; so does the removal of runs' folders no output
-names any more, past a hosted guest's it cannot read, which keeps a folder
-an output kept on another dataflow names; a link where a dataset's folder of
+cannot look up to remove, keeping it; each removal goes on past a run's
+folder it cannot remove whole, which it counts, and the removal of runs'
+folders no output names any more past a hosted guest's it cannot read,
+which keeps a folder an output kept on another dataflow names; a link where
+a dataset's folder of
 an account's store belongs keeps each of the account's runs' folders, and
 the log names it once; so does each removal keep a run's folder an install
 under way names; a gone run's
@@ -941,14 +943,14 @@ def test_the_sweep_goes_on_when_the_folder_of_the_accounts_cannot_be_listed(conf
     assert gone == 0, gone
 
 
-def test_the_sweep_goes_on_past_a_runs_folder_it_cannot_remove(confined, monkeypatch):
+def test_the_sweep_goes_on_past_a_runs_folder_it_cannot_look_up_to_remove(confined, monkeypatch):
     """Two accounts each hold an old run's folder that no output names, and
     the second the thumbnails of a run whose folder is gone. Swept while the
     first account's run's folder cannot be looked up by its name, refused,
     which its removal asks first, the sweep keeps that folder as it was and
     goes on to the second account, whose run's folder it removes, then to
-    the thumbnails: the gone run's go. Its log says it could not read one
-    folder."""
+    the thumbnails: the gone run's go. Its log says it could not read or
+    remove one folder."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
 
@@ -968,6 +970,51 @@ def test_the_sweep_goes_on_past_a_runs_folder_it_cannot_remove(confined, monkeyp
     assert not os.path.lexists(thumbnails), "the sweep stopped before the thumbnails of a gone run"
     assert warned == [(1,)], f"the sweep's log did not say it could not read one folder: {warned}"
     assert gone == 1, gone
+
+
+#: A file in a folder of a run's folder that the removals cannot remove, in
+#: the test of the removals that go on past a run's folder they cannot
+#: remove whole.
+STUCK = "stuck.bin"
+
+
+@pytest.mark.parametrize("removal", ["sweep", "forget-kept", "forget-unnamed"])
+def test_each_removal_counts_a_runs_folder_it_cannot_remove_whole_and_goes_on(confined, monkeypatch, removal):
+    """Two accounts each hold an old run's folder that no output names, the
+    first's holding a folder with a file in it that cannot be removed,
+    refused. Removed by the sweep of old runs' folders, as the kept outputs
+    that named both go, or as a deleted saved output that recorded the
+    first asks: the first account's run's folder stays as the removal left
+    it, holding that file alone, the removal goes on to the second account,
+    whose run's folder goes, and its log says once that it could not read
+    or remove one thing."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.runs import kept
+
+    own = _an_old_run(_media(), "kept", RUN)
+    others = _an_old_run(media_dirs.media_work_root(OTHER_KEY), "kept", OTHERS_RUN)
+    (own / "frames").mkdir()
+    (own / "frames" / STUCK).write_bytes(b"stays")
+    old = time.time() - 30 * 24 * 3600
+    for path in (own / "frames" / STUCK, own / "frames", own):
+        os.utime(path, (old, old))
+    met = folder_links.cannot_remove(monkeypatch, STUCK, within=own / "frames")
+    remove = {
+        "sweep": kept.sweep_kept_media,
+        "forget-kept": lambda: kept.forget_kept_media(
+            [("a-dataflow", KEY, {RUN}), ("b-dataflow", OTHER_KEY, {OTHERS_RUN})],
+        ),
+        "forget-unnamed": lambda: kept.forget_unnamed_media(KEY, [RUN]),
+    }[removal]
+    warned = []
+    monkeypatch.setattr(kept.log, "warning", lambda message, *args: warned.append(args))
+
+    remove()
+
+    assert met, "the removal met no file it could not remove"
+    assert set(snapshot(own)) == {".", "frames", os.path.join("frames", STUCK)}, snapshot(own)
+    assert os.path.lexists(others) == (removal == "forget-unnamed"), "the removal stopped before the next account"
+    assert warned == [(1,)], f"the removal's log did not say once that it could not remove one thing: {warned}"
 
 
 def test_the_thumbnails_sweep_goes_on_past_a_run_it_cannot_look_up(confined, monkeypatch):

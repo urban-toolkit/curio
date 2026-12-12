@@ -51,8 +51,8 @@ walk open, list, read the status of, read, change and remove what they go
 through by a :class:`Sweep`, as does each walk by :func:`walk`; the folder a
 request's walk starts from is opened by the request, which answers for it
 (``sandbox/tests/test_sweeps_guard.py``). A :class:`Sweep` answers what it
-read, gone or not read, counts what it could not read, and lets the pass go
-on past it.
+read, gone or not read, counts what it could not read or remove, and lets
+the pass go on past it.
 """
 
 from __future__ import annotations
@@ -1524,12 +1524,14 @@ class Sweep:
     :attr:`unread`, so a caller tells a pass that read all it went through
     from one that did not; a link is not counted, as no walk takes one. A
     listing and a walk leave out what they cannot read, with what is in it,
-    and count it the same way. The callers go on to the next entry and the
-    next account, and remove only what the sweep read."""
+    and count it the same way, and a removal counts what stays once removed
+    (:meth:`removed`). The callers go on to the next entry and the next
+    account, and remove only what the sweep read."""
 
     def __init__(self, unread=None):
-        #: How many things the sweep could not read, as a list of one
-        #: number, which a caller may give to count several sweeps together.
+        #: How many things the sweep could not read, or could not remove
+        #: (:meth:`removed`), as a list of one number, which a caller may
+        #: give to count several sweeps together.
         self.unread = [0] if unread is None else unread
 
     def _not_read(self, error):
@@ -1677,13 +1679,18 @@ class Sweep:
             return False
         return changed
 
-    def removed(self, folder, name, *, each=None) -> bool:
+    def removed(self, folder, name, *, each=None, stays=None) -> bool:
         """Whether *name* of *folder* is gone once removed with everything
         in it, wherever it leads (:meth:`Folder.remove`, which calls *each*,
         when given, before each entry in it goes), looked up again
-        (:meth:`status`), as a removal leaves what it cannot remove without
-        raising: False while it stays, and when the removal or the look-up
-        meets an error, which counts as :class:`Sweep` says."""
+        (:meth:`status`): False while it stays, and when the removal or the
+        look-up meets an error, which counts as :class:`Sweep` says. A
+        removal leaves what it cannot remove without raising, an entry in
+        the folder among it, so what stays once removed, as the removal
+        left it, counts one in :attr:`unread` too, as what the sweep could
+        not remove; or, with *stays*, a list, *name* goes there instead, for
+        a caller that says itself why each stays
+        (``account_folders._remove_entries_of``)."""
         try:
             folder.remove(name, each=each)
         except FileNotFoundError:
@@ -1691,7 +1698,15 @@ class Sweep:
         except OSError as error:
             self._not_read(error)
             return False
-        return self.status(folder, name) is GONE
+        found = self.status(folder, name)
+        if found is GONE:
+            return True
+        if found is not NOT_READ:  # it stays: a look-up that failed is counted already
+            if stays is None:
+                self.unread[0] += 1
+            else:
+                stays.append(name)
+        return False
 
     def walked(self, folder, *, budget=None, too_deep_spends=False):
         """*folder* and each folder and regular file below it, every level

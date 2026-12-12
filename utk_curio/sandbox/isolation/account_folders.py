@@ -344,12 +344,13 @@ def _remove_entries_of(folder, owner, done: _Pass, *, prefixes=None, sweep) -> N
     """Remove each entry of *folder* that *owner* owns, of those whose names
     start with *prefixes* when it is given, through *sweep*
     (``exec_folders.Sweep``), and put in the pass's ``not_removed`` each that
-    stays with no error, with why (:func:`_why_it_stays`). Its names are read
-    whole before any goes, so no removal makes the listing skip one. What the
-    sweep cannot list, read or remove it counts, and the pass goes on to the
-    next entry. The pass *done* tells how far it has come between the
-    entries it reads, and between those it removes inside each folder it
-    removes."""
+    stays with no error, with why (:func:`_why_it_stays`), rather than in the
+    sweep's count (``Sweep.removed``'s *stays*). Its names are read whole
+    before any goes, so no removal makes the listing skip one. What the
+    sweep cannot list or read, or meets an error removing, it counts, and
+    the pass goes on to the next entry. The pass *done* tells how far it has
+    come between the entries it reads, and between those it removes inside
+    each folder it removes."""
     with contextlib.closing(sweep.listed(folder)) as listing:
         names = sorted(entry.name for entry in listing)
     for name in names:
@@ -359,10 +360,10 @@ def _remove_entries_of(folder, owner, done: _Pass, *, prefixes=None, sweep) -> N
         status = sweep.status(folder, name)
         if not status or status.st_uid != owner:
             continue  # gone since it was listed, not read now (counted), or another owner's
-        unread = sweep.unread[0]
-        if sweep.removed(folder, name, each=done.tick):
+        stays = []
+        if sweep.removed(folder, name, each=done.tick, stays=stays):
             done.removed += 1
-        elif sweep.unread[0] == unread:
+        elif stays:  # it stays with no error: named with why, not counted
             why = _why_it_stays(folder, name)
             if why is None:
                 done.removed += 1

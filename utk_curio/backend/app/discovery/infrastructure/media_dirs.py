@@ -456,10 +456,12 @@ def forget_kept(user_key: str, names, *, sweep=None) -> None:
     media folder, the hosted guests' folder (:func:`_homes`), each folder of
     runs' folders, the stores' folder and each collection's folder of
     thumbnails. A folder on the way it cannot open or list, a hosted guest's
-    among them, and a run's folder or a folder of thumbnails it cannot
-    remove, count in *sweep* and stay as they are, and the removal goes on to
-    the next guest and the next collection
-    (``test_the_removal_of_runs_folders_goes_on_past_a_hosted_guest_it_cannot_read``).
+    among them, counts in *sweep* and stays as it is, and a run's folder or
+    a folder of thumbnails it cannot remove whole counts there too and stays
+    as the removal left it (``exec_folders.Sweep.removed``); the removal
+    goes on to the next guest and the next collection
+    (``test_the_removal_of_runs_folders_goes_on_past_a_hosted_guest_it_cannot_read``,
+    ``test_each_removal_counts_a_runs_folder_it_cannot_remove_whole_and_goes_on``).
     The thumbnails of each name go from each collection's folder of
     thumbnails it reads, whether or not its run's folder was read."""
     from utk_curio.sandbox.isolation import exec_folders
@@ -842,10 +844,12 @@ def forget_run_folder(account: str, names, *, sweep=None) -> bool:
     everything in it, by descriptor from that media folder, following no
     link (:func:`media_folder`), through *sweep* (``exec_folders.Sweep``,
     one of its own when none is given). Whether it is gone: not while it
-    stays, nor when the media folder, a folder on the way, the removal or
-    the look-up after it meets an error, which *sweep* counts, and the
-    folder is left as the removal left it
-    (``test_the_sweep_goes_on_past_a_runs_folder_it_cannot_remove``)."""
+    stays, which *sweep* counts as what it could not remove, the folder left
+    as the removal left it
+    (``test_each_removal_counts_a_runs_folder_it_cannot_remove_whole_and_goes_on``),
+    nor when the media folder, a folder on the way, the removal or the
+    look-up after it meets an error, which *sweep* counts
+    (``test_the_sweep_goes_on_past_a_runs_folder_it_cannot_look_up_to_remove``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     parts = tuple(names or ())

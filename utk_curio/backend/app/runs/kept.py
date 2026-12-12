@@ -936,10 +936,12 @@ def forget_kept_media(gone) -> None:
     ``exec_folders.Sweep`` (``media_dirs.forget_kept``,
     :func:`_saved_folders`): what it cannot read stays, every folder of an
     account whose records it cannot read whole, or whose store holds a link
-    where a dataset's folder or a record belongs, among it, and the removal
+    where a dataset's folder or a record belongs, among it, a run's folder
+    it cannot remove whole stays as the removal left it, and the removal
     goes on to the next guest and the next account; the log says once how
-    many things it could not read
-    (``test_the_removal_of_runs_folders_goes_on_past_a_hosted_guest_it_cannot_read``)."""
+    many things it could not read or remove
+    (``test_the_removal_of_runs_folders_goes_on_past_a_hosted_guest_it_cannot_read``,
+    ``test_each_removal_counts_a_runs_folder_it_cannot_remove_whole_and_goes_on``)."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.isolation.exec_folders import Sweep
 
@@ -1004,10 +1006,11 @@ def _saved_folders(key, sweep) -> set | None:
 
 def _say_what_was_not_read(sweep) -> None:
     """Log how many things the removal of runs' folders that no output names
-    any more could not read through *sweep*, when it could not read all."""
+    any more could not read or remove through *sweep*, when it could not
+    read or remove all."""
     if sweep.unread[0]:
-        log.warning("The removal of the runs' folders no output names any more could not read %d folder(s) or "
-                    "file(s), and kept what it did not read", sweep.unread[0])
+        log.warning("The removal of the runs' folders no output names any more could not read or remove %d "
+                    "folder(s) or file(s), and kept what it did not read or remove", sweep.unread[0])
 
 
 def forget_unnamed_media(user_key: str, names) -> list:
@@ -1022,8 +1025,9 @@ def forget_unnamed_media(user_key: str, names) -> list:
     be read whole, or its store holds a link where a dataset's folder or a
     record belongs, among it
     (``test_a_deleted_outputs_runs_folders_stay_while_the_accounts_records_cannot_be_read``),
-    and the log says how many things it could not read. The names whose
-    folders it set out to remove."""
+    a run's folder it cannot remove whole stays as the removal left it, and
+    the log says how many things it could not read or remove. The names
+    whose folders it set out to remove."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.isolation.exec_folders import Sweep
 
@@ -1068,9 +1072,12 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
     ``test_the_sweep_goes_on_past_a_hosted_guest_whose_runs_folders_it_cannot_read``,
     ``test_the_sweep_goes_on_when_the_folder_of_the_accounts_cannot_be_listed``);
     so does a run's folder whose removal meets an error
-    (``test_the_sweep_goes_on_past_a_runs_folder_it_cannot_remove``). Each
-    pass that could not read all it went through logs how many things it
-    could not read, the runs' folders' pass then the thumbnails'
+    (``test_the_sweep_goes_on_past_a_runs_folder_it_cannot_look_up_to_remove``),
+    and one it cannot remove whole stays as the removal left it
+    (``test_each_removal_counts_a_runs_folder_it_cannot_remove_whole_and_goes_on``).
+    Each pass that could not read or remove all it went through logs how
+    many things it could not read or remove, the runs' folders' pass then
+    the thumbnails'
     (``test_the_thumbnails_sweep_goes_on_past_a_run_it_cannot_look_up``)."""
     import time
 
@@ -1095,13 +1102,14 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
         if media_dirs.forget_run_folder(account, names, sweep=sweep):
             gone += 1
     if sweep.unread[0]:
-        log.warning("The sweep of the runs' folders could not read %d folder(s) or file(s), and kept what it did "
-                    "not read", sweep.unread[0])
+        log.warning("The sweep of the runs' folders could not read or remove %d folder(s) or file(s), and kept "
+                    "what it did not read or remove", sweep.unread[0])
     thumbnails = Sweep()
     media_dirs.forget_gone_runs_thumbnails(sweep=thumbnails)
     if thumbnails.unread[0]:
-        log.warning("The sweep of the thumbnails could not read %d folder(s) or file(s), and kept the thumbnails "
-                    "of the runs it could not tell were gone", thumbnails.unread[0])
+        log.warning("The sweep of the thumbnails could not read or remove %d folder(s) or file(s), and kept the "
+                    "thumbnails of the runs it could not tell were gone and those it could not remove",
+                    thumbnails.unread[0])
     return gone
 
 

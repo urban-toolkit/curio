@@ -3,9 +3,10 @@ server follows none of them: node code confined as a hosted deployment runs
 it, each account's as a system account of its own, the owner changes and
 second names the server makes, recorded by the file or folder they reached,
 and what a folder holds, read without following a link. Folders that cannot
-be opened or listed, entries whose kind or details cannot be read, and a
-folder or a file that cannot be read whichever way it is reached, for the
-tests of what a walk does not read."""
+be opened or listed, entries whose kind or details cannot be read, a folder
+or a file that cannot be read whichever way it is reached, and a file that
+cannot be removed, for the tests of what a walk does not read or a removal
+does not remove."""
 
 from __future__ import annotations
 
@@ -299,6 +300,28 @@ def cannot_look_up(monkeypatch, name, number=errno.EACCES, *, within=None) -> li
         return looking(folder, entry_name)
 
     monkeypatch.setattr(exec_folders.Folder, "stat_entry", stat_entry)
+    return met
+
+
+def cannot_remove(monkeypatch, name, number=errno.EACCES, *, within=None) -> list:
+    """From now on each file named *name* cannot be removed by its name
+    (``exec_folders.Folder._unlink``, by which a removal takes a file away):
+    the removal raises ``OSError`` *number*, which a removal of the folder
+    that holds it meets and goes on past, leaving the file and the folder;
+    with *within*, a folder's path, only in that folder (:func:`_is_folder`).
+    The paths of the files whose removal was refused, a list that grows as
+    they are."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    unlinking, met = exec_folders.Folder._unlink, []
+
+    def _unlink(folder, entry_name):
+        if entry_name == name and _is_folder(folder.path, within):
+            met.append(folder.at(entry_name))
+            raise OSError(number, os.strerror(number), folder.at(entry_name))
+        return unlinking(folder, entry_name)
+
+    monkeypatch.setattr(exec_folders.Folder, "_unlink", _unlink)
     return met
 
 
