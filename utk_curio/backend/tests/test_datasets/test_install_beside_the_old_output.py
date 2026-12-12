@@ -12,7 +12,9 @@ replaced to name them, and only then do the old output's files go. A reader
 finds the whole old output or the whole new one, and an install that fails
 leaves the old one as it was. The Install of a node's output whose install a
 full disk or an input or output error stops answers 503 in words, and the
-install keeps nothing of the new output.
+install keeps nothing of the new output. One whose dataflow's row SQLite
+cannot write now, after the dataflow lists the output, answers 503 in words
+that say it is listed.
 
 Artifacts are written through the real ``save_to_duckdb``, as node runs write
 them.
@@ -451,6 +453,83 @@ def test_an_install_whose_dataflows_list_cannot_be_written_now_answers_503_and_k
     assert len(stopped) == 1, stopped
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     assert ((folder / manifest["dataFile"]).is_file(), manifest.get("rowCount"), listed()) == (True, 2, False), manifest
+
+    added = client.post(f"/api/dataflows/{project_id}/datasets/install", data=body, headers=auth_headers(bearer))
+
+    assert added.status_code == 200, added.get_data(as_text=True)
+    assert (added.get_json().get("rowCount"), listed()) == (2, True), added.get_json()
+
+
+#: How SQLite refuses a write, word for word as SQLite says it, asked of
+#: SQLite itself, and what an Install that meets it answers: a database with
+#: no room left and a disk that fails a write, which say the write could not
+#: be made now (``extensions.DATABASE_NOT_WRITTEN_NOW``), and a database
+#: opened read-only.
+SQLITE_REFUSALS = [
+    ("database or disk is full", 503),
+    ("disk I/O error", 503),
+    ("attempt to write a readonly database", 500),
+]
+
+
+@pytest.mark.parametrize(("words", "status"), SQLITE_REFUSALS, ids=["full", "disk-io", "read-only"])
+def test_an_install_whose_dataflows_row_sqlite_refuses_answers_503_where_it_cannot_be_written_now_else_500(
+    client, user_and_token, monkeypatch, words, status,
+):
+    """The Install of a node's output, a list of two rows, whose install is
+    made and whose dataflow lists it, and whose write of the dataflow's row,
+    its updated date, which follows, SQLite then refuses for no room or an
+    input or output error, answers 503 in words that say the output is
+    listed in this dataflow, that the dataflow's updated date could not be
+    written now, and SQLite's reason. A refusal of any other kind, as of a
+    database opened read-only, answers 500 with SQLite's error, as before.
+    Either way the dataflow lists the output, and the store holds it whole,
+    its rows counted; the same Install made again answers 200."""
+    import sqlite3
+
+    from sqlalchemy.exc import OperationalError
+
+    from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
+    from utk_curio.backend.app.projects import repositories as projects_repositories
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
+
+    user, bearer = user_and_token
+    project_id = create_project(client, bearer, name="Stops")
+    dataset_id = computed_dataset_id(NODE, project_id)
+    folder = dataset_dir(_user_dir_key(user), f"{dataset_id}@1")
+    art_id = store_sandbox_artifact(ROWS, node_id=NODE)
+    body = json.dumps({"datasetId": dataset_id, "nodeTitle": "Stops", "sourceItem": {
+        "id": dataset_id, "origin": "computed", "uri": f"curio://outputs/{art_id}",
+        "producerNodeId": NODE, "format": "json", "title": "Stops",
+    }})
+
+    def listed() -> bool:
+        return dataset_id in {ref.get("datasetId") for ref in InstalledDatasetRepository(user).list_refs(project_id)}
+
+    writes = projects_repositories.upsert_project
+    refused_rows: list = []
+
+    def row_refused(*_args, **kwargs):
+        """The write of the dataflow's row, which SQLite refuses with
+        *words*, raised as SQLAlchemy raises SQLite's error at a write."""
+        error = OperationalError("UPDATE project SET spec_revision=? WHERE project.id = ?",
+                                 (2, kwargs.get("project_id")), sqlite3.OperationalError(words))
+        refused_rows.append((kwargs.get("project_id"), str(error)))
+        raise error
+
+    monkeypatch.setattr(projects_repositories, "upsert_project", row_refused)
+
+    refused = client.post(f"/api/dataflows/{project_id}/datasets/install", data=body, headers=auth_headers(bearer))
+
+    assert [at for at, _said in refused_rows] == [project_id], "the Install never came to write the dataflow's row"
+    listed_words = f"Stops is listed in this dataflow, but the dataflow's updated date could not be written now: {words}."
+    assert (refused.status_code, refused.get_json()) == (
+        status, {"error": listed_words if status == 503 else refused_rows[0][1]},
+    ), refused.get_data(as_text=True)
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    assert ((folder / manifest["dataFile"]).is_file(), manifest.get("rowCount"), listed()) == (True, 2, True), manifest
+    monkeypatch.setattr(projects_repositories, "upsert_project", writes)
 
     added = client.post(f"/api/dataflows/{project_id}/datasets/install", data=body, headers=auth_headers(bearer))
 

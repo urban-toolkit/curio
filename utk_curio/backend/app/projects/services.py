@@ -13,7 +13,9 @@ from typing import Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-from utk_curio.backend.extensions import db
+from sqlalchemy.exc import OperationalError
+
+from utk_curio.backend.extensions import database_not_written_now, db
 from utk_curio.backend.app.collaboration import dataflow_docs, owner_calls
 from utk_curio.backend.app.projects import concurrency
 from utk_curio.backend.app.projects import repositories as repo
@@ -38,6 +40,17 @@ class ProjectError(Exception):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
         self.status = status
+
+
+class RowNotWrittenNow(OperationalError):
+    """SQLite refusing the write of a dataflow's row, its updated date, for
+    no room or an input or output error (``extensions.database_not_written_now``),
+    after the dataflow's list of its datasets is written
+    (:func:`mutate_dataflow_datasets`): the list is written, the row is not.
+    It is the error SQLAlchemy raised, with its statement, parameters and
+    SQLite's error, so a caller that does not ask for it meets what it met
+    before; the Data Catalog's add answers it with 503 in words
+    (``mutations._row_written_now``)."""
 
 
 def shipped_dataflow_paths() -> Dict[str, Path]:
@@ -1694,7 +1707,9 @@ def mutate_dataflow_datasets(user, project_id: str, mutate, *, cleanup: bool = F
     every client save, which would immediately undo the very refs being
     written here. Skips the manifest rewrite — the manifest carries
     outputs/name/description only. Returns the resulting spec, or ``None``
-    when the project has no spec on disk.
+    when the project has no spec on disk. The row is written after the
+    list: where SQLite refuses it for no room or an input or output error,
+    the list stays written and :class:`RowNotWrittenNow` is raised.
 
     A hosted guest's change is made to their own copy of the dataflow
     (``visitor_copies.py``), made on this first write, and writes no row: the
@@ -1719,15 +1734,23 @@ def mutate_dataflow_datasets(user, project_id: str, mutate, *, cleanup: bool = F
         return None
     spec, changed = result
     if changed:
-        repo.upsert_project(
-            user_id=user.id,
-            name=project.name,
-            folder_path=str(storage.project_dir(ukey, project_id)),
-            description=project.description,
-            thumbnail_accent=project.thumbnail_accent,
-            project_id=project_id,
-        )
-        db.session.commit()
+        try:
+            repo.upsert_project(
+                user_id=user.id,
+                name=project.name,
+                folder_path=str(storage.project_dir(ukey, project_id)),
+                description=project.description,
+                thumbnail_accent=project.thumbnail_accent,
+                project_id=project_id,
+            )
+            db.session.commit()
+        except OperationalError as exc:
+            if database_not_written_now(exc) is None:
+                raise
+            # The list is written and the row is not: the row's write is
+            # rolled back, and the caller is told which write it was.
+            db.session.rollback()
+            raise RowNotWrittenNow(exc.statement, exc.params, exc.orig) from exc
     return spec
 
 

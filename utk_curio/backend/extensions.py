@@ -178,6 +178,25 @@ def commit_with_retry(apply_changes, attempts: int = _WRITE_CONFLICT_ATTEMPTS):
     return retry_on_write_conflict(_apply_and_commit, attempts=attempts)
 
 
+# ---------------------------------------------------------------------------
+# Writes SQLite could not make now
+# ---------------------------------------------------------------------------
+
+#: What SQLite says of a write it could not make now, word for word as SQLite
+#: gives it: no room for the database, on its disk or within its size limit
+#: (``SQLITE_FULL``), and an input or output error on its disk
+#: (``SQLITE_IOERR``).
+DATABASE_NOT_WRITTEN_NOW = frozenset({"database or disk is full", "disk I/O error"})
+
+
+def database_not_written_now(exc: BaseException) -> str | None:
+    """SQLite's words where *exc* is SQLite refusing a write it could not
+    make now (:data:`DATABASE_NOT_WRITTEN_NOW`), as SQLAlchemy raises it
+    (SQLite's error its ``orig``) or as SQLite does; None for any other."""
+    words = str(getattr(exc, "orig", exc))
+    return words if words in DATABASE_NOT_WRITTEN_NOW else None
+
+
 # The app's Flask-SocketIO server, made by init_socketio(app) for every backend:
 # the collaboration room and each open dataflow's doc (app/collaboration/)
 # travel over it.

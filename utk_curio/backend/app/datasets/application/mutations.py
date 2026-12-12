@@ -182,6 +182,26 @@ def _written_now(title: str, *, kept: str | None = None):
         raise DatasetCatalogError(f"{words} {kept}" if kept else words, 503) from exc
 
 
+@contextlib.contextmanager
+def _row_written_now(listed: str):
+    """An add's write of the dataflow's list of its datasets, after which
+    the dataflow's row takes its updated date: where SQLite refuses the
+    row's write for no room or an input or output error, the list written
+    (``projects.services.RowNotWrittenNow``), the add answers 503 in words
+    that say *listed*, that the dataflow's updated date could not be written
+    now, and SQLite's reason. Any other error is raised as it is."""
+    from utk_curio.backend.app.projects.services import RowNotWrittenNow
+    from utk_curio.backend.extensions import database_not_written_now
+
+    try:
+        yield
+    except RowNotWrittenNow as exc:
+        reason = database_not_written_now(exc)
+        raise DatasetCatalogError(
+            f"{listed}, but the dataflow's updated date could not be written now: {reason}.", 503,
+        ) from exc
+
+
 def _publish_data(
     dest: Path, file_name: str, local_path: Path, bundle_files: list[tuple[Path, Path]] | None,
     held_json: bytes | None, *, live: bool,
@@ -1298,7 +1318,11 @@ class CatalogMutations:
         # 503 in the words of an install that could not be made now, and
         # keeps the dataset whole in the store, as a play's install leaves an
         # output: the next add finds it there and lists it (``_written_now``).
-        with _written_now(item.get("title") or item["id"], kept=_KEPT_UNLISTED):
+        # The dataflow's row, written after its list, that SQLite cannot
+        # write now answers 503 too, in words that say the dataset is listed
+        # (``_row_written_now``).
+        title = item.get("title") or item["id"]
+        with _written_now(title, kept=_KEPT_UNLISTED), _row_written_now(f"{title} is listed in this dataflow"):
             self.installed.mutate_refs(
                 dataflow_id,
                 lambda refs: [r for r in refs if r.get("datasetId") != item["id"]] + [ref],
@@ -1692,10 +1716,13 @@ class CatalogMutations:
         name the group as its card does, say it could not be added now, and
         why, and that its layers are in the store but not yet listed in this
         dataflow (:func:`_written_now`, :data:`_KEPT_LAYERS_UNLISTED`): the
-        next add of the group finds them there and lists them. The
-        collections their rows name are listed after them
-        (:meth:`_list_collections_named`), and a member with no folder in
-        the store is added after them, as an add of it alone adds it."""
+        next add of the group finds them there and lists them. Where SQLite
+        refuses so the write of the dataflow's row, its updated date, which
+        follows that list, the add answers 503 in words that say its layers
+        are listed (:func:`_row_written_now`). The collections their rows name are
+        listed after them (:meth:`_list_collections_named`), and a member
+        with no folder in the store is added after them, as an add of it
+        alone adds it."""
         from utk_curio.backend.app.datasets.domain.layer_group import group_base_title, sort_group_members
         from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.datasets.install.installer import TRIES
@@ -1744,9 +1771,12 @@ class CatalogMutations:
         if refs:
             # A list the dataflow cannot write now, as on a full disk, refuses
             # the add with 503, in words that name the group as its card
-            # does, and keeps the copies whole in the store (``_written_now``).
+            # does, and keeps the copies whole in the store (``_written_now``);
+            # so does a row SQLite cannot write now, the list written
+            # (``_row_written_now``).
             title = group_base_title(sort_group_members(members), group_id)
-            with _written_now(title, kept=_KEPT_LAYERS_UNLISTED):
+            listed = f"The layers of {title} are listed in this dataflow"
+            with _written_now(title, kept=_KEPT_LAYERS_UNLISTED), _row_written_now(listed):
                 self.installed.mutate_refs(
                     dataflow_id, lambda current: [r for r in current if r.get("datasetId") not in ids] + refs,
                 )

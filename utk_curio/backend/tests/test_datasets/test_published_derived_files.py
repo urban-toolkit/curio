@@ -57,7 +57,9 @@ the colour its code names and returns the row it derived, as
   then finds no room, or meets an input or output error, answers 503 in
   words that name the group, say why, and say its layers are in the store
   but not yet listed; the store keeps both copies whole, and the add again
-  lists both, from those copies;
+  lists both, from those copies; one whose write of the dataflow's row, its
+  updated date, SQLite then refuses for no room answers 503 in words that
+  say the group's layers are listed, and the dataflow lists both;
 - an owner's Apply that finds no room for what a dataset's rows need, while
   her Apply of the same dataset to another dataflow of hers starts, answers
   503, and the second answers 200 and lists the dataset, which her store
@@ -1635,6 +1637,52 @@ def test_an_add_of_a_layer_group_whose_dataflows_list_cannot_be_written_now_answ
 
     assert (again.status, _listed_in(bobs, project_id) & set(LAYERS)) == (200, set(LAYERS)), again
     assert [_whole_layer(folder) for folder in folders] == kept, "the add again copied a layer anew"
+
+
+def test_an_add_of_a_layer_group_whose_dataflows_row_cannot_be_written_now_answers_503_and_lists_its_layers(
+    client, people, monkeypatch,
+):
+    """bob adds a group of two layers the shared catalog holds to a dataflow
+    of his. His store receives both layers' folders and the dataflow lists
+    both, and then SQLite refuses the write of the dataflow's row, its
+    updated date, for no room: the add answers 503 in words that say the
+    group's layers, the group named as its card names it, are listed in this
+    dataflow, that its updated date could not be written now, and SQLite's
+    reason. The dataflow lists both layers, and his store holds each whole."""
+    import sqlite3
+
+    from sqlalchemy.exc import OperationalError
+
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.projects import repositories as projects_repositories
+
+    _two_layers(people.catalog)
+    project_id = create_project(client, people.tokens["bob"], name="Bob's layers")
+    bobs = _key(people.bob)
+    card = client.get(f"/api/datasets/{LAYER_GROUP}", headers=auth_headers(people.tokens["bob"]))
+    assert card.status_code == 200, card.get_data(as_text=True)
+    refused_rows = []
+
+    def row_refused(*_args, **kwargs):
+        """The write of the dataflow's row, which SQLite refuses for no room,
+        raised as SQLAlchemy raises SQLite's error at a write."""
+        refused_rows.append(kwargs.get("project_id"))
+        raise OperationalError("UPDATE project SET spec_revision=? WHERE project.id = ?",
+                               (2, kwargs.get("project_id")), sqlite3.OperationalError("database or disk is full"))
+
+    monkeypatch.setattr(projects_repositories, "upsert_project", row_refused)
+
+    added = _answer(client.post(f"/api/dataflows/{project_id}/datasets/install",
+                                data=json.dumps({"datasetId": LAYER_GROUP}),
+                                headers=auth_headers(people.tokens["bob"])))
+
+    assert refused_rows == [project_id], "the add never came to write the dataflow's row"
+    assert (added.status, added.said) == (503, (
+        f"The layers of {card.get_json()['title']} are listed in this dataflow, but the dataflow's updated date "
+        "could not be written now: database or disk is full."
+    )), added
+    assert _listed_in(bobs, project_id) & set(LAYERS) == set(LAYERS)
+    assert None not in [_whole_layer(dataset_dir(bobs, f"{layer}@1")) for layer in LAYERS]
 
 
 def _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind: str) -> SimpleNamespace:
