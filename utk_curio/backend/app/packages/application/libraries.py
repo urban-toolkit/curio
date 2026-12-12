@@ -40,6 +40,7 @@ from utk_curio.backend.app.packages.repositories.store import (
     _user_key_segment,
     _users_base,
     list_user_packages,
+    package_dir,
 )
 from utk_curio.backend.app.packages.domain.manifest import ManifestError
 from utk_curio.backend.app.packages.infrastructure import (
@@ -536,17 +537,26 @@ def give_way_after_a_removal(user_key: str) -> list[str]:
         return []
 
 
-def node_libraries_of(user_key: str, dir_name: str) -> set[str]:
+def node_libraries_of(user_key: str, dir_name: str, *, strict: bool = False) -> set[str]:
     """The libraries the install of *dir_name*, in *user_key*'s store, put
     where node code imports from: those its manifest declares, when they go
     there (``backend_runtime.dep_destinations``, ``host`` or ``both``). A
     package whose libraries go to its own overlay alone loses them with its
     backend residue, and none of them is anywhere else. Empty when the store
-    holds no copy of it that reads. Read before the package's files go, for
-    :func:`take_back_after_a_removal`."""
-    manifest = packages_store_reads._read_manifest(user_key, dir_name)
-    if manifest is None:
-        return set()
+    holds no copy of it that reads; with *strict*, only when it holds no
+    copy, and a copy whose manifest does not read raises (``ValueError``,
+    ``OSError``), since its libraries may be any
+    (``prune.prune_unreferenced_packages``). Read before the package's files
+    go, for :func:`take_back_after_a_removal`."""
+    if strict:
+        folder = package_dir(user_key, dir_name)
+        if not folder.is_dir():
+            return set()
+        manifest = load_package_manifest(folder)
+    else:
+        manifest = packages_store_reads._read_manifest(user_key, dir_name)
+        if manifest is None:
+            return set()
     destination, _reason = packages_backend_runtime.dep_destinations(manifest)
     if destination not in ("host", "both"):
         return set()

@@ -815,6 +815,43 @@ class TestAPruneWhoseHoldCannotBeTaken:
         lock.rmdir()
 
 
+class TestAPruneOfAPackageWhoseLibrariesDoNotRead:
+    """A candidate of the prune whose manifest does not read may have any
+    libraries where node code imports from, so it is not pruned as one with
+    none: it stays whole, with its defaults entry, for a later removal."""
+
+    def test_it_stays_whole_until_its_manifest_reads(
+        self, in_process, launch_tree, install_package, manifest_dict, pip_that_installs, uninstall_calls,
+        client, user_and_token,
+    ):
+        from utk_curio.backend.app.packages.application import prune
+        from utk_curio.backend.app.packages.repositories import defaults as defaults_io
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        user_key, _token = envs._the_account_of(user_and_token)
+        manifest = install_package(user_key, manifest_dict(PROBE, python_deps={LIBRARY: ""})).manifest
+        provisioning.provision_python_deps(user_key, manifest.dir_name, manifest)
+        assert LIBRARY in pip_that_installs, "the install never ran pip"
+        defaults_io.add_to_defaults(user_key, manifest.dir_name)
+        written = package_dir(user_key, manifest.dir_name) / "manifest.json"
+        readable = written.read_bytes()
+        written.write_text("{", encoding="utf-8")
+
+        result = prune.prune_unreferenced_packages(user_key, [manifest.dir_name])
+
+        assert result == {"pruned": set(), "removedFromDefaults": set()}, result
+        assert package_dir(user_key, manifest.dir_name).is_dir(), "the prune took a package it could not read"
+        assert manifest.dir_name in defaults_io.load_defaults(user_key)
+        assert uninstall_calls == []
+        written.write_bytes(readable)
+
+        result = prune.prune_unreferenced_packages(user_key, [manifest.dir_name])
+
+        assert result == {"pruned": {manifest.dir_name}, "removedFromDefaults": {manifest.dir_name}}, result
+        assert uninstall_calls == [("host", [LIBRARY], None)], (
+            f"the prune did not take back {LIBRARY}, which only the pruned package asked for: {uninstall_calls}")
+
+
 class TestAGuestPackagesTakeOff:
     """A start takes off the shared guest's account what ``--guest-packages``
     gave it and no longer names: the store copy, then the defaults entry.

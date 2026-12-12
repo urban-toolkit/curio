@@ -64,6 +64,10 @@ def prune_unreferenced_packages(
     ``pruned``, for a later removal (``TestARemovalWhoseLibrariesCannotBeLocked``),
     and each with none is pruned all the same, with nothing to take back
     after it (``test_left_behind.py``'s ``TestAPruneWhoseHoldCannotBeTaken``).
+    A candidate whose manifest does not read may have any libraries there,
+    so it stays whole too, with its defaults entry, and is left out of
+    ``pruned`` (``test_left_behind.py``'s
+    ``TestAPruneOfAPackageWhoseLibrariesDoNotRead``).
 
     Returns ``{"pruned": <dirs>, "removedFromDefaults": <dirs>}``.
     """
@@ -82,13 +86,15 @@ def prune_unreferenced_packages(
     pruned: set[str] = set()
     removed_from_defaults: set[str] = set()
     # Each package's libraries, read BEFORE its files go, for the hold below
-    # and the sweep after the loop.
+    # and the sweep after the loop. One whose libraries do not read may have
+    # any, so it stays whole for a later removal.
     pruned_libraries: dict[str, set[str]] = {}
-    for dn in unreferenced:
+    for dn in sorted(unreferenced):
         try:
-            pruned_libraries[dn] = packages_libraries.node_libraries_of(user_key, dn)
-        except Exception:  # noqa: BLE001 — keep prune resilient
-            pruned_libraries[dn] = set()
+            pruned_libraries[dn] = packages_libraries.node_libraries_of(user_key, dn, strict=True)
+        except Exception as exc:  # noqa: BLE001 — keep prune resilient
+            log.warning("prune: the libraries of %s could not be read, and it stays: %s", dn, exc)
+    unreferenced = {dn for dn in unreferenced if dn in pruned_libraries}
     with contextlib.ExitStack() as held:
         took_the_hold = True
         try:
