@@ -35,7 +35,7 @@ from utk_curio.backend.app.datasets.domain.constants import (
     account_folder_origin,
     is_layer_group_id,
 )
-from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError, ListedNotDated
 from utk_curio.backend.app.datasets.infrastructure.data_size import data_size_bytes
 from utk_curio.backend.app.datasets.infrastructure.file_meta import (
     JsonTooLarge,
@@ -189,7 +189,8 @@ def _row_written_now(listed: str):
     row's write for no room or an input or output error, the list written
     (``projects.services.RowNotWrittenNow``), the add answers 503 in words
     that say *listed*, that the dataflow's updated date could not be written
-    now, and SQLite's reason. Any other error is raised as it is."""
+    now, and SQLite's reason (``ListedNotDated``: the dataset is added). Any
+    other error is raised as it is."""
     from utk_curio.backend.app.projects.services import RowNotWrittenNow
     from utk_curio.backend.extensions import database_not_written_now
 
@@ -197,9 +198,7 @@ def _row_written_now(listed: str):
         yield
     except RowNotWrittenNow as exc:
         reason = database_not_written_now(exc)
-        raise DatasetCatalogError(
-            f"{listed}, but the dataflow's updated date could not be written now: {reason}.", 503,
-        ) from exc
+        raise ListedNotDated(f"{listed}, but the dataflow's updated date could not be written now: {reason}.") from exc
 
 
 def _publish_data(

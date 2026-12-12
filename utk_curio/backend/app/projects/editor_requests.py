@@ -30,7 +30,9 @@ says what is asked and what her Apply does (:data:`KINDS`):
   agents end the wait of a node whose source is the item (an editor's pick on
   a Dataset Finder's card). A request whose asker no longer edits the
   dataflow goes, with the reason. One the kind cannot apply stays in her
-  review, with the reason.
+  review, with the reason; one whose item the kind added though the
+  dataflow's updated date could not be written now goes as one applied, in
+  words that say so.
 * :func:`dismiss`, the owner's alone, drops the request, and tells what
   registered for it (:func:`when_dismissed`): the agents end the wait of a
   node whose source was the item, saying she declined it.
@@ -78,9 +80,11 @@ STORE_MOVED = "store-moved"
 #: may be done later, as the Data Catalog's routes answer it: a copy whose
 #: read of the rows cannot be made now, whose sandbox could not be asked, or
 #: that found no room or met an input or output error
-#: (``carry.FilesNotCopied``), and an add whose dataflow's list could not be
-#: written now (``mutations._written_now``). An Apply the kind refuses with
-#: such an error answers it too (:func:`apply`).
+#: (``carry.FilesNotCopied``), an add whose dataflow's list could not be
+#: written now (``mutations._written_now``), and one whose dataflow lists the
+#: dataset but whose updated date could not be (``ListedNotDated``). An Apply
+#: the kind refuses with such an error answers it too, and so does one whose
+#: item the kind added all the same (:func:`apply`).
 NOT_NOW = 503
 
 #: Each kind of request, by the name its routes give it, and the module that
@@ -503,7 +507,11 @@ def apply(user, project_id: str, kind_name: str, request_id: str) -> dict[str, A
     done now, and what this Apply did stays or goes as the kind's Apply says
     (``packages/application/editor_requests.apply``,
     ``datasets/application/editor_requests.apply``): a dataset's keeps the
-    folders it copied whole where only its add to the dataflow failed."""
+    folders it copied whole where only its add to the dataflow failed. One
+    whose item the kind added though its Apply raised (``kind.added_anyway``:
+    a dataset the dataflow lists whose updated date could not be written now)
+    has left her review as an Apply that lands leaves it, and what that tells
+    is told; it answers 503 in the kind's words, which say so."""
     kind = kind_of(kind_name)
     flow = Dataflow(user, project_id, kind.ITEMS)
     _owners_alone(flow)
@@ -523,6 +531,12 @@ def apply(user, project_id: str, kind_name: str, request_id: str) -> dict[str, A
     try:
         outcome = kind.apply(flow, request)
     except Exception as exc:
+        if _added_anyway(kind, exc):
+            # Its item is in the dataflow: the request has left her review,
+            # as an Apply that lands leaves it, and what one tells is told.
+            _tell_what_was_applied(flow)
+            _tell_the_room(flow.project_id, kind_name)
+            raise RequestError(str(exc), NOT_NOW) from exc
         _put_back(flow, request)
         _tell_the_room(flow.project_id, kind_name)
         reason = kind.refusal(exc)
@@ -668,6 +682,13 @@ def _put_back(flow: Dataflow, request: dict[str, Any]) -> None:
             requests.append(request)
             requests.sort(key=lambda r: str(r.get("requestedAt") or ""))
             _write(flow.owner_key, flow.project_id, requests)
+
+
+def _added_anyway(kind, exc: Exception) -> bool:
+    """Whether the kind *kind*'s Apply that raised *exc* added its item all
+    the same (its ``added_anyway``; a kind with none never does)."""
+    added_anyway = getattr(kind, "added_anyway", None)
+    return bool(added_anyway is not None and added_anyway(exc))
 
 
 def _still_editing(flow: Dataflow, request: dict[str, Any]) -> bool:

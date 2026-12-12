@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from utk_curio.backend.app.datasets.domain.constants import is_layer_group_id
-from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError, ListedNotDated
 from utk_curio.backend.app.projects.editor_requests import Asked
 
 logger = logging.getLogger(__name__)
@@ -254,7 +254,9 @@ def apply(flow, request: dict[str, Any]) -> dict[str, Any]:
     go, the dataset is added to the dataflow as her Add to project adds it,
     as her change. Where it cannot be added, what this Apply copied stays in
     her store, whole and unlisted: once the locks are let go, another action
-    may have found it there."""
+    may have found it there. Where the dataflow lists it and only its
+    updated date could not be written now, the add's error says so, and the
+    dataset is added (:func:`added_anyway`)."""
     from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
     from utk_curio.backend.app.datasets.install import carry
@@ -315,6 +317,13 @@ def refusal(exc: Exception) -> str | None:
     if isinstance(exc, (DiscoveryError, ValueError)):
         return str(exc)
     return None
+
+
+def added_anyway(exc: Exception) -> bool:
+    """Whether an Apply that raised *exc* added its dataset all the same:
+    the dataflow lists it, and only the dataflow's updated date could not be
+    written now (``ListedNotDated``), in words that say so."""
+    return isinstance(exc, ListedNotDated)
 
 
 def _copy(from_key: str, to_key: str, dir_name: str, *, held: frozenset[Path]) -> Path | None:

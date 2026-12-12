@@ -68,7 +68,10 @@ the colour its code names and returns the row it derived, as
   folder is copied answers 503, in words that say it is in her store but not
   yet listed, and her store keeps the copy whole, with its index row,
   unlisted; her Apply again answers 200 and lists it, from that copy and that
-  row;
+  row; one whose dataflow lists the dataset and whose updated date SQLite
+  then refuses for no room answers 503 in words that say it is listed and
+  why the date was not written, and its request leaves her review as an
+  Apply that lands leaves it;
 - an open whose copy of a dataset cut short in the store cannot be removed
   says why that dataset did not come;
 - unpublishing leaves the publisher's newer output in her store as it is.
@@ -2150,6 +2153,72 @@ def test_an_apply_whose_dataset_cannot_be_listed_keeps_its_whole_copy_in_her_sto
     assert (folder_links.inodes(hers), row.id, row.dataset_id) == kept, (
         "her Apply again copied the table anew, or wrote its index row anew"
     )
+
+
+def test_an_apply_whose_dataflows_updated_date_cannot_be_written_now_says_it_is_listed_and_leaves_her_review(
+    file_db_app, db, monkeypatch,
+):
+    """bob, invited to edit a dataflow of alice's, asks her to add a table he
+    uploaded. Her Apply copies the table into her store and her dataflow
+    lists it, and then SQLite refuses the write of the dataflow's row, its
+    updated date, for no room: the Apply answers 503 in words that say the
+    table is listed in this dataflow, that the dataflow's updated date could
+    not be written now, and SQLite's reason, and in none that say the table
+    could not be added. Her dataflow lists the table, and the request has
+    left her review as an Apply that lands leaves it, what such an Apply
+    tells told once."""
+    import sqlite3
+
+    from sqlalchemy.exc import OperationalError
+
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
+    from utk_curio.backend.app.projects import repositories as projects_repositories
+
+    alice_sign_in = "alice-sign-in-for-a-listed-table"
+    alice, _bob = _account(db, "alice", alice_sign_in), _account(db, "bob")
+    client = file_db_app.test_client()
+    uploaded = client.post(
+        "/api/datasets/import", headers={"Authorization": f"Bearer {TOKENS['bob']}"},
+        data={"file": (io.BytesIO(b"tree,height\noak,12\n"), "trees.csv"), "title": "Street trees"},
+        content_type="multipart/form-data",
+    )
+    assert (uploaded.status_code, uploaded.get_json().get("title")) == (201, "Street trees"), (
+        uploaded.get_data(as_text=True)
+    )
+    dataset_id = uploaded.get_json()["id"]
+    flow = create_project(client, alice_sign_in, name="Street trees")
+    access.add_editor(alice, flow, "bob")
+    asked = client.post(f"/api/dataflows/{flow}/datasets/requests", json={"datasetId": dataset_id},
+                        headers=auth_headers(TOKENS["bob"]))
+    assert asked.status_code == 201, asked.get_data(as_text=True)
+    request = asked.get_json()["request"]
+    told: list = []
+    monkeypatch.setattr(projects_editor_requests, "_applied_hooks", list(projects_editor_requests._applied_hooks))
+    projects_editor_requests.when_applied(lambda owner_key, project_id: told.append((owner_key, project_id)))
+    refused_rows: list = []
+
+    def row_refused(*_args, **kwargs):
+        """The write of the dataflow's row, which SQLite refuses for no room,
+        raised as SQLAlchemy raises SQLite's error at a write."""
+        refused_rows.append(kwargs.get("project_id"))
+        raise OperationalError("UPDATE project SET spec_revision=? WHERE project.id = ?",
+                               (2, kwargs.get("project_id")), sqlite3.OperationalError("database or disk is full"))
+
+    monkeypatch.setattr(projects_repositories, "upsert_project", row_refused)
+
+    applied = _answer(client.post(f"/api/dataflows/{flow}/datasets/requests/{request['proposalId']}/apply",
+                                  headers=auth_headers(alice_sign_in)))
+
+    assert refused_rows == [flow], "the Apply never came to write the dataflow's row"
+    assert (applied.status, applied.said) == (503, (
+        "Street trees is listed in this dataflow, but the dataflow's updated date could not be written now: "
+        "database or disk is full."
+    )), applied
+    assert dataset_id in _listed_in(_key(alice), flow)
+    waiting = client.get(f"/api/dataflows/{flow}/datasets/requests", headers=auth_headers(alice_sign_in))
+    assert (waiting.status_code, waiting.get_json()["requests"]) == (200, []), waiting.get_data(as_text=True)
+    assert told == [(_key(alice), flow)], "what an Apply that lands tells was not told once"
 
 
 def test_an_open_whose_cut_short_copy_cannot_be_removed_says_why(client, people, monkeypatch):
