@@ -2050,7 +2050,9 @@ def save_dataset_parquet(output, kind):
     A table it could not write now, out of room or for an input or output
     error, is not saved and is said in the words of a node's output not
     written now (``codec.TableNotWritten``), whether DuckDB writes it or,
-    for a geo table, Arrow. DuckDB spills beside the file, in
+    for a geo table, Arrow. A save that fails, for that or another error,
+    keeps nothing: what it wrote of the table and of its sidecar goes as it
+    fails. DuckDB spills beside the file, in
     ``<file>.spill``, and the write holds the store's connection while it
     may, as :func:`save_to_duckdb`'s does: the store's sweep leaves that
     folder while the write goes on, and removes one a process stopped as
@@ -2072,6 +2074,7 @@ def save_dataset_parquet(output, kind):
     rand = hashlib.sha256(os.urandom(8)).digest()[:4].hex()
     filename = f"{timestamp}_{rand}_output.parquet"
     full_path = data_dir / filename
+    sidecar = data_dir / (filename + PARQUET_DECODE_SIDECAR_SUFFIX)
 
     try:
         if is_geospatial_frame(output):
@@ -2100,11 +2103,14 @@ def save_dataset_parquet(output, kind):
         # columns reload as JSON strings instead of the original objects. (Distinct
         # from file_meta's ``.meta.json`` counts sidecar so neither clobbers the other.)
         if meta_json:
-            (data_dir / (filename + PARQUET_DECODE_SIDECAR_SUFFIX)).write_text(
-                meta_json, encoding="utf-8"
-            )
+            sidecar.write_text(meta_json, encoding="utf-8")
         return filename
     except Exception as exc:
+        # A failed save keeps nothing: what it wrote of the table, or of its
+        # sidecar, before it failed goes now, not at the store's sweep.
+        for written in (full_path, sidecar):
+            with contextlib.suppress(OSError):
+                written.unlink()
         print(f"[save_dataset_parquet] Could not save dataset file: {exc}", file=sys.stderr)
         return None
 

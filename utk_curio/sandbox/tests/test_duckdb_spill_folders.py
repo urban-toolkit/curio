@@ -46,7 +46,8 @@ them, and 500 for a write refused its folder's permissions. A node's geo
 table, which Arrow writes, answers alike when Arrow's write of it fails so
 (``codec._write_geo_parquet``). A table saved into the shared data folder
 (``parsers.save_dataset_parquet``) is not saved, and is said in those words,
-whether DuckDB or, for a geo table, Arrow writes it.
+whether DuckDB or, for a geo table, Arrow writes it. A save there that fails
+after it wrote part of a file, for that or another error, keeps nothing of it.
 """
 from __future__ import annotations
 
@@ -662,3 +663,96 @@ def test_a_geo_table_the_shared_data_folder_refuses_for_another_error_is_said_in
         "[save_dataset_parquet] Could not save dataset file: "
         f"[Errno {number}] Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}\n",
     )
+
+
+#: Each write of a save into the shared data folder that fails after it wrote
+#: part of its file (``parsers.save_dataset_parquet``): DuckDB's of a table,
+#: Arrow's of a geo table, and the write of the sidecar that decodes a
+#: table's object columns, each out of room and for another error, a file
+#: grown past the largest size it may have.
+PARTIAL_SAVES = [
+    pytest.param(where, error, id=f"{where}-{error}")
+    for where in ("table", "geo-table", "sidecar")
+    for error in ("ENOSPC", "EFBIG")
+]
+
+
+def _a_save_fails_after_part_of(monkeypatch, where, number):
+    """The write *where* names fails for the error *number* after it wrote
+    part of its file, raised as its writer raises it: DuckDB's ``COPY`` of a
+    table (``codec._write_dataframe_parquet``) in DuckDB's words, Arrow's
+    write of a geo table (``codec._write_geo_parquet``) in Arrow's, and
+    Python's write of the decode sidecar in the C library's. Returns the list
+    of the files it wrote part of."""
+    import pyarrow.parquet as pq
+
+    from utk_curio.sandbox.util import codec
+
+    parts = []
+
+    def part_of(path, data):
+        Path(path).write_bytes(data)
+        parts.append(Path(path))
+
+    if where == "table":
+        class Copying:
+            def __init__(self, con):
+                self._con = con
+
+            def __getattr__(self, attribute):
+                return getattr(self._con, attribute)
+
+            def execute(self, sql, *args, **kwargs):
+                target = re.match(r"COPY \w+ TO '((?:[^']|'')*)'", sql)
+                if not target:
+                    return self._con.execute(sql, *args, **kwargs)
+                path = target.group(1).replace("''", "'")
+                part_of(path, b"PAR1")
+                raise _duckdbs_error("write", path, number)
+
+        monkeypatch.setattr(codec, "duckdb", _codecs_duckdb(Copying))
+    elif where == "geo-table":
+        def write_table(table, path, *args, **kwargs):
+            part_of(path, b"PAR1")
+            raise OSError(number, f"Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}")
+
+        monkeypatch.setattr(pq, "write_table", write_table)
+    else:
+        write_text = Path.write_text
+
+        def sidecars_write(path, text, *args, **kwargs):
+            if not path.name.endswith(codec.PARQUET_DECODE_SIDECAR_SUFFIX):
+                return write_text(path, text, *args, **kwargs)
+            part_of(path, text[: len(text) // 2].encode("utf-8"))
+            raise OSError(number, os.strerror(number))
+
+        monkeypatch.setattr(Path, "write_text", sidecars_write)
+    return parts
+
+
+@pytest.mark.parametrize("where, error", PARTIAL_SAVES)
+def test_a_save_into_the_shared_data_folder_that_fails_after_part_of_a_file_keeps_nothing(
+    workspace, monkeypatch, capsys, where, error,
+):
+    """A table saved into the shared data folder whose write fails after it
+    wrote part of a file, its table's, its geo table's or its sidecar's, out
+    of room or for another error, is not saved and keeps nothing: what it
+    wrote goes as it fails, not at the store's sweep."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util import parsers
+
+    saved = {
+        "table": (pd.DataFrame({"a": [1, 2]}), "dataframe"),
+        "geo-table": (_a_geo_table(), "geodataframe"),
+        "sidecar": (pd.DataFrame({"a": [1, 2], "tags": [{"b": 1}, {"c": 2}]}), "dataframe"),
+    }[where]
+    parts = _a_save_fails_after_part_of(monkeypatch, where, getattr(errno, error))
+    data = parsers._shared_data_dir()
+    capsys.readouterr()
+
+    name = parsers.save_dataset_parquet(*saved)
+
+    left = sorted(path.name for path in data.iterdir() if path.is_file() and "_output.parquet" in path.name)
+    assert (name, left, [part.parent for part in parts]) == (None, [], [data])
+    assert capsys.readouterr().err.startswith("[save_dataset_parquet] Could not save dataset file: ")
