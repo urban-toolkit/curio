@@ -55,7 +55,7 @@ the colour its code names and returns the row it derived, as
   whole, looking the first up again where it found its folder gone;
 - an owner's Apply that finds no room for what a dataset's rows need, while
   her Apply of the same dataset to another dataflow of hers starts, answers
-  409, and the second answers 200 and lists the dataset, which her store
+  503, and the second answers 200 and lists the dataset, which her store
   holds whole, with its index row;
 - an owner's Apply whose dataflow finds no room to list the dataset once its
   folder is copied answers 503, in words that say it is in her store but not
@@ -732,7 +732,7 @@ def test_a_first_publish_whose_files_find_no_room_says_so_and_leaves_nothing(cli
 
     status, said = _publish_answer(client, people.tokens["alice"], project_id)
 
-    assert (status, said.startswith("The files of "), said.endswith(NO_ROOM)) == (500, True, True), (status, said)
+    assert (status, said.startswith("The files of "), said.endswith(NO_ROOM)) == (503, True, True), (status, said)
     held = sorted(path.name for path in people.catalog.iterdir())
     assert held == [f"{SURVEY}@1"], f"a publish that failed left its entry in the shared catalog: {held}"
     kept = sorted(path.name for path in _published_folder().iterdir()) if _published_folder().is_dir() else []
@@ -758,7 +758,7 @@ def test_publishing_again_where_its_files_find_no_room_keeps_the_last_publish(cl
     status, said = _publish_answer(client, people.tokens["alice"], alice.project)
 
     monkeypatch.setattr(exec_folders.Folder, "copy_in", copy_in)
-    assert (status, said.startswith("The files of "), said.endswith(NO_ROOM)) == (500, True, True), (status, said)
+    assert (status, said.startswith("The files of "), said.endswith(NO_ROOM)) == (503, True, True), (status, said)
     assert (folder_links.snapshot(entry), folder_links.snapshot(kept)) == before, (
         "a publish that failed changed the last publish's entry or what was kept for it"
     )
@@ -826,7 +826,7 @@ def test_an_apply_whose_files_find_no_room_says_so_and_keeps_none_of_them(client
                           headers=auth_headers(people.tokens["alice"]))
 
     said = str((applied.get_json() or {}).get("error", ""))
-    assert (applied.status_code, "The files of " in said, said.endswith(NO_ROOM)) == (409, True, True), (
+    assert (applied.status_code, "The files of " in said, said.endswith(NO_ROOM)) == (503, True, True), (
         applied.status_code, said,
     )
     assert not dataset_dir(_key(people.alice), f"{_computed(bobs_project)}@1").exists(), (
@@ -866,7 +866,7 @@ def test_a_first_publish_whose_data_file_finds_no_room_says_so_and_leaves_nothin
 
     status, said = _publish_answer(client, people.tokens["alice"], project_id)
 
-    assert (status, said.startswith("The files of "), said.endswith(NO_ROOM)) == (500, True, True), (status, said)
+    assert (status, said.startswith("The files of "), said.endswith(NO_ROOM)) == (503, True, True), (status, said)
     held = sorted(path.name for path in people.catalog.iterdir())
     assert held == [f"{SURVEY}@1"], f"a publish that failed left its entry in the shared catalog: {held}"
 
@@ -890,7 +890,7 @@ def test_publishing_again_where_its_data_file_finds_no_room_keeps_the_last_publi
     status, said = _publish_answer(client, people.tokens["alice"], alice.project)
 
     monkeypatch.setattr(shutil, "copy2", copy2)
-    assert (status, said.startswith("The files of "), said.endswith(NO_ROOM)) == (500, True, True), (status, said)
+    assert (status, said.startswith("The files of "), said.endswith(NO_ROOM)) == (503, True, True), (status, said)
     assert folder_links.snapshot(entry) == before, "a publish that failed changed the last publish's entry"
     held = sorted(path.name for path in people.catalog.iterdir())
     assert held == sorted([f"{SURVEY}@1", entry.name]), f"a publish that failed left beside the entry: {held}"
@@ -920,7 +920,7 @@ def test_an_add_whose_files_find_no_room_says_so_and_keeps_none_of_it(client, pe
     monkeypatch.setattr(exec_folders.Folder, "link_in", link_in)
     monkeypatch.setattr(exec_folders.Folder, "copy_in", copy_in)
     said = str((added.get_json() or {}).get("error", ""))
-    assert (added.status_code, said.startswith("The files of "), said.endswith(NO_ROOM)) == (500, True, True), (
+    assert (added.status_code, said.startswith("The files of "), said.endswith(NO_ROOM)) == (503, True, True), (
         added.status_code, said,
     )
     bobs = _key(people.bob)
@@ -957,7 +957,7 @@ def test_an_apply_whose_folder_finds_no_room_says_so_and_names_no_path(client, p
                           headers=auth_headers(people.tokens["alice"]))
 
     said = str((applied.get_json() or {}).get("error", ""))
-    assert (applied.status_code, "The files of " in said, said.endswith(NO_ROOM)) == (409, True, True), (
+    assert (applied.status_code, "The files of " in said, said.endswith(NO_ROOM)) == (503, True, True), (
         applied.status_code, said,
     )
     named = [path for path in [str(store), *tried] if path in said]
@@ -1471,22 +1471,22 @@ def _with_room_in_the_store(act):
 #: to has none. ``test_dataset_copies_go_through_carry.py`` names, for each
 #: function that copies a dataset's files, these ids and the scenario drop's.
 ACTIONS = {
-    "publish": (_a_first_publish, 500),
-    "publish-again": (_a_publish_again, 500),
-    "publish-runs-folders": (_with_room_in_the_store(_a_first_publish), 500),
-    "add": (_an_add, 500),
-    "apply-folder": (_an_apply_of_a_folder, 409),
-    "apply-folder-runs-folders": (_with_room_in_the_store(_an_apply_of_a_folder), 409),
-    "apply-collection": (_an_apply_of_a_collection, 409),
+    "publish": (_a_first_publish, 503),
+    "publish-again": (_a_publish_again, 503),
+    "publish-runs-folders": (_with_room_in_the_store(_a_first_publish), 503),
+    "add": (_an_add, 503),
+    "apply-folder": (_an_apply_of_a_folder, 503),
+    "apply-folder-runs-folders": (_with_room_in_the_store(_an_apply_of_a_folder), 503),
+    "apply-collection": (_an_apply_of_a_collection, 503),
     "save-a-copy-own-account": (_save_a_copy_into_its_own_account, 201),
     "save-a-copy-another-account": (_save_a_copy_into_another_account, 201),
     "save-a-copy-another-account-runs-folders": (_with_room_in_the_store(_save_a_copy_into_another_account), 201),
     "duplicate": (_a_duplicate, 201),
-    "unpublish": (_an_unpublish, 500),
+    "unpublish": (_an_unpublish, 503),
     "open-a-dataflow": (_an_open, 200),
     "create-with-defaults": (_a_create_with_defaults, 201),
-    "add-layer-group": (_an_add_of_a_layer_group, 500),
-    "apply-shared": (_an_apply_of_a_shared_dataset, 409),
+    "add-layer-group": (_an_add_of_a_layer_group, 503),
+    "apply-shared": (_an_apply_of_a_shared_dataset, 503),
     "add-to-all-projects": (_an_add_to_all_projects, 200),
 }
 
@@ -1528,7 +1528,7 @@ def test_an_add_of_a_layer_group_whose_second_layer_finds_no_room_leaves_the_fol
 ):
     """bob's store holds the first layer's folder, with the shared catalog's
     data file and a manifest a write cut short. He adds the group, and the
-    second layer finds no room: the add answers 500 in its words, his folder
+    second layer finds no room: the add answers 503 in its words, his folder
     of the first layer keeps its data file and the same manifest, and his
     dataflow lists neither layer."""
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
@@ -1550,7 +1550,7 @@ def test_an_add_of_a_layer_group_whose_second_layer_finds_no_room_leaves_the_fol
                                 headers=auth_headers(people.tokens["bob"])))
 
     assert full.failed, "the add wrote nothing where the disk had no room"
-    assert (added.status, "The files of " in added.said, added.said.endswith(NO_ROOM)) == (500, True, True), (
+    assert (added.status, "The files of " in added.said, added.said.endswith(NO_ROOM)) == (503, True, True), (
         added.status, added.said,
     )
     assert [what for what, there in (
@@ -1639,7 +1639,7 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
     held none. As the add is about to copy the second layer's, he adds the
     first layer alone to another dataflow of his, and that add is let run
     until it ends or asks for the layer folder's install lock. The second
-    layer then finds no room. Once both ended: the group's add answers 500
+    layer then finds no room. Once both ended: the group's add answers 503
     in its words and its dataflow lists neither layer; the add alone answers
     200 and his other dataflow lists the first layer; and his store holds
     that layer's folder whole, with its index row where a dataset of its
@@ -1664,7 +1664,7 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
 
     status, said = group.get("value") or (None, "")
     assert (alone_step.while_held, bool(held.full.failed), alone.get("value"), status,
-            "The files of " in said, said.endswith(NO_ROOM)) == (True, True, (200, ""), 500, True, True), (
+            "The files of " in said, said.endswith(NO_ROOM)) == (True, True, (200, ""), 503, True, True), (
         alone, group,
     )
     assert _left_of_the_first_layer(held) == _the_first_layer_kept(held)
@@ -1714,7 +1714,7 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
 
     status, said = group.get("value") or (None, "")
     assert (alone_step.while_held, bool(held.full.failed), alone.get("value"), status, "The files of " in said,
-            said.endswith(NO_ROOM)) == (True, True, (200, ""), 500, True, True), (alone, group)
+            said.endswith(NO_ROOM)) == (True, True, (200, ""), 503, True, True), (alone, group)
     assert _left_of_the_first_layer(held) == _the_first_layer_kept(held)
 
 
@@ -1731,7 +1731,7 @@ def test_a_second_add_of_a_layer_group_that_starts_while_one_fails_waits_and_cop
     folder it made. A second add that finds the first layer in his store as
     it looks the group up, as it finds a node's output (``computed``), finds
     that folder gone under the locks and looks the layer up again once it
-    lets go of them. Once both ended: the first add answers 500 in its words
+    lets go of them. Once both ended: the first add answers 503 in its words
     and its dataflow lists neither layer; the second answers 200 and his
     other dataflow lists both; and his store holds both layers' folders
     whole, the first with its index row where a dataset of its kind has one.
@@ -1768,7 +1768,7 @@ def test_a_second_add_of_a_layer_group_that_starts_while_one_fails_waits_and_cop
 
     status, said = group.get("value") or (None, "")
     assert (second_step.while_held, bool(held.full.failed), second.get("value"), status,
-            "The files of " in said, said.endswith(NO_ROOM)) == (True, True, (200, ""), 500, True, True), (
+            "The files of " in said, said.endswith(NO_ROOM)) == (True, True, (200, ""), 503, True, True), (
         second, group,
     )
     kept = _the_first_layer_kept(held)
@@ -1789,7 +1789,7 @@ def test_a_hosted_guests_add_of_a_layer_group_that_fails_leaves_the_layer_anothe
     first layer alone to its own copy of the example, and that add is let
     run until it ends or asks for the layer folder's install lock. The second
     layer then finds no room. Once both ended: the first guest's add answers
-    500 in its words and its copy lists neither layer; the second guest's add
+    503 in its words and its copy lists neither layer; the second guest's add
     answers 200 and its copy lists the first layer; and the store holds that
     layer's folder whole. The database is a file, as on a server
     (``file_db_app``), and every wait is bounded."""
@@ -1861,7 +1861,7 @@ def test_a_hosted_guests_add_of_a_layer_group_that_fails_leaves_the_layer_anothe
 
     status, said = group.get("value") or (None, "")
     assert (alone_step.while_held, bool(full.failed), alone.get("value"), status,
-            "The files of " in said, said.endswith(NO_ROOM)) == (True, True, (200, ""), 500, True, True), (
+            "The files of " in said, said.endswith(NO_ROOM)) == (True, True, (200, ""), 503, True, True), (
         alone, group,
     )
     data = (catalog / near.name / "data" / "layer.csv").read_bytes()
@@ -1878,7 +1878,7 @@ def test_an_apply_that_fails_keeps_the_folder_another_dataflow_listed_meanwhile(
     into her store, which held none, and is held as it copies what the
     table's rows need. Her Apply of the second starts then, and is let run
     until it ends or asks for the folder's install lock. What the rows need
-    then finds no room: the first Apply answers 409 in words that say why and
+    then finds no room: the first Apply answers 503 in words that say why and
     its dataflow does not list the table; the second answers 200, its
     dataflow lists the table, and her store holds the table's folder whole,
     with its index row. The database is a file, as on a server
@@ -1949,7 +1949,7 @@ def test_an_apply_that_fails_keeps_the_folder_another_dataflow_listed_meanwhile(
 
     status, said = first.get("value") or (None, "")
     assert (second_step.while_held, status, "The files of " in said, said.endswith(NO_ROOM),
-            second.get("value")) == (True, 409, True, True, (200, "")), (first, second)
+            second.get("value")) == (True, 503, True, True, (200, "")), (first, second)
     assert [dataset_id in _listed_in(alices, flow) for flow in flows] == [False, True]
     assert (_output_in(hers), index_repo.get_by_dir(alices, hers.name) is not None) == ((data_file, table), True), (
         "her store lost the folder, or the row, of the table her other dataflow lists"

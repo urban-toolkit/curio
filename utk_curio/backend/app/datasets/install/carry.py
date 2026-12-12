@@ -33,7 +33,8 @@ it was (:func:`_take_back`), then raises
 ``OSError`` that stopped it, a full disk among the reasons, or the words of
 a read of the rows that was refused or ended without a result, or that the
 sandbox could not be asked for (:func:`files_not_copied`), with status 503
-where that read could not be made now.
+where that read could not be made now, and where no room on the disk or
+within its quota, or an input or output error, stopped the copy.
 
 Every other copy of a dataset's files is one of this module's too: of a
 folder (:func:`copy_folder`), of a file (:func:`copy_file`) and of an open
@@ -109,7 +110,11 @@ class FilesNotCopied(DatasetCatalogError):
     its files as it starts; with 503 where the read of the rows was refused
     as one that cannot be made now, which asking again later can make
     (:func:`_not_made_now`), or the sandbox could not be asked for it
-    (:func:`_sandbox_not_asked`). An open on the way that cannot be made now
+    (:func:`_sandbox_not_asked`), and where no room on its disk or within its
+    quota, or an input or output error, stopped it (:func:`_not_written_now`),
+    which asking again later can find gone
+    (``test_an_add_from_the_data_catalog_that_finds_no_room_answers_503_and_keeps_nothing``).
+    An open on the way that cannot be made now
     (``reads.cannot_open_now``: out of open files among them) gets 500, its
     words naming that reason, in a folder not handed over too; a later copy
     whose opens are made tells the hand-over with 409
@@ -181,17 +186,41 @@ def _sandbox_not_asked(error: BaseException | None) -> bool:
     return isinstance(error, SandboxTransportError)
 
 
+def _not_written_now(error: BaseException | None) -> bool:
+    """Whether *error* stopped a copy for no room on its disk or within its
+    quota, or for an input or output error, by its number
+    (:func:`_number_of`, ``installer.NOT_WRITTEN_NOW``): a write that cannot
+    be made now, which the Install of a node's output refuses with 503 too
+    (``mutations._written_now``)."""
+    from utk_curio.backend.app.datasets.install.installer import NOT_WRITTEN_NOW
+
+    return _number_of(error) in NOT_WRITTEN_NOW
+
+
 def _status_of(error: BaseException | None) -> int:
     """The status of a copy that *error* stopped (:class:`FilesNotCopied`):
     409 for an account's folder that is not its own yet, 400 for a
     manifest.json past ``manifest.MAX_DATASET_MANIFEST_BYTES``, 503 for a
     read of the rows that cannot be made now or that the sandbox could not
-    be asked for, else 500."""
+    be asked for, and for no room or an input or output error
+    (:func:`_not_written_now`), else 500."""
     if _not_handed_over(error):
         return 409
     if _manifest_too_large(error):
         return 400
-    return 503 if _not_made_now(error) or _sandbox_not_asked(error) else 500
+    if _not_made_now(error) or _sandbox_not_asked(error) or _not_written_now(error):
+        return 503
+    return 500
+
+
+def _number_of(error: BaseException | None) -> int | None:
+    """The number an ``OSError`` *error* gives, or, for a ``shutil.Error``,
+    the first error it gathered that gives one (:func:`_gathered_number`);
+    None for any other error, or one that gives none."""
+    number = error.errno if isinstance(error, OSError) else None
+    if number is None and isinstance(error, shutil.Error):
+        number = _gathered_number(error)
+    return number if isinstance(number, int) and number > 0 else None
 
 
 def _reason(error: BaseException | None) -> str | None:
@@ -221,12 +250,8 @@ def _reason(error: BaseException | None) -> str | None:
         return media_dirs.HANDING_OVER
     if isinstance(error, (ReadRefused, ReadFailed, SandboxTransportError)):
         return str(error).strip().rstrip(".").rstrip() or None
-    number = error.errno if isinstance(error, OSError) else None
-    if number is None and isinstance(error, shutil.Error):
-        number = _gathered_number(error)
-    if isinstance(number, int) and number > 0:
-        return os.strerror(number)
-    return None
+    number = _number_of(error)
+    return os.strerror(number) if number is not None else None
 
 
 def _gathered_number(error: shutil.Error) -> int | None:
@@ -264,7 +289,8 @@ def not_copied_words(error: BaseException) -> str | None:
     not be made: :class:`FilesNotCopied`, an error raised from one, or an
     error in :func:`files_not_copied`'s words with status 500, 503 where a
     read of the rows could not be made now (:func:`_not_made_now`,
-    :func:`_sandbox_not_asked`), or 409
+    :func:`_sandbox_not_asked`) or no room or an input or output error
+    stopped the copy (:func:`_not_written_now`), or 409
     where they say to try again (:class:`TryAgain`, or an account's folder
     not its own yet), as the installer raises for any other failure of its
     copy and as another backend process's answer comes back
@@ -825,7 +851,8 @@ def into_account(
     stopped it, a full disk among the reasons, or the words of a read of
     the rows that was refused, that ended without a result, or that the
     sandbox could not be asked for, with status 503 where it could not be
-    made now or the sandbox could not be asked (:func:`_status_of`), or,
+    made now or the sandbox could not be asked, and where no room or an
+    input or output error stopped it (:func:`_status_of`), or,
     with status 409, the folder of the account it copies from or into not
     being that account's own yet (``exec_folders.NotHandedOver``).
 
@@ -976,8 +1003,9 @@ def publish(publisher_key: str | None, entry: Path, *, name: str | None = None) 
     reason, leaves the earlier one as it was, keeps nothing of its own, and
     raises :class:`FilesNotCopied`, naming the dataset *name*, by default
     the entry's own (:func:`_name_of`), with the reason of an ``OSError``
-    that stopped it, or the words of a read of the rows that was refused,
-    with status 503 where it could not be made now, or ended without a
+    that stopped it, with status 503 for no room or an input or output
+    error (:func:`_status_of`), or the words of a read of the rows that was
+    refused, with status 503 where it could not be made now, or ended without a
     result, or that the sandbox could not be asked for. The folders it
     makes, the one of every companion among them, are 0755 by descriptor
     whatever the creation mask (``exec_folders.open_base``)."""

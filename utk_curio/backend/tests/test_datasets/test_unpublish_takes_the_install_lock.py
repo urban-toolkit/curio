@@ -14,7 +14,7 @@ data file was gone.
 - an unpublish that starts while a play installs the dataset's output waits
   for the play, answers 200, and her folder holds the play's output;
 - an unpublish that cannot take the lock, its file finding no room, answers
-  500 in words that say why, and the entry and her store are as they were.
+  503 in words that say why, and the entry and her store are as they were.
 
 The interleavings are forced with events, and every wait is bounded, so a
 missing wait fails at an assertion and never hangs. The database is a file,
@@ -281,7 +281,7 @@ def test_an_unpublish_that_cannot_take_the_install_lock_says_why_and_keeps_the_e
 ):
     """alice unpublishes a dataset she published, of which her store holds no
     copy, where the file of her folder's install lock finds no room. The
-    unpublish answers 500 in words that say why, the entry is as it was, and
+    unpublish answers 503 in words that say why, the entry is as it was, and
     her store holds nothing of the dataset."""
     from utk_curio.backend.app.common import file_locks
 
@@ -299,5 +299,5 @@ def test_an_unpublish_that_cannot_take_the_install_lock_says_why_and_keeps_the_e
 
     unpublished = _unpublish(file_db_app, dataset_id)
 
-    assert unpublished == (500, f"The files of Street counts could not be copied: {os.strerror(errno.ENOSPC)}.")
+    assert unpublished == (503, f"The files of Street counts could not be copied: {os.strerror(errno.ENOSPC)}.")
     assert (_output_in(entry), _left_of(alice, dataset_id)) == (("data/out.csv", ENTRY_BYTES), [])

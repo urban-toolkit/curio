@@ -76,9 +76,11 @@ ASKER_LEFT = "asker-left"
 STORE_MOVED = "store-moved"
 #: The status of an error that says what it refused cannot be done now, and
 #: may be done later, as the Data Catalog's routes answer it: a copy whose
-#: read of the rows cannot be made now, or whose sandbox could not be asked
-#: (``carry.FilesNotCopied``). An Apply the kind refuses with such an error
-#: answers it too (:func:`apply`).
+#: read of the rows cannot be made now, whose sandbox could not be asked, or
+#: that found no room or met an input or output error
+#: (``carry.FilesNotCopied``), and an add whose dataflow's list could not be
+#: written now (``mutations._written_now``). An Apply the kind refuses with
+#: such an error answers it too (:func:`apply`).
 NOT_NOW = 503
 
 #: Each kind of request, by the name its routes give it, and the module that

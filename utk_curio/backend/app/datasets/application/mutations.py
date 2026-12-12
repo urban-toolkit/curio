@@ -1035,7 +1035,9 @@ class CatalogMutations:
         # beside the accounts' folders while it is published, so an account
         # that adds it reads them: ``install/carry.py``) are written in one
         # go. Where any of it fails, the entry is put back as the publish found
-        # it, and a file that could not be written is said in words.
+        # it, and a file that could not be written is said in carry's words,
+        # with its status: 503 where no room or an input or output error
+        # stopped it, as where the files its rows need found none.
         publisher_key = self._paths._user_key() if self.user is not None else None
         earlier = None
         try:
@@ -1047,7 +1049,7 @@ class CatalogMutations:
             if earlier is not None:
                 _put_back(dest, earlier)
             if isinstance(error, OSError):
-                raise DatasetCatalogError(carry.files_not_copied(publish_title, error), 500) from error
+                raise carry.FilesNotCopied(publish_title, error) from error
             raise
         _drop_set_aside(dest)
 
@@ -2222,7 +2224,8 @@ class CatalogMutations:
         ``manifest.MAX_DATASET_MANIFEST_BYTES``, in the cap's words
         (:func:`_past_the_manifest_cap`), 409 where her folder of the
         accounts' folders is not hers yet, until the server's start hands it
-        over, 503 where a read of the rows could not be made now
+        over, 503 where a read of the rows could not be made now, or no room
+        or an input or output error stopped the copy
         (``carry.FilesNotCopied``), else 500, and leaves
         the entry, and her folder, as they were. Once her folder is whole, as
         found or as copied, what an earlier unpublish set aside of it and
@@ -2293,8 +2296,8 @@ class CatalogMutations:
                         # copy refused it; 409 where her folder is not hers
                         # yet: asked again once the server's start hands it
                         # over, the copy is made; 503 where a read of the rows
-                        # could not be made now. Any other 400 of the copy's
-                        # stays a 500, as it was.
+                        # could not be made now, or the copy found no room.
+                        # Any other 400 of the copy's stays a 500, as it was.
                         status = getattr(exc, "status", None)
                         if past_its_cap is not None:
                             status = 400

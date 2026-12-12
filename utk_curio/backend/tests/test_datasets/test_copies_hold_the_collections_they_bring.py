@@ -15,7 +15,7 @@ holds the collection's too, in one set with those of its own folders.
   collection to one and a table whose rows name a file of it to the other.
   Her Apply of the collection puts it in her store, then finds no room for
   its cached files, while her Apply of the table starts: the collection's
-  answers 409, the table's 200, and her store holds the collection whole,
+  answers 503, the table's 200, and her store holds the collection whole,
   with the file the table's rows name;
 - her Apply of the collection that starts as her Apply of the table is
   about to put the collection in her store waits for it, and both answer
@@ -423,7 +423,7 @@ def test_an_apply_whose_table_needs_a_collection_another_apply_takes_back_puts_i
     none, and is held as it copies its cached files. Her Apply of the table
     starts then, and is let run until it asks for the collection's install
     lock while the first holds it, or ends. The cached files then find no
-    room. Once both ended: the collection's Apply answers 409 in words that
+    room. Once both ended: the collection's Apply answers 503 in words that
     say why; the table's answers 200 and its dataflow lists the table; and
     her store holds the collection whole, with the file the table's rows
     name."""
@@ -447,7 +447,7 @@ def test_an_apply_whose_table_needs_a_collection_another_apply_takes_back_puts_i
 
     status, said = first.get("value") or (None, "")
     assert (table.early(), status, said.endswith(NO_ROOM), second.get("value")) == (
-        [(True,)], 409, True, (200, ""),
+        [(True,)], 503, True, (200, ""),
     ), (first, second, table.seen)
     assert TABLE in _listed(people.alice, flows[1])
     assert FILES[0] in _files_in(_folder(people.alice, COLLECTION)), (
@@ -545,7 +545,7 @@ def test_an_add_given_a_folder_that_is_gone_lists_the_dataset_only_where_her_sto
     puts the table in her store and is held as it brings what its rows
     need, and the add goes on, let run until it asks for the table's
     install lock while the Apply holds it, or ends. What the rows need then
-    finds no room. Once both ended, the Apply answers 409, and her dataflow
+    finds no room. Once both ended, the Apply answers 503, and her dataflow
     lists the table only where her store holds it whole: the add answers
     200 and lists it, or 404 and lists nothing, her store holding none of
     it."""
@@ -579,7 +579,7 @@ def test_an_add_given_a_folder_that_is_gone_lists_the_dataset_only_where_her_sto
     finally:
         _release_and_join(threads, release)
 
-    assert (add.early(), _status(applied.get("outcome") or {})) == ([(True,)], 409), (
+    assert (add.early(), _status(applied.get("outcome") or {})) == ([(True,)], 503), (
         added, applied, add.seen,
     )
     assert (_status(added), PLAIN in _listed(people.alice, flows[0]), _whole(hers)) in {
@@ -598,7 +598,7 @@ def test_an_add_of_a_layer_group_lists_a_layer_only_where_her_store_holds_it_who
     again, her Apply of the second request puts the layer in her store and
     is held as the first was, and the add goes on, let run until it asks for
     the layer's install lock while that Apply holds it, or ends. That Apply
-    then finds no room too. Once all ended: both Applies answer 409, and the
+    then finds no room too. Once all ended: both Applies answer 503, and the
     group's add lists a layer only where her store holds it whole: it
     answers 200, or 404 where the layer is gone."""
     from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
@@ -639,7 +639,7 @@ def test_an_add_of_a_layer_group_lists_a_layer_only_where_her_store_holds_it_who
         _release_and_join(threads, held["second"][1])
 
     assert (group.early(2), [_status(applied.get(name) or {}) for name in held]) == (
-        [(True, False), (False, True)], [409, 409],
+        [(True, False), (False, True)], [503, 503],
     ), (added, applied, group.seen)
     listed = _listed(people.alice, flows[0]) & set(LAYERS)
     whole = {layer for layer in LAYERS if _whole(_folder(people.alice, layer))}

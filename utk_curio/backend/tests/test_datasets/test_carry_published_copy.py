@@ -1027,7 +1027,7 @@ def test_a_copy_stopped_partway_takes_back_the_runs_folders_it_put(confined, tmp
     assert copied, "nothing was copied before the disk was full"
     held = _runs_held(TO)
     assert held == [], f"a copy that failed left runs' folders: {held}"
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
 
 
 def test_a_copy_stopped_partway_takes_back_the_collections_it_made(confined, tmp_path, monkeypatch):
@@ -1055,7 +1055,7 @@ def test_a_copy_stopped_partway_takes_back_the_collections_it_made(confined, tmp
     assert left == [], f"a copy that failed left the collections it made: {left}"
     assert index_repo.get_by_dir(TO, f"{COLLECTION}@1") is None, "a copy that failed left its collection indexed"
     assert _runs_held(TO) == [], f"a copy that failed left runs' folders: {_runs_held(TO)}"
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
 
 
 def test_a_copy_stopped_partway_puts_back_the_index_it_added_rows_to(confined, tmp_path, monkeypatch):
@@ -1081,7 +1081,7 @@ def test_a_copy_stopped_partway_puts_back_the_index_it_added_rows_to(confined, t
     assert index.read_bytes() == before, "the index a copy that failed added rows to was not put back"
     assert (theirs / "manifest.json").is_file(), "a copy that failed removed a collection the account held"
     assert index_repo.get_by_dir(TO, f"{COLLECTION}@1") is not None, "a copy that failed forgot the account's own"
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
 
 
 def test_a_copy_stopped_by_an_index_it_cannot_read_takes_back_what_it_put(confined, tmp_path):
@@ -1122,7 +1122,7 @@ def test_a_copy_whose_store_cannot_be_locked_says_why(confined, tmp_path, monkey
 
     refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
 
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
     assert _runs_held(TO) == [], f"a copy that could not lock its store put runs' folders: {_runs_held(TO)}"
 
 
@@ -1254,7 +1254,7 @@ def test_a_folder_copy_a_full_disk_stops_takes_back_what_it_made_and_says_why(ap
 
     refused = _refusal(lambda: carry.copy_folder(source, target, "Rows"))
 
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
     assert full.failed, "the copy wrote nothing where the disk had no room"
     assert not os.path.lexists(target), f"a copy that failed left {sorted(os.listdir(target))}"
     full.empty()
@@ -1288,7 +1288,7 @@ def test_a_folder_copy_whose_subfolder_finds_no_room_says_why(tmp_path, monkeypa
     refused = _refusal(lambda: carry.copy_folder(source, target, "Rows"))
 
     assert refused_folders, "the copy made no folder where the disk had no room"
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
     assert not os.path.lexists(target), f"a copy that failed left {sorted(os.listdir(target))}"
 
 
@@ -1310,7 +1310,7 @@ def test_a_file_copy_a_full_disk_stops_leaves_the_file_as_it_was_and_says_why(tm
     refused = _refusal(lambda: carry.copy_file(source, target, "Rows"))
 
     assert full.failed, "the copy wrote nothing where the disk had no room"
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
     assert target.read_bytes() == b"[1]"
     assert sorted(os.listdir(target.parent)) == ["rows.json"]
     full.empty()
@@ -1348,7 +1348,7 @@ def test_a_publish_that_cannot_put_its_companion_in_place_keeps_the_last_one(con
 
     assert before is not None, "the first publish kept no companion"
     assert _held_whole(kept) == before, "a publish that failed changed the last publish's companion"
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
 
 
 def test_a_start_that_cannot_list_a_folder_tries_again_at_the_next(as_deployed, db, tmp_path, monkeypatch):

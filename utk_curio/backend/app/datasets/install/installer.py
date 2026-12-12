@@ -185,8 +185,10 @@ def install_dataset_from_catalog(
     (``carry.NotHeld``), it lets go and tries again, :data:`TRIES` times in
     all, then refuses in words that say to try again, status 409
     (``carry.TryAgain``). A lock that cannot be taken, its file finding no
-    room for one, refuses the install in carry's words, status 500, before
-    anything of the folder is looked at. A caller that holds the locks calls
+    room for one, refuses the install in carry's words, with carry's status,
+    503 for no room or an input or output error, before anything of the
+    folder is looked at. A copy that cannot finish refuses it the same way,
+    once the folder it made is taken back. A caller that holds the locks calls
     :func:`install_from_catalog_under_the_lock`.
 
     *then*, when given, is called with the copy's :class:`InstallResult`
@@ -266,8 +268,8 @@ def install_locks(named: dict[Path, str]) -> Iterator[frozenset[Path]]:
     the resolved folders it holds, which carry checks the collections it
     touches against (``carry.into_account``'s *held*). A lock that cannot be
     taken, its file finding no room for one, lets go of those taken and
-    refuses in carry's words, status 500, naming its dataset
-    (``carry.FilesNotCopied``)."""
+    refuses in carry's words, naming its dataset, with carry's status, 503
+    for no room or an input or output error (``carry.FilesNotCopied``)."""
     from utk_curio.backend.app.datasets.install import carry
 
     folders: dict[Path, tuple[Path, str]] = {}
@@ -338,7 +340,8 @@ def _install_from_catalog(
         try:
             shutil.rmtree(dest)
         except OSError as error:
-            raise InstallerError(carry.files_not_copied(name, error), 500) from error
+            refused = carry.FilesNotCopied(name, error)
+            raise InstallerError(str(refused), refused.status) from error
         replaced = True
 
     # The lock is held since before the look at the folder, so a folder at
