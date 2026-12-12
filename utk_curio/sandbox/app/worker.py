@@ -720,9 +720,10 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
             # runs.
             captured_stderr.write(str(refused))
         except TableNotWritten as unwritten:
-            # DuckDB could not write the output's table into the store now, or
-            # spill it beside its file, out of room or for an input or output
-            # error: the run fails in words, as on the isolated path.
+            # DuckDB or Arrow could not write the output's table into the store
+            # now, or DuckDB spill it beside its file, out of room or for an
+            # input or output error: the run fails in words, as on the
+            # isolated path.
             captured_stderr.write(str(unwritten))
         except BaseException:
             captured_stderr.write(traceback.format_exc())

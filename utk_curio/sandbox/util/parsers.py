@@ -48,6 +48,7 @@ from utk_curio.sandbox.util.codec import (
     _restore_frame_from_parquet,
     _serialize_parquet_meta,
     _write_dataframe_parquet,
+    _write_geo_parquet,
     active_geometry_name,
     cannot_hand_on,
     is_geospatial_frame,
@@ -777,7 +778,8 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
 
     Raises:
         codec.TableNotWritten: DuckDB could not write a table now, or spill it
-            beside its file, out of room or for an input or output error.
+            beside its file, out of room or for an input or output error, or
+            Arrow could not write a geo table now so.
     """
     init_db()
     con = get_connection()
@@ -864,7 +866,7 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             rel_path = _stored_artifact_rel_path(art_id)
             parquet_path = _resolve_stored_artifact_path(rel_path, create_parent=True)
             # GeoParquet: CRS preserved automatically.
-            prepared.to_parquet(parquet_path, row_group_size=PARQUET_ROW_GROUP_ROWS)
+            _write_geo_parquet(prepared, parquet_path)
             # parquet drops Python-side attributes like ``gdf.metadata`` (set by
             # parse_geodataframe when upstream JSON carried a metadata.name).
             # Grammar visualizers historically depended on this name, so stash it

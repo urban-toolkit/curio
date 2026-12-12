@@ -2057,11 +2057,14 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, 
 
 
 #: Each read that writes a file or a folder of its own: its kind, what it
-#: reads, the name of what it writes, and whether Arrow writes it.
+#: reads, the name of what it writes, and whether its refusal says why in
+#: Arrow's words, as a file Arrow writes does. A JavaScript node's geo table,
+#: which Arrow writes as a node's (``codec._write_geo_parquet``), says why in
+#: the C library's words.
 READS_THAT_WRITE = [
     pytest.param("artifact.envelope", _a_stored_geo_table, "envelope.json", False, id="artifact.envelope"),
     pytest.param("js.inputs", _a_javascript_nodes_input, "inputs.json", False, id="js.inputs"),
-    pytest.param("js.dataset", _a_javascript_nodes_features, "out.parquet", True, id="js.dataset"),
+    pytest.param("js.dataset", _a_javascript_nodes_features, "out.parquet", False, id="js.dataset"),
     pytest.param(
         "js.dataset", _a_javascript_nodes_list_of_objects, "out.parquet", False, id="js.dataset-a-table",
     ),
@@ -2102,9 +2105,9 @@ READS_THAT_WRITE = [
 
 
 @pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
-@pytest.mark.parametrize("kind, made, name, by_arrow", READS_THAT_WRITE)
+@pytest.mark.parametrize("kind, made, name, in_arrows_words", READS_THAT_WRITE)
 def test_a_read_whose_own_file_cannot_be_written_is_refused_503_with_isolation_off(
-    workspace, monkeypatch, kind, made, name, by_arrow, error,
+    workspace, monkeypatch, kind, made, name, in_arrows_words, error,
 ):
     """With isolation off, a read whose kind cannot write a file of its own
     in the read's folder, or make a folder there, the file it answers with
@@ -2120,7 +2123,7 @@ def test_a_read_whose_own_file_cannot_be_written_is_refused_503_with_isolation_o
     answered = _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number)
 
     why = os.strerror(number)
-    if by_arrow:
+    if in_arrows_words:
         why = f"Error writing bytes to file. Detail: [errno {number}] {why}"
     assert answered == (503, "runner-unavailable", f"What this read made could not be written now: {why}")
 

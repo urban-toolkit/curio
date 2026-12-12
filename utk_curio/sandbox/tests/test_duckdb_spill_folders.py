@@ -42,7 +42,9 @@ Each place a node's table is written is tested here too: the folder its
 DuckDB spills in, and what a spill there that fails out of room or for an
 input or output error answers (``codec.TableNotWritten``): a node's run fails
 in its words, and a route that keeps the rows a page made answers 503 in
-them, and 500 for a write refused its folder's permissions.
+them, and 500 for a write refused its folder's permissions. A node's geo
+table, which Arrow writes, answers alike when Arrow's write of it fails so
+(``codec._write_geo_parquet``).
 """
 from __future__ import annotations
 
@@ -470,16 +472,22 @@ STORE_ROUTES = [
 ]
 
 
-def _rows_kept_by(route, kept):
-    """*route*'s answer to rows a page made, a table with no geometry, kept
-    for its sign-in, or with *kept* for a kept run."""
+#: Rows a page made: a table with no geometry, which DuckDB writes, and a geo
+#: table, a FeatureCollection, which Arrow writes.
+TABLE_ROWS = {"dataType": "dataframe", "data": {"a": [1, 2]}}
+GEO_ROWS = {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "features": [
+    {"type": "Feature", "geometry": {"type": "Point", "coordinates": [1.0, 2.0]}, "properties": {"a": 1}},
+]}}
+
+
+def _rows_kept_by(route, kept, rows=TABLE_ROWS):
+    """*route*'s answer to *rows* a page made, kept for its sign-in, or with
+    *kept* for a kept run."""
     from utk_curio.common.kept_sessions import new_session_id
     from utk_curio.sandbox.app import app
 
     kept_for = new_session_id() if kept else "a-sign-in"
-    return app.test_client().post(route, json={
-        "sessionId": kept_for, "value": {"dataType": "dataframe", "data": {"a": [1, 2]}},
-    })
+    return app.test_client().post(route, json={"sessionId": kept_for, "value": rows})
 
 
 def _stored_rows():
@@ -516,5 +524,94 @@ def test_a_store_route_whose_table_fails_for_another_error_answers_500(workspace
     _codecs_copies(monkeypatch, fails=("spill-folder", errno.EACCES))
 
     response = _rows_kept_by(route, kept)
+
+    assert (response.status_code, _stored_rows()) == (500, 0)
+
+
+#: What a node's code returns in these tests: a geo table, which Arrow writes
+#: (``codec._write_geo_parquet``).
+RETURNS_A_GEO_TABLE = (
+    "    import geopandas as gpd\n"
+    "    return gpd.GeoDataFrame({'a': [1, 2]}, geometry=gpd.points_from_xy([0, 1], [0, 1]), crs='EPSG:4326')\n"
+)
+
+
+def _arrows_write_fails(monkeypatch, number):
+    """Arrow's write of each table GeoPandas hands it
+    (``pyarrow.parquet.write_table``) fails for the error *number*, raised
+    as Arrow raises it, with its number and Arrow's words. Returns the list
+    of the paths it was to write."""
+    import pyarrow.parquet as pq
+
+    tried = []
+
+    def write_table(table, where, *args, **kwargs):
+        tried.append(os.fspath(where))
+        raise OSError(number, f"Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}")
+
+    monkeypatch.setattr(pq, "write_table", write_table)
+    return tried
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+def test_an_isolated_run_whose_geo_table_could_not_be_written_fails_in_words(tmp_path, monkeypatch, error):
+    """With isolation on, a node's geo table, which Arrow writes in the run's
+    own scratch directory, whose write fails out of room or for an input or
+    output error fails the run in the words of a table DuckDB could not
+    write now (``codec.TableNotWritten``)."""
+    number = getattr(errno, error)
+    tried = _arrows_write_fails(monkeypatch, number)
+
+    result = _isolated_run(RETURNS_A_GEO_TABLE, tmp_path)
+
+    assert (result["ok"], result["stderr"], result["output"], tried) == (
+        False, f"This node's output could not be written now: {os.strerror(number)}", None,
+        [str(tmp_path / "out.parquet")],
+    )
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+def test_an_in_process_run_whose_geo_table_could_not_be_written_fails_in_words(workspace, monkeypatch, error):
+    """With isolation off, a node's geo table, which Arrow writes into the
+    store, whose write fails out of room or for an input or output error
+    fails the run in the same words, and the store keeps no row."""
+    number = getattr(errno, error)
+    tried = _arrows_write_fails(monkeypatch, number)
+
+    result = _in_process_run(RETURNS_A_GEO_TABLE)
+
+    assert (result["stderr"], result["output"], len(tried), _stored_rows()) == (
+        f"This node's output could not be written now: {os.strerror(number)}", {"path": "", "dataType": "str"},
+        1, 0,
+    )
+
+
+@pytest.mark.parametrize("route, kept", STORE_ROUTES)
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+def test_a_store_route_whose_geo_table_could_not_be_written_now_answers_503_in_words(
+    workspace, monkeypatch, route, kept, error,
+):
+    """A route that keeps the rows a page made as a geo table of the store,
+    whose write Arrow says failed out of room or for an input or output
+    error, answers 503 in the words of a table not written now, and keeps no
+    row."""
+    number = getattr(errno, error)
+    tried = _arrows_write_fails(monkeypatch, number)
+
+    response = _rows_kept_by(route, kept, GEO_ROWS)
+
+    assert (response.status_code, response.get_json(), len(tried), _stored_rows()) == (
+        503, {"error": f"This node's output could not be written now: {os.strerror(number)}"}, 1, 0,
+    )
+
+
+@pytest.mark.parametrize("route, kept", STORE_ROUTES)
+def test_a_store_route_whose_geo_table_fails_for_another_error_answers_500(workspace, monkeypatch, route, kept):
+    """Arrow's write of a geo table refused for its folder's permissions is
+    another error than out of room or an input or output error: it is raised
+    as it is, and the route answers 500 and keeps no row."""
+    _arrows_write_fails(monkeypatch, errno.EACCES)
+
+    response = _rows_kept_by(route, kept, GEO_ROWS)
 
     assert (response.status_code, _stored_rows()) == (500, 0)

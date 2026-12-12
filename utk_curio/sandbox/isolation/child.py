@@ -654,7 +654,9 @@ def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None):
     will accept. A table with no geometry is written by DuckDB
     (``codec._write_dataframe_parquet``), which spills in *spill_folder*, by
     default in the folder it writes in, a run's own scratch directory or a
-    read's folder (``combine.spill_folder``).
+    read's folder (``combine.spill_folder``), and a geo table by Arrow
+    (``codec._write_geo_parquet``). A write of either that fails out of room
+    or for an input or output error raises ``codec.TableNotWritten``.
     """
     from utk_curio.sandbox.reads import combine
     from utk_curio.sandbox.util import codec
@@ -703,8 +705,7 @@ def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None):
         prepared, encoded = codec._prepare_frame_for_parquet(
             value, geometry_col=codec.active_geometry_name(value)
         )
-        prepared.to_parquet(os.path.join(scratch_dir, name),
-                            row_group_size=codec.PARQUET_ROW_GROUP_ROWS)
+        codec._write_geo_parquet(prepared, os.path.join(scratch_dir, name))
         meta = {"encoded_object_columns": encoded}
         frame_metadata = getattr(value, "metadata", None)
         if isinstance(frame_metadata, dict) and frame_metadata:
@@ -810,9 +811,10 @@ def run_node(request, namespace_factory):
 
     Never raises: every failure becomes ``ok: false`` plus a traceback in
     ``stderr``, because that is the contract the frontend renders and the
-    in-process path already honours; a table of the output DuckDB could not
-    write now, out of room or for an input or output error, its spill
-    among it, is said in words instead (``codec.TableNotWritten``).
+    in-process path already honours; a table of the output DuckDB or Arrow
+    could not write now, out of room or for an input or output error,
+    DuckDB's spill among it, is said in words instead
+    (``codec.TableNotWritten``).
     """
     import io
     import traceback
@@ -931,9 +933,9 @@ def run_node(request, namespace_factory):
             output_descriptor = serialize_output(result, scratch_dir)
             ok = True
     except TableNotWritten as unwritten:
-        # DuckDB could not write the output's table now, or spill it in this
-        # run's own folder, out of room or for an input or output error: the
-        # run fails in words, as in process.
+        # DuckDB or Arrow could not write the output's table now, or DuckDB
+        # spill it in this run's own folder, out of room or for an input or
+        # output error: the run fails in words, as in process.
         captured_stderr.write(str(unwritten))
     except BaseException:  # noqa: BLE001 - mirrors execute_code's catch-all
         captured_stderr.write(traceback.format_exc())
