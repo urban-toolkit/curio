@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import copy
 import uuid
+from typing import Callable
 
 from utk_curio.backend.app.agents.domain import labels, node_settings, plan_topology, widget_grammar
 from utk_curio.backend.app.execution.code_references import widget_with_default
@@ -292,9 +293,9 @@ def sets_joined(plan: dict, dataflow: dict) -> tuple[dict, list[str]]:
 def scenarios_fed(dataflow: dict) -> list[tuple[dict, list[str]]]:
     """Each scenario of *dataflow*, as a save keeps it, in its order, with
     what it feeds: every node downstream of its box and outside every box,
-    in the dataflow's order, never through an interaction edge
-    (``scenario_sets.infer_context_outcomes``), what an empty outcomes list
-    fills with."""
+    in the dataflow's order, never through an interaction edge nor through
+    another scenario's box (``scenario_sets.infer_context_outcomes``), what
+    an empty outcomes list fills with."""
     scenarios = existing_scenarios({"dataflow": dataflow})
     node_ids = [n.get("id") for n in dataflow.get("nodes") or [] if isinstance(n, dict)]
     edges = [e for e in dataflow.get("edges") or [] if isinstance(e, dict)]
@@ -302,12 +303,15 @@ def scenarios_fed(dataflow: dict) -> list[tuple[dict, list[str]]]:
     return [(s, infer_context_outcomes(s["nodes"], node_ids, edges, boxed)["outcomes"]) for s in scenarios]
 
 
-def fed_said(dataflow: dict, scenario_ids, *, templates: dict) -> str:
+def fed_said(dataflow: dict, scenario_ids, *, templates: Callable[[], dict]) -> str:
     """What each scenario of *dataflow* that *scenario_ids* names feeds
     (:func:`scenarios_fed`), for the model, in the dataflow's order: the
-    nodes by name, as the canvas names them (``labels.told_apart``), and
-    that it feeds no others; or that it feeds none, so it has no shared
-    outcomes. A plan's result and ``scenario.duplicate``'s say it, so the
+    nodes by name, as the plan's card names them (``labels.told_apart``),
+    and that it feeds no others; or that it feeds none, so it has no shared
+    outcomes; either way counting no node it reaches only through another
+    scenario's box. *templates* answers each template's label by unversioned
+    id (``node_names.template_labels``), and is called only once a node is
+    named. A plan's result and ``scenario.duplicate``'s say it, so the
     model's answer cannot claim a connection the dataflow does not hold.
     "" when *scenario_ids* names none of its scenarios."""
     wanted = set(scenario_ids)
@@ -322,7 +326,7 @@ def fed_said(dataflow: dict, scenario_ids, *, templates: dict) -> str:
         if names is None:
             names = labels.told_apart(
                 {n.get("id"): n for n in dataflow.get("nodes") or [] if isinstance(n, dict)},
-                templates=templates, scenarios=labels.scenario_names(dataflow),
+                templates=templates(), scenarios=labels.scenario_names(dataflow),
             )
         said.append(agent_text.message("change.scenario-feeds", name=repr(scenario["name"]),
                                        nodes=", ".join(repr(names.get(n) or n) for n in fed)))

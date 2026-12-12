@@ -259,7 +259,7 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     # What the copy feeds, said as a plan's result says it, so the model's
     # answer cannot claim a connection out of it.
     feeds = plan_scenarios.fed_said(done["flow"], [twin["id"]],
-                                    templates=node_names.template_labels(user_key, project_id))
+                                    templates=lambda: node_names.template_labels(user_key, project_id))
     text = agent_text.message(
         "change.scenario-duplicated", original=repr(done["scenario"]["name"]), name=repr(twin["name"]),
         scenario_id=twin["id"], nodes=json.dumps(done["ids"]), edges=json.dumps(done["edgeIds"]), feeds=feeds,

@@ -741,7 +741,11 @@ def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: di
         return "refused", agent_text.message("change.plan-target-removed", gone=gone), None
     agents_changes.landed(loop_ctx, steps.change, steps.canvas(), steps=steps.landed)
     templates = node_names.template_labels(user_key, project_id)
-    fed = plan_scenarios.fed_said((steps.spec or {}).get("dataflow") or {}, steps.fed_named(), templates=templates)
+    # What each scenario feeds, from the dataflow as it is once the plan
+    # landed: the spec of the plan's last step was read before its write, so
+    # it still holds a node someone removed meanwhile, with its connections.
+    now = (dataflow_docs.live(user_key, project_id) or steps.spec or {}).get("dataflow") or {}
+    fed = plan_scenarios.fed_said(now, steps.fed_named(now), templates=lambda: templates)
     text, lines = _plan_landed_lines(steps.spec, steps.created, steps.edges, steps.removed_nodes, steps.removed_edges,
                                      steps.node_runs, steps.attached, steps.scenarios, steps.joined_with_new(),
                                      templates=templates,
@@ -1011,9 +1015,11 @@ class _PlanSteps:
         self._keep(spec)
 
         def dropped(edge_ids: tuple) -> None:
-            # An end went after the check: those connections did not land.
+            # An end went after the check: those connections did not land,
+            # so the spec the result reads holds none of them either.
             self.dropped = [e for e in self.edges if str(e.get("id")) in edge_ids]
             self.edges = [e for e in self.edges if str(e.get("id")) not in edge_ids]
+            flow["edges"] = [e for e in flow.get("edges") or [] if str(e.get("id")) not in edge_ids]
             self._keep(spec)
 
         self._write(spec, on_dropped=dropped)
@@ -1145,15 +1151,16 @@ class _PlanSteps:
               if plan_scenarios.is_addition(s) and any(m in refs for m in s["nodes"])}
         return [s for s in self.joined if s.get("id") in to]
 
-    def fed_named(self) -> list[str]:
+    def fed_named(self, flow: dict) -> list[str]:
         """The scenarios whose feeds the plan's result names, by id, in the
-        dataflow's order as the plan's last write left it: each it saved or
-        put nodes in, and each other one that feeds other nodes than before
-        the plan (``plan_scenarios.scenarios_fed``)."""
+        order of *flow*, the dataflow as it is once the plan landed: each it
+        saved or put nodes in, and each other one that feeds other nodes in
+        *flow* than before the plan (``plan_scenarios.scenarios_fed``),
+        whoever changed them, a scenario made while the plan landed having
+        fed none before it."""
         touched = {s.get("id") for s in [*self.scenarios, *self.joined] if isinstance(s, dict)}
-        flow = (self.spec or {}).get("dataflow") or {}
         return [s["id"] for s, fed in plan_scenarios.scenarios_fed(flow)
-                if s["id"] in touched or fed != self.fed_before.get(s["id"])]
+                if s["id"] in touched or fed != self.fed_before.get(s["id"], [])]
 
     def titles(self) -> dict:
         """Each planned node's title, by its node's id."""
@@ -2539,9 +2546,9 @@ def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, rem
     the canvas one of them joined, those on the canvas it put new nodes in,
     the nodes on the canvas it took into a box (*took*: the nodes, named,
     and the scenario's name), and, for the model alone, *fed*, what each
-    scenario it saved or put nodes in feeds, and each other one whose feeds
-    it changed (``plan_scenarios.fed_said``), and the widgets its new nodes
-    hold (:func:`_widgets_said`)."""
+    scenario it saved or put nodes in feeds, and each other one that feeds
+    other nodes than before the plan (``plan_scenarios.fed_said``), and the
+    widgets its new nodes hold (:func:`_widgets_said`)."""
     removed_summary = _removal_phrase(len(remove_node_set), len(removed_edge_ids))
     topology = _topology_clause(spec, templates=templates)
     scenario_summary = (

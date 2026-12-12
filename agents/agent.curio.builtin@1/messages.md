@@ -451,11 +451,11 @@ the scenario {original} is copied as {name} ({scenario_id}), for everyone in the
 
 ## change.scenario-feeds
 
-{name} feeds these nodes outside every box, and no others: {nodes}.
+{name} feeds these nodes outside every box, and no others, counting none it reaches only through another scenario's box: {nodes}.
 
 ## change.scenario-feeds-none
 
-{name} feeds no node outside every box, so it has no shared outcomes.
+{name} feeds no node outside every box, counting none it reaches only through another scenario's box, so it has no shared outcomes.
 
 ## change.scenario-gone
 

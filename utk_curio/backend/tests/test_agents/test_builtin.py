@@ -1243,7 +1243,11 @@ class TestResearcher:
         # 2026-12-10: a plan's result names its new nodes' widgets, and the
         # Builder tells the user of a widget only when a result names it, an
         # intent that mentions one declaring none (rule 6; step 10).
-        "28217a2581e5e1967f353b3be5aaee0fa0af075a5b5fa04d9fdea0ee70b94a02"
+        # 2026-12-11: a plan's result, and scenario.duplicate's, say what
+        # each scenario feeds, and the Builder tells the user a chart, a map
+        # or a table reads a scenario only when a result names it among what
+        # that scenario feeds (rule 6; step 10.13).
+        "9b3a8829fa6695f333a19120b863addd034e657f9345550e0ce6fca0b33d476c"
     )
 
     def test_manifest_surface(self):
