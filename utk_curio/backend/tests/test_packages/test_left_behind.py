@@ -14,8 +14,8 @@ take-back at the same place, or the next start
   handler's call does not import from it, and the next start takes it back.
 - When the prune's hold cannot be taken, the candidates with libraries stay
   whole, and those with none are pruned.
-- A start's take-off of a guest package keeps the copy's defaults entry
-  while the copy stays.
+- A start's take-off of a guest package whose hold cannot be taken keeps
+  the copy and its defaults entry.
 - Under isolation, a removal for an account with no tree of its own takes
   no lock of that tree, and leaves no lock's file in pip's folder.
 - A take-back that finds a library in the account's tree with a RECORD it

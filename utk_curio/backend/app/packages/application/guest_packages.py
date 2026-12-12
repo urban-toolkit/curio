@@ -145,7 +145,8 @@ def _take_off(user_key: str, gone: dict[str, guest_record.GivenPackage]) -> dict
                         log.info("Took %s off the shared guest's account: --guest-packages no longer names it",
                                  dir_name)
                         _take_back_its_libraries(user_key, dir_name, its_libraries)
-            # After the copy, which keeps its entry while it stays.
+            # Only after the copy's take-off: a hold that cannot be taken keeps
+            # both, and a copy kept for another reason stays while its entry goes.
             if entry.defaults:
                 defaults_io.remove_from_defaults(user_key, dir_name)
         except Exception as exc:  # noqa: BLE001 - one package must stop neither the others nor the start
