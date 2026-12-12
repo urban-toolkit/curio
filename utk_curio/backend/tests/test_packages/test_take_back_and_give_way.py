@@ -86,9 +86,10 @@ def _an_interpreter_on_disk(monkeypatch, tmp_path):
     ``install_python_deps`` and ``uninstall_python_deps``, each holding the
     interpreter's lock, over a pip that changes nothing for real. A library
     is there once a ``pip install`` named it and until a ``pip uninstall``
-    names it, kept in a file both processes read, and this start's record
-    of what its pip installed starts empty. Returns what the interpreter
-    holds, read."""
+    names it, kept in a file both processes read, and the record of what
+    Curio's pip installed, a file of the test's own pip folder
+    (``pip_runner.installed_here``), starts empty. Returns what the
+    interpreter holds, read."""
     import json
     import os
     import re
@@ -131,7 +132,8 @@ def _an_interpreter_on_disk(monkeypatch, tmp_path):
         pip_runner, "subprocess", types.SimpleNamespace(run=_run, TimeoutExpired=subprocess.TimeoutExpired),
     )
     monkeypatch.setattr(pip_runner, "import_failures", lambda deps: {})
-    monkeypatch.setattr(pip_runner, "_installed_here", set())
+    assert not (pip_runner._pip_state(create=False) / pip_runner._INSTALLED_HERE).exists(), (
+        "the record of what Curio's pip installed is not the test's own")
     return _held
 
 

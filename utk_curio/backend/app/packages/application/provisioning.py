@@ -128,8 +128,9 @@ def _declared_import_failures(
     # No handler imports the overlay where this Curio runs no package's
     # server code, so it is not asked about there.
     if destination in ("overlay", "both") and packages_server_code.runs_here():
-        overlay = packages_backend_runtime.overlay_dir_for(user_key, dir_name)
-        if overlay.is_dir():
+        # An overlay a removal's take-back left is no copy's: not built.
+        overlay = packages_backend_runtime.built_overlay(user_key, dir_name)
+        if overlay is not None:
             failures.update(_import_failures_or_silence(deps, overlay_dir=overlay, account=user_key))
         else:
             # An overlay that was never built is a REPORTABLE failure, not a
@@ -188,9 +189,13 @@ def _overlay_import_failures(user_key: str, dir_name: str, deps):
 
     A probe that cannot run answers ``{}``: the overlay is left alone, and the
     diagnostic's own failure does not turn into destructive action.
+
+    An overlay a removal's take-back left (``repositories/left_behind.py``)
+    answers ``None`` too: it is no copy's, so it is built again
+    (``backend_runtime.built_overlay``).
     """
-    overlay = packages_backend_runtime.overlay_dir_for(user_key, dir_name)
-    if not overlay.is_dir():
+    overlay = packages_backend_runtime.built_overlay(user_key, dir_name)
+    if overlay is None:
         return None
     return _import_failures_or_silence(deps, overlay_dir=overlay, account=user_key)
 

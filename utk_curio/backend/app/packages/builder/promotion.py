@@ -429,13 +429,14 @@ def _probe_installed_backend(user_key: str, journal: dict[str, Any], manifest) -
             for p in sorted((pkg_path / "backend").rglob("*"))
             if p.is_file()
         }
-        overlay_path = backend_runtime.overlay_dir_for(user_key, target)
+        # Never an overlay a removal's take-back left (built_overlay).
+        overlay_path = backend_runtime.built_overlay(user_key, target)
         envelope, worker = backend_runtime.invoke_from_files(
             files, manifest.backend.entry,
             manifest.backend.handlers[0].name, bc.probe_payload(),
             net_allowed=bc.PERMISSION_SERVER_NETWORK in manifest.permissions,
             limits=LIMITS_BY_TIMEOUT_CLASS["quick"],
-            overlay_dir=overlay_path if overlay_path.is_dir() else None,
+            overlay_dir=overlay_path,
             build_id=f"apply-probe-{journal['artifactDigest'][:12]}",
         )
         if worker.status != "ok" or not (envelope and envelope.get("ok")):

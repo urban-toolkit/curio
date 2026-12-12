@@ -429,6 +429,64 @@ class TestPipAtApply:
         assert provisioned["installedPackages"] == ["ai.test.demo@1"]
         assert (overlay / "tinylib.py").is_file(), "the next provision of the prior version built no overlay"
 
+    def test_an_apply_over_a_copy_takes_back_its_overlay_and_after_a_rollback_the_next_provision_builds_it(
+        self, tmp_curio, manifest_dict, monkeypatch,
+    ):
+        """A prior version with a backend part, whose Apply built its
+        handler's library ``ovl_dep`` into its dependency overlay, then an
+        Apply of a build over it whose handler declares no library: that
+        Apply's install takes back the prior version's overlay
+        (``store_install.take_back_the_overlay_it_replaced``), so its handler
+        imports nothing from it. Rolled back, the prior version has no
+        overlay until its next provision, as ``/workflow-deps/install`` runs
+        it, builds it again."""
+        from pathlib import Path
+
+        from utk_curio.backend.app.packages.application import workflow_deps
+        from utk_curio.backend.app.packages.application.backend_invoke import invoke_backend_handler
+        from utk_curio.backend.app.packages.infrastructure import backend_runtime
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        def _install(deps, target_dir, **kw):
+            for name in deps:
+                Path(target_dir, f"{name}.py").write_text("X = 1\n", encoding="utf-8")
+            return pip_runner.InstallReport(installed=sorted(deps), skipped=[])
+
+        monkeypatch.setattr(pip_runner, "install_python_deps_to_target", _install)
+        monkeypatch.setattr(pip_runner, "import_failures_in", lambda deps, path, interpreter=None: {})
+        prior = _stage_backend_build(
+            manifest_dict, entry_src="def handle(payload):\n    import ovl_dep\n    return {'x': ovl_dep.X}\n",
+            python_deps={"ovl_dep": "1.0"})
+        promote("guest", target="ai.test.demo@1", artifact_digest=prior)
+        confirm_registry_ready("guest", prior)
+        confirm_nodes_created("guest", prior)
+        base_digest = installed_package_digest("guest", "ai.test.demo@1")
+        overlay = backend_runtime.overlay_dir_for("guest", "ai.test.demo@1")
+        assert (overlay / "ovl_dep.py").is_file(), "the prior version's Apply built no overlay"
+        digest = _stage_backend_build(
+            manifest_dict, version="1.1.0",
+            entry_src="def handle(payload):\n"
+                      "    try:\n"
+                      "        import ovl_dep\n"
+                      "    except ImportError:\n"
+                      "        return {'finds_ovl_dep': False}\n"
+                      "    return {'finds_ovl_dep': True}\n")
+
+        promote("guest", target="ai.test.demo@1", artifact_digest=digest, base_digest=base_digest)
+        called = invoke_backend_handler("guest", "ai.test.demo@1", "word-count", {})
+
+        assert called["reply"]["result"] == {"finds_ovl_dep": False}, (
+            f"the Apply's handler, which declares no library, imported from the prior version's overlay: {called}")
+        assert not overlay.exists(), "the Apply left the overlay of the version it replaced"
+
+        journal = rollback("guest", digest, "registry activation failed")
+        provisioned = workflow_deps.install_workflow_deps("guest", ["ai.test.demo@1"])
+        called = invoke_backend_handler("guest", "ai.test.demo@1", "word-count", {})
+
+        assert journal["status"] == "rolled-back", journal["rollback"]
+        assert provisioned["installedPackages"] == ["ai.test.demo@1"]
+        assert called["reply"]["result"] == {"x": 1}, called
+
 
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}

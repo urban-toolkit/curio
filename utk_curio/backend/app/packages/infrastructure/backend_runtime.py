@@ -41,6 +41,7 @@ from utk_curio.backend.app.common import shared_budgets
 from utk_curio.backend.app.common.file_locks import exclusive_lock
 from utk_curio.backend.app.packages.domain import backend_contract as bc
 from utk_curio.backend.app.packages.domain.manifest import ManifestError
+from utk_curio.backend.app.packages.repositories import left_behind
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.store import (
     is_within,
@@ -226,6 +227,19 @@ def overlay_dir_for(user_key: str, dir_name: str) -> Path:
     return _user_root(user_key) / _OVERLAY_DIRNAME / dir_name
 
 
+def built_overlay(user_key: str, dir_name: str) -> Path | None:
+    """The dependency overlay of the account *user_key*'s package *dir_name*
+    when it is there and no take-back left it, else None: an overlay a
+    removal could not take back (``repositories/left_behind.py``) is no
+    copy's, so a handler's call does not import from it
+    (:func:`_read_installed_backend`), and a provision of the package builds
+    it again (``provisioning._overlay_import_failures``)."""
+    overlay = overlay_dir_for(user_key, dir_name)
+    if not overlay.is_dir() or left_behind.overlay_left(user_key, dir_name):
+        return None
+    return overlay
+
+
 #: dev/97: overlay size cap — handler overlays are for small pure-Python
 #: deps; torch-scale trees fail the promote honestly (operator-tunable).
 OVERLAY_MAX_MB_ENV = "CURIO_BACKEND_OVERLAY_MAX_MB"
@@ -391,12 +405,15 @@ def build_overlay(user_key: str, dir_name: str, deps: dict,
     raises goes on as it is.
 
     A rebuild empties the overlay first, and one whose pip run fails leaves
-    none: an Apply then puts back the version it replaced without its
-    overlay, and the next provision of that version builds it again
-    (``store_install.install_to_store``, which
+    none. Each install over a copy takes back that copy's overlay
+    (``store_install.take_back_the_overlay_it_replaced``), a rollback's
+    put-back among them, so an Apply puts back the version it replaced
+    without an overlay, and the next provision of that version builds it
+    again (``store_install.install_to_store``, which
     ``workflow_deps.install_workflow_deps`` runs for each package;
     ``test_build_promotion.py``'s
-    ``test_after_a_failed_rebuild_the_next_provision_builds_the_prior_versions_overlay_again``)."""
+    ``test_after_a_failed_rebuild_the_next_provision_builds_the_prior_versions_overlay_again``
+    and ``test_an_apply_over_a_copy_takes_back_its_overlay_and_after_a_rollback_the_next_provision_builds_it``)."""
     overlay = overlay_dir_for(user_key, dir_name)
     with contextlib.ExitStack() as held:
         try:
@@ -408,16 +425,27 @@ def build_overlay(user_key: str, dir_name: str, deps: dict,
 
 
 def _build_overlay(user_key: str, dir_name: str, deps: dict, on_line) -> dict[str, Any]:
-    """:func:`build_overlay`, holding the overlay's tree."""
+    """:func:`build_overlay`, holding the overlay's tree. An overlay a
+    take-back left (``repositories/left_behind.py``) goes with the rest of
+    what the folder held, and its entry leaves the record before the folder
+    is made anew: a record that cannot be written fails the build, which
+    says why, since a handler's call would not import from an overlay the
+    record still names (:func:`built_overlay`)."""
     import shutil
 
     overlay = overlay_dir_for(user_key, dir_name)
+    left = left_behind.overlay_left(user_key, dir_name)
     try:
         if overlay.is_dir():
             shutil.rmtree(overlay)
     except OSError as exc:
         raise pip_runner.PipInstallError(
             f"the folder of this package's dependency overlay could not be emptied: {exc}") from exc
+    try:
+        left_behind.forget_overlay(left)
+    except OSError as exc:
+        raise pip_runner.PipInstallError(
+            f"the record of what take-backs left could not be written: {exc}") from exc
     try:
         overlay.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -452,11 +480,95 @@ def holding_the_overlay(user_key: str, dir_name: str) -> contextlib.AbstractCont
     goes on as it is, and the removal stops before it changes the package
     (``test_user_node_envs.py``'s ``TestAnOverlayWhoseLockCannotBeTaken``).
     A thread that holds it already holds it on (``pip_runner.holding_tree``),
-    as :func:`remove_backend_residue` does inside such a removal. A malformed
-    *dir_name* raises ``PackageIdError`` (``store.package_dir``) before the
-    lock is taken."""
+    as :func:`remove_backend_residue` does inside such a removal. Of a
+    package that has no overlay, whose lock no build ever took, it holds
+    nothing (:func:`_no_overlay_to_hold`). A malformed *dir_name* raises
+    ``PackageIdError`` (``store.package_dir``) before the lock is taken."""
     package_dir(user_key, dir_name)
-    return pip_runner.holding_tree(overlay_dir_for(user_key, dir_name))
+    overlay = overlay_dir_for(user_key, dir_name)
+    if _no_overlay_to_hold(overlay):
+        return contextlib.nullcontext()
+    return pip_runner.holding_tree(overlay)
+
+
+def _no_overlay_to_hold(overlay: Path) -> bool:
+    """Whether a removal finds nothing to hold of the dependency overlay
+    *overlay*: nothing stands where it belongs, and no lock's file of it is
+    in pip's folder (``pip_runner.tree_lock_file_is_there``). The removal
+    then takes no lock, so it makes no lock's file for an overlay that never
+    was (``test_user_node_envs.py``'s ``TestARemovalOfAPackageWithNoOverlay``).
+
+    The lock's file is asked, not only the folder, since a build holds the
+    lock where no folder stands: a first build from before it makes the
+    folder, and a rebuild from its wipe until it makes the folder again
+    (:func:`_build_overlay`). A build opens the lock's file before it does
+    anything else, and nothing in Curio removes that file, so with neither
+    there no build holds the lock or waits for it, and one that begins later
+    comes after the removal, as it would once the removal let its hold go
+    (``test_package_backend_two_writers.py``'s
+    ``test_a_removal_waits_for_a_first_build_that_has_made_no_folder_yet``)."""
+    return not os.path.lexists(overlay) and not pip_runner.tree_lock_file_is_there(overlay)
+
+
+def _forget_the_left_overlay(left: left_behind.Left) -> None:
+    """Take *left*, an overlay's entry as ``left_behind.overlay_left`` read
+    it, out of the record once the overlay is gone; a record that cannot be
+    written keeps it, which is logged, and the next start takes it back."""
+    try:
+        left_behind.forget_overlay(left)
+    except OSError:
+        log.warning("backend residue: could not take %s out of the record of what take-backs left",
+                    sorted(left), exc_info=True)
+
+
+def take_back_overlay(user_key: str, dir_name: str) -> bool:
+    """Remove the dependency overlay of the account *user_key*'s package
+    *dir_name*, holding its tree as a pip run into it does
+    (``pip_runner.holding_tree``), so it is never removed while a build of it
+    writes it. Answers whether it removed a folder.
+
+    When that lock cannot be taken (an ``OSError``, as one where the lock's
+    file opens), or the folder cannot be removed, an overlay that is there
+    stays, and goes into the record of what take-backs left
+    (``repositories/left_behind.py``): the next start takes it back
+    (``libraries.take_back_what_was_left``), and until then no handler's call
+    imports from it and a provision of the package builds it again
+    (:func:`built_overlay`). An overlay it removes, or finds gone, leaves the
+    record (``test_user_node_envs.py``'s ``TestAnOverlayAnAddsTakeBackLeft``).
+    Where it finds nothing to hold (:func:`_no_overlay_to_hold`), it takes
+    no lock, and the overlay's entry leaves the record."""
+    import shutil
+
+    overlay = overlay_dir_for(user_key, dir_name)
+    if _no_overlay_to_hold(overlay):
+        _forget_the_left_overlay(left_behind.overlay_left(user_key, dir_name))
+        return False
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(pip_runner.holding_tree(overlay))
+        except OSError:
+            log.warning("backend residue: could not lock %s, which stays for the next start", overlay, exc_info=True)
+            if overlay.is_dir():
+                try:
+                    left_behind.note_overlay(user_key, dir_name)
+                except OSError:
+                    log.warning("backend residue: could not record %s, which stays", overlay, exc_info=True)
+            return False
+        left = left_behind.overlay_left(user_key, dir_name)
+        removed = overlay.is_dir()
+        if removed:
+            try:
+                shutil.rmtree(overlay)
+            except OSError:
+                log.warning("backend residue: could not remove %s, which stays for the next start",
+                            overlay, exc_info=True)
+                try:
+                    left_behind.note_overlay(user_key, dir_name)
+                except OSError:
+                    log.warning("backend residue: could not record %s, which stays", overlay, exc_info=True)
+                return False
+        _forget_the_left_overlay(left)
+    return removed
 
 
 def remove_backend_residue(user_key: str, dir_name: str) -> dict[str, bool]:
@@ -465,18 +577,17 @@ def remove_backend_residue(user_key: str, dir_name: str) -> dict[str, bool]:
     audit history outlives an uninstall). Best-effort
     per item, loud on failure, returns what was actually removed.
 
-    The overlay goes holding its tree, as a pip run into it does
-    (``pip_runner.holding_tree``), so it is never removed while a build of it
-    writes it. When that lock cannot be taken (an ``OSError``, as one where
-    the lock's file opens), the overlay stays, as one whose removal fails
-    does, and the data dir and the pin go on as the other items do: a store
-    add's take-back (``store_install._take_back``) then clears the package's
-    seed record too (``test_user_node_envs.py``'s
-    ``TestAnOverlayWhoseLockCannotBeTaken``). A package's removal from the
-    account (``store_install.remove_package``), the prune
-    (``prune.prune_unreferenced_packages``) and a guest package's take-off
-    (``store_install.take_back_copy``) take the lock before they change the
-    package (:func:`holding_the_overlay`), and their call here holds it on."""
+    The overlay goes by :func:`take_back_overlay`: when its lock cannot be
+    taken or it cannot be removed, it stays, in the record of what
+    take-backs left, for the next start, and the data dir and the pin go on
+    as the other items do: a store add's take-back
+    (``store_install._take_back``) then clears the package's seed record too
+    (``test_user_node_envs.py``'s ``TestAnOverlayWhoseLockCannotBeTaken``).
+    A package's removal from the account (``store_install.remove_package``),
+    the prune (``prune.prune_unreferenced_packages``) and a guest package's
+    take-off (``store_install.take_back_copy``) take the lock before they
+    change the package (:func:`holding_the_overlay`), and their call here
+    holds it on."""
     import shutil
 
     removed = {"overlay": False, "dataDir": False, "pin": False}
@@ -489,14 +600,7 @@ def remove_backend_residue(user_key: str, dir_name: str) -> dict[str, bool]:
             except OSError:
                 log.warning("backend residue: could not remove %s", path, exc_info=True)
 
-    overlay = overlay_dir_for(user_key, dir_name)
-    with contextlib.ExitStack() as held:
-        try:
-            held.enter_context(pip_runner.holding_tree(overlay))
-        except OSError:
-            log.warning("backend residue: could not lock %s, which stays", overlay, exc_info=True)
-        else:
-            _remove("overlay", overlay)
+    removed["overlay"] = take_back_overlay(user_key, dir_name)
     _remove("dataDir", _data_dir(user_key, dir_name))
     pins_path = _pins_path(user_key)
     try:
@@ -873,12 +977,11 @@ def _read_installed_backend(
     net_allowed = bc.PERMISSION_SERVER_NETWORK in manifest.permissions
     # dev/97: auto-resolve the package's dependency overlay INSIDE the
     # B-1 lock (a promote wiping/rebuilding it holds the same lock, so an
-    # invocation never sees a half-built overlay). The explicit parameter
-    # stays the test seam and always wins.
+    # invocation never sees a half-built overlay), nor one a take-back left
+    # (built_overlay). The explicit parameter stays the test seam and always
+    # wins.
     if overlay_dir is None:
-        candidate = overlay_dir_for(source_key, dir_name)
-        if candidate.is_dir():
-            overlay_dir = candidate
+        overlay_dir = built_overlay(source_key, dir_name)
     return _Invocation(
         backend=backend, timeout_class=timeout_class, digest=digest,
         data_dir=data_dir, data_bytes=data_bytes, files=files,
