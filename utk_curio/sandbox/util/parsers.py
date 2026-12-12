@@ -1821,11 +1821,14 @@ def forget_session_artifacts(session_ids) -> int:
 _ARTIFACT_ID_MS = re.compile(r"(\d{13})_[0-9a-f]{8}")
 #: The kinds whose row lists the artifacts it holds (``save_to_duckdb``).
 _CONTAINER_KINDS = ("outputs", "list_of_ids", "dict_of_ids")
-#: What a run or a load wrote at the top of the shared data directory before a
-#: saved output was the store's own file: a run's second encode of a table,
-#: ``<id>_output.parquet`` with its decode and counts sidecars, and a load's
-#: copy of a saved output, named after its artifact.
-_LEFTOVER_FILE = re.compile(r"\d{13}_[0-9a-f]{8}(?:_output\.parquet)?(?:\.[A-Za-z0-9.]+)?")
+#: A file at the top of the shared data directory that nothing reads there,
+#: which lives as the store's own files do, until its time is past the
+#: sweep's cutoff: a table :func:`save_dataset_parquet` writes,
+#: ``<ms>_<hex>_output.parquet``, a sidecar beside it (``.decode.json``,
+#: ``.meta.json``), and a copy of a saved output named after its artifact. No
+#: run writes one, node code is not given that function, and every reader of
+#: a saved output reads the Data Catalog's file.
+_UNREAD_TOP_FILE = re.compile(r"\d{13}_[0-9a-f]{8}(?:_output\.parquet)?(?:\.[A-Za-z0-9.]+)?")
 #: What :func:`save_dataset_parquet` names a table it writes at the top of
 #: the shared data directory: the millisecond it was made, a random part,
 #: then ``_output.parquet``. DuckDB spills beside it in a folder of that
@@ -1908,9 +1911,10 @@ def forget_made_before(cutoff_ms) -> int:
     - The folder of the files a run wrote (``output_files``) goes with the
       run's row, or past the cutoff when no row was stored for it, unless a
       remaining row names a file in it.
-    - So do the files earlier versions wrote at the top of the shared data
-      directory (:data:`_LEFTOVER_FILE`, :data:`_LEFTOVER_BUNDLES`), once
-      their time is past the cutoff.
+    - So do the files at the top of the shared data directory that nothing
+      reads there (:data:`_UNREAD_TOP_FILE`, :data:`_LEFTOVER_BUNDLES`), a
+      table :func:`save_dataset_parquet` writes among them, once their time
+      is past the cutoff.
     """
     import shutil
 
@@ -2019,7 +2023,7 @@ def forget_made_before(cutoff_ms) -> int:
                 shutil.rmtree(folder, ignore_errors=True)
 
     for path in shared.iterdir() if shared.is_dir() else ():
-        if path.is_file() and _LEFTOVER_FILE.fullmatch(path.name) and _older_than(path, cutoff_ms):
+        if path.is_file() and _UNREAD_TOP_FILE.fullmatch(path.name) and _older_than(path, cutoff_ms):
             with contextlib.suppress(OSError):
                 path.unlink()
     bundles = shared / _LEFTOVER_BUNDLES
@@ -2036,9 +2040,12 @@ def save_dataset_parquet(output, kind):
     """Save a DataFrame or GeoDataFrame as a named Parquet file in the shared data
     directory (top-level, not inside ``artifacts/``).
 
-    In-process node code can call it. A node's run does not: a saved output is
-    its artifact's own file, which the Data Catalog links with the decode the
+    No run calls it, and node code is not given it: a saved output is its
+    artifact's own file, which the Data Catalog links with the decode the
     artifact's row keeps (``backend/app/datasets/install/bundle.install_node_output``).
+    Nothing reads a file it writes there, and the store's sweep removes the
+    table and its sidecar once their time is past the cutoff, as it does the
+    store's own files (:func:`forget_made_before`, :data:`_UNREAD_TOP_FILE`).
 
     A table it could not write now, out of room or for an input or output
     error, is not saved and is said in the words of a node's output not

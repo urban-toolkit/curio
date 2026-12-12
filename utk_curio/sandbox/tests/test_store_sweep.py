@@ -4,8 +4,9 @@
 store made before a time that no kept run holds: an artifact with its row, a
 part of a tuple, list or dict output by its whole output's age, and only what
 is under ``artifacts/``. A file a remaining row names stays, and a file the
-Data Catalog linked keeps its other name. It also removes what earlier
-versions left at the top of the shared data directory, once that is old too,
+Data Catalog linked keeps its other name. It also removes the files at the
+top of the shared data directory that nothing reads there, a table
+``parsers.save_dataset_parquet`` writes among them, once they are old too,
 and a folder DuckDB spilled in beside a table it wrote into the store or at
 the top of the shared data directory, which a process stopped as DuckDB
 wrote leaves, while no other thread holds the store's connection, as a
@@ -250,6 +251,28 @@ class TheStoreSweepTestCase(unittest.TestCase):
         self.assertTrue(recent.is_file())
         self.assertTrue(other.is_file())
         self.assertTrue((self.data / "curio_data.duckdb").is_file())
+
+    def test_a_table_saved_at_the_top_goes_with_its_sidecar_once_its_time_is_past_the_cutoff(self):
+        """What ``parsers.save_dataset_parquet`` writes at the top of the
+        shared data directory, a table and the sidecar that decodes its
+        object columns, is read by nothing there: every reader of a saved
+        output reads the Data Catalog's file. It lives as the store's own
+        files do: it goes once its time is past the cutoff, and one used
+        since stays."""
+        frame = pd.DataFrame({"n": [1, 2], "tags": [{"a": 1}, {"b": 2}]})
+        names = [parsers.save_dataset_parquet(frame, "dataframe") for _ in range(2)]
+        self.assertNotIn(None, names)
+        old, recent = (
+            [self.data / name, self.data / f"{name}{codec.PARQUET_DECODE_SIDECAR_SUFFIX}"] for name in names
+        )
+        for path in recent:
+            used_at(path, NEW)
+        self.assertTrue(all(path.is_file() for path in old + recent))
+
+        parsers.forget_made_before(CUTOFF)
+
+        self.assertEqual([path for path in old if path.exists()], [])
+        self.assertTrue(all(path.is_file() for path in recent))
 
     def test_the_route_sweeps_a_week_back_and_never_the_last_day(self):
         week_ago = NOW_MS - 7 * DAY_MS
