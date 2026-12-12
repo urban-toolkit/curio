@@ -12,7 +12,6 @@ and sums up an index with no table to join with the same two functions.
 from __future__ import annotations
 
 import io
-from pathlib import Path
 
 #: What a row holds for the collection's block alone, which the index does
 #: not keep: the coordinate system of a raster as a person reads it.
@@ -32,17 +31,27 @@ MAX_CRS_LABELS = 8
 MAX_CRS_LABEL_CHARACTERS = 500
 
 
-def read_table(path, relpath: str, name: str):
+def read_table(path, relpath: str, name: str, max_bytes: int):
     """The metadata table at *path*, which the resource *name*'s source
     holds at *relpath*: Parquet, JSON, or CSV (UTF-8, else Windows-1252),
-    by the extension of *relpath*. One that does not read is refused (422,
+    by the extension of *relpath*, read whole up to *max_bytes*. One that
+    holds more, as one that grew after its listing gave its size, is
+    refused (422, ``too-large``) before any of it is parsed, in words that
+    name it and the bound. One that does not read is refused (422,
     ``unreadable-table``) in words that name it and say why, at most
     :data:`MAX_REASON_CHARACTERS` characters."""
     import pandas as pd
 
     from utk_curio.sandbox.reads import ReadRefused
 
-    data = Path(path).read_bytes()
+    with open(path, "rb") as handle:
+        data = handle.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ReadRefused(
+            422, "too-large",
+            f"{name}: the metadata table {relpath} holds more than {max_bytes:,} bytes; "
+            f"one is joined only up to {max_bytes:,}",
+        )
     ext = relpath.rsplit(".", 1)[-1].lower() if "." in relpath else ""
     try:
         if ext == "parquet":
@@ -110,8 +119,10 @@ def joined_index(paths, options, dest) -> dict:
     (``name``), each table's ``relpath`` and the ``values`` of its
     template's captures (``tables``, in the order of *paths*), the
     captures' types (``captures``), the column to join on (``on``), the
-    index's columns in their order (``columns``) and the resource's kind
-    (``kind``). Answers whether the index carries positions (``gps``) and
+    index's columns in their order (``columns``), the resource's kind
+    (``kind``) and the most bytes of a table it reads (``maxTableBytes``,
+    :func:`read_table`; a read that names none is refused, 400
+    ``bad-read``). Answers whether the index carries positions (``gps``) and
     what the collection's block says of its rows (``summary``,
     :func:`summary`). The index at *dest* is the read's own: an error of its
     write that carries its number refuses the read 503
@@ -119,20 +130,23 @@ def joined_index(paths, options, dest) -> dict:
     import pandas as pd
     import shapely
 
-    from utk_curio.sandbox.reads import written_now
+    from utk_curio.sandbox.reads import ReadRefused, written_now
     from utk_curio.sandbox.reads.combine import capture_value
 
     name = str(options.get("name") or "")
     entries = options.get("tables") or []
     if len(entries) != len(paths) - 1:
         raise ValueError(f"{len(paths) - 1} metadata tables, and {len(entries)} entries naming them")
+    most = options.get("maxTableBytes")
+    if not isinstance(most, int) or isinstance(most, bool) or most < 0:
+        raise ReadRefused(400, "bad-read", "a join of metadata tables names the most bytes it reads of each")
     types = {capture["name"]: capture["type"] for capture in options.get("captures") or []}
     frame = pd.read_parquet(paths[0])
     if "geometry" in frame.columns:
         frame["geometry"] = list(shapely.from_wkb(frame["geometry"].to_numpy()))
     tables = []
     for path, entry in zip(paths[1:], entries):
-        table = read_table(path, entry["relpath"], name)
+        table = read_table(path, entry["relpath"], name, most)
         for capture, text in entry["values"].items():
             table[capture] = capture_value(text, types.get(capture, "str"))
         tables.append(table)

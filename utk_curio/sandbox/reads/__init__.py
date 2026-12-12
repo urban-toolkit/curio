@@ -33,7 +33,14 @@ or whose result cannot be opened now. A route
 that sends a file a read made answers so too when it cannot open that file
 now (``api._streamed``). GDAL's and DuckDB's errors carry no number: an
 open or a write made inside them answers as its error says, 422 for a
-raster's and 500 for any other (:func:`refusal_of`).
+raster's and 500 for any other (:func:`refusal_of`), but for an open or a
+write of a table DuckDB writes, a Discovery job's or a JavaScript node's,
+an open of a file DuckDB spills in as it writes such a table or the making
+of that folder, or a sync of a table to the disk, whose DuckDB words end
+with the C library's for an error out of room or an input or output error,
+or a sync DuckDB says met an input or output error in the fatal error it
+raises for it alone, which is refused 503 as :func:`written_now` refuses
+one that carries that number (``combine.written_by_duckdb_now``).
 """
 from __future__ import annotations
 
@@ -100,9 +107,9 @@ class ReadRefused(Exception):
     """A read answered with a refusal: its HTTP status, a code, the words a
     page shows, and its ``meta``, when it has one: what it read of the
     value, or, for a read that ran out of memory as it read a dataset's
-    file, or that met ``ENOMEM`` raised with its number,
-    :data:`OUT_OF_MEMORY` (``kinds._the_files_own_answer``,
-    :func:`refusal_of`)."""
+    file, or that met ``ENOMEM`` raised with its number, or whose kind ran
+    out of memory otherwise, :data:`OUT_OF_MEMORY`
+    (``kinds._the_files_own_answer``, :func:`refusal_of`)."""
 
     def __init__(self, status: int, code: str, message: str, meta=None):
         super().__init__(message)
@@ -113,10 +120,15 @@ class ReadRefused(Exception):
 
 #: The key of the ``meta`` of the refusal of a read that ran out of memory
 #: as it read a dataset's file, or that met ``ENOMEM`` raised with its
-#: number, ``{"outOfMemory": true}`` (``kinds._the_files_own_answer``,
+#: number, or whose kind ran out of memory otherwise as it ran,
+#: ``{"outOfMemory": true}`` (``kinds._the_files_own_answer``,
 #: :func:`refusal_of`), by which the backend tells it from another read
 #: that cannot be made now (``backend/app/reads.ran_out_of_memory``).
 OUT_OF_MEMORY = "outOfMemory"
+
+#: The words of the refusal of a read whose kind ran out of memory as it ran,
+#: past what a read may use (:func:`refusal_of`).
+PAST_A_READS_MEMORY = "This read needed more memory than a read may use."
 
 
 class ReadFailed(Exception):
@@ -559,15 +571,27 @@ def refusal_of(exc, folders=()) -> dict:
     its number, as Python and Arrow raise one, which says nothing of the
     file (:func:`not_opened_now`), its ``meta`` marked as a read that ran
     out of memory (:data:`OUT_OF_MEMORY`) for an ``ENOMEM``
-    (:func:`out_of_memory_by_number`); 422 ``unreadable`` with GDAL's words
-    for a raster rasterio could not read; else 500 with the error. Its words
-    name no folder of *folders* (:func:`without_folders`)."""
+    (:func:`out_of_memory_by_number`); 503 ``runner-unavailable`` too, as
+    an import's layer that ran out of memory is refused
+    (``imports._out_of_memory``), for an error that ran out of memory
+    otherwise (``imports._ran_out_of_memory``: Python's ``MemoryError``,
+    Arrow's among them, or GDAL's own), as an allocation past a read's
+    address-space cap (``RLIMIT_AS``) raises one, in words that say so
+    (:data:`PAST_A_READS_MEMORY`), its ``meta`` marked the same way; 422
+    ``unreadable`` with GDAL's words for a raster rasterio could not read;
+    else 500 with the error. Its words name no folder of *folders*
+    (:func:`without_folders`)."""
+    from utk_curio.sandbox.reads.imports import _ran_out_of_memory
+
     if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
         named = os.path.basename(os.fsdecode(exc.filename)) if isinstance(
             exc.filename, (str, bytes, os.PathLike)) else ""
         refused = not_opened_now(named or "A file of this read", exc)
         return {"status": refused.status, "code": refused.code, "message": without_folders(str(refused), folders),
                 "meta": {OUT_OF_MEMORY: True} if out_of_memory_by_number(exc) else None}
+    if _ran_out_of_memory(exc):
+        return {"status": 503, "code": "runner-unavailable", "message": PAST_A_READS_MEMORY,
+                "meta": {OUT_OF_MEMORY: True}}
     words = without_folders(str(exc), folders)
     if type(exc).__module__.split(".")[0] == "rasterio":
         return {"status": 422, "code": "unreadable", "message": f"This raster could not be read: {words}", "meta": None}

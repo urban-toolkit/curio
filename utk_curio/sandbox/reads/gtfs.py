@@ -25,6 +25,10 @@ import os
 COORDINATE_COLUMNS = ("stop_lat", "stop_lon", "shape_pt_lat", "shape_pt_lon")
 SEQUENCE_COLUMNS = ("stop_sequence", "shape_pt_sequence")
 
+#: The table of the stops' rows that DuckDB writes in the read's folder on
+#: the way to the stops' points.
+STOPS_TABLE = "stops.table.parquet"
+
 _CSV_OPTIONS = (
     "header=true, all_varchar=true, delim=',', quote='\"', escape='\"', "
     "null_padding=true, strict_mode=false"
@@ -38,32 +42,46 @@ def table(source, name: str, folder, dest) -> tuple[int, bool] | None:
     a ``shapes.txt`` with no line of two points, which makes no layer.
     DuckDB spills into *folder*, the read's own.
 
-    A file that does not read as CSV is refused 422 ``not-csv``, and one
-    whose rows do not convert 422 ``not-converted``, each in words that
-    name the table (``reads.ReadRefused``). The table at *dest* is the
-    read's own: an error of its write that carries its number refuses the
-    read 503 (``reads.written_now``)."""
+    A file DuckDB cannot read as CSV, whose columns it does not describe for
+    input it cannot read (``duckdb.InvalidInputException``), is refused 422
+    ``not-csv``; one whose columns it does not describe for another error,
+    out of memory among them, 422 ``not-read``; and one whose rows do not
+    convert 422 ``not-converted``; each in words that name the table
+    (``reads.ReadRefused``). What the read writes in *folder* is its own:
+    the table at *dest*, the stops' table it writes on the way
+    (:data:`STOPS_TABLE`), and what DuckDB spills. A write of them, DuckDB's
+    open of either table or of a file it spills in, or its making of the
+    folder it spills in (``combine.spill_folder``), that failed out of room
+    or for an input or output error refuses the read 503, told by the
+    error's number where pyarrow writes (``reads.written_now``) and by
+    DuckDB's error, its words or its class, where DuckDB writes
+    (``combine.written_by_duckdb_now``)."""
     import duckdb
 
     from utk_curio.sandbox.reads import ReadRefused
-    from utk_curio.sandbox.reads.combine import duckdb_for_a_read
+    from utk_curio.sandbox.reads.combine import duckdb_for_a_read, spill_folder, written_by_duckdb_now
 
     con = duckdb_for_a_read(folder)
     try:
         try:
             columns = _columns(con, source)
-        except duckdb.Error as exc:
+        except duckdb.InvalidInputException as exc:
             raise ReadRefused(
                 422, "not-csv", f"the GTFS feed's {name}.txt could not be read as CSV ({exc})",
             ) from exc
+        except duckdb.Error as exc:
+            raise ReadRefused(
+                422, "not-read", f"the GTFS feed's {name}.txt could not be read ({exc})",
+            ) from exc
         try:
-            made = None
-            if name == "shapes":
-                made = _shapes(con, source, columns, dest)
-            elif name == "stops":
-                made = _stops(con, source, columns, folder, dest)
-            if made is None and name != "shapes":
-                made = _table(con, source, columns, dest)
+            with written_by_duckdb_now(str(dest), os.path.join(folder, STOPS_TABLE), spill_folder(folder)):
+                made = None
+                if name == "shapes":
+                    made = _shapes(con, source, columns, dest)
+                elif name == "stops":
+                    made = _stops(con, source, columns, folder, dest)
+                if made is None and name != "shapes":
+                    made = _table(con, source, columns, dest)
         except duckdb.Error as exc:
             raise ReadRefused(
                 422, "not-converted", f"the GTFS feed's {name}.txt could not be converted ({exc})",
@@ -125,7 +143,7 @@ def _stops(con, source, columns, folder, dest) -> tuple[int, bool] | None:
 
     from utk_curio.sandbox.reads import written_now
 
-    staged = os.path.join(folder, "stops.table.parquet")
+    staged = os.path.join(folder, STOPS_TABLE)
     con.execute(
         f"COPY (SELECT {_select(columns)} FROM read_csv(?, {_CSV_OPTIONS})) "
         f"TO {_literal(staged)} (FORMAT parquet)",
@@ -147,7 +165,13 @@ def _stops(con, source, columns, folder, dest) -> tuple[int, bool] | None:
 
 def _shapes(con, source, columns, dest) -> tuple[int, bool] | None:
     """Shapes as lines, or None when no shape has two points. A ``shapes.txt``
-    without the columns that make lines is a table."""
+    without the columns that make lines is a table.
+
+    The points' table is dropped once its points are read. A failure before
+    leaves it to the connection's close (:func:`table`), which takes it with
+    its database: a drop after a fatal error would raise its own error over
+    that one, on a database the fatal error ended, and the read would answer
+    as the drop's error says."""
     needed = {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}
     if not needed <= set(columns):
         return _table(con, source, columns, dest)
@@ -166,20 +190,18 @@ def _shapes(con, source, columns, dest) -> tuple[int, bool] | None:
         f"FROM read_csv(?, {_CSV_OPTIONS})",
         [str(source)],
     )
-    try:
-        con.execute(
-            "DELETE FROM _shape_points WHERE shape_id IS NULL OR x IS NULL OR y IS NULL "
-            "OR isnan(x) OR isnan(y)"
-        )
-        ids = [row[0] for row in con.execute(
-            "SELECT shape_id FROM _shape_points GROUP BY shape_id ORDER BY shape_id"
-        ).fetchall()]
-        points = con.execute(
-            "SELECT dense_rank() OVER (ORDER BY shape_id) - 1 AS g, x, y "
-            "FROM _shape_points ORDER BY shape_id, seq NULLS LAST"
-        ).fetchnumpy()
-    finally:
-        con.execute("DROP TABLE IF EXISTS _shape_points")
+    con.execute(
+        "DELETE FROM _shape_points WHERE shape_id IS NULL OR x IS NULL OR y IS NULL "
+        "OR isnan(x) OR isnan(y)"
+    )
+    ids = [row[0] for row in con.execute(
+        "SELECT shape_id FROM _shape_points GROUP BY shape_id ORDER BY shape_id"
+    ).fetchall()]
+    points = con.execute(
+        "SELECT dense_rank() OVER (ORDER BY shape_id) - 1 AS g, x, y "
+        "FROM _shape_points ORDER BY shape_id, seq NULLS LAST"
+    ).fetchnumpy()
+    con.execute("DROP TABLE IF EXISTS _shape_points")
     group = np.asarray(points["g"], dtype=np.int64)
     if not ids or group.size == 0:
         return None

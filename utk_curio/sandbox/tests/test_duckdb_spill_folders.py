@@ -1,0 +1,890 @@
+"""Where DuckDB spills.
+
+DuckDB spills what its memory cannot hold into files of a folder, by default,
+for a database in memory, ``.tmp`` under the working folder of the process: a
+folder the writes of the process share, where two writes that spilled at
+once failed or crashed (measured on macOS, DuckDB 1.5.3), and one the account
+a node runs as may not write. So each connection the backend and the sandbox
+make that can write or spill names the folder it spills in as it opens, one
+its account can write and no other write spills in at once, and the scan here
+keeps it so.
+
+Each use of DuckDB in a module of the package, its tests left out, is counted
+by the function it is made in. Each connection that names the folder it spills
+in as it opens, ``temp_directory`` in a dict it is given as its configuration,
+is made in a function :data:`SPILL_FOLDERS` lists, as many times as it lists,
+with the folder it names:
+
+- ``sandbox/util/codec.py``'s ``_write_dataframe_parquet``, each table DuckDB
+  writes from a frame, in the folder its caller names, which it refuses to go
+  without: a run's own scratch directory, a read's folder, or beside the
+  table's file in the store;
+- ``sandbox/reads/combine.py``'s ``duckdb_for_a_read``, a Discovery job's
+  read, in the read's own folder;
+- ``sandbox/util/db.py``'s ``_connect_with_retry``, the store's database,
+  beside its file.
+
+Any other use, a connection that names no folder or one whose configuration
+the scan cannot read among them, is made in a function :data:`NO_SPILL_FOLDER`
+lists, as many times as it lists, with why it may. A function either lists
+that is gone, or holds another count, fails the scan, as does a use in a
+function neither lists. A use counts called or only named, through the module,
+an alias of it, and an import of a name of it by itself, by another or by a
+star, in a function or at the top of its module; the name ``duckdb`` stands for
+the module wherever it is used, bound by an import or not. Each name of the
+module is a use but its errors, types and constants, whose names start with a
+capital, and its own ``__`` names. Code held in a string is no use, nor is the
+module handed on as a value, as the namespace node code runs in holds it. It
+does not follow a function reached through ``importlib``, ``__import__``,
+``sys.modules`` or ``getattr``, nor code that ``eval`` or ``exec`` runs.
+
+Each place a node's table is written is tested here too: the folder its
+DuckDB spills in, and what a spill there that fails out of room or for an
+input or output error answers (``codec.TableNotWritten``): a node's run fails
+in its words, and a route that keeps the rows a page made answers 503 in
+them, and 500 for a write refused its folder's permissions. A node's geo
+table, which Arrow writes, answers alike when Arrow's write of it fails so
+(``codec._write_geo_parquet``). A table saved into the shared data folder
+(``parsers.save_dataset_parquet``) is not saved, and is said in those words,
+whether DuckDB or, for a geo table, Arrow writes it. A save there that fails
+after it wrote part of a file, for that or another error, keeps nothing of it.
+Nor does a table the store is to keep (``parsers.save_to_duckdb``) whose
+write fails after it wrote part of a file, or whose row's write fails once
+its file is whole; a route that keeps the rows a page made answers as above.
+"""
+from __future__ import annotations
+
+import ast
+import errno
+import functools
+import os
+import re
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from .test_confined_reads import _a_geo_table, _codecs_duckdb, _duckdbs_error
+from .test_decompress_guard import _differ, _exported, _modules
+from .test_raster_and_crs_readers import _bindings
+
+PACKAGE = Path(__file__).resolve().parents[2]
+
+#: The module whose connections spill, which its name stands for even where
+#: no import binds it.
+MODULE = "duckdb"
+
+#: What a use of DuckDB is: a connection that names the folder it spills in
+#: as it opens, and any other use.
+NAMES, NAMES_NONE = "names its spill folder", "names none"
+
+#: Each function whose DuckDB connection names the folder it spills in as it
+#: opens, by its module and its name in it, with the number of connections it
+#: opens and the folder it names.
+SPILL_FOLDERS = {
+    ("sandbox/util/codec.py", "_write_dataframe_parquet"): (
+        1, "the folder its caller names, refused when it names none: a run's own scratch directory, a read's "
+        "folder, or beside the table's file in the store (codec.spill_folder_beside)",
+    ),
+    ("sandbox/reads/combine.py", "duckdb_for_a_read"): (1, "the read's own folder (combine.spill_folder)"),
+    ("sandbox/util/db.py", "_connect_with_retry"): (
+        1, "beside the store's database file, curio_data.duckdb.tmp (db.SPILL_SUFFIX)",
+    ),
+}
+
+#: Each function that uses DuckDB otherwise, by its module and its name in
+#: it, with the number of uses and why it may.
+NO_SPILL_FOLDER = {
+    ("sandbox/util/duckdb_threads.py", "release_default_connection"): (
+        1, "asks for the default connection only to close it, its allocator's threads turned off first: it runs no "
+        "query that reads or writes a table, so it does not spill",
+    ),
+}
+
+#: Each form of a use the scan finds, in a function ``f``, with what it is.
+FORMS = {
+    "module-name": (NAMES_NONE, "import duckdb\n\ndef f():\n    return duckdb.connect()\n"),
+    "import-as": (NAMES_NONE, "import duckdb as db\n\ndef f(path):\n    return db.connect(path, read_only=True)\n"),
+    "from-import": (NAMES_NONE, "from duckdb import connect\n\ndef f():\n    return connect(':memory:')\n"),
+    "from-import-as": (NAMES_NONE, "from duckdb import connect as opened\n\ndef f(path):\n    return opened(path)\n"),
+    "lazy-import": (NAMES_NONE, "def f():\n    import duckdb\n\n    return duckdb.connect()\n"),
+    "star-import": (NAMES_NONE, "from duckdb import *\n\ndef f():\n    return connect()\n"),
+    "unbound-module-name": (
+        NAMES_NONE, "import sys\n\ndef f():\n    duckdb = sys.modules['duckdb']\n    return duckdb.connect()\n",
+    ),
+    "not-called": (
+        NAMES_NONE, "import functools\nimport duckdb\n\ndef f():\n    return functools.partial(duckdb.connect, ':memory:')\n",
+    ),
+    "default-connection": (NAMES_NONE, "import duckdb\n\ndef f():\n    return duckdb.default_connection()\n"),
+    "function-on-the-default-connection": (
+        NAMES_NONE, "import duckdb\n\ndef f(frame):\n    return duckdb.sql('SELECT * FROM frame ORDER BY 1').df()\n",
+    ),
+    "another-setting": (
+        NAMES_NONE, "import duckdb\n\ndef f():\n    return duckdb.connect(config={'memory_limit': '64MB'})\n",
+    ),
+    "configuration-by-name": (
+        NAMES_NONE, "import duckdb\n\ndef f(config):\n    return duckdb.connect(config=config)\n",
+    ),
+    "spill-folder-set-after-it-opens": (
+        NAMES_NONE,
+        "import duckdb\n\ndef f(folder):\n    con = duckdb.connect()\n"
+        "    con.execute('SET temp_directory=?', [folder])\n    return con\n",
+    ),
+    "spill-folder": (
+        NAMES, "import duckdb\n\ndef f(folder):\n    return duckdb.connect(config={'temp_directory': folder})\n",
+    ),
+    "spill-folder-among-settings": (
+        NAMES,
+        "import duckdb\n\ndef f(settings, folder):\n"
+        "    return duckdb.connect(database=':memory:', config={**settings, 'temp_directory': folder})\n",
+    ),
+    "spill-folder-third": (
+        NAMES, "import duckdb\n\ndef f(path, folder):\n    return duckdb.connect(path, False, {'temp_directory': folder})\n",
+    ),
+}
+
+
+def _a_use(qualified):
+    """Whether *qualified*, a name of DuckDB's module after the module's, as
+    ``duckdb.connect``, is a use of a connection: any but its errors, types
+    and constants, whose names start with a capital, and its own ``__``
+    names."""
+    module, _, name = qualified.partition(".")
+    return (
+        module == MODULE and bool(name) and "." not in name
+        and not name[:1].isupper() and not name.startswith("__")
+    )
+
+
+def _bound(tree):
+    """What each name in *tree* may stand for, by every import that binds it
+    (``test_raster_and_crs_readers._bindings``), a star import of DuckDB
+    binding each name it exports."""
+    bound = _bindings(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == MODULE and any(a.name == "*" for a in node.names):
+            for name in _exported(MODULE):
+                bound.setdefault(name, set()).add(f"{MODULE}.{name}")
+    return bound
+
+
+def _names(node, bound):
+    """The qualified names *node*, a name or an attribute of one, may stand for."""
+    if isinstance(node, ast.Name):
+        return bound.get(node.id, set()) | ({node.id} & {MODULE})
+    if isinstance(node, ast.Attribute):
+        return {f"{name}.{node.attr}" for name in _names(node.value, bound)}
+    return set()
+
+
+def _names_its_spill_folder(call):
+    """Whether *call*, of DuckDB's ``connect``, names the folder it spills in
+    as it opens: a dict it is given as its configuration, by name or as its
+    third argument, that holds ``temp_directory``."""
+    given = [keyword.value for keyword in call.keywords if keyword.arg == "config"] + call.args[2:3]
+    return any(
+        isinstance(config, ast.Dict)
+        and any(isinstance(key, ast.Constant) and key.value == "temp_directory" for key in config.keys)
+        for config in given
+    )
+
+
+def _uses(source, module):
+    """The uses of DuckDB (:func:`_a_use`) *source*, the module *module*,
+    makes, by ``(module, function, what)``: the function named with those it
+    is nested in, ``<module>`` outside any, and :data:`NAMES` for a call of
+    its ``connect`` that names the folder it spills in, else
+    :data:`NAMES_NONE`."""
+    tree = ast.parse(source)
+    bound = _bound(tree)
+    found = Counter()
+
+    def visit(node, scope):
+        where = (module, ".".join(scope) or "<module>")
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            scope = [*scope, node.name]
+        elif isinstance(node, ast.Call) and f"{MODULE}.connect" in _names(node.func, bound):
+            found[(*where, NAMES if _names_its_spill_folder(node) else NAMES_NONE)] += 1
+            for child in [*node.args, *node.keywords]:
+                visit(child, scope)
+            return
+        elif isinstance(node, (ast.Name, ast.Attribute)) and any(map(_a_use, _names(node, bound))):
+            found[(*where, NAMES_NONE)] += 1
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope)
+
+    visit(tree, [])
+    return found
+
+
+@functools.lru_cache(maxsize=None)
+def _found():
+    """:func:`_uses` of every module of the package but its tests."""
+    found = Counter()
+    for module in _modules():
+        found.update(_uses((PACKAGE / module).read_text(encoding="utf-8"), module))
+    return found
+
+
+def _listed(listing, what):
+    """The uses *listing* lists, by ``(module, function, what)``."""
+    return {(module, function, what): entry[0] for (module, function), entry in listing.items()}
+
+
+def test_each_duckdb_connection_names_the_folder_it_spills_in_or_is_listed_with_why():
+    listed = {**_listed(SPILL_FOLDERS, NAMES), **_listed(NO_SPILL_FOLDER, NAMES_NONE)}
+
+    assert _differ(_found(), listed) == [], "((module, function, what), uses found, uses listed)"
+
+
+@pytest.mark.parametrize("form", list(FORMS))
+def test_the_guard_finds_every_form_of_a_use(form):
+    what, source = FORMS[form]
+
+    assert _uses(source, "form.py") == Counter({("form.py", "f", what): 1})
+
+
+def test_a_connection_that_names_no_spill_folder_fails_the_scan_unless_it_is_listed():
+    source = (
+        "import duckdb\n\n"
+        "def spills_in(folder):\n    return duckdb.connect(config={'temp_directory': folder})\n\n"
+        "def spills_where_it_runs():\n    return duckdb.connect()\n"
+    )
+    found = _uses(source, "sandbox/form.py")
+    named = {("sandbox/form.py", "spills_in", NAMES): 1}
+    unnamed = {("sandbox/form.py", "spills_where_it_runs", NAMES_NONE): 1}
+
+    assert (_differ(found, named), _differ(found, {**named, **unnamed})) == (
+        [(("sandbox/form.py", "spills_where_it_runs", NAMES_NONE), 1, 0)], [],
+    )
+
+
+def test_duckdbs_errors_types_and_version_code_in_a_string_and_the_module_as_a_value_are_no_use():
+    source = (
+        "import duckdb\n\n"
+        "LOADER = 'import duckdb\\ncon = duckdb.connect()\\n'\n\n"
+        "def namespace():\n    return {'duckdb': duckdb, 'version': duckdb.__version__}\n\n"
+        "def told(error):\n"
+        "    try:\n"
+        "        raise error\n"
+        "    except (duckdb.IOException, duckdb.FatalException, duckdb.Error):\n"
+        "        return isinstance(error, duckdb.DuckDBPyConnection)\n"
+    )
+
+    assert _uses(source, "form.py") == Counter()
+
+
+def test_the_scan_reads_the_backend_and_the_sandbox_but_their_tests():
+    scanned = set(_modules())
+
+    assert (
+        {"backend/app/__init__.py", "sandbox/util/codec.py", "sandbox/util/db.py"} <= scanned,
+        any("tests" in Path(module).parts for module in scanned),
+    ) == (True, False)
+
+
+# ---------------------------------------------------------------------------
+# Each place a node's table is written: where it spills, and a failed spill
+# ---------------------------------------------------------------------------
+
+#: A file DuckDB 1.5.3 spills in, as its words name one.
+SPILL_FILE = "duckdb_temp_storage_S160K-0.tmp"
+
+#: Each failure of a spill a table's write is tested with: DuckDB's making of
+#: the folder it spills in, its open of a file there and its write of one,
+#: each out of room and for an input or output error, in DuckDB's words
+#: (``test_confined_reads._duckdbs_error``).
+SPILL_FAILURES = [
+    pytest.param(says, error, id=f"{says}-{error}")
+    for says in ("spill-folder", "spill-open", "spill-write")
+    for error in ("ENOSPC", "EIO")
+]
+
+#: What a node's code returns in these tests: a table DuckDB writes.
+RETURNS_A_TABLE = "    return pd.DataFrame({'a': [1, 2]})\n"
+
+
+def _codecs_copies(monkeypatch, fails=None):
+    """``codec``'s DuckDB, the one each table a frame is written as is
+    written with (``codec._write_dataframe_parquet``), whose connections note
+    the folder each spills in as it opens, then, at a ``COPY`` of a table to
+    a file, the file and that folder, and copy, or with *fails*, ``(says,
+    number)``, raise what DuckDB raises when the spill *says* names fails for
+    the error *number*. Returns the two lists of what they noted."""
+    from utk_curio.sandbox.util import codec
+
+    opened, copied = [], []
+
+    class Copying:
+        def __init__(self, con):
+            self._con = con
+            opened.append(self._spills_in())
+
+        def __getattr__(self, attribute):
+            return getattr(self._con, attribute)
+
+        def _spills_in(self):
+            return self._con.execute("SELECT current_setting('temp_directory')").fetchone()[0]
+
+        def execute(self, sql, *args, **kwargs):
+            target = re.match(r"COPY \w+ TO '((?:[^']|'')*)'", sql)
+            if target:
+                spills_in = self._spills_in()
+                copied.append((target.group(1).replace("''", "'"), spills_in))
+                if fails:
+                    says, number = fails
+                    raise _duckdbs_error(
+                        "write" if says == "spill-write" else says, os.path.join(spills_in, SPILL_FILE), number,
+                        spills_in,
+                    )
+            return self._con.execute(sql, *args, **kwargs)
+
+    monkeypatch.setattr(codec, "duckdb", _codecs_duckdb(Copying))
+    return opened, copied
+
+
+def _isolated_run(code, scratch):
+    """*code* run as a node's in the isolated child, minus its confinement,
+    its scratch directory *scratch*."""
+    import pandas as pd
+
+    from utk_curio.sandbox.isolation import child
+
+    return child.run_node({"code": code, "scratch_dir": str(scratch), "input": {"kind": "none"}}, lambda: {"pd": pd})
+
+
+def _in_process_run(code):
+    """*code* run as a node's in this process, its output stored."""
+    from utk_curio.sandbox.app import worker
+
+    worker._worker_init()
+    return worker.execute_code(code, "", "PYTHON_COMPUTATION", "", save_dataset=False)
+
+
+@pytest.mark.parametrize("named, refused", [
+    pytest.param({}, TypeError, id="no-folder"),
+    pytest.param({"spill_folder": None}, ValueError, id="none"),
+    pytest.param({"spill_folder": ""}, ValueError, id="empty"),
+])
+def test_a_tables_write_that_names_no_spill_folder_is_refused_before_duckdb_opens(
+    tmp_path, monkeypatch, named, refused,
+):
+    import pandas as pd
+
+    from utk_curio.sandbox.util import codec
+
+    opened, copied = _codecs_copies(monkeypatch)
+    path = tmp_path / "out.parquet"
+
+    with pytest.raises(refused):
+        codec._write_dataframe_parquet(pd.DataFrame({"a": [1]}), path, **named)
+
+    assert (opened, copied, path.exists()) == ([], [], False)
+
+
+def test_an_isolated_runs_table_spills_in_the_runs_own_folder(tmp_path, monkeypatch):
+    """With isolation on, the DuckDB a node's table is written with spills in
+    the run's own scratch directory (``combine.spill_folder``), not in its
+    default, ``.tmp`` under the working folder, which for the child is the
+    launch folder."""
+    import pandas as pd
+
+    from utk_curio.sandbox.reads import combine
+
+    _, copied = _codecs_copies(monkeypatch)
+    result = _isolated_run(RETURNS_A_TABLE, tmp_path)
+
+    assert result["ok"], result["stderr"]
+    assert copied == [(str(tmp_path / "out.parquet"), combine.spill_folder(str(tmp_path)))]
+    assert pd.read_parquet(tmp_path / result["output"]["file"])["a"].tolist() == [1, 2]
+
+
+@pytest.mark.parametrize("says, error", SPILL_FAILURES)
+def test_an_isolated_run_whose_table_could_not_spill_fails_in_words(tmp_path, monkeypatch, says, error):
+    number = getattr(errno, error)
+    _codecs_copies(monkeypatch, fails=(says, number))
+
+    result = _isolated_run(RETURNS_A_TABLE, tmp_path)
+
+    assert (result["ok"], result["stderr"], result["output"]) == (
+        False, f"This node's output could not be written now: {os.strerror(number)}", None,
+    )
+
+
+def test_a_table_an_in_process_run_stores_spills_beside_its_file(workspace, monkeypatch):
+    """With isolation off, the DuckDB a node's table is written into the
+    store with spills beside the table's file, in a folder named after it,
+    not in its default, ``.tmp`` under the working folder of the sandbox's
+    process, which the runs in it share."""
+    from utk_curio.sandbox.util import parsers
+
+    _, copied = _codecs_copies(monkeypatch)
+    result = _in_process_run(RETURNS_A_TABLE)
+
+    stored = str(parsers._resolve_stored_artifact_path(parsers._stored_artifact_rel_path(result["output"]["path"])))
+    assert (result["output"]["dataType"], copied) == ("dataframe", [(stored, f"{stored}.spill")]), result["stderr"]
+
+
+@pytest.mark.parametrize("says, error", SPILL_FAILURES)
+def test_an_in_process_run_whose_table_could_not_spill_fails_in_words(workspace, monkeypatch, says, error):
+    number = getattr(errno, error)
+    _codecs_copies(monkeypatch, fails=(says, number))
+
+    result = _in_process_run(RETURNS_A_TABLE)
+
+    assert (result["stderr"], result["output"]) == (
+        f"This node's output could not be written now: {os.strerror(number)}", {"path": "", "dataType": "str"},
+    )
+
+
+def test_a_table_saved_into_the_shared_data_folder_spills_beside_its_file(workspace, monkeypatch):
+    import pandas as pd
+
+    from utk_curio.sandbox.util import parsers
+
+    _, copied = _codecs_copies(monkeypatch)
+    name = parsers.save_dataset_parquet(pd.DataFrame({"a": [1, 2]}), "dataframe")
+
+    written = str(parsers._shared_data_dir() / name)
+    assert copied == [(written, f"{written}.spill")]
+
+
+@pytest.mark.parametrize("says, error", SPILL_FAILURES)
+def test_a_table_that_could_not_spill_beside_its_file_in_the_shared_data_folder_is_not_saved_and_said_in_words(
+    workspace, monkeypatch, capsys, says, error,
+):
+    import pandas as pd
+
+    from utk_curio.sandbox.util import parsers
+
+    number = getattr(errno, error)
+    _codecs_copies(monkeypatch, fails=(says, number))
+    capsys.readouterr()
+
+    name = parsers.save_dataset_parquet(pd.DataFrame({"a": [1, 2]}), "dataframe")
+
+    assert (name, capsys.readouterr().err) == (
+        None,
+        "[save_dataset_parquet] Could not save dataset file: "
+        f"This node's output could not be written now: {os.strerror(number)}\n",
+    )
+
+
+#: Each route that keeps the rows a page made as a table of the store, and
+#: whether it keeps them for a kept run.
+STORE_ROUTES = [
+    pytest.param("/artifacts/store", False, id="artifacts-store"),
+    pytest.param("/artifact-sessions/store", True, id="kept-runs-store"),
+]
+
+
+#: Rows a page made: a table with no geometry, which DuckDB writes, and a geo
+#: table, a FeatureCollection, which Arrow writes.
+TABLE_ROWS = {"dataType": "dataframe", "data": {"a": [1, 2]}}
+GEO_ROWS = {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "features": [
+    {"type": "Feature", "geometry": {"type": "Point", "coordinates": [1.0, 2.0]}, "properties": {"a": 1}},
+]}}
+
+
+def _rows_kept_by(route, kept, rows=TABLE_ROWS):
+    """*route*'s answer to *rows* a page made, kept for its sign-in, or with
+    *kept* for a kept run."""
+    from utk_curio.common.kept_sessions import new_session_id
+    from utk_curio.sandbox.app import app
+
+    kept_for = new_session_id() if kept else "a-sign-in"
+    return app.test_client().post(route, json={"sessionId": kept_for, "value": rows})
+
+
+def _stored_rows():
+    from utk_curio.sandbox.util.db import get_connection
+
+    return get_connection().execute("SELECT count(*) FROM artifacts").fetchone()[0]
+
+
+@pytest.mark.parametrize("route, kept", STORE_ROUTES)
+@pytest.mark.parametrize("says, error", SPILL_FAILURES)
+def test_a_store_route_whose_table_could_not_be_written_now_answers_503_in_words(
+    workspace, monkeypatch, route, kept, says, error,
+):
+    """A route that keeps the rows a page made as a table of the store,
+    whose write of it DuckDB says failed out of room or for an input or
+    output error as it spilled (``codec.TableNotWritten``), answers 503 in
+    those words, as a read whose own write failed so is refused, and keeps
+    no row."""
+    number = getattr(errno, error)
+    _codecs_copies(monkeypatch, fails=(says, number))
+
+    response = _rows_kept_by(route, kept)
+
+    assert (response.status_code, response.get_json(), _stored_rows()) == (
+        503, {"error": f"This node's output could not be written now: {os.strerror(number)}"}, 0,
+    )
+
+
+@pytest.mark.parametrize("route, kept", STORE_ROUTES)
+def test_a_store_route_whose_table_fails_for_another_error_answers_500(workspace, monkeypatch, route, kept):
+    """DuckDB's making of the folder it spills in, refused for its
+    permissions, is another error than out of room or an input or output
+    error: the route answers 500 and keeps no row."""
+    _codecs_copies(monkeypatch, fails=("spill-folder", errno.EACCES))
+
+    response = _rows_kept_by(route, kept)
+
+    assert (response.status_code, _stored_rows()) == (500, 0)
+
+
+#: What a node's code returns in these tests: a geo table, which Arrow writes
+#: (``codec._write_geo_parquet``).
+RETURNS_A_GEO_TABLE = (
+    "    import geopandas as gpd\n"
+    "    return gpd.GeoDataFrame({'a': [1, 2]}, geometry=gpd.points_from_xy([0, 1], [0, 1]), crs='EPSG:4326')\n"
+)
+
+
+def _arrows_write_fails(monkeypatch, number):
+    """Arrow's write of each table GeoPandas hands it
+    (``pyarrow.parquet.write_table``) fails for the error *number*, raised
+    as Arrow raises it, with its number and Arrow's words. Returns the list
+    of the paths it was to write."""
+    import pyarrow.parquet as pq
+
+    tried = []
+
+    def write_table(table, where, *args, **kwargs):
+        tried.append(os.fspath(where))
+        raise OSError(number, f"Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}")
+
+    monkeypatch.setattr(pq, "write_table", write_table)
+    return tried
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+def test_an_isolated_run_whose_geo_table_could_not_be_written_fails_in_words(tmp_path, monkeypatch, error):
+    """With isolation on, a node's geo table, which Arrow writes in the run's
+    own scratch directory, whose write fails out of room or for an input or
+    output error fails the run in the words of a table DuckDB could not
+    write now (``codec.TableNotWritten``)."""
+    number = getattr(errno, error)
+    tried = _arrows_write_fails(monkeypatch, number)
+
+    result = _isolated_run(RETURNS_A_GEO_TABLE, tmp_path)
+
+    assert (result["ok"], result["stderr"], result["output"], tried) == (
+        False, f"This node's output could not be written now: {os.strerror(number)}", None,
+        [str(tmp_path / "out.parquet")],
+    )
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+def test_an_in_process_run_whose_geo_table_could_not_be_written_fails_in_words(workspace, monkeypatch, error):
+    """With isolation off, a node's geo table, which Arrow writes into the
+    store, whose write fails out of room or for an input or output error
+    fails the run in the same words, and the store keeps no row."""
+    number = getattr(errno, error)
+    tried = _arrows_write_fails(monkeypatch, number)
+
+    result = _in_process_run(RETURNS_A_GEO_TABLE)
+
+    assert (result["stderr"], result["output"], len(tried), _stored_rows()) == (
+        f"This node's output could not be written now: {os.strerror(number)}", {"path": "", "dataType": "str"},
+        1, 0,
+    )
+
+
+@pytest.mark.parametrize("route, kept", STORE_ROUTES)
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+def test_a_store_route_whose_geo_table_could_not_be_written_now_answers_503_in_words(
+    workspace, monkeypatch, route, kept, error,
+):
+    """A route that keeps the rows a page made as a geo table of the store,
+    whose write Arrow says failed out of room or for an input or output
+    error, answers 503 in the words of a table not written now, and keeps no
+    row."""
+    number = getattr(errno, error)
+    tried = _arrows_write_fails(monkeypatch, number)
+
+    response = _rows_kept_by(route, kept, GEO_ROWS)
+
+    assert (response.status_code, response.get_json(), len(tried), _stored_rows()) == (
+        503, {"error": f"This node's output could not be written now: {os.strerror(number)}"}, 1, 0,
+    )
+
+
+@pytest.mark.parametrize("route, kept", STORE_ROUTES)
+def test_a_store_route_whose_geo_table_fails_for_another_error_answers_500(workspace, monkeypatch, route, kept):
+    """Arrow's write of a geo table refused for its folder's permissions is
+    another error than out of room or an input or output error: it is raised
+    as it is, and the route answers 500 and keeps no row."""
+    _arrows_write_fails(monkeypatch, errno.EACCES)
+
+    response = _rows_kept_by(route, kept, GEO_ROWS)
+
+    assert (response.status_code, _stored_rows()) == (500, 0)
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+def test_a_geo_table_that_could_not_be_written_into_the_shared_data_folder_is_not_saved_and_said_in_words(
+    workspace, monkeypatch, capsys, error,
+):
+    """A geo table saved into the shared data folder, which Arrow writes,
+    whose write fails out of room or for an input or output error is not
+    saved, and is said in the words of a table not written now
+    (``codec.TableNotWritten``), as a table DuckDB could not write there."""
+    from utk_curio.sandbox.util import parsers
+
+    number = getattr(errno, error)
+    tried = _arrows_write_fails(monkeypatch, number)
+    capsys.readouterr()
+
+    name = parsers.save_dataset_parquet(_a_geo_table(), "geodataframe")
+
+    assert (name, capsys.readouterr().err, len(tried)) == (
+        None,
+        "[save_dataset_parquet] Could not save dataset file: "
+        f"This node's output could not be written now: {os.strerror(number)}\n",
+        1,
+    )
+
+
+def test_a_geo_table_the_shared_data_folder_refuses_for_another_error_is_said_in_arrows_words(
+    workspace, monkeypatch, capsys,
+):
+    """Arrow's write of a geo table into the shared data folder refused for
+    its folder's permissions is another error than out of room or an input
+    or output error: the table is not saved, and is said in Arrow's words."""
+    from utk_curio.sandbox.util import parsers
+
+    number = errno.EACCES
+    _arrows_write_fails(monkeypatch, number)
+    capsys.readouterr()
+
+    name = parsers.save_dataset_parquet(_a_geo_table(), "geodataframe")
+
+    assert (name, capsys.readouterr().err) == (
+        None,
+        "[save_dataset_parquet] Could not save dataset file: "
+        f"[Errno {number}] Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}\n",
+    )
+
+
+#: Each write of a save into the shared data folder that fails after it wrote
+#: part of its file (``parsers.save_dataset_parquet``): DuckDB's of a table,
+#: Arrow's of a geo table, and the write of the sidecar that decodes a
+#: table's object columns, each out of room and for another error, a file
+#: grown past the largest size it may have.
+PARTIAL_SAVES = [
+    pytest.param(where, error, id=f"{where}-{error}")
+    for where in ("table", "geo-table", "sidecar")
+    for error in ("ENOSPC", "EFBIG")
+]
+
+
+def _a_save_fails_after_part_of(monkeypatch, where, number):
+    """The write *where* names fails for the error *number* after it wrote
+    part of its file, raised as its writer raises it: DuckDB's ``COPY`` of a
+    table (``codec._write_dataframe_parquet``) in DuckDB's words, as it
+    writes the table's file or, for ``spill``, once it also spilled part of
+    the table in the folder it spills in, its write of the file there
+    failing; Arrow's write of a geo table (``codec._write_geo_parquet``) in
+    Arrow's; and Python's write of the decode sidecar in the C library's.
+    Each leaves what it wrote, as a writer that does not take back its own
+    part would. Returns the list of the files it wrote part of."""
+    import pyarrow.parquet as pq
+
+    from utk_curio.sandbox.util import codec
+
+    parts = []
+
+    def part_of(path, data):
+        Path(path).write_bytes(data)
+        parts.append(Path(path))
+
+    if where in ("table", "spill"):
+        class Copying:
+            def __init__(self, con):
+                self._con = con
+
+            def __getattr__(self, attribute):
+                return getattr(self._con, attribute)
+
+            def execute(self, sql, *args, **kwargs):
+                target = re.match(r"COPY \w+ TO '((?:[^']|'')*)'", sql)
+                if not target:
+                    return self._con.execute(sql, *args, **kwargs)
+                path = target.group(1).replace("''", "'")
+                part_of(path, b"PAR1")
+                if where == "spill":
+                    spills_in = Path(self._con.execute("SELECT current_setting('temp_directory')").fetchone()[0])
+                    spills_in.mkdir(exist_ok=True)
+                    path = spills_in / SPILL_FILE
+                    part_of(path, bytes(1024))
+                raise _duckdbs_error("write", path, number)
+
+        monkeypatch.setattr(codec, "duckdb", _codecs_duckdb(Copying))
+    elif where == "geo-table":
+        def write_table(table, path, *args, **kwargs):
+            part_of(path, b"PAR1")
+            raise OSError(number, f"Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}")
+
+        monkeypatch.setattr(pq, "write_table", write_table)
+    else:
+        write_text = Path.write_text
+
+        def sidecars_write(path, text, *args, **kwargs):
+            if not path.name.endswith(codec.PARQUET_DECODE_SIDECAR_SUFFIX):
+                return write_text(path, text, *args, **kwargs)
+            part_of(path, text[: len(text) // 2].encode("utf-8"))
+            raise OSError(number, os.strerror(number))
+
+        monkeypatch.setattr(Path, "write_text", sidecars_write)
+    return parts
+
+
+@pytest.mark.parametrize("where, error", PARTIAL_SAVES)
+def test_a_save_into_the_shared_data_folder_that_fails_after_part_of_a_file_keeps_nothing(
+    workspace, monkeypatch, capsys, where, error,
+):
+    """A table saved into the shared data folder whose write fails after it
+    wrote part of a file, its table's, its geo table's or its sidecar's, out
+    of room or for another error, is not saved and keeps nothing: what it
+    wrote goes as it fails, not at the store's sweep."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util import parsers
+
+    saved = {
+        "table": (pd.DataFrame({"a": [1, 2]}), "dataframe"),
+        "geo-table": (_a_geo_table(), "geodataframe"),
+        "sidecar": (pd.DataFrame({"a": [1, 2], "tags": [{"b": 1}, {"c": 2}]}), "dataframe"),
+    }[where]
+    parts = _a_save_fails_after_part_of(monkeypatch, where, getattr(errno, error))
+    data = parsers._shared_data_dir()
+    capsys.readouterr()
+
+    name = parsers.save_dataset_parquet(*saved)
+
+    left = sorted(path.name for path in data.iterdir() if path.is_file() and "_output.parquet" in path.name)
+    assert (name, left, [part.parent for part in parts]) == (None, [], [data])
+    assert capsys.readouterr().err.startswith("[save_dataset_parquet] Could not save dataset file: ")
+
+
+#: Each write of a table into the store (``parsers.save_to_duckdb``) that
+#: fails after it wrote part of a file (:func:`_a_save_fails_after_part_of`),
+#: with the files it wrote part of under ``artifacts/``: DuckDB's of a table,
+#: DuckDB's of a table it spilled part of beside its file, and Arrow's of a
+#: geo table.
+PARTIAL_STORES = {
+    "table": ["<id>.parquet"],
+    "spill": ["<id>.parquet", f"<id>.parquet.spill/{SPILL_FILE}"],
+    "geo-table": ["<id>.parquet"],
+}
+
+
+@pytest.mark.parametrize("route, kept", STORE_ROUTES)
+@pytest.mark.parametrize("where", list(PARTIAL_STORES))
+@pytest.mark.parametrize("error", ["ENOSPC", "EDQUOT", "EIO", "EFBIG"])
+def test_a_store_route_whose_table_fails_after_part_of_a_file_keeps_nothing(
+    workspace, monkeypatch, route, kept, where, error,
+):
+    """A route that keeps the rows a page made as a table of the store,
+    whose write fails after it wrote part of a file, the table's or one
+    DuckDB spilled part of it in, out of room, past a quota, for an input or
+    output error or past the largest file the process may write, answers 503
+    in words (``parsers.NOT_KEPT_NOW``). It keeps no row and nothing of the
+    table: what the write left goes as it fails, whether its writer takes it
+    back or not, not at the store's sweep."""
+    from utk_curio.sandbox.util import parsers
+
+    number = getattr(errno, error)
+    parts = _a_save_fails_after_part_of(monkeypatch, where, number)
+    artifacts = parsers._shared_data_dir() / "artifacts"
+
+    response = _rows_kept_by(route, kept, GEO_ROWS if where == "geo-table" else TABLE_ROWS)
+
+    said = {"error": f"This node's output could not be written now: {os.strerror(number)}"}
+    stem = parts[0].name.split(".")[0] if parts else None
+    written = [part.relative_to(artifacts).as_posix().replace(stem, "<id>") for part in parts]
+    left = sorted(path.name for path in artifacts.iterdir())
+    assert ((response.status_code, response.get_json()), _stored_rows(), written, left) == (
+        (503, said), 0, PARTIAL_STORES[where], [],
+    )
+
+
+def _a_rows_write_fails(monkeypatch, number):
+    """The store's commit of the row that names a table it wrote
+    (``parsers.save_to_duckdb``) fails for the error *number*, raised as
+    DuckDB raises it when its commit cannot write the store's log (measured
+    on macOS, DuckDB 1.5.3, with a file grown past the largest size the
+    process may write): at the ``COMMIT`` of a transaction, which then has
+    ended, or, with none open, at the ``INSERT`` DuckDB commits on its own,
+    which then adds no row. Returns the list of the rows each table's file
+    held as its row was asked."""
+    import duckdb
+    import pyarrow.parquet as pq
+
+    from utk_curio.sandbox.util import parsers
+    from utk_curio.sandbox.util.db import STORE_FILE
+
+    asked, begun = [], []
+    connection = parsers.get_connection
+
+    def refused():
+        log = parsers._shared_data_dir() / f"{STORE_FILE}.wal"
+        return duckdb.TransactionException(
+            f'TransactionContext Error: Failed to commit: Could not write file "{log}": {os.strerror(number)}'
+        )
+
+    class Refusing:
+        def __init__(self, con):
+            self._con = con
+
+        def __getattr__(self, attribute):
+            return getattr(self._con, attribute)
+
+        def execute(self, sql, *args, **kwargs):
+            statement = sql.strip().upper()
+            if statement.startswith("BEGIN"):
+                begun.append(sql)
+            elif statement == "COMMIT" and begun:
+                begun.clear()
+                self._con.execute("ROLLBACK")
+                raise refused()
+            elif statement.startswith("INSERT INTO ARTIFACTS"):
+                tables = [value for value in args[0] if isinstance(value, str) and value.endswith(".parquet")]
+                asked.extend(pq.read_metadata(parsers._resolve_stored_artifact_path(name)).num_rows for name in tables)
+                if not begun:
+                    raise refused()
+            return self._con.execute(sql, *args, **kwargs)
+
+    monkeypatch.setattr(parsers, "get_connection", lambda: Refusing(connection()))
+    return asked
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EDQUOT", "EIO", "EFBIG"])
+@pytest.mark.parametrize("table", ["table", "geo-table"])
+def test_a_table_the_store_wrote_whole_whose_row_could_not_be_written_keeps_nothing(
+    workspace, monkeypatch, table, error,
+):
+    """A table the store wrote whole, a table DuckDB writes or a geo table
+    Arrow writes, whose row's write then fails, as DuckDB's commit of it
+    fails out of room, past a quota, for an input or output error or past
+    the largest file the process may write, is not kept, and nothing of it
+    stays: its file goes as the save fails, not at the store's sweep, as no
+    row names it. The save raises ``codec.TableNotWritten``, in whose words a
+    route answers 503 and a run fails."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util import parsers
+    from utk_curio.sandbox.util.codec import TableNotWritten
+
+    number = getattr(errno, error)
+    asked = _a_rows_write_fails(monkeypatch, number)
+    artifacts = parsers._shared_data_dir() / "artifacts"
+
+    with pytest.raises(TableNotWritten) as unkept:
+        parsers.save_to_duckdb(_a_geo_table() if table == "geo-table" else pd.DataFrame({"a": [1, 2]}))
+
+    assert (str(unkept.value), asked, _stored_rows(), sorted(path.name for path in artifacts.iterdir())) == (
+        f"This node's output could not be written now: {os.strerror(number)}", [2], 0, [],
+    )

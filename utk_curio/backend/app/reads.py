@@ -474,12 +474,15 @@ def removal_logged(_function, path, error) -> None:
     )
 
 
-def in_the_inbox(groups) -> tuple[Path | None, list[Path]]:
+def in_the_inbox(groups, *, most=None) -> tuple[Path | None, list[Path]]:
     """A new inbox folder (:func:`inbox_folder`) holding a copy of each
     group of files *groups* lists, a group's files in a folder of their own
     under their own names, which a read's process may read; and the copy of
-    each group's first file. A link is refused (``reads.ReadRefused``, 403),
-    not followed (:func:`_copy_unfollowed`). A folder this process cannot
+    each group's first file. *most* maps a file, by its path, to the most
+    bytes the read reads of it, whose copy holds no more than that and one
+    byte, so the read still tells a file that holds more. A link is refused
+    (``reads.ReadRefused``, 403), not followed (:func:`_copy_unfollowed`).
+    A folder this process cannot
     make there (an ``OSError``) is refused as a read that cannot be made now
     is, 503 (:func:`_made_here`), as are a copy it cannot make or write and a
     file it cannot open now (:func:`_copy_unfollowed`). The folder of a copy
@@ -506,7 +509,7 @@ def in_the_inbox(groups) -> tuple[Path | None, list[Path]]:
             with _made_here("Could not make a folder for this read"):
                 place.mkdir()
             for path in map(Path, group):
-                _copy_unfollowed(path, place / path.name)
+                _copy_unfollowed(path, place / path.name, (most or {}).get(path))
             firsts.append(place / Path(group[0]).name)
     except BaseException:
         shutil.rmtree(folder, onexc=removal_logged)
@@ -514,12 +517,33 @@ def in_the_inbox(groups) -> tuple[Path | None, list[Path]]:
     return folder, firsts
 
 
-def _copy_unfollowed(path: Path, target: Path) -> None:
+class _FirstBytes:
+    """The first *count* bytes of the open file *source*, read as a file is
+    (``read``) by a copy that holds no more of it (:func:`_copy_unfollowed`):
+    once they are read, a read gives none."""
+
+    def __init__(self, source, count: int):
+        self._source = source
+        self._left = count
+
+    def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0 or size > self._left:
+            size = self._left
+        part = self._source.read(size) if size else b""
+        self._left -= len(part)
+        return part
+
+
+def _copy_unfollowed(path: Path, target: Path, most: int | None = None) -> None:
     """A copy of the file at *path* written at *target*, which a read's
     process may read (``0644``), from the file *path* opens without
-    following a link (``exec_folders.open_regular_file``): one that is a
-    link when it is opened is refused (``reads.ReadRefused``, 403), as is
-    one that is no regular file. One that cannot be opened now
+    following a link (``exec_folders.open_regular_file``): the whole file,
+    or with *most*, its first *most* bytes and one more at most
+    (:class:`_FirstBytes`), so a file that holds more is not copied whole
+    and a read that reads no more than *most* bytes of the copy still tells
+    that it holds more. One that is a link when it is opened is refused
+    (``reads.ReadRefused``, 403), as is one that is no regular file. One
+    that cannot be opened now
     (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files or memory, or a
     bucket's mount gone) is refused as a read that cannot be made now, 503
     (``reads.not_opened_now``); any other error of its open or its read is
@@ -543,7 +567,8 @@ def _copy_unfollowed(path: Path, target: Path) -> None:
         raise
     words = f"Could not make a copy of {path.name} for this read"
     with source, _CopiedHere(target, words, mode="xb") as copy:
-        shutil.copyfileobj(source, copy, CHUNK_BYTES)
+        copied = source if most is None else _FirstBytes(source, most + 1)
+        shutil.copyfileobj(copied, copy, CHUNK_BYTES)
     with _made_here(words):
         os.chmod(target, 0o644)
 

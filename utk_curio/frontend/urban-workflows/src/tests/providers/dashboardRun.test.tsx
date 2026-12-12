@@ -17,7 +17,8 @@
  *   made, and starts the run again on that with the same values and token,
  *   also when only a tile reads it and the run ends succeeded; a node it
  *   cannot run leaves the nodes below saying so, and so does one whose result
- *   the server could not keep, in words of its own;
+ *   the server could not keep, in the words of the server's answer when it
+ *   said why, else in words of its own;
  * - several such steps, as two scenarios of two GPU steps leave four, are
  *   played together, each one's result is sent, and the run starts again once,
  *   after the last; one the page cannot run leaves the nodes below naming it.
@@ -465,6 +466,45 @@ describe("a step only a browser runs", () => {
         await waitFor(() => expect(hook.result.current.active).toBe(false));
 
         expect(hook.result.current.stopped).toBe(RAN_NOT_KEPT);
+    });
+
+    /** What apiFetch refuses a keep with: the answer it read, and its words when the answer said why. */
+    const refused = (status: number, body: { error?: string }) =>
+        Object.assign(new Error(body.error || `HTTP ${status}`), { status, body });
+    // The store could not write the result's table now (runs/viewer.py's keep_tab_result).
+    const NOT_WRITTEN_NOW = "This node's output could not be written now: No space left on device";
+    /** The page's two ways to send what the step made: rows the node holds, or the node's own send, as an Autark node's. */
+    const SENDS: Record<string, (outputs: any[], hooks: any) => void> = {
+        "rows the node holds": (outputs, hooks) => {
+            outputs.push({ nodeId: "gpu", output: { dataType: "geodataframe", data: { type: "FeatureCollection", features: [] } } });
+            hooks.onNodeDone("gpu", { failed: false });
+            hooks.onFinish();
+        },
+        "a node's own send": (_outputs, hooks) => {
+            keepPageResult("gpu", { dataType: "outputs", data: [] }).then(
+                () => hooks.onNodeDone("gpu", { failed: false }),
+                (error: Error) => hooks.onNodeDone("gpu", { failed: true, message: error.message }),
+            ).finally(() => hooks.onFinish());
+        },
+    };
+
+    test.each<[string, string, Error, string]>(
+        Object.keys(SENDS).flatMap((sent): [string, string, Error, string][] => [
+            [sent, "says why, in its words", refused(503, { error: NOT_WRITTEN_NOW }),
+                `"gpu" ran, but its result could not be kept: ${NOT_WRITTEN_NOW}`],
+            [sent, "says nothing, in the page's own", refused(504, {}), RAN_NOT_KEPT],
+        ]),
+    )("%s the server could not keep, whose answer %s, leaves the nodes below saying so", async (sent, _answer, error, why) => {
+        mockKeepStep.mockRejectedValue(error);
+        const { hook, run, outcomes } = await aRunLeavingTheGpuStep(SENDS[sent]);
+
+        await act(async () => { run.emit(finished("needs_canvas")); });
+        await waitFor(() => expect(hook.result.current.active).toBe(false));
+
+        expect(mockKeepStep).toHaveBeenCalledTimes(1);
+        expect(hook.result.current.stopped).toBe(why);
+        expect(outcomes.showSkipped).toHaveBeenCalledWith("after", `No data yet: ${why}`);
+        expect(mockStart).toHaveBeenCalledTimes(1);
     });
 
     test("the next start clears why the last run stopped", async () => {

@@ -276,6 +276,81 @@ class TestTheReads:
             parquet_area.read_footer(remote, account=None)
         assert remote.footer is None
 
+    @pytest.mark.parametrize("geo", [
+        pytest.param({"primary_column": "geometry", "columns": [{"encoding": "WKB"}]}, id="columns-a-list"),
+        pytest.param(
+            {"primary_column": ["geometry"], "columns": {"geometry": {"encoding": "WKB"}}},
+            id="primary-column-a-list",
+        ),
+        pytest.param({"primary_column": "geometry", "columns": {"geometry": "WKB"}}, id="its-column-a-string"),
+        pytest.param(
+            {"primary_column": "geometry", "columns": {"geometry": {"encoding": "WKB", "covering": ["bbox"]}}},
+            id="its-covering-a-list",
+        ),
+    ])
+    def test_a_file_whose_geo_metadata_has_another_shape_is_refused_naming_it(self, tmp_path, geo):
+        """A file whose footer's ``geo`` metadata gives a part Curio reads
+        another shape than GeoParquet does, its ``columns`` or its geometry
+        column's entry or that entry's ``covering`` not an object, or its
+        ``primary_column`` not a string, is read as a file with no such
+        metadata: an area on it is refused in words that name the file."""
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        import shapely
+
+        from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+        from utk_curio.backend.app.discovery.infrastructure import parquet_area
+
+        path = tmp_path / "shaped.parquet"
+        table = pa.table({"name": ["one"], "geometry": [shapely.to_wkb(shapely.Point(-87.63, 41.88))]})
+        pq.write_table(table.replace_schema_metadata({b"geo": json.dumps(geo).encode("utf-8")}), path)
+        remote = RemoteParquet(F._LocalFiles(path), "https://portal.test/shaped.parquet", path.stat().st_size,
+                               max_footer_bytes=1 << 20)
+
+        with pytest.raises(UnsupportedFormatError) as refused:
+            parquet_area.plan([remote], F.TEST_BOX, bound=1 << 30, what="shaped", account=None)
+
+        assert str(refused.value) == (
+            "shaped.parquet is not a GeoParquet file: it has no geometry to place an area on; "
+            "download it without an Area"
+        )
+
+    @pytest.mark.parametrize("boxes", [False, True], ids=["no-box-columns", "box-columns"])
+    def test_a_file_whose_geo_metadata_names_a_primary_column_it_lacks_is_refused_naming_it(self, tmp_path, boxes):
+        """A file whose footer's ``geo`` metadata names a ``primary_column``
+        the file does not hold is read as a file with no such metadata: an
+        area on it is refused in words that name the file, and no file is
+        written, with box columns or without. Without them its rows would be
+        kept by that column's geometries; with them the file written would
+        name a geometry column it does not hold."""
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        import shapely
+
+        from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+        from utk_curio.backend.app.discovery.infrastructure import parquet_area
+
+        column = {"encoding": "WKB"}
+        columns = {"name": ["one"], "geometry": [shapely.to_wkb(shapely.Point(-87.63, 41.88))]}
+        if boxes:
+            column["covering"] = {"bbox": {key: ["bbox", key] for key in ("xmin", "ymin", "xmax", "ymax")}}
+            columns["bbox"] = [{"xmin": -87.63, "ymin": 41.88, "xmax": -87.63, "ymax": 41.88}]
+        geo = {"version": "1.1.0", "primary_column": "geom", "columns": {"geom": column}}
+        path = tmp_path / "unnamed.parquet"
+        pq.write_table(pa.table(columns).replace_schema_metadata({b"geo": json.dumps(geo).encode("utf-8")}), path)
+        remote = RemoteParquet(F._LocalFiles(path), "https://portal.test/unnamed.parquet", path.stat().st_size,
+                               max_footer_bytes=1 << 20)
+
+        with pytest.raises(UnsupportedFormatError) as refused:
+            parts = parquet_area.plan([remote], F.TEST_BOX, bound=1 << 30, what="unnamed", account=None)
+            parquet_area.write(parts, tmp_path / "rows.parquet", account=None)
+
+        assert str(refused.value) == (
+            "unnamed.parquet is not a GeoParquet file: it has no geometry to place an area on; "
+            "download it without an Area"
+        )
+        assert not (tmp_path / "rows.parquet").exists()
+
     def test_a_footer_read_that_cannot_be_made_now_says_so(self, monkeypatch):
         """A read inbox folder the backend cannot make now is refused as a
         read that cannot be made now, 503, since it says nothing of the

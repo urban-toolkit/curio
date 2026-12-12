@@ -78,7 +78,9 @@ def _persist_output(descriptor, *, node_type, session_id, exec_uid=None, art_id=
     process. With an account the child ran as (*exec_uid*), each file the
     child wrote becomes the sandbox's own (``staging.persist_output``). A list or
     dict that holds more JSON than the sandbox keeps raises
-    ``reads.ReadRefused``, in words that name the limit.
+    ``reads.ReadRefused``, in words that name the limit, and an output the
+    store could not keep now raises ``codec.TableNotWritten``
+    (``parsers.ArtifactKeep``).
 
     The write handle is no longer dropped here. It used to be, because the
     backend opened the DuckDB file read-only for the catalog, auto-install and
@@ -262,6 +264,7 @@ def execute_isolated(
     """
     from utk_curio.sandbox.isolation import accounts
     from utk_curio.sandbox.util import output_files, staging
+    from utk_curio.sandbox.util.codec import TableNotWritten
     from utk_curio.sandbox.util.parsers import _make_id, _shared_data_dir
 
     try:
@@ -412,6 +415,16 @@ def execute_isolated(
                 descriptor, node_type=node_type, session_id=session_id,
                 exec_uid=run_uid, art_id=art_id,
             )
+        except TableNotWritten as unwritten:
+            # The store could not keep the output now (parsers.ArtifactKeep,
+            # parsers.NOT_KEPT_NOW): the run fails in its words, as in
+            # process, with what the node printed.
+            output_files.forget_run_output(art_id)
+            return {
+                "stdout": manifest["stdout"],
+                "stderr": str(unwritten),
+                "output": {"path": "", "dataType": "str"},
+            }
         except BaseException:
             output_files.forget_run_output(art_id)
             raise

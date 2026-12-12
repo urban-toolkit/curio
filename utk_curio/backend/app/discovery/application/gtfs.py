@@ -93,13 +93,15 @@ def _read_table(name: str, source: Path, out: Path, *, account) -> GtfsLayer | N
 
     A read refused 503, one that cannot be made now, its read inbox folder
     or copy among them, is raised as it is, since it says nothing of the
-    table. The read's refusal of a table that does not read as CSV, one of
-    the reference's, or whose rows do not convert, raises
-    :class:`UnsupportedFormatError` in its words; any other failure of the
-    read raises it as ``the GTFS feed's <name>.txt could not be converted
-    (<the read's words>)``. The read inbox folder goes once the read is
-    done; one that cannot be removed stays, and the log names it
-    (``reads.removal_logged``)."""
+    table. A table is left out only when the read refuses it as one DuckDB
+    cannot read as CSV (``not-csv``); the read's refusal of such a table of
+    the reference's, of a table whose columns DuckDB does not describe for
+    another error, out of memory among them (``not-read``), or of one whose
+    rows do not convert, raises :class:`UnsupportedFormatError` in its
+    words; any other failure of the read raises it as ``the GTFS feed's
+    <name>.txt could not be converted (<the read's words>)``. The read inbox
+    folder goes once the read is done; one that cannot be removed stays, and
+    the log names it (``reads.removal_logged``)."""
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
@@ -113,7 +115,7 @@ def _read_table(name: str, source: Path, out: Path, *, account) -> GtfsLayer | N
             raise
         if exc.code == "not-csv" and name not in GTFS_TABLES:
             return None
-        if exc.code in ("not-csv", "not-converted"):
+        if exc.code in ("not-csv", "not-read", "not-converted"):
             raise UnsupportedFormatError(str(exc)) from exc
         raise UnsupportedFormatError(f"the GTFS feed's {name}.txt could not be converted ({exc})") from exc
     except (ReadFailed, SandboxTransportError) as exc:

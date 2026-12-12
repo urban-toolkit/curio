@@ -28,7 +28,7 @@ toolchain version → byte-identical bundles.
 
 from __future__ import annotations
 
-import io
+import itertools
 import logging
 import os
 import subprocess
@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from utk_curio.backend.app.common import safe_archive
 from utk_curio.backend.app.packages.builder.deps import RUNTIME_EXTERNALS
 from utk_curio.backend.app.packages.infrastructure.workspace import system_path_env
 from utk_curio.backend.app.packages.builder.models import PackageBuildRequest
@@ -65,6 +66,19 @@ _EXTERNAL_SHIMS: dict[str, str] = {
 # per-file/total posture; a dependency is code + small assets, never data).
 _MAX_TAR_MEMBER_BYTES = 8 * 1024 * 1024
 _MAX_TAR_TOTAL_BYTES = 64 * 1024 * 1024
+#: The most bytes a dependency tarball's tar may hold once its gzip is
+#: decompressed: its files, within :data:`_MAX_TAR_TOTAL_BYTES`, and as much
+#: again for their headers. The tar reader holds each header whole in
+#: memory, a PAX header among them, so the tar is bounded before it is read
+#: (:func:`_tar_of`).
+_MAX_TAR_STREAM_BYTES = 2 * _MAX_TAR_TOTAL_BYTES
+#: The most members a dependency tarball's tar may hold, its folders among
+#: them. A member with no bytes takes only its 512-byte header, so within
+#: :data:`_MAX_TAR_STREAM_BYTES` a tar could hold about 260,000 empty files,
+#: each written as a file of its own. The members are listed up to this many
+#: and one more, and a tar that holds more is refused before any of its
+#: files is written (:func:`_extract_tarball`).
+_MAX_TAR_MEMBERS = 50_000
 
 
 class CompileError(ValueError):
@@ -122,16 +136,70 @@ def _module_dir(node_modules: Path, name: str) -> Path:
     return target
 
 
-def _extract_tarball(data: bytes, dest: Path) -> None:
-    """Extract one npm tarball safely: regular files only, no links, no
-    traversal, the conventional ``package/`` prefix stripped, size caps."""
+def _tar_of(name: str, cached: Path, target: Path) -> Path:
+    """The tar of dependency *name*'s cached tarball *cached*: its gzip
+    decompressed at *target*, up to :data:`_MAX_TAR_STREAM_BYTES` and
+    refused past them (``safe_archive.gunzip``); or *cached* itself when it
+    is no gzip, a tar no bigger than its fetch."""
+    with open(cached, "rb") as handle:
+        head = handle.read(len(safe_archive.GZIP_MAGIC))
+    if head != safe_archive.GZIP_MAGIC:
+        return cached
+    caps = safe_archive.Caps(max_member_bytes=_MAX_TAR_STREAM_BYTES, max_total_bytes=_MAX_TAR_STREAM_BYTES)
+    try:
+        safe_archive.gunzip(cached, target, caps, name=name)
+    except safe_archive.ArchiveRefused as exc:
+        raise CompileError(f"cached dependency tarball is refused: {exc}") from exc
+    return target
+
+
+def _unreadable(name: str, why) -> CompileError:
+    """The refusal of dependency *name*'s tarball whose tar cannot be read,
+    for *why*, in words that name *name*, as its gzip's refusal does
+    (:func:`_tar_of`)."""
+    return CompileError(f"cached dependency tarball is unreadable: {name!r} could not be read as tar ({why})")
+
+
+def _listed(name: str, tf: tarfile.TarFile) -> list[tarfile.TarInfo]:
+    """The members of dependency *name*'s tar *tf*, listed up to
+    :data:`_MAX_TAR_MEMBERS` and one more. A header the listing cannot read
+    refuses the tarball (:func:`_unreadable`), one tarfile raises for, as a
+    bad header after a GNU long name or a PAX header (``ReadError``), or a
+    PAX header's sparse size that is no number or a size past what a file
+    can seek to (``ValueError``), and one at which tarfile ends the listing
+    with no error, as it does for any other bad header past the first. So
+    where the listing ends, the 512 bytes of the next header
+    (``tf.offset``) must be zeros, the end of the archive, or past the end
+    of the tar."""
+    try:
+        members = list(itertools.islice(tf, _MAX_TAR_MEMBERS + 1))
+    except (tarfile.TarError, ValueError) as exc:
+        raise _unreadable(name, exc) from exc
+    if len(members) <= _MAX_TAR_MEMBERS:
+        tf.fileobj.seek(tf.offset)
+        if tf.fileobj.read(tarfile.BLOCKSIZE).strip(tarfile.NUL):
+            raise _unreadable(name, f"the header at byte {tf.offset:,} could not be read")
+    return members
+
+
+def _extract_tarball(package: str, tar: Path, dest: Path) -> None:
+    """Extract dependency *package*'s npm tarball's tar, *tar*
+    (:func:`_tar_of`), safely: regular files only, no links, no traversal,
+    the conventional ``package/`` prefix stripped, size caps, and at most
+    :data:`_MAX_TAR_MEMBERS` members, listed before any file is written: a
+    tar that holds more is refused in words that name the cap, and one with
+    a header its open or its listing cannot read in words that name
+    *package* (:func:`_listed`)."""
     total = 0
     try:
-        tf = tarfile.open(fileobj=io.BytesIO(data), mode="r:*")
-    except tarfile.TarError as exc:
-        raise CompileError(f"cached dependency tarball is unreadable: {exc}") from exc
+        tf = tarfile.open(tar, mode="r:")
+    except (tarfile.TarError, ValueError) as exc:
+        raise _unreadable(package, exc) from exc
     with tf:
-        for member in tf.getmembers():
+        members = _listed(package, tf)
+        if len(members) > _MAX_TAR_MEMBERS:
+            raise CompileError(f"dependency tarball holds more than {_MAX_TAR_MEMBERS:,} members")
+        for member in members:
             if member.isdir():
                 continue
             if not member.isfile():
@@ -194,7 +262,12 @@ def materialize_node_modules(
             raise CompileError(f"lock entry {name!r} cached tarball is missing")
         dest = _module_dir(node_modules, name)
         dest.mkdir(parents=True, exist_ok=True)
-        _extract_tarball(cached.read_bytes(), dest)
+        tar = _tar_of(name, cached, workspace.work_dir / f"dependency-{len(materialized):06d}.tar")
+        try:
+            _extract_tarball(name, tar, dest)
+        finally:
+            if tar != cached:
+                tar.unlink(missing_ok=True)
         materialized.append(name)
     return materialized
 
