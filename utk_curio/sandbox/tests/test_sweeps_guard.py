@@ -25,7 +25,10 @@ scan reads each and checks four rules:
    method that does, and no ``open``, found as ``test_exec_folders_guard``
    finds them.
 2. **No folder's own reads**: no call of a folder's methods that open,
-   list, read the status of or remove what it holds (:data:`FOLDER_READS`).
+   list, read the status of or remove what it holds (:data:`FOLDER_READS`),
+   on a folder or through its class (``exec_folders.Folder.scan(folder)``);
+   a call of one of those names on ``os``, ``shutil``, ``glob`` or pathlib
+   is rule 1's (:data:`FILESYSTEM_MODULES`).
 3. **Openers through the sweep**: a function that opens one of those
    folders, or a file in one, by its path or its name (:data:`OPENERS`) is
    referred to only as the first argument of a sweep's ``opened``, but
@@ -52,9 +55,9 @@ those through a sweep.
 
 The scan follows the names of ``os``, ``shutil``, ``glob`` and the module's
 functions as ``test_raster_and_crs_readers`` binds them, and a folder's
-method and an opener by their own names, whatever they are reached through.
-It does not follow a function reached through ``getattr`` or under another
-name.
+method and an opener by their own names, whatever they are reached through,
+a folder's class among it. It does not follow a function reached through
+``getattr`` or under another name.
 """
 from __future__ import annotations
 
@@ -184,6 +187,11 @@ FOLDER_READS = frozenset({
     "child", "reach", "scan", "folders", "entries", "stat_entry", "remove", "open_fd", "open_file", "take",
 })
 
+#: The modules whose functions rule 1 finds as filesystem calls: a call of
+#: one of :data:`FOLDER_READS`' names on a value of theirs (``os.remove``)
+#: is rule 1's, and rule 2 leaves it alone.
+FILESYSTEM_MODULES = frozenset({"os", "shutil", "glob", "pathlib"})
+
 #: The filesystem calls that list a folder or go through a tree, as
 #: ``test_exec_folders_guard._filesystem_calls`` names them.
 LISTINGS = frozenset({
@@ -253,6 +261,7 @@ FORMS = {
     "folder.reach([name])": "method reach",
     "folder.stat_entry(name)": "method stat_entry",
     "folder.remove(name)": "method remove",
+    "exec_folders.Folder.scan(folder)": "method scan",
     "exec_folders.walk(folder)": "own sweep walk",
     "statuses(folder)": "own sweep statuses",
     "media_folder(key)": "opener media_folder",
@@ -285,6 +294,16 @@ def _named(node):
     if isinstance(node, ast.Attribute):
         return node.attr
     return None
+
+
+def _of_a_filesystem_module(node, bound) -> bool:
+    """Whether *node*, the value a method is called on, stands only for
+    values of :data:`FILESYSTEM_MODULES`, as the module's imports bind
+    them: ``os`` and ``os.path`` do, while a folder, which stands for
+    nothing an import binds, and its class, ``exec_folders.Folder``, do
+    not."""
+    qualified = _qualified(node, bound)
+    return bool(qualified) and all(name.split(".")[0] in FILESYSTEM_MODULES for name in qualified)
 
 
 def _functions(tree):
@@ -323,7 +342,10 @@ def _what_it_does(function, bound):
             for name in _filesystem_calls(node, bound):
                 done[f"call {name}"] += 1
             func = node.func
-            if isinstance(func, ast.Attribute) and func.attr in FOLDER_READS and not _qualified(func.value, bound):
+            if (
+                isinstance(func, ast.Attribute) and func.attr in FOLDER_READS
+                and not _of_a_filesystem_module(func.value, bound)
+            ):
                 done[f"method {func.attr}"] += 1
             if _named(func) == "Sweep":
                 done["sweep"] += 1
