@@ -88,21 +88,32 @@ def _path(user_key: str) -> Path:
     return _users_base() / _user_key_segment(user_key) / _FILENAME
 
 
-def _load_raw(user_key: str) -> dict:
+def _read_raw(user_key: str) -> dict:
+    """The account's own list, kind-keyed, empty when there is none. Raises
+    ``OSError`` when it is there and does not read, and ``ValueError`` when
+    it does not parse as a list: a take-back cannot decide then, since it
+    may name any library (:func:`not_asked_for`)."""
     p = _path(user_key)
-    if not p.is_file():
-        return {"python": [], "js": []}
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        log.warning("Corrupt %s for %s - treating as empty", _FILENAME, user_key)
+    except FileNotFoundError:
         return {"python": [], "js": []}
     if not isinstance(raw, dict):
-        return {"python": [], "js": []}
+        raise ValueError(f"{p} does not hold a list of libraries")
     return {
         kind: [s for s in (raw.get(kind) or []) if isinstance(s, str) and s.strip()]
         for kind in _KINDS
     }
+
+
+def _load_raw(user_key: str) -> dict:
+    """:func:`_read_raw` as the dialog reads it: a list that does not read
+    or parse reads as empty."""
+    try:
+        return _read_raw(user_key)
+    except (OSError, ValueError):
+        log.warning("Corrupt %s for %s - treating as empty", _FILENAME, user_key)
+        return {"python": [], "js": []}
 
 
 def _save_raw(user_key: str, data: dict) -> None:
@@ -395,11 +406,21 @@ def holding_for_a_take_back(user_key: str, what: str, libraries):
         yield
 
 
+class Undecided(Exception):
+    """A take-back could not tell which libraries nothing asks for: a
+    package of an account's store, or an account's own list, is there and
+    cannot be read (:func:`not_asked_for`), or, without isolation, the record
+    of what Curio's pip installed cannot be read or locked
+    (``pip_runner.installed_here``). It takes nothing back then
+    (:func:`take_back_after_a_removal`)."""
+
+
 def names_to_take_back(user_key: str, names) -> list[str]:
     """The libraries among *names* that may leave where *user_key*'s nodes
     import them from, sorted: those nothing asks for any more, which Curio
     put there. Every removal takes back only these
     (:func:`take_back_after_a_removal`), the dialog's Remove among them.
+    Raises :class:`Undecided` when it cannot tell.
 
     Under fork isolation that is the account's own tree, which no other
     account imports from and only Curio's pip writes, so only the account's
@@ -416,7 +437,12 @@ def names_to_take_back(user_key: str, names) -> list[str]:
     declared or listed it."""
     isolated = packages_backend_runtime.per_user_node_envs()
     kept = not_asked_for([user_key] if isolated else accounts(), names)
-    return kept if isolated else packages_pip_runner.installed_here(kept)
+    if isolated or not kept:
+        return kept
+    try:
+        return packages_pip_runner.installed_here(kept)
+    except OSError as exc:
+        raise Undecided(f"the record of what Curio's pip installed does not read: {exc}") from exc
 
 
 def give_way_to_the_image(user_key: str) -> list[str]:
@@ -551,10 +577,12 @@ def take_back_after_a_removal(user_key: str, libraries) -> list[str]:
     and the seeder's refresh do not.
 
     The removal is done already, so a take-back whose lock cannot be taken,
-    or whose uninstall fails, is logged, and its libraries stay, written
+    that cannot tell what nothing asks for (:class:`Undecided`), or whose
+    uninstall fails, is logged, and its libraries stay, written
     into the record of what take-backs left (``repositories/left_behind.py``)
     by where node code imports from: the account's tree, or this
-    interpreter. The next take-back there, a removal's or the next start's
+    interpreter. The entries it read stay in the record too. The next
+    take-back there, a removal's or the next start's
     (:func:`take_back_what_was_left`), decides on them with its own, in its
     hold, and takes what it decided on out of the record: a library
     something asks for by then stays, and its entry goes
@@ -584,7 +612,7 @@ def take_back_after_a_removal(user_key: str, libraries) -> list[str]:
                 names = names_to_take_back(user_key, libraries | {name for _account, name in left})
                 if names:
                     unread = uninstall_user_libraries(user_key, names).unread
-        except (PipInstallError, PipSpecError, OSError) as exc:
+        except (PipInstallError, PipSpecError, OSError, Undecided) as exc:
             log.warning("Account %s's libraries %s could not be taken back after a removal, and stay "
                         "for the next start: %s", user_key, names or sorted(libraries), exc)
             try:
@@ -674,8 +702,9 @@ def accounts() -> list[str]:
 def not_asked_for(user_keys, names) -> list[str]:
     """The names among *names* that none of the accounts *user_keys* asks
     for, sorted: no package in their stores declares one, and none is on
-    their own lists (this dialog's). Empty when a package of theirs cannot be
-    read, since it may declare any of them.
+    their own lists (this dialog's). Raises :class:`Undecided` when a
+    package of theirs, or one of their lists, is there and cannot be read,
+    since it may ask for any of them.
 
     A lock owner (memo dev/99): each account's store is walked under that
     account's seed lock, one account at a time. A package replaced in place is
@@ -690,12 +719,14 @@ def not_asked_for(user_keys, names) -> list[str]:
             for package_path in list_user_packages(user_key):
                 try:
                     m = load_package_manifest(package_path)
-                except (ManifestError, OSError):
-                    return []
+                except (ValueError, OSError) as exc:
+                    raise Undecided(f"a package of account {user_key} does not read: {exc}") from exc
                 asked.update(_canonical(lib) for lib in (m.python_deps or {}))
-        asked.update(
-            _canonical(split_lib_spec(spec)[0]) for spec in _load_raw(user_key)["python"]
-        )
+        try:
+            own = _read_raw(user_key)["python"]
+        except (ValueError, OSError) as exc:
+            raise Undecided(f"account {user_key}'s own list of libraries does not read: {exc}") from exc
+        asked.update(_canonical(split_lib_spec(spec)[0]) for spec in own)
     return sorted({name for name in names if _canonical(name) not in asked})
 
 

@@ -22,6 +22,10 @@ take-back at the same place, or the next start
   cannot read leaves the library as it was, and its entry in the record:
   the next take-back there takes it out once its RECORD reads. A give-way
   to the image leaves such a copy too, and names it as left.
+- A take-back that cannot tell what nothing asks for, since a package of
+  the account's or its own list does not read, or, without isolation, the
+  record of what Curio's pip installed does not, takes nothing back: the
+  entries it read stay, and the removal's own libraries go into the record.
 """
 from __future__ import annotations
 
@@ -409,6 +413,101 @@ class TestWhatTheRecordNamesAtTheNextTakeBack:
         libraries.take_back_what_was_left()
 
         assert uninstall_calls == [], f"the start took back {LIBRARY}, which a package of the account declares"
+        assert not (left_behind.folder() / left_behind._RECORD).exists()
+
+
+class TestATakeBackThatCannotTell:
+    """A take-back that cannot tell which libraries nothing asks for
+    (``libraries.Undecided``) takes nothing back: the entries it read stay
+    in the record, and the removal's own libraries are written into it. The
+    next take-back there decides on them once what it reads reads."""
+
+    def test_a_start_keeps_the_entry_while_a_package_of_the_account_does_not_read(
+        self, isolated, launch_tree, install_package, manifest_dict, uninstall_calls,
+    ):
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        user_key = "7"
+        rt.make_user_node_overlay_dir(user_key)
+        left_behind.note_libraries(user_key, [LIBRARY], in_tree=True)
+        other = install_package(user_key, manifest_dict("ai.test.no-library")).manifest
+        written = package_dir(user_key, other.dir_name) / "manifest.json"
+        manifest = written.read_bytes()
+        written.write_text("{", encoding="utf-8")
+
+        libraries.take_back_what_was_left()
+
+        assert uninstall_calls == [], f"the start took back {LIBRARY} with a package of the account unread"
+        assert set(left_behind.libraries_left(user_key, in_tree=True)) == {(user_key, LIBRARY)}, (
+            "the start could not read a package of the account, and took the entry out of the record")
+        written.write_bytes(manifest)
+
+        libraries.take_back_what_was_left()
+
+        assert uninstall_calls == [("target", [LIBRARY], str(rt.user_node_overlay_dir(user_key)))], (
+            f"the next start did not take back {LIBRARY}, which the record names: {uninstall_calls}")
+        assert not (left_behind.folder() / left_behind._RECORD).exists()
+
+    def test_a_removal_keeps_its_library_while_the_accounts_own_list_does_not_read(
+        self, isolated, launch_tree, install_package, manifest_dict, uninstall_calls,
+    ):
+        """Remove from account of a package declaring the library, which the
+        account's own list in Installed libraries names too, while that list
+        does not parse. Once it reads, the next start keeps the library, the
+        list's, and its entry leaves the record."""
+        from utk_curio.backend.app.packages.application import store_install
+
+        user_key = "7"
+        rt.make_user_node_overlay_dir(user_key)
+        manifest = install_package(user_key, manifest_dict(PROBE, python_deps={LIBRARY: ""})).manifest
+        libraries.add_library(user_key, "python", LIBRARY)
+        own_list = libraries._path(user_key)
+        listed = own_list.read_bytes()
+        own_list.write_bytes(listed[: len(listed) // 2])
+
+        store_install.remove_package(user_key, manifest.dir_name)
+
+        assert uninstall_calls == [], f"the removal took back {LIBRARY}, which the account's own list names"
+        assert set(left_behind.libraries_left(user_key, in_tree=True)) == {(user_key, LIBRARY)}, (
+            f"the removal could not read the account's own list, and the record does not name {LIBRARY}")
+        own_list.write_bytes(listed)
+
+        libraries.take_back_what_was_left()
+
+        assert uninstall_calls == [], f"the start took back {LIBRARY}, which the account's own list names"
+        assert not (left_behind.folder() / left_behind._RECORD).exists()
+
+    def test_without_isolation_a_removal_keeps_its_library_while_pips_record_does_not_read(
+        self, in_process, launch_tree, install_package, manifest_dict, pip_that_installs, uninstall_calls,
+    ):
+        """The record of what Curio's pip installed
+        (``pip_runner.installed_here``) cannot be read: Remove from account
+        takes nothing back, and the record of what take-backs left names its
+        library. Once pip's record reads, the next start takes it back."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        manifest = install_package("7", manifest_dict(PROBE, python_deps={LIBRARY: ""})).manifest
+        provisioning.provision_python_deps("7", manifest.dir_name, manifest)
+        assert LIBRARY in pip_that_installs, "the install never ran pip"
+        noted = pip_runner._pip_state() / pip_runner._INSTALLED_HERE
+        assert noted.is_file(), "the install did not note what Curio's pip installed"
+        aside = noted.with_name("installed-here.aside")
+        noted.rename(aside)
+        noted.mkdir()
+
+        store_install.remove_package("7", manifest.dir_name)
+
+        assert uninstall_calls == []
+        assert set(left_behind.libraries_left("7", in_tree=False)) == {("7", LIBRARY)}, (
+            f"the removal could not read pip's record, and the record does not name {LIBRARY}")
+        noted.rmdir()
+        aside.rename(noted)
+
+        libraries.take_back_what_was_left()
+
+        assert uninstall_calls == [("host", [LIBRARY], None)], (
+            f"the next start did not take back {LIBRARY}, which the record names: {uninstall_calls}")
         assert not (left_behind.folder() / left_behind._RECORD).exists()
 
 

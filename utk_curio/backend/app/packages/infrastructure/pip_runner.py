@@ -752,15 +752,12 @@ def installed_here(names: Iterable[str]) -> list[str]:
     Curio's to take back, whoever declares it: Curio's requirements, the
     image's torch, the shipped catalog's libraries, the user's own. Nor is one
     pip only upgraded: uninstalling it would remove it, not put back the
-    version it replaced. A record that cannot be read names none, so every
-    library stays.
+    version it replaced. Raises ``OSError`` when the record cannot be read
+    or locked: the removal's take-back then takes nothing back, and keeps
+    what it would decide on for the next (``libraries.names_to_take_back``).
     """
-    try:
-        with _the_record() as record:
-            noted = set(record)
-    except OSError as exc:
-        log.warning("The record of what Curio's pip installed did not read, so no library is taken back: %s", exc)
-        return []
+    with _the_record() as record:
+        noted = set(record)
     return sorted(
         name for name in set(names)
         if _canonical_dist_name(name) in noted and _is_installed(name)
