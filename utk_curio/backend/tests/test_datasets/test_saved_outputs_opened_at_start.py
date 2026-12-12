@@ -115,6 +115,50 @@ def _accounts_in_the_mark() -> list:
     return json.loads((curio_root() / media_grants.MARK).read_text())["accounts"]
 
 
+def _later_run(saved_before):
+    """A later run's folder of 41's, :data:`OTHER_RUN`, beside the one
+    *saved_before*, its own alone as its run made it: its path."""
+    later = saved_before.parent / OTHER_RUN
+    later.mkdir()
+    (later / "frame.txt").write_text("a frame")
+    for path, mode in ((later, 0o700), (later / "frame.txt", 0o600)):
+        os.chmod(path, mode)
+        os.chown(path, ACCOUNT_41, ACCOUNT_41)
+    return later
+
+
+def _full_disk(*_args, **_kwargs):
+    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+
+def _rows_naming(run) -> bytes:
+    """A JSON table whose one row names a file of the run's folder *run*."""
+    url = f"/api/datasets/ds-1/media/0123456789abcdef@1000?variant=original&kept={run}"
+    return json.dumps([{"frame": url}]).encode()
+
+
+def _install(output, rows, folder):
+    """Install *rows* as 41's output of the node ``later`` of the dataflow
+    ``flow``, as a play saves it: a table, or the one part of a bundle,
+    whose source is written in *folder*. The data file whose record names
+    the folders its rows name."""
+    from utk_curio.backend.app.common.user_storage import users_base
+    from utk_curio.backend.app.datasets.install import bundle, installer
+
+    dest = users_base() / "41" / "datasets" / "computed.flow.later@1"
+    if output == "table":
+        installer.install_computed_file_for_node("41", rows, "data.json", "json", node_id="later", dataflow_id="flow")
+        return dest / "data" / "data.json"
+    source = folder / "rows.json"
+    source.write_bytes(rows)
+    parent = "1765400000000_0123abcd"
+    bundle.install_computed_bundle_for_node(
+        "41", [bundle.BundlePart(0, f"{parent}_0", "dict", "json", "rows", source)],
+        node_id="later", parent_artifact_id=parent, dataflow_id="flow",
+    )
+    return dest / "data" / "parts" / parent / "00_dict.json"
+
+
 def test_the_start_opens_the_runs_folders_saved_outputs_record_once(saved_before):
     """Once the account's folder is its own: the run's folder and the
     folders on the way pass the account's group through, and its file is
@@ -411,31 +455,23 @@ def test_an_account_that_still_waits_is_walked_again_less_and_less_often(saved_b
     assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o700)
 
 
-def test_a_runs_folder_a_save_could_not_open_is_opened_by_the_next_look(saved_before, monkeypatch, caplog):
+def test_a_runs_folder_a_save_could_not_open_is_opened_by_the_next_look(saved_before, tmp_path, monkeypatch,
+                                                                          caplog):
     """A look opened an account's runs' folders, and the mark names it. A
     save of the account records a later run's folder that it cannot open,
     out of open files, and says so in the log: the next look opens it all
     the same, and the look after that leaves it as it is."""
-    from utk_curio.backend.app.common.user_storage import users_base
     from utk_curio.backend.app.datasets.install import media_grants, media_records
     from utk_curio.backend.tests._support import folder_links
 
     assert media_grants.open_saved_outputs(wait=0) is True
-    later = saved_before.parent / OTHER_RUN
-    later.mkdir()
-    (later / "frame.txt").write_text("a frame")
-    for path, mode in ((later, 0o700), (later / "frame.txt", 0o600)):
-        os.chmod(path, mode)
-        os.chown(path, ACCOUNT_41, ACCOUNT_41)
-    data = users_base() / "41" / "datasets" / "computed.flow.later@1" / "data" / "data.json"
-    data.parent.mkdir(parents=True)
-    url = f"/api/datasets/ds-1/media/0123456789abcdef@1000?variant=original&kept={OTHER_RUN}"
-    data.write_text(json.dumps([{"frame": url}]))
+    later = _later_run(saved_before)
 
     with monkeypatch.context() as refusing, caplog.at_level(logging.WARNING, logger=media_grants.__name__):
         met = folder_links.cannot_open(refusing, OTHER_RUN, errno.EMFILE, within=saved_before.parent)
-        assert media_records.write_record(data) == {OTHER_RUN}
+        data = _install("table", _rows_naming(OTHER_RUN), tmp_path)
 
+    assert media_records.record_path(data).read_text() == json.dumps({"folders": [OTHER_RUN]})
     assert met, "the save met no run's folder it could not open"
     assert _owner_and_mode(later) == (ACCOUNT_41, ACCOUNT_41, 0o700)
     assert "were not all opened" in caplog.text, caplog.text
@@ -447,6 +483,37 @@ def test_a_runs_folder_a_save_could_not_open_is_opened_by_the_next_look(saved_be
     os.chmod(later, 0o700)
     assert media_grants.open_saved_outputs(wait=0) is True
     assert _owner_and_mode(later) == (ACCOUNT_41, ACCOUNT_41, 0o700)
+
+
+@pytest.mark.parametrize("ends", ["fails", "succeeds"])
+@pytest.mark.parametrize("output", ["table", "bundle"])
+def test_an_install_opens_its_outputs_runs_folders_only_once_it_has_succeeded(saved_before, tmp_path,
+                                                                              monkeypatch, output, ends):
+    """An account's folder is its own. An install of an output of the
+    account, a table or a bundle's part, whose rows name a later run's
+    folder of the account, fails as its manifest is written, a full disk:
+    that folder and its file stay as its run made them, the account's
+    alone, and the next look, which opens the runs' folders the account's
+    saved outputs record, leaves them so. The same install that succeeds
+    opens them to the editors the account invited."""
+    from utk_curio.backend.app.datasets.install import bundle, installer, media_grants, media_records
+
+    later = _later_run(saved_before)
+    if ends == "fails":
+        monkeypatch.setattr(installer if output == "table" else bundle, "replace_manifest", _full_disk)
+        with pytest.raises(OSError):
+            _install(output, _rows_naming(OTHER_RUN), tmp_path)
+        assert media_grants.open_saved_outputs(wait=0) is True
+        assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    else:
+        data = _install(output, _rows_naming(OTHER_RUN), tmp_path)
+        assert media_records.record_path(data).read_text() == json.dumps({"folders": [OTHER_RUN]})
+
+    opened = ends == "succeeds"
+    assert _owner_and_mode(later) == (ACCOUNT_41, ACCOUNT_41, 0o710 if opened else 0o700), (
+        "an install opened its run's folder before it had succeeded" if not opened else "no install opened it"
+    )
+    assert _owner_and_mode(later / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o640 if opened else 0o600)
 
 
 class _App:

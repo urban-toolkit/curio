@@ -6,9 +6,10 @@ Where each account runs as a system account of its own
 (``media_dirs.derived_root``) is its account's alone. The runs of an editor
 the account invited carry the account's group, and read the files its saved
 outputs' rows name by those names once the run's folder is opened to that
-group (``account_folders.open_run_folders``): as each output's record is
-written (:func:`open_to_invited_editors`, from ``media_records.write_record``),
-and, for what was saved before, once the account's folder is its own
+group (``account_folders.open_run_folders``): once the install of each
+output that records them has succeeded (:func:`open_to_invited_editors`, from
+``take_back.Written.finish``), so a failed install opens none of them, and,
+for what was saved before, once the account's folder is its own
 (:func:`open_saved_outputs`), as for what a save could not open
 (:data:`AGAIN`). The sandbox's start hands each account's
 folders to its system account; the home backend looks for the accounts it

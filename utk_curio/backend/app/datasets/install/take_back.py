@@ -8,7 +8,9 @@ files go only once the folder names the new one
 holds, a data file or a bundle's part of the old output's name, or a
 bundle's ``bundle.json``, is written under a name of its own beside it, with
 the files named after it (:meth:`Written.beside`), and moved over the old
-one only once the install has succeeded (:meth:`Written.finish`). An install
+one only once the install has succeeded (:meth:`Written.finish`); only then
+are the runs' folders its records name opened to the editors the account
+invited (:meth:`Written.open_once_done`). An install
 that fails before then, rows that cannot be read now among the reasons
 (``media_records.write_record``, 503), takes back what it made there that the
 folder did not hold (:func:`taken_back_if_it_fails`), so the folder holds the
@@ -35,7 +37,8 @@ class Written:
     notes before it writes it that the folder did not hold (:meth:`note`),
     taken back when the install fails (:meth:`take_back`), and each file it
     writes beside one of a name the folder holds (:meth:`beside`), put in
-    its place once the install has succeeded (:meth:`finish`)."""
+    its place once the install has succeeded (:meth:`finish`), with the
+    runs' folders its records name opened then (:meth:`open_once_done`)."""
 
     def __init__(self, dest):
         self.dest = Path(dest)
@@ -45,6 +48,9 @@ class Written:
         #: Each file written under a name of its own (:meth:`beside`): that
         #: name, the name it goes to, and what names the files named after it.
         self.placed: list[tuple[Path, Path, tuple[Callable[[Path], Path], ...]]] = []
+        #: Each data file with the runs' folders its record names, opened
+        #: once the install has succeeded (:meth:`open_once_done`).
+        self.to_open: list[tuple[Path, set[str]]] = []
 
     def note(self, path) -> bool:
         """Note the first entry on the way from the store's folder of
@@ -78,6 +84,15 @@ class Written:
         self.placed.append((own, path, named_after))
         return own
 
+    def open_once_done(self, path, folders) -> None:
+        """Open the runs' folders *folders* the record of the data file
+        *path* names to the editors its account invited
+        (``media_grants.open_to_invited_editors``) once the install has
+        succeeded (:meth:`finish`): an install that fails opens none of them
+        (``test_an_install_opens_its_outputs_runs_folders_only_once_it_has_succeeded``)."""
+        if folders:
+            self.to_open.append((Path(path), set(folders)))
+
     def finish(self) -> None:
         """Once the install has succeeded, move each file :meth:`beside`
         wrote under a name of its own over the file of the name it goes to,
@@ -87,7 +102,10 @@ class Written:
         fails stops there, is named in the log and raises: what it has not
         moved stays under its own name beside the output until the next
         install of a new output into the folder removes it
-        (``installer.drop_other_files``)."""
+        (``installer.drop_other_files``), and nothing is opened. Then the
+        runs' folders :meth:`open_once_done` was given are opened."""
+        from utk_curio.backend.app.datasets.install import media_grants
+
         for own, path, named_after in self.placed:
             for source, target in ((own, path), *((name(own), name(path)) for name in named_after)):
                 try:
@@ -102,6 +120,8 @@ class Written:
                         "folder removes it", self.dest, target.name, source.name, exc,
                     )
                     raise
+        for path, folders in self.to_open:
+            media_grants.open_to_invited_editors(path, folders)
 
     def take_back(self) -> int:
         """Remove what :meth:`note` noted, the last first, each with what is

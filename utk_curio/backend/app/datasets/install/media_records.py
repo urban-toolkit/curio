@@ -181,10 +181,11 @@ def write_record(data_path) -> set[str]:
     writes it keeps nothing: the output its dataset held stays, with its
     record
     (``test_a_play_that_cannot_read_its_rows_now_saves_nothing_and_the_saved_output_keeps_its_record``). Where
-    each account runs as a system account of its own, the folders are then
-    opened to the editors the account whose store holds the file invited
-    (``media_grants.open_to_invited_editors``)."""
-    from utk_curio.backend.app.datasets.install import media_grants
+    each account runs as a system account of its own, the install opens the
+    folders to the editors the account whose store holds the file invited
+    once it has succeeded, and a failed one opens none
+    (``take_back.Written.open_once_done``,
+    ``test_an_install_opens_its_outputs_runs_folders_only_once_it_has_succeeded``)."""
     from utk_curio.backend.app.datasets.install.installer import write_whole
 
     folders = folders_in_file(data_path)
@@ -194,7 +195,6 @@ def write_record(data_path) -> set[str]:
         return folders
     text = json.dumps({"folders": sorted(folders)})
     write_whole(record, lambda partial: partial.write_text(text, encoding="utf-8"))
-    media_grants.open_to_invited_editors(data_path, folders)
     return folders
 
 

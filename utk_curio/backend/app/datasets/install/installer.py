@@ -809,7 +809,7 @@ def install_computed_file_for_node(
             write_decode_sidecar(target, decode_sidecar)
             # Read with its decode sidecar, which names its columns of JSON.
             written.note(media_records.record_path(target))
-            media_records.write_record(target)
+            written.open_once_done(data_path, media_records.write_record(target))
 
             replace_manifest(manifest_obj, dest)
         try:

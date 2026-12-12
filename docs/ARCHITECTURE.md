@@ -1889,13 +1889,17 @@ Five design points worth knowing:
   one of the account's runs names is named, not made, since none of its runs
   runs.
 - **An invited editor's runs read the files the owner's saved outputs name.**
-  A run's folder (`media/kept/<name>/`) is its account's alone. When a saved
-  output records it (`media_records.write_record`), the folder, the folders
-  on the way and the account's files in it are opened to the account's
-  group, which the runs of the editors it invited carry: they read each file
-  by the name the rows give and list nothing
+  A run's folder (`media/kept/<name>/`) is its account's alone. Once the
+  install of a saved output that records it has succeeded
+  (`take_back.Written.open_once_done`), the folder, the folders on the way
+  and the account's files in it are opened to the account's group, which the
+  runs of the editors it invited carry: they read each file by the name the
+  rows give and list nothing
   ([`datasets/install/media_grants.py`](../utk_curio/backend/app/datasets/install/media_grants.py),
-  `account_folders.open_run_folders`). A run's folder, or a folder or a
+  `account_folders.open_run_folders`). An install that fails opens none of
+  them
+  (`test_an_install_opens_its_outputs_runs_folders_only_once_it_has_succeeded`).
+  A run's folder, or a folder or a
   file in one, that cannot be opened now is left as it is and counted, and
   the others are opened; so is the rest of a run's folder once a look, or a
   save, opened 100,000 entries in it, and a folder in one deeper than a walk

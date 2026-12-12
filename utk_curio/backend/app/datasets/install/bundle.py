@@ -532,7 +532,8 @@ def install_computed_bundle_for_node(
         parts_dir = dest / "data" / "parts" / parts_folder
         with taken_back_if_it_fails(dest) as written:
             for part, filename in part_files:
-                dest_file = written.beside(parts_dir / filename, _decode_sidecar_path, media_records.record_path)
+                part_file = parts_dir / filename
+                dest_file = written.beside(part_file, _decode_sidecar_path, media_records.record_path)
                 source = part.source_path
 
                 if source is not None and source.is_file():
@@ -566,7 +567,7 @@ def install_computed_bundle_for_node(
                     )
                     write_whole(dest_file, lambda f: f.write_text(placeholder, encoding="utf-8"))
                 written.note(media_records.record_path(dest_file))
-                media_records.write_record(dest_file)
+                written.open_once_done(part_file, media_records.write_record(dest_file))
 
             bundle_path = dest / "data" / "bundle.json"
             bundle_text = json.dumps(bundle_spec, indent=2)
