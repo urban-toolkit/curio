@@ -759,9 +759,34 @@ def output_past_the_limit(limit):
     )
 
 
+@contextlib.contextmanager
+def _table_kept_or_taken_back(parquet_path):
+    """The write of a table to *parquet_path* and of the row that names it,
+    made within: when either fails, nothing of the table stays, neither what
+    its write left of its file nor the folder DuckDB spilled in beside it
+    (``codec.spill_folder_beside``), whether its writer took them back or
+    not. No row names them, and the store's sweep removes such a file only
+    once its time is past the sweep's cutoff. The failure is raised as it
+    is."""
+    import shutil
+
+    try:
+        yield
+    except Exception:
+        with contextlib.suppress(OSError):
+            parquet_path.unlink()
+        shutil.rmtree(spill_folder_beside(parquet_path), ignore_errors=True)
+        raise
+
+
 def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
     """
     Save a Python value to the artifacts table.
+
+    A table or a geo table whose save fails, its write or its row's, keeps
+    nothing: what was written of its file, and the folder DuckDB spilled in
+    beside it, go as the save fails, not at the store's sweep
+    (:func:`_table_kept_or_taken_back`).
 
     Args:
         value: the raw Python object (DataFrame, GeoDataFrame, int, str, list, dict, tuple, rasterio dataset, etc.)
@@ -864,41 +889,43 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             )
             rel_path = _stored_artifact_rel_path(art_id)
             parquet_path = _resolve_stored_artifact_path(rel_path, create_parent=True)
-            # GeoParquet: CRS preserved automatically.
-            _write_geo_parquet(prepared, parquet_path)
-            # parquet drops Python-side attributes like ``gdf.metadata`` (set by
-            # parse_geodataframe when upstream JSON carried a metadata.name).
-            # Grammar visualizers historically depended on this name, so stash it
-            # in value_json and restore on load to preserve compatibility.
-            meta = getattr(value, 'metadata', None)
-            meta_json = _serialize_parquet_meta(
-                frame_metadata=meta,
-                encoded_object_columns=encoded_object_columns,
-            )
-            con.execute(
-                "INSERT INTO artifacts (id, node_id, kind, value_str, value_json) VALUES (?, ?, ?, ?, ?)",
-                [art_id, node_id, 'geodataframe', rel_path, meta_json]
-            )
+            with _table_kept_or_taken_back(parquet_path):
+                # GeoParquet: CRS preserved automatically.
+                _write_geo_parquet(prepared, parquet_path)
+                # parquet drops Python-side attributes like ``gdf.metadata`` (set by
+                # parse_geodataframe when upstream JSON carried a metadata.name).
+                # Grammar visualizers historically depended on this name, so stash it
+                # in value_json and restore on load to preserve compatibility.
+                meta = getattr(value, 'metadata', None)
+                meta_json = _serialize_parquet_meta(
+                    frame_metadata=meta,
+                    encoded_object_columns=encoded_object_columns,
+                )
+                con.execute(
+                    "INSERT INTO artifacts (id, node_id, kind, value_str, value_json) VALUES (?, ?, ?, ?, ?)",
+                    [art_id, node_id, 'geodataframe', rel_path, meta_json]
+                )
 
         elif isinstance(value, pd.DataFrame):
             prepared, encoded_object_columns = _prepare_frame_for_parquet(value)
             rel_path = _stored_artifact_rel_path(art_id)
             parquet_path = _resolve_stored_artifact_path(rel_path, create_parent=True)
-            # DuckDB spills beside the file, in a folder of the store's own
-            # that no other write shares. The write holds the store's
-            # connection while DuckDB may spill there, so the store's sweep
-            # leaves that folder (forget_made_before).
-            with connection_in_use():
-                _write_dataframe_parquet(prepared, parquet_path, spill_folder=spill_folder_beside(parquet_path))
-            # A plain table keeps only its bundle part's label (codec.PART_LABEL).
-            meta_json = _serialize_parquet_meta(
-                frame_metadata=kept_table_metadata(value),
-                encoded_object_columns=encoded_object_columns,
-            )
-            con.execute(
-                "INSERT INTO artifacts (id, node_id, kind, value_str, value_json) VALUES (?, ?, ?, ?, ?)",
-                [art_id, node_id, 'dataframe', rel_path, meta_json]
-            )
+            with _table_kept_or_taken_back(parquet_path):
+                # DuckDB spills beside the file, in a folder of the store's own
+                # that no other write shares. The write holds the store's
+                # connection while DuckDB may spill there, so the store's sweep
+                # leaves that folder (forget_made_before).
+                with connection_in_use():
+                    _write_dataframe_parquet(prepared, parquet_path, spill_folder=spill_folder_beside(parquet_path))
+                # A plain table keeps only its bundle part's label (codec.PART_LABEL).
+                meta_json = _serialize_parquet_meta(
+                    frame_metadata=kept_table_metadata(value),
+                    encoded_object_columns=encoded_object_columns,
+                )
+                con.execute(
+                    "INSERT INTO artifacts (id, node_id, kind, value_str, value_json) VALUES (?, ?, ?, ?, ?)",
+                    [art_id, node_id, 'dataframe', rel_path, meta_json]
+                )
 
         elif 'rasterio' in sys.modules and isinstance(value, sys.modules['rasterio'].io.DatasetReader):
             con.execute(
