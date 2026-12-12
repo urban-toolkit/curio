@@ -1917,7 +1917,12 @@ Five design points worth knowing:
   account: the look does not follow it, names it in the log once, and opens
   the runs' folders the other records name
   (`media_records._not_followed`,
-  `test_a_link_in_an_accounts_store_holds_no_account_and_the_look_opens_the_rest`). A save
+  `test_a_link_in_an_accounts_store_holds_no_account_and_the_look_opens_the_rest`).
+  A link, or anything else that is not a folder, where the account's folder
+  belongs is no folder handed over: the look names it in the log once,
+  opens nothing through it and does not wait for it, and a later look looks
+  at it again (`account_folders.handed_over`,
+  `test_an_accounts_folder_that_is_a_link_is_named_once_and_nothing_is_opened_through_it`). A save
   that could not open them all asks the next look to open its account's
   runs' folders again, though the mark below names the account
   (`.curio/.saved-outputs-open-again/<key>`,

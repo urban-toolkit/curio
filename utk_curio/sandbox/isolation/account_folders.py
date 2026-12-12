@@ -711,16 +711,21 @@ def _write_mark(base, done: _Pass) -> None:
         handle.write("\n")
 
 
-def handed_over(shared_data_dir, key, uid, *, sweep=None):
+def handed_over(shared_data_dir, key, uid, *, sweep=None, links=None):
     """Whether the folder of the account *key* beside the shared data folder
     *shared_data_dir* waits for no hand-over: True when it is the account's
     system account *uid*'s, which the start's pass makes it last, once all
     it holds is handed over, or when no folder has its name; False while it
-    is another owner's. Read by descriptor, following no link, and changing
-    nothing, through *sweep* (``exec_folders.Sweep``, one of its own when
-    none is given): ``exec_folders.NOT_READ`` when its status, or a folder
-    on the way to it, cannot be read now, which the sweep counts but for a
-    link on the way, never read as another owner's
+    is another owner's, and while a link, or anything else that is not a
+    folder, is where it belongs, which is no folder handed over: with
+    *links*, a list, its path then goes there, so the look names it, opens
+    nothing through it and holds no look for it (``media_grants._look``,
+    ``test_an_accounts_folder_that_is_a_link_is_named_once_and_nothing_is_opened_through_it``).
+    Read by descriptor, following no link, and changing nothing, through
+    *sweep* (``exec_folders.Sweep``, one of its own when none is given):
+    ``exec_folders.NOT_READ`` when its status, or a folder on the way to it,
+    cannot be read now, which the sweep counts but for a link on the way,
+    never read as another owner's
     (``test_an_account_whose_folders_owner_cannot_be_read_waits_in_words_that_say_so``)."""
     sweep = exec_folders.Sweep() if sweep is None else sweep
     base = sweep.opened(exec_folders.open_base, exec_folders.scratch_base(shared_data_dir))
@@ -734,7 +739,11 @@ def handed_over(shared_data_dir, key, uid, *, sweep=None):
         status = sweep.status(users, key)
     if not status:
         return True if status is exec_folders.GONE else status
-    return not stat.S_ISDIR(status.st_mode) or status.st_uid == uid
+    if not stat.S_ISDIR(status.st_mode):
+        if links is not None:
+            links.append(users.at(key))
+        return False
+    return status.st_uid == uid
 
 
 def _words(error: OSError) -> str:

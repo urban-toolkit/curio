@@ -426,6 +426,42 @@ def test_a_link_in_an_accounts_store_holds_no_account_and_the_look_opens_the_res
     assert "The store of the account 41 holds 1 link(s)" in caplog.text, caplog.text
 
 
+def test_an_accounts_folder_that_is_a_link_is_named_once_and_nothing_is_opened_through_it(saved_before, tmp_path,
+                                                                                         caplog):
+    """Two accounts' saved outputs each record a run's folder. The first's
+    folder is its own; where the second's folder belongs is a link to a
+    folder elsewhere that holds its run's folder, the account's alone as its
+    run made it. The start's look takes the link for no folder handed over:
+    it opens the first account's run's folder, opens nothing through the
+    link, holds no look for it, so it ends at once, and the mark names the
+    first account alone; the log names the link once, in words, though a
+    second look meets it again."""
+    from utk_curio.backend.app.datasets.install import media_grants
+
+    _saved(tmp_path, "42", OTHER_RUN, (ACCOUNT_42, ACCOUNT_42))
+    link = tmp_path / "exec-scratch" / "users" / "42"
+    moved = tmp_path / "elsewhere-42"
+    os.rename(link, moved)
+    link.symlink_to(moved, target_is_directory=True)
+    run = moved / "media" / "kept" / OTHER_RUN
+    now = [0]
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        assert media_grants.open_saved_outputs(wait=5, look_every=1, clock=lambda: now[0], sleep=sleep) is True
+        assert media_grants.open_saved_outputs(wait=0) is True
+
+    assert now[0] == 0, "a look waited for an account whose folder is a link"
+    assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert _owner_and_mode(run) == (ACCOUNT_42, ACCOUNT_42, 0o700), "a look opened a run's folder through a link"
+    assert _owner_and_mode(run / "frame.txt") == (ACCOUNT_42, ACCOUNT_42, 0o600)
+    assert _accounts_in_the_mark() == ["41"]
+    assert caplog.text.count(str(link)) == 1, caplog.text
+    assert media_grants.NOT_A_FOLDER in caplog.text, caplog.text
+
+
 def test_an_account_that_still_waits_is_walked_again_less_and_less_often(saved_before, monkeypatch):
     """An account's folder is its own, with a run's folder its saved outputs
     record that cannot be opened now, out of open files. The start's look

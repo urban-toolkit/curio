@@ -87,10 +87,21 @@ LINKS_PASSED = (
     "others"
 )
 
+#: What a look does while a link, or anything else that is not a folder, is
+#: where an account's folder belongs, in the log's words (:func:`_tell_not_a_folder`).
+NOT_A_FOLDER = (
+    "is a link, or something else that is not a folder: no folder handed over, so the look opens nothing through "
+    "it and holds no look for it; a later look looks at it again"
+)
+
 _thread = None
 #: Held through each look (:func:`_look`), so the start's and the sweep's
 #: never read and write :data:`MARK` at once.
 _looking = threading.Lock()
+#: What the log has named of the links, or anything else that is not a
+#: folder, where an account's folder belongs, as ``(key, path)``
+#: (:func:`_tell_not_a_folder`), changed under :data:`_looking`.
+_told_not_folders = set()
 
 
 def _account_uid(key) -> int | None:
@@ -189,9 +200,11 @@ def open_saved_outputs(*, wait=WAIT_FOR_HAND_OVER, look_every=LOOK_EVERY, clock=
     account whose folder the sandbox's start has not handed over yet, whose
     folder's owner cannot be read now, whose saved outputs' records cannot
     all be read, or whose runs' folders cannot all be opened now, waits for
-    a later look and holds no other back. A look goes on past a folder or a
-    file of the accounts' stores, or of a run's folder, it cannot read or
-    open, and counts it (:func:`_look`,
+    a later look and holds no other back; no look waits for one where a
+    link, or anything else that is not a folder, is where its folder
+    belongs, which the log names once (:func:`_tell_not_a_folder`). A look goes on
+    past a folder or a file of the accounts' stores, or of a run's folder,
+    it cannot read or open, and counts it (:func:`_look`,
     ``test_a_look_goes_on_past_a_listing_of_the_accounts_stores_that_breaks_off``,
     ``test_a_look_goes_on_past_a_runs_folder_it_cannot_open``).
     Looks at once, then every *look_every* seconds while an account waits or
@@ -281,6 +294,11 @@ def _look(*, later=None, now=0.0) -> tuple:
     among it, holds no account: the look names it in the log once
     (:func:`_tell_links`) and opens the rest
     (``test_a_link_in_an_accounts_store_holds_no_account_and_the_look_opens_the_rest``).
+    A link, or anything else that is not a folder, where an account's folder
+    belongs is no folder handed over: the look names it in the log once
+    (:func:`_tell_not_a_folder`), opens nothing through it and holds no look
+    for it, and a later look looks at it again
+    (``test_an_accounts_folder_that_is_a_link_is_named_once_and_nothing_is_opened_through_it``).
     ``(waiting, unread)``: each account that waits, with why, and how many
     folders or files the sweep could not read."""
     from utk_curio.backend.app.common.user_storage import curio_root, users_base
@@ -309,7 +327,11 @@ def _look(*, later=None, now=0.0) -> tuple:
             uid = None if key in done else _account_uid(key)
             if uid is None:
                 continue
-            handed = account_folders.handed_over(shared, key, uid, sweep=sweep)
+            not_a_folder = []
+            handed = account_folders.handed_over(shared, key, uid, sweep=sweep, links=not_a_folder)
+            if not_a_folder:
+                _tell_not_a_folder(key, not_a_folder)
+                continue  # no folder handed over: nothing is opened through it, and it holds no look
             if handed is exec_folders.NOT_READ:
                 waiting[key] = FOLDER_NOT_READ
                 continue
@@ -352,6 +374,19 @@ def _tell_links(key, links) -> None:
     from utk_curio.backend.app.datasets.install import media_records
 
     media_records.tell_links(key, links, "look", LINKS_PASSED)
+
+
+def _tell_not_a_folder(key, where) -> None:
+    """Name in the log, once each (:data:`_told_not_folders`), the link, or
+    anything else that is not a folder, found where the folder of the
+    account *key* belongs (*where*, ``account_folders.handed_over``): no
+    folder handed over, so the look opens nothing through it and holds no
+    look for it (:data:`NOT_A_FOLDER`)."""
+    for path in where:
+        if (key, path) in _told_not_folders:
+            continue
+        _told_not_folders.add((key, path))
+        logger.warning("The folder of the account %s, %s, %s", key, path, NOT_A_FOLDER)
 
 
 def _asked_again(asks, keys) -> set:
