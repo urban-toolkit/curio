@@ -637,10 +637,13 @@ def outside_their_ranges_in_front(deps: Mapping[str, str], target_dir) -> list[s
 #: names under the version of Curio that noted them: every backend process
 #: of a start reads and writes it, and a restart of that version keeps it.
 #: Another version reads that interpreter's names as none and writes its own
-#: over them, since its requirements, or a new image's under the same
-#: ``sys.prefix``, may hold a library the record names. Changed holding its
-#: lock's file beside it, a leaf of the locks' order, and written whole, a
-#: temporary file moved over it. A name is noted only when Curio's pip
+#: over them, since its requirements, or its image's under the same
+#: ``sys.prefix``, may hold a library the record names. A new image of the
+#: same version under the same ``sys.prefix`` reads the names noted before
+#: it, as a restart does, so a library that image holds and the record names
+#: is one a removal may uninstall. Changed holding its lock's file beside it,
+#: a leaf of the locks' order, and written whole, a temporary file moved over
+#: it. A name is noted only when Curio's pip
 #: installed it where the interpreter held none (:func:`_note_installed_here`),
 #: outside :func:`not_noted`, which the launcher's install at a start runs in.
 _INSTALLED_HERE = "installed-here.json"
