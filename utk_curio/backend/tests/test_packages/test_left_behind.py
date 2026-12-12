@@ -12,6 +12,9 @@ take-back at the same place, or the next start
 - An add's take-back of a copy it made leaves the copy's dependency overlay
   when its lock cannot be taken: the overlay stays, in the record, a
   handler's call does not import from it, and the next start takes it back.
+- A failed add's take-back of the copies it made takes back the libraries
+  their installs put where node code imports from, as a removal does: when
+  the lock there cannot be taken, they stay, in the record.
 - When the prune's hold cannot be taken, the candidates with libraries stay
   whole, and those with none are pruned.
 - A start's take-off of a guest package whose hold cannot be taken keeps
@@ -778,6 +781,101 @@ class TestARecordThatDoesNotRead:
         libraries.take_back_what_was_left()
 
         assert left_behind.overlays_left() == {}, "the start left the entry of an overlay that is gone"
+
+
+#: The library of the package an add of :class:`TestAnAddsTakeBackOfItsCopies` adds, which fails in pip.
+FAILS = "curio-needs-the-probe"
+
+
+class TestAnAddsTakeBackOfItsCopies:
+    """An add from the catalog copies first the packages its package needs,
+    with the libraries each declares. When a later copy's library fails, the
+    add takes back each copy it made (``store_install._take_back``), and
+    with it what its install put where node code imports from, as a removal
+    does: a library nothing asks for now leaves, and when the lock of where
+    it is cannot be taken it stays, in the record, for the next start."""
+
+    @staticmethod
+    def _an_add_whose_second_library_fails(tmp_path, monkeypatch, make_archive, manifest_dict, *, then=None):
+        """Account 7's add of ``ai.test.needs-the-probe`` from the catalog,
+        which needs :data:`PROBE`: the add copies :data:`PROBE` and installs
+        :data:`LIBRARY` into the account's tree, then copies the added
+        package, whose own library, :data:`FAILS`, fails in pip once *then*
+        has run. The add fails, and neither copy stays. Returns the
+        account's tree."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        first = envs._a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest_dict(
+            PROBE, python_deps={LIBRARY: ""}))
+        added = envs._a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest_dict(
+            "ai.test.needs-the-probe", python_deps={FAILS: ""}, package_deps={first: "*"}))
+
+        def _to_target(deps, target_dir, **kw):
+            if FAILS in deps:
+                if then is not None:
+                    then()
+                raise pip_runner.PipInstallError(f"no wheel for {FAILS}")
+            return pip_runner.InstallReport(installed=sorted(deps), skipped=[])
+
+        monkeypatch.setattr(pip_runner, "install_python_deps_to_target", _to_target)
+        # Not in the tree yet, so the add hands each library to pip.
+        monkeypatch.setattr(pip_runner, "import_failures_in",
+                            lambda deps, path, interpreter=None: dict.fromkeys(deps, "not in the tree"))
+
+        with pytest.raises(PackageServiceError, match=f"its dependencies failed: no wheel for {FAILS}"):
+            store_install.install_to_store("7", added)
+
+        assert not package_dir("7", first).exists(), "the add left the copy it made of the package it needs"
+        assert not package_dir("7", added).exists()
+        return rt.user_node_overlay_dir("7")
+
+    def test_each_copys_libraries_leave_with_it(
+        self, isolated, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict, uninstall_calls,
+    ):
+        """Nothing else asks for them: the added package's take-back takes
+        :data:`FAILS` out of the account's tree, and the take-back of the
+        copy of :data:`PROBE` then takes :data:`LIBRARY`, which its install
+        put there."""
+        tree = self._an_add_whose_second_library_fails(tmp_path, monkeypatch, make_archive, manifest_dict)
+
+        assert uninstall_calls == [("target", [FAILS], str(tree)), ("target", [LIBRARY], str(tree))], (
+            f"the add took back the copy it made of {PROBE}, and left {LIBRARY}, which its install put in the "
+            f"account's tree: {uninstall_calls}")
+        assert not (left_behind.folder() / left_behind._RECORD).exists()
+
+    def test_when_the_lock_cannot_be_taken_they_stay_for_the_next_start(
+        self, isolated, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict, uninstall_calls,
+    ):
+        """The lock of the account's tree, which the add's pip runs took,
+        cannot be taken by the time the add takes its copies back: the
+        libraries stay, the record names them, and once the lock can be
+        taken the next start takes them back."""
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        tree = rt.make_user_node_overlay_dir("7")
+        lock = pip_runner._pip_state() / f"{pip_runner._tree_lock_name(tree)}.lock"
+
+        def _no_lock_from_now_on():
+            # The add's pip run holds the lock: its open file stays its own.
+            lock.unlink()
+            lock.mkdir()
+
+        self._an_add_whose_second_library_fails(
+            tmp_path, monkeypatch, make_archive, manifest_dict, then=_no_lock_from_now_on)
+
+        assert uninstall_calls == []
+        assert set(left_behind.libraries_left("7", in_tree=True)) == {("7", LIBRARY), ("7", FAILS)}, (
+            f"the add's take-back could not take the lock, and the record does not name {LIBRARY}, which it left")
+        lock.rmdir()
+
+        libraries.take_back_what_was_left()
+
+        assert uninstall_calls == [("target", sorted([LIBRARY, FAILS]), str(tree))], (
+            f"the next start did not take back what the record names: {uninstall_calls}")
+        assert not (left_behind.folder() / left_behind._RECORD).exists()
 
 
 class TestAPruneWhoseHoldCannotBeTaken:

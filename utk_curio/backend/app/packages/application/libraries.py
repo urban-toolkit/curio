@@ -521,9 +521,9 @@ def give_way_to_the_image(user_key: str) -> list[str]:
 def give_way_after_a_removal(user_key: str) -> list[str]:
     """:func:`give_way_to_the_image` after a removal: of a package, from its
     last dataflow, from the account, or by a start's take-off of a guest
-    package, of the copy an install over it replaced, or of a library in
-    Installed libraries, each after the take-back of its libraries
-    (:func:`take_back_after_a_removal`).
+    package, of the copy an install over it replaced, of a copy a failed add
+    made, or of a library in Installed libraries, each after the take-back
+    of its libraries (:func:`take_back_after_a_removal`).
     A library another package of the account's still asks for stays, and its
     copy in the account's tree, which the removed package or list entry put
     there, goes where the image's copy meets every range left, as the next
@@ -589,13 +589,14 @@ def take_back_after_a_removal(user_key: str, libraries) -> list[str]:
     longer roll back (``builder/promotion.confirm_nodes_created``), the
     seeder's refresh of a catalog copy nobody changed
     (``seeding.seed_dev_packages``), a guest package a start takes off
-    (``guest_packages``), and a library's Remove in
+    (``guest_packages``), a failed add's take-back of each copy it made
+    (``store_install._take_back``), and a library's Remove in
     Installed libraries (:func:`remove_standalone_library`). Remove from
     account, the prune, the take-off of a guest package and Installed
     libraries' Remove take this hold before the package or the library
     leaves (:func:`holding_for_a_take_back`), and the take-back holds it on.
-    An install over a copy, an applied build once it can no longer roll back
-    and the seeder's refresh do not.
+    An install over a copy, an applied build once it can no longer roll back,
+    the seeder's refresh and a failed add's take-back do not.
 
     The removal is done already, so a take-back whose lock cannot be taken,
     that cannot tell what nothing asks for (:class:`Undecided`), or whose

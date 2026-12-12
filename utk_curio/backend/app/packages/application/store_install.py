@@ -687,7 +687,7 @@ def _copy_from_catalog(user_key: str, dir_names: list[str], *, libraries: bool =
             import_errors.update(outcome.import_errors)
     except Exception:
         for dir_name in reversed(copied):
-            _take_back(user_key, dir_name)
+            _take_back(user_key, dir_name, libraries=libraries)
         raise
     return InstallOutcome(copied=bool(copied), installed=sorted(installed), import_errors=import_errors)
 
@@ -721,7 +721,7 @@ def _copy_one_from_catalog(user_key: str, dir_name: str, *, libraries: bool = Tr
         ) from exc
 
 
-def _take_back(user_key: str, dir_name: str) -> None:
+def _take_back(user_key: str, dir_name: str, *, libraries: bool = True) -> None:
     """Remove a copy an install made, with its backend residue and its seed
     record. Best-effort: a cleanup failure is logged, and the failure that
     asked for the cleanup is the one the caller raises. An overlay whose
@@ -733,13 +733,26 @@ def _take_back(user_key: str, dir_name: str) -> None:
     (``backend_runtime.take_back_overlay``): no handler's call imports from
     it, a retry of the add builds it again and one that fails again takes
     it back (``TestAnOverlayAnAddsTakeBackLeft``), and the next start takes
-    back one no retry came for (``test_left_behind.py``)."""
+    back one no retry came for (``test_left_behind.py``).
+
+    With *libraries*, when the add installed the copy's libraries, the copy
+    then gets what a removal gets: the libraries its install put where node
+    code imports from, read before its files go, are taken back when nothing
+    asks for them now, or written into that record when they cannot be
+    (``libraries.take_back_after_a_removal``, ``test_left_behind.py``'s
+    ``TestAnAddsTakeBackOfItsCopies``)."""
+    its_libraries = packages_libraries.node_libraries_of(user_key, dir_name) if libraries else set()
     try:
         shutil.rmtree(package_dir(user_key, dir_name), ignore_errors=True)
         packages_backend_runtime.remove_backend_residue(user_key, dir_name)
         seed_state.clear(user_key, dir_name)
     except Exception:  # noqa: BLE001
         log.warning("Failed to roll back %s after dep failure", dir_name, exc_info=True)
+    if its_libraries:
+        try:
+            packages_libraries.take_back_after_a_removal(user_key, its_libraries)
+        except Exception:  # noqa: BLE001 - the copy is gone, and the failure that asked for this is the one raised
+            log.warning("Could not take back the libraries of %s after its add failed", dir_name, exc_info=True)
 
 
 def install_to_store(user_key: str, dir_name: str) -> InstallOutcome:
