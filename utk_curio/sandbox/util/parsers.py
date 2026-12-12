@@ -18,7 +18,13 @@ from pathlib import Path
 import io
 from utk_curio.common import json_zlib
 from utk_curio.common.kept_sessions import is_kept_session
-from utk_curio.sandbox.util.db import get_connection, get_read_connection, init_db
+from utk_curio.sandbox.util.db import (
+    connection_in_use,
+    get_connection,
+    get_read_connection,
+    held_by_another_thread,
+    init_db,
+)
 # Value <-> bytes conversion lives in codec.py, which deliberately has no access
 # to the artifact store. Re-exported here so existing imports of these names
 # from parsers keep working (worker.py seeds detect_kind into every node's
@@ -27,6 +33,7 @@ from utk_curio.sandbox.util.codec import (
     PARQUET_DECODE_SIDECAR_SUFFIX,
     PARQUET_ROW_GROUP_ROWS,
     PART_LABEL,
+    SPILL_SUFFIX,
     _decode_object_cell_from_parquet,
     _duration_ticks,
     _encode_object_cell_for_parquet,
@@ -877,8 +884,11 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             rel_path = _stored_artifact_rel_path(art_id)
             parquet_path = _resolve_stored_artifact_path(rel_path, create_parent=True)
             # DuckDB spills beside the file, in a folder of the store's own
-            # that no other write shares.
-            _write_dataframe_parquet(prepared, parquet_path, spill_folder=spill_folder_beside(parquet_path))
+            # that no other write shares. The write holds the store's
+            # connection while DuckDB may spill there, so the store's sweep
+            # leaves that folder (forget_made_before).
+            with connection_in_use():
+                _write_dataframe_parquet(prepared, parquet_path, spill_folder=spill_folder_beside(parquet_path))
             # A plain table keeps only its bundle part's label (codec.PART_LABEL).
             meta_json = _serialize_parquet_meta(
                 frame_metadata=kept_table_metadata(value),
@@ -1875,10 +1885,17 @@ def forget_made_before(cutoff_ms) -> int:
       tuple, list or dict output by its whole output's, so a bundle goes whole.
       A part belongs to one output: every writer of such a row stores its
       parts anew (``save_to_duckdb``, ``staging.persist_output``).
-    - Only files under ``artifacts/`` are removed: the files the store wrote
+    - Only what is under ``artifacts/`` is removed: the files the store wrote
       the values to, a raster's own file when it is there, and any file there
       that nothing has used since the cutoff. A file a remaining row names
       stays, and a file the Data Catalog linked keeps its other name.
+    - So is a folder DuckDB spilled in there beside a table it wrote
+      (``<file>.spill``, ``codec.spill_folder_beside``), which a process
+      stopped as DuckDB wrote leaves, whatever its age, at a sweep no other
+      thread holds the store's connection at (``db.held_by_another_thread``).
+      :func:`save_to_duckdb` holds it while DuckDB may spill there, so none of
+      those folders is then in use, and a later write spills in a folder
+      named after its own table (``test_store_sweep.py``).
     - The folder of the files a run wrote (``output_files``) goes with the
       run's row, or past the cutoff when no row was stored for it, unless a
       remaining row names a file in it.
@@ -1945,13 +1962,25 @@ def forget_made_before(cutoff_ms) -> int:
         if path is not None and path not in staying_files:
             with contextlib.suppress(OSError):
                 path.unlink()
+    spilled = []
     if artifacts.is_dir():
         for path in artifacts.iterdir():
+            if path.name.endswith(SPILL_SUFFIX) and path.is_dir() and not path.is_symlink():
+                spilled.append(path)
+                continue
             if not path.is_file() or path.name.split(".")[0] in staying_ids:
                 continue
             if path.resolve() not in staying_files and _older_than(path, cutoff_ms):
                 with contextlib.suppress(OSError):
                     path.unlink()
+    # A folder DuckDB spilled in beside a table it wrote here, which a process
+    # stopped as DuckDB wrote leaves. Such a write holds the store's
+    # connection while DuckDB may spill (save_to_duckdb): while no other
+    # thread holds it, none of these folders is in use, and a later write
+    # spills in a folder named after its own table.
+    if spilled and not held_by_another_thread():
+        for folder in spilled:
+            shutil.rmtree(folder, ignore_errors=True)
 
     # The folder of the files a run wrote (``output_files``) goes with its
     # row, and one no row was stored for goes once its time is past the

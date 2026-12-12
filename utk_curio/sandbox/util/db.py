@@ -144,18 +144,30 @@ def connection_in_use():
     another thread while this is held is remembered and carried out when the
     last holder leaves -- so the cross-process contract still holds (the
     sandbox does not keep the write handle open between requests) without a
-    request losing its connection mid-query.
+    request losing its connection mid-query. Each thread's own holds are
+    counted too, so a thread tells whether another holds it
+    (:func:`held_by_another_thread`).
     """
     global _in_use
     with _state_lock:
         _in_use += 1
+        _thread_state.holds = getattr(_thread_state, "holds", 0) + 1
     try:
         yield
     finally:
         with _state_lock:
             _in_use -= 1
+            _thread_state.holds -= 1
             if _in_use == 0 and _close_pending:
                 _close_now()
+
+
+def held_by_another_thread() -> bool:
+    """Whether a thread other than this one holds the shared connection
+    (:func:`connection_in_use`): a request, a node's run, or a table's write
+    into the store (``parsers.save_to_duckdb``)."""
+    with _state_lock:
+        return _in_use > getattr(_thread_state, "holds", 0)
 
 
 def _ensure_data_dir() -> Path:
