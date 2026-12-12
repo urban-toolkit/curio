@@ -423,7 +423,7 @@ the circle {handle} of {target} that the plan connects to holds a connection dra
 
 ## change.plan-stopped
 
-someone removed {gone} while the plan landed, so the plan stopped there: {left} did not land, and what landed before stays. Tell the user what was left undone; they can undo the plan from this chat, or ask you again
+someone removed {gone} while the plan landed, so the plan stopped there: {left} did not land, and what landed before stays. Tell the user what was left undone; they can undo the plan from this chat, or ask you again.
 
 ## change.plan-target-removed
 
@@ -441,13 +441,25 @@ someone removed {gone} before the plan could join it, so nothing changed: read t
 
 {name} joined the set {set}, whose outcomes it feeds: {count} new nodes in it hold no code yet, so the set's outcomes show nothing of it until Solve writes their code. Tell the user so.
 
+## change.plan-set-joined-unfed
+
+{name} joined the set {set}, but feeds none of its outcomes now.
+
 ## change.plan-took
 
 It took {nodes}, on the canvas already, into the box of {scenario}; each keeps its code and connections.
 
 ## change.scenario-duplicated
 
-the scenario {original} is copied as {name} ({scenario_id}), for everyone in the dataflow; the user can undo it from this chat. Its nodes, each copy's id by its original's: {nodes}. Its connections, each copy's id by its original's: {edges}. Plan the changes in the copy with these ids
+the scenario {original} is copied as {name} ({scenario_id}), for everyone in the dataflow; the user can undo it from this chat. Its nodes, each copy's id by its original's: {nodes}. Its connections, each copy's id by its original's: {edges}. {feeds} Plan the changes in the copy with these ids
+
+## change.scenario-feeds
+
+{name} feeds these nodes outside every box, and no others, counting none it reaches only through another scenario's box: {nodes}.
+
+## change.scenario-feeds-none
+
+{name} feeds no node outside every box, counting none it reaches only through another scenario's box, so it has no shared outcomes.
 
 ## change.scenario-gone
 
@@ -651,7 +663,7 @@ scenarios[{index}] {name}: {member} is already in the scenario {owner}: a node b
 
 ## plan.scenario-member-shared
 
-scenarios[{index}] {name}: {member} is in the shared context or outcomes of {scenarios}: a node other scenarios read or feed stays outside every box
+scenarios[{index}] {name}: {member} is in the shared context or outcomes of {scenarios}: a node other scenarios list there stays outside every box
 
 ## plan.scenario-sets-many
 

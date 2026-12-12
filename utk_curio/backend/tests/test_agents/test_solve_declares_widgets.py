@@ -145,16 +145,19 @@ def _declaring(code: str, *widgets: dict) -> str:
     return json.dumps({"content": code, "widgets": list(widgets)})
 
 
-def _qwens_plan(start: dict, read: dict, user, project, **tower) -> callable:
+def _qwens_plan(start: dict, read: dict, user, project, *, plots: bool = True, **tower) -> callable:
     """Qwen's second plan, as its corrected call landed on dev: the height
     step in the copy's box, between the copied tower editor and its two
     consumers, the copy's lines on both plots, and the editor's two moved
-    connections removed. *tower*, given, is set over the step."""
+    connections removed. *plots* false draws no line on the plots, as
+    Qwen's plans of the 12-11 check did. *tower*, given, is set over the
+    step."""
     def the_plan(calls) -> str:
         read.update(_answered(_tool_results(calls[-1], "scenario.duplicate")[-1]))
         read["flow"] = _live(user, project)
         node, edge = read["nodes"], read["edges"]
         step = {"ref": "tower", "nodeType": CA, "title": TITLE, "intent": INTENT, "expects": EXPECTS, **tower}
+        lines = [{"from": node[PER_STEP], "to": STEPS_PLOT}, {"from": node[PER_DAY], "to": DAYS_PLOT}]
         return "Here is the plan.\n" + _plan_tail({
             "goal": GOAL,
             "nodes": [step],
@@ -162,8 +165,7 @@ def _qwens_plan(start: dict, read: dict, user, project, **tower) -> callable:
                 {"from": node[EDITOR], "to": "tower"},
                 {"from": "tower", "to": node[PREPARE], "toHandle": "in"},
                 {"from": "tower", "to": node[MAP], "toHandle": "in_2"},
-                {"from": node[PER_STEP], "to": STEPS_PLOT},
-                {"from": node[PER_DAY], "to": DAYS_PLOT},
+                *(lines if plots else []),
             ],
             "removeEdges": [edge[_edge_id(start, EDITOR, target, circle)] for target, circle in MOVED],
             "scenarios": [{"scenario": read["scenario"], "nodes": ["tower"]}],
@@ -171,15 +173,16 @@ def _qwens_plan(start: dict, read: dict, user, project, **tower) -> callable:
     return the_plan
 
 
-def _after_qwens_turn(client, user, token, monkeypatch, **tower) -> dict:
+def _after_qwens_turn(client, user, token, monkeypatch, *, plots: bool = True, **tower) -> dict:
     """Crown Heights after Qwen's turn 2: "With the proposed building"
-    copied, then the plan that grows the copy with the height step."""
+    copied, then the plan that grows the copy with the height step, with
+    the copy's lines on both plots unless *plots* is false."""
     project, att = _example(client, user, token, CROWN_HEIGHTS)
     start = _saved(client, token, project)
     read: dict = {}
     body, calls = _ask(client, token, project, att, monkeypatch, [
         _tail("scenario.duplicate", scenario="With the proposed building"),
-        _qwens_plan(start, read, user, project, **tower),
+        _qwens_plan(start, read, user, project, plots=plots, **tower),
         "Done.",
     ], message=REQUEST)
     assert "flow" in read, _tool_results(calls[-1], "scenario.duplicate")
@@ -819,7 +822,7 @@ def _off_the_doc(change):
 class TestATiedWriteToTheFileAlone:
     """The tied write where the doc's layout has no place for the dataflow,
     so it goes to the file alone (``dataflow_docs._without_doc``), which
-    writes the writer's list of nodes whole: a tied node is refused there as
+    makes the doc's merge against the file: a tied node is refused there as
     in the doc, and the file keeps what the person wrote."""
 
     #: The steps' ids, as the person's changes above name the height step.
