@@ -2272,7 +2272,9 @@ class CatalogMutations:
         over, 503 where a read of the rows could not be made now, or no room
         or an input or output error stopped the copy
         (``carry.FilesNotCopied``), else 500, and leaves
-        the entry, and her folder, as they were. Once her folder is whole, as
+        the entry, and her folder, as they were. So does a move that cannot
+        set her folder aside, in words that say why: 503 where no room or an
+        input or output error stopped it, else 500. Once her folder is whole, as
         found or as copied, what an earlier unpublish set aside of it and
         could not put back goes too.
 
@@ -2317,8 +2319,16 @@ class CatalogMutations:
                     placed = False
                     try:
                         if own.exists() or own.is_symlink():
-                            aside = own.with_name(f".{dir_name}.{uuid.uuid4().hex}{_ASIDE}")
-                            os.replace(own, aside)
+                            moved = own.with_name(f".{dir_name}.{uuid.uuid4().hex}{_ASIDE}")
+                            try:
+                                os.replace(own, moved)
+                            except OSError as error:
+                                # Her folder is not set aside, and stays as it
+                                # was: the unpublish says why, with 503 where
+                                # no room or an input or output error stopped
+                                # the move (``carry.FilesNotCopied``).
+                                raise carry.FilesNotCopied(name, error) from error
+                            aside = moved
                         placed = True
                         install_from_catalog_under_the_lock(user_key, dir_name, held=held)
                         if not _whole(own):
