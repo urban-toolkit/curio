@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import errno
 import filecmp
 import hashlib
 import json
@@ -31,7 +32,7 @@ from utk_curio.backend.app.datasets.domain.constants import NETCDF_SIGNATURES, T
 from utk_curio.backend.app.datasets.domain.onnx_model import is_onnx_model
 from utk_curio.backend.app.datasets.infrastructure import storage
 from utk_curio.backend.app.datasets.infrastructure.catalog_utils import title_from_filename
-from utk_curio.backend.app.datasets.infrastructure.file_meta import COUNTED_FORMATS, mark_count_owed
+from utk_curio.backend.app.datasets.infrastructure.file_meta import COUNTED_FORMATS, mark_count_owed, meta_path
 from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
 
 
@@ -147,6 +148,16 @@ def write_whole(target: Path, write: Callable[[Path], object], *, make_folder: b
         os.replace(partial, target)
     finally:
         partial.unlink(missing_ok=True)
+
+
+#: The numbers of the errors that stop a write into the store now: no room
+#: left on its disk or within its quota, and an input or output error. The
+#: Install of an output whose install one stops answers 503, in words that
+#: say why (``CatalogMutations.install_dataset``), and the install keeps
+#: nothing (:func:`_taken_back_if_it_fails`).
+NOT_WRITTEN_NOW = frozenset(
+    number for number in (errno.ENOSPC, getattr(errno, "EDQUOT", None), errno.EIO) if number is not None
+)
 
 
 #: How many times an action that copies a dataset into a store tries, where
@@ -613,6 +624,51 @@ def write_decode_sidecar(data_path: Path, text: str | None) -> None:
         write_whole(sidecar, lambda partial: partial.write_text(text, encoding="utf-8"))
 
 
+@contextmanager
+def _taken_back_if_it_fails(dest: Path, data_path: Path) -> Iterator[None]:
+    """A block of an install that puts the data file *data_path* in the
+    dataset folder *dest* with the files it writes beside it, its decode
+    sidecar, its record of the runs' folders its rows name and its counts
+    sidecar, then names it in the folder's manifest, all under the folder's
+    install lock (:func:`output_install_lock`). Where the block fails, a
+    write that no room or an input or output error stops among the reasons,
+    the install keeps nothing: the folder goes where the install made it;
+    otherwise each of those files the folder did not hold before goes, and
+    the folder of *data_path* where the install made it, so the folder holds
+    what it held, and what it raised is raised. A file the folder held
+    before under the same name, which the install wrote over, stays as it
+    is now. A file that cannot be removed stays, with a warning: no
+    manifest names it, so no listing lists or counts it, and the next
+    install removes it (:func:`drop_other_files`)."""
+    from utk_curio.backend.app.datasets.install.media_records import record_path
+
+    made = [folder for folder in (dest, data_path.parent) if not os.path.lexists(folder)]
+    written = [data_path, _decode_sidecar_path(data_path), record_path(data_path), meta_path(data_path)]
+    held = {path for path in written if os.path.lexists(path)}
+
+    def stays(_function, path, error) -> None:
+        logger.warning("Could not take back %s, which an install that failed wrote: %s", path, error)
+
+    try:
+        yield
+    except Exception:
+        if dest in made:
+            if os.path.lexists(dest):
+                shutil.rmtree(dest, onexc=stays)
+        else:
+            for path in [*(path for path in written if path not in held), *made]:
+                if not os.path.lexists(path):
+                    continue
+                try:
+                    if path in made:
+                        path.rmdir()
+                    else:
+                        path.unlink()
+                except OSError as exc:
+                    stays(None, path, exc)
+        raise
+
+
 def _holds_data(
     dest: Path, data_file: str, *, source_path: Path | None, file_bytes: bytes | None,
     decode_sidecar: str | None = None,
@@ -674,24 +730,26 @@ def keep_installed_output(
     that the count of the output it keeps is owed is kept beside its file
     first, under the same lock (:func:`_owes_a_count`,
     ``file_meta.mark_count_owed``), or the install fails and the folder is
-    left as it was.
+    left as it was: a manifest that cannot be written then takes that back
+    (:func:`_taken_back_if_it_fails`).
     """
     with output_install_lock(dest):
         held = _held_manifest(dest)
         if held is not None and held.data_file == manifest.data_file:
-            if owe_count and _owes_a_count(manifest):
-                mark_count_owed(dest / manifest.data_file, strict=True)
-            try:
-                held_text = (dest / "manifest.json").read_text(encoding="utf-8")
-            except OSError:
-                held_text = None
-            try:
-                # A manifest past what its read takes is refused unwritten
-                # (``manifest.manifest_json``), the held one left as it was.
-                if held_text != manifest_text(manifest):
-                    replace_manifest(manifest, dest)
-            except ManifestError as exc:
-                raise InstallerError(f"Failed to update computed dataset manifest: {exc}") from exc
+            with _taken_back_if_it_fails(dest, dest / manifest.data_file):
+                if owe_count and _owes_a_count(manifest):
+                    mark_count_owed(dest / manifest.data_file, strict=True)
+                try:
+                    held_text = (dest / "manifest.json").read_text(encoding="utf-8")
+                except OSError:
+                    held_text = None
+                try:
+                    # A manifest past what its read takes is refused unwritten
+                    # (``manifest.manifest_json``), the held one left as it was.
+                    if held_text != manifest_text(manifest):
+                        replace_manifest(manifest, dest)
+                except ManifestError as exc:
+                    raise InstallerError(f"Failed to update computed dataset manifest: {exc}") from exc
     return _index(
         user_key, InstallResult(manifest=load_dataset_manifest(dest), dest=dest, replaced=False),
     )
@@ -818,6 +876,11 @@ def install_computed_file_for_node(
     the file and keeps the count in its place (``file_meta.count_and_keep``),
     and where it cannot, the store's listing counts the file later. A play's
     install keeps none, and its output is not counted.
+
+    An install that fails, a write that no room or an input or output error
+    stops among the reasons, keeps nothing: what it wrote that the folder
+    did not hold goes (:func:`_taken_back_if_it_fails`), and the Install
+    answers 503 in words where a write stopped so (:data:`NOT_WRITTEN_NOW`).
     """
     if not dataflow_id:
         raise InstallerError(
@@ -886,21 +949,22 @@ def install_computed_file_for_node(
     # A new output goes in beside the one the folder holds, the manifest then
     # names it, and only then do the old output's files go. A reader, which
     # takes no lock, finds the whole old output or the whole new one, and an
-    # install that fails leaves the old one as it was.
+    # install that fails leaves the old one as it was and keeps nothing of
+    # the new one.
     with output_install_lock(dest):
         data_path = dest / data_file
-        if source_path is not None:
-            write_whole(data_path, lambda partial: _link_or_copy(source_path, partial))
-        else:
-            write_whole(data_path, lambda partial: partial.write_bytes(file_bytes))
-        write_decode_sidecar(data_path, decode_sidecar)
-        # Read with its decode sidecar, which names its columns of JSON, for
-        # the account whose runs wrote the output.
-        media_records.write_record(data_path, account=read_account(user_key))
-        if owe_count and _owes_a_count(manifest_obj):
-            mark_count_owed(data_path, strict=True)
-
-        replace_manifest(manifest_obj, dest)
+        with _taken_back_if_it_fails(dest, data_path):
+            if source_path is not None:
+                write_whole(data_path, lambda partial: _link_or_copy(source_path, partial))
+            else:
+                write_whole(data_path, lambda partial: partial.write_bytes(file_bytes))
+            write_decode_sidecar(data_path, decode_sidecar)
+            # Read with its decode sidecar, which names its columns of JSON,
+            # for the account whose runs wrote the output.
+            media_records.write_record(data_path, account=read_account(user_key))
+            if owe_count and _owes_a_count(manifest_obj):
+                mark_count_owed(data_path, strict=True)
+            replace_manifest(manifest_obj, dest)
         try:
             manifest = load_dataset_manifest(dest)
         except ManifestError as exc:
@@ -936,7 +1000,8 @@ def install_computed_file(
     that takes the lock, a delete of the dataset among them, comes between.
     With *owe_count*, as the Install of an output asks, it keeps that the
     count of the file the folder holds is owed, under that lock, as a node's
-    output's install does.
+    output's install does. An install that fails keeps nothing, as a node's
+    output's does: the folder it made goes (:func:`_taken_back_if_it_fails`).
 
     .. deprecated::
         Prefer :func:`install_computed_file_for_node` which keys the dataset
@@ -992,15 +1057,15 @@ def install_computed_file(
         )
         _refuse_a_large_manifest(manifest_obj, "computed dataset")
 
-        dest.mkdir(parents=True, exist_ok=True)
-        (dest / "data").mkdir(exist_ok=True)
-
         data_path = dest / "data" / safe_filename
-        data_path.write_bytes(file_bytes)
-        write_decode_sidecar(data_path, decode_sidecar)
-        if owe_count and _owes_a_count(manifest_obj):
-            mark_count_owed(data_path, strict=True)
-        write_manifest(manifest_obj, dest)
+        with _taken_back_if_it_fails(dest, data_path):
+            dest.mkdir(parents=True, exist_ok=True)
+            (dest / "data").mkdir(exist_ok=True)
+            data_path.write_bytes(file_bytes)
+            write_decode_sidecar(data_path, decode_sidecar)
+            if owe_count and _owes_a_count(manifest_obj):
+                mark_count_owed(data_path, strict=True)
+            write_manifest(manifest_obj, dest)
 
         try:
             manifest = load_dataset_manifest(dest)

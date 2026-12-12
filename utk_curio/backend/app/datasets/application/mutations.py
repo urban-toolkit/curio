@@ -150,6 +150,25 @@ def _counted_for(path: Path, fmt: str, name: str, *, account) -> tuple[int | Non
         raise refused from unmade
 
 
+@contextlib.contextmanager
+def _written_now(title: str):
+    """A block of the Install of an output in which its install writes it
+    into the account's store: a write that no room or an input or output
+    error stops (``installer.NOT_WRITTEN_NOW``) refuses the Install with
+    503, in words that say *title* could not be added now, and why, as a
+    read's write that cannot be made now is refused; the install has taken
+    back what it wrote (``installer._taken_back_if_it_fails``). Any other
+    error is raised as it is."""
+    from utk_curio.backend.app.datasets.install.installer import NOT_WRITTEN_NOW
+
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in NOT_WRITTEN_NOW:
+            raise
+        raise DatasetCatalogError(f"{title} could not be added now: {exc.strerror or exc}.", 503) from exc
+
+
 def _publish_data(
     dest: Path, file_name: str, local_path: Path, bundle_files: list[tuple[Path, Path]] | None,
     held_json: bytes | None, *, live: bool,
@@ -1151,6 +1170,7 @@ class CatalogMutations:
                 # removed on uninstall), so we prefer the client-resolved node label
                 # and on-disk fallbacks instead of ``item["title"]``.
                 resolved_title = _resolve_computed_install_title(item, node_title, user_key)
+                named = resolved_title or item.get("title") or dataset_id
 
                 if producer_node_id:
                     from utk_curio.backend.app.datasets.install.bundle import install_node_output
@@ -1162,22 +1182,26 @@ class CatalogMutations:
                     # A live output is a store artifact, installed as a play
                     # installs its own: a table linked with the decode its row
                     # keeps, a JSON value decompressed, a tuple, list or dict
-                    # output as a bundle of its parts.
+                    # output as a bundle of its parts. A write a full disk or
+                    # an input or output error stops refuses the Install with
+                    # 503, its install keeping nothing (``_written_now``).
                     try:
-                        result = install_node_output(
-                            user_key,
-                            node_id=producer_node_id,
-                            path_ref=str(item.get("uri") or "")[len("curio://outputs/"):],
-                            data_type=item.get("dataType"),
-                            node_name=resolved_title,
-                            # Namespace by the dataflow it lands on so the
-                            # promoted id matches the account-level dataset's
-                            # id: a hosted guest's own copy of the installing
-                            # dataflow, whose outputs list for that guest alone.
-                            dataflow_id=self.installed.lands_on(dataflow_id),
-                            node_type=item.get("producerNodeType"),
-                            owe_count=True,
-                        )
+                        with _written_now(named):
+                            result = install_node_output(
+                                user_key,
+                                node_id=producer_node_id,
+                                path_ref=str(item.get("uri") or "")[len("curio://outputs/"):],
+                                data_type=item.get("dataType"),
+                                node_name=resolved_title,
+                                # Namespace by the dataflow it lands on so the
+                                # promoted id matches the account-level
+                                # dataset's id: a hosted guest's own copy of the
+                                # installing dataflow, whose outputs list for
+                                # that guest alone.
+                                dataflow_id=self.installed.lands_on(dataflow_id),
+                                node_type=item.get("producerNodeType"),
+                                owe_count=True,
+                            )
                     except InstallerError as exc:
                         raise DatasetCatalogError(str(exc), exc.status) from exc
                     if result is None:
@@ -1203,14 +1227,16 @@ class CatalogMutations:
                         # file it comes from: for a store artifact, which keeps
                         # a frame's decode in its row, the row's. The install
                         # writes it beside its copy under the folder's install
-                        # lock.
-                        result = install_computed_file(
-                            user_key, file_bytes, data_path.name, fmt,
-                            title=resolved_title,
-                            node_id=producer_node_id,
-                            decode_sidecar=output_decode_sidecar(data_path),
-                            owe_count=True,
-                        )
+                        # lock, and a write it cannot make now refuses the
+                        # Install with 503 (``_written_now``).
+                        with _written_now(named):
+                            result = install_computed_file(
+                                user_key, file_bytes, data_path.name, fmt,
+                                title=resolved_title,
+                                node_id=producer_node_id,
+                                decode_sidecar=output_decode_sidecar(data_path),
+                                owe_count=True,
+                            )
                     except InstallerError as exc:
                         raise DatasetCatalogError(str(exc)) from exc
 

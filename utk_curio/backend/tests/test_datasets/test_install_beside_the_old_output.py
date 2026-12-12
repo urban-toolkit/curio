@@ -10,14 +10,19 @@ copy of each saved output in the shared data directory covered for it.
 Now the new output's files go in beside the old one's, the manifest is then
 replaced to name them, and only then do the old output's files go. A reader
 finds the whole old output or the whole new one, and an install that fails
-leaves the old one as it was.
+leaves the old one as it was. The Install of a node's output whose install a
+full disk or an input or output error stops answers 503 in words, and the
+install keeps nothing of the new output.
 
 Artifacts are written through the real ``save_to_duckdb``, as node runs write
 them.
 """
 from __future__ import annotations
 
+import errno
 import json
+import os
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -174,6 +179,121 @@ def test_an_install_that_fails_leaves_the_old_bundle(app, monkeypatch):
         _install(_pair(2), "outputs")
 
     assert _whole_output(_dest()) == old
+
+
+#: A node's list output of two rows.
+ROWS = [{"stop": "alpha", "riders": 1}, {"stop": "beta", "riders": 2}]
+
+#: The writes of the install an Install of a node's list output makes, in
+#: their order: its data file, the counts sidecar that keeps its count owed,
+#: and the folder's manifest, each made under a temporary name and then moved
+#: into place (``installer.write_whole``, ``manifest.replace_manifest``).
+INSTALL_WRITES = ["its-file", "its-owed-mark", "its-manifest"]
+
+#: What the dataset folder holds as the Install comes, with each write of its
+#: install there: nothing, an earlier output of the node that a play
+#: installed, or this output as a play installed it, under the node's earlier
+#: name, which the install keeps in place, writing no data file
+#: (``installer.keep_installed_output``).
+STOPPED_WRITES = [
+    *((held, write) for held in ("nothing", "an-earlier-output") for write in INSTALL_WRITES),
+    *(("the-same-output", write) for write in INSTALL_WRITES[1:]),
+]
+
+#: A file's temporary name as it is written, and the name it goes to.
+_PARTIAL = re.compile(r"\.(?P<target>.+)\.[0-9a-f]{32}\.part")
+
+
+def _stopped_at(monkeypatch, folder: Path, write: str, number: int) -> list:
+    """Have the first write *write* (:data:`INSTALL_WRITES`) into the dataset
+    folder *folder* fail with the error *number*, as a full disk or a disk
+    that fails a write fails it, and every other write go on. The temporary
+    names of the writes it stopped."""
+    stopped: list = []
+    folder = folder.resolve()
+
+    def is_it(path: Path) -> bool:
+        found = _PARTIAL.fullmatch(path.name)
+        if stopped or found is None:
+            return False
+        target, place = found.group("target"), path.resolve().parent
+        if write == "its-manifest":
+            return place == folder and target == "manifest.json"
+        if place != folder / "data":
+            return False
+        if write == "its-owed-mark":
+            return target.endswith(".meta.json")
+        return not target.endswith((".meta.json", ".media.json", ".decode.json"))
+
+    def stopping(real):
+        def written(self, *args, **kwargs):
+            if is_it(Path(self)):
+                stopped.append(Path(self).name)
+                raise OSError(number, os.strerror(number), str(self))
+            return real(self, *args, **kwargs)
+        return written
+
+    monkeypatch.setattr(Path, "write_bytes", stopping(Path.write_bytes))
+    monkeypatch.setattr(Path, "write_text", stopping(Path.write_text))
+    return stopped
+
+
+def _held(folder: Path) -> dict | None:
+    """What the folder *folder* holds, by each path in it: a file's bytes,
+    None for a folder. None where there is no folder."""
+    if not folder.exists():
+        return None
+    return {path.relative_to(folder).as_posix(): path.read_bytes() if path.is_file() else None
+            for path in folder.rglob("*")}
+
+
+@pytest.mark.parametrize("number", [errno.ENOSPC, errno.EIO], ids=["ENOSPC", "EIO"])
+@pytest.mark.parametrize(("held", "write"), STOPPED_WRITES, ids=[f"{held}-{write}" for held, write in STOPPED_WRITES])
+def test_an_install_a_full_disk_or_an_input_or_output_error_stops_answers_503_and_keeps_nothing(
+    client, user_and_token, monkeypatch, held, write, number,
+):
+    """The Install of a node's output, a list of two rows, whose write of its
+    data file, of the mark that its count is owed or of its manifest finds
+    no room, or meets an input or output error, answers 503, in words that
+    say the output could not be added now, and why. Its install keeps
+    nothing: the folder holds what it held, no folder where there was none,
+    an earlier output a play installed there, or this output as a play
+    installed it, under the node's earlier name. The same Install made again
+    then adds the output, its rows counted."""
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
+
+    user, bearer = user_and_token
+    project_id = create_project(client, bearer, name="Stops")
+    user_key = _user_dir_key(user)
+    dataset_id = computed_dataset_id(NODE, project_id)
+    folder = dataset_dir(user_key, f"{dataset_id}@1")
+    art_id = store_sandbox_artifact(ROWS, node_id=NODE)
+    if held == "an-earlier-output":
+        install_node_output(user_key, node_id=NODE, path_ref=store_sandbox_artifact(ROWS[:1], node_id=NODE),
+                            data_type="list", node_name="Stops", dataflow_id=project_id)
+    elif held == "the-same-output":
+        install_node_output(user_key, node_id=NODE, path_ref=art_id, data_type="list",
+                            node_name="Python Computation", dataflow_id=project_id)
+    before = _held(folder)
+    body = json.dumps({"datasetId": dataset_id, "nodeTitle": "Stops", "sourceItem": {
+        "id": dataset_id, "origin": "computed", "uri": f"curio://outputs/{art_id}",
+        "producerNodeId": NODE, "format": "json", "title": "Stops",
+    }})
+    stopped = _stopped_at(monkeypatch, folder, write, number)
+
+    refused = client.post(f"/api/dataflows/{project_id}/datasets/install", data=body, headers=auth_headers(bearer))
+
+    assert (refused.status_code, refused.get_json()) == (
+        503, {"error": f"Stops could not be added now: {os.strerror(number)}."},
+    ), refused.get_data(as_text=True)
+    assert len(stopped) == 1, stopped
+    assert _held(folder) == before
+
+    added = client.post(f"/api/dataflows/{project_id}/datasets/install", data=body, headers=auth_headers(bearer))
+
+    assert added.status_code == 200, added.get_data(as_text=True)
+    assert added.get_json().get("rowCount") == 2, added.get_json()
 
 
 # -- What the folder holds afterwards ---------------------------------------

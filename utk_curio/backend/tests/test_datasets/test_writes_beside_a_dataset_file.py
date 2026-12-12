@@ -56,6 +56,10 @@ WRITERS = {
         "a file's counts, or that its count is owed, for keep_counts, which holds the folder's install lock",
     ),
     "write_decode_sidecar": ("datasets/install/installer.py", "a file's decode sidecar"),
+    "_taken_back_if_it_fails": (
+        "datasets/install/installer.py",
+        "the removal of what an install that failed wrote beside its data file, which the folder did not hold",
+    ),
     "copy_decode_sidecar": ("datasets/install/installer.py", "a copy of a file's decode sidecar, beside its copy"),
     "_write_frame_sidecar": ("datasets/install/bundle.py", "a frame part's decode sidecar"),
     "write_record": ("datasets/install/media_records.py", "a file's record of the runs' folders its rows name"),
