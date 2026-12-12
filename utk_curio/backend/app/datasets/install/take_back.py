@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import uuid
 from contextlib import contextmanager
@@ -46,6 +47,22 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 logger = logging.getLogger(__name__)
+
+#: The names of the files an install works on in a dataset's folder: a file
+#: written under a name of its own and an old file's second name,
+#: ``.<12 hex>-<name>`` (:meth:`Written.beside`, :meth:`Written.set_aside`),
+#: a record held back, ``.<name>.held`` (``media_records.held_path``), and a
+#: file being written whole, ``.<name>.<32 hex>.part``
+#: (``installer.write_whole``).
+_WORKING_NAME = re.compile(r"\.(?:[0-9a-f]{12}-.+|.+\.held|.+\.[0-9a-f]{32}\.part)")
+
+
+def working_file(name) -> bool:
+    """Whether *name*, an entry of a dataset's folder, is the name of a
+    file an install works on (:data:`_WORKING_NAME`), not one of an output:
+    every copy of a dataset's files leaves those out (``carry.copy_folder``,
+    ``test_a_copy_made_while_an_install_is_under_way_leaves_out_the_files_it_works_on``)."""
+    return _WORKING_NAME.fullmatch(str(name)) is not None
 
 
 class Written:

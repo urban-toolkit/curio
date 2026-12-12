@@ -620,6 +620,64 @@ def test_a_failed_install_takes_back_what_it_moved_where_the_folder_held_none(ap
     assert {file.relative_to(dest).as_posix() for file in _files_in(dest)} == {"manifest.json", f"data/{SAME_NAME}"}
 
 
+@pytest.mark.parametrize("held", ["as-its-manifest-is-written", "as-its-record-moves-into-place"])
+def test_a_copy_made_while_an_install_is_under_way_leaves_out_the_files_it_works_on(app, monkeypatch, held):
+    """A new table of the old one's data file name goes in, its sidecar and
+    the runs' folder its rows name other than the old one's, and a copy of
+    the dataset is made while the install is under way, as Save a copy
+    makes it: as its manifest is written, its new files written under names
+    of their own and its record held back, and as its record moves into
+    place, the old files under their second names. The copy holds the
+    output's files alone, none of the files the install works on, and the
+    install goes on and puts the new output in place."""
+    import os
+
+    from utk_curio.backend.app.datasets.install import copy as copy_module
+    from utk_curio.backend.app.datasets.install import media_records
+
+    _install_named(_rows_naming(RUN), OLD_SIDECAR)
+    dest = _dest()
+    data = dest / "data" / SAME_NAME
+    record = media_records.record_path(data)
+    new = _rows_naming(OTHER_RUN)
+    copies = []
+
+    def copy_now():
+        working = sorted(path.name for path in dest.rglob(".*"))
+        staged = copy_module.stage_computed_copy(USER, dest.name, target_key=USER, node_id="py-copy",
+                                                 dataflow_id="df-copy")
+        copies.append((copy_module.place_staged_copy(USER, staged).dest, working))
+
+    if held == "as-its-manifest-is-written":
+        writing = installer_module.replace_manifest
+
+        def replace_manifest(*args, **kwargs):
+            copy_now()
+            return writing(*args, **kwargs)
+
+        monkeypatch.setattr(installer_module, "replace_manifest", replace_manifest)
+    else:
+        replacing = os.replace
+
+        def replace(source, target, *args, **kwargs):
+            if Path(target) == record and Path(source).name.startswith("."):
+                copy_now()
+            return replacing(source, target, *args, **kwargs)
+
+        monkeypatch.setattr(os, "replace", replace)
+
+    _install_named(new, NEW_SIDECAR)
+
+    [(copied, working)] = copies
+    assert working, "the install worked on no file under a name of its own when the copy was made"
+    assert sorted(path.relative_to(copied).as_posix() for path in copied.rglob("*")) == sorted([
+        "manifest.json", "data", f"data/{SAME_NAME}", f"data/{installer_module._decode_sidecar_path(data).name}",
+        f"data/{record.name}",
+    ]), f"the copy holds files the install worked on: {working}"
+    assert data.read_bytes() == new
+    assert {file.resolve() for file in _files_in(dest)} == _files_of_the_output(dest)
+
+
 # -- What the folder holds afterwards ---------------------------------------
 
 @pytest.mark.parametrize(
