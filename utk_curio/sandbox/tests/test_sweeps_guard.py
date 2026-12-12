@@ -91,6 +91,10 @@ REACH = {
     (KEPT, "sweep_kept_media"): "the sweep of old runs' folders, then of the thumbnails of gone runs",
     (KEPT, "forget_kept_media"): "the removal of the runs' folders that the kept outputs that went named",
     (KEPT, "forget_unnamed_media"): "the removal of the runs' folders a deleted saved output recorded",
+    (KEPT, "_saved_folders"): (
+        "the read of an account's saved outputs' records for those removals, which keeps every folder of the "
+        "account while a link is where a dataset's folder or a record belongs"
+    ),
     (MEDIA_DIRS, "forget_kept"): "the removal of the runs' folders no output names any more, and their thumbnails",
     (RECORDS, "account_folders"): "the read of an account's saved outputs' records, which the removals of runs' folders keep folders by",
     (RECORDS, "dataflow_folders"): "the read of a dataflow's saved outputs' records, for an invited editor's read",

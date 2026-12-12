@@ -14,7 +14,9 @@ holds runs' folders, a hosted guest's among them, that it cannot open or
 list, keeping the runs' folders it did not list, and past a run's folder it
 cannot remove, keeping it; so does the removal of runs' folders no output
 names any more, past a hosted guest's it cannot read, which keeps a folder
-an output kept on another dataflow names; a gone run's
+an output kept on another dataflow names; a link where a dataset's folder of
+an account's store belongs keeps each of the account's runs' folders, and
+the log names it once; a gone run's
 thumbnails are found by its name,
 those of a run it cannot look up stay while the pass goes on to the next
 account, and none goes while the account's folder is not its own yet."""
@@ -816,6 +818,54 @@ def test_a_deleted_outputs_runs_folders_stay_while_the_accounts_records_cannot_b
     assert os.path.lexists(run), "the removal removed a run's folder while the account's records were not read"
     assert snapshot(run) == before
     assert (going, warned) == ([], [(1,)]), (going, warned)
+
+
+@pytest.mark.parametrize("removal", ["sweep", "forget-kept", "forget-unnamed"])
+def test_a_link_in_an_accounts_store_keeps_its_runs_folders_and_is_named_once(confined, tmp_path, caplog, removal):
+    """An account holds an old run's folder that no output names, and a link
+    where a dataset's folder of its store belongs, to a folder elsewhere
+    whose record names that run's folder; a second account holds an old
+    run's folder too. Removed twice, by the sweep of old runs' folders, as
+    the kept outputs that named both go, or as a deleted saved output that
+    recorded the first asks: the first account's run's folder stays as it
+    was, as the record the link hides could name it, the folder elsewhere
+    too, the removal goes on to the second account, and the log names the
+    link once, in words that say the removal keeps every run's folder of
+    the account while it is there."""
+    import logging
+
+    from utk_curio.backend.app.common.user_storage import users_base
+    from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.runs import kept
+
+    run = _an_old_run(_media(), "kept", RUN)
+    others = _an_old_run(media_dirs.media_work_root(OTHER_KEY), "kept", OTHERS_RUN)
+    hidden = elsewhere(tmp_path)
+    (hidden / "data").mkdir()
+    (hidden / "data" / "data.json.media.json").write_text(json.dumps({"folders": [RUN]}), encoding="utf-8")
+    before = {path: snapshot(path) for path in (run, hidden)}
+    link = users_base() / KEY / "datasets" / "computed.flow.other@1"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(hidden, target_is_directory=True)
+    remove = {
+        "sweep": kept.sweep_kept_media,
+        "forget-kept": lambda: kept.forget_kept_media(
+            [("a-dataflow", KEY, {RUN}), ("b-dataflow", OTHER_KEY, {OTHERS_RUN})],
+        ),
+        "forget-unnamed": lambda: kept.forget_unnamed_media(KEY, [RUN]),
+    }[removal]
+
+    with caplog.at_level(logging.WARNING, logger=media_records.__name__):
+        remove()
+        remove()
+
+    assert os.path.lexists(run), "a removal took a run's folder while a link was where a record belongs"
+    assert {path: snapshot(path) for path in (run, hidden)} == before
+    assert os.path.lexists(others) == (removal == "forget-unnamed"), "the removal stopped before the next account"
+    assert caplog.text.count(str(link)) == 1, caplog.text
+    assert f"The store of the account {KEY} holds 1 link(s)" in caplog.text, caplog.text
+    assert kept.LINKS_KEEP_EVERY_FOLDER in caplog.text, caplog.text
 
 
 def test_the_sweep_goes_on_when_the_folder_of_the_accounts_cannot_be_listed(confined, monkeypatch):

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -281,15 +282,45 @@ def _not_followed(links, where) -> bool:
     than a walk goes), goes on as one that read every record: with *links*,
     a list, *where* goes in it and the read goes on, for an invited editor's
     read, which answers it in words, as no later read would follow it either
-    (``media._owners_store_through``), and for the look that opens an
-    account's runs' folders to the editors it invited, which names it and
-    opens the rest (``media_grants._look``); without, it does not, as what
-    it may lead to is not read, so the removals of runs' folders keep every
-    folder (:func:`account_folders`)."""
+    (``media._owners_store_through``), for the look that opens an account's
+    runs' folders to the editors it invited, which names it and opens the
+    rest (``media_grants._look``), and for the removals of runs' folders,
+    which name it and keep every folder of the account, as what it may lead
+    to is not read (``kept._saved_folders``); without, it does not
+    (:func:`account_folders`)."""
     if links is None:
         return False
     links.append(where)
     return True
+
+
+#: What the log has named of what no read follows in the accounts' stores
+#: (:func:`tell_links`), as ``(reader, key, path)``, and its lock.
+_told_links: set = set()
+_telling = threading.Lock()
+
+#: The most entries one line of the log names (:func:`tell_links`).
+NAMED_LINKS = 20
+
+
+def tell_links(key, links, reader: str, outcome: str) -> None:
+    """Name in the log, once each for *reader*, with how many, what no read
+    follows that a read of the records of the store of the account *key*
+    found where a dataset's folder or a record belongs (*links*,
+    :func:`account_folders`), then *outcome*, in words, what *reader* does
+    while it is there: so an operator can find it and remove it. The look
+    that opens the runs' folders (``media_grants._look``) and the removals
+    of runs' folders (``kept._saved_folders``) name them so."""
+    with _telling:
+        new = sorted(where for where in {str(where) for where in links} if (reader, key, where) not in _told_links)
+        _told_links.update((reader, key, where) for where in new)
+    if not new:
+        return
+    more = f" and {len(new) - NAMED_LINKS} more" if len(new) > NAMED_LINKS else ""
+    logger.warning(
+        "The store of the account %s holds %d link(s), or other entries no read follows, where a dataset's "
+        "folder or a record belongs: %s%s. %s", key, len(new), ", ".join(new[:NAMED_LINKS]), more, outcome,
+    )
 
 
 def _records_under(sweep, path, found: set, links=None) -> bool:

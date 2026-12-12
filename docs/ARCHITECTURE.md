@@ -1798,7 +1798,14 @@ Five design points worth knowing:
   could not read, and lets the pass go on to the next entry and the next
   account, removing only what it read. Where it cannot read an account's
   saved outputs' records whole, each of the account's runs' folders stays,
-  and the look leaves the account waiting for a later look; so it does
+  and so does each where a link, or anything else no read follows, is where
+  a dataset's folder or a record of the account's store belongs, as a record
+  there could name any of them: the log names each such entry once, in
+  words, as the look's does, so it can be found and removed
+  (`media_records.tell_links`,
+  `test_a_link_in_an_accounts_store_keeps_its_runs_folders_and_is_named_once`).
+  The look leaves an account whose records it cannot read whole waiting for
+  a later look; so it does
   where it cannot read whether the account's folder is its own, in words
   that say so, not as one the start has not handed over yet
   (`test_an_account_whose_folders_owner_cannot_be_read_waits_in_words_that_say_so`),

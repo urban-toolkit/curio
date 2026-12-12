@@ -80,13 +80,17 @@ RUNS_NOT_OPENED = (
 #: The most accounts one line of the log names.
 NAMED = 20
 
+#: What a look does past what no read follows where a dataset's folder or a
+#: record of an account's store belongs, in the log's words (:func:`_tell_links`).
+LINKS_PASSED = (
+    "No look follows them, so the runs' folders a record there would name stay as they are; the look opens the "
+    "others"
+)
+
 _thread = None
 #: Held through each look (:func:`_look`), so the start's and the sweep's
 #: never read and write :data:`MARK` at once.
 _looking = threading.Lock()
-#: What the log has named of what no read follows in the accounts' stores,
-#: as ``(key, path)`` (:func:`_tell_links`), changed under :data:`_looking`.
-_told_links = set()
 
 
 def _account_uid(key) -> int | None:
@@ -340,21 +344,14 @@ def _look(*, later=None, now=0.0) -> tuple:
 
 
 def _tell_links(key, links) -> None:
-    """Name in the log, once each (:data:`_told_links`), with how many, what
-    no read follows that a look found where a dataset's folder or a record
-    of the store of the account *key* belongs (*links*,
-    ``media_records.account_folders``): the runs' folders a record behind
-    one would name stay as they are, and the look opens the others."""
-    new = sorted(where for where in set(links) if (key, where) not in _told_links)
-    if not new:
-        return
-    _told_links.update((key, where) for where in new)
-    more = f" and {len(new) - NAMED} more" if len(new) > NAMED else ""
-    logger.warning(
-        "The store of the account %s holds %d link(s), or other entries no read follows, where a dataset's "
-        "folder or a record belongs: %s%s. No look follows them, so the runs' folders a record there would name "
-        "stay as they are; the look opens the others", key, len(new), ", ".join(new[:NAMED]), more,
-    )
+    """Name in the log, once each, with how many, what no read follows that
+    a look found where a dataset's folder or a record of the store of the
+    account *key* belongs (*links*, ``media_records.account_folders``): the
+    runs' folders a record behind one would name stay as they are, and the
+    look opens the others (``media_records.tell_links``)."""
+    from utk_curio.backend.app.datasets.install import media_records
+
+    media_records.tell_links(key, links, "look", LINKS_PASSED)
 
 
 def _asked_again(asks, keys) -> set:
