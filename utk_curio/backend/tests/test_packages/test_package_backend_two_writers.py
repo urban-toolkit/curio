@@ -98,6 +98,39 @@ def test_an_overlay_is_not_wiped_while_another_processes_pip_run_writes_it(here,
         assert not overlay.exists(), "the package's removal, which came last, left its overlay behind"
 
 
+def test_a_removal_waits_for_a_first_build_that_has_made_no_folder_yet(tmp_curio, monkeypatch):
+    """The other process builds a package's overlay for the first time and
+    stops once it holds the overlay's lock, before it makes the folder
+    (``backend_runtime._build_overlay``). This process removes the package's
+    residue: no folder stands there yet, only the lock's file, and the
+    removal waits for the build, then removes what it built
+    (``backend_runtime._no_overlay_to_hold``)."""
+    from utk_curio.backend.app.packages.repositories import left_behind
+    from utk_curio.backend.tests._support.two_processes import Window, race
+
+    window = Window()
+    _Pip(tmp_curio, window).patch(monkeypatch)
+    overlay = rt.overlay_dir_for(USER, PKG)
+    read_the_record = left_behind.overlay_left
+
+    def _once_it_holds_the_lock(user_key, dir_name):
+        window.stop_here()
+        return read_the_record(user_key, dir_name)
+
+    monkeypatch.setattr(left_behind, "overlay_left", _once_it_holds_the_lock)
+
+    raced = race(
+        window, lambda: rt.build_overlay(USER, PKG, LIBRARIES), lambda: rt.remove_backend_residue(USER, PKG),
+        monkeypatch,
+    )
+
+    assert raced.child_exit == 0, raced.child_error
+    assert raced.here["overlay"], "the removal did not wait for the build that held the overlay's lock"
+    assert not overlay.exists(), (
+        "the removal went on while another process's first build of the overlay held its lock, and left the "
+        "overlay that build made")
+
+
 def _a_backend_package(dir_name: str) -> None:
     """A package with a handler in the account's store, as an install leaves it."""
     from utk_curio.backend.app.packages.domain import backend_contract as bc
