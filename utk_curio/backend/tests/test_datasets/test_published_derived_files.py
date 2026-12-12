@@ -53,6 +53,11 @@ the colour its code names and returns the row it derived, as
   group's add lists neither; a second add of the group that starts then, to
   another dataflow, answers 200 and lists both layers, which the store holds
   whole, looking the first up again where it found its folder gone;
+- an add of all the layers of a group whose write of the dataflow's list
+  then finds no room, or meets an input or output error, answers 503 in
+  words that name the group, say why, and say its layers are in the store
+  but not yet listed; the store keeps both copies whole, and the add again
+  lists both, from those copies;
 - an owner's Apply that finds no room for what a dataset's rows need, while
   her Apply of the same dataset to another dataflow of hers starts, answers
   503, and the second answers 200 and lists the dataset, which her store
@@ -1559,6 +1564,77 @@ def test_an_add_of_a_layer_group_whose_second_layer_finds_no_room_leaves_the_fol
         ("its manifest", (near / "manifest.json").is_file() and (near / "manifest.json").read_bytes() == CUT_SHORT),
     ) if not there] == []
     assert _listed_in(bobs, project_id) & set(LAYERS) == set()
+
+
+def _whole_layer(folder: Path):
+    """Where the store's *folder* of a layer of :func:`_two_layers` is whole,
+    its manifest loading and naming its data file, which holds the shared
+    catalog's bytes: the inodes of that data file and of the manifest. None
+    otherwise."""
+    from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
+
+    try:
+        data = folder / load_dataset_manifest(folder).data_file
+        if data.read_bytes() != b"a,b\n1,2\n":
+            return None
+        return os.stat(data).st_ino, os.stat(folder / "manifest.json").st_ino
+    except (OSError, ValueError):
+        return None
+
+
+@pytest.mark.parametrize("number", [errno.ENOSPC, errno.EDQUOT, errno.EIO], ids=["ENOSPC", "EDQUOT", "EIO"])
+def test_an_add_of_a_layer_group_whose_dataflows_list_cannot_be_written_now_answers_503_and_keeps_its_layers(
+    client, people, monkeypatch, number,
+):
+    """bob adds a group of two layers the shared catalog holds to a dataflow
+    of his. His store receives both layers' folders, and then the write of
+    the dataflow's list of its datasets finds no room on the disk or within
+    its quota, or meets an input or output error, as the dataflow's log
+    refuses an append so (``dataflow_docs.NotLogged``): the add answers 503
+    in words that name the group as its card does, say it could not be added
+    now, and why, and that its layers are in his store but not yet listed in
+    this dataflow, which lists neither; his store keeps each layer's folder
+    whole. His add of the group again, once the list can be written, answers
+    200 and lists both layers, from the same folders."""
+    from utk_curio.backend.app.collaboration.dataflow_docs import NotLogged
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
+
+    _two_layers(people.catalog)
+    project_id = create_project(client, people.tokens["bob"], name="Bob's layers")
+    bobs = _key(people.bob)
+    folders = [dataset_dir(bobs, f"{layer}@1") for layer in LAYERS]
+    card = client.get(f"/api/datasets/{LAYER_GROUP}", headers=auth_headers(people.tokens["bob"]))
+    assert card.status_code == 200, card.get_data(as_text=True)
+    body = json.dumps({"datasetId": LAYER_GROUP})
+    lists = InstalledDatasetRepository.mutate_refs
+    listings = []
+
+    def cannot_list(_repository, dataflow_id, *_args, **_kwargs):
+        """The write of the dataflow's list, whose log refuses its append."""
+        listings.append([_whole_layer(folder) is not None for folder in folders])
+        raise NotLogged(number, f"dataflow {dataflow_id}: a change could not be added to its update log")
+
+    monkeypatch.setattr(InstalledDatasetRepository, "mutate_refs", cannot_list)
+
+    added = _answer(client.post(f"/api/dataflows/{project_id}/datasets/install", data=body,
+                                headers=auth_headers(people.tokens["bob"])))
+
+    assert listings == [[True, True]], "the add never came to list the layers it copied"
+    assert (added.status, added.said) == (503, (
+        f"{card.get_json()['title']} could not be added now: {os.strerror(number)}. "
+        "Its layers are in your store but not yet listed in this dataflow."
+    )), added
+    assert _listed_in(bobs, project_id) & set(LAYERS) == set()
+    kept = [_whole_layer(folder) for folder in folders]
+    assert None not in kept, f"his store did not keep each layer's folder whole: {kept}"
+    monkeypatch.setattr(InstalledDatasetRepository, "mutate_refs", lists)
+
+    again = _answer(client.post(f"/api/dataflows/{project_id}/datasets/install", data=body,
+                                headers=auth_headers(people.tokens["bob"])))
+
+    assert (again.status, _listed_in(bobs, project_id) & set(LAYERS)) == (200, set(LAYERS)), again
+    assert [_whole_layer(folder) for folder in folders] == kept, "the add again copied a layer anew"
 
 
 def _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind: str) -> SimpleNamespace:

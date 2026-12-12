@@ -154,6 +154,9 @@ def _counted_for(path: Path, fmt: str, name: str, *, account) -> tuple[int | Non
 #: What an add whose dataflow's list could not be written now says it kept
 #: (:func:`_written_now`).
 _KEPT_UNLISTED = "It is in your store but not yet listed in this dataflow."
+#: What an add of a layer group's layers whose dataflow's list could not be
+#: written now says it kept (``CatalogMutations._install_layer_group``).
+_KEPT_LAYERS_UNLISTED = "Its layers are in your store but not yet listed in this dataflow."
 
 
 @contextlib.contextmanager
@@ -165,7 +168,8 @@ def _written_now(title: str, *, kept: str | None = None):
     error's number, as a read's write that cannot be made now is refused,
     then *kept*, where given: what the add keeps. The install of an output
     keeps nothing (``installer._taken_back_if_it_fails``); the write of the
-    dataflow's list keeps the dataset in the store (:data:`_KEPT_UNLISTED`).
+    dataflow's list keeps the dataset in the store (:data:`_KEPT_UNLISTED`),
+    or a layer group's layers (:data:`_KEPT_LAYERS_UNLISTED`).
     Any other error is raised as it is."""
     from utk_curio.backend.app.datasets.install.installer import NOT_WRITTEN_NOW
 
@@ -1683,10 +1687,16 @@ class CatalogMutations:
         held them, go with their index rows before it lets go; a folder the
         store held before stays as it was. Once every member is copied, the
         add lets go, then lists them all in one write: a copy it made stays
-        whole in the store where that write fails. The collections their
-        rows name are listed after them (:meth:`_list_collections_named`),
-        and a member with no folder in the store is added after them, as an
-        add of it alone adds it."""
+        whole in the store where that write fails. A write that no room or an
+        input or output error stops refuses the add with 503, in words that
+        name the group as its card does, say it could not be added now, and
+        why, and that its layers are in the store but not yet listed in this
+        dataflow (:func:`_written_now`, :data:`_KEPT_LAYERS_UNLISTED`): the
+        next add of the group finds them there and lists them. The
+        collections their rows name are listed after them
+        (:meth:`_list_collections_named`), and a member with no folder in
+        the store is added after them, as an add of it alone adds it."""
+        from utk_curio.backend.app.datasets.domain.layer_group import group_base_title, sort_group_members
         from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.datasets.install.installer import TRIES
 
@@ -1732,9 +1742,14 @@ class CatalogMutations:
         refs = [self._ref_from_item(item) for item in copied]
         ids = {ref["datasetId"] for ref in refs}
         if refs:
-            self.installed.mutate_refs(
-                dataflow_id, lambda current: [r for r in current if r.get("datasetId") not in ids] + refs,
-            )
+            # A list the dataflow cannot write now, as on a full disk, refuses
+            # the add with 503, in words that name the group as its card
+            # does, and keeps the copies whole in the store (``_written_now``).
+            title = group_base_title(sort_group_members(members), group_id)
+            with _written_now(title, kept=_KEPT_LAYERS_UNLISTED):
+                self.installed.mutate_refs(
+                    dataflow_id, lambda current: [r for r in current if r.get("datasetId") not in ids] + refs,
+                )
         for item in copied:
             self._list_collections_named(dataflow_id, item["id"])
         for member in members:
