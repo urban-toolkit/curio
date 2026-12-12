@@ -2037,7 +2037,7 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, 
             target = re.search(r" TO '((?:[^']|'')*)' \(FORMAT (?:parquet|PARQUET)[,)]", sql)
             path = target.group(1).replace("''", "'") if target and sql.startswith("COPY") else None
             if named(path):
-                spills_in = self._con.execute("SELECT current_setting('temp_directory')").fetchone()[0]
+                spills_in = self._con.execute("SELECT current_setting('temp_directory')").fetchall()[0][0]
                 raise _duckdbs_error(duckdb_says, path, number, spills_in)
             return self._con.execute(sql, *args, **kwargs)
 
@@ -2247,7 +2247,7 @@ def test_the_duckdb_a_javascript_nodes_table_is_written_with_spills_in_the_reads
 
         def execute(self, sql, *args, **kwargs):
             if sql.startswith("COPY "):
-                spilled_in.append(self._con.execute("SELECT current_setting('temp_directory')").fetchone()[0])
+                spilled_in.append(self._con.execute("SELECT current_setting('temp_directory')").fetchall()[0][0])
             return self._con.execute(sql, *args, **kwargs)
 
     monkeypatch.setattr(codec, "duckdb", _codecs_duckdb(Noting))

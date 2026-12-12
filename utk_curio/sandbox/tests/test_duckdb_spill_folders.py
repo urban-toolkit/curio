@@ -324,7 +324,7 @@ def _codecs_copies(monkeypatch, fails=None):
             return getattr(self._con, attribute)
 
         def _spills_in(self):
-            return self._con.execute("SELECT current_setting('temp_directory')").fetchone()[0]
+            return self._con.execute("SELECT current_setting('temp_directory')").fetchall()[0][0]
 
         def execute(self, sql, *args, **kwargs):
             target = re.match(r"COPY \w+ TO '((?:[^']|'')*)'", sql)
@@ -715,7 +715,7 @@ def _a_save_fails_after_part_of(monkeypatch, where, number):
                 path = target.group(1).replace("''", "'")
                 part_of(path, b"PAR1")
                 if where == "spill":
-                    spills_in = Path(self._con.execute("SELECT current_setting('temp_directory')").fetchone()[0])
+                    spills_in = Path(self._con.execute("SELECT current_setting('temp_directory')").fetchall()[0][0])
                     spills_in.mkdir(exist_ok=True)
                     path = spills_in / SPILL_FILE
                     part_of(path, bytes(1024))
