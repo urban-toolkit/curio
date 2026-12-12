@@ -789,9 +789,10 @@ def install_computed_file_for_node(
 
     # A new output goes in beside the one the folder holds, the manifest then
     # names it, and only then do the old output's files go. A reader, which
-    # takes no lock, finds the whole old output or the whole new one, and an
-    # install that fails before the manifest names the new one takes back
-    # what it wrote that the folder did not hold (``take_back``,
+    # takes no lock, finds the whole old output or the whole new one but
+    # while files of the old output's names move into place, one at a time,
+    # and an install that fails before the manifest names the new one takes
+    # back what it wrote that the folder did not hold (``take_back``,
     # test_an_install_refused_as_its_rows_cannot_be_read_takes_back_what_it_wrote).
     # A data file of the old output's name is written under a name of its
     # own, with its sidecar, and moved over the old one's once the manifest

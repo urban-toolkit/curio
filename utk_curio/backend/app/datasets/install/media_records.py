@@ -391,7 +391,10 @@ def account_folders(user_key: str, *, sweep=None, links=None, held=False) -> set
     while it goes in; the look reads none, so it opens nothing an install
     names while it writes the output, nor anything of one that fails then
     (``take_back.Written.held_back``,
-    ``test_a_look_while_an_install_is_under_way_opens_nothing_of_it``)."""
+    ``test_a_look_while_an_install_is_under_way_opens_nothing_of_it``). A
+    bundle's parts' records go in place one after another, so what a look
+    between two of those moves opens of the first stays open when a later
+    move fails and the install puts it back."""
     return _store_folders(user_key, "", sweep, links, held)
 
 

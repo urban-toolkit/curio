@@ -8,13 +8,13 @@ run reading the saved output as an input) found no output at all. Until now a
 copy of each saved output in the shared data directory covered for it.
 
 Now the new output's files go in beside the old one's, the manifest is then
-replaced to name them, and only then do the old output's files go. A reader
-finds the whole old output or the whole new one, and an install that fails
-leaves the old one as it was, and takes back what it wrote beside it
-(``take_back.taken_back_if_it_fails``). A file of the old output's name, a
-data file, a bundle's part or its bundle.json, is written under a name of its
-own and moved over the old one only once the manifest names the new output,
-all or nothing: a move into place that fails puts back each one made, the
+replaced to name them, and only then do the old output's files go. An install
+that fails takes back what it wrote (``take_back.taken_back_if_it_fails``).
+A file of the old output's name, a data file, a bundle's part or its
+bundle.json, is written under a name of its own and moved over the old one
+once the manifest names the new output, one at a time, so a reader can find
+old files of those names beside new ones until the last is moved, or put
+back when a move fails: a move that fails puts back each one made, the
 manifest among them, but for a file it cannot put back, which the log names,
 and the next install of a new output puts the folder right.
 

@@ -35,8 +35,22 @@ the same functions work by path.
 A file an isolated child leaves is also kept, stored or read only when it is
 a regular file itself (:func:`regular_file`, :func:`open_regular_file`).
 
-A sweep or a walk of those folders opens, lists, reads the status of, reads
-and removes what it goes through by a :class:`Sweep`, which answers what it
+The sweep of old runs' folders, the removal of the runs' folders no output
+names any more, the thumbnails of both, the reads of the saved outputs'
+records that keep folders, that name the folders a kept output keeps, that
+say which folders a delete removes and that find the folder an invited
+editor's read goes to, the walks that size or date a run's folder, the count
+and the size of an account's cached files, a cache's look at its
+collection's folder, the opening of the runs' folders saved outputs record
+to the editors each account invited, by a save and by the look that lists
+the accounts' stores, looks whether each account's folder is its own and
+reads those records, the take-back of what an install of a node's output
+that failed wrote in its dataset's folder, the start's removal of what past
+runs left and its listing of the accounts' folders, and the storage tab's
+walk open, list, read the status of, read, change and remove what they go
+through by a :class:`Sweep`, as does each walk by :func:`walk`; the folder a
+request's walk starts from is opened by the request, which answers for it
+(``sandbox/tests/test_sweeps_guard.py``). A :class:`Sweep` answers what it
 read, gone or not read, counts what it could not read, and lets the pass go
 on past it.
 """
