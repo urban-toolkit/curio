@@ -72,6 +72,18 @@ class Reply:
         return self._body
 
 
+class PageReply(Reply):
+    """A reply whose body is a page, not JSON, as an error the sandbox did
+    not answer itself is."""
+
+    def __init__(self, status_code):
+        super().__init__(None, status_code)
+        self.text = "<!doctype html>\n<title>500 Internal Server Error</title>"
+
+    def json(self):
+        raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+
 class FakeSandbox:
     """Runs a node as an artifact named after it; describes and forgets the
     sessions it is asked about, and stores a page's result as ``page-<n>``.
@@ -80,7 +92,8 @@ class FakeSandbox:
     code instead, a callable handed the body the backend sent (its
     ``media_dir`` among it). *store_takes_s* is how long a store takes: one
     given less time is stored all the same, and its caller gets the timeout
-    ``sandbox_request`` raises."""
+    ``sandbox_request`` raises. *store_answer*, when set, is what a store
+    answers instead of an output, as a store that failed does."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -92,6 +105,7 @@ class FakeSandbox:
         self.outputs = {}
         self.derive = {}
         self.store_takes_s = 0
+        self.store_answer = None
         self.gate = threading.Event()
         self.started = threading.Event()
 
@@ -113,6 +127,8 @@ class FakeSandbox:
         if path == "/artifact-sessions/store":
             with self.lock:
                 self.stored.append(body)
+                if self.store_answer is not None:
+                    return self.store_answer
                 path_out = f"page-{len(self.stored)}"
                 self.made[body["sessionId"]] = path_out
             if kwargs["timeout"] < self.store_takes_s:
@@ -1167,6 +1183,46 @@ class TestTheStepsLeftToThePage:
         assert sent.get_json()["error"].startswith("The sandbox did not respond within")
         # Nothing is kept for the page's step (the run keeps Grid's own output).
         assert KeptStepOutput.query.filter_by(project_id=gpu, node_id="gpu").count() == 0
+
+    def test_a_result_the_store_could_not_write_now_is_refused_503_in_the_stores_words(self, client, gpu, sandbox):
+        """The store answers 503 in its own words when it could not write
+        the result's table now, out of room or for an input or output error
+        (the sandbox's ``api._not_written_now``): the page is told so under
+        503, in those words, no output is kept for its step, and what the
+        store made of it is forgotten."""
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+
+        said = "This node's output could not be written now: No space left on device"
+        sandbox.store_answer = Reply({"error": said}, 503)
+        started = _month(client, gpu)
+        sent = _keep_step(client, gpu, started["runId"], started["token"])
+
+        assert (sent.status_code, sent.get_json()) == (503, {"error": said})
+        assert KeptStepOutput.query.filter_by(project_id=gpu, node_id="gpu").count() == 0
+        assert sandbox.stored and sandbox.stored[0]["sessionId"] in sandbox.forgotten
+
+    @pytest.mark.parametrize("answer", [
+        pytest.param(Reply({"error": "the rows could not be stored"}, 500), id="500-in-words"),
+        pytest.param(PageReply(500), id="500-a-page"),
+        pytest.param(Reply({}, 503), id="503-without-words"),
+        pytest.param(Reply({"output": {}}, 200), id="200-without-an-output"),
+    ])
+    def test_a_result_the_store_could_not_keep_otherwise_is_refused_502(self, client, gpu, sandbox, answer):
+        """A store that fails otherwise, with another status or with a 503
+        that carries none of its words, is answered 502 in the dashboard's
+        own words, no output is kept for the page's step, and what the store
+        made of it is forgotten."""
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+
+        sandbox.store_answer = answer
+        started = _month(client, gpu)
+        sent = _keep_step(client, gpu, started["runId"], started["token"])
+
+        assert (sent.status_code, sent.get_json()) == (
+            502, {"error": "The page's result could not be kept; change the control to run again."},
+        )
+        assert KeptStepOutput.query.filter_by(project_id=gpu, node_id="gpu").count() == 0
+        assert sandbox.stored and sandbox.stored[0]["sessionId"] in sandbox.forgotten
 
     def test_a_pages_result_alone_over_the_dashboards_budget_is_not_kept(self, client, gpu, sandbox, monkeypatch):
         """A page's result whose size alone is more than the dashboard keeps

@@ -791,6 +791,20 @@ def test_a_models_config_larger_than_curio_reads_is_refused_in_words(tmp_path, n
     assert str(caught.value) == f"a/b: its {name} is larger than Curio reads (16,777,216 bytes)"
 
 
+@pytest.mark.parametrize("name", ["config.json", "preprocessor_config.json"])
+def test_a_models_config_nested_deeper_than_json_parses_is_refused_as_one_that_does_not_read(tmp_path, name):
+    """A model's config nested past what Python's parser takes, which raises
+    RecursionError, is refused in the words a config that holds no JSON is."""
+    from utk_curio.backend.app.discovery.application import model_acquire
+
+    (tmp_path / name).write_text("[" * 200_000 + "]" * 200_000, encoding="utf-8")
+
+    with pytest.raises(DiscoveryError) as caught:
+        model_acquire.read_config(tmp_path, name, "a/b")
+
+    assert str(caught.value) == f"a/b: its {name} could not be read"
+
+
 # ── file names ─────────────────────────────────────────────────────────────
 
 

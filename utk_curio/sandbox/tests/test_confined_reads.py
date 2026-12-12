@@ -27,11 +27,15 @@ that cannot be opened for a reason of its own 404, while a node run's is
 left out of its mapping; with isolation off, such a read whose open of its
 file cannot be made now is refused 503, while any other error of that open
 keeps its answer, and a read whose kind cannot write a file or a folder of
-its own is refused 503, while an error of a zip's part's read, or of the
-open of a GeoTIFF it copies, keeps the answer of its file, and a write made
-inside GDAL or DuckDB the answer its error gives; a read whose bytes it was
-handed cannot be written is refused 503, with isolation on or off, and so
-is one whose process cannot write its result. The tests from
+its own is refused 503, a table DuckDB opens to write, writes or syncs to
+the disk, a Discovery job's or a JavaScript node's, and the folder its
+DuckDB spills in, in the read's own, and its files, among them, while an
+error of a zip's part's read, of the open of a GeoTIFF it copies, or of
+DuckDB's open of a file a combine reads, keeps the answer of its file, and
+any other write made inside GDAL or DuckDB the answer its error gives; a
+read whose bytes it was handed cannot be written is refused
+503, with isolation on or off, and so is one whose process cannot write its
+result. The tests from
 test_a_route_that_would_open_a_raster_itself_answers_an_error to
 test_a_read_whose_process_cannot_write_its_result_is_refused_503 need no
 zygote.
@@ -995,7 +999,9 @@ def test_a_reads_file_that_cannot_be_opened_now_answers_503(monkeypatch, tmp_pat
     """A route's answer of a file its read made that cannot be opened now,
     out of open files or of memory, or a bucket's mount gone, is 503
     ``runner-unavailable``, as a read that cannot be made now is, in words
-    that say why, and the read's folder goes at once."""
+    that say why, and the read's folder goes at once. The open is this
+    server's own, so an ``ENOMEM`` there is not marked as a read that ran out
+    of memory: its ``meta`` is empty."""
     import errno
 
     from utk_curio.sandbox import reads
@@ -1017,6 +1023,7 @@ def test_a_reads_file_that_cannot_be_opened_now_answers_503(monkeypatch, tmp_pat
 
     assert (status, response.get_json()["error"]) == (503, "runner-unavailable"), response.get_json()
     assert response.get_json()["message"] == f"What this read made could not be opened now: {os.strerror(number)}"
+    assert response.get_json()["meta"] is None, response.get_json()
     assert not folder.exists(), "the read's folder is still there"
 
 
@@ -1341,12 +1348,13 @@ def test_a_server_with_isolation_on_reads_no_stored_list_or_dict_itself(workspac
     from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util import parsers
     from utk_curio.sandbox.util.db import get_connection
-    from utk_curio.sandbox.util.staging import _insert_row
 
     listed = parsers.save_to_duckdb([1, 2])
     table = parsers.save_to_duckdb(pd.DataFrame({"a": [1, 2]}))
     in_its_row = "1700000000000_5a7ed0b4"
-    _insert_row(get_connection(), in_its_row, "list", value_json="[1, 2]")
+    get_connection().execute(
+        "INSERT INTO artifacts (id, kind, value_json) VALUES (?, 'list', ?)", [in_its_row, "[1, 2]"],
+    )
     saved = tmp_path / "1700000000000_5a7ed0b3.json"
     saved.write_text("[1, 2]", encoding="utf-8")
     named_otherwise = tmp_path / "rows.data"
@@ -1481,7 +1489,9 @@ def test_a_reads_file_that_cannot_be_staged_now_refuses_it_503(workspace, monkey
     opened now, out of open files or memory, or a bucket's mount gone, and
     when its copy, the server's own, cannot be made or written, an
     ``OSError`` whatever its number: neither says anything of the file, and
-    asking again can read it."""
+    asking again can read it. Both opens are this server's own, so an
+    ``ENOMEM`` there is not marked as a read that ran out of memory: the
+    refusal's ``meta`` is empty."""
     import errno
 
     number = getattr(errno, error)
@@ -1494,6 +1504,7 @@ def test_a_reads_file_that_cannot_be_staged_now_refuses_it_503(workspace, monkey
         "Could not make a copy of cells.tif for this read"
     )
     assert str(refused) == f"{said}: {os.strerror(number)}"
+    assert refused.meta is None, refused.meta
 
 
 @pytest.mark.parametrize("error", ["EACCES", "EIO"])
@@ -1661,6 +1672,16 @@ def _a_javascript_nodes_features(folder):
     return [reads.artifact(art_id, session_id="mine")], {}
 
 
+def _a_javascript_nodes_list_of_objects(folder):
+    """A JavaScript node's stored list of objects, which it saves as a
+    table of its own, written by DuckDB: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    art_id = save_to_duckdb([{"stop": "alpha"}, {"stop": "beta"}], session_id="mine")
+    return [reads.artifact(art_id, session_id="mine")], {}
+
+
 def _a_javascript_nodes_result_line(folder):
     """A JavaScript node's result line of another layout than its wrapper
     writes, which holds a value: the read's inputs and options."""
@@ -1795,6 +1816,41 @@ def _a_gtfs_feeds_stops(folder):
     return [reads.file(path)], {"name": "stops"}
 
 
+def _a_gtfs_feeds_routes(folder):
+    """A GTFS feed's ``routes.txt`` of two routes, which its read writes as
+    a table: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "routes.txt"
+    path.write_text("route_id,route_short_name\n0042,Red\n0043,Blue\n", encoding="utf-8")
+    return [reads.file(path)], {"name": "routes"}
+
+
+def _a_gtfs_feeds_shapes(folder):
+    """A GTFS feed's ``shapes.txt`` of one shape of two points, which its
+    read writes as a line: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "shapes.txt"
+    path.write_text(
+        "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\n0042,41.885737,-87.630886,1\n0042,41.8857,-87.629,2\n",
+        encoding="utf-8",
+    )
+    return [reads.file(path)], {"name": "shapes"}
+
+
+def _a_discovery_sources_csv_file(folder):
+    """A Discovery source's one CSV file of two rows, to combine into a
+    table: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "rides.csv"
+    path.write_text("stop,riders\n0042,3\n0043,5\n", encoding="utf-8")
+    return [reads.file(path)], {
+        "name": "rides", "format": "csv", "captures": [], "files": [{"relpath": "rides.csv", "values": {}}],
+    }
+
+
 def _a_collections_index_and_its_table(folder):
     """A collection's index of two frames before its join, and its metadata
     table, which says where each was, so its read writes the index as
@@ -1811,7 +1867,7 @@ def _a_collections_index_and_its_table(folder):
     table.write_text("file_name,lat,lon\nf_1.jpg,41.88,-87.63\nf_2.jpg,41.89,-87.62\n", encoding="utf-8")
     return [reads.file(index), reads.file(table)], {
         "name": "Frames", "on": "file_name", "captures": [], "tables": [{"relpath": "telemetry.csv", "values": {}}],
-        "columns": ["name", "kind", "bytes", "probe_error"], "kind": "frames",
+        "columns": ["name", "kind", "bytes", "probe_error"], "kind": "frames", "maxTableBytes": 1 << 20,
     }
 
 
@@ -1850,17 +1906,69 @@ def _a_remote_geoparquet_files_bytes(folder):
     }]}
 
 
-def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
+def _duckdbs_error(says, path, number, spills_in=None):
+    """What DuckDB 1.5.3 raises when it could not do what *says* names to
+    the file at *path*, for the error *number* (its ``LocalFileSystem``):
+    for ``open``, ``write`` or ``fsync``, an ``IOException`` whose words
+    name the file and end with the C library's for the error; for
+    ``fsync-fatal``, the ``FatalException`` it raises for a sync's input or
+    output error alone, whose words name neither; and as it writes it, for
+    ``spill-folder`` and ``spill-open``, the ``IOException`` of its making
+    of the folder it spills in, *spills_in*, or of its open of a file there
+    to spill in, measured on macOS."""
+    import duckdb
+
+    if says == "fsync-fatal":
+        return duckdb.FatalException("FATAL Error: fsync failed!")
+    if says == "spill-folder":
+        return duckdb.IOException(f'IO Error: Failed to create directory "{spills_in}": {os.strerror(number)}')
+    if says == "spill-open":
+        path = os.path.join(spills_in, "duckdb_temp_storage_S160K-0.tmp")
+        says = "open"
+    if says == "open":
+        return duckdb.IOException(f'IO Error: Cannot open file "{path}": {os.strerror(number)}')
+    return duckdb.IOException(f'IO Error: Could not {says} file "{path}": {os.strerror(number)}')
+
+
+def _codecs_duckdb(wrapped):
+    """DuckDB as ``codec`` names it, each connection it makes, the one a
+    table with no geometry is written with among them
+    (``codec._write_dataframe_parquet``), a JavaScript node's in the read
+    ``js.dataset``, handed to *wrapped*, whose return stands in for it."""
+    import duckdb
+
+    class CodecsDuckDB:
+        def __getattr__(self, attribute):
+            return getattr(duckdb, attribute)
+
+        @staticmethod
+        def connect(*args, **kwargs):
+            return wrapped(duckdb.connect(*args, **kwargs))
+
+    return CodecsDuckDB()
+
+
+def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, *, duckdb_says="write"):
     """The read *kind* of what *made* makes in *workspace*, made with
     isolation off, so in this process, whose write of a file or a folder
     of its own named *name* (a pattern) meets the error *number*: a file
-    Python writes as its bytes are written, a folder as it is made, and a
-    Parquet file as Arrow writes its bytes, in Arrow's words. Every other
-    file and folder is written as it was. Returns the status, code and
-    words of the refusal it raised, else its answer."""
+    Python writes as its bytes are written, a folder as it is made, a
+    Parquet file as Arrow writes its bytes, in Arrow's words, and a table
+    DuckDB writes as it is copied, a ``COPY`` of a Discovery job's DuckDB
+    or the one a JavaScript node's table is written with
+    (``codec._write_dataframe_parquet``), as DuckDB raises it, with no
+    number: a write that failed, or with *duckdb_says* ``open``, an open of
+    the table that failed, with ``fsync`` or ``fsync-fatal``, a sync of the
+    table to the disk that failed, or with ``spill-folder`` or
+    ``spill-open``, as DuckDB writes the table, its making of the folder it
+    spills in, the one its connection names, or its open of a file there,
+    that failed (:func:`_duckdbs_error`). Every other file
+    and folder is written as it was. Returns the status, code and words of
+    the refusal it raised, else its answer."""
     import builtins
     import fnmatch
     import io
+    import re
     import tempfile
 
     import geopandas as gpd
@@ -1868,7 +1976,8 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
 
     from utk_curio.sandbox import reads
     from utk_curio.sandbox.app import api
-    from utk_curio.sandbox.reads import imports, kinds
+    from utk_curio.sandbox.reads import combine, imports, kinds
+    from utk_curio.sandbox.util import codec
 
     monkeypatch.setattr(api, "_isolation_state", False)
     inputs, options = made(workspace)
@@ -1909,6 +2018,32 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
             raise OSError(number, f"Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}")
         return real_writer(where, *args, **kwargs)
 
+    real_connection = combine.duckdb_for_a_read
+
+    class Copying:
+        """A DuckDB connection a table is written with, a Discovery job's or
+        the one a JavaScript node's table is written with, whose ``COPY`` of
+        a table to a file named *name*, with the options either gives it,
+        fails as DuckDB's write of it would, a spill's failure naming the
+        folder the connection spills in."""
+
+        def __init__(self, con):
+            self._con = con
+
+        def __getattr__(self, attribute):
+            return getattr(self._con, attribute)
+
+        def execute(self, sql, *args, **kwargs):
+            target = re.search(r" TO '((?:[^']|'')*)' \(FORMAT (?:parquet|PARQUET)[,)]", sql)
+            path = target.group(1).replace("''", "'") if target and sql.startswith("COPY") else None
+            if named(path):
+                spills_in = self._con.execute("SELECT current_setting('temp_directory')").fetchone()[0]
+                raise _duckdbs_error(duckdb_says, path, number, spills_in)
+            return self._con.execute(sql, *args, **kwargs)
+
+    def duckdb_for_a_read(folder):
+        return Copying(real_connection(folder))
+
     # Each module's own name is looked up before the builtin.
     monkeypatch.setattr(kinds, "open", opened, raising=False)
     monkeypatch.setattr(imports, "open", opened, raising=False)
@@ -1916,6 +2051,8 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     monkeypatch.setattr(gpd.GeoDataFrame, "to_parquet", to_parquet)
     monkeypatch.setattr(pq, "write_table", write_table)
     monkeypatch.setattr(pq, "ParquetWriter", parquet_writer)
+    monkeypatch.setattr(combine, "duckdb_for_a_read", duckdb_for_a_read)
+    monkeypatch.setattr(codec, "duckdb", _codecs_duckdb(Copying))
     try:
         result = reads.read(kind, inputs, options)
     except reads.ReadRefused as refused:
@@ -1927,11 +2064,17 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
 
 
 #: Each read that writes a file or a folder of its own: its kind, what it
-#: reads, the name of what it writes, and whether Arrow writes it.
+#: reads, the name of what it writes, and whether its refusal says why in
+#: Arrow's words, as a file Arrow writes does. A JavaScript node's geo table,
+#: which Arrow writes as a node's (``codec._write_geo_parquet``), says why in
+#: the C library's words.
 READS_THAT_WRITE = [
     pytest.param("artifact.envelope", _a_stored_geo_table, "envelope.json", False, id="artifact.envelope"),
     pytest.param("js.inputs", _a_javascript_nodes_input, "inputs.json", False, id="js.inputs"),
-    pytest.param("js.dataset", _a_javascript_nodes_features, "out.parquet", True, id="js.dataset"),
+    pytest.param("js.dataset", _a_javascript_nodes_features, "out.parquet", False, id="js.dataset"),
+    pytest.param(
+        "js.dataset", _a_javascript_nodes_list_of_objects, "out.parquet", False, id="js.dataset-a-table",
+    ),
     pytest.param("js.result", _a_javascript_nodes_result_line, "value.json", False, id="js.result"),
     pytest.param("geo.preview", _a_geoparquet_file, "preview.json", False, id="geo.preview"),
     pytest.param("json.preview", _a_json_file, "preview.json", False, id="json.preview"),
@@ -1946,9 +2089,17 @@ READS_THAT_WRITE = [
     pytest.param(
         "discovery.combine", _a_discovery_sources_geo_file, "combined.parquet", True, id="discovery.combine",
     ),
+    pytest.param(
+        "discovery.combine", _a_discovery_sources_csv_file, "combined.parquet", False,
+        id="discovery.combine-a-table",
+    ),
     pytest.param("carry.paths", _a_carried_table, "paths.parquet", False, id="carry.paths"),
     pytest.param("discovery.osm_layer", _an_openstreetmap_layer, "layer.geojson", False, id="discovery.osm_layer"),
     pytest.param("discovery.gtfs", _a_gtfs_feeds_stops, "table.parquet", True, id="discovery.gtfs"),
+    pytest.param(
+        "discovery.gtfs", _a_gtfs_feeds_stops, "stops.table.parquet", False, id="discovery.gtfs-the-stops-table",
+    ),
+    pytest.param("discovery.gtfs", _a_gtfs_feeds_routes, "table.parquet", False, id="discovery.gtfs-a-table"),
     pytest.param(
         "discovery.metadata", _a_collections_index_and_its_table, "index.parquet", True, id="discovery.metadata",
     ),
@@ -1961,9 +2112,9 @@ READS_THAT_WRITE = [
 
 
 @pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
-@pytest.mark.parametrize("kind, made, name, by_arrow", READS_THAT_WRITE)
+@pytest.mark.parametrize("kind, made, name, in_arrows_words", READS_THAT_WRITE)
 def test_a_read_whose_own_file_cannot_be_written_is_refused_503_with_isolation_off(
-    workspace, monkeypatch, kind, made, name, by_arrow, error,
+    workspace, monkeypatch, kind, made, name, in_arrows_words, error,
 ):
     """With isolation off, a read whose kind cannot write a file of its own
     in the read's folder, or make a folder there, the file it answers with
@@ -1979,9 +2130,251 @@ def test_a_read_whose_own_file_cannot_be_written_is_refused_503_with_isolation_o
     answered = _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number)
 
     why = os.strerror(number)
-    if by_arrow:
+    if in_arrows_words:
         why = f"Error writing bytes to file. Detail: [errno {number}] {why}"
     assert answered == (503, "runner-unavailable", f"What this read made could not be written now: {why}")
+
+
+#: Each read whose table DuckDB writes: its kind, what it reads, and the name
+#: of the table it writes.
+READS_DUCKDB_WRITES = [
+    pytest.param(
+        "discovery.combine", _a_discovery_sources_csv_file, "combined.parquet", id="discovery.combine-a-table",
+    ),
+    pytest.param(
+        "discovery.gtfs", _a_gtfs_feeds_stops, "stops.table.parquet", id="discovery.gtfs-the-stops-table",
+    ),
+    pytest.param("discovery.gtfs", _a_gtfs_feeds_routes, "table.parquet", id="discovery.gtfs-a-table"),
+    pytest.param("js.dataset", _a_javascript_nodes_list_of_objects, "out.parquet", id="js.dataset-a-table"),
+]
+
+
+#: How DuckDB says it could not open a table it is to write, or sync one it
+#: wrote to the disk, by the error: in words that end with the C library's
+#: for it, and, for a sync's input or output error, in the fatal error
+#: DuckDB 1.5.3 raises for it alone (:func:`_duckdbs_error`).
+DUCKDB_OPEN_OR_SYNC_FAILURES = [
+    pytest.param("open", "ENOSPC", id="its-open-ENOSPC"),
+    pytest.param("open", "EIO", id="its-open-EIO"),
+    pytest.param("fsync", "ENOSPC", id="its-sync-ENOSPC"),
+    pytest.param("fsync", "EIO", id="its-sync-EIO"),
+    pytest.param("fsync-fatal", "EIO", id="its-sync-EIO-in-a-fatal-error"),
+]
+
+#: How DuckDB says, as it writes a table, that it could not make the folder
+#: it spills in or open a file there to spill in, by the error, in words
+#: that end with the C library's for it (:func:`_duckdbs_error`): each read
+#: that has DuckDB write its table has it spill in the read's own folder
+#: (``combine.spill_folder``).
+DUCKDB_SPILL_FAILURES = [
+    pytest.param("spill-folder", "ENOSPC", id="its-spill-folder-ENOSPC"),
+    pytest.param("spill-folder", "EIO", id="its-spill-folder-EIO"),
+    pytest.param("spill-open", "ENOSPC", id="its-spill-file-ENOSPC"),
+    pytest.param("spill-open", "EIO", id="its-spill-file-EIO"),
+]
+
+
+def _each_read_with_each_failure(reads, failures):
+    """Each read of *reads* with each failure of *failures*, named as two
+    ``parametrize`` marks name them: ``<read>-<failure>``."""
+    return [
+        pytest.param(*read.values, *failure.values, id=f"{read.id}-{failure.id}")
+        for failure in failures for read in reads
+    ]
+
+
+@pytest.mark.parametrize("kind, made, name, says, error", [
+    *_each_read_with_each_failure(READS_DUCKDB_WRITES, DUCKDB_OPEN_OR_SYNC_FAILURES),
+    *_each_read_with_each_failure(READS_DUCKDB_WRITES, DUCKDB_SPILL_FAILURES),
+])
+def test_a_read_whose_table_duckdb_could_not_open_or_sync_is_refused_503_with_isolation_off(
+    workspace, monkeypatch, kind, made, name, says, error,
+):
+    """With isolation off, a read whose table DuckDB could not open to
+    write it, no space or no inode left or for an input or output error, or
+    wrote but could not sync to the disk, out of room or for an input or
+    output error, as DuckDB says it, with no number: in words that end with
+    the C library's for that error, or, for a sync's input or output error,
+    in the fatal error DuckDB 1.5.3 raises for it alone, ``FATAL Error:
+    fsync failed!``, is refused as one whose table DuckDB could not write,
+    503 ``runner-unavailable``, in words that say so and why
+    (``combine.duckdb_write_error``). So is a read whose DuckDB, a Discovery
+    job's or a JavaScript node's, as it writes its table, could not make the
+    folder it spills in, or open a file there to spill in, for those errors:
+    what DuckDB spills is the read's own write."""
+    import errno
+
+    number = getattr(errno, error)
+
+    answered = _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, duckdb_says=says)
+
+    assert answered == (
+        503, "runner-unavailable", f"What this read made could not be written now: {os.strerror(number)}",
+    )
+
+
+def test_the_duckdb_a_javascript_nodes_table_is_written_with_spills_in_the_reads_own_folder_with_isolation_off(
+    workspace, monkeypatch,
+):
+    """With isolation off, the DuckDB a JavaScript node's table with no
+    geometry is written with (``codec._write_dataframe_parquet``) spills
+    where a Discovery job's does, in the read's own folder
+    (``combine.spill_folder``), not in its default, ``.tmp`` under the
+    working folder of the process: so a spill there that fails out of room
+    or for an input or output error is the read's own write
+    (test_a_read_whose_table_duckdb_could_not_open_or_sync_is_refused_503_with_isolation_off).
+    The read still answers with the table."""
+    import pandas as pd
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import combine
+    from utk_curio.sandbox.util import codec
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+    inputs, options = _a_javascript_nodes_list_of_objects(workspace)
+    spilled_in = []
+
+    class Noting:
+        """A connection of ``codec``'s whose ``COPY`` notes the folder the
+        connection spills in, then copies."""
+
+        def __init__(self, con):
+            self._con = con
+
+        def __getattr__(self, attribute):
+            return getattr(self._con, attribute)
+
+        def execute(self, sql, *args, **kwargs):
+            if sql.startswith("COPY "):
+                spilled_in.append(self._con.execute("SELECT current_setting('temp_directory')").fetchone()[0])
+            return self._con.execute(sql, *args, **kwargs)
+
+    monkeypatch.setattr(codec, "duckdb", _codecs_duckdb(Noting))
+    result = reads.read("js.dataset", inputs, options)
+    try:
+        assert spilled_in == [combine.spill_folder(result.folder)]
+        assert result.files == ["out.parquet"]
+        assert pd.read_parquet(os.path.join(result.folder, "out.parquet"))["stop"].tolist() == ["alpha", "beta"]
+    finally:
+        result.close()
+
+
+def test_a_combine_whose_file_duckdb_could_not_open_keeps_the_answer_of_its_files_with_isolation_off(
+    workspace, monkeypatch,
+):
+    """With isolation off, a combine whose file DuckDB could not open as it
+    read it to combine, for an input or output error, in DuckDB's words,
+    keeps the answer of the files it reads, 422 ``not-combined`` in those
+    words: only DuckDB's open of the table it is to write, or of a file it
+    spills in, refuses the read 503
+    (test_a_read_whose_table_duckdb_could_not_open_or_sync_is_refused_503_with_isolation_off)."""
+    import errno
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import combine
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+    inputs, options = _a_discovery_sources_csv_file(workspace)
+    unopened = _duckdbs_error("open", workspace / "rides.csv", errno.EIO)
+    real_connection = combine.duckdb_for_a_read
+
+    class Opening:
+        """A Discovery job's DuckDB connection, whose ``COPY`` fails as
+        DuckDB's open of the file it reads would."""
+
+        def __init__(self, con):
+            self._con = con
+
+        def __getattr__(self, attribute):
+            return getattr(self._con, attribute)
+
+        def execute(self, sql, *args, **kwargs):
+            if sql.startswith("COPY"):
+                raise unopened
+            return self._con.execute(sql, *args, **kwargs)
+
+    monkeypatch.setattr(combine, "duckdb_for_a_read", lambda folder: Opening(real_connection(folder)))
+
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("discovery.combine", inputs, options)
+
+    assert (refused.value.status, refused.value.code, str(refused.value)) == (
+        422, "not-combined",
+        f'rides: the files could not be combined (IO Error: Cannot open file "rides.csv": {os.strerror(errno.EIO)})',
+    )
+
+
+#: A fatal error DuckDB raises as a GTFS feed's shapes are read into their
+#: points, by its words: a sync's input or output error, and another.
+GTFS_SHAPES_FATAL_ERRORS = [
+    pytest.param("FATAL Error: fsync failed!", id="its-sync-EIO-in-a-fatal-error"),
+    pytest.param("FATAL Error: Failed: the read's own fatal error", id="another-fatal-error"),
+]
+
+
+@pytest.mark.parametrize("said", GTFS_SHAPES_FATAL_ERRORS)
+def test_a_gtfs_feeds_shapes_whose_duckdb_fails_fatally_answer_as_that_error_says_with_isolation_off(
+    workspace, monkeypatch, said,
+):
+    """With isolation off, a GTFS feed's shapes whose DuckDB raises a fatal
+    error as it reads them into their points answer as that error says, not
+    as the error DuckDB raises after it, on the database that error ended,
+    for the drop of their points' table: a sync's input or output error
+    503 ``runner-unavailable``, as a write of the read's own
+    (``combine.duckdb_write_error``), any other 422 ``not-converted`` in its
+    words (``gtfs._shapes``)."""
+    import errno
+
+    import duckdb
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import combine
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+    inputs, options = _a_gtfs_feeds_shapes(workspace)
+    real_connection = combine.duckdb_for_a_read
+    ended = duckdb.FatalException(
+        "FATAL Error: Failed: database has been invalidated because of a previous fatal error. "
+        "The database must be restarted prior to being used again."
+    )
+
+    class Ending:
+        """A Discovery job's DuckDB connection whose delete of the shapes'
+        points with no place raises the fatal error *said*, after which
+        every statement raises what DuckDB raises on a database a fatal
+        error ended, a drop among them."""
+
+        def __init__(self, con):
+            self._con = con
+            self._ended = False
+
+        def __getattr__(self, attribute):
+            return getattr(self._con, attribute)
+
+        def execute(self, sql, *args, **kwargs):
+            if self._ended:
+                raise ended
+            if sql.startswith("DELETE FROM _shape_points"):
+                self._ended = True
+                raise duckdb.FatalException(said)
+            return self._con.execute(sql, *args, **kwargs)
+
+    monkeypatch.setattr(combine, "duckdb_for_a_read", lambda folder: Ending(real_connection(folder)))
+
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("discovery.gtfs", inputs, options)
+
+    if said.endswith("fsync failed!"):
+        assert (refused.value.status, refused.value.code, str(refused.value)) == (
+            503, "runner-unavailable", f"What this read made could not be written now: {os.strerror(errno.EIO)}",
+        )
+    else:
+        assert (refused.value.status, refused.value.code, str(refused.value)) == (
+            422, "not-converted", f"the GTFS feed's shapes.txt could not be converted ({said})",
+        )
 
 
 @pytest.mark.parametrize("error", ["EIO", "EMFILE"])
@@ -2094,26 +2487,27 @@ def _a_layer_group_of_a_raster(folder):
     return [reads.file(layer)], {"of": "layers", "layers": [{"name": "cells", "format": "geotiff"}]}
 
 
-def _a_javascript_nodes_list_of_objects(folder):
-    """A JavaScript node's stored list of objects, which it saves as a
-    table of its own, written by DuckDB: the read's inputs and options."""
-    from utk_curio.sandbox import reads
-    from utk_curio.sandbox.util.parsers import save_to_duckdb
-
-    art_id = save_to_duckdb([{"stop": "alpha"}, {"stop": "beta"}], session_id="mine")
-    return [reads.artifact(art_id, session_id="mine")], {}
-
-
-@pytest.mark.parametrize("by", ["gdal", "duckdb"])
+@pytest.mark.parametrize("by", ["gdal", "duckdb", "duckdb-another-error", "duckdb-another-fatal-error"])
 def test_a_write_made_inside_gdal_or_duckdb_keeps_the_answer_its_error_gives_with_isolation_off(
     workspace, monkeypatch, by,
 ):
     """With isolation off, a read's write made inside GDAL or DuckDB, whose
-    errors carry no number, keeps the answer its error gives, whatever it
-    says: a raster a zip holds that GDAL could not write, 422 with GDAL's
-    words, and a JavaScript node's table DuckDB could not write, 500 with
-    its error. Only an error that carries its number, as Python's and
-    Arrow's do, refuses the read 503."""
+    errors carry no number, keeps the answer its error gives, as its words
+    say: a raster a zip holds that GDAL could not write, 422 with GDAL's
+    words, whatever they say; a JavaScript node's table DuckDB could not
+    write out of room, 503 in words that say why, as DuckDB's words end with
+    the C library's for that error (``combine.written_by_duckdb_now``); and
+    one DuckDB could not write for another error, or for a fatal error other
+    than the one it raises for a sync's input or output error, 500 with its
+    error. Only
+    an error that carries its number, as Python's and Arrow's do, and a
+    write, an open of the table it is to write or of a file it spills in,
+    its making of the folder it spills in, or a sync of what it wrote to
+    the disk, DuckDB says failed out of room or for an input or output
+    error, in its words or, for a sync's input or output error, its fatal
+    error, refuse the read 503
+    (test_a_read_whose_own_file_cannot_be_written_is_refused_503_with_isolation_off,
+    test_a_read_whose_table_duckdb_could_not_open_or_sync_is_refused_503_with_isolation_off)."""
     import duckdb
     import rasterio.errors
 
@@ -2134,13 +2528,24 @@ def test_a_write_made_inside_gdal_or_duckdb_keeps_the_answer_its_error_gives_wit
         expected = (422, "unreadable", f"This raster could not be read: {said}")
     else:
         kind, (inputs, options) = "js.dataset", _a_javascript_nodes_list_of_objects(workspace)
-        said = 'IO Error: Could not write file "out.parquet": No space left on device'
+        why = "No space left on device" if by == "duckdb" else "File too large"
+        said = f'IO Error: Could not write file "out.parquet": {why}'
+        raised = duckdb.IOException(said)
+        if by == "duckdb-another-fatal-error":
+            said = (
+                "FATAL Error: Failed: database has been invalidated because of a previous fatal error. "
+                "The database must be restarted prior to being used again."
+            )
+            raised = duckdb.FatalException(said)
 
         def write_dataframe_parquet(*_args, **_kwargs):
-            raise duckdb.IOException(said)
+            raise raised
 
         monkeypatch.setattr(codec, "_write_dataframe_parquet", write_dataframe_parquet)
-        expected = (500, "IOException", said)
+        if by == "duckdb":
+            expected = (503, "runner-unavailable", f"What this read made could not be written now: {why}")
+        else:
+            expected = (500, type(raised).__name__, said)
 
     with pytest.raises(reads.ReadRefused) as refused:
         reads.read(kind, inputs, options)
@@ -2524,10 +2929,11 @@ def _a_legacy_row():
     """:func:`_rows` in a store row that keeps it inline, in ``value_json``,
     as rows did before the store kept a list in a file: its id."""
     from utk_curio.sandbox.util.db import get_connection
-    from utk_curio.sandbox.util.staging import _insert_row
 
     art_id = "1700000000000_5a7ed0c4"
-    _insert_row(get_connection(), art_id, "list", value_json=json.dumps(_rows()))
+    get_connection().execute(
+        "INSERT INTO artifacts (id, kind, value_json) VALUES (?, 'list', ?)", [art_id, json.dumps(_rows())],
+    )
     return art_id
 
 
@@ -2738,6 +3144,18 @@ def test_a_javascript_result_line_whose_value_closes_a_bracket_it_never_opened_f
     (``"value":[1]]}``), fails in the words of a result line that is no
     JSON, as on main, and keeps no output."""
     answer = _javascript_run(_javascript_writing_its_result("'{\"success\":true,\"logs\":[],\"value\":[1]]}'"))
+
+    assert (answer["output"]["path"], answer["stderr"]) == ("", "Node.js returned malformed result JSON.")
+
+
+def test_a_javascript_result_line_nested_deeper_than_json_parses_fails_as_malformed(workspace):
+    """A JavaScript node that writes its own result line in another layout
+    than its wrapper's, of up to 1 MiB, its value nested 200,000 deep, past
+    what Python's parser reads (about 10,000 levels), fails in the words of
+    a result line that is no JSON, and keeps no output."""
+    answer = _javascript_run(_javascript_writing_its_result(
+        "'{\"value\":' + '['.repeat(200000) + ']'.repeat(200000) + ',\"success\":true}'"
+    ))
 
     assert (answer["output"]["path"], answer["stderr"]) == ("", "Node.js returned malformed result JSON.")
 

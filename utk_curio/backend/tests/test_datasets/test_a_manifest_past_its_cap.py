@@ -2,7 +2,8 @@
 
 ``manifest.MAX_DATASET_MANIFEST_BYTES`` is the most of a manifest.json the
 parser reads: one past it is refused in words, none of it parsed, where it
-was read whole, and so is one a copy of a collection carries; one gets no
+was read whole, one that grew past it after its size was read among them,
+and so is one a copy of a collection carries; one gets no
 counts patched in and gives its folder no dataset id, none of it parsed
 either, and a collection's details for one are refused in words. The text
 Curio writes of a manifest (``manifest_json``)
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -110,6 +112,31 @@ def test_a_manifest_past_32_mib_is_refused_in_words_before_it_is_parsed(tmp_path
         pytest.fail("the parser read a manifest.json past the cap")
 
     monkeypatch.setattr(manifest_module, "json", SimpleNamespace(loads=_parsed, dumps=json.dumps))
+    for load in (load_dataset_manifest_from_dir, load_dataset_manifest):
+        with pytest.raises(ManifestError) as refused:
+            load(folder)
+        assert str(refused.value) == READ_PAST
+
+
+def test_a_manifest_that_grew_past_32_mib_after_its_size_was_read_is_refused_in_words(tmp_path, monkeypatch):
+    """A manifest.json that grew past the cap after its size was read is
+    refused in the cap's words too, none of it parsed: its read stops a
+    byte past the cap, and that byte says so."""
+    folder = _folder(tmp_path)
+    _a_byte_past_the_cap(folder)
+
+    class SizeReadBeforeItGrew:
+        """``os`` as the manifest's reader sees it, whose ``fstat`` gives
+        the file's size as 32 MiB, as it was before it grew."""
+
+        def __getattr__(self, name):
+            return getattr(os, name)
+
+        def fstat(self, fd):
+            return SimpleNamespace(st_size=CAP)
+
+    monkeypatch.setattr(manifest_module, "os", SizeReadBeforeItGrew())
+    _no_parse_from_here(monkeypatch)
     for load in (load_dataset_manifest_from_dir, load_dataset_manifest):
         with pytest.raises(ManifestError) as refused:
             load(folder)

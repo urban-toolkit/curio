@@ -1315,6 +1315,289 @@ def test_the_launcher_the_backend_and_the_sandboxs_reads_read_the_testing_flag_b
     assert (environment._is_testing(), config._is_testing(), rigs_own) == (rig, rig, rig), word
 
 
+#: Words a flag of the environment may hold, and what each turns it to: on,
+#: off, or None for the reader's default, as a word of neither kind and a
+#: variable that is not set (the word None) leave it.
+FLAG_WORDS = [
+    ("1", True), ("true", True), ("yes", True), ("on", True), ("ON", True), (" 1 ", True), ("Yes", True),
+    ("TRUE", True), ("0", False), ("false", False), ("no", False), ("off", False), ("OFF", False),
+    (" No ", False), ("", None), ("maybe", None), (None, None),
+]
+
+
+@pytest.mark.parametrize("word, turned", FLAG_WORDS)
+def test_each_reader_of_a_flag_reads_it_by_the_backends_rule(monkeypatch, word, turned):
+    """The launcher's skip of the dependency install and its install of the
+    examples' libraries, the sandbox's check of a hosted launch, in its auth
+    and in its isolation mode, the opt-in of a live evaluation, and the e2e
+    helpers' flags, the e2e stack's sign-in and project switches, the video
+    runner's cursor and the tour's on-by-default switches among them, read a
+    flag by the rule the backend's settings read theirs by
+    (``env_flags.flag``): a word that turns one on, whatever its case and
+    the spaces around it, turns each on, one that turns one off turns each
+    off, and another word, or none, leaves each at its default, off but for
+    the tour's switches and ``CURIO_NO_AUTH`` in the sandbox, on, so a
+    sandbox started with no launcher is no hosted one. A live evaluation
+    runs where its flag is on, and is refused where it is not."""
+    from utk_curio.backend.app.agents.evaluation import live
+    from utk_curio.backend.tests.test_frontend import fixtures, tour
+    from utk_curio.backend.tests.test_frontend import test_walkthrough_videos as videos
+    from utk_curio.backend.tests.test_frontend.utils import environment as e2e_environment
+    from utk_curio.cli import dependencies
+    from utk_curio.sandbox.app import auth
+    from utk_curio.sandbox.isolation import mode
+
+    names = ("CURIO_SKIP_DEP_INSTALL", "CURIO_SEED_EXAMPLES", "CURIO_NO_AUTH", "CURIO_E2E_SOME_FLAG",
+             "CURIO_WALKTHROUGH_CURSOR", "CURIO_TOUR_MP4", live.LIVE_ENV_FLAG)
+    for name in names:
+        if word is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, word)
+    # The tour's transcode asks for an ffmpeg only where its switch is on.
+    monkeypatch.setattr(tour.shutil, "which", lambda program: f"/found/{program}")
+    on = turned is True
+    no_auth = True if turned is None else turned
+    try:
+        live.require_opt_in()
+        opted_in = True
+    except live.LiveEvalRefused:
+        opted_in = False
+    stack_env = {} if word is None else {"CURIO_NO_AUTH": word, "CURIO_NO_PROJECT": word}
+
+    assert dependencies._skip_dep_install() is on, word
+    assert dependencies._seeds_examples() is on, word
+    assert e2e_environment.env_flag("CURIO_E2E_SOME_FLAG") is on, word
+    assert e2e_environment.env_flag("CURIO_E2E_SOME_FLAG", True) is (turned is not False), word
+    assert fixtures._sign_in_and_project_args(stack_env, "") == (
+        ["--no-project"] if on else ["--deploy", "--testing"]), word
+    assert videos._cursor_on() is on, word
+    assert tour._switch("CURIO_E2E_SOME_FLAG") is (turned is not False), word
+    assert (tour._h264_ffmpeg() is not None) is (turned is not False), word
+    assert auth.hosted_mode() is (not no_auth), word
+    assert mode.mode_from_environment()[1] is (not no_auth), word
+    given = {} if word is None else {"CURIO_NO_AUTH": word}
+    assert mode.mode_from_environment(given)[1] is (not no_auth), word
+    assert opted_in is on, word
+
+
+#: The readers of a flag of another program's, which read it by that
+#: program's word: Werkzeug's reloader sets ``WERKZEUG_RUN_MAIN`` to ``true``
+#: in the process it runs, and GitHub sets ``GITHUB_ACTIONS`` to ``true`` on
+#: its runners.
+OTHER_PROGRAMS_FLAGS = {"WERKZEUG_RUN_MAIN", "GITHUB_ACTIONS"}
+
+#: A reader with no Curio to import: the package backend's worker runs this
+#: file alone, with the standard library and the contract file it is handed,
+#: and it reads the ``1`` or ``0`` its runtime writes; anything but ``1``
+#: keeps its network guard (``backend_runtime``).
+SELF_CONTAINED_READERS = {
+    ("utk_curio/backend/app/packages/infrastructure/backend_harness.py", "CURIO_PKG_NET_ALLOWED"),
+}
+
+#: The one reader of a value that takes a flag's word among others: the e2e
+#: suite's trace, ``1`` or ``full`` (``test_frontend/diagnostics.py``).
+VALUE_READERS = {("utk_curio/backend/tests/test_frontend/diagnostics.py", "CURIO_E2E_TRACE")}
+
+#: The functions that ask only whether a variable is set, for a variable that
+#: is no flag, by their file, their name and the variable as the search names
+#: it, ``?`` and the code that names it, each naming it by a value it is
+#: handed or a loop gives: the checks of the variables Curio no longer reads,
+#: which a start warns of or refuses whatever they hold (the old LLM
+#: settings, ``llm_endpoint.RETIRED_VARIABLES``, among them), and a test's
+#: look at the Socket.IO server's environments of its connections, by a
+#: connection's id, which are not the process's. A flag such a function
+#: reads by a rule of its own is still found.
+PRESENCE_READERS = {
+    ("utk_curio/backend/app/upgrade_notices.py", "_warn_legacy_env", "?name"),
+    ("utk_curio/backend/app/upgrade_notices.py", "check_upgrade_notices", "?name"),
+    ("utk_curio/cli/environment.py", "_refuse_the_old_llm_variables", "?name"),
+    ("utk_curio/backend/tests/test_collaboration/test_overdue_ping.py", "_left", "?tab.eio_sid"),
+}
+
+
+def test_no_reader_of_a_flag_reads_it_by_a_rule_of_its_own():
+    """Every reader of a flag of the environment in Curio's Python, in
+    ``utk_curio/``, ``scripts/`` and ``curio.py``, reads it by the backend's
+    rule (``env_flags.flag``), as a search of the code finds them, not a
+    list: none compares a variable's value with a flag's words, as
+    ``== "1"`` or ``in ("1", "true")`` do, and none tests a flag's truth or
+    presence, as ``if os.environ.get(...)`` does, which takes ``0`` for on,
+    a flag being a variable a call of the rule reads anywhere, even through
+    a name a function hands it or a dict holds, one compared with a flag's
+    words alone, or one only such tests read, whose value no code reads
+    (``_support/flag_readers.py``). Left out: the flags of other programs,
+    read by their word, a reader with no Curio to import, the one value
+    that takes a flag's word among others, which the search finds too, and
+    the functions that ask only whether a variable that is no flag is set.
+    JavaScript and shell readers are not Python, and the search reads none."""
+    from utk_curio.backend.tests._support import flag_readers
+
+    checkout = Path(utk_curio.__file__).resolve().parent.parent
+    sources = list(flag_readers.curio_sources(checkout))
+    own, values = flag_readers.own_rules(sources)
+    presence = {reading for reading in own if (reading.path, reading.scope, reading.variable) in PRESENCE_READERS}
+    left = [reading for reading in own if reading.variable not in OTHER_PROGRAMS_FLAGS
+            and (reading.path, reading.variable) not in SELF_CONTAINED_READERS
+            and reading not in presence]
+
+    searched = {path.split("/")[0] for path, _ in sources}
+    assert searched == {"utk_curio", "scripts", "curio.py"}, searched
+    assert left == [], "\n".join(
+        f"{r.path}:{r.line} reads {r.variable} by a rule of its own: read it with env_flags.flag"
+        for r in left)
+    assert {(reading.path, reading.variable) for reading in values} == VALUE_READERS
+    assert {reading.variable for reading in own if reading not in presence} \
+        == OTHER_PROGRAMS_FLAGS | {variable for _, variable in SELF_CONTAINED_READERS}
+    assert {(reading.path, reading.scope, reading.variable) for reading in presence} == PRESENCE_READERS
+
+
+#: A module whose functions read flags by rules of their own, each in a way
+#: a new reader may be written in, beside reads the search leaves alone.
+FLAG_READERS_OF_THEIR_OWN = '''
+import os
+from utk_curio.common import env_flags
+
+_TRUTHY = ("1", "true")
+
+def compared():
+    return os.environ.get("CURIO_A") == "1"
+
+def stripped_and_lowered():
+    return os.environ.get("CURIO_B", "").strip().lower() in ("1", "true", "yes", "on")
+
+def through_a_name(env):
+    value = env.get("CURIO_C", "1")
+    return value not in ("0", "false")
+
+def by_a_collection_of_its_own():
+    return os.getenv("CURIO_D", "") in _TRUTHY
+
+def by_the_rules_words_alone():
+    return os.environ.get("CURIO_E", "").lower() in env_flags.YES
+
+def by_its_truth():
+    if os.environ.get("CURIO_F"):
+        return True
+    return env_flags.flag("CURIO_F")
+
+def by_its_presence():
+    return "CURIO_F" in os.environ
+
+def checked():
+    assert os.environ["CURIO_H"] == "1"
+
+def by_the_rule():
+    return env_flags.flag("CURIO_I") and not env_flags.flag("CURIO_J", True)
+
+def a_mode():
+    value = os.environ.get("CURIO_MODE", "")
+    return value == "off" or value == "fork"
+
+def a_value():
+    url = os.environ.get("CURIO_URL")
+    return url if url and os.environ.get("CURIO_ENV") != "prod" else None
+
+def a_number():
+    raw = os.environ.get("CURIO_N")
+    if raw is None or not raw.strip():
+        return 0
+    count = int(raw.strip())
+    return count
+
+def by_its_truth_alone():
+    if os.environ.get("CURIO_G", "").strip():
+        return "on"
+    return "off"
+
+def by_whether_it_is_set():
+    return os.getenv("CURIO_O") is not None
+
+OPT_IN = {"stress": "CURIO_K", "tour": "CURIO_L"}
+
+def opted_in(marker):
+    return env_flags.flag(OPT_IN[marker])
+
+def tour_by_its_truth():
+    return not os.environ.get("CURIO_L")
+
+def _switch(name):
+    return env_flags.flag(name, True)
+
+def captions():
+    return _switch("CURIO_M")
+
+def captions_by_its_presence():
+    return "CURIO_M" in os.environ
+
+def by_a_loop():
+    return [name for name in ("CURIO_P", "CURIO_Q") if os.environ.get(name)]
+'''
+
+
+def test_the_search_for_readers_of_a_flag_finds_each_rule_of_its_own():
+    """The search finds a reader of a flag by a rule of its own however it
+    is written: compared with a flag's words, written out, named in a
+    collection of the module's or the rule's own, after ``strip`` and
+    ``lower`` or a name the value was given, and a test of the truth or the
+    presence of a flag the rule reads elsewhere, the rule's call naming it
+    through a dict the module names or a function's parameter, or of a
+    variable only such tests read, whose value nothing reads, named outright
+    or through a loop. It leaves alone a check in an ``assert``, a read by
+    the rule, a value compared with words of no flag, and a value or a
+    number tested for its presence whose value the code reads, and names a
+    value that takes a flag's word among others as one."""
+    from utk_curio.backend.tests._support import flag_readers
+
+    own, values = flag_readers.own_rules([("readers.py", FLAG_READERS_OF_THEIR_OWN)])
+
+    assert [(reading.scope, reading.variable) for reading in own] == [
+        ("compared", "CURIO_A"), ("stripped_and_lowered", "CURIO_B"), ("through_a_name", "CURIO_C"),
+        ("by_a_collection_of_its_own", "CURIO_D"), ("by_the_rules_words_alone", "CURIO_E"),
+        ("by_its_truth", "CURIO_F"), ("by_its_presence", "CURIO_F"),
+        ("by_its_truth_alone", "CURIO_G"), ("by_whether_it_is_set", "CURIO_O"),
+        ("tour_by_its_truth", "CURIO_L"), ("captions_by_its_presence", "CURIO_M"),
+        ("by_a_loop", "CURIO_P"), ("by_a_loop", "CURIO_Q"),
+    ]
+    assert [(reading.scope, reading.variable, reading.words) for reading in values] == [
+        ("a_mode", "CURIO_MODE", ("off",))]
+
+
+def test_the_search_reads_curios_scripts_and_reads_no_javascript_or_shell(tmp_path):
+    """The search reads every Python file of ``utk_curio/`` and ``scripts/``,
+    and ``curio.py``, but a ``node_modules`` folder's, so a reader of a flag
+    by a rule of its own in a script is found as one in Curio's own code is;
+    a JavaScript or shell file is not Python, and it reads none."""
+    from utk_curio.backend.tests._support import flag_readers
+
+    reader = 'import os\nON = os.environ.get("CURIO_R") == "1"\n'
+    for path in ("utk_curio/a.py", "scripts/b.py", "scripts/ci/c.py", "curio.py",
+                 "scripts/node_modules/d.py", "docs/e.py", "scripts/f.sh", "scripts/g.js"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(reader, encoding="utf-8")
+
+    sources = list(flag_readers.curio_sources(tmp_path))
+    own, _values = flag_readers.own_rules(sources)
+
+    assert [path for path, _ in sources] == ["utk_curio/a.py", "scripts/b.py", "scripts/ci/c.py", "curio.py"]
+    assert [reading.path for reading in own] == ["curio.py", "scripts/b.py", "scripts/ci/c.py", "utk_curio/a.py"]
+
+
+def test_the_flag_rule_loads_nothing_of_the_backend_the_sandbox_or_flask():
+    """The launcher reads its flags by the rule before it starts a server:
+    importing ``env_flags`` loads no module of the backend's, the sandbox's,
+    Flask's or Werkzeug's."""
+    code = ("import json, sys; import utk_curio.common.env_flags; print(json.dumps(sorted("
+            "m for m in sys.modules if m.split('.')[0] in ('utk_curio', 'flask', 'werkzeug'))))")
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=Path(utk_curio.__file__).resolve().parent.parent,
+        capture_output=True, text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout.strip().splitlines()[-1]) == [
+        "utk_curio", "utk_curio.common", "utk_curio.common.env_flags"]
+
+
 # ── Operator settings that were environment-only (#615) ─────────────────────
 #
 # Each is a curio.py argument now, written the way #614's are: only when the

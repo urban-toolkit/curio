@@ -15,6 +15,11 @@ Through nginx:
 * an upload larger than nginx's own default cap reaches its backend while it
   is still being sent;
 * an event stream's first event reaches the page while the stream is open;
+* a table's Arrow rows reach the page with the four header lines of its
+  columns at the most the sandbox sends, 64 KiB each, on each route that
+  passes them on;
+* a raster reaches the page with the header line of its description at the
+  most the sandbox sends, 64 KiB, on each route that passes one on;
 * a Socket.IO connection upgrades to a WebSocket at the process its handshake
   names, and one that polls first stays with that process;
 * the backend sees the host the page asked for, and the address nginx was
@@ -58,6 +63,40 @@ OWNED = {number: f"{0x40 + number:02x}3a5c1e-0b4d-4c8e-9a7f-2d6b8e1c5a90" for nu
 
 #: Never through a proxy the environment names: nginx is on 127.0.0.1.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+#: The headers of a table's Arrow rows that name its columns, one header line
+#: each (the sandbox's ``api._get_artifact_arrow``): its column types, its
+#: JSON-encoded columns, its index levels and those a reset puts back.
+COLUMN_HEADERS = ("X-Curio-Schema", "X-Curio-Encoded-Object-Columns", "X-Curio-Index-Columns",
+                  "X-Curio-Resettable-Index-Columns")
+
+
+def _a_tables_arrow_headers() -> dict[str, str]:
+    """The headers the backend answers a table's Arrow rows with when each of
+    the four lines of its columns takes the most the sandbox sends
+    (``reads.most_in_a_header``): those it passes on from the sandbox
+    (``api/routes._relay_sandbox_reply``) and those it adds to every answer
+    (``CORS_HEADERS``)."""
+    from utk_curio.backend.app import CORS_HEADERS
+    from utk_curio.sandbox.reads import most_in_a_header
+
+    headers = {"X-Curio-Kind": "dataframe", "X-Curio-Filename": "a-node_output", "X-Curio-Rows": "1",
+               "X-Curio-Preview": "true", "X-Curio-Preview-Rows": "1", "X-Curio-Total-Rows": "2", **CORS_HEADERS}
+    for name in COLUMN_HEADERS:
+        headers[name] = "n" * most_in_a_header(name)
+    return headers
+
+
+def _a_rasters_headers() -> dict[str, str]:
+    """The headers the backend answers a raster with when the line of its
+    description takes the most the sandbox sends
+    (``reads.most_in_a_header``): the description it passes on from the
+    sandbox (``api/routes._relay_sandbox_reply``) and those it adds to every
+    answer (``CORS_HEADERS``)."""
+    from utk_curio.backend.app import CORS_HEADERS
+    from utk_curio.sandbox.reads import most_in_a_header
+    from utk_curio.sandbox.util.rasters import RASTER_META_HEADER
+
+    return {RASTER_META_HEADER: "r" * most_in_a_header(RASTER_META_HEADER), **CORS_HEADERS}
 
 
 class _Handler(RequestHeadDeadline, WSGIRequestHandler):
@@ -99,6 +138,20 @@ class _Backend:
                 yield f"data: {said}\n\n"
 
             return Response(events(), mimetype="text/event-stream")
+
+        @app.get("/get")
+        @app.get("/api/projects/<project_id>/outputs/get")
+        @app.get("/api/projects/<project_id>/dashboard/outputs/get")
+        def arrow_rows(project_id=None):
+            return Response(f"rows of process {number}".encode(), mimetype="application/vnd.apache.arrow.stream",
+                            headers=_a_tables_arrow_headers())
+
+        @app.get("/raster")
+        @app.get("/api/projects/<project_id>/outputs/raster")
+        @app.get("/api/projects/<project_id>/dashboard/outputs/raster")
+        def a_raster(project_id=None):
+            return Response(f"raster of process {number}".encode(), mimetype="image/tiff",
+                            headers=_a_rasters_headers())
 
         @app.route("/", defaults={"path": ""}, methods=["GET", "POST"])
         @app.route("/<path:path>", methods=["GET", "POST"])
@@ -285,7 +338,7 @@ def test_the_backend_sees_the_pages_host_and_the_address_nginx_was_reached_from(
 
 
 # ---------------------------------------------------------------------------
-# Uploads, event streams and sockets, as the backend serves them today
+# Uploads, event streams, long headers and sockets, as the backend serves them today
 # ---------------------------------------------------------------------------
 
 def test_an_upload_over_a_megabyte_reaches_its_backend_while_it_is_still_being_sent(router):
@@ -335,6 +388,68 @@ def test_an_event_reaches_the_page_while_its_stream_is_open(router):
         backend.first_event_read.set()
         got += _read_to_the_end(sock)
     assert b"data: second" in got, got[-500:]
+
+
+#: The routes that pass a table's Arrow rows on to the page
+#: (``api/routes.relay_artifact``), for a dataflow process 1 owns.
+ARROW_ROWS = ("/get", f"/api/projects/{OWNED[1]}/outputs/get", f"/api/projects/{OWNED[1]}/dashboard/outputs/get")
+
+
+@pytest.mark.parametrize("route", ARROW_ROWS)
+def test_a_tables_arrow_rows_reach_the_page_with_the_headers_of_its_columns_at_their_most(router, route):
+    """A table's Arrow rows come with up to four header lines of its columns,
+    which the backend passes on from the sandbox, each of up to
+    ``reads.HEADER_LINE_BYTES``: nginx passes all four on at their most, with
+    the backend's other headers, on each route that passes the rows on, from
+    the process that owns the dataflow."""
+    from utk_curio.sandbox.reads import HEADER_LINE_BYTES
+
+    sent = _a_tables_arrow_headers()
+    assert [len(f"{name}: {sent[name]}\r\n") for name in COLUMN_HEADERS] == [HEADER_LINE_BYTES] * 4
+    asked = urllib.request.Request(f"http://127.0.0.1:{router.port}{route}?fileName=a-node_output", headers={
+        "X-Curio-Dataflow": OWNED[1], "Accept": "application/vnd.apache.arrow.stream",
+    })
+    try:
+        with _OPENER.open(asked, timeout=PATIENCE_S) as answer:
+            got, body = answer.headers, answer.read()
+    except urllib.error.HTTPError as refused:
+        pytest.fail(f"nginx answered {refused.code} to Arrow rows on {route} whose four column headers take "
+                    f"{HEADER_LINE_BYTES:,} bytes a line:\n{router.log.read_text(errors='replace')[-2000:]}")
+    assert body == b"rows of process 1"
+    for name, value in sent.items():
+        assert got.get(name) == value, f"{name} did not reach the page as the backend sent it"
+
+
+#: The routes that pass a raster on to the page (``api/routes.relay_raster``),
+#: for a dataflow process 1 owns.
+RASTERS = ("/raster", f"/api/projects/{OWNED[1]}/outputs/raster", f"/api/projects/{OWNED[1]}/dashboard/outputs/raster")
+
+
+@pytest.mark.parametrize("route", RASTERS)
+def test_a_raster_reaches_the_page_with_the_header_of_its_description_at_its_most(router, route):
+    """A raster comes with one header line of its description, which the
+    backend passes on from the sandbox, of up to ``reads.HEADER_LINE_BYTES``,
+    past the memory page nginx holds of an answer's head by default (4 KiB on
+    x86-64): nginx passes it on at its most, with the backend's other
+    headers, on each route that passes a raster on, from the process that
+    owns the dataflow."""
+    from utk_curio.sandbox.reads import HEADER_LINE_BYTES
+    from utk_curio.sandbox.util.rasters import RASTER_META_HEADER
+
+    sent = _a_rasters_headers()
+    assert len(f"{RASTER_META_HEADER}: {sent[RASTER_META_HEADER]}\r\n") == HEADER_LINE_BYTES
+    asked = urllib.request.Request(f"http://127.0.0.1:{router.port}{route}?fileName=a-node_output", headers={
+        "X-Curio-Dataflow": OWNED[1],
+    })
+    try:
+        with _OPENER.open(asked, timeout=PATIENCE_S) as answer:
+            got, body = answer.headers, answer.read()
+    except urllib.error.HTTPError as refused:
+        pytest.fail(f"nginx answered {refused.code} to a raster on {route} whose description takes "
+                    f"{HEADER_LINE_BYTES:,} bytes a line:\n{router.log.read_text(errors='replace')[-2000:]}")
+    assert body == b"raster of process 1"
+    for name, value in sent.items():
+        assert got.get(name) == value, f"{name} did not reach the page as the backend sent it"
 
 
 @pytest.mark.parametrize("transports", [["websocket"], ["polling", "websocket"]])

@@ -16,7 +16,6 @@ To re-record after an INTENDED behavior change, run with
 from __future__ import annotations
 
 import json
-import os
 
 import pytest
 
@@ -26,8 +25,9 @@ from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_
 from utk_curio.backend.tests.test_agents import test_routes_solve as routes_solve
 from utk_curio.backend.tests.test_agents import test_routes_turns as routes_turns
 from utk_curio.backend.tests.test_agents import test_verified_rounds as _tvr
+from utk_curio.common import env_flags
 
-RECORD = os.environ.get("CURIO_CHARACTERIZE") == "1"
+RECORD = env_flags.flag("CURIO_CHARACTERIZE")
 
 
 def _check(name: str, actual: dict, expected: dict | None) -> None:

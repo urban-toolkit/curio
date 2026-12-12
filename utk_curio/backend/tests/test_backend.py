@@ -231,6 +231,56 @@ class TestSandboxTransportErrors(unittest.TestCase):
         # to maxRows by design.
         self.assertEqual(body['timeout_seconds'], 60)
 
+    # ---- The words of a timeout ----------------------------------------------
+
+    @patch("utk_curio.backend.app.execution.sandbox_client._sandbox_session")
+    def test_a_timeout_of_a_call_that_runs_no_node_names_the_call_and_no_node(self, mock_session):
+        """A call of the sandbox that runs no node and gets nothing back in
+        its time says which call did not answer and after how long, and
+        nothing of a node (``sandbox_client.timeout_words``): ``/get`` through
+        its route, whose answer sends no headers, and a store of rows asked
+        directly, whose answer stops on its way."""
+        from urllib3.exceptions import ReadTimeoutError
+
+        from utk_curio.backend.app.execution import sandbox_client
+
+        mock_session.get.side_effect = requests.Timeout("simulated")
+        resp = self.client.get('/get?fileName=art_test_id', headers=self._auth_headers())
+        self.assertEqual(resp.status_code, 504, resp.data)
+        self.assertEqual(resp.get_json()['message'], 'The sandbox did not respond within 300s on /get.')
+
+        stopped = ReadTimeoutError(None, '/artifacts/store', 'Read timed out.')
+        mock_session.post.side_effect = requests.ConnectionError(stopped)
+        with self.assertRaises(sandbox_client.SandboxTransportError) as raised:
+            sandbox_client.sandbox_request('post', '/artifacts/store', label='store', timeout=7)
+        self.assertEqual(raised.exception.status, 504)
+        self.assertEqual(raised.exception.payload, {
+            'error': 'sandbox_timeout',
+            'message': 'The sandbox did not respond within 7s on /artifacts/store.',
+            'path': '/artifacts/store',
+            'timeout_seconds': 7,
+        })
+
+    @patch("utk_curio.backend.app.execution.sandbox_client._sandbox_session")
+    def test_a_node_runs_timeout_says_the_node_is_likely_still_running(self, mock_session):
+        """A node's run, Python's ``/exec`` or JavaScript's ``/execJs``, that
+        gets nothing back in its time says which call did not answer and
+        after how long, that the node is likely still running, and how to
+        trim a large load."""
+        mock_session.post.side_effect = requests.Timeout("simulated")
+        runs = (
+            ('/processPythonCode', {"code": "    return 1", "nodeType": "DATA_LOADING", "input": {}}, '/exec'),
+            ('/processJavaScriptCode', {"code": "return 42;", "nodeType": "JS_COMPUTATION", "input": {}}, '/execJs'),
+        )
+        for route, body, path in runs:
+            resp = self.client.post(route, json=body, headers=self._auth_headers())
+            self.assertEqual(resp.status_code, 504, resp.data)
+            self.assertEqual(resp.get_json()['message'], (
+                f'The sandbox did not respond within 600s on {path}. '
+                'The node is likely still running - check the sandbox log. '
+                'For large data loads, consider trimming columns or rows before returning from the node.'
+            ), path)
+
     # ---- Smoke test: timeout knobs are wired through to requests.post -----
 
     @patch("utk_curio.backend.app.execution.sandbox_client._sandbox_session")

@@ -18,7 +18,7 @@ from utk_curio.sandbox.util.parsers import (
     _json_artifact_rel_path,
     _json_safe_value,
     _read_json_artifact,
-    _write_json_artifact,
+    save_to_duckdb,
 )
 
 
@@ -55,11 +55,17 @@ def test_json_safe_value_scrubs_non_finite():
 
 
 def test_write_json_artifact_emits_strict_valid_json(tmp_path, monkeypatch):
+    from utk_curio.sandbox.util.db import release_connection
+
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
     monkeypatch.setenv("CURIO_SHARED_DATA", "./.curio/data/")
 
     value = [[float("nan"), 39.2, float("inf")], [1.0, float("-inf"), 2.0]]
-    rel_path = _write_json_artifact("art_nan", value)
+    try:
+        save_to_duckdb(value, art_id="art_nan")
+    finally:
+        release_connection()
+    rel_path = _json_artifact_rel_path("art_nan")
 
     # The bytes on disk must be strict-valid JSON (no bare NaN/Infinity tokens).
     full_path = (tmp_path / ".curio" / "data" / rel_path).resolve()

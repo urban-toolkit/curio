@@ -165,9 +165,10 @@ def test_a_publish_copies_the_file_its_check_found_when_a_folder_on_its_path_cha
     client, user_and_token, tmp_path, monkeypatch,
 ):
     """Publish checks the ref's path, and the folder on it changes before the
-    file is counted and copied: the Data Catalog gets the file the check
-    found, under the name the ref's path gives it."""
-    from utk_curio.backend.app.datasets.application import mutations
+    file is counted (the read ``dataset.count`` of the file the check found)
+    and copied: the Data Catalog gets the file the check found, under the
+    name the ref's path gives it."""
+    from utk_curio.backend.app import reads
 
     token = user_and_token[1]
     checked = _file(_catalog(tmp_path, monkeypatch) / "kept" / "trees.csv", TREES)
@@ -175,13 +176,14 @@ def test_a_publish_copies_the_file_its_check_found_when_a_folder_on_its_path_cha
     pid = create_project(client, token, name="A folder that changes")
     _install(client, token, pid, written)
 
-    count_file = mutations.count_file
+    read = reads.read
 
-    def count_after_the_change(path, fmt, **kwargs):
-        change()
-        return count_file(path, fmt, **kwargs)
+    def count_after_the_change(kind, files, *args, **kwargs):
+        if kind == "dataset.count" and [Path(path).resolve() for path in files] == [checked.resolve()]:
+            change()
+        return read(kind, files, *args, **kwargs)
 
-    monkeypatch.setattr(mutations, "count_file", count_after_the_change)
+    monkeypatch.setattr(reads, "read", count_after_the_change)
     published = _publish(client, token, pid)
 
     assert hop.is_symlink(), "the folder on the path did not change before the file was copied"

@@ -11,6 +11,8 @@ from urllib.parse import quote
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+from utk_curio.common import env_flags
+
 # from .utils import (
     # save_workflow_test_screenshot,
     # get_shared_data_dir,
@@ -794,7 +796,7 @@ class TestWorkflowCanvas:
         (``CURIO_WEBGPU_BACKEND=hardware``) passes no SwiftShader flag, so a
         GPU-less host yields a *null* adapter here rather than a software one.
         """
-        if os.environ.get("CURIO_REQUIRE_HARDWARE_WEBGPU") != "1":
+        if not env_flags.flag("CURIO_REQUIRE_HARDWARE_WEBGPU"):
             return
         adapter = diagnostics.get("adapter")
         info = (adapter or {}).get("info") or {}
@@ -1281,7 +1283,7 @@ class TestWorkflowCanvas:
                 f"{os.path.basename(self.spec.filepath)}: the torch nodes {missing} say in no "
                 f"'{DEVICE_COLUMN}' column of their output which device they ran on"
             )
-            if os.environ.get("CURIO_E2E_REQUIRE_CUDA") == "1":
+            if env_flags.flag("CURIO_E2E_REQUIRE_CUDA"):
                 off = {node_id: found for node_id, found in devices.items() if found != ["cuda"]}
                 assert not off, (
                     f"{os.path.basename(self.spec.filepath)}: torch nodes ran on {off}, not cuda, "

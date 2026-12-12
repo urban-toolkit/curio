@@ -211,7 +211,7 @@ class TestParquetWriting(unittest.TestCase):
         frame = pd.DataFrame({"a": [1, 2], "b": ["x", "y"]})
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "out.parquet"
-            codec._write_dataframe_parquet(frame, path)
+            codec._write_dataframe_parquet(frame, path, spill_folder=codec.spill_folder_beside(path))
             self.assertTrue(path.exists())
             pd.testing.assert_frame_equal(pd.read_parquet(path), frame)
 
@@ -248,7 +248,7 @@ class TestParquetWriting(unittest.TestCase):
         })
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "out.parquet"
-            codec._write_dataframe_parquet(frame, path)
+            codec._write_dataframe_parquet(frame, path, spill_folder=codec.spill_folder_beside(path))
             restored = pd.read_parquet(path)
         pd.testing.assert_frame_equal(restored, frame)
         self.assertEqual(
@@ -275,8 +275,8 @@ class TestParquetWriting(unittest.TestCase):
         with_duration = others.assign(trip_time=pd.to_timedelta([60, None, 90], unit="s"))
         with tempfile.TemporaryDirectory() as tmp:
             alone, beside = Path(tmp) / "alone.parquet", Path(tmp) / "beside.parquet"
-            codec._write_dataframe_parquet(others, alone)
-            codec._write_dataframe_parquet(with_duration, beside)
+            codec._write_dataframe_parquet(others, alone, spill_folder=codec.spill_folder_beside(alone))
+            codec._write_dataframe_parquet(with_duration, beside, spill_folder=codec.spill_folder_beside(beside))
             expected = pd.read_parquet(alone)
             restored = pd.read_parquet(beside)
         pd.testing.assert_frame_equal(restored.drop(columns="trip_time"), expected)
@@ -301,7 +301,7 @@ class TestParquetWriting(unittest.TestCase):
         })
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "out.parquet"
-            codec._write_dataframe_parquet(frame, path)
+            codec._write_dataframe_parquet(frame, path, spill_folder=codec.spill_folder_beside(path))
             restored = pd.read_parquet(path)
         self.assertEqual(str(restored["trip_time"].dtype), "timedelta64[us]")
         self.assertEqual(
@@ -327,7 +327,7 @@ class TestParquetWriting(unittest.TestCase):
         })
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "out.parquet"
-            codec._write_dataframe_parquet(frame, path)
+            codec._write_dataframe_parquet(frame, path, spill_folder=codec.spill_folder_beside(path))
             restored = pd.read_parquet(path)
         self.assertEqual(restored["trip_time"].dtype.kind, "m")
         self.assertEqual(
@@ -351,7 +351,7 @@ class TestParquetWriting(unittest.TestCase):
         })
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "out.parquet"
-            codec._write_dataframe_parquet(frame, path)
+            codec._write_dataframe_parquet(frame, path, spill_folder=codec.spill_folder_beside(path))
             restored = pd.read_parquet(path)
         self.assertEqual(restored["trip_time"].dtype.kind, "m")
         self.assertEqual(
@@ -367,7 +367,7 @@ class TestParquetWriting(unittest.TestCase):
         frame = pd.DataFrame({"a": pd.Series(dtype="int64")})
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "empty.parquet"
-            codec._write_dataframe_parquet(frame, path)
+            codec._write_dataframe_parquet(frame, path, spill_folder=codec.spill_folder_beside(path))
             self.assertEqual(len(pd.read_parquet(path)), 0)
 
 
@@ -408,7 +408,7 @@ class TestATablesIndex(unittest.TestCase):
 
         prepared, encoded = codec._prepare_frame_for_parquet(frame)
         path = Path(self.folder) / f"{uuid.uuid4().hex}.parquet"
-        codec._write_dataframe_parquet(prepared, path)
+        codec._write_dataframe_parquet(prepared, path, spill_folder=codec.spill_folder_beside(path))
         return path, encoded
 
     def stored(self, frame):
@@ -494,7 +494,7 @@ class TestATablesIndex(unittest.TestCase):
         frame = pd.DataFrame({"a": [1, 2], "b": ["x", "y"]})
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "out.parquet"
-            codec._write_dataframe_parquet(frame, path)
+            codec._write_dataframe_parquet(frame, path, spill_folder=codec.spill_folder_beside(path))
             schema = pq.read_schema(path)
         self.assertEqual(schema.names, ["a", "b"])
         self.assertNotIn(b"pandas", schema.metadata or {})
@@ -924,7 +924,7 @@ class TestStoredIndexLevels(unittest.TestCase):
         for label, (frame, pandas_writes) in self.shapes().items():
             prepared, _encoded = codec._prepare_frame_for_parquet(frame)
             path = Path(self.folder) / f"{uuid.uuid4().hex}.parquet"
-            codec._write_dataframe_parquet(prepared, path)
+            codec._write_dataframe_parquet(prepared, path, spill_folder=codec.spill_folder_beside(path))
             yield label, "Curio", path
             if pandas_writes:
                 path = Path(self.folder) / f"{uuid.uuid4().hex}.parquet"
@@ -1459,7 +1459,8 @@ class TestParquetWriterFootprint(unittest.TestCase):
             path = Path(tmp) / "out.parquet"
             with unittest.mock.patch.object(duckdb, "connect", spy):
                 codec._write_dataframe_parquet(
-                    frame if frame is not None else pd.DataFrame({"a": [1, 2, 3]}), path
+                    frame if frame is not None else pd.DataFrame({"a": [1, 2, 3]}), path,
+                    spill_folder=codec.spill_folder_beside(path),
                 )
             self.assertTrue(path.exists())
         return seen

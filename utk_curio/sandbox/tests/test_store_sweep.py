@@ -2,10 +2,15 @@
 
 ``parsers.forget_made_before``, behind ``/artifacts/sweep``, deletes what the
 store made before a time that no kept run holds: an artifact with its row, a
-part of a tuple, list or dict output by its whole output's age, and only files
-under ``artifacts/``. A file a remaining row names stays, and a file the Data
-Catalog linked keeps its other name. It also removes what earlier versions
-left at the top of the shared data directory, once that is old too.
+part of a tuple, list or dict output by its whole output's age, and only what
+is under ``artifacts/``. A file a remaining row names stays, and a file the
+Data Catalog linked keeps its other name. It also removes the files at the
+top of the shared data directory that nothing reads there, a table
+``parsers.save_dataset_parquet`` writes among them, once they are old too,
+and a folder DuckDB spilled in beside a table it wrote into the store or at
+the top of the shared data directory, which a process stopped as DuckDB
+wrote leaves, while no other thread holds the store's connection, as a
+table's write does while DuckDB may spill.
 
 Artifacts are written through the real ``save_to_duckdb``, with the time in
 their ids set by hand. A file's age is the later of its own time and the
@@ -19,6 +24,8 @@ import itertools
 import json
 import os
 import secrets
+import shutil
+import threading
 import time
 import unittest.mock
 from pathlib import Path
@@ -28,7 +35,7 @@ import pandas as pd
 
 from utk_curio.common.kept_sessions import new_session_id
 from utk_curio.sandbox.app import app
-from utk_curio.sandbox.util import parsers
+from utk_curio.sandbox.util import codec, parsers
 from utk_curio.sandbox.util.db import get_connection, init_db, release_connection
 
 DAY_MS = 24 * 3600 * 1000
@@ -37,6 +44,8 @@ NOW_MS = int(time.time() * 1000)
 CUTOFF = NOW_MS + 3600 * 1000
 OLD = CUTOFF - DAY_MS
 NEW = CUTOFF + DAY_MS
+#: A file DuckDB 1.5.3 spills in, as its folder holds one.
+SPILL_FILE = "duckdb_temp_storage_DEFAULT-0.tmp"
 
 
 @contextlib.contextmanager
@@ -94,6 +103,26 @@ class TheStoreSweepTestCase(unittest.TestCase):
     def parts(self, parent):
         row = get_connection().execute("SELECT value_json FROM artifacts WHERE id = ?", [parent]).fetchone()
         return list(json.loads(row[0]))
+
+    def spill_folder_left(self, art_id) -> Path:
+        """The folder DuckDB spilled in beside *art_id*'s table, with a file it
+        spilled there, as a process stopped while DuckDB wrote that table
+        leaves it (``codec.spill_folder_beside``)."""
+        folder = Path(codec.spill_folder_beside(self.stored(art_id)))
+        folder.mkdir()
+        (folder / SPILL_FILE).write_bytes(b"spilled")
+        return folder
+
+    def spill_folder_at_the_top_left(self, name) -> Path:
+        """The folder DuckDB spilled in beside *name*, a table saved at the
+        top of the shared data directory (``parsers.save_dataset_parquet``),
+        with a file it spilled there, as a process stopped while DuckDB wrote
+        that table leaves it. *name* may be a table a save wrote here, whose
+        DuckDB made no folder or removed it as it closed."""
+        folder = Path(codec.spill_folder_beside(self.data / name))
+        folder.mkdir(exist_ok=True)
+        (folder / SPILL_FILE).write_bytes(b"spilled")
+        return folder
 
     def test_an_output_made_before_the_time_goes_with_its_file(self):
         old = self.store(self.frame, OLD)
@@ -223,6 +252,28 @@ class TheStoreSweepTestCase(unittest.TestCase):
         self.assertTrue(other.is_file())
         self.assertTrue((self.data / "curio_data.duckdb").is_file())
 
+    def test_a_table_saved_at_the_top_goes_with_its_sidecar_once_its_time_is_past_the_cutoff(self):
+        """What ``parsers.save_dataset_parquet`` writes at the top of the
+        shared data directory, a table and the sidecar that decodes its
+        object columns, is read by nothing there: every reader of a saved
+        output reads the Data Catalog's file. It lives as the store's own
+        files do: it goes once its time is past the cutoff, and one used
+        since stays."""
+        frame = pd.DataFrame({"n": [1, 2], "tags": [{"a": 1}, {"b": 2}]})
+        names = [parsers.save_dataset_parquet(frame, "dataframe") for _ in range(2)]
+        self.assertNotIn(None, names)
+        old, recent = (
+            [self.data / name, self.data / f"{name}{codec.PARQUET_DECODE_SIDECAR_SUFFIX}"] for name in names
+        )
+        for path in recent:
+            used_at(path, NEW)
+        self.assertTrue(all(path.is_file() for path in old + recent))
+
+        parsers.forget_made_before(CUTOFF)
+
+        self.assertEqual([path for path in old if path.exists()], [])
+        self.assertTrue(all(path.is_file() for path in recent))
+
     def test_the_route_sweeps_a_week_back_and_never_the_last_day(self):
         week_ago = NOW_MS - 7 * DAY_MS
         old = self.store(self.frame, week_ago - DAY_MS)
@@ -238,6 +289,141 @@ class TheStoreSweepTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.get_json(), {"forgotten": 1})
         self.assertEqual(self.ids(), {recent})
+
+    def test_a_spill_folder_a_stopped_write_left_goes_whatever_its_age(self):
+        """No write holds it, and its table is not being written: it goes,
+        though its time is past the cutoff, and what the store keeps stays."""
+        kept = self.store(self.frame, NEW)
+        left = used_at(self.spill_folder_left(f"{NEW:013d}_0123abcd"), NEW)
+
+        parsers.forget_made_before(CUTOFF)
+
+        self.assertFalse(left.exists())
+        self.assertEqual(self.ids(), {kept})
+        self.assertTrue(self.stored(kept).is_file())
+
+    def test_the_route_removes_a_spill_folder_a_stopped_write_left(self):
+        """The route holds the store's connection as it sweeps
+        (``holds_duckdb``): that hold is the sweep's own, and the folder goes."""
+        left = self.spill_folder_left(f"{NOW_MS:013d}_0123abcd")
+
+        response = self.client.post("/artifacts/sweep", json={"madeBefore": NOW_MS - 7 * DAY_MS})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(left.exists())
+
+    def test_a_spill_folder_stays_while_a_tables_write_holds_the_stores_connection(self):
+        """A table's write into the store holds the store's connection while
+        DuckDB may spill beside its file (``save_to_duckdb``). While it does,
+        the sweep leaves its spill folder, with what DuckDB spilled there, and
+        the folder a stopped write left too; the write goes on to keep its
+        table. A sweep once it is over removes the folder left."""
+        real_write = parsers._write_dataframe_parquet
+        spilling, swept = threading.Event(), threading.Event()
+        seen = {}
+
+        def write(frame, path, *, spill_folder):
+            # DuckDB makes the folder at its first spill and removes it as it
+            # closes.
+            spill = Path(spill_folder)
+            spill.mkdir()
+            (spill / SPILL_FILE).write_bytes(b"spilling")
+            spilling.set()
+            swept.wait(60)
+            seen["spilled"] = (spill / SPILL_FILE).read_bytes()
+            real_write(frame, path, spill_folder=spill_folder)
+            shutil.rmtree(spill, ignore_errors=True)
+
+        def store():
+            try:
+                seen["id"] = self.store(self.frame, NEW)
+            except BaseException as exc:  # noqa: BLE001 - asserted below
+                seen["error"] = exc
+
+        left = self.spill_folder_left(f"{OLD:013d}_0123abcd")
+        with unittest.mock.patch.object(parsers, "_write_dataframe_parquet", write):
+            writer = threading.Thread(target=store)
+            writer.start()
+            try:
+                self.assertTrue(spilling.wait(60), "the write did not reach its spill")
+                parsers.forget_made_before(CUTOFF)
+                while_writing = sorted(path.name for path in self.artifacts.glob(f"*{codec.SPILL_SUFFIX}"))
+            finally:
+                swept.set()
+                writer.join(60)
+
+        self.assertNotIn("error", seen)
+        self.assertEqual(seen["spilled"], b"spilling")
+        self.assertEqual(while_writing, sorted([left.name, f"{seen['id']}.parquet{codec.SPILL_SUFFIX}"]))
+        self.assertTrue(self.stored(seen["id"]).is_file())
+
+        parsers.forget_made_before(CUTOFF)
+
+        self.assertFalse(left.exists())
+        self.assertEqual(self.ids(), {seen["id"]})
+
+    def test_a_spill_folder_a_stopped_save_left_at_the_top_goes_whatever_its_age(self):
+        """A folder DuckDB spilled in beside a table saved at the top of the
+        shared data directory, named after the table as such a save names it
+        (``parsers.save_dataset_parquet``): no write holds the store's
+        connection, and it goes, though its time is past the cutoff. A folder
+        of another name there stays."""
+        name = parsers.save_dataset_parquet(self.frame, "dataframe")
+        self.assertIsNotNone(name)
+        left = used_at(self.spill_folder_at_the_top_left(name), NEW)
+        other = self.data / f"notes{codec.SPILL_SUFFIX}"
+        other.mkdir()
+
+        parsers.forget_made_before(CUTOFF)
+
+        self.assertFalse(left.exists())
+        self.assertTrue(other.is_dir())
+
+    def test_a_spill_folder_at_the_top_stays_while_a_saves_write_holds_the_stores_connection(self):
+        """A table saved at the top of the shared data directory holds the
+        store's connection while DuckDB may spill beside its file
+        (``parsers.save_dataset_parquet``). While it does, the sweep leaves
+        its spill folder, with what DuckDB spilled there, and the folder a
+        stopped write left too; the save goes on to write its table. A sweep
+        once it is over removes the folder left."""
+        real_write = parsers._write_dataframe_parquet
+        spilling, swept = threading.Event(), threading.Event()
+        seen = {}
+
+        def write(frame, path, *, spill_folder):
+            # DuckDB makes the folder at its first spill and removes it as it
+            # closes.
+            spill = Path(spill_folder)
+            spill.mkdir()
+            (spill / SPILL_FILE).write_bytes(b"spilling")
+            spilling.set()
+            swept.wait(60)
+            seen["spilled"] = (spill / SPILL_FILE).read_bytes()
+            real_write(frame, path, spill_folder=spill_folder)
+            shutil.rmtree(spill, ignore_errors=True)
+
+        def save():
+            seen["name"] = parsers.save_dataset_parquet(self.frame, "dataframe")
+
+        left = self.spill_folder_at_the_top_left(f"{OLD:013d}_0123abcd_output.parquet")
+        with unittest.mock.patch.object(parsers, "_write_dataframe_parquet", write):
+            writer = threading.Thread(target=save)
+            writer.start()
+            try:
+                self.assertTrue(spilling.wait(60), "the write did not reach its spill")
+                parsers.forget_made_before(CUTOFF)
+                while_writing = sorted(path.name for path in self.data.glob(f"*{codec.SPILL_SUFFIX}"))
+            finally:
+                swept.set()
+                writer.join(60)
+
+        self.assertEqual(seen.get("spilled"), b"spilling")
+        self.assertEqual(while_writing, sorted([left.name, f"{seen['name']}{codec.SPILL_SUFFIX}"]))
+        self.assertTrue((self.data / seen["name"]).is_file())
+
+        parsers.forget_made_before(CUTOFF)
+
+        self.assertFalse(left.exists())
 
 
 if __name__ == "__main__":

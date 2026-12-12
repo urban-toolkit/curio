@@ -3,7 +3,9 @@
  * dataset's file (a CSV file's first 64 MiB) comes with no rows, marked
  * `unsupported`, in the words of why. It shows those words, and the pages
  * under it stay, so Previous goes back to the pages that show rows. A first
- * page the preview cannot show says why with no pages under it.
+ * page the preview cannot show says why with no pages under it. A page that
+ * shows no rows, the first while it loads among them, names no range of
+ * them: "Showing no rows of 12" above it, "Showing 0 of 12" by its pages.
  */
 const mockPreview = jest.fn();
 jest.mock("../../services/datasetCatalog", () => ({
@@ -65,6 +67,22 @@ test("a page past what the preview reads says so, and Previous goes back to the 
 
   await screen.findByText("City 1");
   expect(screen.queryByText(PAST)).toBeNull();
+});
+
+test("a page that shows no rows names no range of them", async () => {
+  render(<DatasetTablePreview dataset={DATASET} />);
+  expect(screen.getByText("Showing no rows of 12")).toBeTruthy();
+  await screen.findByText("City 1");
+  expect(screen.getByText("Showing rows 1-6 of 12")).toBeTruthy();
+  expect(screen.getByText("Showing 1-6 of 12")).toBeTruthy();
+
+  await waitFor(() => expect(button("Page 2").disabled).toBe(false));
+  fireEvent.click(button("Page 2"));
+  await screen.findByText(PAST);
+
+  expect(screen.getByText("Showing no rows of 12")).toBeTruthy();
+  expect(screen.getByText("Showing 0 of 12")).toBeTruthy();
+  expect(screen.queryByText(/7-6/)).toBeNull();
 });
 
 test("a first page the preview cannot show says why, with no pages under it", async () => {

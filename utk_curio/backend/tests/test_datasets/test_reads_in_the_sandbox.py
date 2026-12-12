@@ -776,6 +776,58 @@ def test_a_gtfs_table_whose_rows_do_not_convert_fails_in_the_same_words_through_
     assert _reads(sandbox_calls) == [("post", "/read", "discovery.gtfs")] * 3
 
 
+def test_a_gtfs_table_outside_the_reference_is_left_out_only_when_it_does_not_read_as_csv(
+    tmp_path, monkeypatch, sandbox_calls,
+):
+    """A table of a feed that the GTFS reference does not define is left out
+    of the feed's layers when DuckDB cannot read it as CSV, here a quote
+    that never closes. One whose columns DuckDB does not describe for
+    another error, here out of memory, fails the feed in words that name
+    the table and say why, the same with isolation on and off."""
+    import duckdb
+
+    from utk_curio.backend.app.discovery.application import gtfs
+    from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+    from utk_curio.sandbox.reads import gtfs as table_reads
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    tables = _gtfs_tables(tmp_path / "feed")
+    tables["scrawl"] = tmp_path / "feed" / "scrawl.txt"
+    tables["scrawl"].write_text('a,b\n"1,2\n3,4\n', encoding="utf-8")
+    notes = tmp_path / "feed" / "notes.txt"
+    notes.write_text("note\nfirst\n", encoding="utf-8")
+    said = "Out of Memory Error: failed to allocate data of size 256.0 KiB (32.0 MiB/32.0 MiB used)"
+    described = table_reads._columns
+
+    def columns(con, source):
+        found = described(con, source)
+        if list(found) == ["note"]:
+            raise duckdb.OutOfMemoryException(said)
+        return found
+
+    monkeypatch.setattr(table_reads, "_columns", columns)
+
+    def converted(work):
+        work.mkdir()
+        return [layer.name for layer in gtfs.convert(tables, work, account=None)]
+
+    def refused(work):
+        work.mkdir()
+        with pytest.raises(UnsupportedFormatError) as caught:
+            gtfs.convert({**tables, "notes": notes}, work, account=None)
+        return str(caught.value)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    layers, words = converted(tmp_path / "off"), refused(tmp_path / "off-notes")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = converted(tmp_path / "fork"), refused(tmp_path / "fork-notes")
+
+    assert layers == ["stops", "shapes", "routes"]
+    assert words == f"the GTFS feed's notes.txt could not be read ({said})"
+    assert through_the_sandbox == (layers, words)
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.gtfs")] * 7
+
+
 #: A frames collection's metadata table: where each frame was, and its speed.
 FRAMES_TABLE = b"file_name,lat,lon,speed\nf_1.jpg,41.88,-87.63,3\nf_2.jpg,41.89,-87.62,4\n"
 
@@ -2505,9 +2557,11 @@ def test_a_zip_export_the_download_cannot_open_for_a_reason_of_its_own_keeps_its
     client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation,
 ):
     """With isolation on and off, a zip's Export whose download cannot open
-    the zip for a reason of its own, an input or output error, keeps its
+    the zip for a reason of its own, a file it may not open, keeps its
     answer, 500 with the error, and no folder of the zip is left: only an
-    open that cannot be made now answers 503."""
+    open that cannot be made now answers 503, and an input or output error,
+    in the words of the app's last handler
+    (:func:`test_a_zip_export_the_download_cannot_open_for_an_input_or_output_error_answers_503`)."""
     import errno
     import os
     import tempfile
@@ -2518,12 +2572,41 @@ def test_a_zip_export_the_download_cannot_open_for_a_reason_of_its_own_keeps_its
     monkeypatch.setattr(tempfile, "tempdir", str(temp))
     monkeypatch.setenv("CURIO_ISOLATION", isolation)
     download, query = _a_bundle_kept_live(client, token)
-    _zip_export_meets(monkeypatch, "its-send", errno.EIO)
+    _zip_export_meets(monkeypatch, "its-send", errno.EACCES)
 
     res = client.get(download, headers=auth_headers(token), query_string=query)
 
     assert res.status_code == 500, res.get_data(as_text=True)
-    assert res.get_json()["error"].startswith(f"[Errno {errno.EIO}] {os.strerror(errno.EIO)}"), res.get_json()
+    assert res.get_json()["error"].startswith(f"[Errno {errno.EACCES}] {os.strerror(errno.EACCES)}"), res.get_json()
+    assert sorted(path.name for path in temp.glob("curio-export-*")) == []
+
+
+@pytest.mark.parametrize("isolation", ["off", "fork"])
+def test_a_zip_export_the_download_cannot_open_for_an_input_or_output_error_answers_503(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation,
+):
+    """With isolation on and off, a zip's Export whose download cannot open
+    the zip for an input or output error, which no route answers in words
+    of its own, answers 503 in the words of the app's last handler, which
+    say Curio could not finish this now and why, naming no folder, and no
+    folder of the zip is left."""
+    import errno
+    import os
+    import tempfile
+
+    _, bearer = user_and_token
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setenv("CURIO_ISOLATION", isolation)
+    download, query = _a_bundle_kept_live(client, bearer)
+    _zip_export_meets(monkeypatch, "its-send", errno.EIO)
+
+    res = client.get(download, headers=auth_headers(bearer), query_string=query)
+
+    assert (res.status_code, res.get_json()) == (
+        503, {"error": f"Curio could not finish this now: {os.strerror(errno.EIO)}."},
+    ), res.get_data(as_text=True)
     assert sorted(path.name for path in temp.glob("curio-export-*")) == []
 
 

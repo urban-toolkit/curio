@@ -1497,7 +1497,7 @@ class NonFiniteCellsTest(ArrowRouteTestCase):
 
     def test_a_dict_kept_with_a_bare_infinity_goes_as_null(self):
         """A list or dict output kept before its writer scrubbed it
-        (``_write_json_artifact``, 2026-06-23) holds a bare ``Infinity``,
+        (``parsers._json_of``, 2026-06-23) holds a bare ``Infinity``,
         and the route sends a dict as it reads it."""
         import zlib
 

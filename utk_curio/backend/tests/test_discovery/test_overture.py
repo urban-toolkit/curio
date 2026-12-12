@@ -312,6 +312,27 @@ class TestTheService:
         with pytest.raises(ProviderError, match="order Curio does not expect"):
             _service(Swapped()).load(_manifest().resource("buildings"), {"area": AREA}, tmp_path, account=None)
 
+    def test_a_catalog_nested_deeper_than_json_parses_is_refused_in_words(self, tmp_path):
+        """Past about 10,000 levels Python's parser raises RecursionError: the
+        page is refused as the provider's error, as one that is not JSON is."""
+        inner = FixtureDiscoveryTransport(FIXTURES)
+
+        class Deep:
+            calls = inner.calls
+
+            def json_get(self, url, **kwargs):
+                return "[" * 200_000 + "]" * 200_000
+
+            def download(self, *args, **kwargs):
+                return inner.download(*args, **kwargs)
+
+        with pytest.raises(ProviderError) as refused:
+            _service(Deep()).load(_manifest().resource("buildings"), {"area": AREA}, tmp_path, account=None)
+
+        assert str(refused.value) == (
+            "Overture's catalog answered https://stac.overturemaps.org/catalog.json with JSON nested too deep to read"
+        )
+
     def test_an_area_is_needed(self, tmp_path):
         with pytest.raises(DiscoveryError, match="needs an area"):
             _service().load(_manifest().resource("buildings"), {}, tmp_path, account=None)

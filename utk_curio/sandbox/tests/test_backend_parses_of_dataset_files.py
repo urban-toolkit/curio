@@ -174,12 +174,6 @@ ALLOWED = {
         caps=("MAX_ZIP_DIRECTORY_BYTES",),
     ),
     ("backend/app/common/sink_keys.py", "_read"): Parse(1, (CURIO,), "an account's file of saved keys"),
-    ("backend/app/datasets/application/preview.py", "DatasetPreviewService._preview_bundle"): Parse(
-        1, (CURIO,), _BUNDLE_JSON, caps=("MAX_MANIFEST_BYTES",), checked_in=BUNDLE_WRITERS,
-    ),
-    ("backend/app/datasets/application/preview.py", "DatasetPreviewService._preview_bundle_part"): Parse(
-        1, (CURIO,), _BUNDLE_JSON, caps=("MAX_MANIFEST_BYTES",), checked_in=BUNDLE_WRITERS,
-    ),
     ("backend/app/datasets/application/preview.py", "_csv_page.page"): Parse(
         1, (PERSON, NODE), "a CSV dataset's file, a page of its rows", caps=("MAX_CSV_PAGE_BYTES",),
     ),
@@ -201,11 +195,10 @@ ALLOWED = {
     ("backend/app/datasets/domain/manifest.py", "_read_manifest_json"): Parse(
         1, (CURIO,), _MANIFEST, caps=("MAX_DATASET_MANIFEST_BYTES",),
     ),
-    ("backend/app/datasets/infrastructure/file_meta.py", "count_owed"): Parse(
-        1, (CURIO,), "a dataset file's counts, which Curio writes beside it",
-    ),
-    ("backend/app/datasets/infrastructure/file_meta.py", "read_file_meta"): Parse(
-        1, (CURIO,), "a dataset file's counts, which Curio writes beside it",
+    ("backend/app/datasets/infrastructure/file_meta.py", "_counts_sidecar"): Parse(
+        1, (CURIO, PERSON),
+        "a dataset file's counts, which Curio writes beside it, or a file a person put at that path in Workspace data",
+        caps=("MAX_COUNTS_SIDECAR_BYTES",),
     ),
     ("backend/app/datasets/infrastructure/left_out_files.py", "_parse_record"): Parse(
         1, (CURIO,), "the record of the files the pip package leaves out",
@@ -221,9 +214,6 @@ ALLOWED = {
     ),
     ("backend/app/datasets/install/carry.py", "_rows_of"): Parse(
         1, (CURIO,), _INDEX, caps=("DEFAULT_MAX_FILES",), checked_in=INDEX_ROWS,
-    ),
-    ("backend/app/datasets/install/installer.py", "_holds_whole_output"): Parse(
-        1, (CURIO,), _BUNDLE_JSON, caps=("MAX_MANIFEST_BYTES",), checked_in=BUNDLE_WRITERS,
     ),
     ("backend/app/datasets/install/media_grants.py", "_accounts_done"): Parse(
         1, (CURIO,), "the record of the accounts whose grants are made",
@@ -251,7 +241,9 @@ ALLOWED = {
         caps=("MAX_CONFIG_BYTES",),
     ),
     ("backend/app/discovery/domain/manifest.py", "load_source_manifest_from_dir"): Parse(
-        1, (CURIO,), "a Discovery source's manifest.json, which Curio ships",
+        1, (CURIO,),
+        "a Discovery source's manifest.json: one Curio ships, or one the deployment's operator places in "
+        ".curio/discovery/ (storage.instance_root), which no route writes",
     ),
     ("backend/app/discovery/infrastructure/transport.py", "FixtureDiscoveryTransport.__init__"): Parse(
         1, (CURIO,), "the recorded answers a test rig's Discovery Catalog reads",
@@ -262,8 +254,11 @@ ALLOWED = {
     ("backend/app/packages/infrastructure/pip_runner.py", "_remove_one_distribution"): Parse(
         1, (NO_DATASET,), "pip's record of the files of a library it installed",
     ),
-    ("sandbox/util/catalog_helpers.py", "listed_bundle_parts"): Parse(
-        1, (CURIO,), _BUNDLE_JSON, caps=("MAX_MANIFEST_BYTES",), checked_in=BUNDLE_WRITERS,
+    ("sandbox/util/catalog_helpers.py", "read_bundle_json"): Parse(
+        1, (CURIO, PERSON),
+        "a dataset's file named bundle.json, read up to 16 MiB: a bundle's, which Curio writes, or any JSON file a "
+        "person named so",
+        caps=("MAX_MANIFEST_BYTES",),
     ),
     ("sandbox/util/node_runtime.py", "is_curio_package_json"): Parse(
         1, (CURIO,), "the package.json of Curio's Node runtime",

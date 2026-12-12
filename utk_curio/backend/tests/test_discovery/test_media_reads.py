@@ -736,15 +736,16 @@ def test_a_thumbnail_whose_file_cannot_be_looked_up_now_answers_503(
     assert res.get_json() == {"error": f"This file cannot be drawn now: {os.strerror(errno.EMFILE)}"}
 
 
-@pytest.mark.parametrize("error", ("EACCES", "EIO"))
+@pytest.mark.parametrize("error", ("EACCES",))
 def test_a_thumbnail_whose_file_cannot_be_looked_up_for_a_reason_of_its_own_keeps_its_answer(
     client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, error,
 ):
     """With isolation off, a thumbnail of a picture a run derived, whose
     look-up in its media folder meets an error that is not of an open that
-    cannot be made now, a folder it may not open or an input or output
-    error, keeps its answer, 500 in the error's words: only an open that
-    cannot be made now answers 503."""
+    cannot be made now, a folder it may not open, keeps its answer, 500 in
+    the error's words: only an open that cannot be made now answers 503,
+    and an input or output error, in the words of the app's last handler
+    (:func:`test_a_thumbnail_whose_look_up_meets_an_input_or_output_error_answers_503`)."""
     import errno
 
     user, _token = user_and_token
@@ -757,6 +758,28 @@ def test_a_thumbnail_whose_file_cannot_be_looked_up_for_a_reason_of_its_own_keep
 
     assert res.status_code == 500, res.data[:300]
     assert os.strerror(number) in res.get_json()["error"], res.data[:300]
+
+
+def test_a_thumbnail_whose_look_up_meets_an_input_or_output_error_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token,
+):
+    """With isolation off, a thumbnail of a picture a run derived, whose
+    look-up in its media folder meets an input or output error, which no
+    route answers in words of its own, answers 503 in the words of the
+    app's last handler, which say Curio could not finish this now and why,
+    naming no folder."""
+    import errno
+
+    user, _bearer = user_and_token
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    derived = _a_derived_picture(client, auth, discovery_dir, tmp_path / "f", user)
+    _media_walks_meet(monkeypatch, errno.EIO)
+
+    res = client.get(derived["thumbnail"], headers=auth)
+
+    assert (res.status_code, res.get_json()) == (
+        503, {"error": f"Curio could not finish this now: {os.strerror(errno.EIO)}."},
+    ), res.data[:300]
 
 
 #: The backend's walks to a picture a run derived, asked for itself, by how
@@ -805,15 +828,17 @@ def test_a_file_whose_look_up_or_open_cannot_be_made_now_answers_503(
 
 
 @pytest.mark.parametrize("route", ["its-original", "its-link"])
-@pytest.mark.parametrize("error", ("EACCES", "EIO"))
+@pytest.mark.parametrize("error", ("EACCES",))
 def test_a_file_whose_look_up_fails_for_a_reason_of_its_own_keeps_its_answer(
     client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, error, route,
 ):
     """With isolation off, a picture a run derived, asked for itself or for
     a link to it, whose look-up in its media folder meets an error that is
-    not of an open that cannot be made now, a folder it may not open or an
-    input or output error, keeps its answer, 500 in the error's words: only
-    an open that cannot be made now answers 503."""
+    not of an open that cannot be made now, a folder it may not open, keeps
+    its answer, 500 in the error's words: only an open that cannot be made
+    now answers 503, and an input or output error, in the words of the
+    app's last handler
+    (:func:`test_a_file_whose_look_up_meets_an_input_or_output_error_answers_503`)."""
     import errno
 
     user, _token = user_and_token
@@ -826,6 +851,29 @@ def test_a_file_whose_look_up_fails_for_a_reason_of_its_own_keeps_its_answer(
 
     assert res.status_code == 500, res.data[:300]
     assert os.strerror(number) in res.get_json()["error"], res.data[:300]
+
+
+@pytest.mark.parametrize("route", ["its-original", "its-link"])
+def test_a_file_whose_look_up_meets_an_input_or_output_error_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, route,
+):
+    """With isolation off, a picture a run derived, asked for itself or for
+    a link to it, whose look-up in its media folder meets an input or
+    output error, which no route answers in words of its own, answers 503
+    in the words of the app's last handler, which say Curio could not
+    finish this now and why, naming no folder."""
+    import errno
+
+    user, _bearer = user_and_token
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    derived = _a_derived_picture(client, auth, discovery_dir, tmp_path / "f", user)
+    _media_walks_meet(monkeypatch, errno.EIO)
+
+    res = _asked_for_itself(client, auth, derived, route)
+
+    assert (res.status_code, res.get_json()) == (
+        503, {"error": f"Curio could not finish this now: {os.strerror(errno.EIO)}."},
+    ), res.data[:300]
 
 
 def _the_reads_picture_not_written(patched, number) -> None:

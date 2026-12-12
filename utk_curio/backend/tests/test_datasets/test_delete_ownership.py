@@ -258,6 +258,54 @@ def test_an_unpublish_whose_partial_copy_cannot_be_moved_says_why_and_keeps_the_
     assert ((hers / "manifest.json").is_file(), sorted(os.listdir(hers / "data"))) == (True, [])
 
 
+#: The errors a move that sets her folder aside meets, by name, and what an
+#: unpublish that meets one answers: no room on the disk or within her quota,
+#: and an input or output error, 503; any other error, 500.
+SET_ASIDE_REFUSALS = [("ENOSPC", 503), ("EDQUOT", 503), ("EIO", 503), ("EACCES", 500)]
+
+
+@pytest.mark.parametrize(("name", "status"), SET_ASIDE_REFUSALS, ids=[name for name, _status in SET_ASIDE_REFUSALS])
+def test_an_unpublish_whose_set_aside_of_her_folder_fails_says_why_and_keeps_the_entry(
+    app, db, client, catalog_root, monkeypatch, name, status,
+):
+    """alice unpublishes a dataset she published while her copy of it is cut
+    short, its manifest with no data file, and the move that sets her folder
+    aside for the entry's copy fails: the unpublish answers 503 where no room
+    on the disk or within her quota, or an input or output error, stopped it,
+    and 500 for any other error, in words that say why. The entry and her
+    folder stay as they were, and nothing of hers is set aside."""
+    import errno
+    import os
+    import shutil
+
+    number = getattr(errno, name)
+    alice = _make_user(db, "alice", "alice-tok")
+    dataset_id = "computed.not-set-aside"
+    pub_dir = _publish_dir(catalog_root, dataset_id, publisher=str(alice))
+    hers = _hers(alice, dataset_id)
+    (hers / "data").mkdir(parents=True)
+    shutil.copy2(pub_dir / "manifest.json", hers / "manifest.json")
+    real_replace = os.replace
+    refused = []
+
+    def replace(source, target, *args, **kwargs):
+        if not refused and Path(source) == hers and Path(target).name.endswith(".aside"):
+            refused.append(Path(target).name)
+            raise OSError(number, os.strerror(number), str(source))
+        return real_replace(source, target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+
+    said = _unpublished(client, dataset_id)
+
+    assert (len(refused), said) == (
+        1, (status, f"The files of Owned dataset could not be copied: {os.strerror(number)}."),
+    ), refused
+    assert (pub_dir / "manifest.json").is_file(), "the entry went with no whole copy in her store"
+    assert ((hers / "manifest.json").is_file(), sorted(os.listdir(hers / "data"))) == (True, [])
+    assert _left_of(alice, dataset_id) == [f"{dataset_id}@1"]
+
+
 def test_an_unpublish_whose_copy_fails_for_any_reason_says_why_and_keeps_the_entry(
     app, db, client, catalog_root, monkeypatch,
 ):
