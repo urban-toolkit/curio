@@ -40,6 +40,7 @@ import hashlib
 import json
 import os
 import stat
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -210,13 +211,31 @@ _HOLDS = frozenset({
 })
 #: What writes the record of what a take-back left.
 _WRITERS = frozenset({"note_libraries", "note_overlay"})
-#: Each ``try`` of the feature that takes such a hold and has a handler that
-#: goes on, by module, function and the holds it takes, with why that leaves
-#: nothing behind for good.
+#: Each ``try`` of the feature that takes such a hold, itself or through a
+#: function of the feature that takes one (:func:`_holders`), and has a
+#: handler that goes on, by module, function and the holds it takes, with
+#: why that leaves nothing behind for good.
 _LISTED = {
-    ("application/guest_packages.py", "_take_off", frozenset({"holding_for_a_take_back"})):
-        "a removal that takes its hold before it changes anything: when it cannot be taken, the copy, its "
+    ("application/guest_packages.py", "add_guest_packages", frozenset({"_give"})):
+        "an add of a guest package, whose libraries are the launcher's: a failed add takes back the copies it "
+        "made before it raises (store_install._copy_from_catalog), and while one package cannot be given the "
+        "start takes nothing off",
+    ("application/guest_packages.py", "_take_off", frozenset({"holding_for_a_take_back", "take_back_copy"})):
+        "a removal that takes its holds before it changes anything: when one cannot be taken, the copy, its "
         "libraries and its defaults entry stay for the next start's take-off",
+    ("application/libraries.py", "give_way_after_a_removal", frozenset({"give_way_to_the_image"})):
+        "a give-way after a removal: what it could not take out stays in front of the image's copies, and the "
+        "next start gives way",
+    ("application/model_downloads.py", "install_downloaded_model_deps", frozenset({"bring_needed_packages"})):
+        "an add of the packages a downloaded model needs: a failed add takes back the copies it made before it "
+        "raises (store_install._copy_from_catalog), each with its libraries or their entry in the record, and "
+        "the failure is reported",
+    ("application/model_downloads.py", "upgrade_downloaded_models", frozenset({"bring_needed_packages"})):
+        "an add of the packages a model's node needs: a failed add takes back the copies it made before it "
+        "raises, and the model stays as it was downloaded",
+    ("application/provisioning.py", "provision_declared_deps", frozenset({"provision_python_deps"})):
+        "an install of a package's libraries, reported rather than raised: the package stays in the store, and "
+        "its removal takes back what the install put in place",
     ("application/prune.py", "prune_unreferenced_packages", frozenset({"holding_for_a_take_back"})):
         "a removal that takes its hold before it changes anything: the candidates with libraries stay whole "
         "for a later removal, and those with none have nothing to take back",
@@ -246,51 +265,227 @@ def _own(statements):
     return found
 
 
+def _named(call: ast.Call) -> str | None:
+    """The name *call* calls, by its last part; None for a call of anything
+    but a name or an attribute."""
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return None
+
+
 def _calls(statements) -> set[str]:
     """The names *statements* call, by their last part."""
-    return {
-        node.func.id if isinstance(node.func, ast.Name) else node.func.attr
-        for node in _own(statements)
-        if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute))
-    }
+    return {_named(node) for node in _own(statements) if isinstance(node, ast.Call)} - {None}
+
+
+def _raises(statements) -> bool:
+    """Whether *statements*, a handler's, always end in a raise: the last is
+    a ``raise``, or an ``if`` each of whose branches always ends in one. A
+    raise under a condition lets the handler go on."""
+    if not statements:
+        return False
+    last = statements[-1]
+    if isinstance(last, ast.If):
+        return _raises(last.body) and _raises(last.orelse)
+    return isinstance(last, ast.Raise)
+
+
+def _leaving(statements) -> set[str]:
+    """The names *statements* call where a failure of the call leaves them:
+    outside each ``try``, but in the body of one each of whose handlers
+    raises (:func:`_raises`)."""
+    found, stack = set(), list(statements)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(node, ast.Try) and not all(_raises(handler.body) for handler in node.handlers):
+            stack.extend([*(each for handler in node.handlers for each in handler.body), *node.orelse,
+                          *node.finalbody])
+            continue
+        if isinstance(node, ast.Call):
+            found.add(_named(node))
+        stack.extend(ast.iter_child_nodes(node))
+    return found - {None}
+
+
+def _holders(functions) -> set[str]:
+    """The names that take a hold of :data:`_HOLDS`: those, each function of
+    *functions* that calls one where its failure leaves the function
+    (:func:`_leaving`), each that calls such a function so, and so on."""
+    holders = set(_HOLDS)
+    while True:
+        more = {function.name for _module, function in functions
+                if function.name not in holders and _leaving(function.body) & holders}
+        if not more:
+            return holders
+        holders |= more
+
+
+def _scan(sources: dict[str, str]):
+    """The ``try`` statements of the modules *sources* holds, by module, that
+    take a hold, themselves or through a function there that takes one
+    (:func:`_holders`). Answers the lines of their handlers that go on,
+    neither always raising (:func:`_raises`) nor writing the record of what
+    a take-back left, by module, function and the holds their ``try`` takes;
+    and the writers of that record such handlers call, by module and
+    function."""
+    functions = [
+        (module, node)
+        for module, source in sorted(sources.items())
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    holders = _holders(functions)
+    goes_on: dict[tuple[str, str, frozenset], list[int]] = {}
+    written: dict[tuple[str, str], set[str]] = {}
+    for module, function in functions:
+        for node in _own(function.body):
+            if not isinstance(node, ast.Try):
+                continue
+            holds = frozenset(_calls(node.body) & holders)
+            if not holds:
+                continue
+            for handler in node.handlers:
+                writes = _calls(handler.body) & _WRITERS
+                written.setdefault((module, function.name), set()).update(writes)
+                if not (_raises(handler.body) or writes):
+                    goes_on.setdefault((module, function.name, holds), []).append(handler.lineno)
+    return goes_on, written
+
+
+def _feature_sources() -> dict[str, str]:
+    """The source of each module of the packages feature, by its path in the
+    feature."""
+    from utk_curio.backend.app import packages
+
+    feature = Path(packages.__file__).parent
+    return {path.relative_to(feature).as_posix(): path.read_text(encoding="utf-8")
+            for path in sorted(feature.rglob("*.py"))}
+
+
+#: The module the scan's forms are checked in: helpers, then ``f``, whose
+#: body is the form.
+_FORM_SOURCE = (
+    "def _takes_it(key):\n"
+    "    with holding_tree(key):\n"
+    "        pass\n"
+    "\n"
+    "def _takes_it_through_another(key):\n"
+    "    return _takes_it(key)\n"
+    "\n"
+    "def _raises_again(key):\n"
+    "    try:\n"
+    "        with holding_tree(key):\n"
+    "            pass\n"
+    "    except OSError:\n"
+    "        log.warning('could not lock %s', key)\n"
+    "        raise\n"
+    "\n"
+    "def _records_it(key):\n"
+    "    try:\n"
+    "        with holding_tree(key):\n"
+    "            pass\n"
+    "    except OSError:\n"
+    "        left_behind.note_overlay(key, 'ai.test.form@1')\n"
+    "\n"
+    "def f(key, held, why):\n"
+)
+
+#: A ``try`` of ``f`` that takes the hold itself, before its handlers.
+_TAKES = "try:\n    with holding_tree(key):\n        pass\n"
+
+#: Each way a handler of a ``try`` that takes a hold goes on, as the body
+#: of ``f``, with the holds the scan finds that ``try`` takes.
+_GOES_ON = {
+    "it-logs": (_TAKES + "except OSError:\n    log.warning('could not lock %s', key)\n", {"holding_tree"}),
+    "it-raises-under-a-condition": (
+        _TAKES + "except OSError:\n    if why:\n        raise\n    log.warning('could not lock %s', key)\n",
+        {"holding_tree"}),
+    "it-ends-in-a-raise-under-a-condition": (
+        _TAKES + "except OSError:\n    log.warning('could not lock %s', key)\n    if why:\n        raise\n",
+        {"holding_tree"}),
+    "one-handler-of-two": (
+        _TAKES + "except ValueError:\n    raise\nexcept OSError:\n    log.warning('could not lock %s', key)\n",
+        {"holding_tree"}),
+    "the-hold-called-on-a-module": (
+        "try:\n    held.enter_context(pip_runner.holding_tree(key))\n"
+        "except OSError:\n    log.warning('could not lock %s', key)\n",
+        {"holding_tree"}),
+    "a-helper-takes-it": (
+        "try:\n    _takes_it(key)\nexcept OSError:\n    log.warning('could not lock %s', key)\n",
+        {"_takes_it"}),
+    "a-helper-of-a-helper-takes-it": (
+        "try:\n    _takes_it_through_another(key)\nexcept OSError:\n    log.warning('could not lock %s', key)\n",
+        {"_takes_it_through_another"}),
+    "a-helper-takes-it-and-raises-again": (
+        "try:\n    _raises_again(key)\nexcept OSError:\n    log.warning('could not lock %s', key)\n",
+        {"_raises_again"}),
+}
+
+#: Each way through, in which the scan finds nothing, as the body of ``f``.
+_THROUGH = {
+    "it-raises": _TAKES + "except OSError:\n    log.warning('could not lock %s', key)\n    raise\n",
+    "it-raises-another-error": _TAKES + "except OSError as exc:\n    raise RuntimeError('could not lock') from exc\n",
+    "each-branch-raises": (
+        _TAKES + "except OSError:\n    if why:\n        raise\n"
+        "    else:\n        raise RuntimeError('could not lock')\n"),
+    "it-records-what-it-leaves": (
+        _TAKES + "except OSError:\n    left_behind.note_libraries(key, ['lib'], in_tree=True)\n"),
+    "a-helper-records-what-it-leaves": (
+        "try:\n    _records_it(key)\nexcept OSError:\n    log.warning('could not record %s', key)\n"),
+    "the-hold-outside-the-try": (
+        "with holding_tree(key):\n    try:\n        pass\n"
+        "    except OSError:\n        log.warning('could not write')\n"),
+}
+
+
+def _form(form: str) -> set[tuple[str, frozenset]]:
+    """What the scan finds of *form*, the body of ``f`` in
+    :data:`_FORM_SOURCE`: each function, with the holds of its ``try``, a
+    handler of which goes on."""
+    goes_on, _written = _scan({"form.py": _FORM_SOURCE + textwrap.indent(form, "    ")})
+    return {(function, holds) for (_module, function, holds) in goes_on}
 
 
 class TestEveryHoldATakeBackCannotTake:
     """The guard: in the packages feature, each ``try`` that takes a hold a
-    take-back takes either raises from each handler, or writes the record of
-    what a take-back left (``note_libraries``, ``note_overlay``), or is one
-    listed with why it leaves nothing behind (:data:`_LISTED`). A handler
-    that logs a lock it could not take and goes on leaves what it would take
-    back behind for good."""
+    take-back takes, itself or through a function of the feature that takes
+    one where its failure leaves it (:func:`_holders`), either raises from
+    each handler, a raise under a condition counting as none, or writes the
+    record of what a take-back left (``note_libraries``, ``note_overlay``),
+    or is one listed with why it leaves nothing behind (:data:`_LISTED`). A
+    handler that logs a lock it could not take and goes on leaves what it
+    would take back behind for good. The scan's own tests check it on each
+    way a handler goes on and each way through."""
 
     def test_no_handler_logs_and_goes_on(self):
-        from utk_curio.backend.app import packages
+        goes_on, written = _scan(_feature_sources())
 
-        feature = Path(packages.__file__).parent
-        silent: list[str] = []
-        written: dict[tuple[str, str], set[str]] = {}
-        for path in sorted(feature.rglob("*.py")):
-            module = path.relative_to(feature).as_posix()
-            for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                for node in _own(function.body):
-                    holds = _calls(node.body) & _HOLDS if isinstance(node, ast.Try) else set()
-                    if not holds:
-                        continue
-                    for handler in node.handlers:
-                        writes = _calls(handler.body) & _WRITERS
-                        written.setdefault((module, function.name), set()).update(writes)
-                        raises = any(isinstance(each, ast.Raise) for each in _own(handler.body))
-                        if not (raises or writes or (module, function.name, frozenset(holds)) in _LISTED):
-                            silent.append(f"{module}:{handler.lineno} {function.name} ({sorted(holds)})")
-
-        assert not silent, (
+        unlisted = sorted(f"{module}:{lines} {function} ({sorted(holds)})"
+                          for (module, function, holds), lines in goes_on.items()
+                          if (module, function, holds) not in _LISTED)
+        assert not unlisted, (
             "these handlers catch a hold a take-back could not take and go on without writing what it left "
-            f"into the record (left_behind.note_libraries, note_overlay): {silent}")
+            f"into the record (left_behind.note_libraries, note_overlay): {unlisted}")
+        stale = sorted(f"{module} {function} ({sorted(holds)})"
+                       for module, function, holds in set(_LISTED) - set(goes_on))
+        assert not stale, f"listed, and no longer found: {stale}"
         for (module, name), writer in _THE_REACH.items():
             assert writer in written.get((module, name), set()), (
                 f"{module}'s {name}, a take-back the record names as its reach, no longer writes it ({writer})")
+
+    @pytest.mark.parametrize("form", list(_GOES_ON))
+    def test_the_scan_finds_each_way_a_handler_goes_on(self, form):
+        source, holds = _GOES_ON[form]
+
+        assert _form(source) == {("f", frozenset(holds))}
+
+    @pytest.mark.parametrize("form", list(_THROUGH))
+    def test_the_scan_finds_nothing_where_each_handler_raises_or_records_what_it_leaves(self, form):
+        assert _form(_THROUGH[form]) == set()
 
     def test_the_reach_is_the_one_the_record_names(self):
         for module, name in _THE_REACH:
