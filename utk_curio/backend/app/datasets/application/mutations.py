@@ -1369,9 +1369,9 @@ class CatalogMutations:
         installed), is there and whole: its manifest loads and names a data
         file it holds. It is looked at under the folder's install lock,
         which a copy into the folder holds, with its take-back, from before
-        it makes the folder (an upload's and an output's that names no node
-        take none, ``installer._install_imported``,
-        ``installer.install_computed_file``): a folder found whole there is
+        it makes the folder, as an add of an output that names no node does
+        (``installer.install_computed_file``; an upload's takes none,
+        ``installer._install_imported``): a folder found whole there is
         no take-back's to remove, and the add lists it once the lock is let
         go. A caller that holds the lock already, *held* the folders of the
         install locks it holds (``installer.install_locks``), has it looked

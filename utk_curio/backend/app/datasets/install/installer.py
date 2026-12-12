@@ -853,6 +853,15 @@ def install_computed_file(
     read now refuse the install, 503, and an install that fails keeps
     nothing
     (``test_an_output_that_names_no_node_is_installed_with_its_record``).
+    The same rows added again with another decode sidecar go in over the
+    output the folder holds, in place, as a node's new output does: each old
+    file stays until its new one moves in, so a reader finds the dataset at
+    every step, and an add that fails puts each one back
+    (``test_an_output_that_names_no_node_added_again_with_another_decode_sidecar_is_there_at_every_step``,
+    ``test_an_output_that_names_no_node_added_again_with_another_decode_sidecar_that_fails_keeps_the_old_one_whole``).
+    An add reads the folder and installs under the folder's install lock
+    (:func:`output_install_lock`), as a node's install does, so two adds of
+    the same rows do not interleave.
 
     .. deprecated::
         Prefer :func:`install_computed_file_for_node` which keys the dataset
@@ -864,71 +873,86 @@ def install_computed_file(
 
     dest = dataset_dir(user_key, dir_name)
 
-    # Fast path: already fully installed and no replacement requested. An add
-    # that brings another decode sidecar installs the output again, with the
-    # record of the runs' folders its rows name read with that sidecar
-    # (test_an_output_that_names_no_node_added_again_with_another_decode_sidecar_goes_in_with_it).
-    if dest.exists() and not replace:
-        try:
-            manifest = load_dataset_manifest(dest)
-            data = dest / manifest.data_file
-            if data.is_file() and (decode_sidecar is None or decode_sidecar_beside(data) == decode_sidecar):
-                return _index(
-                    user_key,
-                    InstallResult(manifest=manifest, dest=dest, replaced=False),
+    with output_install_lock(dest):
+        # Fast path: already fully installed and no replacement requested.
+        held = None
+        if dest.exists() and not replace:
+            try:
+                manifest = load_dataset_manifest(dest)
+                if (dest / manifest.data_file).is_file():
+                    held = manifest
+            except ManifestError:
+                logger.debug(
+                    "Corrupt or incomplete prior install at %s; reinstalling",
+                    dest,
+                    exc_info=True,
                 )
-        except ManifestError:
-            # Corrupt or incomplete prior install; remove and reinstall below.
-            logger.debug(
-                "Corrupt or incomplete prior install at %s; reinstalling",
-                dest,
-                exc_info=True,
+            if held is None:
+                # Corrupt or incomplete prior install, which holds no output a
+                # reader finds: remove it and reinstall below.
+                shutil.rmtree(dest, ignore_errors=True)
+        if held is not None and (
+            decode_sidecar is None or decode_sidecar_beside(dest / held.data_file) == decode_sidecar
+        ):
+            result = InstallResult(manifest=held, dest=dest, replaced=False)
+        else:
+            safe_filename = _validate_store_filename(safe_filename)
+            data_path = dest / "data" / safe_filename
+
+            now = _dated_now()
+            display_title = title or title_from_filename(safe_filename)
+            manifest_obj = DatasetManifest(
+                id=dataset_id,
+                name=display_title,
+                version="1.0.0",
+                format=fmt,
+                description=f"{fmt.upper()} dataset computed by a dataflow node.",
+                publisher="User",
+                license="",
+                tags=[fmt, "computed"],
+                data_file=f"data/{safe_filename}",
+                major=1,
+                source_label="Computed",
+                created_at=now,
+                updated_at=now,
+                row_count=None,
+                feature_count=None,
+                schema=None,
             )
-        shutil.rmtree(dest, ignore_errors=True)
+            from utk_curio.backend.app.datasets.install import media_records
+            from utk_curio.backend.app.datasets.install.take_back import taken_back_if_it_fails
+            from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
-    safe_filename = _validate_store_filename(safe_filename)
-    data_path = dest / "data" / safe_filename
+            # An add that brings another decode sidecar installs the output
+            # again, with the record of the runs' folders its rows name read
+            # with that sidecar
+            # (test_an_output_that_names_no_node_added_again_with_another_decode_sidecar_goes_in_with_it),
+            # beside the one the folder holds, as a node's new output goes in
+            # (install_computed_file_for_node): a file of a name the folder
+            # holds is written under a name of its own and moved over the old
+            # one once the manifest, replaced whole, names the new output, and
+            # an add that fails puts back each old file it moved over.
+            with taken_back_if_it_fails(dest) as written:
+                target = written.beside(data_path, _decode_sidecar_path)
+                write_whole(target, lambda partial: partial.write_bytes(file_bytes))
+                written.note(_decode_sidecar_path(target))
+                write_decode_sidecar(target, decode_sidecar)
+                # Read with its decode sidecar, which names its columns of JSON.
+                record = written.held_back(media_records.record_path(data_path))
+                written.open_once_done(data_path, media_records.write_record(target, at=record))
+                replace_manifest(manifest_obj, dest)
 
-    now = _dated_now()
-    display_title = title or title_from_filename(safe_filename)
-    manifest_obj = DatasetManifest(
-        id=dataset_id,
-        name=display_title,
-        version="1.0.0",
-        format=fmt,
-        description=f"{fmt.upper()} dataset computed by a dataflow node.",
-        publisher="User",
-        license="",
-        tags=[fmt, "computed"],
-        data_file=f"data/{safe_filename}",
-        major=1,
-        source_label="Computed",
-        created_at=now,
-        updated_at=now,
-        row_count=None,
-        feature_count=None,
-        schema=None,
-    )
-    from utk_curio.backend.app.datasets.install import media_records
-    from utk_curio.backend.app.datasets.install.take_back import taken_back_if_it_fails
+            try:
+                manifest = load_dataset_manifest(dest)
+            except ManifestError as exc:
+                shutil.rmtree(dest, ignore_errors=True)
+                raise InstallerError(f"Failed to create computed dataset manifest: {exc}") from exc
+            # What the output the folder held left under other names goes once
+            # the manifest names the new one.
+            drop_other_files(dest, [data_path, *files_read_beside(data_path)])
+            result = InstallResult(manifest=manifest, dest=dest, replaced=True)
 
-    with taken_back_if_it_fails(dest) as written:
-        target = written.beside(data_path, _decode_sidecar_path)
-        write_whole(target, lambda partial: partial.write_bytes(file_bytes))
-        written.note(_decode_sidecar_path(target))
-        write_decode_sidecar(target, decode_sidecar)
-        # Read with its decode sidecar, which names its columns of JSON.
-        record = written.held_back(media_records.record_path(data_path))
-        written.open_once_done(data_path, media_records.write_record(target, at=record))
-        write_manifest(manifest_obj, dest)
-
-    try:
-        manifest = load_dataset_manifest(dest)
-    except ManifestError as exc:
-        shutil.rmtree(dest, ignore_errors=True)
-        raise InstallerError(f"Failed to create computed dataset manifest: {exc}") from exc
-
-    return _index(user_key, InstallResult(manifest=manifest, dest=dest, replaced=True))
+    return _index(user_key, result)
 
 
 def install_imported_file(

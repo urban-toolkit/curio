@@ -310,7 +310,7 @@ ALLOWED = {
         "copied after its data file, whose copy a full disk fails first (publish, publish-again)",
     ),
     ("datasets/install/installer.py", "install_computed_file"): Site(
-        {"write_manifest": 1}, "the manifest of a node's output, in its own account's store", NODE_OUTPUT,
+        {"replace_manifest": 1}, "the manifest of a node's output, in its own account's store", NODE_OUTPUT,
     ),
     ("datasets/install/installer.py", "install_computed_file_for_node"): Site(
         {"installer._link_or_copy": 1, "replace_manifest": 1},

@@ -829,3 +829,123 @@ def test_the_record_of_a_compressed_json_output_names_the_runs_folders_its_rows_
 
     assert media_records.write_record(data) == {RUN}
     assert json.loads(media_records.record_path(data).read_text(encoding="utf-8")) == {"folders": [RUN]}
+
+
+@pytest.mark.parametrize("fails", ["as-its-rows-are-read", "as-its-record-moves-into-place"])
+def test_an_output_that_names_no_node_added_again_with_another_decode_sidecar_that_fails_keeps_the_old_one_whole(
+    app, monkeypatch, fails,
+):
+    """The same rows of an output that names no node, added again with
+    another decode sidecar, and the add fails: as its rows are read, an
+    error that says nothing of them, out of open files, which refuses it,
+    503; or as its record moves into place, an input or output error, once
+    its data file, its sidecar and its manifest are in place. The dataset is
+    as it was, its data file, sidecar, record and manifest byte for byte,
+    with nothing else."""
+    import errno
+    import os
+
+    from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.sandbox.reads import ReadRefused
+
+    file_bytes = _rows_naming(RUN)
+    first = installer_module.install_computed_file(
+        USER, file_bytes, "rows.parquet", "parquet", decode_sidecar=OLD_SIDECAR,
+    )
+    dest = first.dest
+    data = dest / first.manifest.data_file
+    record = media_records.record_path(data)
+    before = _entries_in(dest)
+    assert {dest / "manifest.json", data, installer_module._decode_sidecar_path(data), record} <= set(before), sorted(
+        before
+    )
+    moved = []
+    if fails == "as-its-rows-are-read":
+        monkeypatch.setattr(media_records, "_refs_in_parquet", _out_of_open_files)
+        raised = ReadRefused
+    else:
+        replacing = os.replace
+
+        def replace(source, target, *args, **kwargs):
+            if not moved and Path(target) == record and Path(source).name.startswith("."):
+                moved.append(Path(source).name)
+                raise OSError(errno.EIO, os.strerror(errno.EIO))
+            return replacing(source, target, *args, **kwargs)
+
+        monkeypatch.setattr(os, "replace", replace)
+        raised = OSError
+
+    with pytest.raises(raised) as failed:
+        installer_module.install_computed_file(
+            USER, file_bytes, "rows.parquet", "parquet", decode_sidecar=NEW_SIDECAR,
+        )
+
+    if raised is ReadRefused:
+        assert failed.value.status == 503, failed.value
+    else:
+        assert moved, "the add's record never moved into place"
+    after = _entries_in(dest)
+    assert after == before, (
+        f"the add that failed left the old dataset gone or changed: it holds {sorted(after)}, changed "
+        f"{sorted(path for path in before if after.get(path) != before[path])}"
+    )
+
+
+def test_an_output_that_names_no_node_added_again_with_another_decode_sidecar_is_there_at_every_step(
+    app, monkeypatch,
+):
+    """The same rows of an output that names no node, added again with
+    another decode sidecar, go in over the dataset in place, under its
+    folder's install lock. At every step the add takes, as it reads the
+    folder, writes its files and its record, replaces its manifest and moves
+    each file into place, a reader finds the dataset's manifest and the data
+    file it names, and the add holds the lock. Then the dataset holds the
+    new sidecar, the record read with it and the output's files alone."""
+    import os
+
+    from utk_curio.backend.app.common import file_locks
+    from utk_curio.backend.app.datasets.install import media_records
+
+    file_bytes = _rows_naming(RUN)
+    first = installer_module.install_computed_file(
+        USER, file_bytes, "rows.parquet", "parquet", decode_sidecar=OLD_SIDECAR,
+    )
+    dest = first.dest
+    data = dest / first.manifest.data_file
+    dataset = _whole_output(dest)
+    assert dataset == {first.manifest.data_file: file_bytes}, dataset
+    lock = dest.parent / f".{dest.name}.install.lock"
+    steps = []
+
+    def noting(module, name: str, taken=lambda *_args: True) -> None:
+        """Have *module*.*name* note, each time the add calls it for a step
+        *taken* says is the add's, what a reader finds and whether the add
+        holds the lock, then do what it does."""
+        real = getattr(module, name)
+
+        def noted(*args, **kwargs):
+            if taken(*args):
+                steps.append((name, _whole_output(dest), file_locks.is_held(lock)))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, noted)
+
+    noting(installer_module, "load_dataset_manifest")
+    noting(media_records, "write_record")
+    noting(os, "replace", lambda _source, target, *_rest: Path(target).parent in (dest, data.parent))
+
+    installer_module.install_computed_file(
+        USER, file_bytes, "rows.parquet", "parquet", decode_sidecar=NEW_SIDECAR,
+    )
+
+    names = [name for name, _found, _held in steps]
+    assert "write_record" in names and names.count("replace") >= 3, names
+    assert [name for name, found, _held in steps if found != dataset] == [], (
+        f"a reader found no dataset at these steps of the add, of {names}"
+    )
+    assert [name for name, _found, held in steps if not held] == [], (
+        f"the add did not hold the folder's install lock at these steps, of {names}"
+    )
+    assert installer_module.decode_sidecar_beside(data) == NEW_SIDECAR
+    assert json.loads(media_records.record_path(data).read_text(encoding="utf-8")) == {"folders": [RUN]}
+    assert {file.resolve() for file in _files_in(dest)} == _files_of_the_output(dest)
