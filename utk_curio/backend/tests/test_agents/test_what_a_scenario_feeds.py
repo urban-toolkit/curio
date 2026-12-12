@@ -20,8 +20,15 @@ node someone removed while the plan landed is never named among what a
 scenario feeds. scenario.duplicate's result says it of the copy, which feeds
 none.
 
-On main no result says what a scenario feeds, so each test fails there on its
-own assertion.
+The rest of a plan's result and its card read that dataflow too: the result
+says a scenario the plan saved joined a set whose outcomes it feeds only
+while it still feeds them, and the Topology verdict and the card's checks
+report no cycle through a node someone removed while the plan landed. A plan
+stopped that way says so in a sentence of its own.
+
+On main no result says what a scenario feeds, and a plan's result and card
+read the spec of its last step, so each test fails there on its own
+assertion.
 """
 from __future__ import annotations
 
@@ -31,6 +38,7 @@ from utk_curio.backend.tests.test_agents.test_agent_changes import (
     DFB,
     _ask,
     _by_id,
+    _edges,
     _nodes,
     _note,
     _person_writes,
@@ -104,6 +112,27 @@ def _said_before_the_verdict(said: str, result: str) -> None:
     """*said* is in *result*, before the Topology verdict that ends it."""
     assert said in result, result
     assert result.index(said) < result.index("Topology:"), result
+
+
+def _person_writes_before_the_plans_last_write(monkeypatch, user, change) -> list:
+    """The person's *change* (``_person_writes``), made once, just before the
+    plan's last write: its connections write, the one write that passes both
+    a point and a hook for dropped connections (scenario.duplicate's passes
+    the hook alone). The person's own write comes through here too, after
+    the first. Answers the projects it was made on, as it is made."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    real_write = dataflow_docs.write
+    made: list = []
+
+    def write(user_key, project_id, spec, actor, **kwargs):
+        if not made and "on_dropped" in kwargs and "point" in kwargs:
+            made.append(project_id)
+            _person_writes(user, project_id, change)
+        return real_write(user_key, project_id, spec, actor, **kwargs)
+
+    monkeypatch.setattr(dataflow_docs, "write", write)
+    return made
 
 
 class TestAPlansResultSaysWhatEachScenarioFeeds:
@@ -253,23 +282,8 @@ class TestWhichScenariosAndNodesAPlansResultNames:
         what a scenario feeds: the copy feeds the plot through the day alone,
         and each shipped scenario, whose feeds the removal changed, the 6
         shared outcomes left."""
-        from utk_curio.backend.app.collaboration import dataflow_docs
-
         user, token = user_and_token
-        real_write = dataflow_docs.write
-        removed: list = []
-
-        def write(user_key, project_id, spec, actor, **kwargs):
-            # The plan's connections write, the one write that passes both a
-            # point and a hook for dropped connections (scenario.duplicate's
-            # passes the hook alone). Once, and before that write: the
-            # person's own write comes through here too.
-            if not removed and "on_dropped" in kwargs and "point" in kwargs:
-                removed.append(project_id)
-                _person_writes(user, project_id, _without(DAYS_PLOT))
-            return real_write(user_key, project_id, spec, actor, **kwargs)
-
-        monkeypatch.setattr(dataflow_docs, "write", write)
+        removed = _person_writes_before_the_plans_last_write(monkeypatch, user, _without(DAYS_PLOT))
         ctx = _after_qwens_turn(client, user, token, monkeypatch)
         result = ctx["result"]
         flow = _saved(client, token, ctx["project"])
@@ -310,6 +324,104 @@ class TestWhichScenariosAndNodesAPlansResultNames:
         result = _plan_result(calls)
         assert "'Cool roofs' feeds" in result, result
         _said_before_the_verdict(_feeds("Cool roofs"), result)
+
+    def test_a_node_a_picked_outcomes_list_left_out_cuts_its_scenarios_walk_once_a_plan_boxes_it(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A chain: the loader, Clip, Sum. Cool roofs, the person's scenario
+        on the loader, feeds Clip and Sum, and its outcomes list, as the
+        person picked it, holds Sum alone. A plan saves "Mid" on Clip, which
+        no list holds, so its check lets Clip into a box. Cool roofs' walk
+        now stops at that box: the result says Cool roofs feeds none, and
+        that Mid feeds Sum."""
+        user, token = user_and_token
+        load, total = _nodes()
+        clip = {"id": "mid", "type": CA, "title": "Clip", "goal": "Clip them", "content": "return input_0",
+                "x": 200, "y": 0}
+        chain = [{"id": "e1", "source": "load", "target": "mid", "sourceHandle": "out", "targetHandle": "in"},
+                 {"id": "e2", "source": "mid", "target": "sum", "sourceHandle": "out", "targetHandle": "in"}]
+        project, att = _setup(client, user, token, coord=DFB, nodes=[load, clip, total], edges=chain)
+        _person_writes(user, project, lambda flow: flow.update(scenarios=[
+            {"id": "s1", "name": "Cool roofs", "color": "#4477aa", "nodes": ["load"], "outcomes": ["sum"]}]))
+        found = _saved(client, token, project)
+        assert [s.get("outcomes") for s in found.get("scenarios") or []] == [["sum"]], found.get("scenarios")
+        plan = {"goal": "compare the clip", "scenarios": [{"name": "Mid", "nodes": ["mid"]}]}
+        _body, calls = _ask(client, token, project, att, monkeypatch, ["Here.\n" + _plan_tail(plan), "Done."])
+        result = _plan_result(calls)
+        assert "'Cool roofs' feeds" in result, result
+        _said_before_the_verdict(_feeds("Cool roofs"), result)
+        _said_before_the_verdict(_feeds("Mid", "Sum"), result)
+
+
+class TestAPlansResultAndCardReadTheDataflowAsItLanded:
+    def test_a_scenario_whose_connection_to_its_sets_outcome_was_dropped_is_told_it_feeds_none_of_them(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """Cool roofs, the person's scenario on the loader, feeds Sum, the
+        shared outcome of its set. A plan adds a node, saves "New" on it and
+        connects it to Sum on another circle, so New joins Cool roofs' set.
+        The person removes Sum just before the plan's last write: that write
+        drops the connection, and the plan stops. New is in the set but feeds
+        none of its outcomes: the result says so, and never that New feeds
+        them. The stop's message ends its sentence, and the result's next one
+        starts with a capital."""
+        user, token = user_and_token
+        project, att = _setup(client, user, token, coord=DFB)
+        _person_writes(user, project, lambda flow: flow.update(
+            scenarios=[{"id": "s1", "name": "Cool roofs", "color": "#4477aa", "nodes": ["load"]}]))
+        found = _saved(client, token, project)
+        [cool] = found["scenarios"]
+        assert cool["outcomes"] == ["sum"], cool
+        [the_set] = [x["name"] for x in found["scenarioSets"] if x["id"] == cool["set"]]
+        removed = _person_writes_before_the_plans_last_write(monkeypatch, user, _without("sum"))
+        plan = {
+            "goal": "compare green roofs",
+            "nodes": [{"ref": "n", "nodeType": CA, "title": "Green roofs", "intent": "the parks under green roofs"}],
+            "edges": [{"from": "n", "to": "sum"}],
+            "scenarios": [{"name": "New", "nodes": ["n"]}],
+        }
+        _body, calls = _ask(client, token, project, att, monkeypatch, ["Here.\n" + _plan_tail(plan), "Done."])
+        assert removed == [project], removed
+        assert "sum" not in _by_id(_saved(client, token, project)), "Sum is still there"
+        result = _plan_result(calls)
+        assert ("someone removed 'Sum' while the plan landed, so the plan stopped there: 1 connection did not "
+                "land") in result, result
+        # New joined the set on the dataflow the plan's last write read, and
+        # feeds none of its outcomes on the one that write left.
+        assert "whose outcomes it feeds" not in result, result
+        assert f"'New' joined the set {the_set!r}, but feeds none of its outcomes now." in result, result
+        assert _sentence_of("New", result) == _feeds("New"), result
+        assert ("they can undo the plan from this chat, or ask you again. The plan added 1 node and 0 "
+                "connections.") in result, result
+
+    def test_a_cycle_through_a_node_removed_while_the_plan_landed_is_not_reported(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The person's cycle, Sum to the note and back, which the plan leaves
+        alone: it adds a node the loader feeds. The person removes the note
+        just before the plan's last write, and the cycle with it. The result's
+        Topology verdict, the card's last line and the card's checks read the
+        dataflow as the plan left it, which has no cycle."""
+        user, token = user_and_token
+        cycle = [{"id": "c1", "source": "sum", "target": "note", "sourceHandle": "out", "targetHandle": "in"},
+                 {"id": "c2", "source": "note", "target": "sum", "sourceHandle": "out", "targetHandle": "in_1"}]
+        project, att = _setup(client, user, token, coord=DFB, nodes=_nodes() + [_note()], edges=_edges() + cycle)
+        assert {e["id"] for e in _saved(client, token, project)["edges"]} == {"e1", "c1", "c2"}
+        removed = _person_writes_before_the_plans_last_write(monkeypatch, user, _without("note"))
+        plan = {
+            "goal": "count the parks",
+            "nodes": [{"ref": "x", "nodeType": CA, "title": "Count", "intent": "count the parks"}],
+            "edges": [{"from": "load", "to": "x"}],
+        }
+        body, calls = _ask(client, token, project, att, monkeypatch, ["Here.\n" + _plan_tail(plan), "Done."])
+        assert removed == [project], removed
+        assert "note" not in _by_id(_saved(client, token, project)), "the note is still there"
+        result = _plan_result(calls)
+        assert result.endswith("Topology: acyclic."), result
+        card = _the_card(body)
+        assert card["lines"][-1] == "Topology: acyclic.", card["lines"]
+        (checks,) = card["checks"]
+        assert checks.startswith("Checks: no cycles."), checks
 
 
 class TestScenarioDuplicatesResultSaysTheCopyFeedsNone:
