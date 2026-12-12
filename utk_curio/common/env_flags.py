@@ -1,13 +1,19 @@
 """The rule the backend's settings read a flag of the environment by
 (``config._env_flag``), and the launcher, the backend and the sandbox's
-reads read ``CURIO_TESTING`` by. Every other reader of a flag in Curio's
-Python, in ``utk_curio/``, ``scripts/`` and ``curio.py``, reads it by this
-rule too: the launcher's (``cli/``, ``main.py``), the servers' reloader
-switch, the sandbox's check of a hosted launch
+reads read ``CURIO_TESTING`` by. The other readers of a flag in Curio's
+Python, in ``utk_curio/``, ``scripts/`` and ``curio.py``, read it by this
+rule too where it takes for off every word they took for off: the servers'
+reloader switch, the launcher's skip of the dependency install and its
+``CURIO_NO_OPEN``, the sandbox's check of a hosted launch
 (``sandbox/app/auth.hosted_mode``,
-``sandbox/isolation/mode.mode_from_environment``), the agents' text under
-``--dev``, a package build's policy, the skills' evaluations and the test
-rigs'. A search of the code finds any reader that does not, a test of a
+``sandbox/isolation/mode.mode_from_environment``) and the test rigs'
+switches. A reader that took fewer words for on keeps them, so a word this
+rule takes for on and it took for off stays off: ``CURIO_DEV``, ``1`` as
+``--dev`` writes it, the launcher's examples, a package build's policy, the
+skills' evaluations, a live evaluation's opt-in, the e2e stack's opt-ins,
+its sign-in and project switches and its guest login, and the test rigs'
+recording and requiring switches (``test_launcher_env.py`` lists them with
+their words). A search of the code finds any other reader, a test of a
 flag's truth or presence among them, a flag named through a value too
 (``backend/tests/_support/flag_readers.py``), but for the flags of other
 programs, read by their word (``WERKZEUG_RUN_MAIN``, ``GITHUB_ACTIONS``),

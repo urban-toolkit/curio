@@ -25,7 +25,6 @@ from utk_curio.cli.lifecycle import clean_shutdown, signal_handler
 from utk_curio.cli.logs import COLOR_BACKEND, COLOR_FRONTEND, log_always, log_info, print_output_queue, setup_logging
 from utk_curio.cli.services import start_backend, start_frontend, start_sandbox
 from utk_curio.cli.test_runner import run_tests
-from utk_curio.common import env_flags
 from utk_curio.common.open_files import raise_limit as raise_open_files_limit
 
 
@@ -554,7 +553,7 @@ def main():
         os.environ["CURIO_DEV"] = "1"
     else:
         os.environ.setdefault("CURIO_DEV", "0")
-    if args.base_path and env_flags.flag("CURIO_DEV"):
+    if args.base_path and os.environ["CURIO_DEV"] == "1":
         parser.error("--base-path applies to the built frontend, not to the --dev server")
 
     setup_logging(args.server)

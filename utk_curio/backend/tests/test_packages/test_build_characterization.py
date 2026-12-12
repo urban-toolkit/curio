@@ -16,6 +16,7 @@ dictionaries below.
 
 from __future__ import annotations
 
+import os
 import pprint
 import re
 
@@ -59,9 +60,8 @@ from utk_curio.backend.tests.test_packages.test_build_promotion import (
     _stage_backend_build,
     _stage_build,
 )
-from utk_curio.common import env_flags
 
-RECORD = env_flags.flag("CURIO_CHARACTERIZE")
+RECORD = os.environ.get("CURIO_CHARACTERIZE") == "1"
 _HEX = re.compile(r"\b[0-9a-f]{12,64}\b")
 
 

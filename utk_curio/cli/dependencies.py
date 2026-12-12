@@ -108,10 +108,11 @@ def _skip_dep_install() -> bool:
 
 
 def _seeds_examples() -> bool:
-    """Whether this launch seeds the bundled examples: ``CURIO_SEED_EXAMPLES``,
-    which ``--with-examples`` turns on, read by the rule the backend's
-    settings read it by (``env_flags.flag``), off by default."""
-    return env_flags.flag("CURIO_SEED_EXAMPLES")
+    """Whether this launch seeds the bundled examples: ``CURIO_SEED_EXAMPLES``
+    is ``1``, as ``--with-examples`` writes it. Every other word is off, as
+    it always was here: one the backend's rule takes for on
+    (``env_flags.flag``), ``true`` or ``yes``, does not turn it on."""
+    return os.environ.get("CURIO_SEED_EXAMPLES") == "1"
 
 
 #: What fails without the sandbox's Node.js packages.

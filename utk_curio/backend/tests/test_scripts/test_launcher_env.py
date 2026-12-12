@@ -1327,28 +1327,26 @@ FLAG_WORDS = [
 
 @pytest.mark.parametrize("word, turned", FLAG_WORDS)
 def test_each_reader_of_a_flag_reads_it_by_the_backends_rule(monkeypatch, word, turned):
-    """The launcher's skip of the dependency install and its install of the
-    examples' libraries, the sandbox's check of a hosted launch, in its auth
-    and in its isolation mode, the opt-in of a live evaluation, and the e2e
-    helpers' flags, the e2e stack's sign-in and project switches, the video
-    runner's cursor and the tour's on-by-default switches among them, read a
-    flag by the rule the backend's settings read theirs by
-    (``env_flags.flag``): a word that turns one on, whatever its case and
-    the spaces around it, turns each on, one that turns one off turns each
-    off, and another word, or none, leaves each at its default, off but for
-    the tour's switches and ``CURIO_NO_AUTH`` in the sandbox, on, so a
-    sandbox started with no launcher is no hosted one. A live evaluation
-    runs where its flag is on, and is refused where it is not."""
-    from utk_curio.backend.app.agents.evaluation import live
-    from utk_curio.backend.tests.test_frontend import fixtures, tour
+    """The launcher's skip of the dependency install, the sandbox's check of
+    a hosted launch, in its auth and in its isolation mode, and the e2e
+    helpers' flags, the video runner's cursor and the tour's on-by-default
+    switches among them, read a flag by the rule the backend's settings
+    read theirs by (``env_flags.flag``), which takes for off every word
+    each took for off before it: a word that turns one on, whatever its
+    case and the spaces around it, turns each on, one that turns one off
+    turns each off, and another word, or none, leaves each at its default,
+    off but for the tour's switches and ``CURIO_NO_AUTH`` in the sandbox,
+    on, so a sandbox started with no launcher is no hosted one. The readers
+    that keep their own words are :data:`OWN_WORD_READERS`."""
+    from utk_curio.backend.tests.test_frontend import tour
     from utk_curio.backend.tests.test_frontend import test_walkthrough_videos as videos
     from utk_curio.backend.tests.test_frontend.utils import environment as e2e_environment
     from utk_curio.cli import dependencies
     from utk_curio.sandbox.app import auth
     from utk_curio.sandbox.isolation import mode
 
-    names = ("CURIO_SKIP_DEP_INSTALL", "CURIO_SEED_EXAMPLES", "CURIO_NO_AUTH", "CURIO_E2E_SOME_FLAG",
-             "CURIO_WALKTHROUGH_CURSOR", "CURIO_TOUR_MP4", live.LIVE_ENV_FLAG)
+    names = ("CURIO_SKIP_DEP_INSTALL", "CURIO_NO_AUTH", "CURIO_E2E_SOME_FLAG",
+             "CURIO_WALKTHROUGH_CURSOR", "CURIO_TOUR_MP4")
     for name in names:
         if word is None:
             monkeypatch.delenv(name, raising=False)
@@ -1358,19 +1356,10 @@ def test_each_reader_of_a_flag_reads_it_by_the_backends_rule(monkeypatch, word, 
     monkeypatch.setattr(tour.shutil, "which", lambda program: f"/found/{program}")
     on = turned is True
     no_auth = True if turned is None else turned
-    try:
-        live.require_opt_in()
-        opted_in = True
-    except live.LiveEvalRefused:
-        opted_in = False
-    stack_env = {} if word is None else {"CURIO_NO_AUTH": word, "CURIO_NO_PROJECT": word}
 
     assert dependencies._skip_dep_install() is on, word
-    assert dependencies._seeds_examples() is on, word
     assert e2e_environment.env_flag("CURIO_E2E_SOME_FLAG") is on, word
     assert e2e_environment.env_flag("CURIO_E2E_SOME_FLAG", True) is (turned is not False), word
-    assert fixtures._sign_in_and_project_args(stack_env, "") == (
-        ["--no-project"] if on else ["--deploy", "--testing"]), word
     assert videos._cursor_on() is on, word
     assert tour._switch("CURIO_E2E_SOME_FLAG") is (turned is not False), word
     assert (tour._h264_ffmpeg() is not None) is (turned is not False), word
@@ -1378,7 +1367,117 @@ def test_each_reader_of_a_flag_reads_it_by_the_backends_rule(monkeypatch, word, 
     assert mode.mode_from_environment()[1] is (not no_auth), word
     given = {} if word is None else {"CURIO_NO_AUTH": word}
     assert mode.mode_from_environment(given)[1] is (not no_auth), word
-    assert opted_in is on, word
+
+
+#: The readers of a flag that keep the words they took for on before the
+#: backend's rule (``env_flags.flag``), by their file, their function and
+#: the variable, with those words as the flag search finds them (an empty
+#: tuple for a test of whether the variable is set): a word the rule takes
+#: for on that one of them took for off, ``yes`` for an opt-in that takes
+#: ``1`` alone, ``TRUE`` for one that takes ``true`` as written, stays off.
+#: ``CURIO_DEV`` is ``1`` as ``--dev`` writes it; the launcher's examples
+#: are ``1`` as ``--with-examples`` writes it; a package build's policy, the
+#: skills' evaluations and the test rigs' recording and requiring switches
+#: take the ``1`` their guides give; a live evaluation's opt-in takes ``1``,
+#: ``true`` and ``yes``; the e2e stack's opt-ins take ``1``, its sign-in and
+#: project switches ``1``, ``true``, ``yes`` and ``on`` as written; and guest
+#: login, where the e2e helpers ask the environment, is a flag where it is
+#: set, off for any word of none, the empty one among them, and on but in
+#: production where it is not.
+OWN_WORD_READERS = {
+    ("utk_curio/backend/app/agents/application/turns/examples.py", "used_examples", "CURIO_DEV"): ("1",),
+    ("utk_curio/backend/app/agents/domain/agent_text.py", "page_file", "CURIO_DEV"): ("1",),
+    ("utk_curio/backend/app/agents/domain/agent_text.py", "skill_text", "CURIO_DEV"): ("1",),
+    ("utk_curio/backend/app/agents/domain/agent_text.py", "read", "CURIO_DEV"): ("1",),
+    ("utk_curio/cli/frontend_build.py", "_frontend_must_build", "CURIO_DEV"): ("1",),
+    ("utk_curio/cli/services.py", "start_frontend", "CURIO_DEV"): ("1",),
+    ("utk_curio/main.py", "main", "CURIO_DEV"): ("1",),
+    ("utk_curio/cli/dependencies.py", "_seeds_examples", "CURIO_SEED_EXAMPLES"): ("1",),
+    ("utk_curio/backend/app/packages/builder/deps.py", "policy_from_env", "CURIO_JS_BLOCK_UNPINNED"): ("1",),
+    ("utk_curio/tools/skill_eval_worker.py", "main", "CURIO_EVAL_FULL_TRIGGER_RUNS"): ("1",),
+    ("utk_curio/tools/skill_eval_worker.py", "main", "CURIO_EVAL_HAND"): ("1",),
+    ("utk_curio/backend/app/agents/evaluation/live.py", "require_opt_in", "CURIO_EVAL_LIVE"): ("1", "true", "yes"),
+    ("utk_curio/backend/tests/test_frontend/stacks.py", "opted_in", "CURIO_STRESS"): ("1",),
+    ("utk_curio/backend/tests/test_frontend/stacks.py", "opted_in", "CURIO_TOUR"): ("1",),
+    ("utk_curio/backend/tests/test_frontend/stacks.py", "opted_in", "CURIO_UI_GALLERY"): ("1",),
+    ("utk_curio/backend/tests/test_frontend/fixtures.py", "_sign_in_and_project_args", "CURIO_NO_AUTH"):
+        ("1", "on", "true", "yes"),
+    ("utk_curio/backend/tests/test_frontend/fixtures.py", "_sign_in_and_project_args", "CURIO_NO_PROJECT"):
+        ("1", "on", "true", "yes"),
+    ("utk_curio/backend/tests/test_frontend/utils/environment.py", "allow_guest_login_env", "ALLOW_GUEST_LOGIN"): (),
+    ("utk_curio/backend/tests/_support/route_table.py", "assert_route_table_unchanged", "CURIO_ROUTE_TABLE_RECORD"):
+        ("1",),
+    ("utk_curio/backend/tests/test_agents/test_stream_characterization.py", "<module>", "CURIO_CHARACTERIZE"): ("1",),
+    ("utk_curio/backend/tests/test_packages/test_build_characterization.py", "<module>", "CURIO_CHARACTERIZE"): ("1",),
+    ("utk_curio/backend/tests/test_frontend/test_workflows.py", "_assert_hardware_webgpu",
+     "CURIO_REQUIRE_HARDWARE_WEBGPU"): ("1",),
+    ("utk_curio/backend/tests/test_frontend/utils/webgpu.py", "require_webgpu", "CURIO_REQUIRE_HARDWARE_WEBGPU"): ("1",),
+    ("utk_curio/backend/tests/test_frontend/test_workflows.py", "test_node_execution", "CURIO_E2E_REQUIRE_CUDA"): ("1",),
+}
+
+
+@pytest.mark.parametrize("word, turned", FLAG_WORDS)
+def test_each_reader_that_keeps_its_own_words_takes_no_other_word_for_on(monkeypatch, word, turned):
+    """The readers of :data:`OWN_WORD_READERS` a test can call, which read
+    their flags as they did before the backend's rule, take only their own
+    words for on, as written: the e2e stack's opt-ins ``1`` with the spaces
+    around it, so ``CURIO_TOUR=yes`` leaves the tour out; a live
+    evaluation's opt-in ``1``, ``true`` and ``yes``, so ``on`` and ``TRUE``
+    refuse it; a package build's policy ``1`` alone. Every other word is
+    off, one the backend's rule takes for on among them, and so is a
+    variable that is not set. Guest login, where the e2e helpers ask the
+    environment, is the rule's flag where it is set, off for a word of
+    neither kind and for the empty one, and on but in production where it
+    is not set."""
+    from utk_curio.backend.app.agents.evaluation import live
+    from utk_curio.backend.app.packages.builder import deps
+    from utk_curio.backend.tests.test_frontend import stacks
+    from utk_curio.backend.tests.test_frontend.utils import environment as e2e_environment
+
+    for name in ("CURIO_JS_BLOCK_UNPINNED", "ALLOW_GUEST_LOGIN", live.LIVE_ENV_FLAG):
+        if word is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, word)
+    monkeypatch.delenv("CURIO_ENV", raising=False)
+    # The helper asks the running backend first; no backend answers here.
+    monkeypatch.setattr(e2e_environment, "_fetch_public_config", lambda: None)
+    try:
+        live.require_opt_in()
+        opted_in = True
+    except live.LiveEvalRefused:
+        opted_in = False
+    opt_ins = {} if word is None else {variable: word for variable in stacks.OPT_IN.values()}
+
+    assert [stacks.opted_in(marker, opt_ins) for marker in stacks.OPT_IN] == [word in ("1", " 1 ")] * 3, word
+    assert stacks.rule("", opt_ins) == (
+        "not no_accounts and not no_project" if word in ("1", " 1 ")
+        else "not no_accounts and not no_project and not stress and not tour and not gallery"), word
+    assert opted_in is (word in ("1", "true", "yes", " 1 ")), word
+    assert deps.policy_from_env().block_unpinned_js is (word == "1"), word
+    assert e2e_environment.allow_guest_login_env() is (True if word is None else turned is True), word
+
+
+@pytest.mark.parametrize("word, _turned", FLAG_WORDS)
+def test_the_launchers_examples_and_the_e2e_stacks_sign_in_keep_their_own_words(monkeypatch, word, _turned):
+    """The launcher's install of the examples' libraries takes ``1`` alone
+    for ``CURIO_SEED_EXAMPLES``, as ``--with-examples`` writes it, and the
+    e2e stack's sign-in and project switches take ``1``, ``true``, ``yes``
+    and ``on`` as written: ``TRUE``, ``Yes``, ``ON`` and ``1`` with spaces
+    around it, which the backend's rule takes for on, leave the stack with
+    accounts and projects, as every other word and no word do."""
+    from utk_curio.backend.tests.test_frontend import fixtures
+    from utk_curio.cli import dependencies
+
+    if word is None:
+        monkeypatch.delenv("CURIO_SEED_EXAMPLES", raising=False)
+    else:
+        monkeypatch.setenv("CURIO_SEED_EXAMPLES", word)
+    stack_env = {} if word is None else {"CURIO_NO_AUTH": word, "CURIO_NO_PROJECT": word}
+
+    assert dependencies._seeds_examples() is (word == "1"), word
+    assert fixtures._sign_in_and_project_args(stack_env, "") == (
+        ["--no-project"] if word in ("1", "true", "yes", "on") else ["--deploy", "--testing"]), word
 
 
 #: The readers of a flag of another program's, which read it by that
@@ -1428,26 +1527,31 @@ def test_no_reader_of_a_flag_reads_it_by_a_rule_of_its_own():
     words alone, or one only such tests read, whose value no code reads
     (``_support/flag_readers.py``). Left out: the flags of other programs,
     read by their word, a reader with no Curio to import, the one value
-    that takes a flag's word among others, which the search finds too, and
-    the functions that ask only whether a variable that is no flag is set.
-    JavaScript and shell readers are not Python, and the search reads none."""
+    that takes a flag's word among others, which the search finds too, the
+    functions that ask only whether a variable that is no flag is set, and
+    the readers that keep the words they took for on before the rule,
+    found with exactly those words (:data:`OWN_WORD_READERS`). JavaScript
+    and shell readers are not Python, and the search reads none."""
     from utk_curio.backend.tests._support import flag_readers
 
     checkout = Path(utk_curio.__file__).resolve().parent.parent
     sources = list(flag_readers.curio_sources(checkout))
     own, values = flag_readers.own_rules(sources)
     presence = {reading for reading in own if (reading.path, reading.scope, reading.variable) in PRESENCE_READERS}
+    kept = {reading for reading in own
+            if OWN_WORD_READERS.get((reading.path, reading.scope, reading.variable)) == reading.words}
     left = [reading for reading in own if reading.variable not in OTHER_PROGRAMS_FLAGS
             and (reading.path, reading.variable) not in SELF_CONTAINED_READERS
-            and reading not in presence]
+            and reading not in presence and reading not in kept]
 
     searched = {path.split("/")[0] for path, _ in sources}
     assert searched == {"utk_curio", "scripts", "curio.py"}, searched
     assert left == [], "\n".join(
         f"{r.path}:{r.line} reads {r.variable} by a rule of its own: read it with env_flags.flag"
         for r in left)
+    assert {(reading.path, reading.scope, reading.variable): reading.words for reading in kept} == OWN_WORD_READERS
     assert {(reading.path, reading.variable) for reading in values} == VALUE_READERS
-    assert {reading.variable for reading in own if reading not in presence} \
+    assert {reading.variable for reading in own if reading not in presence and reading not in kept} \
         == OTHER_PROGRAMS_FLAGS | {variable for _, variable in SELF_CONTAINED_READERS}
     assert {(reading.path, reading.scope, reading.variable) for reading in presence} == PRESENCE_READERS
 

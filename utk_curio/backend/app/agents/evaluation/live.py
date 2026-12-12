@@ -58,13 +58,9 @@ class LiveEvalRefused(Exception):
 
 
 def require_opt_in(env: Mapping | None = None) -> None:
-    """Refuse to run unless the operator asked for it, by name: a word that
-    turns a flag of the backend's settings on (``env_flags.flag``), ``1``,
-    ``true``, ``yes`` or ``on``, whatever its case and the spaces around it."""
-    from utk_curio.common import env_flags
-
+    """Refuse to run unless the operator asked for it, by name."""
     environ = env if env is not None else os.environ
-    if not env_flags.flag(LIVE_ENV_FLAG, env=environ):
+    if str(environ.get(LIVE_ENV_FLAG) or "").strip() not in ("1", "true", "yes"):
         raise LiveEvalRefused(
             f"live evaluation is opt-in: export {LIVE_ENV_FLAG}=1 to run it. It "
             "calls the account's configured model once per fixture and produces "

@@ -68,7 +68,7 @@ def start_frontend(host="localhost", port=8080, force_rebuild=False, no_server=F
 
     try:
 
-        if env_flags.flag("CURIO_DEV"):
+        if os.environ.get("CURIO_DEV") == "1":
 
             # --port pins the requested port; otherwise webpack-dev-server
             # auto-bumps to the next free port when ours is held. --host, as

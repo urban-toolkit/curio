@@ -11,11 +11,10 @@ with ``CURIO_ROUTE_TABLE_RECORD=1`` and commit the fixture with the change.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from flask import Blueprint, Flask
-
-from utk_curio.common import env_flags
 
 
 def route_table(blueprint: Blueprint, endpoint_prefix: str) -> list[dict]:
@@ -35,7 +34,7 @@ def route_table(blueprint: Blueprint, endpoint_prefix: str) -> list[dict]:
 
 def assert_route_table_unchanged(blueprint: Blueprint, endpoint_prefix: str, fixture: Path, *, what: str) -> None:
     actual = route_table(blueprint, endpoint_prefix)
-    if env_flags.flag("CURIO_ROUTE_TABLE_RECORD"):
+    if os.environ.get("CURIO_ROUTE_TABLE_RECORD") == "1":
         fixture.write_text(json.dumps(actual, indent=1) + "\n")
     expected = json.loads(fixture.read_text())
     assert actual == expected, f"the {what} route table changed; see the module docstring"

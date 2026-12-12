@@ -257,8 +257,11 @@ def _sign_in_and_project_args(env, stack: str) -> list[str]:
     *stack* (``stacks.kind()``), started with the environment *env*:
     ``--deploy`` and ``--testing`` unless ``CURIO_NO_AUTH`` is on or the stack
     has no accounts, and ``--no-project`` where ``CURIO_NO_PROJECT`` is on or
-    the stack has no project. Both flags are read by the backend's rule
-    (``env_flags.flag``), off by default."""
+    the stack has no project. Each flag is on for ``1``, ``true``, ``yes``
+    or ``on`` as written, and off for every other word and unset, as it
+    always was here: a word the backend's rule takes for on in another case
+    or with spaces around it (``env_flags.flag``), ``TRUE`` among them, does
+    not turn it on."""
     # The E2E suite exercises the real signup / signin / guest flows, so the
     # backend must run with user auth enabled. ``curio.py start`` defaults to
     # ``CURIO_NO_AUTH=1`` (auto-guest mode, no login UI), which would send the
@@ -271,7 +274,7 @@ def _sign_in_and_project_args(env, stack: str) -> list[str]:
     # A run that declares a stack without accounts (CURIO_E2E_STACK, stacks.py)
     # gets one too.
     args: list[str] = []
-    if not env_flags.flag("CURIO_NO_AUTH", env=env) and stack == "":
+    if env.get("CURIO_NO_AUTH", "0") not in ("1", "true", "yes", "on") and stack == "":
         args.append("--deploy")
         # Says out loud what this stack is. It puts the child on the test DB
         # and mounts /api/testing/*, both of which the suite depends on, and
@@ -279,7 +282,7 @@ def _sign_in_and_project_args(env, stack: str) -> list[str]:
         # a developer's macOS laptop there is none to be had, and without it
         # the child would refuse to start.
         args.append("--testing")
-    if env_flags.flag("CURIO_NO_PROJECT", env=env) or stack == "no-project":
+    if env.get("CURIO_NO_PROJECT", "0") in ("1", "true", "yes", "on") or stack == "no-project":
         args.append("--no-project")
     return args
 
