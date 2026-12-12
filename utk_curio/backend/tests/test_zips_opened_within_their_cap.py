@@ -2,10 +2,14 @@
 the package builder, and a skill's zip it imports, are opened through
 ``safe_archive.open_zip``: one whose list of members (its central directory)
 takes more than ``safe_archive.MAX_ZIP_DIRECTORY_BYTES`` is refused in its
-words before ``zipfile`` reads that list."""
+words before ``zipfile`` reads that list. That cap, 1 MiB, holds the records
+of the 1,000 files a data archive holds at most when each takes 1,048 bytes,
+and not when each takes a byte more."""
 
 from __future__ import annotations
 
+import io
+import struct
 import zipfile
 
 import pytest
@@ -64,3 +68,35 @@ def test_a_skill_import_refuses_a_zip_whose_list_of_members_is_past_the_cap(past
         read_upload([("skill.zip", past_the_cap)])
 
     assert (str(caught.value), caught.value.status) == (REFUSED, 413)
+
+
+def _files_whose_records_take(size: int) -> bytes:
+    """A zip of 1,000 empty files whose records in its list of members take
+    *size* bytes each: 46 of their own, an extended timestamp of 9 bytes in
+    extra fields, and the rest of name."""
+    stamp = b"UT\x05\x00\x01" + struct.pack("<I", 0)
+    sink = io.BytesIO()
+    with zipfile.ZipFile(sink, "w") as archive:
+        for index in range(1_000):
+            info = zipfile.ZipInfo(f"{index:04d}".ljust(size - 46 - len(stamp), "n"))
+            info.extra = stamp
+            archive.writestr(info, b"")
+    return sink.getvalue()
+
+
+def test_the_cap_holds_the_records_of_1000_files_of_1048_bytes_each():
+    """The 1,000 files a data archive holds at most, each record with its
+    own 46 bytes and 1,002 of name and extra fields: their list takes
+    1,048,000 bytes and is opened. A byte more a record is past the cap."""
+    from utk_curio.backend.app.discovery.application import archives
+
+    at, past = _files_whose_records_take(1_048), _files_whose_records_take(1_049)
+
+    with safe_archive.open_zip(io.BytesIO(at)) as opened:
+        listed = opened.infolist()
+    with pytest.raises(safe_archive.ArchiveRefused) as caught:
+        safe_archive.open_zip(io.BytesIO(past))
+
+    assert archives.MAX_ARCHIVE_MEMBERS == len(listed) == 1_000
+    assert {46 + len(info.filename) + len(info.extra) + len(info.comment) for info in listed} == {1_048}
+    assert str(caught.value) == REFUSED

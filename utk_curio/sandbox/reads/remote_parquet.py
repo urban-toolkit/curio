@@ -116,11 +116,11 @@ def footer(path, *, size: int, start: int) -> dict[str, Any]:
 
 def geo_of(metadata) -> dict[str, Any]:
     """The file's GeoParquet ``geo`` metadata, or ``{}`` when it has none
-    or one that is no JSON object."""
+    or one that is no JSON object, or is nested too deep to read."""
     raw = (metadata.metadata or {}).get(b"geo")
     try:
         geo = json.loads(raw) if raw else {}
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return geo if isinstance(geo, dict) else {}
 

@@ -1,6 +1,5 @@
 from flask import request, abort, jsonify, Response
 from functools import wraps
-import json
 import sys
 from utk_curio.common import open_files
 from utk_curio.sandbox import metrics, run_place
@@ -599,11 +598,16 @@ def _arrow_ipc_stream(parquet_file, schema, rows):
     yield drain()
 
 
-def _json_header(name, value):
-    """The JSON of *value* as the Arrow route's header *name*, held to one
-    header line the backend reads (``reads.json_in_a_header``): one past it
-    raises ``reads.ReadRefused`` in words that name the header."""
-    return _own_reads.json_in_a_header(name, value, what=f"This table's {name} header", beside="its Arrow rows")
+def _json_header(name, value, *, of="table", beside="its Arrow rows", allow_nan=True):
+    """The JSON of *value* as the header *name*, held to one header line the
+    backend reads (``reads.json_in_a_header``): one past it raises
+    ``reads.ReadRefused`` in words that name the header, the *of* it
+    describes and what it goes *beside*: a stored table's Arrow rows, or a
+    raster's GeoTIFF (:func:`get_raster`), whose description takes no NaN or
+    infinity (*allow_nan* False: ``ValueError``)."""
+    return _own_reads.json_in_a_header(
+        name, value, what=f"This {of}'s {name} header", beside=beside, allow_nan=allow_nan,
+    )
 
 
 def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=False):
@@ -665,15 +669,32 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
     }
     # The dtypes the JSON envelope carries as `schema`. Read from the parquet
     # file's own pandas metadata, so this route still materialises nothing.
-    # They, and a geo table's metadata, which node code sets, each go in one
-    # header line the backend reads (_json_header); past it the table is
-    # refused with 415, as a kind this route does not send is.
+    # They, a geo table's metadata, which node code sets, and the lists of
+    # columns below each go in one header line the backend reads
+    # (_json_header); past it the table is refused with 415, as a kind this
+    # route does not send is.
     try:
         schema = arrow_frame_schema(table_schema)
         if schema:
             headers['X-Curio-Schema'] = _json_header('X-Curio-Schema', schema)
         if kind == 'geodataframe' and frame_metadata:
             headers['X-Curio-Frame-Metadata'] = _json_header('X-Curio-Frame-Metadata', frame_metadata)
+        if encoded_object_columns:
+            # A JSON list of the names of the columns in the file: a name can
+            # hold a comma, and a label that is not text was named by itself
+            # before the file kept the labels (codec._restore_frame_from_parquet).
+            headers['X-Curio-Encoded-Object-Columns'] = _json_header(
+                'X-Curio-Encoded-Object-Columns', [str(name) for name in encoded_object_columns],
+            )
+        if kind == 'dataframe':
+            # The JSON envelope's indexColumns and resettableIndexColumns, read
+            # from the file's pandas key as the JSON route reads them
+            # (parsers.stored_table_levels): JSON lists of the levels' columns.
+            levels, resettable = stored_index_levels(table_schema)
+            headers['X-Curio-Index-Columns'] = _json_header('X-Curio-Index-Columns', levels)
+            headers['X-Curio-Resettable-Index-Columns'] = _json_header(
+                'X-Curio-Resettable-Index-Columns', resettable,
+            )
     except _own_reads.ReadRefused as refused:
         parquet_file.close()
         return jsonify({
@@ -685,20 +706,6 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
         headers['X-Curio-Preview'] = 'true'
         headers['X-Curio-Preview-Rows'] = str(rows)
         headers['X-Curio-Total-Rows'] = str(total_rows)
-    if encoded_object_columns:
-        # A JSON list of the names of the columns in the file: a name can
-        # hold a comma, and a label that is not text was named by itself
-        # before the file kept the labels (codec._restore_frame_from_parquet).
-        headers['X-Curio-Encoded-Object-Columns'] = json.dumps(
-            [str(name) for name in encoded_object_columns]
-        )
-    if kind == 'dataframe':
-        # The JSON envelope's indexColumns and resettableIndexColumns, read
-        # from the file's pandas key as the JSON route reads them
-        # (parsers.stored_table_levels): JSON lists of the levels' columns.
-        levels, resettable = stored_index_levels(table_schema)
-        headers['X-Curio-Index-Columns'] = json.dumps(levels)
-        headers['X-Curio-Resettable-Index-Columns'] = json.dumps(resettable)
 
     return Response(
         _arrow_ipc_stream(parquet_file, arrow_page_schema(table_schema), rows),
@@ -1208,7 +1215,9 @@ def get_raster():
     canvas counts it (``rasters.raster_part``). ``maxCells`` and
     ``maxSide`` are what the caller can load: a larger raster is answered 413
     with its description, and nothing is written. The description of a served
-    raster rides in the ``X-Curio-Raster`` header (see util/rasters.py).
+    raster rides in the ``X-Curio-Raster`` header (see util/rasters.py), held
+    to one header line the backend reads (:func:`_json_header`): one past it
+    is refused, 400 ``too-large``, in words, and nothing is sent.
 
     The read ``artifact.raster`` writes it (``sandbox/reads``): in a process
     of its own when this sandbox's isolation is on, several at once, else in
@@ -1219,7 +1228,7 @@ def get_raster():
     import traceback as _tb
 
     from utk_curio.sandbox import reads
-    from utk_curio.sandbox.util.rasters import RASTER_META_HEADER, RasterRefused, meta_header
+    from utk_curio.sandbox.util.rasters import RASTER_META_HEADER, RasterRefused
 
     art_id = request.args.get('fileName')
     if not art_id:
@@ -1241,8 +1250,11 @@ def get_raster():
             _read_isolation(),
         )
         try:
-            headers = {RASTER_META_HEADER: meta_header(result.json if isinstance(result.json, dict) else {})}
-        except ValueError:
+            headers = {RASTER_META_HEADER: _json_header(
+                RASTER_META_HEADER, result.json if isinstance(result.json, dict) else {},
+                of="raster", beside="its GeoTIFF", allow_nan=False,
+            )}
+        except (ValueError, reads.ReadRefused):
             result.close()
             raise
     except (RasterRefused, reads.ReadRefused) as refused:

@@ -15,14 +15,17 @@ catalog of such a dataset beside a copy of a shipped one lists the good
 dataset, through the registry and through the route.
 
 CI may run as root, which a chmod does not stop. So the one refusal is a
-patch: ``Path.read_text`` (a file the server cannot read) or ``Path.stat``
-(a folder it cannot look into) of that one manifest raises
-``PermissionError``, and every other path reads as before.
+patch: the open of that one manifest (a file the server cannot read), as
+``builtins.open`` and ``io.open`` make it, the parser's open among them, or
+its ``Path.stat`` (a folder it cannot look into) raises ``PermissionError``,
+and every other path reads as before.
 """
 
 from __future__ import annotations
 
+import builtins
 import errno
+import io
 import json
 import os
 import shutil
@@ -39,10 +42,10 @@ SHIPPED = REPO / "datasets" / "data.curio.example-trips-by-mode@1"
 GOOD_ID = "data.curio.example-trips-by-mode"
 UNREADABLE_ID = "data.test.unreadable"
 
-#: How the server is refused the unreadable dataset's manifest: its read (a
+#: How the server is refused the unreadable dataset's manifest: its open (a
 #: file it has no permission to read), or its ``stat`` (a folder it has no
 #: permission to look into).
-REFUSALS = ["read_text", "stat"]
+REFUSALS = ["open", "stat"]
 
 
 def _catalog(root: Path) -> Path:
@@ -64,28 +67,49 @@ def _manifest(root: Path) -> Path:
     return root / f"{UNREADABLE_ID}@1" / "manifest.json"
 
 
-def _refuse(monkeypatch, method: str, path: Path) -> None:
-    """``Path.<method>`` of *path* alone raises ``PermissionError``, as the
-    system does for a file or folder the server has no permission for.
+def _refuse(monkeypatch, refusal: str, path: Path) -> None:
+    """*path* alone raises ``PermissionError``, as the system does for a file
+    or folder the server has no permission for: at its open, with *refusal*
+    ``open`` (``builtins.open``, which the parser's read of a manifest calls,
+    and ``io.open``, which ``Path.open``, ``read_text`` and ``read_bytes``
+    call), or at ``Path.stat``, with ``stat``.
 
     The path is matched by ``os.path.realpath``, never ``Path.resolve``,
     which calls ``stat`` itself."""
-    original = getattr(Path, method)
     refused = os.path.realpath(path)
 
+    def is_refused(name) -> bool:
+        return isinstance(name, (str, os.PathLike)) and os.path.realpath(name) == refused
+
+    def denied(name) -> PermissionError:
+        return PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(name))
+
+    if refusal == "open":
+        opened = builtins.open
+
+        def refuse_open(file, *args, **kwargs):
+            if is_refused(file):
+                raise denied(file)
+            return opened(file, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "open", refuse_open)
+        monkeypatch.setattr(io, "open", refuse_open)
+        return
+    original = getattr(Path, refusal)
+
     def refuse(self, *args, **kwargs):
-        if os.path.realpath(self) == refused:
-            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        if is_refused(self):
+            raise denied(self)
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, method, refuse)
+    monkeypatch.setattr(Path, refusal, refuse)
 
 
 def test_the_parser_leaves_an_unreadable_manifest_an_oserror(tmp_path, monkeypatch):
     """The parser's other callers still get the ``OSError``: the registry
     alone skips the dataset. It also shows the patch reaches the read."""
     root = _catalog(tmp_path / "catalog")
-    _refuse(monkeypatch, "read_text", _manifest(root))
+    _refuse(monkeypatch, "open", _manifest(root))
 
     with pytest.raises(PermissionError):
         load_dataset_manifest_from_dir(_manifest(root).parent)

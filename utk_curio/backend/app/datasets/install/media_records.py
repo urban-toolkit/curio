@@ -155,7 +155,7 @@ def _read_record(record: Path) -> set[str]:
         return set()
     try:
         named = json.loads(record.read_text(encoding="utf-8")).get("folders")
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):
         logger.warning("Could not read the record %s", record)
         return set()
     if not isinstance(named, list):

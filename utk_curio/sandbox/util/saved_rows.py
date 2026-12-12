@@ -201,7 +201,7 @@ def _encoded_columns(path, *, capped) -> set:
         raise PastTheCaps(f"its decode sidecar is past {MAX_SIDECAR_BYTES} bytes")
     try:
         payload = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return set()
     named = payload.get("encoded_object_columns") if isinstance(payload, dict) else None
     return {str(name) for name in named} if isinstance(named, list) else set()
@@ -260,7 +260,7 @@ def _refs_in_column(column, *, encoded: bool) -> set:
         if encoded:
             try:
                 found |= {tuple(ref) for ref in media_refs(json.loads(value))}
-            except ValueError:
+            except (ValueError, RecursionError):
                 found |= {tuple(ref) for ref in media_refs(value)}
             continue
         ref = media_ref(value)

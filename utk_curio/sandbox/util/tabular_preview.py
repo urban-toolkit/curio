@@ -334,8 +334,9 @@ def is_geoparquet(parquet_file) -> bool:
         return False
     try:
         geo = json.loads(raw)
-    except ValueError:
-        # A key that is no JSON, which geopandas refuses: a plain table.
+    except (ValueError, RecursionError):
+        # A key that is no JSON, which geopandas refuses, or one nested too
+        # deep to read: a plain table.
         return False
     columns = geo.get("columns") if isinstance(geo, dict) else None
     if not isinstance(columns, dict) or not isinstance(geo.get("primary_column"), str):

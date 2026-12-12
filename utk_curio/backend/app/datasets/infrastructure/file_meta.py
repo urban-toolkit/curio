@@ -255,7 +255,7 @@ def count_owed(data_path: Path) -> bool:
     count is owed (:func:`mark_count_owed`)."""
     try:
         raw = json.loads(meta_path(data_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     return isinstance(raw, dict) and raw.get(COUNT_OWED) is True
 

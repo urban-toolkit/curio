@@ -1,8 +1,8 @@
 """Tests for :mod:`utk_curio.backend.app.packages.repositories.archive`.
 
 Covers the happy path, the zip-slip guards, layout enforcement, manifest
-cross-checks, replace=True / replace=False semantics, uninstall, and
-round-trip export.
+cross-checks, the manifest kept with the ``createdAt`` an install stamps,
+replace=True / replace=False semantics, uninstall, and round-trip export.
 """
 
 from __future__ import annotations
@@ -152,6 +152,137 @@ def test_install_rejects_size_cap(tmp_curio, make_archive, manifest_dict, monkey
     )
     with pytest.raises(InstallerError, match="exceeds per-file"):
         install_package_from_archive("guest", archive)
+
+
+def _stored_archive(manifest_text: str) -> bytes:
+    """A package's archive, stored, not compressed, of *manifest_text* as its
+    ``manifest.json`` and the demo template's starter."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("manifest.json", manifest_text)
+        zf.writestr("starters/demo-kind/Default.py", "def run():\n    return {}\n")
+    return buf.getvalue()
+
+
+def _compact(manifest: dict) -> bytes:
+    """*manifest* as Curio keeps one it stamps with a ``createdAt``."""
+    return json.dumps(manifest, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def test_a_manifest_stamped_with_its_created_at_is_kept_as_compact_json_within_the_file_cap(
+    tmp_curio, manifest_dict, monkeypatch,
+):
+    """A package whose manifest has no ``createdAt`` is kept with one
+    (``merge_missing_manifest_created_at``) as compact JSON, so its nesting
+    adds no bytes: a manifest nested 100 deep, which indented would take
+    more than the most an install extracts of a manifest
+    (``archive._MAX_FILE_BYTES``, lowered here to 1 MiB), is installed in its
+    compact JSON. One whose compact JSON with its ``createdAt`` takes that
+    cap is installed; a byte more is refused in words, and nothing of it is
+    installed."""
+    from utk_curio.backend.app.packages.repositories import archive
+
+    assert archive._MAX_FILE_BYTES == 32 * 1024 * 1024
+    cap = 1024 * 1024
+    monkeypatch.setattr(archive, "_MAX_FILE_BYTES", cap)
+    when = {"createdAt": "2026-01-01T00:00:00Z"}
+    nested = [0] * 6_000
+    for _ in range(99):
+        nested = [nested]
+    deep = dict(manifest_dict(created_at=None), notes=nested)
+
+    def taking(package_id: str, size: int) -> bytes:
+        """The archive of *package_id*, with no ``createdAt``, whose manifest
+        takes *size* bytes as Curio keeps it."""
+        bare = dict(manifest_dict(package_id=package_id, created_at=None), notes="")
+        pad = size - len(_compact({**bare, **when}))
+        return _stored_archive(json.dumps(dict(bare, notes="x" * pad), separators=(",", ":")))
+
+    install_package_from_archive("guest", _stored_archive(json.dumps(deep)))
+    install_package_from_archive("guest", taking("ai.test.at", cap))
+    with pytest.raises(InstallerError) as refused:
+        install_package_from_archive("guest", taking("ai.test.past", cap + 1))
+
+    kept = (package_dir("guest", "ai.test.demo@1") / "manifest.json").read_bytes()
+    stamped = json.loads(kept)
+    assert len(json.dumps({**deep, **when}, indent=2)) > cap
+    assert stamped == {**deep, "createdAt": stamped["createdAt"]}
+    assert kept == _compact(stamped)
+    assert (package_dir("guest", "ai.test.at@1") / "manifest.json").stat().st_size == cap
+    assert str(refused.value) == "manifest.json, as Curio keeps it, would be larger than 1 MiB"
+    assert not package_dir("guest", "ai.test.past@1").exists()
+
+
+#: JSON nested 200,000 deep, past what Python's parser takes (about 10,000
+#: levels on Python 3.12): it raises RecursionError, not JSONDecodeError.
+PAST_THE_PARSER = "[" * 200_000 + "]" * 200_000
+#: A manifest whose ``notes`` are nested so.
+DEEP_MANIFEST = '{"id": "ai.test.deep", "compatibility": {"major": 1}, "notes": ' + PAST_THE_PARSER + "}"
+
+
+def _a_deep_package(folder):
+    """A package folder whose manifest is :data:`DEEP_MANIFEST`."""
+    folder.mkdir(parents=True)
+    (folder / "manifest.json").write_text(DEEP_MANIFEST, encoding="utf-8")
+    (folder / "starters").mkdir()
+    return folder
+
+
+def test_an_install_refuses_a_manifest_nested_deeper_than_json_parses_as_json_that_does_not_parse(tmp_curio):
+    with pytest.raises(InstallerError) as refused:
+        install_package_from_archive("guest", _stored_archive(DEEP_MANIFEST))
+
+    assert str(refused.value) == "manifest.json is not valid JSON: it is nested too deep to read"
+    assert not package_dir("guest", "ai.test.deep@1").exists()
+
+
+def test_the_stores_read_refuses_a_manifest_nested_deeper_than_json_parses_as_json_that_does_not_parse(tmp_path):
+    from utk_curio.backend.app.packages.domain.manifest import ManifestError
+    from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
+
+    folder = _a_deep_package(tmp_path / "ai.test.deep@1")
+    with pytest.raises(ManifestError) as refused:
+        load_package_manifest(folder)
+
+    assert str(refused.value) == f"{folder / 'manifest.json'}: invalid JSON: it is nested too deep to read"
+
+
+def test_the_created_at_stamp_leaves_a_manifest_nested_deeper_than_json_parses_as_it_is(tmp_path):
+    from utk_curio.backend.app.packages.repositories.manifests import merge_missing_manifest_created_at
+
+    folder = _a_deep_package(tmp_path / "ai.test.deep@1")
+
+    assert merge_missing_manifest_created_at(folder) is False
+    assert (folder / "manifest.json").read_text(encoding="utf-8") == DEEP_MANIFEST
+
+
+def test_a_manifest_nested_deeper_than_json_parses_names_no_fetched_weights(tmp_path):
+    from utk_curio.backend.app.packages.repositories import archive
+
+    assert archive.fetched_entry(_a_deep_package(tmp_path / "ai.test.deep@1")) is None
+
+
+def test_a_record_of_a_packages_files_nested_deeper_than_json_parses_is_no_record_to_check_against(tmp_path):
+    from utk_curio.backend.app.packages.repositories import archive
+
+    folder = _a_deep_package(tmp_path / "ai.test.deep@1")
+    (folder / "integrity.json").write_text(PAST_THE_PARSER, encoding="utf-8")
+
+    assert archive.integrity_mismatch(folder) == (
+        "it has no record of its files (integrity.json) to check them against"
+    )
+
+
+def test_a_record_of_a_packages_files_nested_deeper_than_json_parses_is_made_anew(tmp_path):
+    from utk_curio.backend.app.packages.repositories import archive
+
+    folder = _a_deep_package(tmp_path / "ai.test.deep@1")
+    (folder / "integrity.json").write_text(PAST_THE_PARSER, encoding="utf-8")
+
+    made = archive.refresh_integrity_of(folder, ["manifest.json"])
+
+    assert list(made) == ["manifest.json"]
+    assert json.loads((folder / "integrity.json").read_text(encoding="utf-8")) == {"sha256": made}
 
 
 def test_uninstall_removes_directory(tmp_curio, make_archive):

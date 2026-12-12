@@ -148,17 +148,19 @@ def most_in_a_header(name: str) -> int:
 MAX_ANSWER_BESIDE_A_FILE = most_in_a_header("X-Curio-Read")
 
 
-def json_in_a_header(name: str, value, *, what: str, beside: str) -> str:
+def json_in_a_header(name: str, value, *, what: str, beside: str, allow_nan: bool = True) -> str:
     """The JSON of *value*, sent as the value of the header *name*:
-    ``json.dumps`` writes ASCII, a byte a character. One that takes more
-    than :func:`most_in_a_header` gives *name* is refused, 400 ``too-large``,
-    in words that say *what* takes more than the sandbox sends beside
-    *beside*: a read's answer beside the file it made
-    (:func:`answer_beside_a_file`), and a stored table's column types and a
-    geo table's metadata beside its Arrow rows (``api._json_header``)."""
+    ``json.dumps`` writes ASCII, a byte a character, and with *allow_nan*
+    False raises ``ValueError`` for a NaN or an infinity, which JSON has no
+    number for. One that takes more than :func:`most_in_a_header` gives
+    *name* is refused, 400 ``too-large``, in words that say *what* takes
+    more than the sandbox sends beside *beside*: a read's answer beside the
+    file it made (:func:`answer_beside_a_file`), a stored table's column
+    types and a geo table's metadata beside its Arrow rows, and a raster's
+    description beside its GeoTIFF (``api._json_header``)."""
     import json
 
-    text = json.dumps(value)
+    text = json.dumps(value, allow_nan=allow_nan)
     most = most_in_a_header(name)
     if len(text) > most:
         raise ReadRefused(400, "too-large", (

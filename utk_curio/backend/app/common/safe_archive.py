@@ -30,9 +30,11 @@ CHUNK_BYTES = 1024 * 1024
 GZIP_MAGIC = b"\x1f\x8b"
 
 #: The most bytes a zip's list of its members (its central directory) may
-#: take in a zip :func:`open_zip` opens: room for the 1,000 members a data
-#: archive holds at most (``archives.MAX_ARCHIVE_MEMBERS``), each named in up
-#: to 1 KiB.
+#: take in a zip :func:`open_zip` opens, 1 MiB: room for 1,000 records of
+#: 1,048 bytes, so for the 1,000 files a data archive holds at most
+#: (``archives.MAX_ARCHIVE_MEMBERS``) when each file's record takes its own
+#: 46 bytes and up to 1,002 of name, extra fields and comment. A folder the
+#: zip lists takes a record too.
 MAX_ZIP_DIRECTORY_BYTES = 1024 * 1024
 
 

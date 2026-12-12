@@ -2742,6 +2742,18 @@ def test_a_javascript_result_line_whose_value_closes_a_bracket_it_never_opened_f
     assert (answer["output"]["path"], answer["stderr"]) == ("", "Node.js returned malformed result JSON.")
 
 
+def test_a_javascript_result_line_nested_deeper_than_json_parses_fails_as_malformed(workspace):
+    """A JavaScript node that writes its own result line in another layout
+    than its wrapper's, of up to 1 MiB, its value nested 200,000 deep, past
+    what Python's parser reads (about 10,000 levels), fails in the words of
+    a result line that is no JSON, and keeps no output."""
+    answer = _javascript_run(_javascript_writing_its_result(
+        "'{\"value\":' + '['.repeat(200000) + ']'.repeat(200000) + ',\"success\":true}'"
+    ))
+
+    assert (answer["output"]["path"], answer["stderr"]) == ("", "Node.js returned malformed result JSON.")
+
+
 def test_a_javascript_list_of_objects_written_with_white_space_after_its_bracket_is_saved_as_a_dataset(workspace):
     """A JavaScript node that writes its own result line in its wrapper's
     layout, its list of objects with white space after the bracket

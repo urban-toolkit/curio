@@ -7,8 +7,9 @@ Its parts are stored under ``data/parts/``, under names minted here as the
 computed bundles' are (``<index>_<kind>.<ext>``), never under the zip's own:
 a table's CSV, a GeoDataFrame's GeoJSON and a raster's GeoTIFF as they are,
 and a value its ``bundle.json`` holds as a ``{"value": ...}`` file (a list or
-a dict as itself, as a computed bundle keeps one), each read back as
-``curio_load_data`` reads a bundle's part.
+a dict as itself, as a computed bundle keeps one), in compact JSON of at most
+:data:`MAX_MANIFEST_BYTES`, each read back as ``curio_load_data`` reads a
+bundle's part.
 
 The zip is opened and read through the shared extractor
 (``common/safe_archive.py``), its list of members in at most
@@ -17,7 +18,7 @@ download's archive has (``archives.caps``), and
 ``bundle.json`` must describe exactly what the zip holds, in at most
 :data:`MAX_MANIFEST_BYTES` bytes and :data:`MAX_BUNDLE_PARTS` parts, and the
 ``bundle.json`` Curio keeps of it must take at most :data:`MAX_MANIFEST_BYTES`
-too (:func:`install`). A member whose name
+too, nested no deeper than Curio writes it (:func:`install`). A member whose name
 climbs out of the zip or is a link, a part file in a folder, a file it does
 not list, one it lists and the zip does not hold, a file whose extension is
 not its kind's, or a ``bundle.json`` that is not one is refused, saying what
@@ -168,10 +169,12 @@ def _members(zf: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
 def unpack(archive: Path, work: Path) -> dict[str, Any]:
     """Check the zip at *archive* and stage its parts in *work*/``parts``,
     under minted names. Returns the dataset's ``bundle.json``, whose files
-    name the staged parts under ``data/parts/``. Raises
-    :class:`BundleZipRefused` saying what is wrong: a ``bundle.json``
-    larger than :data:`MAX_MANIFEST_BYTES`, as the zip's directory gives its
-    size, before any of it is read."""
+    name the staged parts under ``data/parts/``. A value ``bundle.json``
+    holds is staged as compact JSON. Raises :class:`BundleZipRefused`
+    saying what is wrong: a ``bundle.json`` larger than
+    :data:`MAX_MANIFEST_BYTES`, as the zip's directory gives its size,
+    before any of it is read, and a value whose compact JSON would take more
+    than :data:`MAX_MANIFEST_BYTES`, before its file is written."""
     from utk_curio.backend.app.common import safe_archive
     from utk_curio.backend.app.datasets.domain.constants import TIFF_SIGNATURES
     from utk_curio.backend.app.discovery.application import archives
@@ -197,6 +200,8 @@ def unpack(archive: Path, work: Path) -> dict[str, Any]:
             raise BundleZipRefused(str(exc)) from exc
         except (UnicodeDecodeError, ValueError) as exc:
             raise BundleZipRefused("its bundle.json is not JSON") from exc
+        except RecursionError as exc:
+            raise BundleZipRefused("its bundle.json is nested too deep to read") from exc
         container, parts = _check_parts(spec)
         listed = {part["file"] for part in parts if part["kind"] in FILE_KINDS}
         for name in members:
@@ -223,7 +228,15 @@ def unpack(archive: Path, work: Path) -> dict[str, Any]:
                 fmt = "json"
                 target = staged / f"{part['index']:02d}_{kind}.json"
                 value = {"value": part["value"]} if kind in SCALAR_KINDS else part["value"]
-                target.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
+                # Compact: indented, a value nested deep takes many times the
+                # bytes its bundle.json gave it.
+                text = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                if len(text) > MAX_MANIFEST_BYTES:
+                    raise BundleZipRefused(
+                        f"its part {part['label']!r}, as Curio keeps it, would be larger than "
+                        f"{json_zlib.limit_in_words(MAX_MANIFEST_BYTES)}"
+                    )
+                target.write_bytes(text)
             entry.update(format=fmt, file=f"data/parts/{target.name}")
             stored.append(entry)
     return {"version": 1, "container": container, "parts": stored}
@@ -235,8 +248,10 @@ def install(user_key: str, archive: Path, *, title: str, source_updated_at: str 
     import (``installer._install_imported``), its ``bundle.json`` written as
     Curio keeps one: indented, naming the parts as they are stored. One that
     would take more than :data:`MAX_MANIFEST_BYTES` so is refused, as a
-    node's bundle's is (``bundle._refuse_a_large_bundle_json``). Raises
-    :class:`BundleZipRefused` before anything is stored."""
+    node's bundle's is (``bundle._refuse_a_large_bundle_json``), and so is
+    one nested deeper than Curio writes it indented, about 1,000 levels, as
+    a part's ``key`` can be. Raises :class:`BundleZipRefused` before anything
+    is stored."""
     import tempfile
 
     from utk_curio.backend.app.datasets.install.installer import _install_imported
@@ -245,8 +260,15 @@ def install(user_key: str, archive: Path, *, title: str, source_updated_at: str 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         spec = unpack(archive, work)
-        text = json.dumps(spec, indent=2, ensure_ascii=False)
-        if len(text.encode("utf-8")) > MAX_MANIFEST_BYTES:
+        # Written as the bytes measured here: in text mode, a line break
+        # takes two bytes on Windows.
+        try:
+            kept = json.dumps(spec, indent=2, ensure_ascii=False).encode("utf-8")
+        except RecursionError as exc:
+            # Indented, it is written by json's encoder in Python, which stops
+            # at about 1,000 levels: a part's key can nest deeper.
+            raise BundleZipRefused("its bundle.json, as Curio keeps it, would be nested too deep to write") from exc
+        if len(kept) > MAX_MANIFEST_BYTES:
             raise BundleZipRefused(
                 f"its bundle.json, as Curio keeps it, would be larger than {limit_in_words(MAX_MANIFEST_BYTES)}"
             )
@@ -256,7 +278,7 @@ def install(user_key: str, archive: Path, *, title: str, source_updated_at: str 
             parts.mkdir()
             for staged in sorted((work / "parts").iterdir()):
                 shutil.move(str(staged), parts / staged.name)
-            data_path.write_text(text, encoding="utf-8")
+            data_path.write_bytes(kept)
 
         count = len(spec["parts"])
         return _install_imported(

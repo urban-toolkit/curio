@@ -420,10 +420,14 @@ def _read_first(path, limit: int, encoding: str, read):
 
     with open(path, "rb") as handle:
         cut = os.fstat(handle.fileno()).st_size > limit
-        end = _whole_utf8_characters(handle, limit) if cut and encoding.startswith("utf-8") else limit
+        # UTF-8's first bytes end on a whole character, so a byte in them it
+        # cannot decode is one that is not UTF-8. Another encoding's may end
+        # inside a character.
+        whole = cut and encoding.startswith("utf-8")
+        end = _whole_utf8_characters(handle, limit) if whole else limit
         first = _FirstBytes(handle, end)
         text = io.TextIOWrapper(io.BufferedReader(first), encoding=encoding, newline="")
-        return read(_lines(text, first, cut), cut)
+        return read(_lines(text, first, cut and not whole), cut)
 
 
 def _whole_utf8_characters(handle, limit: int) -> int:
@@ -443,20 +447,37 @@ def _whole_utf8_characters(handle, limit: int) -> int:
     return start + lead if lead >= 0 else limit
 
 
-def _lines(text, first, cut: bool):
-    """The lines of *text*, which reads *first*. A character the end of a
-    file's first bytes cut in two ends them there: the line it is in is
-    left out."""
+def _lines(text, first, ends_inside: bool):
+    """The lines of *text*, which reads *first*. When *ends_inside*, a
+    character the end of a file's first bytes cut in two ends them there:
+    the line it is in is left out. Any other byte *text* cannot decode
+    raises, one a single-byte encoding has no character for among them
+    (cp1252's 0x81), wherever it lies."""
     while True:
         try:
             line = text.readline()
-        except UnicodeDecodeError:
-            if cut and first.left == 0:
+        except UnicodeDecodeError as exc:
+            if ends_inside and first.left == 0 and _begins_a_character(exc, text.encoding):
                 return
             raise
         if not line:
             return
         yield line
+
+
+def _begins_a_character(error: UnicodeDecodeError, encoding: str) -> bool:
+    """Whether the bytes from where *error* stopped to the end of those
+    decoded begin a character of *encoding*: its incremental decoder takes
+    them and waits for the rest. A byte no character of the encoding starts
+    with does not, nor any byte of a single-byte encoding that has no
+    character for it."""
+    import codecs
+
+    try:
+        codecs.getincrementaldecoder(encoding)().decode(error.object[error.start:], final=False)
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 class _FirstBytes(io.RawIOBase):

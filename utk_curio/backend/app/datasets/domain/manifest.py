@@ -392,21 +392,25 @@ _NESTED_TOO_DEEP = "manifest.json is nested too deep to read"
 def _read_manifest_json(dataset_root: Path) -> dict[str, Any]:
     """The object in *dataset_root*'s manifest.json, read as UTF-8 JSON. A
     file of more than :data:`MAX_DATASET_MANIFEST_BYTES` is refused in words,
-    unparsed (:class:`ManifestTooLarge`); the read stops a byte past that
-    cap."""
+    unparsed (:class:`ManifestTooLarge`): by its size before it is read, and
+    by what the read took, which stops a byte past that cap, for one that
+    grew after its size was read."""
     manifest_path = dataset_root / "manifest.json"
     if not manifest_path.is_file():
         raise ManifestError(f"missing manifest.json in {dataset_root}")
     with open(manifest_path, "rb") as handle:
         if os.fstat(handle.fileno()).st_size > MAX_DATASET_MANIFEST_BYTES:
             raise ManifestTooLarge(_past_the_cap("takes"))
-        try:
-            raw = json.loads(handle.read(MAX_DATASET_MANIFEST_BYTES + 1).decode("utf-8"))
-        except ValueError as exc:
-            # Not UTF-8, not JSON, or a number longer than Python reads.
-            raise ManifestError(f"manifest.json is not valid JSON: {exc}") from exc
-        except RecursionError as exc:
-            raise ManifestError(_NESTED_TOO_DEEP) from exc
+        data = handle.read(MAX_DATASET_MANIFEST_BYTES + 1)
+    if len(data) > MAX_DATASET_MANIFEST_BYTES:
+        raise ManifestTooLarge(_past_the_cap("takes"))
+    try:
+        raw = json.loads(data.decode("utf-8"))
+    except ValueError as exc:
+        # Not UTF-8, not JSON, or a number longer than Python reads.
+        raise ManifestError(f"manifest.json is not valid JSON: {exc}") from exc
+    except RecursionError as exc:
+        raise ManifestError(_NESTED_TOO_DEEP) from exc
     if not isinstance(raw, dict):
         raise ManifestError("manifest.json must be a JSON object")
     return raw

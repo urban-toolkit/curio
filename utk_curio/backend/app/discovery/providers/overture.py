@@ -148,6 +148,8 @@ class OvertureService:
             payload = json.loads(self.transport.json_get(url))
         except ValueError as exc:
             raise ProviderError(f"Overture's catalog answered {url} with something that is not JSON") from exc
+        except RecursionError as exc:
+            raise ProviderError(f"Overture's catalog answered {url} with JSON nested too deep to read") from exc
         if not isinstance(payload, dict):
             raise ProviderError(f"Overture's catalog answered {url} in an unknown shape")
         return payload

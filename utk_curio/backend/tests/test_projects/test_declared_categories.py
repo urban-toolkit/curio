@@ -206,6 +206,38 @@ def test_what_an_accounts_package_and_dataset_declare_reaches_its_dataflows(app,
     assert derive(spec, lookup=ManifestLookup(None)) == NOTHING
 
 
+def test_a_datasets_manifest_past_32_mib_is_not_parsed_on_the_listing(app, db, user_and_token, monkeypatch):
+    """The listing reads each dataset's manifest as the Data Catalog reads
+    one, up to 32 MiB (``manifest.MAX_DATASET_MANIFEST_BYTES``): a dataset
+    whose manifest grew past it after the save declares nothing, none of it
+    parsed, and the dataflow is still filed under what its other dataset
+    declares."""
+    from utk_curio.backend.app.datasets.domain.manifest import MAX_DATASET_MANIFEST_BYTES
+    from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
+
+    user, _ = user_and_token
+    key = str(user.id)
+    _store_dataset(key, "imported.rain-gauges", {"tags": ["Rain gauges"]})
+    _store_dataset(key, "imported.river-gauges", {"tags": ["River gauges"]})
+    reads = 'rain = curio_load_data("imported.rain-gauges")\nriver = curio_load_data("imported.river-gauges")\n'
+    detail = _save(user, [_node(PYTHON_NODE, reads + "return rain", "a")])
+    assert detail.categories["auto"] == {"tags": ["Rain gauges", "River gauges"], "data_type": ["Tables"]}
+    # Still JSON: white space after its object, to a byte past the cap.
+    manifest = user_datasets_dir(key) / "imported.river-gauges@1" / "manifest.json"
+    with open(manifest, "ab") as handle:
+        handle.write(b" " * (MAX_DATASET_MANIFEST_BYTES + 1 - manifest.stat().st_size))
+    loads = json.loads
+
+    def parse(text, *args, **kwargs):
+        if len(text) > MAX_DATASET_MANIFEST_BYTES:
+            pytest.fail("a manifest.json past the cap was parsed")
+        return loads(text, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", parse)
+
+    assert _listed(user, detail.id).categories["auto"] == {"tags": ["Rain gauges"], "data_type": ["Tables"]}
+
+
 def test_the_shared_guest_reads_the_guest_store(app, db, shared_guest, monkeypatch):
     from utk_curio.backend import config
     from utk_curio.backend.app.common.user_storage import GUEST_KEY
