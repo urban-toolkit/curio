@@ -207,16 +207,19 @@ _PARTIAL = re.compile(r"\.(?P<target>.+)\.[0-9a-f]{32}\.part")
 def _stopped_at(monkeypatch, folder: Path, write: str, number: int) -> list:
     """Have the first write *write* (:data:`INSTALL_WRITES`) into the dataset
     folder *folder* fail with the error *number*, as a full disk or a disk
-    that fails a write fails it, and every other write go on. The temporary
-    names of the writes it stopped."""
+    that fails a write fails it, and every other write go on: a write under
+    a temporary name (``installer.write_whole``) or in place, as the install
+    of an output that names no node writes its file and its manifest
+    (``installer.install_computed_file``). The names of the writes it
+    stopped."""
     stopped: list = []
     folder = folder.resolve()
 
     def is_it(path: Path) -> bool:
-        found = _PARTIAL.fullmatch(path.name)
-        if stopped or found is None:
+        if stopped:
             return False
-        target, place = found.group("target"), path.resolve().parent
+        found = _PARTIAL.fullmatch(path.name)
+        target, place = (found.group("target") if found else path.name), path.resolve().parent
         if write == "its-manifest":
             return place == folder and target == "manifest.json"
         if place != folder / "data":
@@ -294,6 +297,98 @@ def test_an_install_a_full_disk_or_an_input_or_output_error_stops_answers_503_an
 
     assert added.status_code == 200, added.get_data(as_text=True)
     assert added.get_json().get("rowCount") == 2, added.get_json()
+
+
+@pytest.mark.parametrize("number", [errno.ENOSPC, errno.EIO], ids=["ENOSPC", "EIO"])
+def test_an_install_whose_folders_lock_file_cannot_be_made_now_answers_503_and_makes_nothing(
+    client, user_and_token, monkeypatch, number,
+):
+    """The Install of a node's output, a list of two rows, whose install
+    cannot make the file of its folder's install lock, no room or an input
+    or output error stopping it, answers 503 in the words of an install that
+    could not be made now, and makes no folder of the output. The same
+    Install made again adds the output, its rows counted."""
+    from utk_curio.backend.app.common import file_locks
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
+
+    user, bearer = user_and_token
+    project_id = create_project(client, bearer, name="Stops")
+    dataset_id = computed_dataset_id(NODE, project_id)
+    folder = dataset_dir(_user_dir_key(user), f"{dataset_id}@1")
+    lock = (folder.parent / f".{folder.name}.install.lock").resolve()
+    art_id = store_sandbox_artifact(ROWS, node_id=NODE)
+    body = json.dumps({"datasetId": dataset_id, "nodeTitle": "Stops", "sourceItem": {
+        "id": dataset_id, "origin": "computed", "uri": f"curio://outputs/{art_id}",
+        "producerNodeId": NODE, "format": "json", "title": "Stops",
+    }})
+    real = file_locks.interprocess_lock
+    stopped: list = []
+
+    def not_made_now(lock_path, *args, **kwargs):
+        if not stopped and Path(lock_path).resolve() == lock:
+            stopped.append(lock_path)
+            raise OSError(number, os.strerror(number), str(lock_path))
+        return real(lock_path, *args, **kwargs)
+
+    monkeypatch.setattr(file_locks, "interprocess_lock", not_made_now)
+
+    refused = client.post(f"/api/dataflows/{project_id}/datasets/install", data=body, headers=auth_headers(bearer))
+
+    assert (refused.status_code, refused.get_json()) == (
+        503, {"error": f"Stops could not be added now: {os.strerror(number)}."},
+    ), refused.get_data(as_text=True)
+    assert (len(stopped), _held(folder)) == (1, None), stopped
+
+    added = client.post(f"/api/dataflows/{project_id}/datasets/install", data=body, headers=auth_headers(bearer))
+
+    assert added.status_code == 200, added.get_data(as_text=True)
+    assert added.get_json().get("rowCount") == 2, added.get_json()
+
+
+@pytest.mark.parametrize("number", [errno.ENOSPC, errno.EIO], ids=["ENOSPC", "EIO"])
+@pytest.mark.parametrize("write", ["its-file", "its-manifest"])
+def test_an_output_that_names_no_node_whose_install_cannot_write_now_answers_503_and_keeps_nothing(
+    client, user_and_token, monkeypatch, write, number,
+):
+    """The Install of a node's table output that names no node, which an
+    install of its own copies into a folder named by its bytes
+    (``installer.install_computed_file``), whose write of its file or of
+    its manifest, each in place, finds no room, or meets an input or output
+    error, answers 503 in the words of an install that could not be made
+    now, and its install keeps nothing: no folder of the output. The same
+    Install made again adds the output's file."""
+    import hashlib
+
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import (
+        auth_headers,
+        create_project,
+        stored_artifact_file,
+    )
+
+    user, bearer = user_and_token
+    project_id = create_project(client, bearer, name="Stops")
+    art_id = _table(2)
+    stored = stored_artifact_file(art_id)
+    folder = dataset_dir(_user_dir_key(user), f"computed.x{hashlib.sha256(stored.read_bytes()).hexdigest()[:8]}@1")
+    body = json.dumps({"datasetId": f"computed.{art_id}", "nodeTitle": "Stops", "sourceItem": {
+        "id": f"computed.{art_id}", "origin": "computed", "uri": f"curio://outputs/{art_id}",
+        "format": "parquet", "title": "Stops",
+    }})
+    stopped = _stopped_at(monkeypatch, folder, write, number)
+
+    refused = client.post(f"/api/dataflows/{project_id}/datasets/install", data=body, headers=auth_headers(bearer))
+
+    assert (refused.status_code, refused.get_json()) == (
+        503, {"error": f"Stops could not be added now: {os.strerror(number)}."},
+    ), refused.get_data(as_text=True)
+    assert (len(stopped), _held(folder)) == (1, None), stopped
+
+    added = client.post(f"/api/dataflows/{project_id}/datasets/install", data=body, headers=auth_headers(bearer))
+
+    assert added.status_code == 200, added.get_data(as_text=True)
+    assert (folder / "data" / stored.name).read_bytes() == stored.read_bytes()
 
 
 def _the_dataflows_log_stopped(monkeypatch, number: int) -> list:
