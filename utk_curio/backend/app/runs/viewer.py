@@ -780,7 +780,10 @@ def keep_tab_result(project_id: str, run_id: str, node_id: str, token: Optional[
     of the steps that run left to it, for that page alone: the server cannot
     check what a browser sends. It is written to the sandbox as it came, never
     run. Answers ``{"output", "artifactIds"}``; the page's next start names
-    the output as that step's (``browserOutputs``). A result too big for
+    the output as that step's (``browserOutputs``). A result the store could
+    not keep is refused: 503 in the store's words when it could not write
+    the result's table now, out of room or for an input or output error (its
+    503, the sandbox's ``api._not_written_now``), else 502. A result too big for
     the dashboard to keep (``kept.keep``) is refused, its session forgotten."""
     known = _known_run(project_id, run_id, token)
     if node_id not in known.get("browserSteps", ()):
@@ -799,11 +802,19 @@ def keep_tab_result(project_id: str, run_id: str, node_id: str, token: Optional[
         headers={"Content-Type": "application/json"},
     )
     try:
-        output = (response.json() or {}).get("output") or {}
+        answer = response.json() or {}
     except ValueError:
-        output = {}
+        answer = {}
+    if not isinstance(answer, dict):
+        answer = {}
+    output = answer.get("output") or {}
     if not output.get("path"):
         forget_sessions([session_id])
+        said = answer.get("error")
+        if response.status_code == 503 and isinstance(said, str) and said:
+            # The store could not write the result's table now: its status,
+            # in its words.
+            raise RunError(said, 503)
         raise RunError("The page's result could not be kept; change the control to run again.", 502)
     private_to = digest(str(token))
     key = hashlib.sha256(canonical({
