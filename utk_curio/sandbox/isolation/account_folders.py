@@ -92,9 +92,10 @@ _OBJECTS = (exec_folders.MEDIA, "objects")
 #: ``exec-scratch`` (``exec_folders.new_folder``).
 PAST_RUNS = ("exec-", "pip-")
 
-#: The most entries one run's folder has opened to its group
-#: (:func:`open_run_folders`), as ``media_dirs.RUN_FOLDER_ENTRIES`` bounds a
-#: walk of one.
+#: The most entries below one run's folder one call opens to its group
+#: (:func:`open_run_folders`), those open already costing nothing
+#: (:func:`_open_below`), as ``media_dirs.RUN_FOLDER_ENTRIES`` bounds a walk
+#: of one.
 RUN_FOLDER_ENTRIES = 100_000
 
 #: The most entries of past runs that could not be removed one start's log
@@ -784,17 +785,21 @@ def open_run_folders(shared_data_dir, key, uid, names, *, most=RUN_FOLDER_ENTRIE
     their folders and the folders on the way, ``media`` and ``media/kept``,
     at ``exec_folders.MEDIA_MODES``' folders' mode, and each regular file of
     the account's at its files' mode, the group the account's; by
-    descriptor, following no link, at most *most* entries of each. A folder
-    or a file of another owner, a fixed copy among them, a link and anything
-    else is left as it is, and so is a folder that is not there.
+    descriptor, following no link, opening at most *most* entries below
+    each, where an entry already open, the account's with its group and its
+    mode, costs nothing (:func:`_open_below`). A folder or a file of another
+    owner, a fixed copy among them, a link and anything else is left as it
+    is, and so is a folder that is not there.
 
     Each open, listing and change goes through *sweep*
     (``exec_folders.Sweep``, one of its own when none is given): a run's
     folder, or a folder or a file in it, that it cannot open, list or change
     is left as it is and counted in the sweep's ``unread``, and it goes on to
     the next (``test_a_look_goes_on_past_a_runs_folder_it_cannot_open``). So
-    is the rest of a run's folder that holds more than *most* entries, once
-    it opened that many, and a folder in one that no walk takes, deeper than
+    is the rest of a run's folder once it opened *most* entries below it,
+    which a later call opens, past those this one opened
+    (``test_a_runs_folder_larger_than_one_look_opens_is_opened_over_two_looks``),
+    and a folder in one that no walk takes, deeper than
     ``exec_folders.DEPTH`` or on another filesystem: what it did not open is
     counted, so the look's account waits
     (``test_a_look_that_cannot_open_a_whole_runs_folder_leaves_its_account_waiting``).
@@ -837,25 +842,53 @@ def open_run_folders(shared_data_dir, key, uid, names, *, most=RUN_FOLDER_ENTRIE
 def _open_below(sweep, folder, uid, budget) -> int:
     """Open each folder below *folder*, every level down, and each regular
     file of the account *uid*'s there, as :func:`open_run_folders` says,
-    through *sweep*, one entry at a time while *budget*, a list of one
-    number, lasts (``exec_folders.Sweep.listed``). A folder no walk takes,
-    which the sweep does not count, is counted here, as it is not opened.
-    How many it opened."""
+    through *sweep*, one entry at a time (``exec_folders.Sweep.statuses``).
+    *budget*, a list of one number, counts the entries it opens: one its
+    status shows open already, the account's with its group and its mode,
+    costs nothing, so a later call opens what an earlier one left. Once it
+    is spent, below zero, it opens no more. A folder no walk takes, which
+    the sweep does not count, is counted here, as it is not opened. How many
+    it opened."""
     opened = 0
-    for name, status in sweep.statuses(folder, budget=budget):
-        if stat.S_ISDIR(status.st_mode):
-            before = sweep.unread[0]
-            inner = sweep.reached(folder, [name])
-            if inner is exec_folders.NOT_READ and sweep.unread[0] == before:
-                sweep.unread[0] += 1  # too deep, or on another filesystem: not opened, counted
-            if not inner:
-                continue  # gone since it was listed, or not opened, which is counted
-            with inner:
-                opened += sweep.grouped(inner.fd, uid, exec_folders.MEDIA_MODES[0])
-                opened += _open_below(sweep, inner, uid, budget)
-        elif stat.S_ISREG(status.st_mode) and status.st_uid == uid:
-            opened += _open_file(sweep, folder, name, uid)
+    with contextlib.closing(sweep.statuses(folder)) as listing:
+        for name, status in listing:
+            if budget[0] < 0:
+                break  # spent below: no more opened
+            if stat.S_ISDIR(status.st_mode):
+                if _to_open(status, uid, exec_folders.MEDIA_MODES[0]) and not _spend(budget):
+                    break
+                before = sweep.unread[0]
+                inner = sweep.reached(folder, [name])
+                if inner is exec_folders.NOT_READ and sweep.unread[0] == before:
+                    sweep.unread[0] += 1  # too deep, or on another filesystem: not opened, counted
+                if not inner:
+                    continue  # gone since it was listed, or not opened, which is counted
+                with inner:
+                    opened += sweep.grouped(inner.fd, uid, exec_folders.MEDIA_MODES[0])
+                    opened += _open_below(sweep, inner, uid, budget)
+            elif stat.S_ISREG(status.st_mode) and status.st_uid == uid:
+                if not _to_open(status, uid, exec_folders.MEDIA_MODES[1]):
+                    continue  # open already: costs nothing
+                if not _spend(budget):
+                    break
+                opened += _open_file(sweep, folder, name, uid)
     return opened
+
+
+def _to_open(status, uid, mode) -> bool:
+    """Whether the entry whose status is *status* is the account *uid*'s
+    and lacks its group or *mode*: one :func:`_open_below` opens."""
+    return status.st_uid == uid and (status.st_gid != uid or stat.S_IMODE(status.st_mode) != mode)
+
+
+def _spend(budget) -> bool:
+    """Spend one entry of *budget*, a list of one number: whether one was
+    left. When none was, it is set below zero, spent."""
+    if budget[0] <= 0:
+        budget[0] = -1
+        return False
+    budget[0] -= 1
+    return True
 
 
 def _open_file(sweep, folder, name, uid) -> int:

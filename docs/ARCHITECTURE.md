@@ -1892,8 +1892,16 @@ Five design points worth knowing:
   ([`datasets/install/media_grants.py`](../utk_curio/backend/app/datasets/install/media_grants.py),
   `account_folders.open_run_folders`). A run's folder, or a folder or a
   file in one, that cannot be opened now is left as it is and counted, and
-  the others are opened; so is the rest of a run's folder that holds more
-  than 100,000 entries, and a folder in one deeper than a walk goes. A save
+  the others are opened; so is the rest of a run's folder once a look, or a
+  save, opened 100,000 entries in it, and a folder in one deeper than a walk
+  goes. An entry open already costs a look nothing
+  (`account_folders._open_below`), so the next look opens the rest
+  (`test_a_runs_folder_larger_than_one_look_opens_is_opened_over_two_looks`).
+  A link where a dataset's folder of the account's store belongs holds no
+  account: the look does not follow it, names it in the log once, and opens
+  the runs' folders the other records name
+  (`media_records._not_followed`,
+  `test_a_link_in_an_accounts_store_holds_no_account_and_the_look_opens_the_rest`). A save
   that could not open them all asks the next look to open its account's
   runs' folders again, though the mark below names the account
   (`.curio/.saved-outputs-open-again/<key>`,
@@ -1906,7 +1914,11 @@ Five design points worth knowing:
   (`runs/kept.py`), so an account whose folder is not its own yet, or whose
   runs' folders cannot all be opened now or by one look
   (`test_a_look_that_cannot_open_a_whole_runs_folder_leaves_its_account_waiting`),
-  waits and holds no other back.
+  waits and holds no other back. An account that still waits once a look
+  read its records and opened what it could is walked again 2 seconds
+  later, then twice as long after each walk as after the one before, up to
+  10 minutes
+  (`test_an_account_that_still_waits_is_walked_again_less_and_less_often`).
   `.curio/.saved-outputs-opened` names the accounts opened, and the log names
   each account that still waits, with why.
 - **No pickle in either direction.** A child's manifest carries a kind tag,

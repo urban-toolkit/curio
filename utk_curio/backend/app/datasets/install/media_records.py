@@ -281,9 +281,11 @@ def _not_followed(links, where) -> bool:
     than a walk goes), goes on as one that read every record: with *links*,
     a list, *where* goes in it and the read goes on, for an invited editor's
     read, which answers it in words, as no later read would follow it either
-    (``media._owners_store_through``); without, it does not, as what it may
-    lead to is not read, so the removals of runs' folders keep every folder
-    (:func:`account_folders`)."""
+    (``media._owners_store_through``), and for the look that opens an
+    account's runs' folders to the editors it invited, which names it and
+    opens the rest (``media_grants._look``); without, it does not, as what
+    it may lead to is not read, so the removals of runs' folders keep every
+    folder (:func:`account_folders`)."""
     if links is None:
         return False
     links.append(where)
@@ -309,7 +311,7 @@ def _records_under(sweep, path, found: set, links=None) -> bool:
     return whole and sweep.unread[0] == before
 
 
-def account_folders(user_key: str, *, sweep=None) -> set[str] | None:
+def account_folders(user_key: str, *, sweep=None, links=None) -> set[str] | None:
     """The runs' folders the datasets of the account *user_key* name: the
     records of every dataset of its store, its saved outputs and its copies
     of another account's (an added published dataset, Save a copy, an Apply
@@ -321,8 +323,12 @@ def account_folders(user_key: str, *, sweep=None) -> set[str] | None:
     ``kept.forget_kept_media``, ``kept.forget_unnamed_media``,
     ``test_the_sweep_goes_on_past_an_account_whose_saved_outputs_records_it_cannot_read``),
     and the look that opens them to the editors the account invited counts
-    it as one that waits (``media_grants``)."""
-    return _store_folders(user_key, "", sweep)
+    it as one that waits (``media_grants``). With *links*, a list, what no
+    read follows where a dataset's folder or a record belongs goes there
+    instead, and the read goes on (:func:`_not_followed`): that look names
+    it and opens the rest
+    (``test_a_link_in_an_accounts_store_holds_no_account_and_the_look_opens_the_rest``)."""
+    return _store_folders(user_key, "", sweep, links)
 
 
 def dataflow_folders(user_key: str, dataflow_id: str, *, sweep=None, links=None) -> set[str] | None:

@@ -318,6 +318,99 @@ def test_a_look_that_cannot_open_a_whole_runs_folder_leaves_its_account_waiting(
     assert "account(s) 41 record" in caplog.text and media_grants.RUNS_NOT_OPENED in caplog.text, caplog.text
 
 
+def test_a_runs_folder_larger_than_one_look_opens_is_opened_over_two_looks(saved_before, monkeypatch):
+    """An account's folder is its own, with a run's folder its saved outputs
+    record that holds twice as many files as a look opens. The first look
+    opens as many as it may, and the account waits; the next look passes
+    over what the first opened, opens the rest, and the mark names the
+    account."""
+    from utk_curio.backend.app.common.user_storage import curio_root
+    from utk_curio.backend.app.datasets.install import media_grants
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    for index in range(3):
+        more = saved_before / f"frame-{index}.txt"
+        more.write_text("a frame")
+        os.chmod(more, 0o600)
+        os.chown(more, ACCOUNT_41, ACCOUNT_41)
+    monkeypatch.setattr(media_dirs, "RUN_FOLDER_ENTRIES", 2)
+
+    assert media_grants.open_saved_outputs(wait=0) is False
+    assert sorted(_owner_and_mode(path)[2] for path in saved_before.iterdir()) == [0o600, 0o600, 0o640, 0o640]
+    assert not (curio_root() / media_grants.MARK).exists()
+
+    assert media_grants.open_saved_outputs(wait=0) is True, "the next look did not open the rest of the run's folder"
+    assert sorted(_owner_and_mode(path) for path in saved_before.iterdir()) == [(ACCOUNT_41, ACCOUNT_41, 0o640)] * 4
+    assert _accounts_in_the_mark() == ["41"]
+
+
+def test_a_link_in_an_accounts_store_holds_no_account_and_the_look_opens_the_rest(saved_before, tmp_path,
+                                                                                 monkeypatch, caplog):
+    """An account's folder is its own, with a run's folder of two files its
+    saved outputs record, and a link where another dataset's folder of its
+    store belongs. A look opens one entry, so the start's look walks the
+    account twice: it follows nothing through the link, opens the run's
+    folder the record names, one file at each walk, and the mark names the
+    account; the log names the link once, with how many."""
+    from utk_curio.backend.app.common.user_storage import users_base
+    from utk_curio.backend.app.datasets.install import media_grants
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    more = saved_before / "frame-0.txt"
+    more.write_text("a frame")
+    os.chmod(more, 0o600)
+    os.chown(more, ACCOUNT_41, ACCOUNT_41)
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "data").mkdir(parents=True)
+    (elsewhere / "data" / "data.json.media.json").write_text(json.dumps({"folders": [OTHER_RUN]}))
+    link = users_base() / "41" / "datasets" / "computed.flow.other@1"
+    link.symlink_to(elsewhere, target_is_directory=True)
+    monkeypatch.setattr(media_dirs, "RUN_FOLDER_ENTRIES", 1)
+    now = [0]
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        assert media_grants.open_saved_outputs(wait=5, look_every=1, clock=lambda: now[0], sleep=sleep) is True
+
+    assert now[0] == 1, "the look did not open the run's folder over two walks"
+    assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert sorted(_owner_and_mode(path) for path in saved_before.iterdir()) == [(ACCOUNT_41, ACCOUNT_41, 0o640)] * 2
+    assert _accounts_in_the_mark() == ["41"]
+    assert caplog.text.count(str(link)) == 1, caplog.text
+    assert "The store of the account 41 holds 1 link(s)" in caplog.text, caplog.text
+
+
+def test_an_account_that_still_waits_is_walked_again_less_and_less_often(saved_before, monkeypatch):
+    """An account's folder is its own, with a run's folder its saved outputs
+    record that cannot be opened now, out of open files. The start's look
+    looks every second for 30 seconds: it walks the account's records and
+    runs' folders again a second after its first walk, then twice as long
+    after each walk as after the one before, and leaves the run's folder as
+    it was."""
+    from utk_curio.backend.app.datasets.install import media_grants, media_records
+    from utk_curio.backend.tests._support import folder_links
+
+    reading, walks, now = media_records.account_folders, [], [0]
+
+    def account_folders(key, **options):
+        walks.append(now[0])
+        return reading(key, **options)
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr(media_records, "account_folders", account_folders)
+    met = folder_links.cannot_open(monkeypatch, RUN, errno.EMFILE, within=saved_before.parent)
+
+    assert media_grants.open_saved_outputs(wait=30, look_every=1, clock=lambda: now[0], sleep=sleep) is False
+
+    assert met, "the look met no run's folder it could not open"
+    assert walks == [0, 1, 3, 7, 15], walks
+    assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o700)
+
+
 def test_a_runs_folder_a_save_could_not_open_is_opened_by_the_next_look(saved_before, monkeypatch, caplog):
     """A look opened an account's runs' folders, and the mark names it. A
     save of the account records a later run's folder that it cannot open,
@@ -425,9 +518,9 @@ def test_a_sweep_names_no_account_while_the_starts_look_still_looks(tmp_path, mo
     looks = []
     look = media_grants._look
 
-    def looking():
+    def looking(**options):
         looks.append(starts_look.is_alive())
-        return look()
+        return look(**options)
 
     monkeypatch.setattr(media_grants, "_look", looking)
 

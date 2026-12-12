@@ -48,6 +48,11 @@ AGAIN = ".saved-outputs-open-again"
 WAIT_FOR_HAND_OVER = 24 * 60 * 60
 LOOK_EVERY = 2.0
 
+#: The longest, in seconds, the looks of one :func:`open_saved_outputs`
+#: wait before they walk again an account that still waits once a look read
+#: its records and opened what it could of its runs' folders (:class:`_Later`).
+WALK_AGAIN_AT_MOST = 10 * 60
+
 #: Why an account's runs' folders are not opened yet while its folder is
 #: another owner's, in the log's words.
 NOT_HANDED_OVER = "its folder is not its system account's yet, until the sandbox's start hands it over"
@@ -78,6 +83,9 @@ _thread = None
 #: Held through each look (:func:`_look`), so the start's and the sweep's
 #: never read and write :data:`MARK` at once.
 _looking = threading.Lock()
+#: What the log has named of what no read follows in the accounts' stores,
+#: as ``(key, path)`` (:func:`_tell_links`), changed under :data:`_looking`.
+_told_links = set()
 
 
 def _account_uid(key) -> int | None:
@@ -184,25 +192,61 @@ def open_saved_outputs(*, wait=WAIT_FOR_HAND_OVER, look_every=LOOK_EVERY, clock=
     Looks at once, then every *look_every* seconds while an account waits or
     a look could not read all it went through, for up to *wait* seconds, and
     then names in the log each account that still waits, and why, and how
-    many things the last look could not read. None where each account does
-    not run as a system account of its own; else whether no account waits
-    and the last look read all it went through."""
+    many things the last look could not read. An account that still waits
+    once a look read its records and opened what it could of its runs'
+    folders is walked again *look_every* seconds later, then twice as long
+    after each walk as after the one before, up to
+    :data:`WALK_AGAIN_AT_MOST` seconds (:class:`_Later`). None where each
+    account does not run as a system account of its own; else whether no
+    account waits and the last look read all it went through."""
     from utk_curio.sandbox.isolation import exec_folders
 
     if exec_folders.confined_uid() is None:
         return None
     deadline = clock() + wait
+    later = _Later(look_every)
     while True:
-        waiting, unread = _look()
+        now = clock()
+        waiting, unread = _look(later=later, now=now)
         if not waiting and not unread:
             return True
-        if clock() >= deadline:
+        if now >= deadline:
             _name_the_waiting(waiting, unread)
             return False
         sleep(look_every)
 
 
-def _look() -> tuple:
+class _Later:
+    """When the looks of one :func:`open_saved_outputs` walk again an
+    account that still waits once a look read its records and opened what
+    it could of its runs' folders: *every* seconds after that first walk,
+    then twice as long after each walk as after the one before, up to
+    :data:`WALK_AGAIN_AT_MOST` seconds
+    (``test_an_account_that_still_waits_is_walked_again_less_and_less_often``)."""
+
+    def __init__(self, every):
+        self.every = every
+        #: Each account walked that still waits, by its key: when it is
+        #: walked again, how long it waited for that, and why it waits.
+        self.accounts = {}
+
+    def why(self, key, now):
+        """Why the account *key* waits while its time to be walked again
+        has not come at *now*; None once it has, and for one no look
+        walked."""
+        held = self.accounts.get(key)
+        return held[2] if held is not None and now < held[0] else None
+
+    def waits(self, key, now, why):
+        """Note that the account *key*, walked at *now*, still waits, for
+        *why*, and when it is walked again: *why*."""
+        held = self.accounts.get(key)
+        gap = self.every if held is None else min(held[1] * 2, WALK_AGAIN_AT_MOST)
+        self.accounts[key] = (now + gap, gap, why)
+        return why
+
+
+def _look(*, later=None, now=0.0) -> tuple:
     """One look of :func:`open_saved_outputs`: the runs' folders of each
     account :data:`MARK` does not name whose folder is its own, opened, and
     the account added to it. An account it names that a save asked to open
@@ -225,6 +269,13 @@ def _look() -> tuple:
     (:data:`RUNS_NOT_OPENED`,
     ``test_a_look_goes_on_past_a_runs_folder_it_cannot_open``,
     ``test_a_look_that_cannot_open_a_whole_runs_folder_leaves_its_account_waiting``).
+    Those last two are walked again only once *later* (:class:`_Later`, one
+    of its own when none is given) says their time has come at *now*, and
+    wait for the same reason meanwhile. What no read follows where a
+    dataset's folder or a record of an account's store belongs, a link
+    among it, holds no account: the look names it in the log once
+    (:func:`_tell_links`) and opens the rest
+    (``test_a_link_in_an_accounts_store_holds_no_account_and_the_look_opens_the_rest``).
     ``(waiting, unread)``: each account that waits, with why, and how many
     folders or files the sweep could not read."""
     from utk_curio.backend.app.common.user_storage import curio_root, users_base
@@ -232,6 +283,7 @@ def _look() -> tuple:
     from utk_curio.backend.app.packages.infrastructure import backend_runtime
     from utk_curio.sandbox.isolation import account_folders, exec_folders
 
+    later = _Later(LOOK_EVERY) if later is None else later
     with _looking:
         mark = curio_root() / MARK
         done = _accounts_done(mark)
@@ -259,14 +311,21 @@ def _look() -> tuple:
             if not handed:
                 waiting[key] = NOT_HANDED_OVER
                 continue
-            folders = media_records.account_folders(key, sweep=sweep)
+            why = later.why(key, now)
+            if why is not None:
+                waiting[key] = why  # walked again once its time comes
+                continue
+            links = []
+            folders = media_records.account_folders(key, sweep=sweep, links=links)
+            _tell_links(key, links)
             if folders is None:
-                waiting[key] = RECORDS_NOT_READ
+                waiting[key] = later.waits(key, now, RECORDS_NOT_READ)
                 continue
             before = sweep.unread[0]
             opened_now = _open(key, uid, folders, sweep)
             if opened_now is None or sweep.unread[0] > before:
-                waiting[key] = RUNS_NOT_OPENED  # what it could open is open; a later look opens the rest
+                # What it could open is open; a later look opens the rest.
+                waiting[key] = later.waits(key, now, RUNS_NOT_OPENED)
                 continue
             opened += opened_now
             now_done.append(key)
@@ -277,6 +336,24 @@ def _look() -> tuple:
                 "each invited", opened, len(now_done),
             )
         return waiting, sweep.unread[0]
+
+
+def _tell_links(key, links) -> None:
+    """Name in the log, once each (:data:`_told_links`), with how many, what
+    no read follows that a look found where a dataset's folder or a record
+    of the store of the account *key* belongs (*links*,
+    ``media_records.account_folders``): the runs' folders a record behind
+    one would name stay as they are, and the look opens the others."""
+    new = sorted(where for where in set(links) if (key, where) not in _told_links)
+    if not new:
+        return
+    _told_links.update((key, where) for where in new)
+    more = f" and {len(new) - NAMED} more" if len(new) > NAMED else ""
+    logger.warning(
+        "The store of the account %s holds %d link(s), or other entries no read follows, where a dataset's "
+        "folder or a record belongs: %s%s. No look follows them, so the runs' folders a record there would name "
+        "stay as they are; the look opens the others", key, len(new), ", ".join(new[:NAMED]), more,
+    )
 
 
 def _asked_again(asks, keys) -> set:
