@@ -489,17 +489,22 @@ def seed_dev_packages(*, user_key: str = "guest") -> list[str]:
 
     A refresh puts the catalog's version in place of a store copy, so once
     the pass has let the store lock go, the copies it replaced get what a
-    removal of them gets, as an install over a copy does
-    (``store_install.take_back_what_it_replaced``): the libraries their
-    installs put where node code imports from are taken back when nothing
-    asks for them now, and the account's tree gives way to the image. The
-    pass installs none of the new versions' libraries; the next start does.
-    A pass under ``CURIO_RESEED_PACKAGES``, which puts every package in place
+    removal of them gets, as an install over a copy does: the dependency
+    overlay each one's install built goes
+    (``store_install.take_back_the_overlay_it_replaced``), and the libraries
+    their installs put where node code imports from are taken back when
+    nothing asks for them now, and the account's tree gives way to the image
+    (``store_install.take_back_what_it_replaced``). The pass installs none
+    of the new versions' libraries, which the next start does, and builds
+    none of their overlays, which the next provision of the package does. A
+    pass under ``CURIO_RESEED_PACKAGES``, which puts every package in place
     again, takes none back.
     """
-    seeded, replaced_libraries = _seed_dev_packages_locked(user_key=user_key)
-    if replaced_libraries is not None:
-        packages_store_install.take_back_what_it_replaced(user_key, replaced_libraries)
+    seeded, replaced = _seed_dev_packages_locked(user_key=user_key)
+    if replaced is not None:
+        for dir_name in sorted(replaced):
+            packages_store_install.take_back_the_overlay_it_replaced(user_key, dir_name)
+        packages_store_install.take_back_what_it_replaced(user_key, set().union(*replaced.values()))
     try:
         packages_model_downloads.upgrade_downloaded_models(user_key)
     except Exception:  # noqa: BLE001 - an old download's upgrade never blocks a read of the store
@@ -507,7 +512,7 @@ def seed_dev_packages(*, user_key: str = "guest") -> list[str]:
     return seeded
 
 
-def _seed_dev_packages_locked(*, user_key: str) -> tuple[list[str], set[str] | None]:
+def _seed_dev_packages_locked(*, user_key: str) -> tuple[list[str], dict[str, set[str]] | None]:
     """Body of :func:`seed_dev_packages`. Plans the fixture reads unlocked,
     then takes the per-user store lock for the store work itself. Answers
     what :func:`_seed_locked` answers."""
@@ -597,7 +602,7 @@ def _plan_seed(src_root: Path, installed_names: frozenset[str] = frozenset()) ->
     return _SeedPlan(keep_builtin_name, candidates)
 
 
-def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[str], set[str] | None]:
+def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[str], dict[str, set[str]] | None]:
     """One seeding pass over the user's STORE, holding the per-user seed lock.
 
     Everything about the fixture catalog arrived in *plan*; nothing in here
@@ -606,11 +611,11 @@ def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[
     (``backend_runtime.record_entry_pin``).
 
     Answers the packages seeded or refreshed, and, when it replaced a copy
-    the store held (unless ``CURIO_RESEED_PACKAGES`` forced the pass), the
-    libraries those copies' installs put where node code imports from
-    (``libraries.node_libraries_of``), read before their files go, for
-    :func:`seed_dev_packages` to take back once the lock is let go; else
-    None.
+    the store held (unless ``CURIO_RESEED_PACKAGES`` forced the pass), each
+    copy it replaced by its dirName, with the libraries its install put
+    where node code imports from (``libraries.node_libraries_of``), read
+    before its files go, for :func:`seed_dev_packages` to take back, with
+    the copy's dependency overlay, once the lock is let go; else None.
     """
     _sweep_seed_staging(dest_base)
 
@@ -632,7 +637,7 @@ def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[
                 log.warning("Failed to prune old builtin %s: %s", old, exc)
 
     seeded: list[str] = []
-    replaced_libraries: set[str] | None = None
+    replaced: dict[str, set[str]] | None = None
     for src, fixture_mtime in plan.candidates:
         dest = dest_base / src.name
         record = records.get(src.name)
@@ -713,7 +718,7 @@ def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[
         # under the store lock, the pins' own lock takes none beneath it.
         packages_backend_runtime.record_entry_pin(user_key, src.name)
         if replaces:
-            replaced_libraries = (replaced_libraries or set()) | its_libraries
+            replaced = {**(replaced or {}), src.name: set(its_libraries)}
         swapped = _integrity_map(dest)
         seed_state.mark_seeded(
             user_key, src.name, fixture_mtime,
@@ -721,7 +726,7 @@ def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[
         )
         seeded.append(src.name)
         log.info("Seeded dev package %s into %s (%s)", src.name, dest_base, reason)
-    return seeded, replaced_libraries
+    return seeded, replaced
 
 
 def ensure_user_packages_initialized(user_key: str) -> None:

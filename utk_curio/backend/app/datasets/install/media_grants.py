@@ -6,10 +6,12 @@ Where each account runs as a system account of its own
 (``media_dirs.derived_root``) is its account's alone. The runs of an editor
 the account invited carry the account's group, and read the files its saved
 outputs' rows name by those names once the run's folder is opened to that
-group (``account_folders.open_run_folders``): as each output's record is
-written (:func:`open_to_invited_editors`, from ``media_records.write_record``),
-and, for what was saved before, once the account's folder is its own
-(:func:`open_saved_outputs`). The sandbox's start hands each account's
+group (``account_folders.open_run_folders``): once the install of each
+output that records them has succeeded (:func:`open_to_invited_editors`, from
+``take_back.Written.finish``), so a failed install opens none of them, and,
+for what was saved before, once the account's folder is its own
+(:func:`open_saved_outputs`), as for what a save could not open
+(:data:`AGAIN`). The sandbox's start hands each account's
 folders to its system account; the home backend looks for the accounts it
 handed over as it starts (:func:`start_opening_saved_outputs`), and once
 that look is over, again at each round of the kept outputs' sweep
@@ -34,6 +36,12 @@ logger = logging.getLogger(__name__)
 #: again.
 MARK = ".saved-outputs-opened"
 
+#: In the state folder: a folder holding an empty file named by the key of
+#: each account a save could not open all the runs' folders of
+#: (:func:`open_to_invited_editors`), which the next look opens again though
+#: :data:`MARK` names it (:func:`_look`).
+AGAIN = ".saved-outputs-open-again"
+
 #: How long the start looks for the accounts the sandbox's start hands
 #: over, in seconds: a day, as long as that first hand-over may take on a
 #: large server; and how often it looks. Once that look is over, the kept
@@ -41,17 +49,59 @@ MARK = ".saved-outputs-opened"
 WAIT_FOR_HAND_OVER = 24 * 60 * 60
 LOOK_EVERY = 2.0
 
+#: The longest, in seconds, the looks of one :func:`open_saved_outputs`
+#: wait before they walk again an account that still waits once a look read
+#: its records and opened what it could of its runs' folders (:class:`_Later`).
+WALK_AGAIN_AT_MOST = 10 * 60
+
 #: Why an account's runs' folders are not opened yet while its folder is
 #: another owner's, in the log's words.
 NOT_HANDED_OVER = "its folder is not its system account's yet, until the sandbox's start hands it over"
 
+#: Why an account's runs' folders are not opened yet while whether its
+#: folder is its own cannot be read now (``account_folders.handed_over``),
+#: in the log's words.
+FOLDER_NOT_READ = "whether its folder is its system account's could not be read now"
+
+#: Why an account's runs' folders are not opened yet while the records of
+#: its saved outputs cannot all be read (``media_records.account_folders``),
+#: in the log's words.
+RECORDS_NOT_READ = "the records of its saved outputs could not all be read"
+
+#: Why an account's runs' folders are not all opened yet while its folder,
+#: or one of the runs' folders its saved outputs record, or a folder or a
+#: file in one, cannot be opened or changed now, or one holds more than a
+#: look opens (``account_folders.open_run_folders``), in the log's words.
+RUNS_NOT_OPENED = (
+    "the runs' folders its saved outputs record could not all be opened: one could not be opened now, or holds "
+    "more than a look opens"
+)
+
 #: The most accounts one line of the log names.
 NAMED = 20
+
+#: What a look does past what no read follows where a dataset's folder or a
+#: record of an account's store belongs, in the log's words (:func:`_tell_links`).
+LINKS_PASSED = (
+    "No look follows them, so the runs' folders a record there would name stay as they are; the look opens the "
+    "others"
+)
+
+#: What a look does while a link, or anything else that is not a folder, is
+#: where an account's folder belongs, in the log's words (:func:`_tell_not_a_folder`).
+NOT_A_FOLDER = (
+    "is a link, or something else that is not a folder: no folder handed over, so the look opens nothing through "
+    "it and holds no look for it; a later look looks at it again"
+)
 
 _thread = None
 #: Held through each look (:func:`_look`), so the start's and the sweep's
 #: never read and write :data:`MARK` at once.
 _looking = threading.Lock()
+#: What the log has named of the links, or anything else that is not a
+#: folder, where an account's folder belongs, as ``(key, path)``
+#: (:func:`_tell_not_a_folder`), changed under :data:`_looking`.
+_told_not_folders = set()
 
 
 def _account_uid(key) -> int | None:
@@ -78,16 +128,18 @@ def _store_key(data_path) -> str | None:
     return relative.parts[0] if len(relative.parts) > 1 else None
 
 
-def _open(key, uid, folders) -> int:
+def _open(key, uid, folders, sweep) -> int | None:
     """``account_folders.open_run_folders`` for the account *key*, whose
     system account is *uid*, in the folders beside the sandbox's shared data
-    folder; how many entries it opened."""
+    folder, through *sweep* (``exec_folders.Sweep``), which counts what it
+    could not open: how many entries it opened, None when the account's
+    folder could not be opened."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.packages.infrastructure import backend_runtime
     from utk_curio.sandbox.isolation import account_folders
 
     return account_folders.open_run_folders(
-        str(backend_runtime.shared_data_dir()), key, uid, folders, most=media_dirs.RUN_FOLDER_ENTRIES,
+        str(backend_runtime.shared_data_dir()), key, uid, folders, most=media_dirs.RUN_FOLDER_ENTRIES, sweep=sweep,
     )
 
 
@@ -96,22 +148,46 @@ def open_to_invited_editors(data_path, folders) -> int:
     *data_path* records to the group of the account whose store holds it,
     which the runs of the editors it invited carry, where each account runs
     as a system account of its own; nothing anywhere else, nor for a file of
-    no account's store. A folder that cannot be opened is named in the log,
+    no account's store. What it cannot open is left as it is, and it goes on
+    to the next (:func:`_open`); when it could not open all of them, the log
+    names the folders, the next look opens the account's runs' folders again
+    though :data:`MARK` names it (:func:`_open_again`,
+    ``test_a_runs_folder_a_save_could_not_open_is_opened_by_the_next_look``),
     and the save goes on. How many entries it opened."""
+    from utk_curio.sandbox.isolation import exec_folders
+
     if not folders:
         return 0
     key = _store_key(data_path)
     uid = _account_uid(key) if key is not None else None
     if uid is None:
         return 0
-    try:
-        return _open(key, uid, folders)
-    except OSError:
+    sweep = exec_folders.Sweep()
+    opened = _open(key, uid, folders, sweep)
+    if opened is None or sweep.unread[0]:
         logger.warning(
-            "The runs' folders %s that a saved output of the account %s records were not opened to the "
-            "editors it invited", ", ".join(sorted(folders)), key, exc_info=True,
+            "The runs' folders %s that a saved output of the account %s records were not all opened to the "
+            "editors it invited: %s. The next look opens them again", ", ".join(sorted(folders)), key,
+            "its folder could not be opened" if opened is None else
+            f"{sweep.unread[0]} folder(s) or file(s) could not be opened",
         )
-        return 0
+        _open_again(key)
+    return opened or 0
+
+
+def _open_again(key) -> None:
+    """Ask the next look to open again the runs' folders the saved outputs
+    of the account *key* record, though :data:`MARK` names it: an empty file
+    named by its key in the folder :data:`AGAIN` (:func:`_look`). An ask
+    that cannot be written is logged."""
+    from utk_curio.backend.app.common.user_storage import curio_root
+
+    asks = curio_root() / AGAIN
+    try:
+        asks.mkdir(parents=True, exist_ok=True)
+        (asks / key).touch()
+    except OSError:
+        logger.warning("No look was asked to open the runs' folders of the account %s again", key, exc_info=True)
 
 
 def open_saved_outputs(*, wait=WAIT_FOR_HAND_OVER, look_every=LOOK_EVERY, clock=time.monotonic,
@@ -120,58 +196,165 @@ def open_saved_outputs(*, wait=WAIT_FOR_HAND_OVER, look_every=LOOK_EVERY, clock=
     record to the editors the account invited, as a save opens them
     (:func:`open_to_invited_editors`), for each account whose folder is its
     own (``account_folders.handed_over``) that no earlier look opened
-    (:data:`MARK`). An account whose folder the sandbox's start has not
-    handed over yet waits for a later look and holds no other back. Looks
-    at once, then every *look_every* seconds while an account waits, for up
-    to *wait* seconds, and then names in the log each account that still
-    waits, and why. None where each account does not run as a system
-    account of its own; else whether no account waits."""
+    (:data:`MARK`), or that a save asked to open again (:data:`AGAIN`). An
+    account whose folder the sandbox's start has not handed over yet, whose
+    folder's owner cannot be read now, whose saved outputs' records cannot
+    all be read, or whose runs' folders cannot all be opened now, waits for
+    a later look and holds no other back; no look waits for one where a
+    link, or anything else that is not a folder, is where its folder
+    belongs, which the log names once (:func:`_tell_not_a_folder`). A look goes on
+    past a folder or a file of the accounts' stores, or of a run's folder,
+    it cannot read or open, and counts it (:func:`_look`,
+    ``test_a_look_goes_on_past_a_listing_of_the_accounts_stores_that_breaks_off``,
+    ``test_a_look_goes_on_past_a_runs_folder_it_cannot_open``).
+    Looks at once, then every *look_every* seconds while an account waits or
+    a look could not read all it went through, for up to *wait* seconds, and
+    then names in the log each account that still waits, and why, and how
+    many things the last look could not read. An account that still waits
+    once a look read its records and opened what it could of its runs'
+    folders is walked again *look_every* seconds later, then twice as long
+    after each walk as after the one before, up to
+    :data:`WALK_AGAIN_AT_MOST` seconds (:class:`_Later`). None where each
+    account does not run as a system account of its own; else whether no
+    account waits and the last look read all it went through."""
     from utk_curio.sandbox.isolation import exec_folders
 
     if exec_folders.confined_uid() is None:
         return None
     deadline = clock() + wait
+    later = _Later(look_every)
     while True:
-        waiting = _look()
-        if not waiting:
+        now = clock()
+        waiting, unread = _look(later=later, now=now)
+        if not waiting and not unread:
             return True
-        if clock() >= deadline:
-            _name_the_waiting(waiting)
+        if now >= deadline:
+            _name_the_waiting(waiting, unread)
             return False
         sleep(look_every)
 
 
-def _look() -> dict:
+class _Later:
+    """When the looks of one :func:`open_saved_outputs` walk again an
+    account that still waits once a look read its records and opened what
+    it could of its runs' folders: *every* seconds after that first walk,
+    then twice as long after each walk as after the one before, up to
+    :data:`WALK_AGAIN_AT_MOST` seconds
+    (``test_an_account_that_still_waits_is_walked_again_less_and_less_often``)."""
+
+    def __init__(self, every):
+        self.every = every
+        #: Each account walked that still waits, by its key: when it is
+        #: walked again, how long it waited for that, and why it waits.
+        self.accounts = {}
+
+    def why(self, key, now):
+        """Why the account *key* waits while its time to be walked again
+        has not come at *now*; None once it has, and for one no look
+        walked."""
+        held = self.accounts.get(key)
+        return held[2] if held is not None and now < held[0] else None
+
+    def waits(self, key, now, why):
+        """Note that the account *key*, walked at *now*, still waits, for
+        *why*, and when it is walked again: *why*."""
+        held = self.accounts.get(key)
+        gap = self.every if held is None else min(held[1] * 2, WALK_AGAIN_AT_MOST)
+        self.accounts[key] = (now + gap, gap, why)
+        return why
+
+
+def _look(*, later=None, now=0.0) -> tuple:
     """One look of :func:`open_saved_outputs`: the runs' folders of each
     account :data:`MARK` does not name whose folder is its own, opened, and
-    the account added to it. Each account that waits, with why."""
+    the account added to it. An account it names that a save asked to open
+    again (:data:`AGAIN`) is taken out of it first, written, and then its ask
+    removed, so a look stopped between leaves it to the next, and is looked
+    at as one it does not name
+    (``test_a_runs_folder_a_save_could_not_open_is_opened_by_the_next_look``).
+    The folder of the accounts' stores is opened and listed, and for each
+    account it looks whether its folder is its own
+    (``account_folders.handed_over``), reads its records
+    (``media_records.account_folders``) and opens its runs' folders
+    (:func:`_open`), through one ``exec_folders.Sweep``, by descriptor: a
+    listing that breaks off gives the accounts it listed until then; an
+    account whose folder's owner it cannot read now waits
+    (:data:`FOLDER_NOT_READ`), never told as one not handed over yet, and so
+    does one whose records it cannot read whole (:data:`RECORDS_NOT_READ`),
+    and one whose folder, or one of whose runs' folders, or a folder or a
+    file in one, it cannot open or change, or one of whose runs' folders
+    holds more than it opens, once it opened the others
+    (:data:`RUNS_NOT_OPENED`,
+    ``test_a_look_goes_on_past_a_runs_folder_it_cannot_open``,
+    ``test_a_look_that_cannot_open_a_whole_runs_folder_leaves_its_account_waiting``).
+    Those last two are walked again only once *later* (:class:`_Later`, one
+    of its own when none is given) says their time has come at *now*, and
+    wait for the same reason meanwhile. What no read follows where a
+    dataset's folder or a record of an account's store belongs, a link
+    among it, holds no account: the look names it in the log once
+    (:func:`_tell_links`) and opens the rest
+    (``test_a_link_in_an_accounts_store_holds_no_account_and_the_look_opens_the_rest``).
+    A link, or anything else that is not a folder, where an account's folder
+    belongs is no folder handed over: the look names it in the log once
+    (:func:`_tell_not_a_folder`), opens nothing through it and holds no look
+    for it, and a later look looks at it again
+    (``test_an_accounts_folder_that_is_a_link_is_named_once_and_nothing_is_opened_through_it``).
+    ``(waiting, unread)``: each account that waits, with why, and how many
+    folders or files the sweep could not read."""
     from utk_curio.backend.app.common.user_storage import curio_root, users_base
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.packages.infrastructure import backend_runtime
     from utk_curio.sandbox.isolation import account_folders, exec_folders
 
+    later = _Later(LOOK_EVERY) if later is None else later
     with _looking:
         mark = curio_root() / MARK
         done = _accounts_done(mark)
+        asked = _asked_again(curio_root() / AGAIN, done)
+        if asked:
+            # Out of the mark before their asks go, so a look stopped between leaves them to the next.
+            done -= asked
+            _keep_done(mark, done)
+            _forget_asks(curio_root() / AGAIN, asked)
         shared = str(backend_runtime.shared_data_dir())
         waiting, now_done, opened = {}, [], 0
-        for key in exec_folders.folders_in(str(users_base())):
+        sweep, keys = exec_folders.Sweep(), []
+        stores = sweep.opened(exec_folders.open_base, str(users_base()))
+        if stores:
+            with stores:
+                keys = sorted(sweep.folder_names(stores))
+        for key in keys:
             uid = None if key in done else _account_uid(key)
             if uid is None:
                 continue
-            if not account_folders.handed_over(shared, key, uid):
+            not_a_folder = []
+            handed = account_folders.handed_over(shared, key, uid, sweep=sweep, links=not_a_folder)
+            if not_a_folder:
+                _tell_not_a_folder(key, not_a_folder)
+                continue  # no folder handed over: nothing is opened through it, and it holds no look
+            if handed is exec_folders.NOT_READ:
+                waiting[key] = FOLDER_NOT_READ
+                continue
+            if not handed:
                 waiting[key] = NOT_HANDED_OVER
                 continue
-            try:
-                opened += _open(key, uid, media_records.account_folders(key))
-            except FileNotFoundError:
-                pass  # no folder of the account's: no run of it kept a folder
-            except exec_folders.NotHandedOver:
-                waiting[key] = NOT_HANDED_OVER
+            why = later.why(key, now)
+            if why is not None:
+                waiting[key] = why  # walked again once its time comes
                 continue
-            except OSError as error:
-                waiting[key] = error.strerror or str(error)
+            links = []
+            folders = media_records.account_folders(key, sweep=sweep, links=links)
+            _tell_links(key, links)
+            if folders is None:
+                waiting[key] = later.waits(key, now, RECORDS_NOT_READ)
                 continue
+            before = sweep.unread[0]
+            opened_now = _open(key, uid, folders, sweep)
+            if opened_now is None or sweep.unread[0] > before:
+                # What it could open is open; a later look opens the rest.
+                waiting[key] = later.waits(key, now, RUNS_NOT_OPENED)
+                continue
+            opened += opened_now
             now_done.append(key)
         if now_done:
             _keep_done(mark, done | set(now_done))
@@ -179,7 +362,49 @@ def _look() -> dict:
                 "Opened %d entries of the runs' folders the saved outputs of %d account(s) record to the editors "
                 "each invited", opened, len(now_done),
             )
-        return waiting
+        return waiting, sweep.unread[0]
+
+
+def _tell_links(key, links) -> None:
+    """Name in the log, once each, with how many, what no read follows that
+    a look found where a dataset's folder or a record of the store of the
+    account *key* belongs (*links*, ``media_records.account_folders``): the
+    runs' folders a record behind one would name stay as they are, and the
+    look opens the others (``media_records.tell_links``)."""
+    from utk_curio.backend.app.datasets.install import media_records
+
+    media_records.tell_links(key, links, "look", LINKS_PASSED)
+
+
+def _tell_not_a_folder(key, where) -> None:
+    """Name in the log, once each (:data:`_told_not_folders`), the link, or
+    anything else that is not a folder, found where the folder of the
+    account *key* belongs (*where*, ``account_folders.handed_over``): no
+    folder handed over, so the look opens nothing through it and holds no
+    look for it (:data:`NOT_A_FOLDER`)."""
+    for path in where:
+        if (key, path) in _told_not_folders:
+            continue
+        _told_not_folders.add((key, path))
+        logger.warning("The folder of the account %s, %s, %s", key, path, NOT_A_FOLDER)
+
+
+def _asked_again(asks, keys) -> set:
+    """The accounts of *keys* a save asked a look to open again
+    (:func:`_open_again`): those with a file in the folder *asks*
+    (:data:`AGAIN`)."""
+    return {key for key in keys if os.path.lexists(asks / key)}
+
+
+def _forget_asks(asks, keys) -> None:
+    """Remove the files in the folder *asks* (:data:`AGAIN`) of the accounts
+    *keys*, which a look opens again. One that cannot be removed stays, and
+    a later look opens its account again too."""
+    for key in keys:
+        try:
+            (asks / key).unlink(missing_ok=True)
+        except OSError:
+            logger.warning("The ask to open the runs' folders of the account %s again stays", key, exc_info=True)
 
 
 def _accounts_done(mark) -> set:
@@ -203,11 +428,19 @@ def _keep_done(mark, accounts) -> None:
     partial.replace(mark)
 
 
-def _name_the_waiting(waiting) -> None:
+def _name_the_waiting(waiting, unread=0) -> None:
     """Name in the log each account of *waiting* (``{key: why}``) whose
     runs' folders its saved outputs record are not open to its invited
     editors yet, a line for each why, at most :data:`NAMED` accounts on
-    each."""
+    each, and *unread*, how many folders or files of the accounts' stores
+    and of their runs' folders the look could not read or open, when there
+    are any."""
+    if unread:
+        logger.warning(
+            "The look that opens the runs' folders saved outputs record to the editors each account invited could "
+            "not read %d folder(s) or file(s) of the accounts' stores and runs' folders. The kept outputs' sweep "
+            "looks again", unread,
+        )
     keys_by_why = {}
     for key, why in sorted(waiting.items()):
         keys_by_why.setdefault(why, []).append(key)

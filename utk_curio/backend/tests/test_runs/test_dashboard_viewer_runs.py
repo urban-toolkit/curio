@@ -2050,6 +2050,31 @@ class TestWhatAViewersRunDerives:
         assert older[1] not in sandbox.forgotten
         assert folders and not folders[0].exists(), "the run's folder outlived its run"
 
+    def test_a_step_whose_inputs_folders_are_not_known_keeps_no_output(
+        self, client, user_and_token, sandbox, saved, survey, monkeypatch,
+    ):
+        """A step whose inputs' runs' folders are not known, as when the
+        record of a saved output it reads cannot be read now
+        (``kept.folders_named_by`` answers None), keeps no output that could
+        leave one out: what it made and its run's folder go at the run's
+        end, as an output too big to keep does."""
+        from pathlib import Path
+
+        from utk_curio.backend.app.runs import viewer
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+
+        viewers = self._viewers_grid_draws(sandbox, survey[0])
+        monkeypatch.setattr(viewer, "folders_named_by", lambda *args, **kwargs: None)
+        pid = _create(client, user_and_token[1])
+        _month(client, pid)
+
+        assert len(viewers) == 1, "the viewer's run did not run Grid"
+        assert KeptStepOutput.query.filter_by(project_id=pid).count() == 0, (
+            "a step whose inputs' folders are not known kept its output"
+        )
+        assert _session_of(sandbox, "grid") in sandbox.forgotten, "the step's session outlived its run"
+        assert not Path(viewers[0]["path"]).exists(), "the step's overlay outlived its run"
+
     def test_a_later_step_that_reads_an_output_too_big_to_keep_keeps_its_folder(
         self, client, user_and_token, sandbox, saved, survey, monkeypatch,
     ):

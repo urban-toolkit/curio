@@ -245,9 +245,6 @@ HAND_OVERS = {
         1, "makes a link of an account's folder its account's at the sandbox's start, relative to its folder's "
            "descriptor, without following it",
     ),
-    ("sandbox/isolation/account_folders.py", "_opened"): (
-        1, "gives a run's folder or file a saved output records its account's group, on its descriptor",
-    ),
     ("sandbox/util/staging.py", "_take_from_child"): (
         1, "makes a file a run left the server's own, on the descriptor it opened without following",
     ),
@@ -272,6 +269,11 @@ MODULE_CALLS = {
     "Folder.scan": {"os.scandir": 1},
     "Folder.stat_entry": {"os.lstat": 1, "os.stat": 1},
     "Folder.take": {"os.fchmod": 2, "os.fchown": 2, "os.fstat": 2},
+    "Sweep._walk_below": {".is_dir": 1, ".is_file": 1, ".stat": 2},
+    "Sweep.folder_names": {".is_dir": 1},
+    "Sweep.grouped": {"os.fchmod": 1, "os.fchown": 1, "os.fstat": 1},
+    "Sweep.statuses": {".stat": 1},
+    "Sweep.walked": {"os.fstat": 1, "os.stat": 1},
     "_copy_entries": {".is_dir": 1, ".is_file": 1},
     "_empty": {".is_dir": 1},
     "_left_to_the_pass": {"os.fstat": 2},
@@ -282,7 +284,6 @@ MODULE_CALLS = {
     "_opened_base": {"os.fstat": 3, "os.open": 3, "os.path.isdir": 1, "os.path.realpath": 1},
     "_set_mode": {"os.fchmod": 1},
     "_settle": {"os.fchown": 1},
-    "_walk_below": {".is_dir": 1, ".is_file": 1, ".stat": 2},
     "make_link": {"os.symlink": 2},
     "new_folder": {"os.mkdir": 2},
     "open_regular_file": {"open": 1},
@@ -292,9 +293,7 @@ MODULE_CALLS = {
     "prepare_holders": {"os.makedirs": 1},
     "regular_file": {"os.lstat": 1},
     "settle_account_folder": {"os.fchmod": 1, "os.fchown": 1, "os.fstat": 1},
-    "statuses": {".stat": 1},
     "users_folder": {"os.fstat": 1},
-    "walk": {"os.fstat": 1, "os.stat": 1},
 }
 
 #: The module's calls that differ from rule 3, by function and call, with how

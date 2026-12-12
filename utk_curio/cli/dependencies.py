@@ -335,10 +335,11 @@ def _install_user_node_deps_at_boot(user_key: str, entries) -> None:
 
     The tree is in front of this interpreter, the image's, whose libraries win
     wherever they meet a package's range: a copy an earlier start put in front
-    of one goes (``give_way_to_the_image``), and only what neither holds at an
-    accepted version is installed (*in_front*), so a start whose libraries are
-    all there runs no pip, and a package's ``torch>=2.6`` keeps the image's
-    CUDA torch.
+    of one goes (``give_way_to_the_image``; one whose RECORD does not read
+    stays, named in a warning, for a later give-way), and only what neither
+    holds at an accepted version is installed (*in_front*), so a start whose
+    libraries are all there runs no pip, and a package's ``torch>=2.6`` keeps
+    the image's CUDA torch.
     """
     from utk_curio.backend.app.packages.infrastructure import backend_runtime
     from utk_curio.backend.app.packages.service import give_way_to_the_image, merge_python_deps
@@ -415,6 +416,7 @@ def install_manifest_dependencies(*, block_on_verify: bool = False) -> None:
     :func:`manifest_requirements` shares to list the same libraries without
     installing them.
     """
+    from utk_curio.backend.app.packages.infrastructure.pip_runner import not_noted
     from utk_curio.backend.app.packages.service import (
         PipInstallError,
         install_python_deps,
@@ -438,10 +440,13 @@ def install_manifest_dependencies(*, block_on_verify: bool = False) -> None:
         COLOR_BACKEND, 0,
     )
     try:
-        install_python_deps(
-            merged,
-            on_line=lambda line: log_info(f"[pip] {line}", COLOR_BACKEND, 2),
-        )
+        # What a start installs here, the shipped catalog's libraries among
+        # it, is not Curio's pip's to take back (pip_runner.not_noted).
+        with not_noted():
+            install_python_deps(
+                merged,
+                on_line=lambda line: log_info(f"[pip] {line}", COLOR_BACKEND, 2),
+            )
     except PipInstallError as exc:
         log_error(f"[Setup] Manifest dep install failed: {exc}")
         sys.exit(1)

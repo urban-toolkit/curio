@@ -120,21 +120,20 @@ def _give(user_key: str, dir_name: str) -> tuple[tuple[str, ...], set[str], set[
 
 def _take_off(user_key: str, gone: dict[str, guest_record.GivenPackage]) -> dict[str, guest_record.GivenPackage]:
     """Take off the account what the flag gave it of each package in *gone*,
-    which it no longer names: the defaults entry the flag wrote, and the store
-    copy the flag's add made, unless something else keeps the package
-    (:func:`_kept_for_another_reason`). Each copy taken off then gets what a
+    which it no longer names: the store copy the flag's add made, unless
+    something else keeps the package (:func:`_kept_for_another_reason`), then
+    the defaults entry the flag wrote. Each copy taken off then gets what a
     removal gets (``libraries.take_back_after_a_removal``), holding where
     node code imports its libraries from, when it has libraries, from before
     its files go (``libraries.holding_for_a_take_back``): when that lock cannot
-    be taken, the copy and its libraries stay (``test_user_node_envs.py``'s
-    ``TestARemovalWhoseLibrariesCannotBeLocked``). Answers what could not be
-    taken off, for a later start to take off."""
+    be taken, the copy, its libraries and its defaults entry stay
+    (``test_user_node_envs.py``'s ``TestARemovalWhoseLibrariesCannotBeLocked``,
+    ``test_left_behind.py``'s ``TestAGuestPackagesTakeOff``). Answers what
+    could not be taken off, for a later start to take off."""
     examples_need: set[str] | None = None
     left: dict[str, guest_record.GivenPackage] = {}
     for dir_name, entry in sorted(gone.items()):
         try:
-            if entry.defaults:
-                defaults_io.remove_from_defaults(user_key, dir_name)
             if entry.store:
                 if examples_need is None:
                     examples_need = set(packages_seeding.example_dep_package_ids())
@@ -146,6 +145,9 @@ def _take_off(user_key: str, gone: dict[str, guest_record.GivenPackage]) -> dict
                         log.info("Took %s off the shared guest's account: --guest-packages no longer names it",
                                  dir_name)
                         _take_back_its_libraries(user_key, dir_name, its_libraries)
+            # After the copy, which keeps its entry while it stays.
+            if entry.defaults:
+                defaults_io.remove_from_defaults(user_key, dir_name)
         except Exception as exc:  # noqa: BLE001 - one package must stop neither the others nor the start
             log.warning("Could not take %s off the shared guest's account: %s", dir_name, exc)
             left[dir_name] = entry

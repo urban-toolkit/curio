@@ -570,7 +570,10 @@ def _run_events(
     *tainted* is built on what a page sent: what it makes is kept for that
     page alone (*private_to*). What a step makes that is too big for the
     dashboard to keep (``kept.keep``) goes at the run's end
-    (``kept.forget_unkept``), once its later steps have read it.
+    (``kept.forget_unkept``), once its later steps have read it, and so does
+    what a step makes whose saved input's record cannot be read now
+    (``kept.folders_named_by``,
+    ``test_a_step_whose_inputs_folders_are_not_known_keeps_no_output``).
 
     What the run keeps is kept on *kept_on*, a hosted guest's own copy of
     the dataflow on that guest's dashboard, else the dataflow. Each step runs
@@ -594,7 +597,8 @@ def _run_events(
 
     kept_on = kept_on or project_id
     packages = packages_fingerprint(user_key)
-    # The steps whose outputs are too big to keep (``kept.keep``), by their
+    # The steps whose outputs are not kept, too big to keep (``kept.keep``) or
+    # read from a saved input whose record cannot be read now, by their
     # output's name: ``(session, run's folder)``. The run's later steps still
     # read them, so they go at its end, and a later step that reads one names
     # its folder, which its rows may hand on.
@@ -643,18 +647,24 @@ def _run_events(
             # earlier steps derived: those folders stay while this output does.
             read = node_exec.input_names(node_exec.parse_input_ref(call.input)) if call.input else []
             folders = folders_named_by(kept_on, read, saved=node_exec.resolve_saved_inputs(read, project_id))
-            with unkept_lock:
-                folders |= {unkept[name][1] for name in read if name in unkept}
-            ids = keep(
-                kept_on, step.node_id, key, session_id, output, private,
-                media_folders=folders,
-                # A viewer's step derives in the account's own folder of
-                # runs, or in that of the hosted guest it serves, on their own
-                # copy's or new dataflow's dashboard (exec_collections.media_dir_for).
-                media_bytes=media_dirs.kept_bytes(
-                    user_key, media_dirs.derived_names(run_visitor(user_key), kept=kept_media),
-                ),
-            )
+            # No folders when a saved input's record cannot be read now: which
+            # folders its rows name is not known, so the step keeps no output
+            # that could leave one out, and it goes at the run's end, as one
+            # too big to keep does.
+            ids = None
+            if folders is not None:
+                with unkept_lock:
+                    folders |= {unkept[name][1] for name in read if name in unkept}
+                ids = keep(
+                    kept_on, step.node_id, key, session_id, output, private,
+                    media_folders=folders,
+                    # A viewer's step derives in the account's own folder of
+                    # runs, or in that of the hosted guest it serves, on their own
+                    # copy's or new dataflow's dashboard (exec_collections.media_dir_for).
+                    media_bytes=media_dirs.kept_bytes(
+                        user_key, media_dirs.derived_names(run_visitor(user_key), kept=kept_media),
+                    ),
+                )
             if ids is None:
                 with unkept_lock:
                     unkept[str(output["path"])] = (session_id, kept_media)

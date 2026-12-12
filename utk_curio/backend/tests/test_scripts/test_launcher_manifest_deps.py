@@ -197,6 +197,39 @@ def test_manifests_nested_inside_a_package_payload_are_ignored(
     assert "cowsay" not in merged
 
 
+def test_what_the_launcher_installs_is_not_noted_for_a_removal_to_take_back(launch_cwd, installed, monkeypatch):
+    """The record of what Curio's pip installed into this interpreter, the
+    only libraries a removal takes back from it, is a file a restart keeps
+    (``pip_runner.installed_here``). The launcher's install at a start, of
+    what the installed manifests declare, the shipped catalog's libraries
+    among it, stays out of it (``pip_runner.not_noted``): those are the
+    start's, which a removal leaves where they are. The stand-in for pip
+    notes what it is handed as the real installer notes what it installs
+    fresh."""
+    from utk_curio.backend.app.packages import service as packages_service
+    from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+    record = pip_runner._pip_state(create=False) / pip_runner._INSTALLED_HERE
+    noted: list[dict] = []
+
+    def _installs_fresh(merged, on_line=None):
+        noted.append(dict(merged))
+        pip_runner._note_installed_here(list(merged))
+
+    monkeypatch.setattr(packages_service, "install_python_deps", _installs_fresh)
+    _write_package(
+        _user_store(launch_cwd), "acme.nodes@1",
+        deps={"inflection": ">=0.5"}, backend=False, python_template=True,
+    )
+
+    launcher.install_manifest_dependencies()
+
+    assert any("inflection" in call for call in noted), noted
+    assert not record.exists(), record.read_text(encoding="utf-8")
+    pip_runner._note_installed_here(["inflection"])
+    assert record.is_file(), "the stand-in's note writes no record, so this test shows nothing"
+
+
 class TestBrokenInstallIsReported:
     """pip exiting 0 is not the same as the library working.
 

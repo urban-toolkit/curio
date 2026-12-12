@@ -17,7 +17,7 @@ import time
 
 import pytest
 
-from utk_curio.backend.tests._support.folder_links import Pulled, unreadable
+from utk_curio.backend.tests._support.folder_links import Pulled, cannot_list, cannot_look_up, cannot_open, unreadable
 from utk_curio.sandbox.isolation import exec_folders
 
 from .test_isolation_staging import _on_a_thread
@@ -1049,6 +1049,123 @@ def test_a_walk_counts_an_entry_whose_details_it_cannot_read_as_unread(tree, mon
         {names: kind for names, kind in WALKED_WHOLE.items() if names not in left_out}, [counted],
         [name] if called else [],
     )
+
+
+def test_a_sweep_answers_gone_or_not_read_and_counts_what_it_could_not_read(tree, monkeypatch):
+    """A sweep answers an open or a look-up of a name nothing has, and an
+    open of a name no folder can have, as gone, and counts neither; an open
+    of a link as not read, uncounted, as no walk takes one. Both answers
+    read as false. A removal of an entry it cannot look up, refused, answers
+    False, counted one, and leaves the entry; a listing refused as it starts
+    gives nothing, counted one; an open out of open files answers not read,
+    counted one; a walk of a folder whose own status it cannot read gives
+    nothing, counted one."""
+    base = tree / "base"
+    (base / "a" / "to-folder").symlink_to(tree / "canary", target_is_directory=True)
+
+    def no_folder_has_that_name():
+        raise ValueError("no folder can have that name")
+
+    sweep = exec_folders.Sweep()
+    with exec_folders.open_base(base) as folder:
+        gone = [
+            sweep.opened(exec_folders.open_base, tree / "gone"),
+            sweep.opened(no_folder_has_that_name),
+            sweep.reached(folder, ["a", "gone"]),
+            sweep.status(folder, "gone"),
+        ]
+        link = sweep.reached(folder, ["a", "to-folder"])
+        assert (gone, link, sweep.unread) == ([exec_folders.GONE] * 4, exec_folders.NOT_READ, [0])
+        assert not exec_folders.GONE and not exec_folders.NOT_READ
+
+        cannot_look_up(monkeypatch, "f.txt")
+        cannot_list(monkeypatch, "b", errno.EACCES)
+        with folder.reach(["a", "b"]) as inner:
+            removed = sweep.removed(inner, "f.txt")
+            listed = list(sweep.listed(inner))
+        assert (removed, listed, sweep.unread) == (False, [], [2])
+        assert (base / "a" / "b" / "f.txt").read_text(encoding="utf-8") == "kept"
+
+        cannot_open(monkeypatch, "b", errno.EMFILE)
+        assert (sweep.reached(folder, ["a", "b"]), sweep.unread) == (exec_folders.NOT_READ, [3])
+
+        real_fstat, held = os.fstat, folder.fd
+
+        def fstat(fd):
+            if fd == held:
+                raise OSError(errno.EACCES, os.strerror(errno.EACCES))
+            return real_fstat(fd)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "fstat", fstat)
+            walked = list(sweep.walked(folder))
+    assert (walked, sweep.unread) == ([], [4])
+
+
+def test_a_sweeps_read_gives_a_files_bytes_and_counts_what_it_could_not_read(tree, monkeypatch):
+    """A sweep's read of a regular file gives its bytes, read by descriptor;
+    of a name nothing has, gone, uncounted. A link to a file, a named pipe,
+    which it does not wait on, and a file whose open is refused each answer
+    not read and count one, and no read gives the bytes a link leads to."""
+    inner = tree / "base" / "a" / "b"
+    (inner / "to-file").symlink_to(tree.joinpath(*CANARY_FILE))
+    os.mkfifo(inner / "pipe")
+    (inner / "refused.txt").write_text("refused", encoding="utf-8")
+    real_open, met = os.open, []
+
+    def refusing(path, flags, *args, **kwargs):
+        if path == "refused.txt":
+            met.append(path)
+            raise OSError(errno.EACCES, os.strerror(errno.EACCES), path)
+        return real_open(path, flags, *args, **kwargs)
+
+    sweep = exec_folders.Sweep()
+    with exec_folders.open_base(tree / "base") as folder, folder.reach(["a", "b"]) as found:
+        kept, gone = sweep.read(found, "f.txt"), sweep.read(found, "gone")
+        assert (kept, gone, sweep.unread) == (b"kept", exec_folders.GONE, [0])
+        link, pipe = sweep.read(found, "to-file"), sweep.read(found, "pipe")
+        assert (link, pipe, sweep.unread) == (exec_folders.NOT_READ, exec_folders.NOT_READ, [2])
+        monkeypatch.setattr(os, "open", refusing)
+        refused = sweep.read(found, "refused.txt")
+    assert (refused, met, sweep.unread) == (exec_folders.NOT_READ, ["refused.txt"], [3])
+
+
+def test_a_sweep_holds_a_file_and_gives_it_the_accounts_group_and_mode_counting_what_it_could_not(tree, monkeypatch):
+    """A sweep holds a regular file open by descriptor; for a name nothing
+    has it answers gone, uncounted, and for a link to a file or a named
+    pipe, which it does not wait on, not read, counted one each. On the
+    descriptor it holds, it leaves a file of another owner as it is,
+    answering False, uncounted; gives a file of the account's the account's
+    group and the mode asked, answering True; and answers False for a change
+    refused, counted one, the file's mode as it was."""
+    inner = tree / "base" / "a" / "b"
+    (inner / "to-file").symlink_to(tree.joinpath(*CANARY_FILE))
+    os.mkfifo(inner / "pipe")
+    os.chmod(inner / "f.txt", 0o600)
+    given = []
+    monkeypatch.setattr(os, "fchown", lambda fd, owner, group: given.append((owner, group)))
+    account = os.geteuid()
+
+    def mode():
+        return stat.S_IMODE(os.lstat(inner / "f.txt").st_mode)
+
+    def refused(fd, wanted):
+        raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+
+    sweep = exec_folders.Sweep()
+    with exec_folders.open_base(tree / "base") as folder, folder.reach(["a", "b"]) as found:
+        gone, link, pipe = sweep.held(found, "gone"), sweep.held(found, "to-file"), sweep.held(found, "pipe")
+        assert (gone, link, pipe, sweep.unread) == (
+            exec_folders.GONE, exec_folders.NOT_READ, exec_folders.NOT_READ, [2],
+        )
+        with sweep.held(found, "f.txt") as held:
+            assert held.read() == b"kept"
+            assert (sweep.grouped(held.fileno(), NOBODY, 0o640), mode(), sweep.unread) == (False, 0o600, [2])
+            assert (sweep.grouped(held.fileno(), account, 0o640), mode(), sweep.unread) == (True, 0o640, [2])
+            assert set(given) <= {(-1, account)}, given
+            monkeypatch.setattr(os, "fchmod", refused)
+            assert sweep.grouped(held.fileno(), account, 0o600) is False
+    assert (mode(), sweep.unread) == (0o640, [3])
 
 
 def test_a_folder_is_removed_one_entry_at_a_time_as_it_is_read(tmp_path, monkeypatch):

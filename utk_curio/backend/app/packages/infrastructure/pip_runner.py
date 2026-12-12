@@ -4,7 +4,7 @@ A package's ``manifest.dependencies.python`` declares the libraries the
 package's behavior hooks need at runtime. The catalog install flow calls
 :func:`install_python_deps` after copying the package files; a package's
 removal (``application/prune.py``) uninstalls from this interpreter only
-libraries this start's pip installed into it (:func:`installed_here`) that
+libraries Curio's pip installed into it (:func:`installed_here`) that
 nothing else still asks for.
 
 Design choices:
@@ -25,8 +25,13 @@ Design choices:
   Curio's requirements, the image's torch, the shipped catalog's libraries
   the launcher installs, and the user's own. Package manifests name several
   of those too, so a manifest is no evidence that Curio put a library here.
-  A start of several backend processes keeps one record for all of them, so
-  a removal any of them serves takes back what another's pip installed.
+  The record is a file of pip's folder, by interpreter and Curio's version,
+  which every backend process reads and writes and a restart of that
+  version keeps, so a removal any of them serves, after such a restart too,
+  takes back what another's pip installed. Another version of Curio starts
+  it anew: its requirements, or a new image's, may hold a library the
+  record names, which then stays. A new image of the same version, under
+  the same ``sys.prefix``, reads what was noted before it.
 - **The image's libraries win in an account's tree.** Under isolation an
   account's node libraries are a ``--target`` tree its nodes import in front
   of this interpreter, the image's. ``--target`` ignores what this
@@ -63,12 +68,12 @@ import subprocess
 import sys
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from importlib.metadata import PackageNotFoundError, version as installed_version
 from typing import Callable, Iterable, Mapping, Optional
 
-from utk_curio.backend.app.common import shared_budgets
+import utk_curio
 from utk_curio.backend.app.common.file_locks import exclusive_lock
 from utk_curio.common import node_code_environment
 
@@ -404,6 +409,9 @@ class InstallReport:
 class UninstallReport:
     removed: list[str]
     kept: list[str]
+    #: Of *kept*, those a ``--target`` tree holds with a RECORD that could not
+    #: be read, each left as it was (:func:`uninstall_python_deps_from_target`).
+    unread: list[str] = field(default_factory=list)
 
 
 #: A PEP 508 distribution name: alphanumeric ends, ``.``/``-``/``_`` inside.
@@ -622,41 +630,106 @@ def outside_their_ranges_in_front(deps: Mapping[str, str], target_dir) -> list[s
     return sorted(outside)
 
 
-#: Each library :func:`install_python_deps` installed into this interpreter
-#: where it held none, by PEP 503 name: the only ones a package's removal may
-#: uninstall from it (:func:`installed_here`). The start's own record, so a
-#: restart forgets it and those libraries stay, and nothing the interpreter
-#: held before the start's pip ran can be in it. With one backend process it
-#: is held here, in its memory, as it is in the launcher, whose installs at a
-#: start come before any backend runs; a start of several keeps one for all
-#: its backends (:data:`_THE_STARTS_RECORD`), since a removal one of them
-#: serves may take back what another's pip installed.
-_installed_here: set[str] = set()
-_installed_here_lock = threading.Lock()
-#: The record of a start of several backend processes, in the start's state,
-#: under its own lock (``common/shared_budgets.State``): its names, sorted,
-#: under :data:`_INSTALLED`.
-_THE_STARTS_RECORD = shared_budgets.State("pip-installed-here")
-_INSTALLED = "installed"
+#: The record of each library :func:`install_python_deps` installed into an
+#: interpreter where it held none, by PEP 503 name: the only ones a package's
+#: removal may uninstall from it (:func:`installed_here`). A file of pip's
+#: folder, by interpreter (its ``sys.prefix``, resolved), each interpreter's
+#: names under the version of Curio that noted them: every backend process
+#: of a start reads and writes it, and a restart of that version keeps it.
+#: Another version reads that interpreter's names as none and writes its own
+#: over them, since its requirements, or a new image's under the same
+#: ``sys.prefix``, may hold a library the record names. Changed holding its
+#: lock's file beside it, a leaf of the locks' order, and written whole, a
+#: temporary file moved over it. A name is noted only when Curio's pip
+#: installed it where the interpreter held none (:func:`_note_installed_here`),
+#: outside :func:`not_noted`, which the launcher's install at a start runs in.
+_INSTALLED_HERE = "installed-here.json"
+_INSTALLED_HERE_LOCK = "installed-here.lock"
+
+#: Whether this thread's installs go unnoted now (:func:`not_noted`).
+_unnoted = threading.local()
+
+
+@contextlib.contextmanager
+def not_noted():
+    """While the block runs, what :func:`install_python_deps` installs on
+    this thread is not noted in the record of what Curio's pip installed
+    (:func:`installed_here`), so no removal takes it back: the launcher's
+    install at a start, of what every installed manifest declares, the
+    shipped catalog's libraries among it
+    (``cli/dependencies.install_manifest_dependencies``)."""
+    before = getattr(_unnoted, "on", False)
+    _unnoted.on = True
+    try:
+        yield
+    finally:
+        _unnoted.on = before
+
+
+def _this_interpreter() -> str:
+    """The key of this interpreter in the record: its ``sys.prefix``, resolved."""
+    return str(Path(sys.prefix).resolve())
+
+
+def _this_curio() -> str:
+    """The version of Curio running, which the record's names are noted under."""
+    return str(utk_curio.__version__)
+
+
+def _read_the_record(path: Path) -> dict:
+    """The record's entries by interpreter, each ``{"curio": version,
+    "names": [...]}``; empty when there is no record, and when it does not
+    parse, which is logged. Raises ``OSError`` when it is there and cannot
+    be read."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        log.warning("%s does not parse, and is read as empty", path)
+        return {}
+    interpreters = raw.get("interpreters") if isinstance(raw, dict) else None
+    if not isinstance(interpreters, dict):
+        return {}
+    entries = {}
+    for where, entry in interpreters.items():
+        if not isinstance(where, str) or not isinstance(entry, dict):
+            continue
+        curio, names = entry.get("curio"), entry.get("names")
+        if isinstance(curio, str) and isinstance(names, list):
+            entries[where] = {"curio": curio, "names": sorted({name for name in names if isinstance(name, str)})}
+    return entries
 
 
 @contextlib.contextmanager
 def _the_record():
-    """The record of what :func:`install_python_deps` installed, held: this
-    process's, or in a start of several backend processes the start's, which
-    no process reads or changes until the block ends. Raises ``OSError`` when
-    the start's cannot be read or written."""
-    with _installed_here_lock:
-        if not shared_budgets.across_processes():
-            yield _installed_here
+    """The names the record holds for this interpreter under this version of
+    Curio, held under its lock, which no process reads or changes until the
+    block ends, and written whole when the block changed them, over what
+    another version noted. Raises ``OSError`` when the record cannot be
+    read, locked or written."""
+    folder = _pip_state()
+    path = folder / _INSTALLED_HERE
+    with exclusive_lock(folder / _INSTALLED_HERE_LOCK, namespace="pip", key="installed-here"):
+        interpreters = _read_the_record(path)
+        here, curio = _this_interpreter(), _this_curio()
+        entry = interpreters.get(here)
+        names = set(entry["names"]) if entry is not None and entry["curio"] == curio else set()
+        noted = set(names)
+        yield noted
+        if noted == names:
             return
-        with _THE_STARTS_RECORD.held() as state:
-            kept = state.get(_INSTALLED)
-            names = {name for name in kept if isinstance(name, str)} if isinstance(kept, list) else set()
-            noted = set(names)
-            yield noted
-            if noted != names:
-                state[_INSTALLED] = sorted(noted)
+        if noted:
+            interpreters[here] = {"curio": curio, "names": sorted(noted)}
+        else:
+            interpreters.pop(here, None)
+        partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
+        try:
+            partial.write_text(json.dumps({"version": 1, "interpreters": interpreters}, indent=2, sort_keys=True),
+                               encoding="utf-8")
+            os.replace(partial, path)
+        finally:
+            partial.unlink(missing_ok=True)
 
 
 def _is_installed(name: str) -> bool:
@@ -670,8 +743,9 @@ def _is_installed(name: str) -> bool:
 
 def installed_here(names: Iterable[str]) -> list[str]:
     """The names among *names* that :func:`install_python_deps` installed into
-    this interpreter where it held none before, since this start, in any of
-    its backend processes, and that are installed still, sorted.
+    this interpreter where it held none before, in any backend process, before
+    a restart of this version of Curio too, and that are installed still,
+    sorted.
 
     A package's removal uninstalls from the shared interpreter only these
     (``application/prune.py``). A library that was there before is not
@@ -694,11 +768,11 @@ def installed_here(names: Iterable[str]) -> list[str]:
 
 
 def _note_installed_here(names: Iterable[str]) -> None:
-    """Note *names*, which this start's pip just installed fresh. When the
-    start's record cannot be written they go unnoted, and stay installed
-    through a removal."""
+    """Note *names*, which Curio's pip just installed fresh, but inside
+    :func:`not_noted`. When the record cannot be written they go unnoted, and
+    stay installed through a removal."""
     names = {_canonical_dist_name(name) for name in names}
-    if not names:
+    if not names or getattr(_unnoted, "on", False):
         return
     try:
         with _the_record() as record:
@@ -762,6 +836,20 @@ def _pip_state(*, create: bool = True) -> Path:
 _holding = threading.local()
 
 
+def _tree_lock_name(target_dir) -> str:
+    """The name of the lock of the ``--target`` tree *target_dir* in pip's
+    own folder (:func:`_one_run_into`)."""
+    return hashlib.sha256(str(Path(target_dir).resolve()).encode("utf-8")).hexdigest()[:32]
+
+
+def tree_lock_file_is_there(target_dir) -> bool:
+    """Whether anything stands where the lock's file of the ``--target``
+    tree *target_dir* belongs, in pip's own folder. Each hold of the tree, a
+    pip run's or :func:`holding_tree`'s, opens that file before it changes
+    the tree, and nothing in Curio removes it. Makes nothing."""
+    return os.path.lexists(_pip_state(create=False) / f"{_tree_lock_name(target_dir)}.lock")
+
+
 @contextlib.contextmanager
 def _one_run_into(target_dir: Optional[str] = None):
     """Hold the environment a pip run changes, across threads and processes:
@@ -771,10 +859,7 @@ def _one_run_into(target_dir: Optional[str] = None):
 
     A thread that holds it already holds it on, so a rebuild's pip run inside
     the hold of its wipe (:func:`holding_tree`) does not wait for itself."""
-    if target_dir is None:
-        name = "interpreter"
-    else:
-        name = hashlib.sha256(str(Path(target_dir).resolve()).encode("utf-8")).hexdigest()[:32]
+    name = "interpreter" if target_dir is None else _tree_lock_name(target_dir)
     held = getattr(_holding, "names", None)
     if held is None:
         held = _holding.names = set()
@@ -1506,7 +1591,8 @@ def _install_in_front(
     distribution the tree holds at another version is taken out first, since
     ``--target`` leaves one it holds as it is; so is a requirement's copy in
     the tree at a version its range does not accept where this interpreter's
-    meets it, which then wins."""
+    meets it, which then wins. When one of them cannot be taken out, its
+    RECORD unread, the install fails, naming it (:func:`_take_out_of_the_tree`)."""
     in_tree = tree_versions(target_dir)
     wanted, hiding = {}, []
     for name, spec in deps.items():
@@ -1519,7 +1605,7 @@ def _install_in_front(
             continue
         wanted[name] = spec
     if hiding:
-        uninstall_python_deps_from_target(hiding, target_dir)
+        _take_out_of_the_tree(hiding, target_dir)
         in_tree = tree_versions(target_dir)
     plan = _resolved_in_front(wanted, target_dir) if wanted else []
     planned = {_canonical_dist_name(name) for name, _version in plan}
@@ -1528,13 +1614,26 @@ def _install_in_front(
         return InstallReport(installed=[], skipped=skipped)
     replaced = [name for name, _version in plan if _canonical_dist_name(name) in in_tree]
     if replaced:
-        uninstall_python_deps_from_target(replaced, target_dir)
+        _take_out_of_the_tree(replaced, target_dir)
     _install_into({name: f"=={version}" for name, version in plan}, target_dir, on_line, no_deps=True)
     return InstallReport(
         installed=[_spec_argv(name, spec) for name, spec in sorted(deps.items())
                    if _canonical_dist_name(name) in planned],
         skipped=skipped,
     )
+
+
+def _take_out_of_the_tree(names: list[str], target_dir: str) -> None:
+    """Take *names* out of the tree *target_dir* for :func:`_install_in_front`
+    (:func:`uninstall_python_deps_from_target`). A copy whose RECORD cannot
+    be read stays as it was, where node code would import it in front of the
+    image's copy, or beside the version the install puts in, so this raises
+    ``PipInstallError``, naming it, before anything goes in."""
+    unread = uninstall_python_deps_from_target(names, target_dir).unread
+    if unread:
+        raise PipInstallError(
+            f"{', '.join(unread)} could not be taken out of the folder of this account's libraries: "
+            "the list of its files (its RECORD) could not be read")
 
 
 def _resolved_in_front(deps: Mapping[str, str], target_dir: str) -> list[tuple[str, str]]:
@@ -1724,7 +1823,7 @@ def uninstall_python_deps(names: Iterable[str]) -> UninstallReport:
     silently ignored (pip exits 0 for "not installed" with --yes).
 
     The caller decides what may go: a package's removal passes only
-    libraries this process installed (:func:`installed_here`) that nothing
+    libraries Curio's pip installed (:func:`installed_here`) that nothing
     still asks for (``application/prune.py``).
     """
     names = [n for n in names if n]
@@ -1804,7 +1903,11 @@ def uninstall_python_deps_from_target(
 
     ``removed`` names distributions whose RECORD was walked; ``kept`` names
     those not found, or found without a readable RECORD, so the caller can log
-    rather than claim something it did not do. Transitive dependencies stay, as
+    rather than claim something it did not do. ``unread`` names those of
+    *kept* found with a RECORD that could not be read: each stays as it was,
+    its files and its metadata, so a later call finds it again and reads its
+    RECORD then (``libraries.take_back_after_a_removal`` keeps it in the
+    record of what take-backs left for that). Transitive dependencies stay, as
     they do for ``pip uninstall``.
 
     Holds the tree's lock, as an install into it does (:func:`_one_run_into`).
@@ -1814,6 +1917,7 @@ def uninstall_python_deps_from_target(
     root = Path(target_dir).resolve()
     removed: list[str] = []
     kept: list[str] = []
+    unread: list[str] = []
     with _one_run_into(target_dir):
         for name in names:
             validate_python_requirement(name)
@@ -1821,35 +1925,47 @@ def uninstall_python_deps_from_target(
             if not dist_infos:
                 kept.append(name)
                 continue
-            complete = False
-            for dist_info in dist_infos:
-                if _remove_one_distribution(dist_info, root, is_within):
-                    complete = True
-            (removed if complete else kept).append(name)
+            outcomes = {_remove_one_distribution(dist_info, root, is_within) for dist_info in dist_infos}
+            if _UNREAD in outcomes:
+                unread.append(name)
+                kept.append(name)
+            else:
+                (removed if _TAKEN_OUT in outcomes else kept).append(name)
         _prune_empty_dirs(root)
-    return UninstallReport(removed=removed, kept=kept)
+    return UninstallReport(removed=removed, kept=kept, unread=unread)
 
 
-def _remove_one_distribution(dist_info: Path, root: Path, is_within) -> bool:
-    """Unlink one distribution's files, then its dist-info. True if RECORD was read.
+#: What :func:`_remove_one_distribution` did with one distribution: its
+#: files and its metadata taken out, as its RECORD lists them; its metadata
+#: alone, as it has no RECORD; or nothing, as its RECORD could not be read.
+_TAKEN_OUT, _NO_RECORD, _UNREAD = "taken out", "no record", "unread"
+
+
+def _remove_one_distribution(dist_info: Path, root: Path, is_within) -> str:
+    """Unlink one distribution's files, then its dist-info: :data:`_TAKEN_OUT`.
 
     A dist-info with no RECORD (pip killed mid-install) still gets removed, so
     the metadata stops claiming an install, but its files are left alone: there
     is no safe way to guess them. Deleting ``<root>/<name>/`` would take a
-    namespace sibling with it.
+    namespace sibling with it. ``pip uninstall`` refuses such a distribution
+    too, and with its metadata gone nothing names it any more
+    (:data:`_NO_RECORD`).
+
+    One whose RECORD is there but cannot be read stays as it was, its
+    dist-info with its files, so a later take-out, which finds it again, can
+    read its RECORD then (:data:`_UNREAD`).
     """
     import csv
 
     record = dist_info / "RECORD"
-    read_record = False
+    outcome = _NO_RECORD
     if record.is_file():
-        read_record = True
+        outcome = _TAKEN_OUT
         try:
             rows = list(csv.reader(record.read_text(
                 encoding="utf-8", errors="replace").splitlines()))
         except OSError:
-            rows = []
-            read_record = False
+            return _UNREAD
         for row in rows:
             if not row or not row[0]:
                 continue           # a truncated final line has no path
@@ -1866,7 +1982,7 @@ def _remove_one_distribution(dist_info: Path, root: Path, is_within) -> bool:
             with contextlib.suppress(OSError, IsADirectoryError):
                 resolved.unlink()
     shutil.rmtree(dist_info, ignore_errors=True)
-    return read_record
+    return outcome
 
 
 def _prune_empty_dirs(root: Path) -> None:

@@ -34,6 +34,25 @@ the same functions work by path.
 
 A file an isolated child leaves is also kept, stored or read only when it is
 a regular file itself (:func:`regular_file`, :func:`open_regular_file`).
+
+The sweep of old runs' folders, the removal of the runs' folders no output
+names any more, the thumbnails of both, the reads of the saved outputs'
+records that keep folders, that name the folders a kept output keeps, that
+say which folders a delete removes and that find the folder an invited
+editor's read goes to, the walks that size or date a run's folder, the count
+and the size of an account's cached files, a cache's look at its
+collection's folder, the opening of the runs' folders saved outputs record
+to the editors each account invited, by a save and by the look that lists
+the accounts' stores, looks whether each account's folder is its own and
+reads those records, the take-back of what an install of a node's output
+that failed wrote in its dataset's folder, the start's removal of what past
+runs left and its listing of the accounts' folders, and the storage tab's
+walk open, list, read the status of, read, change and remove what they go
+through by a :class:`Sweep`, as does each walk by :func:`walk`; the folder a
+request's walk starts from is opened by the request, which answers for it
+(``sandbox/tests/test_sweeps_guard.py``). A :class:`Sweep` answers what it
+read, gone or not read, counts what it could not read, and lets the pass go
+on past it.
 """
 
 from __future__ import annotations
@@ -1457,138 +1476,325 @@ def folders_in(path, *, account=None) -> list[str]:
         return []
 
 
+class _Answer:
+    """An answer of a sweep's for what it did not read (:class:`Sweep`),
+    false as a test, so ``if not found`` meets both answers."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def __bool__(self):
+        return False
+
+    def __repr__(self):
+        return self.name
+
+
+#: A sweep's answer for what is not there: nothing has the name, or a name
+#: on the way is not a folder (:class:`Sweep`).
+GONE = _Answer("GONE")
+
+#: A sweep's answer for what it could not read (:class:`Sweep`).
+NOT_READ = _Answer("NOT_READ")
+
+
+class NotReadWhole(OSError):
+    """What a listing raises once it is over when its caller gave it no
+    sweep and its own could not read all it went through
+    (``media_dirs.run_folders``): the caller then knows the listing gave
+    less than there is."""
+
+
+class Sweep:
+    """One pass over the folders node code writes that goes on past what it
+    cannot read. Each open, listing, status, read, change and removal of the
+    pass is made through it, by descriptor (:class:`Folder`), and it meets
+    each error itself, answering:
+
+    - what it read, as it is: a folder open by descriptor, an entry, a
+      status, a file's bytes or a file held open;
+    - :data:`GONE` when nothing has the name, or a name on the way is not a
+      folder (``FileNotFoundError``, ``NotADirectoryError``);
+    - :data:`NOT_READ` for any other error: a link, and anything else the
+      module does not take (:class:`LinkRefused`), a folder not handed over
+      yet among them, and an error it does not expect, refused or out of
+      open files among them.
+
+    Each :data:`NOT_READ` but a :class:`LinkRefused` counts one in
+    :attr:`unread`, so a caller tells a pass that read all it went through
+    from one that did not; a link is not counted, as no walk takes one. A
+    listing and a walk leave out what they cannot read, with what is in it,
+    and count it the same way. The callers go on to the next entry and the
+    next account, and remove only what the sweep read."""
+
+    def __init__(self, unread=None):
+        #: How many things the sweep could not read, as a list of one
+        #: number, which a caller may give to count several sweeps together.
+        self.unread = [0] if unread is None else unread
+
+    def _not_read(self, error):
+        """The answer for *error*, counted as :class:`Sweep` says."""
+        if isinstance(error, (FileNotFoundError, NotADirectoryError)):
+            return GONE
+        if not isinstance(error, LinkRefused):
+            self.unread[0] += 1
+        return NOT_READ
+
+    def opened(self, opener, *args, **kwargs):
+        """The folder *opener*, a function that opens one
+        (:func:`open_base`, ``media_dirs.media_folder``), opens with *args*
+        and *kwargs*; :data:`GONE` too for a name that names no folder there
+        can be (``ValueError``: a key that names no account)."""
+        try:
+            return opener(*args, **kwargs)
+        except ValueError:
+            return GONE  # no folder of that name can be there
+        except OSError as error:
+            return self._not_read(error)
+
+    def reached(self, folder, names):
+        """The folder *names*, one below the other, below *folder*
+        (:meth:`Folder.reach`)."""
+        try:
+            return folder.reach(names)
+        except OSError as error:
+            return self._not_read(error)
+
+    def status(self, folder, name):
+        """The status of *name* in *folder*, a link's own for a link
+        (:meth:`Folder.stat_entry`)."""
+        try:
+            found = folder.stat_entry(name)
+        except OSError as error:
+            return self._not_read(error)
+        return GONE if found is None else found
+
+    def listed(self, folder, *, budget=None):
+        """The entries of *folder*, as ``os.DirEntry`` items, one at a time
+        while it is open (:meth:`Folder.scan`), so no folder is held whole:
+        ask each with ``follow_symlinks=False``. *budget*, a list of one
+        number, counts the entries read, so listings and walks may share it:
+        it is looked at before each entry is read, so a spent one, below
+        zero, lists nothing, and the listing ends once it is spent. A folder
+        that cannot be listed gives what it gave until then."""
+        listing = folder.scan()
+        try:
+            while budget is None or budget[0] >= 0:
+                try:
+                    entry = next(listing)
+                except StopIteration:
+                    return
+                except OSError as error:
+                    self._not_read(error)
+                    return  # a folder that cannot be listed gives what it gave
+                if budget is not None:
+                    budget[0] -= 1
+                    if budget[0] < 0:
+                        return
+                yield entry
+        finally:
+            listing.close()
+
+    def folder_names(self, folder):
+        """The names of the folders *folder* holds, one at a time while it
+        is open (:meth:`listed`): a link, and anything else that is not a
+        folder, left out, and an entry whose kind cannot be read left out
+        and counted."""
+        with contextlib.closing(self.listed(folder)) as listing:
+            for entry in listing:
+                try:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue  # a link, or anything else that is not a folder
+                except OSError as error:
+                    self._not_read(error)
+                    continue  # its kind cannot be read
+                yield entry.name
+
+    def statuses(self, folder, *, budget=None):
+        """Each entry of *folder* whose status can be read when it is read,
+        as ``(name, status)``, its status read without following a link and
+        without opening it, one entry at a time (:meth:`listed`, which takes
+        *budget*): an entry gone since it was listed is left out, and one
+        whose status cannot be read for another reason is left out and
+        counted."""
+        with contextlib.closing(self.listed(folder, budget=budget)) as listing:
+            for entry in listing:
+                try:
+                    status = entry.stat(follow_symlinks=False)
+                except OSError as error:
+                    self._not_read(error)
+                    continue  # gone since it was listed, or its status cannot be read: left out
+                yield entry.name, status
+
+    def read(self, folder, name):
+        """The bytes of the regular file *name* in *folder*, read whole by
+        descriptor (:meth:`Folder.open_file`): for the small files the
+        server writes beside a saved output's data, its record of the runs'
+        folders its rows name (``media_records.account_folders``). Anything
+        it does not open as a regular file, a link or a named pipe among it
+        (:class:`NotARegularFile`), answers :data:`NOT_READ` and counts, as
+        an error does."""
+        try:
+            with folder.open_file(name) as handle:
+                return handle.read()
+        except OSError as error:
+            return self._not_read(error)
+
+    def held(self, folder, name):
+        """The regular file *name* in *folder*, open by descriptor to read
+        (:meth:`Folder.open_file`), as a file object its caller closes: for
+        a change of its group and mode on that descriptor (:meth:`grouped`).
+        Anything it does not open as a regular file, a link or a named pipe
+        among it (:class:`NotARegularFile`), answers :data:`NOT_READ` and
+        counts, as an error does."""
+        try:
+            return folder.open_file(name)
+        except OSError as error:
+            return self._not_read(error)
+
+    def grouped(self, fd, uid, mode) -> bool:
+        """Whether what the descriptor *fd* holds, a folder the sweep opened
+        or a file it holds (:meth:`held`), was given the group *uid* and the
+        mode *mode*, on that descriptor, as a run's folder a saved output
+        records is opened to the group of the account whose system account
+        is *uid* (``account_folders.open_run_folders``): only when it is that
+        account's. False when it is another owner's, when it has both
+        already, and when a change meets an error, which counts as
+        :class:`Sweep` says."""
+        try:
+            status = os.fstat(fd)
+            if status.st_uid != uid:
+                return False
+            changed = False
+            if status.st_gid != uid:
+                os.fchown(fd, -1, uid)
+                changed = True
+            if stat.S_IMODE(status.st_mode) != mode:
+                os.fchmod(fd, mode)
+                changed = True
+        except OSError as error:
+            self._not_read(error)
+            return False
+        return changed
+
+    def removed(self, folder, name, *, each=None) -> bool:
+        """Whether *name* of *folder* is gone once removed with everything
+        in it, wherever it leads (:meth:`Folder.remove`, which calls *each*,
+        when given, before each entry in it goes), looked up again
+        (:meth:`status`), as a removal leaves what it cannot remove without
+        raising: False while it stays, and when the removal or the look-up
+        meets an error, which counts as :class:`Sweep` says."""
+        try:
+            folder.remove(name, each=each)
+        except FileNotFoundError:
+            pass  # gone already, or while it was removed
+        except OSError as error:
+            self._not_read(error)
+            return False
+        return self.status(folder, name) is GONE
+
+    def walked(self, folder, *, budget=None, too_deep_spends=False):
+        """*folder* and each folder and regular file below it, every level
+        down, as ``(names, status)``: its names below *folder*, ``()`` for
+        *folder* itself, which comes first, and its status, read without
+        following a link and without opening a file: a folder's from the
+        descriptor it was opened by (:attr:`Folder.opened`), a file's from
+        its entry.
+
+        Each folder is opened by descriptor from the one above it
+        (:meth:`Folder.child`), so a link, anything that is neither a folder
+        nor a regular file, a folder on another filesystem or more than
+        :data:`DEPTH` folders deep, a folder that cannot be opened or
+        listed, and an entry whose kind or details cannot be read are left
+        out, with what is in them. Each is read one entry at a time while it
+        is open (:meth:`listed`), never whole, so a walk holds two
+        descriptors for each level it is down. *budget*, a list of one
+        number, counts the entries read, so walks may share it: once it is
+        spent, below zero, the walk ends, and a walk with a spent one lists
+        nothing. With *too_deep_spends*, for a budget of one walk's own, the
+        first folder more than :data:`DEPTH` folders deep spends the budget
+        instead, so the walk ends as one that read more than its budget;
+        never for a budget walks share, which one deep tree would spend for
+        every walk after it. Each folder it cannot open or list for another
+        reason than that it is gone or is not one a walk takes (a link,
+        another filesystem), and each entry of a folder it lists whose kind
+        or details it cannot read for another reason than that it is gone,
+        counts one in :attr:`unread`, so a caller knows the walk did not
+        read all
+        (``test_a_walk_counts_an_entry_whose_details_it_cannot_read_as_unread``);
+        so does *folder*'s own status when it cannot be read, and the walk
+        then gives nothing."""
+        try:
+            if folder.fd is None:
+                own = os.stat(folder.path)
+            else:
+                own = os.fstat(folder.fd)
+        except OSError as error:
+            self._not_read(error)
+            return  # its own status cannot be read: nothing of it is given
+        yield (), own
+        yield from self._walk_below(folder, (), budget, too_deep_spends)
+
+    def _walk_below(self, folder: Folder, names, budget, too_deep_spends):
+        """:meth:`walked` below *folder*, whose names are *names*: anything
+        that is neither a folder nor a regular file is left out by its
+        entry's type alone, unread."""
+        with contextlib.closing(self.listed(folder, budget=budget)) as listing:
+            for entry in listing:
+                found = (*names, entry.name)
+                try:
+                    if entry.is_file(follow_symlinks=False):
+                        status = entry.stat(follow_symlinks=False)
+                    elif entry.is_dir(follow_symlinks=False):
+                        status = None
+                    else:
+                        continue  # neither a folder nor a regular file
+                except OSError as error:
+                    self._not_read(error)
+                    continue  # gone since it was listed, or its kind or details cannot be read: left out
+                if status is not None:
+                    if stat.S_ISREG(status.st_mode):
+                        yield found, status
+                    continue
+                if folder.depth >= DEPTH:
+                    if too_deep_spends and budget is not None:
+                        budget[0] = -1  # the walk ends as one that read more than its budget
+                        return
+                    continue  # more than DEPTH folders deep: left out, with what is in it
+                inner = self.reached(folder, [entry.name])
+                if not inner:
+                    continue  # no longer a folder there, not one a walk takes, or one it cannot open
+                with inner:
+                    status = inner.opened
+                    if status is None:
+                        try:
+                            status = entry.stat(follow_symlinks=False)  # a folder opened by path
+                        except OSError as error:
+                            self._not_read(error)
+                            continue  # gone since it was listed, or its details cannot be read
+                    yield found, status
+                    yield from self._walk_below(inner, found, budget, too_deep_spends)
+
+
 def statuses(folder: Folder, *, budget=None):
     """Each entry of *folder* whose status can be read when it is read, as
-    ``(name, status)``, its status read without following a link and
-    without opening it, one entry at a time while *folder* is open
-    (:meth:`Folder.scan`), so no folder is held whole: an entry gone since
-    it was listed, and one whose status cannot be read for another reason,
-    refused among them, are left out. *budget*, a list of one number,
-    counts the entries read, so listings and walks may share it: it is
-    looked at before each entry is read, so a spent one, below zero, lists
-    nothing, and the listing ends once it is spent. A folder that cannot be
-    listed gives what it gave until then."""
-    with contextlib.closing(_listed(folder, budget)) as listing:
-        for entry in listing:
-            try:
-                status = entry.stat(follow_symlinks=False)
-            except OSError:
-                continue  # gone since it was listed, or its status cannot be read: left out
-            yield entry.name, status
-
-
-def _listed(folder: Folder, budget, unread=None):
-    """The entries of *folder*, one at a time while it is open
-    (:meth:`Folder.scan`), each counted against *budget* before it is read,
-    as :func:`statuses` counts them. A folder that cannot be listed gives
-    what it gave until then, and counts one in *unread*, a list of one
-    number, when one is given."""
-    listing = folder.scan()
-    try:
-        while budget is None or budget[0] >= 0:
-            try:
-                entry = next(listing)
-            except StopIteration:
-                return
-            except OSError:
-                if unread is not None:
-                    unread[0] += 1
-                return  # a folder that cannot be listed is left out
-            if budget is not None:
-                budget[0] -= 1
-                if budget[0] < 0:
-                    return
-            yield entry
-    finally:
-        listing.close()
+    ``(name, status)`` (:meth:`Sweep.statuses`, through a sweep of its own):
+    an entry gone since it was listed, and one whose status cannot be read
+    for another reason, refused among them, are left out. *budget* is as
+    :meth:`Sweep.listed` takes it. A folder that cannot be listed gives what
+    it gave until then."""
+    return Sweep().statuses(folder, budget=budget)
 
 
 def walk(folder: Folder, *, budget=None, too_deep_spends=False, unread=None):
     """*folder* and each folder and regular file below it, every level down,
-    as ``(names, status)``: its names below *folder*, ``()`` for *folder*
-    itself, which comes first, and its status, read without following a
-    link and without opening a file: a folder's from the descriptor it was
-    opened by (:attr:`Folder.opened`), a file's from its entry.
-
-    Each folder is opened by descriptor from the one above it
-    (:meth:`Folder.child`), so a link, anything that is neither a folder nor
-    a regular file, a folder on another filesystem or more than
-    :data:`DEPTH` folders deep, a folder that cannot be opened or listed,
-    and an entry whose kind or details cannot be read are left out, with
-    what is in them. Each is read one entry at a time
-    while it is open (:meth:`Folder.scan`), never whole, so a walk holds two
-    descriptors for each level it is down. *budget*, a list of one number,
-    counts the entries read, so walks may share it: once it is spent, below
-    zero, the walk ends, and a walk with a spent one lists nothing. With
-    *too_deep_spends*, for a budget of one walk's own, the first folder more
-    than :data:`DEPTH` folders deep spends the budget instead, so the walk
-    ends as one that read more than its budget; never for a budget walks
-    share, which one deep tree would spend for every walk after it. With
-    *unread*, a list of one number, each folder it cannot open or list for
-    another reason than that it is gone or is not one a walk takes (a link,
-    another filesystem), and each entry of a folder it lists whose kind or
-    details it cannot read for another reason than that it is gone, counts
-    one there, so a caller knows the walk did not read all
-    (``test_a_walk_counts_an_entry_whose_details_it_cannot_read_as_unread``).
-    """
-    if folder.fd is None:
-        own = os.stat(folder.path)
-    else:
-        own = os.fstat(folder.fd)
-    yield (), own
-    yield from _walk_below(folder, (), budget, too_deep_spends, unread)
-
-
-def _walk_below(folder: Folder, names, budget, too_deep_spends, unread=None):
-    """:func:`walk` below *folder*, whose names are *names*: anything that is
-    neither a folder nor a regular file is left out by its entry's type
-    alone, unread."""
-    with contextlib.closing(_listed(folder, budget, unread)) as listing:
-        for entry in listing:
-            found = (*names, entry.name)
-            try:
-                if entry.is_file(follow_symlinks=False):
-                    status = entry.stat(follow_symlinks=False)
-                elif entry.is_dir(follow_symlinks=False):
-                    status = None
-                else:
-                    continue  # neither a folder nor a regular file
-            except FileNotFoundError:
-                continue  # gone since it was listed
-            except OSError:
-                if unread is not None:
-                    unread[0] += 1
-                continue  # an entry whose kind or details cannot be read is left out
-            if status is not None:
-                if stat.S_ISREG(status.st_mode):
-                    yield found, status
-                continue
-            if folder.depth >= DEPTH:
-                if too_deep_spends and budget is not None:
-                    budget[0] = -1  # the walk ends as one that read more than its budget
-                    return
-                continue  # more than DEPTH folders deep: left out, with what is in it
-            try:
-                inner = folder.child(entry.name)
-            except (FileNotFoundError, LinkRefused):
-                continue  # no longer a folder there, or not one a walk takes
-            except OSError:
-                if unread is not None:
-                    unread[0] += 1
-                continue  # a folder that cannot be opened is left out
-            with inner:
-                status = inner.opened
-                if status is None:
-                    try:
-                        status = entry.stat(follow_symlinks=False)  # a folder opened by path
-                    except FileNotFoundError:
-                        continue  # gone since it was listed
-                    except OSError:
-                        if unread is not None:
-                            unread[0] += 1
-                        continue  # a folder whose details cannot be read is left out
-                yield found, status
-                yield from _walk_below(inner, found, budget, too_deep_spends, unread)
+    as ``(names, status)`` (:meth:`Sweep.walked`, *budget* and
+    *too_deep_spends* as it takes them), through a sweep of its own. With
+    *unread*, a list of one number, that sweep counts there what it could
+    not read (:attr:`Sweep.unread`), so a caller knows the walk did not read
+    all
+    (``test_a_walk_counts_an_entry_whose_details_it_cannot_read_as_unread``)."""
+    return Sweep(unread).walked(folder, budget=budget, too_deep_spends=too_deep_spends)
 
 
 def make_link(folder: Folder, name, target) -> None:

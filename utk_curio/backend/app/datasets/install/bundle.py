@@ -512,54 +512,69 @@ def install_computed_bundle_for_node(
         return keep_installed_output(user_key, dest, manifest_obj)
 
     from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.datasets.install.installer import _decode_sidecar_path
+    from utk_curio.backend.app.datasets.install.take_back import taken_back_if_it_fails
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside, listed_bundle_parts
 
     # As a single output (``installer.install_computed_file_for_node``): the
     # new bundle goes in beside the one the folder holds, its parts in a
     # folder of their own, each with its record of the runs' folders its rows
     # name, then its bundle.json and the manifest name it, and only then do
-    # the old output's files go.
+    # the old output's files go. An install that fails before then takes
+    # back what it wrote that the folder did not hold (``take_back``,
+    # test_an_install_that_fails_takes_back_the_parts_it_wrote). A part of
+    # the old bundle's name, in the folder a held bundle of the same artifact
+    # names, and the bundle.json are written under names of their own, and
+    # each part's record under a name no look reads, and moved over the old
+    # ones once the manifest names the new bundle (``take_back.Written.beside``,
+    # ``take_back.Written.held_back``,
+    # test_a_bundle_whose_manifest_fails_keeps_the_old_bundle_as_it_was).
     with output_install_lock(dest):
         parts_dir = dest / "data" / "parts" / parts_folder
-        for part, filename in part_files:
-            dest_file = parts_dir / filename
-            source = part.source_path
+        with taken_back_if_it_fails(dest) as written:
+            for part, filename in part_files:
+                part_file = parts_dir / filename
+                dest_file = written.beside(part_file, _decode_sidecar_path)
+                source = part.source_path
 
-            if source is not None and source.is_file():
-                if source.name.endswith(".json.zlib"):
-                    # list/dict artifacts are stored zlib-compressed, but the bundle
-                    # part is declared as plain .json: decompress into the part file
-                    # so preview/loader json.load gets real JSON, not compressed bytes,
-                    # up to the size ``json_zlib_bytes`` reads.
-                    write_whole(
-                        dest_file, lambda f, stored=source: f.write_bytes(_held_json(stored, "a part of this output")),
-                    )
+                if source is not None and source.is_file():
+                    if source.name.endswith(".json.zlib"):
+                        # list/dict artifacts are stored zlib-compressed, but the bundle
+                        # part is declared as plain .json: decompress into the part file
+                        # so preview/loader json.load gets real JSON, not compressed bytes,
+                        # up to the size ``json_zlib_bytes`` reads.
+                        write_whole(
+                            dest_file,
+                            lambda f, stored=source: f.write_bytes(_held_json(stored, "a part of this output")),
+                        )
+                    else:
+                        # The store's own file under a second name, as a single
+                        # output's is (installer.install_computed_file_for_node).
+                        write_whole(dest_file, lambda f: _link_or_copy(source, f))
+                        if part.kind in FRAME_KINDS:
+                            written.note(_decode_sidecar_path(dest_file))
+                            _write_frame_sidecar(dest_file, part.meta_json)
+                elif part.kind in {"int", "float", "bool", "str", "null"}:
+                    write_whole(dest_file, lambda f: _serialize_scalar_part(f, part.kind, part.artifact_id))
                 else:
-                    # The store's own file under a second name, as a single
-                    # output's is (installer.install_computed_file_for_node).
-                    write_whole(dest_file, lambda f: _link_or_copy(source, f))
-                    if part.kind in FRAME_KINDS:
-                        _write_frame_sidecar(dest_file, part.meta_json)
-            elif part.kind in {"int", "float", "bool", "str", "null"}:
-                write_whole(dest_file, lambda f: _serialize_scalar_part(f, part.kind, part.artifact_id))
-            else:
-                # Best-effort: write placeholder pointing at artifact id.
-                placeholder = json.dumps(
-                    {
-                        "artifactId": part.artifact_id,
-                        "kind": part.kind,
-                        "note": "Source file was not available at install time.",
-                    },
-                    indent=2,
-                )
-                write_whole(dest_file, lambda f: f.write_text(placeholder, encoding="utf-8"))
-            media_records.write_record(dest_file)
+                    # Best-effort: write placeholder pointing at artifact id.
+                    placeholder = json.dumps(
+                        {
+                            "artifactId": part.artifact_id,
+                            "kind": part.kind,
+                            "note": "Source file was not available at install time.",
+                        },
+                        indent=2,
+                    )
+                    write_whole(dest_file, lambda f: f.write_text(placeholder, encoding="utf-8"))
+                record = written.held_back(media_records.record_path(part_file))
+                written.open_once_done(part_file, media_records.write_record(dest_file, at=record))
 
-        bundle_path = dest / "data" / "bundle.json"
-        bundle_text = json.dumps(bundle_spec, indent=2)
-        write_whole(bundle_path, lambda f: f.write_text(bundle_text, encoding="utf-8"))
+            bundle_path = dest / "data" / "bundle.json"
+            bundle_text = json.dumps(bundle_spec, indent=2)
+            write_whole(written.beside(bundle_path), lambda f: f.write_text(bundle_text, encoding="utf-8"))
 
-        replace_manifest(manifest_obj, dest)
+            replace_manifest(manifest_obj, dest)
         try:
             manifest = load_dataset_manifest(dest)
         except ManifestError as exc:

@@ -11,9 +11,11 @@ fast (and to not actually mutate the test env). What we care about:
 
 from __future__ import annotations
 
+import errno
 import importlib.util
 import os
 import subprocess
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -778,6 +780,26 @@ def _dist(root, name, version, files):
     return dist_info
 
 
+def _record_cannot_be_read(monkeypatch, dist_info) -> set:
+    """From now on the RECORD of *dist_info* is there but does not read: its
+    ``Path.read_text`` raises ``PermissionError``, as the system's does for a
+    file the server may not read, while the set this returns holds its path.
+    Emptied, the RECORD reads again.
+
+    The path is matched by ``os.path.realpath``, never ``Path.resolve``,
+    which calls ``stat`` itself."""
+    refused = {os.path.realpath(Path(dist_info) / "RECORD")}
+    original = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        if os.path.realpath(self) in refused:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    return refused
+
+
 class TestUninstallFromTarget:
     """Removing one distribution from a ``--target`` tree.
 
@@ -878,3 +900,49 @@ class TestUninstallFromTarget:
                 ["-r requirements.txt"], str(tmp_path),
             )
         assert (tmp_path / "humanize").exists()
+
+    def test_a_distribution_whose_record_does_not_read_stays_as_it_was_for_a_later_take_out(
+        self, tmp_path, monkeypatch,
+    ):
+        """Its RECORD is there but does not read: its files and its metadata
+        stay, and the caller is told, so the next take-out finds it again and
+        takes it out once its RECORD reads."""
+        dist_info = _dist(tmp_path, "humanize", "4.0", {"humanize/__init__.py": "X = 1\n"})
+        unreadable = _record_cannot_be_read(monkeypatch, dist_info)
+
+        report = pip_runner.uninstall_python_deps_from_target(["humanize"], str(tmp_path))
+
+        assert dist_info.is_dir(), "a distribution whose RECORD did not read lost its metadata"
+        assert (tmp_path / "humanize" / "__init__.py").exists()
+        assert (report.removed, report.kept, report.unread) == ([], ["humanize"], ["humanize"]), report
+        unreadable.clear()
+
+        report = pip_runner.uninstall_python_deps_from_target(["humanize"], str(tmp_path))
+
+        assert (report.removed, report.kept, report.unread) == (["humanize"], [], []), report
+        assert not dist_info.exists()
+        assert not (tmp_path / "humanize").exists()
+
+    def test_an_install_that_cannot_take_out_the_copy_it_replaces_fails_naming_it(
+        self, tmp_path, monkeypatch,
+    ):
+        """An install into an account's tree takes out the copy the tree
+        holds at another version first. When that copy's RECORD does not
+        read, the copy stays as it was and the install fails, naming it,
+        before a second version goes in beside it."""
+        dist_info = _dist(tmp_path, "curio_unread_probe", "1.0", {"curio_unread_probe.py": "X = 1\n"})
+        _record_cannot_be_read(monkeypatch, dist_info)
+        installs: list = []
+        monkeypatch.setattr(pip_runner, "_resolved_in_front",
+                            lambda deps, target_dir: [("curio-unread-probe", "2.0")])
+        monkeypatch.setattr(pip_runner, "_install_into",
+                            lambda deps, target_dir, on_line, **kwargs: installs.append(dict(deps)))
+
+        with pytest.raises(PipInstallError, match="^curio-unread-probe could not be taken out of the folder of "
+                                                  "this account's libraries: "):
+            pip_runner.install_python_deps_to_target(
+                {"curio-unread-probe": "==2.0"}, str(tmp_path), in_front=True,
+            )
+
+        assert installs == [], "the install put a second version beside the copy it could not take out"
+        assert dist_info.is_dir() and (tmp_path / "curio_unread_probe.py").exists()

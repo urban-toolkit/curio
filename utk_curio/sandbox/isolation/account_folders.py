@@ -55,7 +55,11 @@ is left as it is, and named in the log. Once every account is done and
 nothing past runs left stays, the mark :data:`MARK` says so, and later
 starts do nothing; until then each start tries again what is left, and its
 log names each account and each entry of past runs that keeps the mark from
-being written, and why.
+being written, and why, and each folder where what past runs left could not
+all be listed, read or removed, while the pass goes on past it
+(:func:`_remove_leftovers`), and the accounts' folders when they could not
+all be listed or read, while the pass goes on with those it read
+(:func:`_accounts_to_hand_over`).
 """
 
 from __future__ import annotations
@@ -90,9 +94,10 @@ _OBJECTS = (exec_folders.MEDIA, "objects")
 #: ``exec-scratch`` (``exec_folders.new_folder``).
 PAST_RUNS = ("exec-", "pip-")
 
-#: The most entries one run's folder has opened to its group
-#: (:func:`open_run_folders`), as ``media_dirs.RUN_FOLDER_ENTRIES`` bounds a
-#: walk of one.
+#: The most entries below one run's folder one call opens to its group
+#: (:func:`open_run_folders`), those open already costing nothing
+#: (:func:`_open_below`), as ``media_dirs.RUN_FOLDER_ENTRIES`` bounds a walk
+#: of one.
 RUN_FOLDER_ENTRIES = 100_000
 
 #: The most entries of past runs that could not be removed one start's log
@@ -149,6 +154,10 @@ class _Pass:
         self.copying = 0
         self.removed = 0
         self.not_removed = []
+        self.not_read = []
+        #: How many things the listing of the accounts' folders could not
+        #: read (:func:`_accounts_to_hand_over`).
+        self.accounts_not_read = 0
         self.left = {}
         self.other_names = []
         self.to_walk = None
@@ -297,7 +306,7 @@ def _the_pass(base, scratch, execution_uid, temporary_folders, done: _Pass) -> b
                 done.accounts += 1
             except OSError as error:
                 done.left[key] = _words(error)
-    finished = not done.left and not done.not_removed
+    finished = not done.left and not done.not_removed and not done.not_read and not done.accounts_not_read
     if finished:
         _write_mark(base, done)
     _tell(scratch, done)
@@ -309,41 +318,56 @@ def _remove_leftovers(base, execution_uid, temporary_folders, done: _Pass) -> No
     account in ``exec-scratch``, *base*, and its entries at the top of each
     of *temporary_folders*, by descriptor: no run is held as the sandbox
     starts, and where each account runs as a system account of its own no
-    process runs as the execution account itself (``accounts.py``)."""
-    _remove_entries_of(base, execution_uid, done, prefixes=PAST_RUNS)
+    process runs as the execution account itself (``accounts.py``). Each
+    folder is opened, listed and gone through by a sweep of its own
+    (``exec_folders.Sweep``), which goes on past what it cannot open, list,
+    read or remove: a folder where it counted any is put in the pass's
+    ``not_read``, which keeps :data:`MARK` from being written, and the next
+    start tries it again
+    (``test_a_start_goes_on_past_a_temporary_folder_it_cannot_list_and_is_not_over``).
+    A temporary folder that is not there is left out and counts nothing."""
+    sweep = exec_folders.Sweep()
+    _remove_entries_of(base, execution_uid, done, prefixes=PAST_RUNS, sweep=sweep)
+    if sweep.unread[0]:
+        done.not_read.append(base.path)
     for path in temporary_folders:
-        try:
-            folder = exec_folders.open_base(path)
-        except OSError:
-            continue  # no such folder on this system
-        with folder:
-            _remove_entries_of(folder, execution_uid, done)
+        sweep = exec_folders.Sweep()
+        folder = sweep.opened(exec_folders.open_base, path)
+        if folder:
+            with folder:
+                _remove_entries_of(folder, execution_uid, done, sweep=sweep)
+        if sweep.unread[0]:
+            done.not_read.append(path)
 
 
-def _remove_entries_of(folder, owner, done: _Pass, *, prefixes=None) -> None:
+def _remove_entries_of(folder, owner, done: _Pass, *, prefixes=None, sweep) -> None:
     """Remove each entry of *folder* that *owner* owns, of those whose names
-    start with *prefixes* when it is given, and put in the pass's
-    ``not_removed`` each that stays, with why (:func:`_why_it_stays`). The
-    pass *done* tells how far it has come between the entries it reads, and
-    between those it removes inside each folder it removes."""
-    for entry in folder.entries():
+    start with *prefixes* when it is given, through *sweep*
+    (``exec_folders.Sweep``), and put in the pass's ``not_removed`` each that
+    stays with no error, with why (:func:`_why_it_stays`). Its names are read
+    whole before any goes, so no removal makes the listing skip one. What the
+    sweep cannot list, read or remove it counts, and the pass goes on to the
+    next entry. The pass *done* tells how far it has come between the
+    entries it reads, and between those it removes inside each folder it
+    removes."""
+    with contextlib.closing(sweep.listed(folder)) as listing:
+        names = sorted(entry.name for entry in listing)
+    for name in names:
         done.tick()
-        if prefixes is not None and not entry.name.startswith(prefixes):
+        if prefixes is not None and not name.startswith(prefixes):
             continue
-        try:
-            status = entry.stat(follow_symlinks=False)
-        except OSError:
-            continue  # gone since it was listed
-        if status.st_uid != owner:
-            continue
-        if folder.remove(entry.name, each=done.tick):
+        status = sweep.status(folder, name)
+        if not status or status.st_uid != owner:
+            continue  # gone since it was listed, not read now (counted), or another owner's
+        unread = sweep.unread[0]
+        if sweep.removed(folder, name, each=done.tick):
             done.removed += 1
-            continue
-        why = _why_it_stays(folder, entry.name)
-        if why is None:
-            done.removed += 1
-        else:
-            done.not_removed.append((folder.at(entry.name), why))
+        elif sweep.unread[0] == unread:
+            why = _why_it_stays(folder, name)
+            if why is None:
+                done.removed += 1
+            else:
+                done.not_removed.append((folder.at(name), why))
 
 
 def _why_it_stays(folder, name) -> str | None:
@@ -351,8 +375,12 @@ def _why_it_stays(folder, name) -> str | None:
     ``exec_folders.Folder.remove`` has emptied it, in the log's words: what
     removing it once more says, and for a folder that still holds something,
     that a removal goes no deeper than ``exec_folders.DEPTH`` folders and
-    never into another filesystem. None when it is gone now."""
-    status = folder.stat_entry(name)
+    never into another filesystem, or what reading its status says. None
+    when it is gone now."""
+    try:
+        status = folder.stat_entry(name)
+    except OSError as error:
+        return error.strerror or str(error)
     if status is None:
         return None
     try:
@@ -374,23 +402,33 @@ def _accounts_to_hand_over(users, execution_uid, done: _Pass) -> list:
     """``(uid, key)`` of each account whose folder in *users* is not its
     system account's yet, by uid: the execution account's, or this
     process's. A folder of any other owner is left, and so is one whose name
-    names no account. The pass *done* tells how far it has come between the
-    folders it reads."""
+    names no account. *users* is listed, and each folder's status read,
+    through a sweep of its own (``exec_folders.Sweep``), which goes on past
+    what it cannot list or read: how many things it counted goes in the
+    pass's ``accounts_not_read``, which keeps :data:`MARK` from being
+    written, and the next start reads them again
+    (``test_a_start_goes_on_past_the_accounts_folders_it_cannot_list_or_read_and_is_not_over``).
+    The pass *done* tells how far it has come between the folders it
+    reads."""
+    sweep = exec_folders.Sweep()
+    with contextlib.closing(sweep.folder_names(users)) as listing:
+        names = sorted(listing)
     todo = []
-    for name in sorted(users.folders()):
+    for name in names:
         done.tick()
         try:
             uid = accounts.uid_of(name)
         except accounts.NotAnAccount:
             done.other_names.append(name)
             continue
-        status = users.stat_entry(name)
-        if status is None or status.st_uid == uid:
-            continue  # gone, or the account's already
+        status = sweep.status(users, name)
+        if not status or status.st_uid == uid:
+            continue  # gone, not read now (counted), or the account's already
         if status.st_uid not in (execution_uid, os.geteuid()):
             done.left[name] = f"its folder belongs to uid {status.st_uid}"
             continue
         todo.append((uid, name))
+    done.accounts_not_read += sweep.unread[0]
     return sorted(todo)
 
 
@@ -673,22 +711,39 @@ def _write_mark(base, done: _Pass) -> None:
         handle.write("\n")
 
 
-def handed_over(shared_data_dir, key, uid) -> bool:
+def handed_over(shared_data_dir, key, uid, *, sweep=None, links=None):
     """Whether the folder of the account *key* beside the shared data folder
-    *shared_data_dir* waits for no hand-over: it is the account's system
-    account *uid*'s, which the start's pass makes it last, once all it holds
-    is handed over, or no folder has its name. False while it is another
-    owner's, or cannot be read. Read by descriptor, following no link, and
-    changing nothing."""
-    try:
-        with exec_folders.open_base(exec_folders.scratch_base(shared_data_dir)) as base:
-            with base.child(exec_folders.USERS) as users:
-                status = users.stat_entry(key)
-    except FileNotFoundError:
-        return True  # no folder of the accounts' yet: nothing waits for a hand-over
-    except (OSError, ValueError):
+    *shared_data_dir* waits for no hand-over: True when it is the account's
+    system account *uid*'s, which the start's pass makes it last, once all
+    it holds is handed over, or when no folder has its name; False while it
+    is another owner's, and while a link, or anything else that is not a
+    folder, is where it belongs, which is no folder handed over: with
+    *links*, a list, its path then goes there, so the look names it, opens
+    nothing through it and holds no look for it (``media_grants._look``,
+    ``test_an_accounts_folder_that_is_a_link_is_named_once_and_nothing_is_opened_through_it``).
+    Read by descriptor, following no link, and changing nothing, through
+    *sweep* (``exec_folders.Sweep``, one of its own when none is given):
+    ``exec_folders.NOT_READ`` when its status, or a folder on the way to it,
+    cannot be read now, which the sweep counts but for a link on the way,
+    never read as another owner's
+    (``test_an_account_whose_folders_owner_cannot_be_read_waits_in_words_that_say_so``)."""
+    sweep = exec_folders.Sweep() if sweep is None else sweep
+    base = sweep.opened(exec_folders.open_base, exec_folders.scratch_base(shared_data_dir))
+    if not base:
+        return True if base is exec_folders.GONE else base  # gone: no folder of the accounts' yet, nothing waits
+    with base:
+        users = sweep.reached(base, [exec_folders.USERS])
+    if not users:
+        return True if users is exec_folders.GONE else users
+    with users:
+        status = sweep.status(users, key)
+    if not status:
+        return True if status is exec_folders.GONE else status
+    if not stat.S_ISDIR(status.st_mode):
+        if links is not None:
+            links.append(users.at(key))
         return False
-    return status is None or not stat.S_ISDIR(status.st_mode) or status.st_uid == uid
+    return status.st_uid == uid
 
 
 def _words(error: OSError) -> str:
@@ -701,7 +756,10 @@ def _tell(scratch, done: _Pass) -> None:
     """Tell what the pass *done* in ``exec-scratch``, at the path *scratch*,
     did and left (:meth:`_Pass.tell`): each account it left and each entry
     of past runs it could not remove, with why, at most :data:`NAMED` of
-    those, and what keeps :data:`MARK` from being written. It tells how far
+    those, each folder where what past runs left could not all be read or
+    removed, whether the accounts' folders could not all be listed or read
+    (:func:`_accounts_to_hand_over`), and what keeps :data:`MARK` from being
+    written. It tells how far
     it has come (:meth:`_Pass.tick`) before each line that names an account
     it left."""
     for key, why in sorted(done.left.items()):
@@ -719,11 +777,26 @@ def _tell(scratch, done: _Pass) -> None:
         done.tell(f"{path}, left by a past run, could not be removed ({why})")
     if len(done.not_removed) > NAMED:
         done.tell(f"{len(done.not_removed) - NAMED} more entries left by past runs could not be removed")
+    for path in done.not_read:
+        done.tell(
+            f"what past runs left in {path} could not all be read or removed: the folder, or an entry in it, "
+            "could not be opened, listed, read or removed now"
+        )
+    if done.accounts_not_read:
+        done.tell(
+            f"the accounts' folders in {scratch}/users could not all be listed or read now "
+            f"({done.accounts_not_read} not read): the accounts it did not read wait for the next start, and the "
+            "others go on"
+        )
     holding = []
     if done.left:
         holding.append(f"{len(done.left)} account(s) not handed over")
     if done.not_removed:
         holding.append(f"{len(done.not_removed)} entr(ies) left by past runs not removed")
+    if done.not_read:
+        holding.append(f"{len(done.not_read)} folder(s) where what past runs left could not all be read or removed")
+    if done.accounts_not_read:
+        holding.append("the accounts' folders not all listed or read")
     if holding:
         done.tell(
             f"the hand-over is not over: {' and '.join(holding)}; each start tries them again, and writes "
@@ -739,98 +812,124 @@ def _tell(scratch, done: _Pass) -> None:
 # -- the folders a saved output records ------------------------------------
 
 
-def open_run_folders(shared_data_dir, key, uid, names, *, most=RUN_FOLDER_ENTRIES) -> int:
+def open_run_folders(shared_data_dir, key, uid, names, *, most=RUN_FOLDER_ENTRIES, sweep=None) -> int | None:
     """Open the runs' folders *names* (``media/kept/<name>``) of the account
     *key*, whose system account is *uid*, to its group, which the runs of
     the editors it invited carry, as a saved output records them: each of
     their folders and the folders on the way, ``media`` and ``media/kept``,
     at ``exec_folders.MEDIA_MODES``' folders' mode, and each regular file of
     the account's at its files' mode, the group the account's; by
-    descriptor, following no link, at most *most* entries of each. A file the
-    module does not open (``exec_folders.Folder.open_fd``), a file of
-    another owner, a fixed copy among them, a link and anything else is left
-    as it is, and so is a folder that is not there. How many it opened."""
+    descriptor, following no link, opening at most *most* entries below
+    each, where an entry already open, the account's with its group and its
+    mode, costs nothing (:func:`_open_below`). A folder or a file of another
+    owner, a fixed copy among them, a link and anything else is left as it
+    is, and so is a folder that is not there.
+
+    Each open, listing and change goes through *sweep*
+    (``exec_folders.Sweep``, one of its own when none is given): a run's
+    folder, or a folder or a file in it, that it cannot open, list or change
+    is left as it is and counted in the sweep's ``unread``, and it goes on to
+    the next (``test_a_look_goes_on_past_a_runs_folder_it_cannot_open``). So
+    is the rest of a run's folder once it opened *most* entries below it,
+    which a later call opens, past those this one opened
+    (``test_a_runs_folder_larger_than_one_look_opens_is_opened_over_two_looks``),
+    and a folder in one that no walk takes, deeper than
+    ``exec_folders.DEPTH`` or on another filesystem: what it did not open is
+    counted, so the look's account waits
+    (``test_a_look_that_cannot_open_a_whole_runs_folder_leaves_its_account_waiting``).
+    How many entries it opened; None when the account's folder is there but
+    could not be opened, which the sweep counts but for a link there or a
+    folder not handed over yet."""
     from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
 
     wanted = sorted({name for name in names or () if isinstance(name, str) and KEPT_NAME_RE.match(name)})
     if not wanted:
         return 0
-    opened = 0
-    try:
-        account = exec_folders.account_own_folder(shared_data_dir, key, uid)
-    except FileNotFoundError:
-        return 0  # the account has no folder: no run of it kept one
+    sweep = exec_folders.Sweep() if sweep is None else sweep
+    account = sweep.opened(exec_folders.account_own_folder, shared_data_dir, key, uid)
+    if not account:
+        return 0 if account is exec_folders.GONE else None  # gone: no run of the account kept a folder
     with account:
-        try:
-            media = account.child(exec_folders.MEDIA)
-        except (FileNotFoundError, exec_folders.LinkRefused):
-            return 0
-        with media:
-            opened += _open_folder(media, uid)
-            try:
-                kept = media.child(KEPT_MEDIA)
-            except (FileNotFoundError, exec_folders.LinkRefused):
-                return opened
-            with kept:
-                opened += _open_folder(kept, uid)
-                for name in wanted:
-                    try:
-                        run = kept.child(name)
-                    except (FileNotFoundError, exec_folders.LinkRefused):
-                        continue  # not there, or not one reached without following a link
-                    with run:
-                        opened += _open_folder(run, uid) + _open_below(run, uid, [most])
+        media = sweep.reached(account, [exec_folders.MEDIA])
+    if not media:
+        return 0
+    with media:
+        opened = int(sweep.grouped(media.fd, uid, exec_folders.MEDIA_MODES[0]))
+        kept = sweep.reached(media, [KEPT_MEDIA])
+    if not kept:
+        return opened
+    with kept:
+        opened += sweep.grouped(kept.fd, uid, exec_folders.MEDIA_MODES[0])
+        for name in wanted:
+            run = sweep.reached(kept, [name])
+            if not run:
+                continue  # not there, a link, or one it cannot open, which the sweep counts
+            with run:
+                opened += sweep.grouped(run.fd, uid, exec_folders.MEDIA_MODES[0])
+                budget = [most]
+                opened += _open_below(sweep, run, uid, budget)
+                if budget[0] < 0:
+                    sweep.unread[0] += 1  # more entries than it opens: the rest stay as they are, counted
     return opened
 
 
-def _open_below(folder, uid, budget) -> int:
+def _open_below(sweep, folder, uid, budget) -> int:
+    """Open each folder below *folder*, every level down, and each regular
+    file of the account *uid*'s there, as :func:`open_run_folders` says,
+    through *sweep*, one entry at a time (``exec_folders.Sweep.statuses``).
+    *budget*, a list of one number, counts the entries it opens: one its
+    status shows open already, the account's with its group and its mode,
+    costs nothing, so a later call opens what an earlier one left. Once it
+    is spent, below zero, it opens no more. A folder no walk takes, which
+    the sweep does not count, is counted here, as it is not opened. How many
+    it opened."""
     opened = 0
-    with contextlib.closing(folder.scan()) as listing:
-        for entry in listing:
-            budget[0] -= 1
+    with contextlib.closing(sweep.statuses(folder)) as listing:
+        for name, status in listing:
             if budget[0] < 0:
-                return opened
-            try:
-                if entry.is_dir(follow_symlinks=False):
-                    try:
-                        inner = folder.child(entry.name)
-                    except (FileNotFoundError, exec_folders.LinkRefused):
-                        continue  # gone, too deep, or on another filesystem
-                    with inner:
-                        opened += _open_folder(inner, uid) + _open_below(inner, uid, budget)
-                elif entry.is_file(follow_symlinks=False):
-                    opened += _open_file(folder, entry.name, uid)
-            except FileNotFoundError:
-                continue  # gone since it was listed
+                break  # spent below: no more opened
+            if stat.S_ISDIR(status.st_mode):
+                if _to_open(status, uid, exec_folders.MEDIA_MODES[0]) and not _spend(budget):
+                    break
+                before = sweep.unread[0]
+                inner = sweep.reached(folder, [name])
+                if inner is exec_folders.NOT_READ and sweep.unread[0] == before:
+                    sweep.unread[0] += 1  # too deep, or on another filesystem: not opened, counted
+                if not inner:
+                    continue  # gone since it was listed, or not opened, which is counted
+                with inner:
+                    opened += sweep.grouped(inner.fd, uid, exec_folders.MEDIA_MODES[0])
+                    opened += _open_below(sweep, inner, uid, budget)
+            elif stat.S_ISREG(status.st_mode) and status.st_uid == uid:
+                if not _to_open(status, uid, exec_folders.MEDIA_MODES[1]):
+                    continue  # open already: costs nothing
+                if not _spend(budget):
+                    break
+                opened += _open_file(sweep, folder, name, uid)
     return opened
 
 
-def _open_folder(folder, uid) -> int:
-    status = os.fstat(folder.fd)
-    return _opened(folder.fd, status, uid, exec_folders.MEDIA_MODES[0])
+def _to_open(status, uid, mode) -> bool:
+    """Whether the entry whose status is *status* is the account *uid*'s
+    and lacks its group or *mode*: one :func:`_open_below` opens."""
+    return status.st_uid == uid and (status.st_gid != uid or stat.S_IMODE(status.st_mode) != mode)
 
 
-def _open_file(folder, name, uid) -> int:
-    try:
-        fd = folder.open_fd(name)
-    except exec_folders.NotARegularFile:
-        return 0
-    try:
-        return _opened(fd, os.fstat(fd), uid, exec_folders.MEDIA_MODES[1])
-    finally:
-        os.close(fd)
+def _spend(budget) -> bool:
+    """Spend one entry of *budget*, a list of one number: whether one was
+    left. When none was, it is set below zero, spent."""
+    if budget[0] <= 0:
+        budget[0] = -1
+        return False
+    budget[0] -= 1
+    return True
 
 
-def _opened(fd, status, uid, mode) -> int:
-    """Give what *fd* holds, of the status *status*, the group *uid* and the
-    mode *mode* when it is the account *uid*'s; 1 when it changed it."""
-    if status.st_uid != uid:
-        return 0
-    changed = 0
-    if status.st_gid != uid:
-        os.fchown(fd, -1, uid)
-        changed = 1
-    if stat.S_IMODE(status.st_mode) != mode:
-        os.fchmod(fd, mode)
-        changed = 1
-    return changed
+def _open_file(sweep, folder, name, uid) -> int:
+    """Open the regular file *name* of *folder*, the account *uid*'s, as
+    :func:`open_run_folders` says, through *sweep*: 1 when it changed it."""
+    handle = sweep.held(folder, name)
+    if not handle:
+        return 0  # gone since it was listed, or not opened, which the sweep counts
+    with handle:
+        return int(sweep.grouped(handle.fileno(), uid, exec_folders.MEDIA_MODES[1]))

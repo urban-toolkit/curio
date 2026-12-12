@@ -699,7 +699,10 @@ def install_computed_file_for_node(
     keeping a stable dataset identity across multiple executions. A new
     output takes the place of the one the folder holds, so the latest
     execution's file is always reflected; it goes in beside the old one,
-    which goes only once the manifest names the new one. The output the
+    which goes only once the manifest names the new one, and an install that
+    fails before then takes back what it wrote that the folder did not hold,
+    a data file of the old one's name among it, written under a name of its
+    own until then (``take_back.taken_back_if_it_fails``). The output the
     folder already holds, the same data file byte
     for byte, is not written again (:func:`keep_installed_output`), and
     writing it again keeps the dataset's dates (:func:`_computed_dates`).
@@ -781,23 +784,39 @@ def install_computed_file_for_node(
         raise InstallerError("install_computed_file_for_node requires file_bytes or source_path")
 
     from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.datasets.install.take_back import taken_back_if_it_fails
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
     # A new output goes in beside the one the folder holds, the manifest then
     # names it, and only then do the old output's files go. A reader, which
-    # takes no lock, finds the whole old output or the whole new one, and an
-    # install that fails leaves the old one as it was.
+    # takes no lock, finds the whole old output or the whole new one but
+    # while files of the old output's names move into place, one at a time,
+    # and an install that fails before the manifest names the new one takes
+    # back what it wrote that the folder did not hold (``take_back``,
+    # test_an_install_refused_as_its_rows_cannot_be_read_takes_back_what_it_wrote).
+    # A data file of the old output's name is written under a name of its
+    # own, with its sidecar, and moved over the old one's once the manifest
+    # names the new output (``take_back.Written.beside``,
+    # test_an_install_that_fails_at_each_step_keeps_the_old_output_of_its_name_as_it_was),
+    # and its record goes into place last, so no look opens anything of an
+    # install that fails as it writes or moves its files
+    # (``take_back.Written.held_back``,
+    # test_a_look_while_an_install_is_under_way_opens_nothing_of_it).
     with output_install_lock(dest):
         data_path = dest / data_file
-        if source_path is not None:
-            write_whole(data_path, lambda partial: _link_or_copy(source_path, partial))
-        else:
-            write_whole(data_path, lambda partial: partial.write_bytes(file_bytes))
-        write_decode_sidecar(data_path, decode_sidecar)
-        # Read with its decode sidecar, which names its columns of JSON.
-        media_records.write_record(data_path)
+        with taken_back_if_it_fails(dest) as written:
+            target = written.beside(data_path, _decode_sidecar_path)
+            if source_path is not None:
+                write_whole(target, lambda partial: _link_or_copy(source_path, partial))
+            else:
+                write_whole(target, lambda partial: partial.write_bytes(file_bytes))
+            written.note(_decode_sidecar_path(target))
+            write_decode_sidecar(target, decode_sidecar)
+            # Read with its decode sidecar, which names its columns of JSON.
+            record = written.held_back(media_records.record_path(data_path))
+            written.open_once_done(data_path, media_records.write_record(target, at=record))
 
-        replace_manifest(manifest_obj, dest)
+            replace_manifest(manifest_obj, dest)
         try:
             manifest = load_dataset_manifest(dest)
         except ManifestError as exc:
