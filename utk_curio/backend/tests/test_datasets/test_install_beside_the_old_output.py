@@ -296,6 +296,73 @@ def test_an_install_a_full_disk_or_an_input_or_output_error_stops_answers_503_an
     assert added.get_json().get("rowCount") == 2, added.get_json()
 
 
+def _the_dataflows_log_stopped(monkeypatch, number: int) -> list:
+    """Have the next append to a dataflow's update log fail with the error
+    *number*, as a full disk or a disk that fails a write fails it, nothing
+    of it reaching the file: the doc takes the change back out and its write
+    raises ``dataflow_docs.NotLogged``. Only the doc module's own ``open`` is
+    patched, which the log's append alone calls. The logs it stopped."""
+    import builtins
+
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    stopped: list = []
+
+    def opened(file, mode="r", *args, **kwargs):
+        if str(file).endswith(".updates") and "a" in mode and not stopped:
+            stopped.append(file)
+            raise OSError(number, os.strerror(number), str(file))
+        return builtins.open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(dataflow_docs, "open", opened, raising=False)
+    return stopped
+
+
+@pytest.mark.parametrize("number", [errno.ENOSPC, errno.EIO], ids=["ENOSPC", "EIO"])
+def test_an_install_whose_dataflows_list_cannot_be_written_now_answers_503_and_keeps_the_output(
+    client, user_and_token, monkeypatch, number,
+):
+    """The Install of a node's output, a list of two rows, whose install is
+    made, and whose write of the dataflow's list of its datasets then finds
+    no room, or meets an input or output error, in the dataflow's log,
+    answers 503 in the words of an install that could not be made now, and
+    says the output is in the store but not yet listed in the dataflow: the
+    store keeps it whole, its rows counted, and the dataflow does not list
+    it. The same Install made again lists it."""
+    from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
+
+    user, bearer = user_and_token
+    project_id = create_project(client, bearer, name="Stops")
+    dataset_id = computed_dataset_id(NODE, project_id)
+    folder = dataset_dir(_user_dir_key(user), f"{dataset_id}@1")
+    art_id = store_sandbox_artifact(ROWS, node_id=NODE)
+    body = json.dumps({"datasetId": dataset_id, "nodeTitle": "Stops", "sourceItem": {
+        "id": dataset_id, "origin": "computed", "uri": f"curio://outputs/{art_id}",
+        "producerNodeId": NODE, "format": "json", "title": "Stops",
+    }})
+
+    def listed() -> bool:
+        return dataset_id in {ref.get("datasetId") for ref in InstalledDatasetRepository(user).list_refs(project_id)}
+
+    stopped = _the_dataflows_log_stopped(monkeypatch, number)
+
+    refused = client.post(f"/api/dataflows/{project_id}/datasets/install", data=body, headers=auth_headers(bearer))
+
+    assert (refused.status_code, refused.get_json()) == (503, {"error": (
+        f"Stops could not be added now: {os.strerror(number)}. It is in your store but not yet listed in this dataflow."
+    )}), refused.get_data(as_text=True)
+    assert len(stopped) == 1, stopped
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    assert ((folder / manifest["dataFile"]).is_file(), manifest.get("rowCount"), listed()) == (True, 2, False), manifest
+
+    added = client.post(f"/api/dataflows/{project_id}/datasets/install", data=body, headers=auth_headers(bearer))
+
+    assert added.status_code == 200, added.get_data(as_text=True)
+    assert (added.get_json().get("rowCount"), listed()) == (2, True), added.get_json()
+
+
 # -- What the folder holds afterwards ---------------------------------------
 
 @pytest.mark.parametrize(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import shutil
 import zlib
 from copy import deepcopy
@@ -150,15 +151,22 @@ def _counted_for(path: Path, fmt: str, name: str, *, account) -> tuple[int | Non
         raise refused from unmade
 
 
+#: What an add whose dataflow's list could not be written now says it kept
+#: (:func:`_written_now`).
+_KEPT_UNLISTED = "It is in your store but not yet listed in this dataflow."
+
+
 @contextlib.contextmanager
-def _written_now(title: str):
-    """A block of the Install of an output in which its install writes it
-    into the account's store: a write that no room or an input or output
-    error stops (``installer.NOT_WRITTEN_NOW``) refuses the Install with
-    503, in words that say *title* could not be added now, and why, as a
-    read's write that cannot be made now is refused; the install has taken
-    back what it wrote (``installer._taken_back_if_it_fails``). Any other
-    error is raised as it is."""
+def _written_now(title: str, *, kept: str | None = None):
+    """A block of an add that writes into the account's store or into the
+    dataflow's list of its datasets: a write that no room or an input or
+    output error stops (``installer.NOT_WRITTEN_NOW``) refuses the add with
+    503, in words that say *title* could not be added now, and why, by the
+    error's number, as a read's write that cannot be made now is refused,
+    then *kept*, where given: what the add keeps. The install of an output
+    keeps nothing (``installer._taken_back_if_it_fails``); the write of the
+    dataflow's list keeps the dataset in the store (:data:`_KEPT_UNLISTED`).
+    Any other error is raised as it is."""
     from utk_curio.backend.app.datasets.install.installer import NOT_WRITTEN_NOW
 
     try:
@@ -166,7 +174,8 @@ def _written_now(title: str):
     except OSError as exc:
         if exc.errno not in NOT_WRITTEN_NOW:
             raise
-        raise DatasetCatalogError(f"{title} could not be added now: {exc.strerror or exc}.", 503) from exc
+        words = f"{title} could not be added now: {os.strerror(exc.errno)}."
+        raise DatasetCatalogError(f"{words} {kept}" if kept else words, 503) from exc
 
 
 def _publish_data(
@@ -1278,11 +1287,16 @@ class CatalogMutations:
         # row at listing time (dedup merge), so a reinstall can never resurrect
         # stale state. ``installedAt`` is always the new install's timestamp.
         # The transform runs inside the section writer's lock (dev/82) so a
-        # concurrent mutation of another dataset can't be lost.
-        self.installed.mutate_refs(
-            dataflow_id,
-            lambda refs: [r for r in refs if r.get("datasetId") != item["id"]] + [ref],
-        )
+        # concurrent mutation of another dataset can't be lost. A list the
+        # dataflow cannot write now, as on a full disk, refuses the add with
+        # 503 in the words of an install that could not be made now, and
+        # keeps the dataset whole in the store, as a play's install leaves an
+        # output: the next add finds it there and lists it (``_written_now``).
+        with _written_now(item.get("title") or item["id"], kept=_KEPT_UNLISTED):
+            self.installed.mutate_refs(
+                dataflow_id,
+                lambda refs: [r for r in refs if r.get("datasetId") != item["id"]] + [ref],
+            )
         installed_item = deepcopy(item)
         installed_item["origin"] = ref["origin"]
         installed_item["installed"] = True
