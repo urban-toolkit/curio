@@ -268,13 +268,14 @@ Scalar parts (numbers, strings, booleans) are stored as `{"value": ...}`. `bundl
 
 A dataset you ship can be a bundle too, when several files are one input: its files side by side in `data/`, under their own names, and `data/bundle.json` listing each as `{"index", "label", "kind", "format", "file"}` (`"file": "data/depth_2050.tif"`). A node reads one file of it with `curio_load_data("<datasetId>", part="<file>")`, or all of them, as a tuple in `index` order, with `curio_load_data("<datasetId>")`. Only a file inside the dataset's folder is a part. Read whole, each table carries its part's `label` in its `metadata` as `partLabel` (`{"partLabel": "Trees (OpenStreetMap)"}`), beside the name and layer type it keeps, and keeps it through the nodes after it; it names no layer.
 
-Previewing a bundle gives you a **tab per part**; a part with no rows is labelled *"Scalar or metadata part"*. A bundle exports as one zip (see [Export](#5-previews-schema-and-export)).
+Previewing a bundle gives you a **tab per part**; a part with no rows is labelled *"Scalar or metadata part"*. The preview shows the rows of a bundle's first 1,000 parts; the tab of a part past them, which a node's output of more parts holds, says *"The preview shows the rows of a bundle's first 1,000 parts."* A bundle exports as one zip (see [Export](#5-previews-schema-and-export)).
 
 ---
 
 ## 5. Previews, schema, and export
 
 A dataset's details have four tabs: **Overview**, **Schema**, **Table Preview**, and **Lineage**. The preview pages six rows at a time.
+A CSV dataset's preview reads the file's first 64 MiB; a page past them says *"This page lies past the first 64 MiB of the file, as far as a preview reads."*, with the pages still under it to go back. A larger file whose row count was not recorded at import, such as a bundle's CSV part, shows its total as *at least* the rows of those 64 MiB.
 
 | Format | Preview |
 |---|---|
@@ -360,6 +361,7 @@ A `.shp` on its own is refused: *"A shapefile cannot be read from roads.shp alon
 ### Bundle zips
 
 A zip with `bundle.json` at its top, one a bundle's [Export](#5-previews-schema-and-export) or a Data Export node wrote, imports as a `bundle` dataset named after the zip: the same parts, labels, keys and container, read back as the bundle was. `bundle.json` must describe exactly what the zip holds. A zip is refused, saying why (*"layers.zip cannot be imported as a bundle: it holds 'extra.csv', which bundle.json does not list."*), when a member's name leaves the zip or is a link, a part's file is in a folder, is missing or does not end in its kind's extension (`.csv`, `.geojson`, `.tif`), a file is not listed, or `bundle.json` is not one.
+A zip is refused too when its `bundle.json` is larger than 16 MiB or lists more than 1,000 parts, and so is a zip whose list of files takes more than 1 MiB (*"the zip archive lists its files in more than 1 MiB, more than Curio reads"*).
 
 ### NetCDF variables as one group
 

@@ -24,9 +24,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from utk_curio.backend.app.discovery.application.service_acquire import place_label, to_wgs84
+from utk_curio.backend.app.discovery.application.service_acquire import place_label
 from utk_curio.backend.app.discovery.domain import manifest as M
-from utk_curio.backend.app.discovery.domain import osm_values
 from utk_curio.backend.app.discovery.domain import parameters as P
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
@@ -34,6 +33,8 @@ from utk_curio.backend.app.discovery.providers import autark_osm, build_service
 from utk_curio.backend.tests.test_discovery import overpass_mock
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT, a_manifest
 from utk_curio.backend.tests.test_discovery.test_acquire import acquire, wait_for
+from utk_curio.sandbox.reads import osm_values
+from utk_curio.sandbox.reads.osm_layers import to_wgs84
 
 OSM = "source.osm.openstreetmap@1"
 GOLF = {"names": {"geocodeArea": "Illinois", "areas": ["Golf"]}}

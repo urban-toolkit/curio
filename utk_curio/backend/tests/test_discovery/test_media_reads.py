@@ -597,7 +597,8 @@ def test_a_thumbnail_whose_picture_cannot_be_opened_for_a_reason_of_its_own_answ
     reason of its own, an input or output error, to be copied here or, once
     copied, to be read back, answers 415, as a picture that could not be
     drawn: only an open that cannot be made now answers 503. The copy itself
-    is the server's own, and any error of its making answers 503
+    is the server's own, and an ``OSError`` of its making, whatever its
+    number, answers 503
     (``test_a_thumbnail_whose_copy_of_its_picture_cannot_be_made_here_answers_503``)."""
     import errno
 
@@ -625,8 +626,9 @@ def test_a_thumbnail_whose_copy_of_its_picture_cannot_be_made_here_answers_503(
     client, auth, app, discovery_dir, tmp_path, monkeypatch, isolation, where, error,
 ):
     """A thumbnail whose read drew its picture, and whose copy of that
-    picture this process keeps cannot be opened or written, for any reason,
-    out of room or an input or output error, answers 503 in words that say
+    picture this process keeps cannot be opened or written, an ``OSError``
+    whatever its number, out of room or an input or output error, answers
+    503 in words that say
     so, with isolation on as with it off: that copy is the server's own, and
     its failure says nothing of the file, which can be drawn later."""
     import errno
@@ -917,7 +919,8 @@ def test_a_thumbnail_whose_picture_cannot_be_kept_answers_503(
 ):
     """With isolation off, a thumbnail whose picture was drawn and whose
     folder or file in the backend's media cache cannot be made or written,
-    for any reason, answers 503 in words that say so and name no folder,
+    an ``OSError`` whatever its number, answers 503 in words that say so
+    and name no folder,
     and leaves no part of the picture there: that folder and that file are
     the server's own, and their failure says nothing of the file drawn,
     which can be drawn later."""
@@ -1011,8 +1014,9 @@ def test_a_thumbnail_whose_read_inbox_folder_cannot_be_made_answers_503(
     client, auth, app, discovery_dir, tmp_path, monkeypatch, error,
 ):
     """With isolation off, a thumbnail whose read inbox folder, which the
-    picture its read draws is copied into, cannot be made, for any reason,
-    out of room or a folder it may not write, answers 503 in words that say
+    picture its read draws is copied into, cannot be made, an ``OSError``
+    whatever its number, out of room or a folder it may not write, answers
+    503 in words that say
     so: that folder is the server's own, and its failure says nothing of the
     file, which can be drawn later."""
     import errno

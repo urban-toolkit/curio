@@ -52,7 +52,7 @@ MAIN = "72f5d3df5"
 SUPPORT = HERE.parents[2] / "_support" / "scenario_changes.py"
 #: This checkout's twin of the rule Curio's loaders hand OpenStreetMap's
 #: numeric tags on by, and the module of JavaScript's spaces it reads.
-OSM_VALUES = HERE.parents[3] / "app" / "discovery" / "domain" / "osm_values.py"
+OSM_VALUES = HERE.parents[4] / "sandbox" / "reads" / "osm_values.py"
 JS_VALUES = HERE.parents[4] / "sandbox" / "util" / "js_values.py"
 
 

@@ -17,7 +17,10 @@ and Save a copy and Apply a copy of its own of each file, handed over as the
 folder's other files are (``media_dirs.media_folder``). It puts each collection
 they name that the shared catalog does not hold in the target's store under
 its own id, with only the files they name; and it points each row's ``path``
-at the target's copy of its file (:func:`point_paths_at`). Each collection
+at the target's copy of its file, in the read ``carry.paths`` for a table
+whose schema has a ``path`` column of text (:func:`point_paths_at`). The
+rows are read for the target account, as ``media_records.named_in_file``
+reads them (:func:`_needs`). Each collection
 it makes waits beside its store folder until the rest is done, then goes in
 place by a rename (:func:`_place_staged`), so the store holds none a copy
 could still take back. Its caller holds the install lock of each collection
@@ -27,8 +30,10 @@ that cannot finish first takes back all it put: the runs' folders, each
 collection it made, and the index of each collection it added rows to, as
 it was (:func:`_take_back`), then raises
 :class:`FilesNotCopied`, whose words say so, with the reason of an
-``OSError`` that stopped it, a full disk among the reasons
-(:func:`files_not_copied`).
+``OSError`` that stopped it, a full disk among the reasons, or the words of
+a read of the rows that was refused or ended without a result, or that the
+sandbox could not be asked for (:func:`files_not_copied`), with status 503
+where that read could not be made now.
 
 Every other copy of a dataset's files is one of this module's too: of a
 folder (:func:`copy_folder`), of a file (:func:`copy_file`) and of an open
@@ -70,9 +75,6 @@ COLLECTIONS = "collections"
 #: The lock file of an account's store that one copy into it at a time holds.
 _LOCK_NAME = ".carry.lock"
 _LOCK_NAMESPACE = "carried-files"
-#: A path in a run's own folder, ``<media>/kept/<name>/<the file>``: the
-#: folder's name and the file's place in it.
-_RUN_FILE_RE = re.compile(r"^.*[/\\]kept[/\\](k[0-9a-f]{32})[/\\](.+)$")
 #: In the folder of the companions: written once a start made every file
 #: publishing kept a fixed copy (:func:`fixed_copies_at_start`).
 _FIXED_MARK = ".fixed-copies"
@@ -92,14 +94,21 @@ _CHANGING = "another action was changing them. Try again"
 
 class FilesNotCopied(DatasetCatalogError):
     """A dataset's files could not be copied, for the reason of the
-    ``OSError`` it is raised from, in the words a route answers with
+    ``OSError`` it is raised from, or the words of the read of the rows it
+    is raised from (:func:`_reason`), in the words a route answers with
     (:func:`files_not_copied`), once the copy took back all it put
     (:func:`into_account`, :func:`publish`, :func:`copy_folder`,
-    :func:`copy_file`, :func:`copy_open_file`), with status 500; with 409
-    where the folder of an account it copies from or into is not that
+    :func:`copy_file`, :func:`copy_open_file`), with status 500; with 400,
+    as an import or a publish past it is refused, where a manifest.json it
+    reads or writes is past ``manifest.MAX_DATASET_MANIFEST_BYTES``
+    (``manifest.ManifestTooLarge``), in the cap's words
+    (``test_a_folder_copy_whose_manifest_would_pass_32_mib_is_refused_in_the_caps_words``);
+    with 409 where the folder of an account it copies from or into is not that
     account's own yet (``exec_folders.NotHandedOver``), whose words say an
     account's files are not ready yet and that the server hands each account
-    its files as it starts. An open on the way that cannot be made now
+    its files as it starts; with 503 where the read of the rows was refused
+    as one that cannot be made now, which asking again later can make
+    (:func:`_not_made_now`). An open on the way that cannot be made now
     (``reads.cannot_open_now``: out of open files among them) gets 500, its
     words naming that reason, in a folder not handed over too; a later copy
     whose opens are made tells the hand-over with 409
@@ -108,7 +117,7 @@ class FilesNotCopied(DatasetCatalogError):
     where the error gives none."""
 
     def __init__(self, name: str, error: BaseException | None = None):
-        super().__init__(files_not_copied(name, error), 409 if _not_handed_over(error) else 500)
+        super().__init__(files_not_copied(name, error), _status_of(error))
         self.reason = _reason(error)
 
 
@@ -144,20 +153,62 @@ def _not_handed_over(error: BaseException | None) -> bool:
     return isinstance(error, exec_folders.NotHandedOver)
 
 
+def _manifest_too_large(error: BaseException | None) -> bool:
+    """Whether *error* is a manifest.json past
+    ``manifest.MAX_DATASET_MANIFEST_BYTES`` (``manifest.ManifestTooLarge``)."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestTooLarge
+
+    return isinstance(error, ManifestTooLarge)
+
+
+def _not_made_now(error: BaseException | None) -> bool:
+    """Whether *error* is a read of the rows refused as one that cannot be
+    made now, 503 ``runner-unavailable`` (``reads.not_made_now``), as the
+    Data Catalog's routes keep it (``datasets/routes._map_catalog_errors``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    return isinstance(error, ReadRefused) and error.status == 503
+
+
+def _status_of(error: BaseException | None) -> int:
+    """The status of a copy that *error* stopped (:class:`FilesNotCopied`):
+    409 for an account's folder that is not its own yet, 400 for a
+    manifest.json past ``manifest.MAX_DATASET_MANIFEST_BYTES``, 503 for a
+    read of the rows that cannot be made now, else 500."""
+    if _not_handed_over(error):
+        return 409
+    if _manifest_too_large(error):
+        return 400
+    return 503 if _not_made_now(error) else 500
+
+
 def _reason(error: BaseException | None) -> str | None:
     """The reason an ``OSError`` *error* gives by its number, or, for a
     ``shutil.Error``, the first error it gathered that gives one; for a
     :class:`NotHeld`, that another action was changing the files, and to try
-    again; for an account's folder that is not its own yet, that an
+    again; for a manifest.json past ``manifest.MAX_DATASET_MANIFEST_BYTES``
+    (``manifest.ManifestTooLarge``), the cap's words, which name no path;
+    for an account's folder that is not its own yet, that an
     account's files are not ready yet and that the server hands each account
-    its files as it starts (``media_dirs.HANDING_OVER``); None for any other
-    error, so the words name no path of the server."""
+    its files as it starts (``media_dirs.HANDING_OVER``); for a read of the
+    rows that was refused or ended without a result (``reads.ReadRefused``,
+    ``reads.ReadFailed``), the words the read gave, and for one the sandbox
+    could not be asked for (``sandbox_client.SandboxTransportError``), the
+    words of that error, which never name the sandbox's address, each with
+    no period at their end; None for any other error, so the words name no
+    path of the server."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
     if isinstance(error, NotHeld):
         return _CHANGING
+    if _manifest_too_large(error):
+        return str(error)
     if _not_handed_over(error):
         return media_dirs.HANDING_OVER
+    if isinstance(error, (ReadRefused, ReadFailed, SandboxTransportError)):
+        return str(error).strip().rstrip(".").rstrip() or None
     number = error.errno if isinstance(error, OSError) else None
     if number is None and isinstance(error, shutil.Error):
         number = _gathered_number(error)
@@ -199,12 +250,18 @@ _NOT_COPIED_RE = re.compile(r"The files of .+ could not be copied(: .+)?\.", re.
 def not_copied_words(error: BaseException) -> str | None:
     """The words of *error* when it is a copy of a dataset's files that could
     not be made: :class:`FilesNotCopied`, an error raised from one, or an
-    error in :func:`files_not_copied`'s words with status 500, or 409 where
-    they say to try again (:class:`TryAgain`, or an account's folder not its
-    own yet), as the installer raises for any other failure of its copy and
-    as another backend process's answer comes back (``owner_calls``). None
-    for any other error, such as a dataset the shared catalog no longer
+    error in :func:`files_not_copied`'s words with status 500, 503 where a
+    read of the rows could not be made now (:func:`_not_made_now`), or 409
+    where they say to try again (:class:`TryAgain`, or an account's folder
+    not its own yet), as the installer raises for any other failure of its
+    copy and as another backend process's answer comes back
+    (``owner_calls``), or 400 where they give the words of a manifest.json
+    past ``manifest.MAX_DATASET_MANIFEST_BYTES``, as such an answer comes
+    back
+    (``test_a_copy_another_backend_process_refused_past_32_mib_keeps_its_words``).
+    None for any other error, such as a dataset the shared catalog no longer
     holds."""
+    from utk_curio.backend.app.datasets.domain.manifest import _past_the_cap
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
     cause: BaseException | None = error
@@ -215,7 +272,9 @@ def not_copied_words(error: BaseException) -> str | None:
     words = str(error)
     status = getattr(error, "status", None)
     again = words.endswith((f": {_CHANGING}.", f": {media_dirs.HANDING_OVER}."))
-    if (status == 500 or (status == 409 and again)) and _NOT_COPIED_RE.fullmatch(words):
+    too_large = words.endswith(tuple(f": {_past_the_cap(verb)}." for verb in ("takes", "would take")))
+    said = status in (500, 503) or (status == 409 and again) or (status == 400 and too_large)
+    if said and _NOT_COPIED_RE.fullmatch(words):
         return words
     return None
 
@@ -230,7 +289,9 @@ def copy_folder(source, target, name: str, *, copy_function=None, ignore=None, m
     dataset *name*, with the reason of the first ``OSError`` that stopped it:
     ``shutil.copytree`` gathers its files' errors into one ``shutil.Error``,
     which gives none, so a file's is taken as it fails, and a folder's that
-    it could not make from the words it gathered."""
+    it could not make from the words it gathered. A *manifest* whose text
+    would take more than ``manifest.MAX_DATASET_MANIFEST_BYTES`` is refused
+    so, with 400 and the cap's words (``manifest.ManifestTooLarge``)."""
     from utk_curio.backend.app.datasets.domain.manifest import write_manifest
 
     copy = copy_function or shutil.copy2
@@ -398,13 +459,14 @@ def held(user_key: str, dataset_id: str) -> Path | None:
     return _held(user_datasets_dir(user_key), dataset_id)
 
 
-def collections_named(folder: Path) -> list[str]:
+def collections_named(folder: Path, *, account) -> list[str]:
     """The ids of the collections the rows of the dataset folder *folder*
-    name that the shared catalog does not hold: those a copy into another
-    account carries (:func:`into_account`), and a dataflow that lists the
-    dataset lists with it, so its editors read their files
-    (``mutations.install_dataset``)."""
-    return sorted(dataset_id for dataset_id in _needs(_data_files(folder)).files if not _shared(dataset_id))
+    name that the shared catalog does not hold, its rows read for *account*
+    (:func:`_needs`): those a copy into another account carries
+    (:func:`into_account`), and a dataflow that lists the dataset lists with
+    it, so its editors read their files (``mutations.install_dataset``)."""
+    needs = _needs(_data_files(folder), account=account)
+    return sorted(dataset_id for dataset_id in needs.files if not _shared(dataset_id))
 
 
 def _shared(dataset_id: str) -> bool:
@@ -428,19 +490,19 @@ def _data_files(folder: Path) -> list[Path]:
     return [file for file in files if file.is_file()]
 
 
-def _needs(data_files: Iterable[Path]) -> _Needs:
+def _needs(data_files: Iterable[Path], *, account) -> _Needs:
     """What the rows of *data_files* need: the runs' folders their media
     URLs name, and each collection's files, a derived file by the file it was
-    derived from."""
+    derived from, as ``media_records.named_in_file`` reads them, its read
+    made for *account*."""
     from utk_curio.backend.app.datasets.install import media_records
 
     needs = _Needs()
     for file in data_files:
-        for dataset_id, file_id, kept in media_records.refs_in_file(file):
-            if kept:
-                needs.folders.add(kept)
-            if dataset_id and file_id:
-                needs.files.setdefault(dataset_id, set()).add(str(file_id).split("@", 1)[0])
+        named = media_records.named_in_file(file, account=account)
+        needs.folders |= named.folders
+        for dataset_id, file_ids in named.files.items():
+            needs.files.setdefault(dataset_id, set()).update(file_ids)
     return needs
 
 
@@ -490,26 +552,33 @@ def _new_file(path, flags) -> int:
             os.close(fd)
 
 
-def _write_over(path: Path, table, *, create: bool = True) -> None:
-    """Write the Arrow *table* as the parquet file *path*: a new file renamed
-    over it, never a write into it, since a copy's file may be a second name
-    of its source's (``datasets/install/copy.py``). The file is
-    :data:`_FILE_MODE`, and the folders that hold it, made where they are
-    not there, ``0755`` by descriptor (``exec_folders.open_base``), whatever
-    the creation mask. Not *create*, the folder that holds it is not made
-    again: where it is gone, the write raises ``FileNotFoundError``."""
-    import pyarrow.parquet as pq
-
+def _replaced(path: Path, write, *, create: bool = True) -> None:
+    """Write the file *path* as *write* writes into the file it is handed
+    open: a new file renamed over it, not a write into it, since a copy's
+    file may be a second name of its source's (``datasets/install/copy.py``).
+    The file is :data:`_FILE_MODE`, and the folders that hold it, made where
+    they are not there, ``0755`` by descriptor (``exec_folders.open_base``),
+    whatever the creation mask. Not *create*, the folder that holds it is
+    not made again: where it is gone, the write raises
+    ``FileNotFoundError``."""
     from utk_curio.sandbox.isolation import exec_folders
 
     exec_folders.open_base(path.parent, create=create).close()
     partial = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.partial")
     try:
         with open(partial, "xb", opener=_new_file) as handle:
-            pq.write_table(table, handle)
+            write(handle)
         os.replace(partial, path)
     finally:
         partial.unlink(missing_ok=True)
+
+
+def _write_over(path: Path, table, *, create: bool = True) -> None:
+    """Write the Arrow *table* as the parquet file *path*, a new file renamed
+    over it (:func:`_replaced`)."""
+    import pyarrow.parquet as pq
+
+    _replaced(path, lambda handle: pq.write_table(table, handle), create=create)
 
 
 def _only(table, wanted) -> object:
@@ -531,19 +600,25 @@ def _rows_of(index: Path, wanted: set[str]):
 
 
 def _write_carried_manifest(source: Path, target: Path) -> None:
-    """The collection manifest *source* written to *target* as a part of its
-    resource (``discoverySource.narrowed``), as a narrowed add's is: it lists
-    only the files the rows name, so the account's own add of the resource
-    from the Discovery Catalog never takes it for the whole resource
-    (``user_store.find_by_discovery_resource``)."""
-    import json
+    """The collection manifest *source*, the manifest.json of a collection's
+    folder, written to *target* as a part of its resource
+    (``discoverySource.narrowed``), as a narrowed add's is: it lists only the
+    files the rows name, so the account's own add of the resource from the
+    Discovery Catalog never takes it for the whole resource
+    (``user_store.find_by_discovery_resource``). It is read as a dataset's
+    manifest is, one past ``manifest.MAX_DATASET_MANIFEST_BYTES`` refused
+    unparsed (``manifest._read_manifest_json``), and its text is
+    ``manifest.manifest_json``'s, which refuses one past that cap before
+    *target* is made."""
+    from utk_curio.backend.app.datasets.domain.manifest import _read_manifest_json, manifest_json
 
-    manifest = json.loads(source.read_text(encoding="utf-8"))
+    manifest = _read_manifest_json(source.parent)
     discovered = manifest.get("discoverySource")
     if isinstance(discovered, dict):
         manifest["discoverySource"] = {**discovered, "narrowed": True}
+    text = manifest_json(manifest)
     with open(target, "x", encoding="utf-8", opener=_new_file) as handle:
-        handle.write(json.dumps(manifest, indent=2))
+        handle.write(text)
 
 
 def _carry_collection(source: Path, target: Path, wanted: set[str], put: _Put | None = None) -> bool:
@@ -610,80 +685,59 @@ def _second_name(index: Path) -> Path | None:
     return earlier
 
 
-def point_paths_at(data_file: Path, target_key: str) -> bool:
+def point_paths_at(data_file: Path, target_key: str, *, account) -> bool:
     """Point each ``path`` value of the parquet file *data_file* that lies in
     a run's own folder (``<media>/kept/<name>/...``) at the same file of that
     folder in the media folder of the account *target_key*, which holds the
     copy's files under the same names: a node of that account reading a row
-    opens its own copy (:func:`_run_file_in`). A value whose place leaves
+    opens its own copy (``saved_rows.pointed``). A value whose place leaves
     the run's folder, or holds a name that is not a plain one, is left as it
-    was. Written as a new file renamed over it (:func:`_write_over`).
-    Whether it changed."""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
+    was. Whether it changed.
+
+    The file's schema is read here, from a footer of at most
+    ``saved_rows.MAX_FOOTER_BYTES`` (``saved_rows.holds_text_paths``): a
+    file with no ``path`` column of text is left as it is, its rows not
+    read. A file with one, or whose footer is past that cap, is read by the
+    read ``carry.paths``, made for *account* as ``reads.read`` makes it,
+    which writes the table with its paths pointed; that table is put in
+    place of the file as a new file renamed over it (:func:`_replaced`). What the read raises is raised; a folder of
+    this process's own it cannot make for the read, and the table the read
+    wrote when it cannot be opened now (``reads.made_file_opened_now``), are
+    refused as a read that cannot be made now, 503 ``runner-unavailable``."""
+    from utk_curio.backend.app import reads
+    from utk_curio.sandbox.util import saved_rows
 
     if data_file.suffix.lower() != ".parquet" or not data_file.is_file():
         return False
-    table = pq.read_table(data_file)
-    if "path" not in table.column_names:
+    if saved_rows.holds_text_paths(data_file) is False:
         return False
-    at = table.column_names.index("path")
-    column = table.column(at)
-    if not (pa.types.is_string(column.type) or pa.types.is_large_string(column.type)):
-        return False
-    changed = False
-    values = []
-    for value in column.to_pylist():
-        found = _RUN_FILE_RE.match(value) if isinstance(value, str) else None
-        if found is not None:
-            moved = _run_file_in(target_key, found.group(1), found.group(2))
-            if moved is not None and moved != value:
-                value, changed = moved, True
-        values.append(value)
-    if not changed:
-        return False
-    metadata = table.schema.metadata
-    table = table.set_column(at, table.schema.field(at), pa.array(values, type=column.type))
-    _write_over(data_file, table.replace_schema_metadata(metadata))
-    return True
-
-
-def _run_file_in(target_key: str, kept: str, place: str) -> str | None:
-    """The path of the file at *place* in the run's folder *kept* in the
-    media folder of the account *target_key* (``media_dirs.derived_root``),
-    for its node to open, named with no filesystem call
-    (``exec_folders.path_for_child``). *place* is the file's place below the
-    folder (:func:`_names_in`); None when it leaves the folder, or one of its
-    names is not a plain one."""
-    from utk_curio.backend.app.discovery.infrastructure import media_dirs
-    from utk_curio.sandbox.isolation import exec_folders
-
-    names = _names_in(place)
-    if names is None:
-        return None  # a place outside the run's folder: the value is left as it was
+    with reads._made_here("Could not make a folder for this read"):
+        folder = reads.inbox_folder()
     try:
-        return exec_folders.path_for_child(media_dirs.derived_root(target_key, kept=kept), *names)
-    except exec_folders.LinkRefused:  # the value is left as it was
-        return None
+        made = folder / saved_rows.PATHS_FILE
+        answer = reads.read(
+            "carry.paths", [data_file], {"keptFolder": _kept_folder(target_key)}, into=made, account=account,
+        )
+        if not (isinstance(answer, dict) and answer.get("changed") is True):
+            return False
+        with reads.made_file_opened_now():
+            table = open(made, "rb")
+        with table:
+            _replaced(data_file, lambda handle: shutil.copyfileobj(table, handle, reads.CHUNK_BYTES))
+        return True
+    finally:
+        shutil.rmtree(folder, onexc=reads.removal_logged)
 
 
-def _names_in(place: str) -> list | None:
-    """The names of *place*, a file's place below a folder, one below the
-    other: ``/`` between them, or this system's own separator (``os.sep``,
-    ``os.altsep``), an empty or a ``.`` name left out, and a ``..`` taking
-    off the name before it. None when a ``..`` would leave the folder."""
-    for separator in (os.sep, os.altsep):
-        if separator and separator != "/":
-            place = place.replace(separator, "/")
-    names: list = []
-    for name in place.split("/"):
-        if name == "..":
-            if not names:
-                return None
-            names.pop()
-        elif name not in ("", "."):
-            names.append(name)
-    return names
+def _kept_folder(target_key: str) -> str:
+    """The folder of the runs' folders in the media folder of the account
+    *target_key*, the one ``media_dirs.derived_root`` names each run's own
+    in, named with no filesystem call, for the read ``carry.paths`` to point
+    a copy's rows at."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA
+
+    return str(media_dirs.media_work_root(target_key) / KEPT_MEDIA)
 
 
 def to_hold(source, target_key: str, folders: Iterable[Path]) -> list[Path]:
@@ -695,10 +749,14 @@ def to_hold(source, target_key: str, folders: Iterable[Path]) -> list[Path]:
     lock of each while carry copies, with those of its own folders
     (``installer.install_locks``). They are read with no lock held, so they
     can change before the locks are taken: carry reads them again under its
-    store's lock (:class:`NotHeld`). Empty where the rows cannot be read:
+    store's lock (:class:`NotHeld`). The rows are read for the account
+    *target_key* (:func:`_needs`). Empty where the rows cannot be read:
     carry says why under the locks."""
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
+
     try:
-        needs = _needs([file for folder in folders for file in _data_files(Path(folder))])
+        files = [file for folder in folders for file in _data_files(Path(folder))]
+        needs = _needs(files, account=read_account(target_key))
         return [target for _collection, target, _wanted in _collections(source, target_key, needs)]
     except Exception:  # noqa: BLE001 - carry reads the rows again under the locks, and says why
         return []
@@ -751,9 +809,11 @@ def into_account(
     first takes back all it put (:func:`_take_back`), then raises
     :class:`FilesNotCopied`, naming the dataset *name*, by default the first
     folder's (:func:`_name_of`), with the reason of an ``OSError`` that
-    stopped it, a full disk among the reasons, or, with status 409, the
-    folder of the account it copies from or into not being that account's
-    own yet (``exec_folders.NotHandedOver``).
+    stopped it, a full disk among the reasons, or the words of a read of
+    the rows that was refused, with status 503 where it could not be made
+    now, or ended without a result, or that the sandbox could not be asked
+    for, or, with status 409, the folder of the account it copies from or
+    into not being that account's own yet (``exec_folders.NotHandedOver``).
 
     Its caller holds the install lock of each collection of the store the
     copy relies on, extends or puts (:func:`to_hold`), *held* the folders of
@@ -782,11 +842,14 @@ def _bring_in(source, target_key: str, folders: list, held: frozenset, name: str
     from utk_curio.backend.app.common.file_locks import exclusive_lock
     from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
     from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
+    # The rows are the account's copies: read for it.
+    account = read_account(target_key)
     data_files = [file for folder in folders for file in _data_files(folder)]
-    needs = _needs(data_files)
+    needs = _needs(data_files, account=account)
     if not needs.folders and not needs.files:
         return
     store = user_datasets_dir(target_key)
@@ -807,7 +870,7 @@ def _bring_in(source, target_key: str, folders: list, held: frozenset, name: str
             for collection, target, wanted in collections:
                 _carry_collection(collection, target, wanted, put)
             for file in data_files:
-                point_paths_at(file, target_key)
+                point_paths_at(file, target_key, account=account)
             # Last, once nothing else is left to copy: each collection it
             # made goes in place, by a rename, which needs no room.
             _place_staged(target_key, put)
@@ -887,7 +950,8 @@ def publish(publisher_key: str | None, entry: Path, *, name: str | None = None) 
     """Keep for the published dataset *entry*, a folder of the shared
     catalog, what its rows need beyond its table, in its companion
     (:func:`companion`): every data file's record of the runs' folders its
-    rows name (``media_records.write_record``), those folders copied from the
+    rows name (``media_records.write_record``, its rows read for the account
+    *publisher_key*, or for none with no publisher), those folders copied from the
     media folder of the account *publisher_key*, each file a fixed copy, the
     server's own at ``exec_folders.FIXED_MODE``, read by descriptor, and each
     collection the rows name that the shared catalog does not hold, with
@@ -898,21 +962,26 @@ def publish(publisher_key: str | None, entry: Path, *, name: str | None = None) 
     reason, leaves the earlier one as it was, keeps nothing of its own, and
     raises :class:`FilesNotCopied`, naming the dataset *name*, by default
     the entry's own (:func:`_name_of`), with the reason of an ``OSError``
-    that stopped it. The folders it makes, the one of every companion among
-    them, are 0755 by descriptor whatever the creation mask
-    (``exec_folders.open_base``)."""
+    that stopped it, or the words of a read of the rows that was refused,
+    with status 503 where it could not be made now, or ended without a
+    result, or that the sandbox could not be asked for. The folders it
+    makes, the one of every companion among them, are 0755 by descriptor
+    whatever the creation mask (``exec_folders.open_base``)."""
     from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
     staging = None
+    # The rows are read for the publisher, and for no account with none.
+    account = read_account(publisher_key)
     try:
         target = companion(entry.name)
         staging = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.partial")
         data_files = _data_files(entry)
         for file in data_files:
-            media_records.write_record(file)
-        needs = _needs(data_files) if publisher_key else _Needs()
+            media_records.write_record(file, account=account)
+        needs = _needs(data_files, account=account) if publisher_key else _Needs()
         source = Account(publisher_key) if publisher_key else None
         if needs.folders:
             with exec_folders.open_base(staging / KEPT_MEDIA, create=True) as kept:

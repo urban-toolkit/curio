@@ -1,12 +1,14 @@
 """With isolation on, the backend asks the sandbox's ``/read`` for a dataset's
 extent, for the zip of a bundle, of a node's live output of several parts or
 of a layer group, for a Parquet file's preview, its Export, GeoJSON or CSV,
-and its first rows, for the GeoParquet of an imported GeoPackage,
+and its first rows, for a GeoJSON file's page and first rows, for the
+GeoParquet of an imported GeoPackage,
 OpenStreetMap extract or shapefile, for the table a Discovery source's geo
-files combine into, and for an area's box in a remote GeoParquet file's
-coordinates, and answers what it answers with isolation off. It moves an
-Autark workspace's positions into longitude and latitude itself, asking
-nothing, as with isolation off.
+files combine into, for an area's box in a remote GeoParquet file's
+coordinates, for the GeoJSON a Discovery add keeps of an OpenStreetMap
+layer, for each table of a GTFS feed as Parquet, and for a collection's
+index with its metadata table joined on, and answers what it answers with
+isolation off.
 
 An Export of GeoJSON, of CSV or of a zip, and a preview, whose folder, this
 process's own, cannot be made, whose read cannot be made now or cannot write
@@ -301,6 +303,63 @@ def test_a_plain_parquet_files_export_preview_and_first_rows_are_read_by_the_san
     assert _reads(sandbox_calls) == [("post", "/read", PLAIN_PARQUET_READS[of])]
 
 
+def _stop_features(*names):
+    """A GeoJSON FeatureCollection of one point named after each of *names*
+    (``stop``), as text."""
+    import json
+
+    return json.dumps({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"stop": name}, "geometry": {"type": "Point", "coordinates": [-87.63, 41.88]}}
+        for name in names
+    ]})
+
+
+@pytest.mark.parametrize("of", ["a-dataset", "a-bundles-part", "first-rows"])
+def test_a_geojson_files_page_and_first_rows_are_read_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls, of):
+    """A page of a GeoJSON file, a dataset's or a bundle's part's, and the
+    first rows the agents read of it, are read through ``/read``
+    (``kinds.geojson_preview``), and are what the backend reads with
+    isolation off: with isolation on, the backend's process parses the page
+    the read wrote, not the file."""
+    import json
+
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    folder = tmp_path / "datasets" / "computed.stops@1"
+    (folder / "data" / "parts").mkdir(parents=True)
+    path = folder / "data" / "parts" / "00_geodataframe.geojson"
+    path.write_text(_stop_features("alpha", "beta", "gamma"), encoding="utf-8")
+    bundle = folder / "data" / "bundle.json"
+    bundle.write_text(json.dumps({"version": 1, "parts": [
+        {"index": 0, "label": "Stops", "kind": "geodataframe", "format": "geojson",
+         "file": "data/parts/00_geodataframe.geojson"},
+    ]}), encoding="utf-8")
+
+    def read():
+        if of == "a-dataset":
+            return DatasetPreviewService().preview({"path": str(path), "format": "geojson"}, row_limit=2, offset=1)
+        if of == "a-bundles-part":
+            return DatasetPreviewService().preview(
+                {"path": str(bundle), "format": "bundle"}, row_limit=2, offset=1, part_index=0,
+            )
+        return DatasetPreviewService().first_rows(path, "geojson", limit=3, account=None)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = read()
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = read()
+
+    if of == "first-rows":
+        assert made == [{"stop": name, "geometry": "Point"} for name in ("alpha", "beta", "gamma")]
+    else:
+        assert made.get("unsupported") is not True, made
+        assert (made["totalRows"], [row["stop"] for row in made["rows"]]) == (3, ["beta", "gamma"])
+        assert made["schema"]["geometryType"] == "Point"
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "geojson.preview")]
+
+
 def test_a_geopackage_import_is_converted_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
     """A GeoPackage's layers, one in another coordinate system and one with
     no geometry, are converted through ``/read``, each the Parquet the
@@ -418,6 +477,8 @@ def test_geo_files_are_combined_by_the_sandbox(tmp_path, monkeypatch, sandbox_ca
     latitude, each row with its file's captures, typed as the template types
     them, and its file's path, a capture whose name a property takes kept
     under its own column."""
+    import pyarrow.parquet as pq
+
     from utk_curio.backend.app.discovery.application import combine_tables
 
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
@@ -430,7 +491,7 @@ def test_geo_files_are_combined_by_the_sandbox(tmp_path, monkeypatch, sandbox_ca
             spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
             account=None,
         )
-        return made.rows, made.columns, made.path.read_bytes()
+        return made.rows, tuple(pq.read_schema(made.path).names), made.path.read_bytes()
 
     monkeypatch.setenv("CURIO_ISOLATION", "off")
     made = combined("off")
@@ -517,7 +578,7 @@ def _remote(name, crs):
     from types import SimpleNamespace
 
     return SimpleNamespace(
-        url=f"https://data.example/{name}.parquet",
+        url=f"https://data.example/{name}.parquet", footer={},
         geo=lambda: {"primary_column": "geometry", "columns": {"geometry": {"encoding": "WKB", "crs": crs}}},
         requests=[], row_groups_meeting=lambda box: [0], planned_bytes=lambda groups: 0,
     )
@@ -539,7 +600,9 @@ def test_an_area_is_placed_on_a_remote_file_by_the_sandbox(tmp_path, monkeypatch
     area = (-87.64, 41.87, -87.62, 41.89)
 
     def placed():
-        parts = parquet_area.plan([_remote("a", mercator), _remote("b", mercator)], area, bound=1 << 20, what="stops")
+        parts = parquet_area.plan(
+            [_remote("a", mercator), _remote("b", mercator)], area, bound=1 << 20, what="stops", account=None,
+        )
         with pytest.raises(UnsupportedFormatError) as caught:
             parquet_area.area_in(_remote("c", "not a coordinate system"), area)
         return [part.box for part in parts], str(caught.value)
@@ -556,28 +619,424 @@ def test_an_area_is_placed_on_a_remote_file_by_the_sandbox(tmp_path, monkeypatch
     assert _reads(sandbox_calls) == [("post", "/read", "discovery.area")] * 2
 
 
-def test_an_autark_workspaces_positions_are_moved_to_longitude_and_latitude_here(monkeypatch, sandbox_calls):
-    """A line in the Autark workspace's World Mercator reads as the same
-    longitudes and latitudes with isolation on as with it off, moved by the
-    backend itself, which asks the sandbox nothing for it."""
-    import copy
+def _an_autark_layer(folder, text):
+    """A layer file Autark's loader wrote for a Discovery add, holding
+    *text*, as the add holds it (``autark_osm.LoadedLayer``)."""
+    from types import SimpleNamespace
 
-    from utk_curio.backend.app.discovery.application.service_acquire import to_wgs84
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "roads.geojson"
+    path.write_text(text, encoding="utf-8")
+    return SimpleNamespace(layer="roads", path=path, features=1)
 
-    collection = {"type": "FeatureCollection", "features": [{
-        "type": "Feature", "properties": {"stop": "alpha"},
+
+def test_an_openstreetmap_layer_is_moved_to_longitude_and_latitude_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """A road in the Autark workspace's World Mercator, its speed as text, is
+    kept through ``/read`` as the GeoJSON the backend keeps with isolation
+    off: its positions in longitude and latitude, its speed a number in
+    km/h, and autk-db's own keys, the collection's ``bbox`` and the
+    feature's ``id``, left out."""
+    import json
+
+    from utk_curio.backend.app.discovery.application.service_acquire import layer_geojson
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    road = {
+        "type": "Feature", "id": "way/301", "properties": {"osm_id": 301, "highway": "primary", "maxspeed": "45 mph"},
         "geometry": {"type": "LineString", "coordinates": [[-9754000.0, 5113000.0], [-9755000.0, 5114000.0]]},
-    }]}
+    }
+    layer = _an_autark_layer(
+        tmp_path / "work", json.dumps({"type": "FeatureCollection", "bbox": [1, 2, 3, 4], "features": [road]}),
+    )
 
     monkeypatch.setenv("CURIO_ISOLATION", "off")
-    made = to_wgs84(copy.deepcopy(collection))
+    made = layer_geojson(layer, in_wgs84=False, what="OpenStreetMap", account=None)
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
-    moved_here = to_wgs84(copy.deepcopy(collection))
+    through_the_sandbox = layer_geojson(layer, in_wgs84=False, what="OpenStreetMap", account=None)
 
-    positions = [value for point in made["features"][0]["geometry"]["coordinates"] for value in point]
+    kept = json.loads(made)
+    (feature,) = kept["features"]
+    positions = [value for point in feature["geometry"]["coordinates"] for value in point]
     assert positions == pytest.approx([-87.6216728, 41.8700048, -87.630656, 41.8767188], abs=1e-7)
-    assert moved_here == made
-    assert sandbox_calls == []
+    assert feature["properties"] == {"osm_id": 301, "highway": "primary", "maxspeed": 72.42}
+    assert sorted(kept) == ["features", "type"] and sorted(feature) == ["geometry", "properties", "type"]
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.osm_layer")]
+
+
+def test_an_openstreetmap_layer_that_does_not_parse_fails_its_add_in_the_reads_words(tmp_path, monkeypatch, sandbox_calls):
+    """A layer file that is not JSON fails its add in words that name the
+    source and the layer, then the parser's, the same with isolation on and
+    off."""
+    from utk_curio.backend.app.discovery.application.service_acquire import layer_geojson
+    from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    layer = _an_autark_layer(tmp_path / "work", "this is not json\n")
+
+    def refused():
+        with pytest.raises(DiscoveryError) as caught:
+            layer_geojson(layer, in_wgs84=False, what="OpenStreetMap", account=None)
+        return str(caught.value)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    words = refused()
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = refused()
+
+    assert words == "OpenStreetMap: its roads layer could not be read (Expecting value: line 1 column 1 (char 0))"
+    assert through_the_sandbox == words
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.osm_layer")]
+
+
+#: A GTFS feed's tables: a stop with no coordinates, a shape of three points
+#: out of sequence order and one of one point, and a route whose id has a
+#: leading zero.
+GTFS_FEED = {
+    "stops": "stop_id,stop_name,stop_lat,stop_lon\n0042,One,41.885737,-87.630886\n0043,Two,41.8857,-87.629\n"
+             "0100,Node,,\n",
+    "shapes": "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nS01,41.885737,-87.630886,2\n"
+              "S01,41.88574,-87.627835,10\nS01,41.8857,-87.629,5\nS02,41.9,-87.6,1\n",
+    "routes": "route_id,route_short_name,route_type\n007,7,3\n",
+}
+
+
+def _gtfs_tables(folder):
+    """:data:`GTFS_FEED`'s tables as a download unpacks them: each name to
+    its file."""
+    folder.mkdir(parents=True)
+    tables = {}
+    for name, text in GTFS_FEED.items():
+        tables[name] = folder / f"{name}.txt"
+        tables[name].write_text(text, encoding="utf-8")
+    return tables
+
+
+def test_a_gtfs_feeds_tables_are_converted_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """Each table of a GTFS feed is converted through ``/read``, a read per
+    table, into the layers the backend writes with isolation off, in the
+    same order: stops as points with the stop that has no coordinates kept,
+    shapes as lines with the shape of one point left out, and the routes as
+    a table."""
+    from utk_curio.backend.app.discovery.application import gtfs
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    tables = _gtfs_tables(tmp_path / "feed")
+
+    def converted(name):
+        work = tmp_path / name
+        work.mkdir()
+        return [
+            (layer.name, layer.rows, layer.geometry, layer.path.read_bytes())
+            for layer in gtfs.convert(tables, work, account=None)
+        ]
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = converted("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = converted("fork")
+
+    assert [layer[:3] for layer in made] == [("stops", 3, True), ("shapes", 1, True), ("routes", 1, False)]
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.gtfs")] * 3
+
+
+def test_a_gtfs_table_whose_rows_do_not_convert_fails_in_the_same_words_through_the_sandbox(
+    tmp_path, monkeypatch, sandbox_calls,
+):
+    """A table of a feed whose rows DuckDB cannot convert, a line longer than
+    it reads, fails the feed in words that name the table and none of the
+    folders it was read from, the same with isolation on and off."""
+    import os
+
+    from utk_curio.backend.app.discovery.application import gtfs
+    from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    tables = _gtfs_tables(tmp_path / "feed")
+    tables["routes"].write_text("x,y\n" + "1,2\n" * 30000 + "3," + "9" * (2200 * 1024) + "\n", encoding="utf-8")
+
+    def refused(name):
+        work = tmp_path / name
+        work.mkdir()
+        with pytest.raises(UnsupportedFormatError) as caught:
+            gtfs.convert(tables, work, account=None)
+        return str(caught.value)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    words = refused("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = refused("fork")
+
+    assert words.startswith("the GTFS feed's routes.txt could not be converted ("), words[:300]
+    assert not any(folder in words for folder in (str(tmp_path), os.path.realpath(tmp_path), "read-inbox")), (
+        words[:300]
+    )
+    assert through_the_sandbox == words
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.gtfs")] * 3
+
+
+#: A frames collection's metadata table: where each frame was, and its speed.
+FRAMES_TABLE = b"file_name,lat,lon,speed\nf_1.jpg,41.88,-87.63,3\nf_2.jpg,41.89,-87.62,4\n"
+
+
+def _frames_with_a_table(folder, relpath, table):
+    """A source's collection of two frames whose metadata table, the bytes
+    *table* a bucket holds at *relpath*, names each frame by its file: the
+    source's manifest, the resource, the bucket, and the index before its
+    join with its columns."""
+    from utk_curio.backend.app.discovery.application import index_collection
+    from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
+    from utk_curio.backend.tests.test_discovery.conftest import a_storage_manifest, write_source
+    from utk_curio.backend.tests.test_discovery.test_storage_add_path import MemoryBucket
+
+    source = write_source(folder / "discovery", "source.example.folder@1", a_storage_manifest(folder, [
+        {"id": "f", "name": "Frames", "kind": "frames", "path": "clips/{sequence}/f_{frame:int}.jpg",
+         "metadata": {"path": relpath}},
+    ]))
+    manifest = load_source_manifest(source)
+    spec = manifest.resources[0]
+    rows = [{
+        "file_id": index_collection.file_id(f"clips/a/f_{number}.jpg"), "relpath": f"clips/a/f_{number}.jpg",
+        "name": f"f_{number}.jpg", "ext": "jpg", "kind": "image", "sequence": "a", "frame": number, "t_s": None,
+        "bytes": 3, "mtime": None,
+    } for number in (1, 2)]
+    frame, columns = index_collection.to_frame(spec, rows)
+    return manifest, spec, MemoryBucket({relpath: table}), frame, columns
+
+
+def test_a_collections_metadata_table_is_joined_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """A collection's metadata table, fetched from a bucket, is joined onto
+    its index through ``/read``, into the index and the summary of its rows
+    the backend makes with isolation off: each frame where the table says it
+    was, with the table's other columns."""
+    import pandas as pd
+
+    from utk_curio.backend.app.discovery.application import index_collection
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    manifest, spec, bucket, frame, columns = _frames_with_a_table(tmp_path, "clips/telemetry.csv", FRAMES_TABLE)
+
+    def joined(name):
+        dest = tmp_path / name / "index.parquet"
+        dest.parent.mkdir()
+        gps, summary = index_collection.join_metadata(manifest, bucket, spec, frame, columns, dest, account=None)
+        return gps, summary, dest.read_bytes()
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = joined("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = joined("fork")
+
+    index = pd.read_parquet(io.BytesIO(made[2]))
+    assert list(index["gps_lat"]) == [41.88, 41.89] and list(index["speed"]) == [3, 4]
+    assert made[:2] == (True, {
+        "counts": {"image": 2}, "probeErrors": 0, "sequences": 1, "bounds": [-87.63, 41.88, -87.62, 41.89],
+    })
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.metadata")]
+
+
+def test_a_metadata_table_that_does_not_read_fails_in_the_same_words_through_the_sandbox(
+    tmp_path, monkeypatch, sandbox_calls,
+):
+    """A metadata table that does not read as its name says, a Parquet table
+    whose bytes are a CSV's, fails the add in words that name the table and
+    none of the folders it was read from, the same with isolation on and
+    off."""
+    import os
+
+    from utk_curio.backend.app.discovery.application import index_collection
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    manifest, spec, bucket, frame, columns = _frames_with_a_table(tmp_path, "clips/telemetry.parquet", FRAMES_TABLE)
+
+    def refused(name):
+        dest = tmp_path / name / "index.parquet"
+        dest.parent.mkdir()
+        with pytest.raises(index_collection.IndexError_) as caught:
+            index_collection.join_metadata(manifest, bucket, spec, frame, columns, dest, account=None)
+        return str(caught.value)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    words = refused("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = refused("fork")
+
+    assert words.startswith("Frames: the metadata table clips/telemetry.parquet could not be read ("), words
+    assert not any(folder in words for folder in (str(tmp_path), os.path.realpath(tmp_path), "read-inbox")), words
+    assert through_the_sandbox == words
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.metadata")]
+
+
+def test_the_coordinate_systems_a_metadata_table_names_are_cut_at_their_bound(tmp_path, monkeypatch, sandbox_calls):
+    """The coordinate systems a collection's block names from its metadata
+    table's ``crs`` column are cut at ``MAX_CRS_LABEL_CHARACTERS``: one as
+    long as that is named whole, one past it cut there, the same with
+    isolation on and off."""
+    from utk_curio.backend.app.discovery.application import index_collection
+    from utk_curio.sandbox.reads.collection_index import MAX_CRS_LABEL_CHARACTERS
+
+    at = "A" * MAX_CRS_LABEL_CHARACTERS
+    past = "B" * (MAX_CRS_LABEL_CHARACTERS + 1)
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    manifest, spec, bucket, frame, columns = _frames_with_a_table(
+        tmp_path, "clips/telemetry.csv", f"file_name,crs\nf_1.jpg,{at}\nf_2.jpg,{past}\n".encode(),
+    )
+
+    def named(name):
+        dest = tmp_path / name / "index.parquet"
+        dest.parent.mkdir()
+        _gps, summary = index_collection.join_metadata(manifest, bucket, spec, frame, columns, dest, account=None)
+        return summary.get("crs")
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = named("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = named("fork")
+
+    assert made == [at, "B" * MAX_CRS_LABEL_CHARACTERS]
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.metadata")]
+
+
+def _table_files(folder, texts):
+    """A source's CSV files, *texts* by relpath, read with a ``;`` between
+    values, each named by a sensor and a day its template captures, as the
+    Discovery Catalog finds them: ``(resource, files)``."""
+    from datetime import date
+    from types import SimpleNamespace
+
+    from utk_curio.backend.app.discovery.domain.manifest import ResourceSpec
+    from utk_curio.backend.app.discovery.domain.templates import compile_template
+
+    spec = ResourceSpec(
+        id="readings", name="Readings", kind="table", format="csv",
+        template=compile_template("{sensor}/{day:date}.csv"), options={"delimiter": ";"},
+    )
+    files = []
+    for relpath, text in texts.items():
+        path = folder / relpath
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        sensor, day = relpath.removesuffix(".csv").split("/")
+        values = {"sensor": sensor, "day": date.fromisoformat(day)}
+        files.append(SimpleNamespace(relpath=relpath, values=values, size=path.stat().st_size, path=path))
+    return spec, files
+
+
+def test_a_sources_table_files_are_combined_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """A source's CSV files are combined through ``/read`` into the table the
+    backend writes with isolation off: their columns matched by name, a
+    column a file lacks empty in its rows, each row with its file's captures
+    and its file's path, a capture whose name a file's column takes kept
+    under a column of its own, and the files in the order of their paths."""
+    import pandas as pd
+    import pyarrow.parquet as pq
+
+    from utk_curio.backend.app.discovery.application import combine_tables
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    spec, files = _table_files(tmp_path / "source", {
+        "north/2024-01-02.csv": "t;value;day\n1;0.5;tuesday\n2;0.75;tuesday\n",
+        "east/2024-01-01.csv": "t;value;unit\n1;3;mm\n",
+    })
+
+    def combined(name):
+        work = tmp_path / name
+        work.mkdir()
+        made = combine_tables.combine(
+            spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+            account=None,
+        )
+        return made.rows, tuple(pq.read_schema(made.path).names), made.path.read_bytes()
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = combined("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = combined("fork")
+
+    table = pd.read_parquet(io.BytesIO(made[2]))
+    assert made[:2] == (3, ("t", "value", "day", "unit", "sensor", "day_from_path", "source_file"))
+    assert list(table["source_file"]) == ["east/2024-01-01.csv", "north/2024-01-02.csv", "north/2024-01-02.csv"]
+    assert table["unit"].isna().tolist() == [False, True, True]
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.combine")]
+
+
+def test_table_files_that_do_not_read_fail_in_the_same_words_through_the_sandbox(
+    tmp_path, monkeypatch, sandbox_calls,
+):
+    """Table files DuckDB cannot read as their format, a Parquet table whose
+    bytes are a CSV's, fail the combine in words that name the resource and
+    none of the folders they were read from, the same with isolation on and
+    off."""
+    import os
+    from dataclasses import replace
+
+    from utk_curio.backend.app.discovery.application import combine_tables
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    spec, files = _table_files(tmp_path / "source", {"north/2024-01-02.csv": "t;value\n1;0.5\n"})
+    spec = replace(spec, format="parquet")
+
+    def refused(name):
+        work = tmp_path / name
+        work.mkdir()
+        with pytest.raises(combine_tables.CombineError) as caught:
+            combine_tables.combine(
+                spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+                account=None,
+            )
+        return str(caught.value)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    words = refused("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = refused("fork")
+
+    assert words.startswith("Readings: the files could not be read as parquet ("), words
+    assert not any(folder in words for folder in (str(tmp_path), os.path.realpath(tmp_path), "read-inbox")), words
+    assert through_the_sandbox == words
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.combine")]
+
+
+def test_a_json_lines_files_rows_are_read_into_parts_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """A JSON Lines file is read through ``/read``, a read for each part,
+    into the Parquet parts the backend writes with isolation off, in line
+    order, and the lines it skipped are counted the same, by the number of
+    their line in the file: a line that is not JSON, and a line longer than
+    a line may be."""
+    from utk_curio.backend.app.discovery.application import json_lines
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setattr(json_lines, "ROWS_PER_PART", 2)
+    monkeypatch.setattr(json_lines, "MAX_LINE_BYTES", 64)
+    path = tmp_path / "source" / "log.jsonl"
+    path.parent.mkdir()
+    path.write_text(
+        '{"n": 1}\n{"n": 2, "tag": "x"}\n{"n":\n{"n": "' + "y" * 80 + '"}\n{"n": 3.5}\n', encoding="utf-8",
+    )
+
+    def read(name):
+        work = tmp_path / name
+        work.mkdir()
+        skipped = json_lines.Skipped()
+        parts = json_lines.read(path, "logs/log.jsonl", {}, work, "part-000001", skipped, account=None)
+        return [(part.name, part.read_bytes()) for part in parts], skipped.note(), skipped.rows
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = read("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = read("fork")
+
+    assert [name for name, _bytes in made[0]] == ["part-000001-00001.parquet", "part-000001-00002.parquet"]
+    assert made[1:] == (
+        "2 of 5 lines skipped: 1 not JSON (first at line 3 of logs/log.jsonl); "
+        "1 longer than 64 bytes (first at line 4 of logs/log.jsonl)", 3,
+    )
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.json_lines")] * 2
 
 
 def test_a_layer_groups_zip_is_written_by_the_sandbox(client, user_and_token, tmp_path, monkeypatch, sandbox_calls):
@@ -764,7 +1223,8 @@ def test_an_import_whose_read_inbox_folder_or_copy_cannot_be_made_answers_503(
 ):
     """An import of a GeoPackage or an OpenStreetMap extract whose folder in
     the read inbox, or the copy of the upload written there, cannot be made,
-    for any reason, here out of room, answers 503 in words that say what
+    an ``OSError`` whatever its number, here out of room, answers 503 in
+    words that say what
     could not be made and name no folder: both are the server's own
     (``reads.converted_layers``), so neither says anything of the file. So
     does one whose converted file, written there by its read, cannot be
@@ -825,8 +1285,9 @@ def test_a_shapefile_import_whose_read_inbox_copy_cannot_be_made_answers_503(
 ):
     """With isolation on, an import of a zipped shapefile whose folder in
     the read inbox, or the copy of one of its files there
-    (``reads.in_the_inbox``), cannot be made or written, for any reason,
-    answers 503 in words that say what could not be made and name no
+    (``reads.in_the_inbox``), cannot be made or written, an ``OSError``
+    whatever its number, answers 503 in words that say what could not be
+    made and name no
     folder, and so does one whose file cannot be opened now to be copied,
     out of open files: none says anything of the shapefile, which no read
     is asked for."""
@@ -1806,7 +2267,8 @@ def test_a_geojson_export_whose_read_cannot_be_made_now_answers_503(
     """With isolation on and off, a GeoParquet dataset's Export whose read
     cannot be made now answers 503 in words that say why and name no
     folder, and sends no CSV: when the folder this process writes its
-    GeoJSON to cannot be made, for any reason, here out of room, which asks
+    GeoJSON to cannot be made, an ``OSError`` whatever its number, here out
+    of room, which asks
     no read; when the read's open of the dataset's file cannot be made now,
     out of open files; when the read cannot write the GeoJSON in its own
     folder, here out of room; and when the GeoJSON the read wrote cannot be
@@ -2010,7 +2472,8 @@ def test_a_zip_export_whose_read_cannot_be_made_now_answers_503_and_leaves_nothi
     """With isolation on and off, the Export of a node's live output of
     several parts, a zip, answers 503 in words that say why and name no
     folder when the folder this process writes the zip to cannot be made,
-    for any reason, here out of room, which asks no read, when the read
+    an ``OSError`` whatever its number, here out of room, which asks no
+    read, when the read
     cannot make the folder it writes the zip's parts in, here out of room,
     and when the download cannot open the zip now to send it, out of open
     files; and no folder of the zip is left."""
@@ -2096,8 +2559,8 @@ def test_a_zip_export_whose_stream_breaks_off_answers_500_in_its_words(
 
 
 def _preview_meets(patched, failing, number) -> None:
-    """A dataset's preview made by a read (``preview._json_page``,
-    ``preview._geo_page``) meets the error *number* where *failing* says:
+    """A dataset's preview made by a read (``preview._json_page``, a JSON
+    or GeoJSON file's, ``preview._geo_page``) meets the error *number* where *failing* says:
     ``its-folder``, as the folder its page is written to is made;
     ``its-write``, as its read writes the page in its own folder;
     ``its-read-back``, as that page is opened to be read back. *patched*
@@ -2132,14 +2595,15 @@ PREVIEW_NOT_MADE_NOW = {
 
 
 @pytest.mark.parametrize("isolation", ["off", "fork"])
-@pytest.mark.parametrize("of", ["a-geo-table", "a-json-dataset"])
+@pytest.mark.parametrize("of", ["a-geo-table", "a-json-dataset", "a-geojson-dataset"])
 @pytest.mark.parametrize("failing", list(PREVIEW_NOT_MADE_NOW))
 def test_a_preview_whose_read_cannot_be_made_now_shows_its_refusals_words(
     tmp_path, monkeypatch, sandbox_calls, failing, of, isolation,
 ):
-    """With isolation on and off, the preview of a GeoParquet file or of a
-    JSON dataset whose folder, this process's own, cannot be made, for any
-    reason, here out of room, which asks no read, whose read cannot write
+    """With isolation on and off, the preview of a GeoParquet file, of a
+    JSON dataset or of a GeoJSON dataset whose folder, this process's own,
+    cannot be made, an ``OSError`` whatever its number, here out of room,
+    which asks no read, whose read cannot write
     its page in its own folder, here out of room, or whose page cannot be
     opened now to be read back, out of open files, shows no rows and the
     refusal's words, which say why and name no folder."""
@@ -2152,6 +2616,11 @@ def test_a_preview_whose_read_cannot_be_made_now_shows_its_refusals_words(
     monkeypatch.setenv("CURIO_ISOLATION", isolation)
     if of == "a-geo-table":
         item, shown = {"path": str(_stops(tmp_path)), "format": "parquet"}, "Could not read parquet preview"
+    elif of == "a-geojson-dataset":
+        (tmp_path / "datasets").mkdir()
+        stops = tmp_path / "datasets" / "stops.geojson"
+        stops.write_text(_stop_features("alpha", "beta"), encoding="utf-8")
+        item, shown = {"path": str(stops), "format": "geojson"}, "Could not read GeoJSON preview"
     else:
         (tmp_path / "datasets").mkdir()
         rows = tmp_path / "datasets" / "rows.json"

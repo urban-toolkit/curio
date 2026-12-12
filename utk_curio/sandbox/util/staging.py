@@ -73,8 +73,8 @@ def _copied_for_a_read(source: Path, destination: Path) -> None:
     *destination* in the read's folder, with its mode and times, as
     ``shutil.copy2`` writes one. An error of *source*, opened or read, is
     raised as it is (:func:`stage_dataset_paths` tells it). The copy is this
-    server's own: any error of its open, its writes, its close or its mode
-    refuses the read as one that cannot be made now, 503
+    server's own: an ``OSError`` of its open, its writes, its close or its
+    mode refuses the read as one that cannot be made now, 503
     ``runner-unavailable`` (``reads.ReadRefused``)."""
     from utk_curio.sandbox.reads import ReadRefused
 
@@ -793,7 +793,7 @@ def _stage_with_companions(source: Path, folder: Path, *, for_a_read: bool = Fal
     (``catalog_helpers.files_read_beside``: a parquet's ``.decode.json``, a
     shapefile's ``.shx``, ``.dbf`` and ``.prj``). A file already staged is
     left as it is. For a read (*for_a_read*), *folder* is this server's own:
-    one it cannot make, for any reason, refuses the read as one that cannot
+    one it cannot make (an ``OSError``) refuses the read as one that cannot
     be made now, 503 ``runner-unavailable``, as the read's own folder is
     (``reads._read_in_a_child``)."""
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
@@ -849,8 +849,8 @@ def stage_dataset_paths(dataset_paths, scratch_dir, *, for_a_read=False):
     (``reads.CANNOT_OPEN_NOW``: out of open files or memory, or a bucket's
     mount gone) refuses the read as one that cannot be made now, 503
     ``runner-unavailable`` (``reads.not_opened_now``), and so does a
-    folder or a copy of the read's own that cannot be made or written, for
-    any reason (:func:`_stage_with_companions`, :func:`_copied_for_a_read`);
+    folder or a copy of the read's own that cannot be made or written, an
+    ``OSError`` (:func:`_stage_with_companions`, :func:`_copied_for_a_read`);
     any other file that cannot be staged is dropped, as a node run's is.
     """
     scratch_dir = Path(scratch_dir)

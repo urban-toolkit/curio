@@ -53,8 +53,9 @@ INPUTS_FILE = "inputs.json"
 RESULT_VALUE_FILE = "value.json"
 #: The file ``bundle.zip`` writes.
 ZIP_FILE = "bundle.zip"
-#: The file ``geo.preview`` and ``json.preview`` write: a page of a
-#: Parquet file's rows, or of a JSON file's, as JSON.
+#: The file ``geo.preview``, ``json.preview`` and ``geojson.preview``
+#: write: a page of a Parquet file's rows, or of a JSON or GeoJSON file's,
+#: as JSON.
 PREVIEW_FILE = "preview.json"
 #: The file ``parquet.first_rows`` writes: a Parquet file's first rows, as
 #: JSON.
@@ -69,9 +70,23 @@ CSV_FILE = "export.csv"
 LAYERS_FILE = "layers"
 #: The file ``import.shapefile`` writes: the shapefile as GeoParquet.
 PARQUET_FILE = "import.parquet"
-#: The file ``discovery.combine`` writes: a source's geo files as one
-#: GeoParquet table.
+#: The file ``discovery.combine`` writes: a source's files as one Parquet
+#: table, GeoParquet for geo files.
 COMBINED_FILE = "combined.parquet"
+#: The file ``discovery.osm_layer`` writes: an OpenStreetMap layer as the
+#: GeoJSON a Discovery add keeps.
+OSM_LAYER_FILE = "layer.geojson"
+#: The file ``discovery.gtfs`` writes: a GTFS feed's table as Parquet.
+GTFS_FILE = "table.parquet"
+#: The file ``discovery.metadata`` writes: a collection's index with its
+#: metadata tables joined on.
+INDEX_FILE = "index.parquet"
+#: The file ``discovery.json_lines`` writes: one Parquet part of a JSON
+#: Lines file's rows.
+JSON_LINES_FILE = "part.parquet"
+#: The file ``discovery.parquet_rows`` writes: the rows of remote GeoParquet
+#: files in an area, as GeoParquet.
+AREA_FILE = "area.parquet"
 
 #: How many bytes of a result file are read at a time when it is streamed.
 CHUNK_BYTES = 1 << 20
@@ -83,13 +98,25 @@ GDAL_CACHE_MB = 256
 
 class ReadRefused(Exception):
     """A read answered with a refusal: its HTTP status, a code, the words a
-    page shows, and what it read of the value, when anything."""
+    page shows, and its ``meta``, when it has one: what it read of the
+    value, or, for a read that ran out of memory as it read a dataset's
+    file, or that met ``ENOMEM`` raised with its number,
+    :data:`OUT_OF_MEMORY` (``kinds._the_files_own_answer``,
+    :func:`refusal_of`)."""
 
     def __init__(self, status: int, code: str, message: str, meta=None):
         super().__init__(message)
         self.status = status
         self.code = code
         self.meta = meta
+
+
+#: The key of the ``meta`` of the refusal of a read that ran out of memory
+#: as it read a dataset's file, or that met ``ENOMEM`` raised with its
+#: number, ``{"outOfMemory": true}`` (``kinds._the_files_own_answer``,
+#: :func:`refusal_of`), by which the backend tells it from another read
+#: that cannot be made now (``backend/app/reads.ran_out_of_memory``).
+OUT_OF_MEMORY = "outOfMemory"
 
 
 class ReadFailed(Exception):
@@ -101,6 +128,52 @@ class ReadStopped(ReadFailed):
     """A read whose process was stopped, or ended, before it wrote a result:
     past its time or its memory budget, among others, in the words
     :data:`READ_DEATH_WORDS` gives, which name no folder."""
+
+
+#: The most bytes of one header line of the sandbox's answers that
+#: http.client, the backend's reader of them, reads: the header's name,
+#: ``: `` and the line's end among them.
+HEADER_LINE_BYTES = 65_536
+
+
+def most_in_a_header(name: str) -> int:
+    """The most bytes of the value of the header *name* that one line of
+    :data:`HEADER_LINE_BYTES` holds beside its name."""
+    return HEADER_LINE_BYTES - len(f"{name}: \r\n")
+
+
+#: The most bytes of the JSON of a read's answer beside the file it made, as
+#: the sandbox's ``/read`` sends it to the backend: in one header line
+#: (``api.READ_ANSWER_HEADER``).
+MAX_ANSWER_BESIDE_A_FILE = most_in_a_header("X-Curio-Read")
+
+
+def json_in_a_header(name: str, value, *, what: str, beside: str) -> str:
+    """The JSON of *value*, sent as the value of the header *name*:
+    ``json.dumps`` writes ASCII, a byte a character. One that takes more
+    than :func:`most_in_a_header` gives *name* is refused, 400 ``too-large``,
+    in words that say *what* takes more than the sandbox sends beside
+    *beside*: a read's answer beside the file it made
+    (:func:`answer_beside_a_file`), and a stored table's column types and a
+    geo table's metadata beside its Arrow rows (``api._json_header``)."""
+    import json
+
+    text = json.dumps(value)
+    most = most_in_a_header(name)
+    if len(text) > most:
+        raise ReadRefused(400, "too-large", (
+            f"{what} takes more than {most:,} bytes, more than the sandbox sends beside {beside}."
+        ))
+    return text
+
+
+def answer_beside_a_file(answer) -> str:
+    """The JSON of *answer*, the answer of a read beside the file it made,
+    as ``/read`` sends it (``api.read_for_the_backend``). One that takes more
+    than :data:`MAX_ANSWER_BESIDE_A_FILE` is refused, 400 ``too-large``, in
+    words (:func:`json_in_a_header`); the backend's read with isolation off
+    holds its answer to it too (``backend/app/reads._read_here``)."""
+    return json_in_a_header("X-Curio-Read", answer, what="This read's answer", beside="the file it made")
 
 
 def artifact(art_id, *, session_id=None, saved_path=None, rows=None) -> dict:
@@ -170,11 +243,13 @@ def read_folders() -> list:
     fetched files and of the backend's read inbox, where it writes a file a
     read is made of first (``backend/app/reads.py``), where the server keeps
     its state (``CURIO_STATE_DIR``, its test rig's when ``CURIO_TESTING`` is
-    on), the Data Catalog
+    on, by the rule the launcher and the backend read it by,
+    ``env_flags.testing``), the Data Catalog
     (``CURIO_CATALOG_ROOT``, and the shipped ``datasets/``), and the folders
     of Workspace data and of Curio's sample data
     (``data_roots.data_root_dirs``)."""
     from utk_curio import shipped
+    from utk_curio.common import env_flags
     from utk_curio.common.data_roots import data_root_dirs
     from utk_curio.sandbox.isolation import hardening
     from utk_curio.sandbox.util.parsers import _shared_data_dir
@@ -186,7 +261,7 @@ def read_folders() -> list:
     ]
     state = os.environ.get("CURIO_STATE_DIR") or os.path.join(launch, ".curio")
     states = [state]
-    if os.environ.get("CURIO_TESTING", "").strip().lower() in ("1", "true", "yes"):
+    if env_flags.testing():
         states.append(os.path.join(state, "test"))
     folders += [os.path.join(top, name) for top in states for name in ("users", "fetched", "read-inbox")]
     folders += [str(_shared_data_dir()), str(shipped.path("datasets"))]
@@ -360,7 +435,9 @@ def _open_result(folder, name, most):
 #: isolation on, a read's process with no cgroup of its own is held to its
 #: memory budget by an address-space cap (``RLIMIT_AS``): an ``ENOMEM`` its
 #: kind meets under that cap, as on a file too large for its budget, is
-#: refused so too (:func:`refusal_of`), at each ask.
+#: refused so too (:func:`refusal_of`), at each ask, as a read that ran out
+#: of memory (:func:`out_of_memory_by_number`), its answer marked
+#: (:data:`OUT_OF_MEMORY`).
 CANNOT_OPEN_NOW = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOTCONN})
 
 
@@ -369,6 +446,23 @@ def not_opened_now(name, error) -> ReadRefused:
     :data:`CANNOT_OPEN_NOW`, as it opened: 503 ``runner-unavailable``,
     saying why."""
     return ReadRefused(503, "runner-unavailable", f"{name} could not be opened now: {error.strerror or error}")
+
+
+def out_of_memory_by_number(exc) -> bool:
+    """Whether *exc*, or an error it was raised from or while handling, is
+    an ``OSError`` that carries ``ENOMEM``, as an open or an allocation past
+    a read's address-space cap (``RLIMIT_AS``) raises it with its number.
+    Such a read ran out of memory, as one that raised ``MemoryError`` did
+    (``imports._ran_out_of_memory``): its refusal is marked
+    (:data:`OUT_OF_MEMORY`), by :func:`refusal_of` and by
+    ``kinds._the_files_own_answer``."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, OSError) and exc.errno == errno.ENOMEM:
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 @contextlib.contextmanager
@@ -457,15 +551,17 @@ def refusal_of(exc, folders=()) -> dict:
     """What a read that raised *exc* answers: 503 ``runner-unavailable`` for
     an open that cannot be made now (:data:`CANNOT_OPEN_NOW`), raised with
     its number, as Python and Arrow raise one, which says nothing of the
-    file (:func:`not_opened_now`); 422 ``unreadable`` with GDAL's words for
-    a raster rasterio could not read; else 500 with the error. Its words
+    file (:func:`not_opened_now`), its ``meta`` marked as a read that ran
+    out of memory (:data:`OUT_OF_MEMORY`) for an ``ENOMEM``
+    (:func:`out_of_memory_by_number`); 422 ``unreadable`` with GDAL's words
+    for a raster rasterio could not read; else 500 with the error. Its words
     name no folder of *folders* (:func:`without_folders`)."""
     if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
         named = os.path.basename(os.fsdecode(exc.filename)) if isinstance(
             exc.filename, (str, bytes, os.PathLike)) else ""
         refused = not_opened_now(named or "A file of this read", exc)
         return {"status": refused.status, "code": refused.code, "message": without_folders(str(refused), folders),
-                "meta": None}
+                "meta": {OUT_OF_MEMORY: True} if out_of_memory_by_number(exc) else None}
     words = without_folders(str(exc), folders)
     if type(exc).__module__.split(".")[0] == "rasterio":
         return {"status": 422, "code": "unreadable", "message": f"This raster could not be read: {words}", "meta": None}

@@ -599,6 +599,13 @@ def _arrow_ipc_stream(parquet_file, schema, rows):
     yield drain()
 
 
+def _json_header(name, value):
+    """The JSON of *value* as the Arrow route's header *name*, held to one
+    header line the backend reads (``reads.json_in_a_header``): one past it
+    raises ``reads.ReadRefused`` in words that name the header."""
+    return _own_reads.json_in_a_header(name, value, what=f"This table's {name} header", beside="its Arrow rows")
+
+
 def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=False):
     """Serve a tabular artifact as an Arrow IPC stream.
 
@@ -606,7 +613,9 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
     table in memory. A column of periods or of intervals goes as its text,
     one batch at a time (``parsers.arrow_page_batch``), on a plain table and
     on a GeoDataFrame. Non-tabular kinds -> 415 so clients can fall back to
-    the JSON path.
+    the JSON path, and so does a table whose column types, or a geo table
+    whose metadata, take more JSON than one header line the backend reads
+    holds (:func:`_json_header`).
     """
     import traceback as _tb
     try:
@@ -656,9 +665,22 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
     }
     # The dtypes the JSON envelope carries as `schema`. Read from the parquet
     # file's own pandas metadata, so this route still materialises nothing.
-    schema = arrow_frame_schema(table_schema)
-    if schema:
-        headers['X-Curio-Schema'] = json.dumps(schema)
+    # They, and a geo table's metadata, which node code sets, each go in one
+    # header line the backend reads (_json_header); past it the table is
+    # refused with 415, as a kind this route does not send is.
+    try:
+        schema = arrow_frame_schema(table_schema)
+        if schema:
+            headers['X-Curio-Schema'] = _json_header('X-Curio-Schema', schema)
+        if kind == 'geodataframe' and frame_metadata:
+            headers['X-Curio-Frame-Metadata'] = _json_header('X-Curio-Frame-Metadata', frame_metadata)
+    except _own_reads.ReadRefused as refused:
+        parquet_file.close()
+        return jsonify({
+            'error': 'not_acceptable',
+            'message': str(refused).rstrip('.') + '; re-request without the Arrow Accept header.',
+            'fileName': art_id,
+        }), 415
     if total_rows is not None:
         headers['X-Curio-Preview'] = 'true'
         headers['X-Curio-Preview-Rows'] = str(rows)
@@ -670,8 +692,6 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
         headers['X-Curio-Encoded-Object-Columns'] = json.dumps(
             [str(name) for name in encoded_object_columns]
         )
-    if kind == 'geodataframe' and frame_metadata:
-        headers['X-Curio-Frame-Metadata'] = json.dumps(frame_metadata)
     if kind == 'dataframe':
         # The JSON envelope's indexColumns and resettableIndexColumns, read
         # from the file's pandas key as the JSON route reads them
@@ -1521,8 +1541,11 @@ def _hosted_guests_run(user_key) -> bool:
 
 #: The reads the backend asks this sandbox for (``backend/app/reads.py``).
 BACKEND_READS = frozenset({
-    "dataset.extent", "bundle.zip", "geo.preview", "json.preview", "parquet.first_rows", "geo.geojson",
-    "import.gpkg", "import.osm_pbf", "import.shapefile", "discovery.combine", "discovery.area",
+    "dataset.extent", "bundle.zip", "geo.preview", "json.preview", "geojson.preview", "parquet.first_rows",
+    "geo.geojson", "import.gpkg", "import.osm_pbf", "import.shapefile", "discovery.combine", "discovery.area",
+    "dataset.count", "media.refs", "carry.paths",
+    "discovery.osm_layer", "discovery.gtfs", "discovery.metadata", "discovery.json_lines",
+    "discovery.parquet_footer", "discovery.parquet_rows",
 })
 #: The reads the backend asks this sandbox for of files it takes open, each
 #: named by its path and the folder it is opened below (:func:`_named_file`):
@@ -1543,7 +1566,10 @@ def read_for_the_backend():
     isolation is on, else in this one (``reads.read``).
 
     Answers ``{json}``, the read's answer, or the file the read wrote,
-    streamed, with its answer in the ``X-Curio-Read`` header. A read that
+    streamed, with its answer in the ``X-Curio-Read`` header, which holds at
+    most ``reads.MAX_ANSWER_BESIDE_A_FILE`` bytes of it: a longer one is
+    refused, 400 ``too-large``, and the file is not sent
+    (``reads.answer_beside_a_file``). A read that
     answered with a refusal is answered with its status and ``{error,
     message, meta}``; one that ended without a result, 500 ``read-failed``,
     or ``read-stopped`` when its process was stopped. A file outside
@@ -1585,9 +1611,12 @@ def read_for_the_backend():
         result.close()
         return jsonify({'json': result.json})
     name = result.files[0]
-    return _streamed(
-        result, name, mimetype=result.media_type(name), headers={READ_ANSWER_HEADER: json.dumps(result.json)},
-    )
+    try:
+        answer = reads.answer_beside_a_file(result.json)
+    except reads.ReadRefused as refused:
+        result.close()
+        return jsonify({'error': refused.code, 'message': str(refused), 'meta': refused.meta}), refused.status
+    return _streamed(result, name, mimetype=result.media_type(name), headers={READ_ANSWER_HEADER: answer})
 
 
 def _named_file(kind, entry):

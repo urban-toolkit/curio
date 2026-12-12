@@ -29,6 +29,12 @@ CHUNK_BYTES = 1024 * 1024
 
 GZIP_MAGIC = b"\x1f\x8b"
 
+#: The most bytes a zip's list of its members (its central directory) may
+#: take in a zip :func:`open_zip` opens: room for the 1,000 members a data
+#: archive holds at most (``archives.MAX_ARCHIVE_MEMBERS``), each named in up
+#: to 1 KiB.
+MAX_ZIP_DIRECTORY_BYTES = 1024 * 1024
+
 
 class ArchiveRefused(ValueError):
     """The archive, or a member of it, is unsafe or over its caps."""
@@ -115,6 +121,42 @@ def is_symlink(info: zipfile.ZipInfo) -> bool:
 
 def is_encrypted(info: zipfile.ZipInfo) -> bool:
     return bool(info.flag_bits & 0x1)
+
+
+def open_zip(source) -> zipfile.ZipFile:
+    """The zip *source*, a path or a binary file open for reading, opened
+    once its end record says its list of members takes at most
+    :data:`MAX_ZIP_DIRECTORY_BYTES`, or :class:`ArchiveRefused`.
+
+    ``zipfile.ZipFile`` reads that list as it opens a zip
+    (``ZipFile._RealGetContents``), as many bytes as the end record says
+    (``zipfile._EndRecData``, read here as ``zipfile`` reads it), and makes a
+    ``ZipInfo`` of each member the list names, so a list past the cap is not
+    read. A file with no end record is left to ``zipfile``, which raises
+    ``BadZipFile``.
+
+    A path is opened twice: here for its end record, then by ``zipfile``.
+    ``bundle_zip.unpack`` and ``archives._unzip`` pass a path, each of a file
+    the backend wrote itself in a folder it made: an import's zip, in a
+    temporary folder of the import's own (``mutations``), and a Discovery
+    download, in the account's staging folder (``acquire._tmp_dir``)."""
+    if not hasattr(source, "read"):
+        with open(source, "rb") as handle:
+            end = zipfile._EndRecData(handle)
+    else:
+        start = source.tell()
+        try:
+            end = zipfile._EndRecData(source)
+        finally:
+            source.seek(start)
+    if end and end[zipfile._ECD_SIZE] > MAX_ZIP_DIRECTORY_BYTES:
+        from utk_curio.common.json_zlib import limit_in_words
+
+        raise ArchiveRefused(
+            f"the zip archive lists its files in more than {limit_in_words(MAX_ZIP_DIRECTORY_BYTES)}, "
+            "more than Curio reads"
+        )
+    return zipfile.ZipFile(source)
 
 
 def copy_member(

@@ -17,7 +17,8 @@ import pytest
 from utk_curio.backend.app.discovery.domain import manifest as M
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, ProviderError
 from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
-from utk_curio.backend.app.discovery.infrastructure.remote_parquet import RemoteParquet, SparseFile, Span
+from utk_curio.backend.app.discovery.infrastructure import parquet_area
+from utk_curio.backend.app.discovery.infrastructure.remote_parquet import RemoteParquet, Span
 from utk_curio.backend.app.discovery.infrastructure.transport import FixtureDiscoveryTransport
 from utk_curio.backend.app.discovery.providers import build_service, overture
 from utk_curio.backend.tests.test_discovery import overture_fixture as F
@@ -142,14 +143,20 @@ class TestTheManifest:
 
 
 class TestTheRemoteFile:
-    def test_it_reads_the_footer_and_then_only_the_row_groups_asked_for(self):
+    def test_it_reads_the_footer_and_then_only_the_row_groups_asked_for(self, tmp_path):
+        import pyarrow.parquet as pq
+
         path = _file("buildings-part-00000.parquet")
         transport = _LocalFile(path)
         remote = RemoteParquet(transport, "https://x.example/f.parquet", path.stat().st_size,
                                max_footer_bytes=1 << 20)
-        assert remote.metadata.num_row_groups == 3
-        table = remote.read_row_group(1)
-        assert table.num_rows == 4
+        parquet_area.read_footer(remote, account=None)
+        assert len(remote.footer["groups"]) == 3
+        everywhere = (-180.0, -90.0, 180.0, 90.0)
+        kept = parquet_area.write([parquet_area.Part(remote=remote, groups=(1,), box=everywhere)],
+                                  tmp_path / "group.parquet", account=None)
+        assert kept.rows == 4
+        table = pq.read_table(tmp_path / "group.parquet")
         assert table.column("id").to_pylist() == [f"part-00000-b{i:02d}" for i in range(4, 8)]
         span = remote.row_group_span(1)
         size = path.stat().st_size
@@ -159,6 +166,7 @@ class TestTheRemoteFile:
         path = _file("buildings-part-00000.parquet")
         remote = RemoteParquet(_LocalFile(path), "https://x.example/f.parquet", path.stat().st_size,
                                max_footer_bytes=1 << 20)
+        parquet_area.read_footer(remote, account=None)
         assert remote.row_groups_meeting(F.TEST_BOX) == [0, 1]
         assert remote.row_groups_meeting([0.0, 0.0, 1.0, 1.0]) == []
 
@@ -167,22 +175,25 @@ class TestTheRemoteFile:
         remote = RemoteParquet(_LocalFile(path, whole=True), "https://x.example/f.parquet",
                                path.stat().st_size, max_footer_bytes=1 << 20)
         with pytest.raises(ProviderError, match="asked https://x.example/f.parquet for 8 bytes"):
-            remote.metadata
+            remote.fetch_footer()
 
     def test_a_footer_longer_than_the_bound_is_refused(self):
         path = _file("buildings-part-00000.parquet")
         remote = RemoteParquet(_LocalFile(path), "https://x.example/f.parquet", path.stat().st_size,
                                max_footer_bytes=16)
         with pytest.raises(ProviderError, match="more than Curio reads"):
-            remote.metadata
+            remote.fetch_footer()
 
     def test_a_read_outside_the_bytes_fetched_fails_rather_than_asking_again(self):
+        from utk_curio.sandbox.reads import ReadRefused
+        from utk_curio.sandbox.reads.remote_parquet import SparseFile
+
         sparse = SparseFile(100)
         sparse.hold(10, b"x" * 10)
         sparse.seek(12)
         assert sparse.read(4) == b"xxxx"
         sparse.seek(18)
-        with pytest.raises(ProviderError, match="not fetched"):
+        with pytest.raises(ReadRefused, match="not fetched"):
             sparse.read(4)
 
     def test_a_span_is_sent_as_an_inclusive_range(self):
@@ -196,7 +207,7 @@ class TestTheService:
     def test_it_keeps_the_rows_whose_box_meets_the_area(self, tmp_path):
         import geopandas as gpd
 
-        [layer] = _service().load(_manifest().resource("buildings"), {"area": AREA}, tmp_path)
+        [layer] = _service().load(_manifest().resource("buildings"), {"area": AREA}, tmp_path, account=None)
         assert layer.layer == "buildings" and layer.features == len(INSIDE)
         frame = gpd.read_parquet(layer.path)
         assert sorted(frame["id"]) == INSIDE
@@ -208,7 +219,7 @@ class TestTheService:
     def test_it_keeps_overtures_columns_as_overture_names_them(self, tmp_path):
         import pyarrow.parquet as pq
 
-        [layer] = _service().load(_manifest().resource("buildings"), {"area": AREA}, tmp_path)
+        [layer] = _service().load(_manifest().resource("buildings"), {"area": AREA}, tmp_path, account=None)
         table = pq.read_table(layer.path)
         assert {"id", "names", "sources", "height", "subtype", "class", "geometry", "bbox"} <= set(table.column_names)
         row = table.slice(1, 1).to_pylist()[0]
@@ -218,7 +229,7 @@ class TestTheService:
     def test_its_file_is_geoparquet_with_the_box_of_the_rows_kept(self, tmp_path):
         import pyarrow.parquet as pq
 
-        [layer] = _service().load(_manifest().resource("buildings"), {"area": AREA}, tmp_path)
+        [layer] = _service().load(_manifest().resource("buildings"), {"area": AREA}, tmp_path, account=None)
         geo = json.loads(pq.read_metadata(layer.path).metadata[b"geo"])
         assert geo["primary_column"] == "geometry"
         column = geo["columns"]["geometry"]
@@ -229,18 +240,19 @@ class TestTheService:
 
     def test_it_asks_only_for_the_files_and_row_groups_that_meet_the_area(self, tmp_path):
         transport = FixtureDiscoveryTransport(FIXTURES)
-        _service(transport).load(_manifest().resource("buildings"), {"area": AREA}, tmp_path)
+        _service(transport).load(_manifest().resource("buildings"), {"area": AREA}, tmp_path, account=None)
         ranges = [call for call in transport.calls if " bytes=" in call]
         assert not any("part-00001" in call for call in transport.calls), "a file outside the area was read"
         assert not any(call.endswith("/00001.json") for call in transport.calls)
         path = _file("buildings-part-00000.parquet")
         remote = RemoteParquet(_LocalFile(path), "x", path.stat().st_size, max_footer_bytes=1 << 20)
+        parquet_area.read_footer(remote, account=None)
         groups = [remote.row_group_span(g).header for g in (0, 1, 2)]
         assert [call.split(" ", 1)[1] for call in ranges[2:]] == groups[:2], "only row groups 0 and 1"
 
     def test_it_reads_the_latest_release_and_its_license(self, tmp_path):
         service = _service()
-        service.load(_manifest().resource("buildings"), {"area": AREA}, tmp_path)
+        service.load(_manifest().resource("buildings"), {"area": AREA}, tmp_path, account=None)
         assert service.release == F.RELEASE and service.license == "ODbL-1.0"
         text = service.describe_download(_manifest().resource("buildings"), "Brás")
         assert F.RELEASE in text and "License: ODbL-1.0" in text
@@ -248,7 +260,7 @@ class TestTheService:
     def test_a_resource_with_a_subtype_keeps_only_it(self, tmp_path):
         import pyarrow.parquet as pq
 
-        [layer] = _service().load(_manifest().resource("road-segments"), {"area": AREA}, tmp_path)
+        [layer] = _service().load(_manifest().resource("road-segments"), {"area": AREA}, tmp_path, account=None)
         assert layer.layer == "roads" and layer.features == 2
         assert set(pq.read_table(layer.path).column("subtype").to_pylist()) == {"road"}
 
@@ -258,13 +270,13 @@ class TestTheService:
         monkeypatch.setattr(overture, "MAX_JOB_BYTES", 1)
         transport = FixtureDiscoveryTransport(FIXTURES)
         with pytest.raises(DiscoveryError, match="draw a smaller area"):
-            _service(transport).load(_manifest().resource("buildings"), {"area": AREA}, tmp_path)
+            _service(transport).load(_manifest().resource("buildings"), {"area": AREA}, tmp_path, account=None)
         assert len([call for call in transport.calls if " bytes=" in call]) == 2, "only the footer was read"
 
     def test_an_area_with_no_file_reads_no_file(self, tmp_path):
         transport = FixtureDiscoveryTransport(FIXTURES)
         [layer] = _service(transport).load(
-            _manifest().resource("buildings"), {"area": {"box": [100.0, 0.0, 100.1, 0.1]}}, tmp_path
+            _manifest().resource("buildings"), {"area": {"box": [100.0, 0.0, 100.1, 0.1]}}, tmp_path, account=None,
         )
         assert layer.features == 0 and not layer.path.exists()
         assert not any(" bytes=" in call for call in transport.calls)
@@ -275,7 +287,7 @@ class TestTheService:
         manifest = M._parse_manifest(raw, where="manifest.json")
         service = build_service(manifest, FixtureDiscoveryTransport(FIXTURES))
         with pytest.raises(ProviderError, match="host its source does not list"):
-            service.load(manifest.resource("buildings"), {"area": AREA}, tmp_path)
+            service.load(manifest.resource("buildings"), {"area": AREA}, tmp_path, account=None)
 
     def test_a_collection_whose_boxes_are_out_of_order_is_refused(self, tmp_path):
         inner = FixtureDiscoveryTransport(FIXTURES)
@@ -298,11 +310,11 @@ class TestTheService:
                 return inner.download(*args, **kwargs)
 
         with pytest.raises(ProviderError, match="order Curio does not expect"):
-            _service(Swapped()).load(_manifest().resource("buildings"), {"area": AREA}, tmp_path)
+            _service(Swapped()).load(_manifest().resource("buildings"), {"area": AREA}, tmp_path, account=None)
 
     def test_an_area_is_needed(self, tmp_path):
         with pytest.raises(DiscoveryError, match="needs an area"):
-            _service().load(_manifest().resource("buildings"), {}, tmp_path)
+            _service().load(_manifest().resource("buildings"), {}, tmp_path, account=None)
 
 
 def test_the_corpus_is_written_from_its_module():

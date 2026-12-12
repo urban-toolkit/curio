@@ -344,7 +344,8 @@ class DiscoveryAcquire:
         self, manifest, resource_id, target, values, values_hash, *, title, held, cancelled, stage,
     ) -> dict[str, Any]:
         """A GeoParquet file read for an area: its footer, then only the row
-        groups that meet the area, and the rows inside it. The file is never
+        groups that meet the area, and the rows inside it, by reads made for
+        the account it acquires for (``parquet_area``). The file is never
         downloaded whole, so the limit is on the bytes read, not its size."""
         from utk_curio.backend.app.discovery.application.service_acquire import place_label
         from utk_curio.backend.app.discovery.infrastructure import parquet_area
@@ -362,12 +363,12 @@ class DiscoveryAcquire:
         )
         if stage is not None:
             stage("Reading the file's index…")
-        parts = parquet_area.plan([remote], target.area, bound=bound, what=name)
+        parts = parquet_area.plan([remote], target.area, bound=bound, what=name, account=self._read_account())
         work = Path(tempfile.mkdtemp(prefix="area", dir=self._tmp_dir()))
         try:
             filename = safe_remote_filename(name, fallback="area.parquet")
             path = work / filename
-            rows = parquet_area.write(parts, path, stage=stage) if parts else 0
+            rows = parquet_area.write(parts, path, stage=stage, account=self._read_account()).rows
             if not rows:
                 raise DiscoveryError(f"{name} has nothing in {place}")
             sha256 = _sha256_of(path)
@@ -432,7 +433,7 @@ class DiscoveryAcquire:
         """
         from utk_curio.backend.app.discovery.application import gtfs
 
-        layers = gtfs.convert(_table_names(feed, holds_a_key), work, check=check)
+        layers = gtfs.convert(_table_names(feed, holds_a_key), work, check=check, account=self._read_account())
         # One group per download, never derived from content, so the same feed
         # downloaded again forms its own group.
         group_id = f"{GTFS_GROUP_ID_PREFIX}x{uuid.uuid4().hex[:8]}"

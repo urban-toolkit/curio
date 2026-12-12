@@ -149,8 +149,9 @@ ALLOWED = {
     ("backend/app/common/own_folders.py", "_never_served"): (
         1, "names exec-scratch, beside the shared data folder, through the module, among the folders /file/ never serves",
     ),
-    ("backend/app/datasets/install/carry.py", "_run_file_in"): (
-        2, "names a run's file in an account's media folder for its node, in the rows of that account's copy",
+    ("backend/app/datasets/install/carry.py", "_kept_folder"): (
+        1, "names the folder of the runs' folders in an account's media folder, for the read that points the "
+           "rows of that account's copy at its files",
     ),
     ("backend/app/discovery/application/cache_collection.py", "_held_cached"): (
         1, "names a cached file, and the folder below which a read takes it open",
@@ -225,6 +226,9 @@ ALLOWED = {
     ),
     ("sandbox/reads/__init__.py", "_read_in_a_child"): (
         1, "has a read's folder made, and names it for the read",
+    ),
+    ("sandbox/util/saved_rows.py", "path_in"): (
+        1, "names a run's file in an account's media folder for its node, in the rows of that account's copy",
     ),
 }
 

@@ -21,6 +21,10 @@ What each file says of itself is read by the read ``collection.probe``
 isolation is on, from the files the read takes open (:func:`described`). Its
 answer is taken as data, each detail checked for its type; this process
 decodes no file and builds no coordinate system from what a file names.
+
+A declared metadata table is read and joined onto the index by the read
+``discovery.metadata`` (``sandbox/reads/collection_index.py``), which writes
+the index (:func:`join_metadata`); this process reads none of the table.
 """
 
 from __future__ import annotations
@@ -42,6 +46,8 @@ from utk_curio.backend.app.discovery.application.scan import MatchedFile, Noted,
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest, ResourceSpec
 from utk_curio.backend.app.discovery.domain.templates import compile_template
+from utk_curio.sandbox.reads import collection_index
+from utk_curio.sandbox.reads.collection_index import BLOCK_ONLY_COLUMNS
 
 PROBE_WORKERS = 4
 
@@ -56,13 +62,12 @@ PROBE_BYTES = 64 * 1024
 #: A metadata table is read whole to be joined, so one is bounded.
 MAX_METADATA_BYTES = 256 * 1024 * 1024
 
+#: How much of a metadata table fetched from a bucket is written at a time.
+TABLE_CHUNK_BYTES = 1024 * 1024
+
 #: Names the index uses, in the order its columns appear.
 LEADING_COLUMNS = ("file_id", "relpath", "name", "ext", "kind")
 TRAILING_COLUMNS = ("bytes", "mtime", "probe_error")
-
-#: What a row holds for the collection's block alone, which the index does
-#: not keep: the coordinate system of a raster as a person reads it.
-BLOCK_ONLY_COLUMNS = ("crs_label",)
 
 
 class IndexError_(DiscoveryError):
@@ -168,8 +173,8 @@ def _probed(provider, files: list[MatchedFile], kinds: list[str], *, account) ->
     this process's own fetch of a file's first bytes meets an open that
     cannot be made now: out of open files or memory, or a bucket's mount
     gone (``reads.cannot_open_now``); and when the read inbox folder, or the
-    copy of those bytes it writes there, cannot be made or written, for any
-    reason (:func:`_not_copied`)."""
+    copy of those bytes it writes there, cannot be made or written, an
+    ``OSError`` whatever its number (:func:`_not_copied`)."""
     from utk_curio.sandbox.reads import ReadRefused, not_opened_now
 
     out: list[dict[str, Any]] = [{} for _ in files]
@@ -238,8 +243,8 @@ def _written(folder: Path, head: bytes) -> Path:
 def _not_copied(relpath: str, error: OSError):
     """The refusal of a read whose read inbox folder, or the copy of the
     first bytes of its file *relpath* written there (:func:`_written`),
-    this process could not make or write, meeting *error*: both are this
-    process's own, so any error says nothing of the file, 503
+    this process could not make or write, meeting *error*, an ``OSError``:
+    both are this process's own, so it says nothing of the file, 503
     ``runner-unavailable``, as a read whose folder the sandbox cannot make
     is refused. An open that cannot be made now says so
     (``reads.not_opened_now``)."""
@@ -455,18 +460,25 @@ def _number_frames(spec: ResourceSpec, rows: list[dict[str, Any]]) -> None:
 
 
 def join_metadata(
-    manifest: DiscoverySourceManifest, provider, spec: ResourceSpec, frame
-):
-    """Join the resource's declared metadata table onto its index.
+    manifest: DiscoverySourceManifest, provider, spec: ResourceSpec, frame, columns, dest: Path, *, account,
+) -> tuple[bool, dict[str, Any]] | None:
+    """Write the index *frame*, its *columns* in their order
+    (:func:`to_frame`), at *dest* with the resource's declared metadata
+    table joined on, by the read ``discovery.metadata`` made for *account*
+    (``reads.read``), which its caller names (:func:`_joined`). Returns
+    whether the index carries positions and what the collection's block says
+    of its rows (``collection_index.summary``); None, with nothing written,
+    for a resource that declares no table or whose table's listing finds no
+    file.
 
     The table's files are listed first, after the add's own scan. A listing
     the provider read short of the source (``scan.Noted``) would join the
     table in part: the add is refused, and says which limit the listing met,
-    as it does when its scan stops there."""
+    as it does when its scan stops there. Each file is read from where it is
+    on this machine, or fetched from the bucket into a folder beside *dest*
+    (:func:`_table_file`)."""
     if not spec.metadata:
-        return frame
-    import pandas as pd
-
+        return None
     template = compile_template(spec.metadata["path"], reserved=frozenset())
     on = spec.metadata.get("on") or "file_name"
     noted = Noted(provider)
@@ -480,79 +492,100 @@ def join_metadata(
         raise IndexError_(
             f"{spec.name}: the listing of its metadata table was cut short ({'; '.join(bounds_said(met))})"
         )
-    tables = []
-    for entry, values in found:
-        table = _read_metadata_table(spec, provider, entry)
-        for name, value in values.items():
-            table[name] = value
-        tables.append(table)
-    if not tables:
-        return frame
-    meta = pd.concat(tables, ignore_index=True)
-    left_key = "name" if on == "file_name" else on
-    if on not in meta.columns:
-        raise IndexError_(f"{spec.name}: the metadata table has no {on!r} column to join on")
-    shared = [
-        c.name for c in template.captures
-        if c.name in frame.columns and c.name != left_key
-    ]
-    meta = meta.rename(columns={on: left_key})
-    clash = {c: f"{c}_meta" for c in meta.columns if c in frame.columns and c not in shared + [left_key]}
-    meta = meta.rename(columns=clash)
-    for column in shared + [left_key]:
-        if column in meta.columns and column in frame.columns:
-            try:
-                meta[column] = meta[column].astype(frame[column].dtype)
-            except (TypeError, ValueError):
-                meta[column] = meta[column].astype(str)
-                frame[column] = frame[column].astype(str)
-    joined = frame.merge(meta.drop_duplicates(subset=shared + [left_key]), how="left", on=shared + [left_key])
-    # A telemetry table that says where each file was is where it was.
-    for lat, lon in (("lat", "lon"), ("latitude", "longitude")):
-        if lat in joined.columns and lon in joined.columns:
-            joined["gps_lat"] = joined.get("gps_lat", pd.Series(index=joined.index, dtype=float))
-            joined["gps_lon"] = joined.get("gps_lon", pd.Series(index=joined.index, dtype=float))
-            joined["gps_lat"] = joined["gps_lat"].fillna(joined[lat])
-            joined["gps_lon"] = joined["gps_lon"].fillna(joined[lon])
-            break
-    return joined
+    if not found:
+        return None
+    folder = dest.parent / "metadata"
+    folder.mkdir()
+    tables = [_table_file(spec, provider, entry, folder, index) for index, (entry, _values) in enumerate(found)]
+    unjoined = folder / "unjoined.parquet"
+    _write_unjoined(frame, unjoined)
+    return _joined(spec, template, on, found, [unjoined, *tables], columns, dest, account=account)
 
 
-def _read_metadata_table(spec: ResourceSpec, provider, entry):
-    """One metadata table, from the folder or fetched from the bucket: Parquet,
-    JSON, or CSV (UTF-8, else Windows-1252)."""
-    import io
-
-    import pandas as pd
-
+def _table_file(spec: ResourceSpec, provider, entry, folder: Path, index: int) -> Path:
+    """The metadata table *entry*, refused past :data:`MAX_METADATA_BYTES`
+    as listed: the file where it is on this machine, else fetched from the
+    bucket into *folder*, up to that size, and refused in words that name it
+    when the fetch fails."""
     if entry.size > MAX_METADATA_BYTES:
         raise IndexError_(
             f"{spec.name}: the metadata table {entry.relpath} is {entry.size:,} bytes; "
             f"one is joined only up to {MAX_METADATA_BYTES:,}"
         )
     local = provider.local_path(entry.relpath)
+    if local is not None:
+        return Path(local)
+    target = folder / f"table-{index:06d}{Path(entry.relpath).suffix.lower()}"
     try:
-        if local is not None:
-            data = Path(local).read_bytes()
-        else:
-            with provider.open(entry.relpath, max_bytes=MAX_METADATA_BYTES, ceiling=MAX_METADATA_BYTES) as handle:
-                data = handle.read()
+        with provider.open(
+            entry.relpath, max_bytes=MAX_METADATA_BYTES, ceiling=MAX_METADATA_BYTES,
+        ) as handle, target.open("wb") as out:
+            while chunk := handle.read(TABLE_CHUNK_BYTES):
+                out.write(chunk)
     except DiscoveryError as exc:
         raise IndexError_(f"{spec.name}: the metadata table {entry.relpath} could not be read ({exc})") from exc
-    ext = entry.relpath.rsplit(".", 1)[-1].lower() if "." in entry.relpath else ""
+    return target
+
+
+def _write_unjoined(frame, path: Path) -> None:
+    """*frame*, an index before its join, written at *path* as Parquet for
+    the read ``discovery.metadata``: each footprint as WKB, a row with none
+    as null."""
+    import shapely
+    from shapely.geometry.base import BaseGeometry
+
+    if "geometry" in frame.columns:
+        frame = frame.assign(geometry=[
+            shapely.to_wkb(shape) if isinstance(shape, BaseGeometry) else None for shape in frame["geometry"]
+        ])
+    frame.to_parquet(path, index=False)
+
+
+def _joined(spec: ResourceSpec, template, on: str, found, paths, columns, dest: Path, *, account):
+    """The read ``discovery.metadata`` of *paths*, the index before its join
+    and the tables *found* lists, made for *account* from a copy of each in
+    the read inbox when isolation is on (``reads.in_the_inbox``), which
+    writes the index at *dest*. A table that does not read, or tables with
+    no column to join on, raise :class:`IndexError_` in the read's words; a
+    read refused 503, one that cannot be made now, its read inbox folder or
+    copies among them, is raised as it is, since it says nothing of the
+    tables; any other failure of the read raises :class:`IndexError_`,
+    ``<resource>: its metadata table could not be joined (<the read's
+    words>)``. The read inbox folder goes once the read is done; one that
+    cannot be removed stays, and the log names it
+    (``reads.removal_logged``)."""
+    import shutil
+
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
+    from utk_curio.sandbox.reads.combine import capture_text
+
+    folder = None
     try:
-        if ext == "parquet":
-            return pd.read_parquet(io.BytesIO(data))
-        if ext == "json":
-            return pd.read_json(io.BytesIO(data))
-        try:
-            return pd.read_csv(io.BytesIO(data), encoding="utf-8-sig")
-        except UnicodeDecodeError:
-            return pd.read_csv(io.BytesIO(data), encoding="cp1252")
-    except Exception as exc:  # noqa: BLE001 - the reason is the answer
-        raise IndexError_(
-            f"{spec.name}: the metadata table {entry.relpath} could not be read ({exc})"[:400]
-        ) from exc
+        folder, copies = reads.in_the_inbox([[path] for path in paths])
+        answer = reads.read("discovery.metadata", copies, {
+            "name": spec.name,
+            "on": on,
+            "captures": [{"name": capture.name, "type": capture.type} for capture in template.captures],
+            "tables": [
+                {"relpath": entry.relpath, "values": {name: capture_text(value) for name, value in values.items()}}
+                for entry, values in found
+            ],
+            "columns": list(columns),
+            "kind": spec.kind,
+        }, into=dest, account=account)
+    except ReadRefused as exc:
+        if exc.status == 503:
+            raise
+        if exc.code in ("unreadable-table", "no-join-column"):
+            raise IndexError_(str(exc)) from exc
+        raise IndexError_(f"{spec.name}: its metadata table could not be joined ({exc})") from exc
+    except (ReadFailed, SandboxTransportError) as exc:
+        raise IndexError_(f"{spec.name}: its metadata table could not be joined ({exc})") from exc
+    finally:
+        if folder is not None:
+            shutil.rmtree(folder, onexc=reads.removal_logged)
+    return bool(answer["gps"]), dict(answer["summary"])
 
 
 def to_frame(spec: ResourceSpec, rows: list[dict[str, Any]]):
@@ -580,59 +613,9 @@ def to_frame(spec: ResourceSpec, rows: list[dict[str, Any]]):
 
 
 def write_index(spec: ResourceSpec, frame, columns, dest: Path) -> bool:
-    """Write the index; returns whether it carries positions."""
-    import geopandas as gpd
-    from shapely.geometry import Point
-
-    if "geometry" in frame.columns:
-        gdf = gpd.GeoDataFrame(frame[columns], geometry=frame["geometry"], crs=4326)
-        gdf.to_parquet(dest)
-        return bool(gdf.geometry.notna().any())
-    if {"gps_lat", "gps_lon"} <= set(frame.columns) and frame["gps_lat"].notna().any():
-        points = [
-            Point(lon, lat) if lat == lat and lon == lon and lat is not None and lon is not None else None
-            for lat, lon in zip(frame["gps_lat"], frame["gps_lon"])
-        ]
-        gdf = gpd.GeoDataFrame(frame[columns], geometry=points, crs=4326)
-        gdf.to_parquet(dest)
-        return True
-    frame[columns].to_parquet(dest, index=False)
-    return False
-
-
-def _crs_labels(frame) -> list[str]:
-    """The coordinate systems of the frame's rasters as a person reads them,
-    sorted: the label the read of each gave (``crs_label``), or for a row
-    with none, the text its ``crs`` holds, as it is. No coordinate system is
-    built here."""
-    if "crs" not in frame.columns:
-        return []
-    given = frame["crs_label"] if "crs_label" in frame.columns else [None] * len(frame)
-    labels = set()
-    for crs, label in zip(frame["crs"], given):
-        if isinstance(label, str) and label:
-            labels.add(label)
-        elif isinstance(crs, str) and crs:
-            labels.add(crs)
-    return sorted(labels)
-
-
-def _bounds(frame) -> list[float] | None:
-    """West, south, east and north of every footprint or position, in EPSG:4326."""
-    boxes: list[tuple[float, float, float, float]] = []
-    if "geometry" in frame.columns:
-        boxes = [g.bounds for g in frame["geometry"] if hasattr(g, "bounds") and not g.is_empty]
-    elif {"gps_lat", "gps_lon"} <= set(frame.columns):
-        points = frame[["gps_lon", "gps_lat"]].dropna()
-        boxes = [(x, y, x, y) for x, y in points.itertuples(index=False)]
-    if not boxes:
-        return None
-    return [
-        round(min(b[0] for b in boxes), 6),
-        round(min(b[1] for b in boxes), 6),
-        round(max(b[2] for b in boxes), 6),
-        round(max(b[3] for b in boxes), 6),
-    ]
+    """Write the index; returns whether it carries positions
+    (``collection_index.write_index``)."""
+    return collection_index.write_index(frame, columns, dest)
 
 
 def collection_block(
@@ -645,12 +628,27 @@ def collection_block(
     *,
     has_gps: bool,
 ) -> dict[str, Any]:
+    """The collection's block, with what its index's rows *frame* say
+    (``collection_index.summary``, :func:`collection_block_of`)."""
+    return collection_block_of(
+        manifest, spec, resource_id, selection, files, collection_index.summary(frame, spec.kind), has_gps=has_gps,
+    )
+
+
+def collection_block_of(
+    manifest: DiscoverySourceManifest,
+    spec: ResourceSpec,
+    resource_id: str,
+    selection,
+    files: list[MatchedFile],
+    summary: dict[str, Any],
+    *,
+    has_gps: bool,
+) -> dict[str, Any]:
+    """The collection's block, with *summary*, what its index's rows say
+    (``collection_index.summary``)."""
     from utk_curio.backend.app.discovery.application.scan import field_summary
 
-    counts: dict[str, int] = {}
-    for kind in frame["kind"]:
-        counts[kind] = counts.get(kind, 0) + 1
-    errors = int(frame["probe_error"].notna().sum()) if "probe_error" in frame.columns else 0
     block: dict[str, Any] = {
         "kind": spec.kind,
         "sourceId": manifest.dir_name,
@@ -662,11 +660,11 @@ def collection_block(
         "path": spec.path,
         "fields": list(spec.template.names) if spec.template else [],
         "fieldValues": field_summary(spec, files),
-        "counts": counts,
+        "counts": summary["counts"],
         "fileCount": len(files),
         "totalBytes": sum(f.size for f in files),
         "hasGps": has_gps,
-        "probeErrors": errors,
+        "probeErrors": summary["probeErrors"],
         "indexedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "fingerprint": fingerprint(files),
     }
@@ -678,14 +676,7 @@ def collection_block(
             block["chosenFiles"] = len(selection.files)
     if spec.fps:
         block["fps"] = spec.fps
-    if spec.kind == "frames" and "sequence" in frame.columns:
-        block["sequences"] = int(frame["sequence"].nunique())
-    if spec.kind == "audio" and "duration_s" in frame.columns and frame["duration_s"].notna().any():
-        block["totalSeconds"] = round(float(frame["duration_s"].fillna(0).sum()), 3)
-    labels = _crs_labels(frame)
-    if labels:
-        block["crs"] = labels[:8]
-    bounds = _bounds(frame)
-    if bounds is not None:
-        block["bounds"] = bounds
+    for key in ("sequences", "totalSeconds", "crs", "bounds"):
+        if key in summary:
+            block[key] = summary[key]
     return block

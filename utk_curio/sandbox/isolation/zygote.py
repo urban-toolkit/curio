@@ -174,10 +174,13 @@ def build_namespace_template():
     }
 
 
-#: What a read's child reads rasters and vector files with
+#: What a read's child reads rasters, vector files and Parquet files with
 #: (``sandbox/reads``), imported once here, so each child holds it from the
-#: fork instead of importing it again.
-READERS = ("rasterio", "rasterio.shutil", "pyogrio")
+#: fork instead of importing it again. Importing them after the namespace
+#: starts no thread, as ``test_isolation_zygote_duckdb.ReadersTest`` keeps
+#: it, which lets pyarrow's jemalloc background thread be, as
+#: ``test_isolation_linux.py`` does.
+READERS = ("rasterio", "rasterio.shutil", "pyogrio", "pyarrow.parquet", "pyarrow.dataset")
 
 
 def _import_readers():
@@ -463,8 +466,10 @@ class Zygote:
         every isolated run waited for it.
 
         ``pidfd_open`` needs Linux 5.3, and a seccomp profile may refuse it.
-        Where it fails, for any reason, the child is left to the poll, as
-        every child was before, and that is said once.
+        Where it fails, an ``OSError``, a Python without it among them, the
+        child is left to the poll, as every child was before, and that is said
+        once. A pidfd the select does not take is closed, and its child left
+        to the poll too.
         """
         import selectors
 

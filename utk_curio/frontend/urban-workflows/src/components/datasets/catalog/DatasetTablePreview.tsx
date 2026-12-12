@@ -74,6 +74,9 @@ export const DatasetTablePreview: React.FC<DatasetTablePreviewProps> = ({
     ?? dataset.featureCount
     ?? dataset.rowCount
     ?? 0;
+  // The rows of what the preview reads of a file that holds more, its import
+  // having counted none: the least it holds.
+  const totalAtLeast = preview?.totalAtLeast === true;
   const displayOffset = preview?.offset ?? offset;
   const rowCount = preview?.rows.length ?? 0;
   const startRow = totalRows === 0 ? 0 : displayOffset + 1;
@@ -85,8 +88,23 @@ export const DatasetTablePreview: React.FC<DatasetTablePreviewProps> = ({
     ? `${partCount} ${partCount === 1 ? "part" : "parts"}`
     : totalRows === 0
       ? "No rows to preview"
-      : `Showing rows ${startRow}-${endRow} of ${formatTotal(totalRows)}`;
+      : `Showing rows ${startRow}-${endRow} of ${totalAtLeast ? "at least " : ""}${formatTotal(totalRows)}`;
   const showTable = preview != null && !preview.unsupported && !error && !isBundle;
+  // A page past what the preview reads of a file (a CSV file's first 64 MiB)
+  // says so instead of showing rows, and keeps its pages, to go back.
+  const pagesBesideWords = !isInitialLoad && preview?.unsupported === true && !isBundle && displayOffset > 0;
+  const pagination = (
+    <PreviewPagination
+      page={page}
+      totalPages={totalPages}
+      totalRows={totalRows}
+      totalAtLeast={totalAtLeast}
+      startRow={startRow}
+      endRow={endRow}
+      disabled={isRefreshing}
+      onPageChange={setPage}
+    />
+  );
 
   return (
     <section className={styles.panel}>
@@ -99,6 +117,7 @@ export const DatasetTablePreview: React.FC<DatasetTablePreviewProps> = ({
       {!isInitialLoad && preview?.unsupported && !isBundle ? (
         <div className={styles.state}>{preview.message || "Preview is not available for this dataset yet."}</div>
       ) : null}
+      {pagesBesideWords ? pagination : null}
 
       {!isInitialLoad && isBundle && preview ? (
         <DatasetBundlePreview
@@ -123,15 +142,7 @@ export const DatasetTablePreview: React.FC<DatasetTablePreviewProps> = ({
             />
           </div>
 
-          <PreviewPagination
-            page={page}
-            totalPages={totalPages}
-            totalRows={totalRows}
-            startRow={startRow}
-            endRow={endRow}
-            disabled={isRefreshing}
-            onPageChange={setPage}
-          />
+          {pagination}
           {error ? <div className={styles.inlineError}>{error}</div> : null}
         </>
       ) : null}
