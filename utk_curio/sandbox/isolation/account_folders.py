@@ -837,7 +837,9 @@ def open_run_folders(shared_data_dir, key, uid, names, *, most=RUN_FOLDER_ENTRIE
     and a folder in one that no walk takes, deeper than
     ``exec_folders.DEPTH`` or on another filesystem: what it did not open is
     counted, so the look's account waits
-    (``test_a_look_that_cannot_open_a_whole_runs_folder_leaves_its_account_waiting``).
+    (``test_a_look_that_cannot_open_a_whole_runs_folder_leaves_its_account_waiting``),
+    and for such a folder, which no later call opens either, it waits at
+    every look.
     How many entries it opened; None when the account's folder is there but
     could not be opened, which the sweep counts but for a link there or a
     folder not handed over yet."""
@@ -882,8 +884,8 @@ def _open_below(sweep, folder, uid, budget) -> int:
     status shows open already, the account's with its group and its mode,
     costs nothing, so a later call opens what an earlier one left. Once it
     is spent, below zero, it opens no more. A folder no walk takes, which
-    the sweep does not count, is counted here, as it is not opened. How many
-    it opened."""
+    the sweep does not count, is counted here, as it is not opened, by this
+    call or any later one. How many it opened."""
     opened = 0
     with contextlib.closing(sweep.statuses(folder)) as listing:
         for name, status in listing:

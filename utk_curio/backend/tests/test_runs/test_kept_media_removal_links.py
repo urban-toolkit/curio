@@ -1017,6 +1017,29 @@ def test_each_removal_counts_a_runs_folder_it_cannot_remove_whole_and_goes_on(co
     assert warned == [(1,)], f"the removal's log did not say once that it could not remove one thing: {warned}"
 
 
+def test_a_runs_folder_removed_with_a_sweep_of_its_own_logs_what_it_could_not_remove(confined, monkeypatch):
+    """A run's folder that no output names, holding a folder with a file in
+    it that cannot be removed, refused, removed as a failed run's own folder
+    goes, by a removal that makes its own sweep (``node_exec``,
+    ``runs/viewer.py``): the folder stays as the removal left it, holding
+    that file alone, and the log says once that it could not read or remove
+    one thing."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    own = _an_old_run(_media(), "kept", RUN)
+    (own / "frames").mkdir()
+    (own / "frames" / STUCK).write_bytes(b"stays")
+    met = folder_links.cannot_remove(monkeypatch, STUCK, within=own / "frames")
+    warned = []
+    monkeypatch.setattr(media_dirs.log, "warning", lambda message, *args: warned.append(args))
+
+    media_dirs.forget_kept(KEY, [RUN])
+
+    assert met, "the removal met no file it could not remove"
+    assert set(snapshot(own)) == {".", "frames", os.path.join("frames", STUCK)}, snapshot(own)
+    assert warned == [(1,)], f"the removal's log did not say once that it could not remove one thing: {warned}"
+
+
 def test_the_thumbnails_sweep_goes_on_past_a_run_it_cannot_look_up(confined, monkeypatch):
     """Two accounts hold the thumbnails of a run whose folder is gone, the
     first listed before the second. Swept while the first account's run

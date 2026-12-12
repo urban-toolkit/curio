@@ -447,10 +447,14 @@ def _store_folders(user_key: str, prefix: str, sweep, links=None, held=False) ->
     (:func:`_records_in`, with *held*) and each record. None when it could
     not read one of those, which *sweep* counts, or found a link where one
     of them belongs, or anything else no read follows; with *links*, a
-    list, what no read follows goes there instead, and the read goes on
-    (:func:`_not_followed`). A record that does not read as a record names
-    none, and the log says so. No folder for a key that names no account's
-    store, nor for a store with no datasets."""
+    list, what no read follows goes there instead, named where it is, the
+    store's folder or its folder of datasets, and the read goes on
+    (:func:`_not_followed`,
+    ``test_a_link_where_an_accounts_folder_of_datasets_belongs_is_named_where_it_is``).
+    A record that does not read as a record names none, and the log says
+    so. No folder for a key that names no account's store, nor for a store
+    with no datasets."""
+    import os
     import stat
 
     from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
@@ -468,11 +472,16 @@ def _store_folders(user_key: str, prefix: str, sweep, links=None, held=False) ->
         return set() if stores is exec_folders.GONE else None
     with stores:
         datasets = sweep.reached(stores, [key, "datasets"])
+        if datasets is exec_folders.NOT_READ and sweep.unread[0] == before:
+            # Not counted: a link, or anything else no read follows, where the
+            # store or its folder of datasets belongs, named where it is.
+            store = sweep.status(stores, key)
+            where = stores.at(key)
+            if store and stat.S_ISDIR(store.st_mode):
+                where = os.path.join(where, "datasets")
+            return set() if sweep.unread[0] == before and _not_followed(links, where) else None
     if not datasets:
-        if datasets is exec_folders.GONE:
-            return set()
-        # Not counted: a link where the store or its folder of datasets belongs.
-        return set() if sweep.unread[0] == before and _not_followed(links, stores.at(key)) else None
+        return set() if datasets is exec_folders.GONE else None
     found: set[str] = set()
     whole = True
     with datasets:

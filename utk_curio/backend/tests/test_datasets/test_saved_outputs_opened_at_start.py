@@ -490,6 +490,29 @@ def test_an_accounts_folder_that_is_a_link_is_named_once_and_nothing_is_opened_t
     assert media_grants.NOT_A_FOLDER in caplog.text, caplog.text
 
 
+def test_a_link_where_an_accounts_folder_of_datasets_belongs_is_named_where_it_is(saved_before, tmp_path, caplog):
+    """An account's folder is its own, with a run's folder its saved outputs
+    record, but its store's folder of datasets is moved elsewhere and a
+    link to it is where it belongs. The start's look follows nothing through
+    the link, so it opens nothing, and the log names the link once, where it
+    is, the store's folder of datasets, not the store's folder that holds
+    it."""
+    from utk_curio.backend.app.common.user_storage import users_base
+    from utk_curio.backend.app.datasets.install import media_grants
+
+    link = users_base() / "41" / "datasets"
+    moved = tmp_path / "elsewhere-datasets"
+    os.rename(link, moved)
+    link.symlink_to(moved, target_is_directory=True)
+
+    with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        assert media_grants.open_saved_outputs(wait=0) is True
+
+    assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o700), "a look opened a folder through a link"
+    assert caplog.text.count(str(link)) == 1, caplog.text
+    assert "The store of the account 41 holds 1 link(s)" in caplog.text, caplog.text
+
+
 def test_an_account_that_still_waits_is_walked_again_less_and_less_often(saved_before, monkeypatch):
     """An account's folder is its own, with a run's folder its saved outputs
     record that cannot be opened now, out of open files. The start's look

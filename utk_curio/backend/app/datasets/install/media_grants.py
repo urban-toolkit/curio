@@ -50,8 +50,9 @@ WAIT_FOR_HAND_OVER = 24 * 60 * 60
 LOOK_EVERY = 2.0
 
 #: The longest, in seconds, the looks of one :func:`open_saved_outputs`
-#: wait before they walk again an account that still waits once a look read
-#: its records and opened what it could of its runs' folders (:class:`_Later`).
+#: wait before they walk again an account that still waits once a look
+#: walked it, as its records could not all be read or it opened only what
+#: it could of its runs' folders (:class:`_Later`).
 WALK_AGAIN_AT_MOST = 10 * 60
 
 #: Why an account's runs' folders are not opened yet while its folder is
@@ -71,10 +72,12 @@ RECORDS_NOT_READ = "the records of its saved outputs could not all be read"
 #: Why an account's runs' folders are not all opened yet while its folder,
 #: or one of the runs' folders its saved outputs record, or a folder or a
 #: file in one, cannot be opened or changed now, or one holds more than a
-#: look opens (``account_folders.open_run_folders``), in the log's words.
+#: look opens, or a folder no look opens, deeper than a look goes or on
+#: another filesystem, which keeps the account waiting at every look
+#: (``account_folders.open_run_folders``), in the log's words.
 RUNS_NOT_OPENED = (
-    "the runs' folders its saved outputs record could not all be opened: one could not be opened now, or holds "
-    "more than a look opens"
+    "the runs' folders its saved outputs record could not all be opened: one could not be opened now, holds "
+    "more than a look opens, or holds a folder deeper than a look goes or on another filesystem"
 )
 
 #: The most accounts one line of the log names.
@@ -211,10 +214,11 @@ def open_saved_outputs(*, wait=WAIT_FOR_HAND_OVER, look_every=LOOK_EVERY, clock=
     a look could not read all it went through, for up to *wait* seconds, and
     then names in the log each account that still waits, and why, and how
     many things the last look could not read. An account that still waits
-    once a look read its records and opened what it could of its runs'
-    folders is walked again *look_every* seconds later, then twice as long
-    after each walk as after the one before, up to
-    :data:`WALK_AGAIN_AT_MOST` seconds (:class:`_Later`). None where each
+    once a look walked it, as its saved outputs' records could not all be
+    read (:data:`RECORDS_NOT_READ`) or it opened only what it could of its
+    runs' folders (:data:`RUNS_NOT_OPENED`), is walked again *look_every*
+    seconds later, then twice as long after each walk as after the one
+    before, up to :data:`WALK_AGAIN_AT_MOST` seconds (:class:`_Later`). None where each
     account does not run as a system account of its own; else whether no
     account waits and the last look read all it went through."""
     from utk_curio.sandbox.isolation import exec_folders
@@ -236,8 +240,9 @@ def open_saved_outputs(*, wait=WAIT_FOR_HAND_OVER, look_every=LOOK_EVERY, clock=
 
 class _Later:
     """When the looks of one :func:`open_saved_outputs` walk again an
-    account that still waits once a look read its records and opened what
-    it could of its runs' folders: *every* seconds after that first walk,
+    account that still waits once a look walked it, as its saved outputs'
+    records could not all be read or it opened only what it could of its
+    runs' folders: *every* seconds after that first walk,
     then twice as long after each walk as after the one before, up to
     :data:`WALK_AGAIN_AT_MOST` seconds
     (``test_an_account_that_still_waits_is_walked_again_less_and_less_often``)."""
@@ -283,7 +288,8 @@ def _look(*, later=None, now=0.0) -> tuple:
     does one whose records it cannot read whole (:data:`RECORDS_NOT_READ`),
     and one whose folder, or one of whose runs' folders, or a folder or a
     file in one, it cannot open or change, or one of whose runs' folders
-    holds more than it opens, once it opened the others
+    holds more than it opens, or a folder no look opens, deeper than a look
+    goes or on another filesystem, once it opened the others
     (:data:`RUNS_NOT_OPENED`,
     ``test_a_look_goes_on_past_a_runs_folder_it_cannot_open``,
     ``test_a_look_that_cannot_open_a_whole_runs_folder_leaves_its_account_waiting``).

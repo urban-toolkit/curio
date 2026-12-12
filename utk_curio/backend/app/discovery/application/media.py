@@ -381,16 +381,18 @@ def _run_folder_candidates(service, kept: str) -> list[tuple[str, tuple[str, ...
 
 
 #: Why an invited editor's read through a dataflow cannot be served now
-#: when the records of its owner's saved outputs could not all be read and
-#: none read names the file's run's folder (:func:`_owners_store_through`).
-RECORDS_NOT_READ = "the records of the dataflow's saved outputs could not all be read"
+#: when the records of its owner's saved outputs, and of the other datasets
+#: it lists from her store (:func:`_listed_folders`), could not all be read
+#: and none read names the file's run's folder (:func:`_owners_store_through`).
+RECORDS_NOT_READ = "the records of the dataflow's datasets in its owner's store could not all be read"
 
 #: Why an invited editor's read through a dataflow is refused when none of
-#: the records of its owner's saved outputs read names the file's run's
-#: folder and one of them is what no read follows (:class:`RecordsNotFollowed`).
+#: the records of its owner's saved outputs, and of the other datasets it
+#: lists from her store, read names the file's run's folder and one of them
+#: is what no read follows (:class:`RecordsNotFollowed`).
 RECORDS_NOT_FOLLOWED = (
-    "a record of the dataflow's saved outputs was not read: it is a link, is reached through one, is not a "
-    "regular file, or lies on another filesystem or deeper than a read goes"
+    "a record of the dataflow's datasets in its owner's store was not read: it is a link, is reached through "
+    "one, is not a regular file, or lies on another filesystem or deeper than a read goes"
 )
 
 

@@ -46,12 +46,15 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import logging
 import os
 import stat
 from pathlib import Path
 
 from utk_curio.backend.app.common.safe_paths import PathTraversalError, validate_component
 from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
+
+log = logging.getLogger(__name__)
 
 
 def isolation_on() -> bool:
@@ -463,7 +466,11 @@ def forget_kept(user_key: str, names, *, sweep=None) -> None:
     (``test_the_removal_of_runs_folders_goes_on_past_a_hosted_guest_it_cannot_read``,
     ``test_each_removal_counts_a_runs_folder_it_cannot_remove_whole_and_goes_on``).
     The thumbnails of each name go from each collection's folder of
-    thumbnails it reads, whether or not its run's folder was read."""
+    thumbnails it reads, whether or not its run's folder was read. With a
+    sweep of its own, as a failed run's folder goes (``node_exec``,
+    ``runs/viewer.py``), the log says how many things it could not read or
+    remove, when it could not read or remove all
+    (``test_a_runs_folder_removed_with_a_sweep_of_its_own_logs_what_it_could_not_remove``)."""
     from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
 
@@ -471,7 +478,8 @@ def forget_kept(user_key: str, names, *, sweep=None) -> None:
     if not wanted:
         return
     key = user_key_segment(user_key)
-    sweep = exec_folders.Sweep() if sweep is None else sweep
+    own = sweep is None
+    sweep = exec_folders.Sweep() if own else sweep
     media = sweep.opened(media_folder, key)
     if media:
         with media, contextlib.closing(_homes(sweep, media)) as homes:
@@ -482,21 +490,24 @@ def forget_kept(user_key: str, names, *, sweep=None) -> None:
                 with runs:
                     for name in wanted:
                         sweep.removed(runs, name)
+    # No stores yet, no thumbnails, or a folder on the way not read: no
+    # thumbnails go.
     stores = sweep.opened(exec_folders.open_base, users_base())
-    if not stores:
-        return  # no stores yet, or their folder is not read: no thumbnails go
-    with stores:
-        cache = sweep.reached(stores, [key, "media-cache"])
-    if not cache:
-        return  # no thumbnails, or their folder is not read
-    with cache:
-        for dataset in sweep.folder_names(cache):
-            folder = sweep.reached(cache, [dataset])
-            if not folder:
-                continue  # gone, or not read: its thumbnails stay
-            with folder:
-                for name in wanted:
-                    sweep.removed(folder, name)
+    if stores:
+        with stores:
+            cache = sweep.reached(stores, [key, "media-cache"])
+        if cache:
+            with cache:
+                for dataset in sweep.folder_names(cache):
+                    folder = sweep.reached(cache, [dataset])
+                    if not folder:
+                        continue  # gone, or not read: its thumbnails stay
+                    with folder:
+                        for name in wanted:
+                            sweep.removed(folder, name)
+    if own and sweep.unread[0]:
+        log.warning("The removal of runs' folders no output names could not read or remove %d folder(s) or "
+                    "file(s), and kept what it did not read or remove", sweep.unread[0])
 
 
 def _accounts(sweep) -> list[str]:
