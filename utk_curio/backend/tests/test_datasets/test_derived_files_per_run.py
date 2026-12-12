@@ -734,7 +734,7 @@ def test_an_invited_editors_read_through_her_dataflow_answers_503_while_her_reco
 
     assert met, "bob's read never read alice's record"
     assert (opened.status_code, drawn.status_code) == (503, 503), (
-        opened.get_data(as_text=True)[:300], drawn.get_data(as_text=True)[:300],
+        opened.status_code, opened.get_data()[:300], drawn.status_code, drawn.get_data()[:300],
     )
     assert opened.get_json() == {"error": f"This file cannot be opened now: {media.RECORDS_NOT_READ}"}
     assert drawn.get_json() == {"error": f"This file cannot be drawn now: {media.RECORDS_NOT_READ}"}
