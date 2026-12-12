@@ -39,7 +39,9 @@ def _runs_out_of_memory(how):
     ``ArrowMemoryError``, a ``MemoryError`` too; ``while-handling-one``,
     another error, raised while a ``MemoryError`` was handled; ``enomem``,
     an ``OSError`` that carries ``ENOMEM``, as an open or a map past that
-    cap raises it with its number."""
+    cap raises it with its number; ``gdal``, GDAL's own
+    ``CPLE_OutOfMemoryError``, which pyogrio raises an error of its own
+    while handling."""
     def read(*_args, **_kwargs):
         if how == "python":
             raise MemoryError()
@@ -49,6 +51,14 @@ def _runs_out_of_memory(how):
             raise pyarrow.ArrowMemoryError("malloc of size 1048576 failed")
         if how == "enomem":
             raise OSError(errno.ENOMEM, os.strerror(errno.ENOMEM))
+        if how == "gdal":
+            from pyogrio._err import CPLE_OutOfMemoryError
+            from pyogrio.errors import DataLayerError
+
+            try:
+                raise CPLE_OutOfMemoryError(3, 2, "Out of memory allocating 1048576 bytes")
+            except CPLE_OutOfMemoryError as gdals:
+                raise DataLayerError(str(gdals)) from None
         try:
             raise MemoryError()
         except MemoryError:
@@ -103,3 +113,106 @@ def test_a_reads_open_out_of_memory_is_refused_503_marked_as_out_of_memory(tmp_p
         "message": f"rows.json could not be opened now: {os.strerror(number)}",
         "meta": {"outOfMemory": True} if marked else None,
     }, refused
+
+
+#: What a read whose kind ran out of memory as it ran says
+#: (``reads.refusal_of``).
+PAST_A_READS_MEMORY = "This read needed more memory than a read may use."
+
+#: A JavaScript node's result line of another layout than its wrapper writes,
+#: which the read ``js.result`` parses.
+RESULT_LINE = b'{"value": [1, 2], "success": true, "logs": []}'
+
+
+@pytest.mark.parametrize("how", ["python", "arrow", "while-handling-one", "gdal"])
+def test_a_read_whose_kind_runs_out_of_memory_is_refused_503_in_words_that_say_it_passed_a_reads_memory(
+    tmp_path, how,
+):
+    """A read whose kind runs out of memory as *how* says, otherwise than
+    by an ``ENOMEM`` raised with its number, is refused 503
+    ``runner-unavailable``, as an import's layer that ran out of memory is
+    (``imports._out_of_memory``), in words that say it needed more memory
+    than a read may use, its ``meta`` marked (``reads.refusal_of``)."""
+    from utk_curio.sandbox import reads
+
+    with pytest.raises(Exception) as raised:
+        _runs_out_of_memory(how)()
+
+    assert reads.refusal_of(raised.value, [str(tmp_path)]) == {
+        "status": 503, "code": "runner-unavailable", "message": PAST_A_READS_MEMORY, "meta": {"outOfMemory": True},
+    }
+
+
+def _json_that_runs_out_of_memory():
+    """The ``json`` module as the reads' kinds hold it, whose ``load`` runs
+    out of memory, as a parse past a read's address-space cap does."""
+    import json
+
+    class RunsOutOfMemory:
+        def __getattr__(self, name):
+            return getattr(json, name)
+
+        @staticmethod
+        def load(*_args, **_kwargs):
+            raise MemoryError()
+
+    return RunsOutOfMemory()
+
+
+def test_a_result_lines_read_that_runs_out_of_memory_is_refused_503_in_words(workspace, monkeypatch):
+    """With isolation off, the read ``js.result`` of a JavaScript node's
+    result line, whose parse runs out of memory, is refused 503 in words
+    that say it needed more memory than a read may use, its ``meta``
+    marked."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import kinds
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+    monkeypatch.setattr(kinds, "json", _json_that_runs_out_of_memory())
+
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("js.result", [reads.bytes_file(RESULT_LINE)], {})
+
+    assert (refused.value.status, refused.value.code, str(refused.value), refused.value.meta) == (
+        503, "runner-unavailable", PAST_A_READS_MEMORY, {"outOfMemory": True},
+    )
+
+
+def test_a_result_lines_read_whose_process_runs_out_of_memory_is_refused_503_in_words(workspace, monkeypatch):
+    """With isolation on, the read ``js.result`` whose process runs out of
+    memory as it parses the line writes a result that says so, and the read
+    is refused 503 in those words, its ``meta`` marked. The read's process
+    runs here, as the zygote's child does once confined, and the status it
+    exits with is the one the zygote reports."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.isolation import child, runner, supervisor
+    from utk_curio.sandbox.reads import kinds
+
+    statuses = []
+
+    def exited(status):
+        statuses.append(status)
+        raise SystemExit(status)
+
+    def run(self, request, *, wall_timeout, descriptors=()):
+        with pytest.raises(SystemExit):
+            child.main(request, dict)
+        return statuses[0], None, False
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+    monkeypatch.setenv("GDAL_CACHEMAX", str(reads.GDAL_CACHE_MB))
+    monkeypatch.setattr(child, "confine", lambda **_kwargs: None)
+    monkeypatch.setattr(child, "point_numba_at_scratch", lambda _folder: None)
+    monkeypatch.setattr(kinds, "json", _json_that_runs_out_of_memory())
+    monkeypatch.setattr(os, "_exit", exited)
+    monkeypatch.setattr(supervisor.ZygoteClient, "run", run)
+    config = runner.IsolationConfig(socket_path=str(workspace / "exec.sock"), limits={}, wall_timeout=5)
+
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("js.result", [reads.bytes_file(RESULT_LINE)], {}, isolation=config)
+
+    assert (statuses, refused.value.status, refused.value.code, str(refused.value), refused.value.meta) == (
+        [0], 503, "runner-unavailable", PAST_A_READS_MEMORY, {"outOfMemory": True},
+    )
