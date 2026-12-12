@@ -464,6 +464,11 @@ def give_way_to_the_image(user_key: str) -> list[str]:
     take-backs left gets no entry, since a package asks for the library, and
     a take-back takes out only what nothing asks for (``test_left_behind.py``'s
     ``test_a_give_way_leaves_a_copy_whose_record_does_not_read_and_says_so``).
+    A copy with no RECORD at all, which ``pip uninstall`` refuses too, loses
+    its metadata alone (``pip_runner._remove_one_distribution``): its files
+    stay in front of the image's, so it is not among the names taken out
+    either, and a warning names it (``test_left_behind.py``'s
+    ``test_a_give_way_names_a_copy_with_no_record_as_not_taken_out``).
 
     A lock owner (memo dev/99): the account's store is walked under its seed
     lock, as :func:`not_asked_for` walks it, and the lock covers the walk
@@ -496,11 +501,17 @@ def give_way_to_the_image(user_key: str) -> list[str]:
             return []
         own = [split_lib_spec(spec)[0] for spec in _load_raw(user_key)["python"]]
         names = packages_pip_runner.copies_this_interpreter_meets(declared, str(overlay), keep=own)
-        unread = packages_pip_runner.uninstall_python_deps_from_target(names, str(overlay)).unread if names else []
-    if unread:
+        if not names:
+            return []
+        report = packages_pip_runner.uninstall_python_deps_from_target(names, str(overlay))
+    if report.unread:
         log.warning("Left %s in account %s's node libraries, in front of the image's copies: the list of their "
-                    "files could not be read, and the next give-way tries again", unread, user_key)
-    names = [name for name in names if name not in unread]
+                    "files could not be read, and the next give-way tries again", report.unread, user_key)
+    files_stay = [name for name in names if name not in report.removed and name not in report.unread]
+    if files_stay:
+        log.warning("Left the files of %s in account %s's node libraries, in front of the image's copies: with no "
+                    "list of their files, only their metadata went", files_stay, user_key)
+    names = [name for name in names if name in report.removed]
     if names:
         log.info("Took %s out of account %s's node libraries: the image's copies meet every range", names, user_key)
     return names

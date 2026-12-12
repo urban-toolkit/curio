@@ -21,7 +21,9 @@ take-back at the same place, or the next start
 - A take-back that finds a library in the account's tree with a RECORD it
   cannot read leaves the library as it was, and its entry in the record:
   the next take-back there takes it out once its RECORD reads. A give-way
-  to the image leaves such a copy too, and names it as left.
+  to the image leaves such a copy too, and names it as left. A copy with no
+  RECORD loses its metadata alone, and a give-way does not name it as taken
+  out.
 - A take-back that cannot tell what nothing asks for, since a package of
   the account's or its own list does not read, or, without isolation, the
   record of what Curio's pip installed does not, takes nothing back: the
@@ -626,6 +628,33 @@ class TestALibraryWhoseRecordCannotBeRead:
         assert libraries.give_way_to_the_image(user_key) == [LIBRARY]
         assert not dist_info.exists() and not (tree / "curio_left_probe.py").exists(), (
             f"the next give-way did not take out {LIBRARY}, whose RECORD reads by then")
+
+
+class TestACopyWithNoRecord:
+    """A copy in the account's tree with no RECORD, as pip leaves one it was
+    stopped in the middle of, loses its metadata alone when it is taken out,
+    as ``pip uninstall`` would refuse it
+    (``pip_runner._remove_one_distribution``): its files stay."""
+
+    def test_a_give_way_names_a_copy_with_no_record_as_not_taken_out(
+        self, isolated, launch_tree, install_package, manifest_dict, monkeypatch, caplog,
+    ):
+        """Its files stay in front of the image's copy, so the give-way
+        does not name it among the copies taken out, and a warning says
+        so."""
+        user_key = "7"
+        install_package(user_key, manifest_dict(PROBE, python_deps={LIBRARY: ">=1.0"}))
+        dist_info = _a_copy_in_the_tree_of(user_key)
+        (dist_info / "RECORD").unlink()
+        tree = rt.user_node_overlay_dir(user_key)
+        _the_image_holds(monkeypatch, LIBRARY, "2.0")
+
+        with caplog.at_level("WARNING"):
+            taken_out = libraries.give_way_to_the_image(user_key)
+
+        assert taken_out == [], f"the give-way names {taken_out} as taken out, and its files are in the tree"
+        assert (tree / "curio_left_probe.py").exists()
+        assert f"Left the files of ['{LIBRARY}'] in account {user_key}'s node libraries" in caplog.text, caplog.text
 
 
 class TestAnOverlayATakeBackLeft:
