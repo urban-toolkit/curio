@@ -522,14 +522,18 @@ def install_computed_bundle_for_node(
     # name, then its bundle.json and the manifest name it, and only then do
     # the old output's files go. An install that fails before then takes
     # back what it wrote that the folder did not hold (``take_back``,
-    # test_an_install_that_fails_takes_back_the_parts_it_wrote).
+    # test_an_install_that_fails_takes_back_the_parts_it_wrote). A part of
+    # the old bundle's name, in the folder a held bundle of the same artifact
+    # names, and the bundle.json are written under names of their own and
+    # moved over the old ones once the install has succeeded
+    # (``take_back.Written.beside``,
+    # test_a_bundle_whose_manifest_fails_keeps_the_old_bundle_as_it_was).
     with output_install_lock(dest):
         parts_dir = dest / "data" / "parts" / parts_folder
         with taken_back_if_it_fails(dest) as written:
             for part, filename in part_files:
-                dest_file = parts_dir / filename
+                dest_file = written.beside(parts_dir / filename, _decode_sidecar_path, media_records.record_path)
                 source = part.source_path
-                written.note(dest_file)
 
                 if source is not None and source.is_file():
                     if source.name.endswith(".json.zlib"):
@@ -566,12 +570,7 @@ def install_computed_bundle_for_node(
 
             bundle_path = dest / "data" / "bundle.json"
             bundle_text = json.dumps(bundle_spec, indent=2)
-            replaces = not written.note(bundle_path)
-            write_whole(bundle_path, lambda f: f.write_text(bundle_text, encoding="utf-8"))
-            # The old bundle's bundle.json, written over, names the new parts:
-            # the folder holds the new output from here on
-            # (test_a_bundle_whose_manifest_fails_after_its_bundle_json_names_its_parts_keeps_them).
-            written.named = replaces
+            write_whole(written.beside(bundle_path), lambda f: f.write_text(bundle_text, encoding="utf-8"))
 
             replace_manifest(manifest_obj, dest)
         try:

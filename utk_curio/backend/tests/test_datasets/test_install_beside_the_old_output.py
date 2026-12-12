@@ -11,7 +11,9 @@ Now the new output's files go in beside the old one's, the manifest is then
 replaced to name them, and only then do the old output's files go. A reader
 finds the whole old output or the whole new one, and an install that fails
 leaves the old one as it was, and takes back what it wrote beside it
-(``take_back.taken_back_if_it_fails``).
+(``take_back.taken_back_if_it_fails``). A file of the old output's name, a
+data file, a bundle's part or its bundle.json, is written under a name of its
+own and moved over the old one only once the install has succeeded.
 
 Artifacts are written through the real ``save_to_duckdb``, as node runs write
 them.
@@ -36,6 +38,17 @@ from utk_curio.sandbox.util.catalog_helpers import files_read_beside, listed_bun
 USER = "1"
 DATAFLOW = "df-beside"
 NODE = "py-1"
+
+#: The data file's name an output of the old one's name has each time.
+SAME_NAME = "output.parquet"
+
+#: The names of two runs' folders (``media_dirs.kept_media_name``).
+RUN = "k" + "0123456789abcdef" * 2
+OTHER_RUN = "k" + "fedcba9876543210" * 2
+
+#: The decode sidecars of the old output of that name and of a new one.
+OLD_SIDECAR = json.dumps({"frame_metadata": {"name": "old frames"}})
+NEW_SIDECAR = json.dumps({"frame_metadata": {"name": "new frames"}})
 
 
 def _install(art_id: str, data_type: str):
@@ -95,6 +108,33 @@ def _table(n: int) -> str:
 
 def _pair(n: int) -> str:
     return store_sandbox_artifact((pd.DataFrame({"a": [n]}), pd.DataFrame({"b": [n, n]})))
+
+
+def _parquet(frame: pd.DataFrame) -> bytes:
+    import io
+
+    buffer = io.BytesIO()
+    frame.to_parquet(buffer, index=False)
+    return buffer.getvalue()
+
+
+def _rows_naming(run: str) -> bytes:
+    """A table whose one row names a file of the run's folder *run*, as a
+    frame a node derived does."""
+    url = f"/api/datasets/ds-1/media/0123456789abcdef@1000?variant=original&kept={run}"
+    return _parquet(pd.DataFrame({"frame": [url]}))
+
+
+def _install_named(file_bytes: bytes, decode_sidecar: str | None):
+    """Install *file_bytes* as the node's output, its data file named
+    :data:`SAME_NAME`, as a save names it each time."""
+    return installer_module.install_computed_file_for_node(
+        USER, file_bytes, SAME_NAME, "parquet", node_id=NODE, dataflow_id=DATAFLOW, decode_sidecar=decode_sidecar,
+    )
+
+
+def _full_disk(*_args, **_kwargs):
+    raise OSError(28, "No space left on device")
 
 
 def _record_readers(monkeypatch, module, name: str, seen: list) -> None:
@@ -279,25 +319,84 @@ def test_an_install_that_cannot_take_back_what_it_wrote_counts_it_and_the_next_i
     assert not any(file.exists() for file in left), left
 
 
-def test_a_bundle_whose_manifest_fails_after_its_bundle_json_names_its_parts_keeps_them(app, monkeypatch):
-    """A new bundle goes in beside an old one, and its bundle.json, written
-    over the old one's, names its parts; then the disk fills as its manifest
-    is written. The install fails, and its parts stay: from that write on,
-    the folder holds the new bundle, whole."""
-    _install(_pair(1), "outputs")
+@pytest.mark.parametrize("step", ["its-sidecar", "its-record", "its-manifest"])
+def test_an_install_that_fails_at_each_step_keeps_the_old_output_of_its_name_as_it_was(app, monkeypatch, step):
+    """A new table of the old one's data file name goes in, its sidecar and
+    the runs' folder its rows name other than the old one's, and fails at
+    each step after its data file is written: as its sidecar is written (a
+    full disk), as its rows are read (out of open files, 503) and as its
+    manifest is written (a full disk). The folder holds the old output's
+    entries alone, its data file, sidecar and record among them, as they
+    were, byte for byte."""
+    from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.sandbox.reads import ReadRefused
+
+    _install_named(_rows_naming(RUN), OLD_SIDECAR)
     dest = _dest()
-    new = _pair(2)
+    before = _entries_in(dest)
+    data = dest / "data" / SAME_NAME
+    assert {data, installer_module._decode_sidecar_path(data), media_records.record_path(data)} <= set(before)
+    module, name, failing, raised = {
+        "its-sidecar": (installer_module, "write_decode_sidecar", _full_disk, OSError),
+        "its-record": (media_records, "_refs_in_parquet", _out_of_open_files, ReadRefused),
+        "its-manifest": (installer_module, "replace_manifest", _full_disk, OSError),
+    }[step]
+    monkeypatch.setattr(module, name, failing)
 
-    def disk_full(*_args, **_kwargs):
-        raise OSError(28, "No space left on device")
+    with pytest.raises(raised):
+        _install_named(_rows_naming(OTHER_RUN), NEW_SIDECAR)
 
-    monkeypatch.setattr(bundle_module, "replace_manifest", disk_full)
+    assert _entries_in(dest) == before, "a failed install changed the old output's files of its name"
+
+
+def test_a_new_output_of_the_old_ones_name_takes_its_place_with_its_sidecar_and_record(app):
+    """A new table of the old one's data file name goes in: the folder holds
+    its data file, its sidecar and its record under the old one's names, and
+    nothing else. A newer one with no sidecar, whose rows name no run's
+    folder, leaves neither the old sidecar nor the old record."""
+    from utk_curio.backend.app.datasets.install import media_records
+
+    _install_named(_rows_naming(RUN), OLD_SIDECAR)
+    dest = _dest()
+    data = dest / "data" / SAME_NAME
+    new = _rows_naming(OTHER_RUN)
+
+    _install_named(new, NEW_SIDECAR)
+
+    assert data.read_bytes() == new
+    assert installer_module.decode_sidecar_beside(data) == NEW_SIDECAR
+    assert json.loads(media_records.record_path(data).read_text(encoding="utf-8")) == {"folders": [OTHER_RUN]}
+    assert {file.resolve() for file in _files_in(dest)} == _files_of_the_output(dest)
+
+    newest = _parquet(pd.DataFrame({"n": [1, 2]}))
+    _install_named(newest, None)
+
+    assert data.read_bytes() == newest
+    assert {file.relative_to(dest).as_posix() for file in _files_in(dest)} == {"manifest.json", f"data/{SAME_NAME}"}
+
+
+@pytest.mark.parametrize("artifact", ["another-artifact", "the-same-artifact"])
+def test_a_bundle_whose_manifest_fails_keeps_the_old_bundle_as_it_was(app, monkeypatch, artifact):
+    """A new bundle goes in beside an old one, and the disk fills as its
+    manifest is written, the last step of its install. The install fails,
+    and the folder holds the old bundle's entries alone, its bundle.json
+    among them, as they were, byte for byte. So too for the same artifact's
+    bundle again, whose parts have the names of the old one's, in the
+    folder the old bundle.json names, where that bundle.json is not as the
+    install writes it (as an older Curio wrote it)."""
+    first = _pair(1)
+    _install(first, "outputs")
+    dest = _dest()
+    if artifact == "the-same-artifact":
+        held = dest / "data" / "bundle.json"
+        held.write_text(json.dumps(json.loads(held.read_text(encoding="utf-8"))), encoding="utf-8")
+    before = _entries_in(dest)
+
+    monkeypatch.setattr(bundle_module, "replace_manifest", _full_disk)
     with pytest.raises(OSError):
-        _install(new, "outputs")
+        _install(first if artifact == "the-same-artifact" else _pair(2), "outputs")
 
-    found = _whole_output(dest)
-    assert found is not None and len(found) == 2, "the take-back removed the parts the folder's bundle.json names"
-    assert all(name.startswith(f"data/parts/{new}/") for name in found), sorted(found)
+    assert _entries_in(dest) == before, "a failed install changed the old bundle"
 
 
 # -- What the folder holds afterwards ---------------------------------------

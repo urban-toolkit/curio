@@ -1,43 +1,50 @@
-"""What an install of a node's output writes in its dataset's folder, taken
-back when the install fails before the folder names it.
+"""What an install of a node's output writes in its dataset's folder: taken
+back when the install fails, and put in place once it has succeeded.
 
 A new output goes in beside the one the folder holds, and the old output's
 files go only once the folder names the new one
 (``installer.install_computed_file_for_node``,
-``bundle.install_computed_bundle_for_node``). An install that fails before
-then, rows that cannot be read now among the reasons
+``bundle.install_computed_bundle_for_node``). A file of a name the folder
+holds, a data file or a bundle's part of the old output's name, or a
+bundle's ``bundle.json``, is written under a name of its own beside it, with
+the files named after it (:meth:`Written.beside`), and moved over the old
+one only once the install has succeeded (:meth:`Written.finish`). An install
+that fails before then, rows that cannot be read now among the reasons
 (``media_records.write_record``, 503), takes back what it made there that the
 folder did not hold (:func:`taken_back_if_it_fails`), so the folder holds the
-old output's files as they were
+old output's files as they were, byte for byte
 (``test_an_install_refused_as_its_rows_cannot_be_read_takes_back_what_it_wrote``,
-``test_an_install_that_fails_takes_back_the_parts_it_wrote``).
+``test_an_install_that_fails_takes_back_the_parts_it_wrote``,
+``test_an_install_that_fails_at_each_step_keeps_the_old_output_of_its_name_as_it_was``,
+``test_a_bundle_whose_manifest_fails_keeps_the_old_bundle_as_it_was``).
 """
 from __future__ import annotations
 
 import logging
 import os
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 logger = logging.getLogger(__name__)
 
 
 class Written:
-    """What an install writes in the dataset folder *dest* that the folder
-    did not hold: each path it notes before it writes it (:meth:`note`),
-    taken back when the install fails (:meth:`take_back`)."""
+    """What an install writes in the dataset folder *dest*: each path it
+    notes before it writes it that the folder did not hold (:meth:`note`),
+    taken back when the install fails (:meth:`take_back`), and each file it
+    writes beside one of a name the folder holds (:meth:`beside`), put in
+    its place once the install has succeeded (:meth:`finish`)."""
 
     def __init__(self, dest):
         self.dest = Path(dest)
         #: Each entry noted, by its names below the folder that holds *dest*,
         #: the store's folder of datasets.
         self.made: list[tuple[str, ...]] = []
-        #: Set once the folder names what was written, a bundle's parts once
-        #: its ``bundle.json`` replaced the old bundle's: :meth:`take_back`
-        #: then removes nothing
-        #: (``test_a_bundle_whose_manifest_fails_after_its_bundle_json_names_its_parts_keeps_them``).
-        self.named = False
+        #: Each file written under a name of its own (:meth:`beside`): that
+        #: name, the name it goes to, and what names the files named after it.
+        self.placed: list[tuple[Path, Path, tuple[Callable[[Path], Path], ...]]] = []
 
     def note(self, path) -> bool:
         """Note the first entry on the way from the store's folder of
@@ -52,18 +59,61 @@ class Written:
                 return True
         return False
 
+    def beside(self, path, *named_after: Callable[[Path], Path]) -> Path:
+        """Where the install writes the file *path* of the dataset's folder:
+        *path* itself when it is new (:meth:`note`); else a name of its own
+        beside it, noted, with a dot first and *path*'s name last, so it is
+        read as a file of its kind. No read of the output names it, but the
+        reads of the folder's records read the record named after it
+        (``media_records._records_in``), so the runs' folders its rows name
+        are kept while it goes in. Once the install has succeeded,
+        :meth:`finish` moves it over *path*, and each file a function of
+        *named_after* names after it (``installer._decode_sidecar_path``,
+        ``media_records.record_path``) over the one it names after *path*."""
+        path = Path(path)
+        if self.note(path):
+            return path
+        own = path.with_name(f".{uuid.uuid4().hex[:12]}-{path.name}")
+        self.note(own)
+        self.placed.append((own, path, named_after))
+        return own
+
+    def finish(self) -> None:
+        """Once the install has succeeded, move each file :meth:`beside`
+        wrote under a name of its own over the file of the name it goes to,
+        in the order they were written, each before the files named after it
+        (:meth:`beside`'s *named_after*); a file named after the old one
+        that the install did not write for the new one goes. A move that
+        fails stops there, is named in the log and raises: what it has not
+        moved stays under its own name beside the output until the next
+        install of a new output into the folder removes it
+        (``installer.drop_other_files``)."""
+        for own, path, named_after in self.placed:
+            for source, target in ((own, path), *((name(own), name(path)) for name in named_after)):
+                try:
+                    if source is own or os.path.lexists(source):
+                        os.replace(source, target)
+                    else:
+                        target.unlink(missing_ok=True)
+                except OSError as exc:
+                    logger.warning(
+                        "An install into %s could not put its %s in place, written as %s: %s. What it has not "
+                        "put in place stays beside the output until the next install of a new output into the "
+                        "folder removes it", self.dest, target.name, source.name, exc,
+                    )
+                    raise
+
     def take_back(self) -> int:
         """Remove what :meth:`note` noted, the last first, each with what is
         in it, through one ``exec_folders.Sweep``, by descriptor from the
-        store's folder of datasets; nothing once :attr:`named` is set. How
-        many stay: each the sweep does not find gone once removed, as one it
-        could not reach. The log names how many, and they go with the next
-        install of a new output into the folder
-        (``installer.drop_other_files``,
+        store's folder of datasets. How many stay: each the sweep does not
+        find gone once removed, as one it could not reach. The log names how
+        many, and they go with the next install of a new output into the
+        folder (``installer.drop_other_files``,
         ``test_an_install_that_cannot_take_back_what_it_wrote_counts_it_and_the_next_install_removes_it``)."""
         from utk_curio.sandbox.isolation import exec_folders
 
-        if self.named or not self.made:
+        if not self.made:
             return 0
         sweep = exec_folders.Sweep()
         stays = 0
@@ -94,10 +144,13 @@ class Written:
 def taken_back_if_it_fails(dest) -> Iterator[Written]:
     """A :class:`Written` for an install into the dataset folder *dest*:
     when the block raises, what it noted is taken back
-    (:meth:`Written.take_back`), and the error goes on."""
+    (:meth:`Written.take_back`), and the error goes on; once the block ends
+    without one, the install has succeeded, and what it wrote under names of
+    its own goes in place (:meth:`Written.finish`)."""
     written = Written(dest)
     try:
         yield written
     except BaseException:
         written.take_back()
         raise
+    written.finish()
