@@ -8,11 +8,17 @@ plots "now take it as a third input": neither did, and the copy's outcomes
 stayed empty. Neither result had said what the copy feeds.
 
 Now each says it, for the model alone, as a plan's result names its new
-nodes' widgets: a plan's result names what each scenario it saved, put nodes
-in, or changed the feeds of feeds, the nodes downstream of its box and outside
-every box, by name, and that it feeds no others; or that it feeds none, so it
-has no shared outcomes. scenario.duplicate's result says the same of the
-copy, which feeds none. A scenario the plan left as it was goes unnamed.
+nodes' widgets. What a scenario feeds is the nodes downstream of its box and
+outside every box, counting none it reaches only through another scenario's
+box, named in the dataflow's order, and that it feeds no others; or that it
+feeds none, so it has no shared outcomes. A plan's result says it of each
+scenario the plan saved or put nodes in, and of each other one that feeds
+other nodes than before the plan, whoever changed them: one that feeds the
+same nodes goes unnamed, and so does one someone made while the plan landed
+that feeds none. It reads the dataflow as it is once the plan landed, so a
+node someone removed while the plan landed is never named among what a
+scenario feeds. scenario.duplicate's result says it of the copy, which feeds
+none.
 
 On main no result says what a scenario feeds, so each test fails there on its
 own assertion.
@@ -20,7 +26,21 @@ own assertion.
 from __future__ import annotations
 
 from utk_curio.backend.tests._support.plan_answers import PLAN_RESULT
-from utk_curio.backend.tests.test_agents.test_agent_changes import _ask, _plan_tail, _saved, _tail
+from utk_curio.backend.tests.test_agents.test_agent_changes import (
+    CA,
+    DFB,
+    _ask,
+    _by_id,
+    _nodes,
+    _note,
+    _person_writes,
+    _plan_tail,
+    _saved,
+    _setup,
+    _tail,
+    _the_card,
+)
+from utk_curio.backend.tests.test_agents.test_agent_queue import _without
 from utk_curio.backend.tests.test_agents.test_plan_scenario_gaps import (
     FIRST,
     _qwens_plan as _qwens_first_plan,
@@ -56,10 +76,21 @@ SHIPPED = ("With the proposed building", "Without the proposed building")
 
 def _feeds(name: str, *nodes: str) -> str:
     """What a result says the scenario *name* feeds: *nodes*, by name, and no
-    others, or, with none, that it feeds none."""
+    others, or, with none, that it feeds none, each counting no node it
+    reaches only through another scenario's box."""
     if not nodes:
-        return f"{name!r} feeds no node outside every box, so it has no shared outcomes."
-    return f"{name!r} feeds these nodes outside every box, and no others: {', '.join(map(repr, nodes))}."
+        return (f"{name!r} feeds no node outside every box, counting none it reaches only through another "
+                "scenario's box, so it has no shared outcomes.")
+    return (f"{name!r} feeds these nodes outside every box, and no others, counting none it reaches only through "
+            f"another scenario's box: {', '.join(map(repr, nodes))}.")
+
+
+def _sentence_of(name: str, result: str) -> str:
+    """The one sentence of *result* that says what the scenario *name*
+    feeds: from its name to the first ". " after it, its full stop kept. No
+    node name here holds ". "."""
+    start = result.index(f"{name!r} feeds")
+    return result[start:result.index(". ", start) + 1]
 
 
 def _plan_result(calls) -> str:
@@ -165,6 +196,120 @@ class TestAPlansResultSaysWhatEachScenarioFeeds:
         _project, _att, read, _body, calls = _took_the_height_node(client, user, token, monkeypatch)
         assert "flow" in read, _tool_results(calls[-1], "scenario.duplicate")
         _said_before_the_verdict(_feeds(COPY), _plan_result(calls))
+
+
+class TestWhichScenariosAndNodesAPlansResultNames:
+    def test_a_scenario_someone_made_while_the_plan_landed_that_feeds_none_goes_unnamed(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The plan replaces the loader and saves "Fetched" on the node it
+        adds. Right after its first write, the person saves "Cool roofs" on
+        the note, which has no connection. Cool roofs feeds no node, as it
+        fed none before the plan, when it was not there: the result names
+        what Fetched feeds, and not Cool roofs."""
+        from utk_curio.backend.app.agents.application import in_the_room
+        from utk_curio.backend.app.collaboration import history
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        user, token = user_and_token
+        project, att = _setup(client, user, token, coord=DFB, nodes=_nodes() + [_note()])
+        act = in_the_room.act
+        between: list = []
+
+        def acting(peer, action, **kwargs):
+            acted = act(peer, action, **kwargs)
+            if acted.landed and not between:
+                between.append(action.what)
+                _person_writes(user, project, lambda flow: flow.update(
+                    scenarios=[{"id": "s1", "name": "Cool roofs", "color": "#4477aa", "nodes": ["note"]}]))
+            return acted
+
+        monkeypatch.setattr(in_the_room, "act", acting)
+        plan = {
+            "goal": "replace the loader",
+            "nodes": [{"ref": "a", "nodeType": CA, "title": "API Fetch", "intent": "fetch from the api"}],
+            "edges": [{"from": "a", "to": "sum"}],
+            "removeNodes": ["load"],
+            "scenarios": [{"name": "Fetched", "nodes": ["a"]}],
+        }
+        body, calls = _ask(client, token, project, att, monkeypatch, ["Here.\n" + _plan_tail(plan), "Done."])
+        card = _the_card(body)
+        # The person's write came between the plan's first two writes.
+        key = _user_dir_key(user)
+        points = [p for p in history.points(key, project) if p.get("change") == card["changeId"]]
+        assert len(points) == 3 and not history.follows(key, project, points[0], points[1]), (between, points)
+        result = _plan_result(calls)
+        assert "'Fetched' feeds" in result, result
+        assert "'Cool roofs' feeds" not in result, result
+        _said_before_the_verdict(_feeds("Fetched", "Sum"), result)
+
+    def test_a_plan_stopped_by_a_node_removed_while_it_landed_never_names_it_among_what_a_scenario_feeds(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """Qwen's 12-10 plan, the copy's lines on both plots, while the person
+        removes the plot of each day just before the plan's last write: that
+        write drops the copy's line to it, and the plan stops there. The
+        result names the removed plot as what stopped it, and never among
+        what a scenario feeds: the copy feeds the plot through the day alone,
+        and each shipped scenario, whose feeds the removal changed, the 6
+        shared outcomes left."""
+        from utk_curio.backend.app.collaboration import dataflow_docs
+
+        user, token = user_and_token
+        real_write = dataflow_docs.write
+        removed: list = []
+
+        def write(user_key, project_id, spec, actor, **kwargs):
+            # The plan's connections write, the one write that passes both a
+            # point and a hook for dropped connections (scenario.duplicate's
+            # passes the hook alone). Once, and before that write: the
+            # person's own write comes through here too.
+            if not removed and "on_dropped" in kwargs and "point" in kwargs:
+                removed.append(project_id)
+                _person_writes(user, project_id, _without(DAYS_PLOT))
+            return real_write(user_key, project_id, spec, actor, **kwargs)
+
+        monkeypatch.setattr(dataflow_docs, "write", write)
+        ctx = _after_qwens_turn(client, user, token, monkeypatch)
+        result = ctx["result"]
+        flow = _saved(client, token, ctx["project"])
+        assert removed == [ctx["project"]], removed
+        assert DAYS_PLOT not in _by_id(flow), "the plot of each day is still there"
+        assert (f"someone removed {DAYS_PLOT_NAME!r} while the plan landed, so the plan stopped there: "
+                "1 connection did not land") in result, result
+        assert f"{COPY!r} feeds" in result, result
+        said = _sentence_of(COPY, result)
+        assert repr(DAYS_PLOT_NAME) not in said, result
+        assert said == _feeds(COPY, STEPS_PLOT_NAME), result
+        left = [name for name in OUTCOME_NAMES if name != DAYS_PLOT_NAME]
+        for shipped in SHIPPED:
+            assert f"{shipped!r} feeds" in result, result
+            said = _sentence_of(shipped, result)
+            assert said == _feeds(shipped, *left), result
+
+    def test_a_scenario_the_plan_did_not_touch_is_named_when_its_removals_leave_it_feeding_none(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """Cool roofs, the person's scenario on the loader, feeds Sum through
+        the loader's one connection. A plan that takes that connection out
+        and feeds Sum from a node it adds saves no scenario and puts no node
+        in one, yet Cool roofs now feeds no node: the result says so."""
+        user, token = user_and_token
+        project, att = _setup(client, user, token, coord=DFB, nodes=_nodes() + [_note()])
+        _person_writes(user, project, lambda flow: flow.update(
+            scenarios=[{"id": "s1", "name": "Cool roofs", "color": "#4477aa", "nodes": ["load"]}]))
+        found = _saved(client, token, project)
+        assert [s.get("outcomes") for s in found.get("scenarios") or []] == [["sum"]], found.get("scenarios")
+        plan = {
+            "goal": "fetch the parks instead",
+            "nodes": [{"ref": "a", "nodeType": CA, "title": "API Fetch", "intent": "fetch from the api"}],
+            "edges": [{"from": "a", "to": "sum"}],
+            "removeEdges": ["e1"],
+        }
+        _body, calls = _ask(client, token, project, att, monkeypatch, ["Here.\n" + _plan_tail(plan), "Done."])
+        result = _plan_result(calls)
+        assert "'Cool roofs' feeds" in result, result
+        _said_before_the_verdict(_feeds("Cool roofs"), result)
 
 
 class TestScenarioDuplicatesResultSaysTheCopyFeedsNone:
