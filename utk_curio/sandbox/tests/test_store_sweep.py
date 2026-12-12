@@ -116,9 +116,10 @@ class TheStoreSweepTestCase(unittest.TestCase):
         """The folder DuckDB spilled in beside *name*, a table saved at the
         top of the shared data directory (``parsers.save_dataset_parquet``),
         with a file it spilled there, as a process stopped while DuckDB wrote
-        that table leaves it."""
+        that table leaves it. *name* may be a table a save wrote here, whose
+        DuckDB made no folder or removed it as it closed."""
         folder = Path(codec.spill_folder_beside(self.data / name))
-        folder.mkdir()
+        folder.mkdir(exist_ok=True)
         (folder / SPILL_FILE).write_bytes(b"spilled")
         return folder
 
