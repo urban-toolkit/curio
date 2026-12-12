@@ -2,9 +2,11 @@
 
 Split out of ``parsers.py`` so that converting a Python value to its stored
 representation (and back) no longer drags in the artifact store. Nothing here
-opens DuckDB, resolves a path under ``.curio/data``, or touches the shared
-connection in ``util/db.py`` - it only maps values to parquet/JSON bytes and
-reports what kind of thing a value is.
+resolves a path under ``.curio/data`` or touches the shared connection in
+``util/db.py``, which it does not import, nor ``parsers.py``: it maps values
+to parquet/JSON bytes, writes a table to the file its caller names with a
+DuckDB of its own, in memory, that spills in the folder its caller names
+(:func:`_write_dataframe_parquet`), and reports what kind of thing a value is.
 
 That separation is the point: ``parsers.py`` keeps the persistence half
 (``save_to_duckdb`` / ``load_from_duckdb`` and the artifact path helpers) and
