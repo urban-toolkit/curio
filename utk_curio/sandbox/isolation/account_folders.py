@@ -57,7 +57,9 @@ starts do nothing; until then each start tries again what is left, and its
 log names each account and each entry of past runs that keeps the mark from
 being written, and why, and each folder where what past runs left could not
 all be listed, read or removed, while the pass goes on past it
-(:func:`_remove_leftovers`).
+(:func:`_remove_leftovers`), and the accounts' folders when they could not
+all be listed or read, while the pass goes on with those it read
+(:func:`_accounts_to_hand_over`).
 """
 
 from __future__ import annotations
@@ -153,6 +155,9 @@ class _Pass:
         self.removed = 0
         self.not_removed = []
         self.not_read = []
+        #: How many things the listing of the accounts' folders could not
+        #: read (:func:`_accounts_to_hand_over`).
+        self.accounts_not_read = 0
         self.left = {}
         self.other_names = []
         self.to_walk = None
@@ -301,7 +306,7 @@ def _the_pass(base, scratch, execution_uid, temporary_folders, done: _Pass) -> b
                 done.accounts += 1
             except OSError as error:
                 done.left[key] = _words(error)
-    finished = not done.left and not done.not_removed and not done.not_read
+    finished = not done.left and not done.not_removed and not done.not_read and not done.accounts_not_read
     if finished:
         _write_mark(base, done)
     _tell(scratch, done)
@@ -397,23 +402,33 @@ def _accounts_to_hand_over(users, execution_uid, done: _Pass) -> list:
     """``(uid, key)`` of each account whose folder in *users* is not its
     system account's yet, by uid: the execution account's, or this
     process's. A folder of any other owner is left, and so is one whose name
-    names no account. The pass *done* tells how far it has come between the
-    folders it reads."""
+    names no account. *users* is listed, and each folder's status read,
+    through a sweep of its own (``exec_folders.Sweep``), which goes on past
+    what it cannot list or read: how many things it counted goes in the
+    pass's ``accounts_not_read``, which keeps :data:`MARK` from being
+    written, and the next start reads them again
+    (``test_a_start_goes_on_past_the_accounts_folders_it_cannot_list_or_read_and_is_not_over``).
+    The pass *done* tells how far it has come between the folders it
+    reads."""
+    sweep = exec_folders.Sweep()
+    with contextlib.closing(sweep.folder_names(users)) as listing:
+        names = sorted(listing)
     todo = []
-    for name in sorted(users.folders()):
+    for name in names:
         done.tick()
         try:
             uid = accounts.uid_of(name)
         except accounts.NotAnAccount:
             done.other_names.append(name)
             continue
-        status = users.stat_entry(name)
-        if status is None or status.st_uid == uid:
-            continue  # gone, or the account's already
+        status = sweep.status(users, name)
+        if not status or status.st_uid == uid:
+            continue  # gone, not read now (counted), or the account's already
         if status.st_uid not in (execution_uid, os.geteuid()):
             done.left[name] = f"its folder belongs to uid {status.st_uid}"
             continue
         todo.append((uid, name))
+    done.accounts_not_read += sweep.unread[0]
     return sorted(todo)
 
 
@@ -733,7 +748,9 @@ def _tell(scratch, done: _Pass) -> None:
     did and left (:meth:`_Pass.tell`): each account it left and each entry
     of past runs it could not remove, with why, at most :data:`NAMED` of
     those, each folder where what past runs left could not all be read or
-    removed, and what keeps :data:`MARK` from being written. It tells how far
+    removed, whether the accounts' folders could not all be listed or read
+    (:func:`_accounts_to_hand_over`), and what keeps :data:`MARK` from being
+    written. It tells how far
     it has come (:meth:`_Pass.tick`) before each line that names an account
     it left."""
     for key, why in sorted(done.left.items()):
@@ -756,6 +773,12 @@ def _tell(scratch, done: _Pass) -> None:
             f"what past runs left in {path} could not all be read or removed: the folder, or an entry in it, "
             "could not be opened, listed, read or removed now"
         )
+    if done.accounts_not_read:
+        done.tell(
+            f"the accounts' folders in {scratch}/users could not all be listed or read now "
+            f"({done.accounts_not_read} not read): the accounts it did not read wait for the next start, and the "
+            "others go on"
+        )
     holding = []
     if done.left:
         holding.append(f"{len(done.left)} account(s) not handed over")
@@ -763,6 +786,8 @@ def _tell(scratch, done: _Pass) -> None:
         holding.append(f"{len(done.not_removed)} entr(ies) left by past runs not removed")
     if done.not_read:
         holding.append(f"{len(done.not_read)} folder(s) where what past runs left could not all be read or removed")
+    if done.accounts_not_read:
+        holding.append("the accounts' folders not all listed or read")
     if holding:
         done.tell(
             f"the hand-over is not over: {' and '.join(holding)}; each start tries them again, and writes "

@@ -639,6 +639,47 @@ def test_a_start_goes_on_past_a_temporary_folder_it_cannot_list_and_is_not_over(
     assert old_folders.mark().is_file()
 
 
+@pytest.mark.parametrize("where", ["its-listing", "a-folders-status"])
+def test_a_start_goes_on_past_the_accounts_folders_it_cannot_list_or_read_and_is_not_over(
+    old_folders, monkeypatch, capsys, where,
+):
+    """The folder of the accounts' folders cannot be listed now past its
+    first account, or the second account's folder's status cannot be read
+    now: the start hands the first account's folder over all the same,
+    leaves the second's as it is, says in its log that the accounts' folders
+    could not all be listed or read, and writes no mark. The next start,
+    which reads them all, hands the second over and writes the mark."""
+    from utk_curio.backend.tests._support import folder_links
+
+    for key in ("41", "42"):
+        old_folders.file(key, "notes.txt")
+    execution = (old_folders.execution.pw_uid, old_folders.execution.pw_gid)
+
+    with monkeypatch.context() as refusing:
+        if where == "its-listing":
+            met = folder_links.cannot_list(refusing, "users", errno.EIO, within=old_folders.scratch, after=1)
+        else:
+            met = folder_links.cannot_look_up(refusing, "42", errno.EIO, within=old_folders.users)
+        _start(old_folders)
+
+    assert met, "the start met nothing it could not list or read"
+    assert _owner_and_mode(old_folders.path("41")) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert _owner_and_mode(old_folders.path("42"))[:2] == execution
+    assert _owner_and_mode(old_folders.path("42", "notes.txt"))[:2] == execution
+    assert not old_folders.mark().exists()
+    said = capsys.readouterr().err
+    assert (
+        f"the accounts' folders in {old_folders.users} could not all be listed or read now (1 not read)"
+    ) in said, said
+    assert "the hand-over is not over: the accounts' folders not all listed or read;" in said, said
+
+    _start(old_folders)
+
+    assert _owner_and_mode(old_folders.path("42")) == (ACCOUNT_42, ACCOUNT_42, 0o710)
+    assert _owner_and_mode(old_folders.path("42", "work", "notes.txt"))[:2] == (ACCOUNT_42, ACCOUNT_42)
+    assert old_folders.mark().is_file()
+
+
 def test_the_start_writes_how_far_it_has_come_while_it_runs_and_keeps_every_line(old_folders, monkeypatch):
     """While the start's pass runs, a line in ``exec-scratch`` says how far
     it has come, the accounts walked of how many among it, for the deploy's

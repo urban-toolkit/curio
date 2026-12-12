@@ -1789,8 +1789,9 @@ Five design points worth knowing:
   accounts' stores, looks whether each account's folder is its own and
   reads those records, the take-back of what an install of a node's output
   that failed wrote in its dataset's folder, the start's removal of what
-  past runs left, and the storage tab's walk open, list, read the status
-  of, read, change and remove what they go through by an
+  past runs left and its listing of the accounts' folders, and the storage
+  tab's walk open, list, read the status of, read, change and remove what
+  they go through by an
   `exec_folders.Sweep`, as does each walk by `exec_folders.walk`; the
   folder a request's walk starts from is opened by the request, which
   answers for it. The sweep answers read, gone or not read, counts what it
@@ -1864,6 +1865,10 @@ Five design points worth knowing:
   removed now is named there too, and keeps the pass from being over, while
   the pass goes on to the rest and the accounts
   (`test_a_start_goes_on_past_a_temporary_folder_it_cannot_list_and_is_not_over`).
+  So do the accounts' folders when they cannot all be listed, or a folder's
+  status read, now: the pass hands over those it read, and the others wait
+  for the next start
+  (`test_a_start_goes_on_past_the_accounts_folders_it_cannot_list_or_read_and_is_not_over`).
   `exec-scratch/.accounts`, written once every account is done and
   nothing past runs left stays, says no later start needs to. A request that
   meets an account's folder before its hand-over
