@@ -794,11 +794,12 @@ def install_computed_file_for_node(
     # what it wrote that the folder did not hold (``take_back``,
     # test_an_install_refused_as_its_rows_cannot_be_read_takes_back_what_it_wrote).
     # A data file of the old output's name is written under a name of its
-    # own, with its sidecar, and moved over the old one's once the install
-    # has succeeded (``take_back.Written.beside``,
+    # own, with its sidecar, and moved over the old one's once the manifest
+    # names the new output (``take_back.Written.beside``,
     # test_an_install_that_fails_at_each_step_keeps_the_old_output_of_its_name_as_it_was),
-    # and its record goes into place then, so no look opens what an install
-    # still under way names (``take_back.Written.held_back``,
+    # and its record goes into place last, so no look opens anything of an
+    # install that fails as it writes or moves its files
+    # (``take_back.Written.held_back``,
     # test_a_look_while_an_install_is_under_way_opens_nothing_of_it).
     with output_install_lock(dest):
         data_path = dest / data_file

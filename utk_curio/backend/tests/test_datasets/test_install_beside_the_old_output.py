@@ -13,7 +13,10 @@ finds the whole old output or the whole new one, and an install that fails
 leaves the old one as it was, and takes back what it wrote beside it
 (``take_back.taken_back_if_it_fails``). A file of the old output's name, a
 data file, a bundle's part or its bundle.json, is written under a name of its
-own and moved over the old one only once the install has succeeded.
+own and moved over the old one only once the manifest names the new output,
+all or nothing: a move into place that fails puts back each one made, the
+manifest among them, but for a file it cannot put back, which the log names,
+and the next install of a new output puts the folder right.
 
 Artifacts are written through the real ``save_to_duckdb``, as node runs write
 them.
@@ -397,6 +400,176 @@ def test_a_bundle_whose_manifest_fails_keeps_the_old_bundle_as_it_was(app, monke
         _install(first if artifact == "the-same-artifact" else _pair(2), "outputs")
 
     assert _entries_in(dest) == before, "a failed install changed the old bundle"
+
+
+# -- A move into place that fails --------------------------------------------
+
+def _moves_into_place_fail_at(monkeypatch, module, at: int, then: str | None = None) -> list:
+    """Once the install has named its new output in its manifest
+    (*module*'s ``replace_manifest``), have its *at*-th move into place
+    fail, an input or output error: a file it wrote under a name of its
+    own, which starts with a dot, moved over a file of the output's name,
+    or a file of the output's name removed. No move is counted after it;
+    with *then*, each move over the file of that name after it fails too.
+    The moves counted, by the names of the files they go to."""
+    import errno
+    import os
+
+    replacing, removing, writing = os.replace, os.unlink, module.replace_manifest
+    named, tried, failed = [], [], []
+
+    def fail(name):
+        failed.append(name)
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    def counted(name):
+        tried.append(name)
+        if len(tried) == at:
+            fail(name)
+
+    def replace(source, target, *args, **kwargs):
+        name = Path(target).name
+        if failed and name == then:
+            fail(name)
+        if named and not failed and Path(source).name.startswith(".") and not Path(source).name.endswith(".part"):
+            counted(name)
+        return replacing(source, target, *args, **kwargs)
+
+    def unlink(path, *args, **kwargs):
+        if named and not failed and not args and not kwargs and not Path(path).name.startswith("."):
+            counted(Path(path).name)
+        return removing(path, *args, **kwargs)
+
+    def replace_manifest(*args, **kwargs):
+        writing(*args, **kwargs)
+        named.append(True)
+
+    monkeypatch.setattr(module, "replace_manifest", replace_manifest)
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(os, "unlink", unlink)
+    return tried
+
+
+def _fails(install) -> bool:
+    """Whether *install* raises an ``OSError``."""
+    try:
+        install()
+    except OSError:
+        return True
+    return False
+
+
+@pytest.mark.parametrize("new", ["with-its-sidecar-and-record", "with-neither"])
+@pytest.mark.parametrize("at", [1, 2, 3], ids=["its-data-file", "its-sidecar", "its-record"])
+def test_an_install_whose_move_into_place_fails_keeps_the_old_output_as_it_was(app, monkeypatch, caplog, new, at):
+    """A new table of the old one's data file name goes in, with its sidecar
+    and the runs' folder its rows name other than the old one's, or with no
+    sidecar and rows that name no run's folder, so the old sidecar and
+    record go. Its manifest names it, and then its move into place fails at
+    each move in turn, an input or output error: the install fails, puts
+    back each file it moved or removed, the manifest too, and the folder
+    holds the old output's entries alone, as they were, byte for byte. The
+    log names the move that failed."""
+    import logging
+
+    from utk_curio.backend.app.datasets.install import media_records, take_back
+
+    _install_named(_rows_naming(RUN), OLD_SIDECAR)
+    dest = _dest()
+    before = _entries_in(dest)
+    data = dest / "data" / SAME_NAME
+    moves = [data.name, installer_module._decode_sidecar_path(data).name, media_records.record_path(data).name]
+    file_bytes, sidecar = {
+        "with-its-sidecar-and-record": (_rows_naming(OTHER_RUN), NEW_SIDECAR),
+        "with-neither": (_parquet(pd.DataFrame({"n": [1, 2]})), None),
+    }[new]
+    tried = _moves_into_place_fail_at(monkeypatch, installer_module, at)
+
+    with pytest.raises(OSError), caplog.at_level(logging.WARNING, logger=take_back.__name__):
+        _install_named(file_bytes, sidecar)
+
+    assert tried == moves[:at], tried
+    assert _entries_in(dest) == before, f"a move into place that failed at {moves[at - 1]} changed the old output"
+    assert f"could not put its {moves[at - 1]} in place" in caplog.text, caplog.text
+
+
+def test_a_bundles_moves_into_place_that_fail_at_each_one_keep_the_old_bundle_as_it_was(app, monkeypatch):
+    """The same artifact's bundle goes in again beside the old one, whose
+    bundle.json is not as the install writes it (as an older Curio wrote
+    it): its parts of the old one's names, in the folder the old
+    bundle.json names, and its bundle.json go into place once its manifest
+    names it. Those moves fail at each one in turn, an input or output
+    error: each time, the folder holds the old bundle's entries alone, as
+    they were, byte for byte. Once none fails, the new bundle is in place,
+    and nothing else."""
+    first = _pair(1)
+    _install(first, "outputs")
+    dest = _dest()
+    held = dest / "data" / "bundle.json"
+    held.write_text(json.dumps(json.loads(held.read_text(encoding="utf-8"))), encoding="utf-8")
+    before = _entries_in(dest)
+
+    for at in range(1, 20):
+        with monkeypatch.context() as failing:
+            tried = _moves_into_place_fail_at(failing, bundle_module, at)
+            failed = _fails(lambda: _install(first, "outputs"))
+        if not failed:
+            break
+        assert len(tried) == at, tried
+        assert _entries_in(dest) == before, f"a move into place that failed at {tried[-1]} changed the old bundle"
+    else:
+        pytest.fail("the install failed at each of 19 moves into place")
+
+    assert len(tried) == at - 1 and "bundle.json" in tried, tried
+    assert at > 3, f"the install made {at - 1} moves into place, fewer than its two parts and its bundle.json"
+    assert held.read_text(encoding="utf-8") != before[held].decode("utf-8")
+    assert {file.resolve() for file in _files_in(dest)} == _files_of_the_output(dest)
+
+
+def test_an_install_that_cannot_put_back_a_file_names_it_and_the_next_install_puts_the_folder_right(
+    app, monkeypatch, caplog,
+):
+    """A new table of the old one's data file name goes in, its sidecar and
+    the runs' folder its rows name other than the old one's, and the move of
+    its record into place fails, an input or output error, its data file
+    and sidecar in place by then. Putting its data file back fails too: the
+    log names it, with the name the old data file stays under beside the
+    output, and the folder holds the old manifest, sidecar and record, the
+    new data file and the old one under that name, and nothing else. The
+    next install of a new output puts the folder right: it holds that
+    output's files alone."""
+    import logging
+
+    from utk_curio.backend.app.datasets.install import media_records, take_back
+
+    _install_named(_rows_naming(RUN), OLD_SIDECAR)
+    dest = _dest()
+    before = _entries_in(dest)
+    data = dest / "data" / SAME_NAME
+    new = _rows_naming(OTHER_RUN)
+
+    with monkeypatch.context() as failing, caplog.at_level(logging.WARNING, logger=take_back.__name__):
+        tried = _moves_into_place_fail_at(failing, installer_module, 3, then=SAME_NAME)
+        with pytest.raises(OSError):
+            _install_named(new, NEW_SIDECAR)
+
+    assert tried == [data.name, installer_module._decode_sidecar_path(data).name,
+                     media_records.record_path(data).name], tried
+    aside = [path for path in data.parent.iterdir() if path.name.endswith(f"-{SAME_NAME}.held")]
+    assert [path.read_bytes() for path in aside] == [before[data]], aside
+    assert f"could not put back its old {SAME_NAME}, which stays as {aside[0].name}" in caplog.text, caplog.text
+    after = _entries_in(dest)
+    assert set(after) == {*before, *aside}, sorted(after)
+    assert after[data] == new
+    assert {path: after[path] for path in before if path != data} == {
+        path: held for path, held in before.items() if path != data
+    }, "the old manifest, sidecar and record were not put back"
+
+    newest = _parquet(pd.DataFrame({"n": [1, 2]}))
+    _install_named(newest, None)
+
+    assert data.read_bytes() == newest
+    assert {file.relative_to(dest).as_posix() for file in _files_in(dest)} == {"manifest.json", f"data/{SAME_NAME}"}
 
 
 # -- What the folder holds afterwards ---------------------------------------

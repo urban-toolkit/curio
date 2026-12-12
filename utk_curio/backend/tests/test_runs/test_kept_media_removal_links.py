@@ -874,7 +874,7 @@ def test_a_runs_folder_an_install_under_way_names_stays_through_each_removal(con
     """An account holds an old run's folder that no kept output names, and
     an install of an output of its, whose rows name that folder, has
     written its data file and its record, which no look reads until the
-    install has succeeded, when the folder is removed: by the sweep of old
+    install puts it in place, when the folder is removed: by the sweep of old
     runs' folders, as the kept outputs that named it go, or as a deleted
     saved output that recorded it asks. The removal reads all it goes
     through, and the run's folder stays as it was, since the install may yet

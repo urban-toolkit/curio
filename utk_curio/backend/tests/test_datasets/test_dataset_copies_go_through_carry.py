@@ -341,6 +341,13 @@ ALLOWED = {
         {"shutil.move": 1}, "a bundle's parts, from the folder its zip is read into, into a node's output",
         NODE_OUTPUT,
     ),
+    ("datasets/install/take_back.py", "Written.set_aside"): Site(
+        {"os.link": 1, "shutil.copy2": 1},
+        "the old file of a name a node's output replaces in its own account's store, and its manifest, kept beside "
+        "it until the install is whole and put back when a move into place fails",
+        "a second name where the store's filesystem makes one, as every test's does, which writes none of the "
+        "file's bytes; a copy only where it does not",
+    ),
     ("datasets/infrastructure/left_out_files.py", "_copy_folder"): Site(
         {"shutil.copyfile": 1},
         "a shipped dataset's file the pip package leaves out, into the catalog's folder once fetched, which an add "
@@ -527,6 +534,12 @@ REACHED = {
     ),
     ("datasets/install/bundle.py", "install_computed_bundle_for_node"): Reached(
         "loops", ("installer._link_or_copy",), "a bundle's parts, a node's output in its own account's store",
+        NODE_OUTPUT,
+    ),
+    ("datasets/install/take_back.py", "Written.put_in_place"): Reached(
+        "loops", ("take_back.Written.set_aside",),
+        "a node's output's moves into place, each old file it replaces kept beside it first: one that cannot be kept "
+        "fails the install, which puts back each file it replaced and takes back what it wrote",
         NODE_OUTPUT,
     ),
     ("datasets/install/installer.py", "install_dataset_from_catalog"): Reached(

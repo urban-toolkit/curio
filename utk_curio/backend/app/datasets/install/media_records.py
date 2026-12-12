@@ -27,10 +27,10 @@ logger = logging.getLogger(__name__)
 MEDIA_SIDECAR_SUFFIX = ".media.json"
 
 #: What the name of a file of a dataset's folder that is not in place ends
-#: with: a record an install writes, until the install has succeeded
+#: with: a record an install writes, until the install puts it in place
 #: (:func:`held_path`), and an old file an install keeps beside the output
-#: while it puts the new one in place (``take_back._second_name``). Only the
-#: reads that keep runs' folders read such a record (*held*,
+#: while it puts the new one in place (``take_back.Written.set_aside``).
+#: Only the reads that keep runs' folders read such a record (*held*,
 #: :func:`_records_in`).
 HELD_SUFFIX = ".held"
 
@@ -46,7 +46,7 @@ def record_path(data_path) -> Path:
 
 
 def held_path(record) -> Path:
-    """Where an install writes the record *record* until it has succeeded
+    """Where an install writes the record *record* until it puts it in place
     (``take_back.Written.held_back``): ``.<record's name>.held`` beside it,
     a dot first, so no ``<stem>.*`` look-up of the files read beside a data
     file takes it (``files_read_beside``)."""
@@ -195,7 +195,7 @@ def write_record(data_path, *, at=None) -> set[str]:
     name (:func:`folders_in_file`), in the file *at*, its record
     (:func:`record_path`) when none is given, or remove that file when they
     name none; the folders. An install writes it where no read that opens
-    runs' folders looks until the install has succeeded (*at*,
+    runs' folders looks until the install puts it in place (*at*,
     ``take_back.Written.held_back``). Rows that cannot be read now raise
     ``reads.ReadRefused``, 503 (:func:`refs_in_file`), before the record is
     written or removed, so the record it has stays, and the install that
@@ -389,8 +389,9 @@ def account_folders(user_key: str, *, sweep=None, links=None, held=False) -> set
     With *held*, the records of installs under way too (:func:`held_path`),
     as the removals read them, so the folders an install's rows name stay
     while it goes in; the look reads none, so it opens nothing an install
-    still under way names, a failed one among them
-    (``test_a_look_while_an_install_is_under_way_opens_nothing_of_it``)."""
+    names while it writes the output, nor anything of one that fails then
+    (``take_back.Written.held_back``,
+    ``test_a_look_while_an_install_is_under_way_opens_nothing_of_it``)."""
     return _store_folders(user_key, "", sweep, links, held)
 
 
@@ -475,13 +476,13 @@ def _records_in(sweep, folder, found: set, links=None, held=False) -> bool:
     folder or one in it, open by descriptor, name, every level down: each
     entry listed with its status, each folder reached and each record read
     by *sweep* (``exec_folders.Sweep``), one entry at a time. A record not
-    in place, an install's until it has succeeded or an old one an install
-    keeps beside the output (:data:`HELD_SUFFIX`), only with *held*. Whether
-    it read every record there: not when it could not read a folder or a
-    record in it, which *sweep* counts, nor when it found a link in it, a
-    record that is not a regular file, or a folder no walk takes (on
-    another filesystem, too deep), any of which may lead to one; with
-    *links*, a list, those go there instead (:func:`_not_followed`)."""
+    in place, an install's until the install puts it in place or an old one
+    an install keeps beside the output (:data:`HELD_SUFFIX`), only with
+    *held*. Whether it read every record there: not when it could not read
+    a folder or a record in it, which *sweep* counts, nor when it found a
+    link in it, a record that is not a regular file, or a folder no walk
+    takes (on another filesystem, too deep), any of which may lead to one;
+    with *links*, a list, those go there instead (:func:`_not_followed`)."""
     import stat
 
     from utk_curio.sandbox.isolation import exec_folders

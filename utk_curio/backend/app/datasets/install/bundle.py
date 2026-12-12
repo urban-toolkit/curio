@@ -526,7 +526,7 @@ def install_computed_bundle_for_node(
     # the old bundle's name, in the folder a held bundle of the same artifact
     # names, and the bundle.json are written under names of their own, and
     # each part's record under a name no look reads, and moved over the old
-    # ones once the install has succeeded (``take_back.Written.beside``,
+    # ones once the manifest names the new bundle (``take_back.Written.beside``,
     # ``take_back.Written.held_back``,
     # test_a_bundle_whose_manifest_fails_keeps_the_old_bundle_as_it_was).
     with output_install_lock(dest):
