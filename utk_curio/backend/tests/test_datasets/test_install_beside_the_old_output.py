@@ -14,7 +14,8 @@ leaves the old one as it was. The Install of a node's output whose install a
 full disk or an input or output error stops answers 503 in words, and the
 install keeps nothing of the new output. One whose dataflow's row SQLite
 cannot write now, after the dataflow lists the output, answers 503 in words
-that say it is listed.
+that say it is listed. The Install of a list output that names no node
+counts its rows.
 
 Artifacts are written through the real ``save_to_duckdb``, as node runs write
 them.
@@ -391,6 +392,42 @@ def test_an_output_that_names_no_node_whose_install_cannot_write_now_answers_503
 
     assert added.status_code == 200, added.get_data(as_text=True)
     assert (folder / "data" / stored.name).read_bytes() == stored.read_bytes()
+
+
+def test_a_list_output_that_names_no_node_is_added_with_its_rows_counted(client, user_and_token):
+    """The Install of a node's list output of two rows that names no node,
+    which an install of its own copies as the store keeps it, compressed,
+    into a folder named by its bytes (``installer.install_computed_file``),
+    adds it with its two rows counted, in its answer and in the manifest the
+    listing reads: the read that counts a JSON dataset reads a list output's
+    compressed JSON (``sandbox/reads/counts._json_rows``)."""
+    import hashlib
+
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import (
+        auth_headers,
+        create_project,
+        stored_artifact_file,
+    )
+
+    user, bearer = user_and_token
+    project_id = create_project(client, bearer, name="Stops")
+    art_id = store_sandbox_artifact(ROWS)
+    stored = stored_artifact_file(art_id)
+    assert stored.name.endswith(".json.zlib"), stored.name
+    folder = dataset_dir(_user_dir_key(user), f"computed.x{hashlib.sha256(stored.read_bytes()).hexdigest()[:8]}@1")
+    body = json.dumps({"datasetId": f"computed.{art_id}", "nodeTitle": "Stops", "sourceItem": {
+        "id": f"computed.{art_id}", "origin": "computed", "uri": f"curio://outputs/{art_id}",
+        "format": "json", "title": "Stops",
+    }})
+
+    added = client.post(f"/api/dataflows/{project_id}/datasets/install", data=body, headers=auth_headers(bearer))
+
+    assert added.status_code == 200, added.get_data(as_text=True)
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    assert (added.get_json().get("rowCount"), manifest.get("format"), manifest.get("rowCount")) == (2, "json", 2), (
+        added.get_json(), manifest,
+    )
 
 
 def _the_dataflows_log_stopped(monkeypatch, number: int) -> list:
