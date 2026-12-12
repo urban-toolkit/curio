@@ -26,7 +26,8 @@ largest file the process may write is said in the words of an output not
 written now (``codec.TableNotWritten``). A store that fails after a row's
 statement leaves no row another reader can read. A geo table keeps its own
 metadata, its numpy numbers as numbers, and never a column named metadata in
-its place.
+its place: that column stays a column where the table holds it, in the
+store, from a run in a process of its own and in the shared data folder.
 """
 from __future__ import annotations
 
@@ -692,17 +693,22 @@ def test_a_geo_table_whose_metadata_holds_numpy_numbers_is_kept_with_them_as_num
 
 
 def test_a_geo_table_with_a_column_named_metadata_is_kept_with_its_column(workspace):
+    """A geo table with a column named metadata is kept and read back with
+    that column where the table holds it, after its geometry, which a new
+    column of a GeoDataFrame follows, and with no metadata of its own."""
     from utk_curio.sandbox.util import parsers
 
     table = _a_geo_table()
     table["metadata"] = ["north", "south"]
+    own = list(table.columns)
 
     art_id = parsers.save_to_duckdb(table)
 
     read = parsers.load_from_duckdb(art_id)
-    assert (list(read["metadata"]), read.__dict__.get("metadata"), _value_json(art_id)) == (
-        ["north", "south"], None, None,
+    assert (list(read["metadata"]), read.__dict__.get("metadata"), _value_json(art_id), list(read.columns)) == (
+        ["north", "south"], None, None, own,
     )
+    assert own == ["a", "geometry", "metadata"]
 
 
 def test_a_geo_table_a_run_in_a_process_of_its_own_hands_back_keeps_its_metadatas_numbers_as_numbers(tmp_path):
@@ -726,11 +732,39 @@ def test_a_geo_table_a_run_in_a_process_of_its_own_hands_back_keeps_its_metadata
     assert json.loads(json.dumps(result["output"]["meta"]))["frame_metadata"] == {"name": "zones", "n": 3}
 
 
+def test_a_geo_table_with_a_column_named_metadata_a_run_in_a_process_of_its_own_hands_back_keeps_its_column(
+    tmp_path,
+):
+    """With isolation on, the run hands back a geo table with a column named
+    metadata with no metadata of its own in its record, and the file it
+    writes holds that column where the table holds it, after its geometry."""
+    import geopandas as gpd
+
+    from .test_duckdb_spill_folders import _isolated_run
+
+    code = (
+        "    import geopandas as gpd\n"
+        "    table = gpd.GeoDataFrame({'a': [1, 2]}, geometry=gpd.points_from_xy([0, 1], [0, 1]), crs='EPSG:4326')\n"
+        "    table['metadata'] = ['north', 'south']\n"
+        "    return table\n"
+    )
+
+    result = _isolated_run(code, tmp_path)
+
+    assert result["ok"], result["stderr"]
+    written = gpd.read_parquet(tmp_path / result["output"]["file"])
+    assert ("frame_metadata" in result["output"]["meta"], list(written.columns), list(written["metadata"])) == (
+        False, ["a", "geometry", "metadata"], ["north", "south"],
+    )
+
+
 @pytest.mark.parametrize("metadata", ["numpy-numbers", "a-column"])
 def test_a_geo_table_saved_into_the_shared_data_folder_keeps_its_own_metadata(workspace, metadata):
     """A geo table saved at the top of the shared data folder keeps its own
     metadata in its sidecar, its numpy numbers as numbers, and a column
-    named metadata as a column."""
+    named metadata as a column, where the table holds it: after its
+    geometry, which a new column of a GeoDataFrame follows. The file holds
+    the table's own columns in their order."""
     import json
 
     import geopandas as gpd
@@ -743,6 +777,7 @@ def test_a_geo_table_saved_into_the_shared_data_folder_keeps_its_own_metadata(wo
         table["metadata"] = ["north", "south"]
     else:
         table.__dict__["metadata"] = {"name": "zones", "n": np.int64(3)}
+    own = list(table.columns)
 
     name = parsers.save_dataset_parquet(table, "geodataframe")
 
@@ -750,6 +785,6 @@ def test_a_geo_table_saved_into_the_shared_data_folder_keeps_its_own_metadata(wo
     sidecar = Path(f"{saved}{codec.PARQUET_DECODE_SIDECAR_SUFFIX}")
     kept = json.loads(sidecar.read_text(encoding="utf-8"))["frame_metadata"] if sidecar.is_file() else None
     assert (kept, list(gpd.read_parquet(saved).columns)) == (
-        ({"name": "zones", "n": 3}, ["a", "geometry"]) if metadata == "numpy-numbers"
-        else (None, ["a", "metadata", "geometry"])
+        ({"name": "zones", "n": 3}, own) if metadata == "numpy-numbers" else (None, own)
     )
+    assert own == (["a", "geometry"] if metadata == "numpy-numbers" else ["a", "geometry", "metadata"])
