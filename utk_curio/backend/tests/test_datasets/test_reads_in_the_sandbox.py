@@ -952,6 +952,34 @@ def test_the_coordinate_systems_a_metadata_table_names_are_cut_at_their_bound(tm
     assert _reads(sandbox_calls) == [("post", "/read", "discovery.metadata")]
 
 
+@pytest.mark.parametrize("missing", ["none", "nan", "a-numpy-nan", "a-column-of-numpy-floats"])
+def test_a_row_of_a_collections_index_whose_latitude_or_longitude_is_missing_has_no_position(tmp_path, missing):
+    """The index of a collection's files gives a row its position, a point
+    at its longitude and latitude, where it holds both
+    (``collection_index.write_index``): a row whose latitude or longitude is
+    None, NaN or a numpy NaN, in a column of objects or of numpy floats, has
+    none, and the other rows keep theirs."""
+    import geopandas as gpd
+    import numpy as np
+    import pandas as pd
+
+    from utk_curio.sandbox.reads.collection_index import write_index
+
+    if missing == "a-column-of-numpy-floats":
+        lat, lon = pd.Series([41.88, np.nan, 41.89]), pd.Series([-87.63, -87.62, np.nan])
+    else:
+        gone = {"none": None, "nan": float("nan"), "a-numpy-nan": np.float64("nan")}[missing]
+        lat = pd.Series([41.88, gone, 41.89], dtype=object)
+        lon = pd.Series([-87.63, -87.62, gone], dtype=object)
+    frame = pd.DataFrame({"file_name": ["a.jpg", "b.jpg", "c.jpg"], "gps_lat": lat, "gps_lon": lon})
+    dest = tmp_path / "index.parquet"
+
+    gps = write_index(frame, ["file_name", "gps_lat", "gps_lon"], dest)
+
+    points = [None if point is None else (point.x, point.y) for point in gpd.read_parquet(dest).geometry]
+    assert (gps, points) == (True, [(-87.63, 41.88), None, None])
+
+
 def _table_files(folder, texts):
     """A source's CSV files, *texts* by relpath, read with a ``;`` between
     values, each named by a sensor and a day its template captures, as the

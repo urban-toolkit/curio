@@ -164,8 +164,10 @@ def write_index(frame, columns, dest) -> bool:
     """Write the index at *dest*: *frame*'s *columns*, as GeoParquet in
     longitude and latitude when its rows have a footprint (``geometry``) or
     a position (``gps_lat`` and ``gps_lon``). Returns whether it carries
-    positions."""
+    positions. A row whose latitude or longitude is missing, None or NaN,
+    a numpy NaN among them, has no position."""
     import geopandas as gpd
+    import pandas as pd
     from shapely.geometry import Point
 
     if "geometry" in frame.columns:
@@ -174,7 +176,7 @@ def write_index(frame, columns, dest) -> bool:
         return bool(gdf.geometry.notna().any())
     if {"gps_lat", "gps_lon"} <= set(frame.columns) and frame["gps_lat"].notna().any():
         points = [
-            Point(lon, lat) if lat == lat and lon == lon and lat is not None and lon is not None else None
+            Point(lon, lat) if pd.notna(lat) and pd.notna(lon) else None
             for lat, lon in zip(frame["gps_lat"], frame["gps_lon"])
         ]
         gdf = gpd.GeoDataFrame(frame[columns], geometry=points, crs=4326)
