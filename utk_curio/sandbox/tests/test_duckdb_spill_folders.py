@@ -44,7 +44,9 @@ input or output error answers (``codec.TableNotWritten``): a node's run fails
 in its words, and a route that keeps the rows a page made answers 503 in
 them, and 500 for a write refused its folder's permissions. A node's geo
 table, which Arrow writes, answers alike when Arrow's write of it fails so
-(``codec._write_geo_parquet``).
+(``codec._write_geo_parquet``). A table saved into the shared data folder
+(``parsers.save_dataset_parquet``) is not saved, and is said in those words,
+whether DuckDB or, for a geo table, Arrow writes it.
 """
 from __future__ import annotations
 
@@ -58,7 +60,7 @@ from pathlib import Path
 
 import pytest
 
-from .test_confined_reads import _codecs_duckdb, _duckdbs_error
+from .test_confined_reads import _a_geo_table, _codecs_duckdb, _duckdbs_error
 from .test_decompress_guard import _differ, _exported, _modules
 from .test_raster_and_crs_readers import _bindings
 
@@ -615,3 +617,48 @@ def test_a_store_route_whose_geo_table_fails_for_another_error_answers_500(works
     response = _rows_kept_by(route, kept, GEO_ROWS)
 
     assert (response.status_code, _stored_rows()) == (500, 0)
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+def test_a_geo_table_that_could_not_be_written_into_the_shared_data_folder_is_not_saved_and_said_in_words(
+    workspace, monkeypatch, capsys, error,
+):
+    """A geo table saved into the shared data folder, which Arrow writes,
+    whose write fails out of room or for an input or output error is not
+    saved, and is said in the words of a table not written now
+    (``codec.TableNotWritten``), as a table DuckDB could not write there."""
+    from utk_curio.sandbox.util import parsers
+
+    number = getattr(errno, error)
+    tried = _arrows_write_fails(monkeypatch, number)
+    capsys.readouterr()
+
+    name = parsers.save_dataset_parquet(_a_geo_table(), "geodataframe")
+
+    assert (name, capsys.readouterr().err, len(tried)) == (
+        None,
+        "[save_dataset_parquet] Could not save dataset file: "
+        f"This node's output could not be written now: {os.strerror(number)}\n",
+        1,
+    )
+
+
+def test_a_geo_table_the_shared_data_folder_refuses_for_another_error_is_said_in_arrows_words(
+    workspace, monkeypatch, capsys,
+):
+    """Arrow's write of a geo table into the shared data folder refused for
+    its folder's permissions is another error than out of room or an input
+    or output error: the table is not saved, and is said in Arrow's words."""
+    from utk_curio.sandbox.util import parsers
+
+    number = errno.EACCES
+    _arrows_write_fails(monkeypatch, number)
+    capsys.readouterr()
+
+    name = parsers.save_dataset_parquet(_a_geo_table(), "geodataframe")
+
+    assert (name, capsys.readouterr().err) == (
+        None,
+        "[save_dataset_parquet] Could not save dataset file: "
+        f"[Errno {number}] Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}\n",
+    )

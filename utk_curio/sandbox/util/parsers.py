@@ -31,7 +31,6 @@ from utk_curio.sandbox.util.db import (
 # namespace, and test_sandbox_namespace.py pins that).
 from utk_curio.sandbox.util.codec import (
     PARQUET_DECODE_SIDECAR_SUFFIX,
-    PARQUET_ROW_GROUP_ROWS,
     PART_LABEL,
     SPILL_SUFFIX,
     _decode_object_cell_from_parquet,
@@ -1827,6 +1826,11 @@ _CONTAINER_KINDS = ("outputs", "list_of_ids", "dict_of_ids")
 #: ``<id>_output.parquet`` with its decode and counts sidecars, and a load's
 #: copy of a saved output, named after its artifact.
 _LEFTOVER_FILE = re.compile(r"\d{13}_[0-9a-f]{8}(?:_output\.parquet)?(?:\.[A-Za-z0-9.]+)?")
+#: What :func:`save_dataset_parquet` names a table it writes at the top of
+#: the shared data directory: the millisecond it was made, a random part,
+#: then ``_output.parquet``. DuckDB spills beside it in a folder of that
+#: name and ``codec.SPILL_SUFFIX``.
+_DATASET_FILE = re.compile(r"\d{13}_[0-9a-f]{8}_output\.parquet")
 #: Where a load put the parts of a saved bundle it copied.
 _LEFTOVER_BUNDLES = "bundles"
 #: How many rows one ``DELETE`` names.
@@ -1892,12 +1896,15 @@ def forget_made_before(cutoff_ms) -> int:
       that nothing has used since the cutoff. A file a remaining row names
       stays, and a file the Data Catalog linked keeps its other name.
     - So is a folder DuckDB spilled in there beside a table it wrote
-      (``<file>.spill``, ``codec.spill_folder_beside``), which a process
-      stopped as DuckDB wrote leaves, whatever its age, at a sweep no other
-      thread holds the store's connection at (``db.held_by_another_thread``).
-      :func:`save_to_duckdb` holds it while DuckDB may spill there, so none of
-      those folders is then in use, and a later write spills in a folder
-      named after its own table (``test_store_sweep.py``).
+      (``<file>.spill``, ``codec.spill_folder_beside``), or beside a table
+      :func:`save_dataset_parquet` wrote at the top of the shared data
+      directory (:data:`_DATASET_FILE`), which a process stopped as DuckDB
+      wrote leaves, whatever its age, at a sweep no other thread holds the
+      store's connection at (``db.held_by_another_thread``).
+      :func:`save_to_duckdb` and :func:`save_dataset_parquet` hold it while
+      DuckDB may spill, so none of those folders is then in use, and a later
+      write spills in a folder named after its own table
+      (``test_store_sweep.py``).
     - The folder of the files a run wrote (``output_files``) goes with the
       run's row, or past the cutoff when no row was stored for it, unless a
       remaining row names a file in it.
@@ -1975,11 +1982,18 @@ def forget_made_before(cutoff_ms) -> int:
             if path.resolve() not in staying_files and _older_than(path, cutoff_ms):
                 with contextlib.suppress(OSError):
                     path.unlink()
-    # A folder DuckDB spilled in beside a table it wrote here, which a process
-    # stopped as DuckDB wrote leaves. Such a write holds the store's
-    # connection while DuckDB may spill (save_to_duckdb): while no other
-    # thread holds it, none of these folders is in use, and a later write
-    # spills in a folder named after its own table.
+    shared = _shared_data_dir()
+    for path in shared.iterdir() if shared.is_dir() else ():
+        name = path.name
+        if name.endswith(SPILL_SUFFIX) and _DATASET_FILE.fullmatch(name[:-len(SPILL_SUFFIX)]):
+            if path.is_dir() and not path.is_symlink():
+                spilled.append(path)
+    # A folder DuckDB spilled in beside a table it wrote here, or at the top
+    # of the shared data directory, which a process stopped as DuckDB wrote
+    # leaves. Such a write holds the store's connection while DuckDB may
+    # spill (save_to_duckdb, save_dataset_parquet): while no other thread
+    # holds it, none of these folders is in use, and a later write spills in
+    # a folder named after its own table.
     if spilled and not held_by_another_thread():
         for folder in spilled:
             shutil.rmtree(folder, ignore_errors=True)
@@ -2004,7 +2018,6 @@ def forget_made_before(cutoff_ms) -> int:
             if folder.name in going or (folder.name not in every_id and _older_than(folder, cutoff_ms)):
                 shutil.rmtree(folder, ignore_errors=True)
 
-    shared = _shared_data_dir()
     for path in shared.iterdir() if shared.is_dir() else ():
         if path.is_file() and _LEFTOVER_FILE.fullmatch(path.name) and _older_than(path, cutoff_ms):
             with contextlib.suppress(OSError):
@@ -2026,6 +2039,15 @@ def save_dataset_parquet(output, kind):
     In-process node code can call it. A node's run does not: a saved output is
     its artifact's own file, which the Data Catalog links with the decode the
     artifact's row keeps (``backend/app/datasets/install/bundle.install_node_output``).
+
+    A table it could not write now, out of room or for an input or output
+    error, is not saved and is said in the words of a node's output not
+    written now (``codec.TableNotWritten``), whether DuckDB writes it or,
+    for a geo table, Arrow. DuckDB spills beside the file, in
+    ``<file>.spill``, and the write holds the store's connection while it
+    may, as :func:`save_to_duckdb`'s does: the store's sweep leaves that
+    folder while the write goes on, and removes one a process stopped as
+    DuckDB wrote left (:func:`forget_made_before`).
 
     Args:
         output: the raw Python object (DataFrame or GeoDataFrame).
@@ -2050,14 +2072,18 @@ def save_dataset_parquet(output, kind):
             prepared, encoded_object_columns = _prepare_frame_for_parquet(
                 output, geometry_col=active_geometry_name(output)
             )
-            prepared.to_parquet(full_path, row_group_size=PARQUET_ROW_GROUP_ROWS)
+            _write_geo_parquet(prepared, full_path)
             meta_json = _serialize_parquet_meta(
                 frame_metadata=getattr(output, 'metadata', None),
                 encoded_object_columns=encoded_object_columns,
             )
         else:
             prepared, encoded_object_columns = _prepare_frame_for_parquet(output)
-            _write_dataframe_parquet(prepared, full_path, spill_folder=spill_folder_beside(full_path))
+            # DuckDB spills beside the file, in a folder named after it. The
+            # write holds the store's connection while DuckDB may spill there,
+            # so the store's sweep leaves that folder (forget_made_before).
+            with connection_in_use():
+                _write_dataframe_parquet(prepared, full_path, spill_folder=spill_folder_beside(full_path))
             meta_json = _serialize_parquet_meta(
                 encoded_object_columns=encoded_object_columns,
             )
