@@ -1224,30 +1224,33 @@ Every output the sandbox keeps in its store is kept by one place alone, `parsers
 **artifacts table schema:**
 
 ```sql
-CREATE TABLE artifacts (
+CREATE TABLE IF NOT EXISTS artifacts (
     id          VARCHAR PRIMARY KEY,   -- "{timestamp_ms}_{hash}"
     node_id     VARCHAR,               -- node type that produced this artifact
     kind        VARCHAR NOT NULL,      -- see table below
+    session_id  VARCHAR,               -- the row's reader tag; NULL in a row any reader reads
     value_int   BIGINT,                -- used for int / bool
     value_float DOUBLE,                -- used for float
-    value_str   VARCHAR,               -- used for str / raster file path
-    value_json  JSON,                  -- used for list / dict / outputs (child IDs)
-    blob        BLOB                   -- used for dataframe (Parquet) / geodataframe (GeoParquet)
+    value_str   VARCHAR,               -- used for str, and the path of the file in artifacts/ that keeps a table, a list, a dict or a raster
+    value_json  JSON,                  -- used for a table's metadata and for child IDs (outputs, list_of_ids, dict_of_ids)
+    blob        BLOB                   -- a table's Parquet in a row kept before tables were files
 )
 ```
+
+`db.init_db` makes the table as above. A store whose table was made before the reader tag gets that column as `init_db` opens it (`ALTER TABLE artifacts ADD COLUMN session_id VARCHAR`); its earlier rows carry no tag, and any reader reads them, as it reads a row a keep made for a run asked with no sign-in.
 
 **`kind` values and their storage columns:**
 
 | kind | Storage | Notes |
 |---|---|---|
-| `dataframe` | `blob` (Parquet) | Serialized with `pyarrow`; efficient columnar format |
-| `geodataframe` | `blob` (GeoParquet) | CRS and *every* geometry column preserved, not only the active one; the frame's own `.metadata`, never a column of that name, kept in `value_json`, its numpy numbers as JSON numbers. A GeoDataFrame with no active geometry column is stored as `dataframe`; GeoParquet cannot represent one |
+| `dataframe` | `value_str` (its Parquet file) | Serialized with `pyarrow`; efficient columnar format |
+| `geodataframe` | `value_str` (its GeoParquet file) | CRS and *every* geometry column preserved, not only the active one; the frame's own `.metadata`, never a column of that name, kept in `value_json`, its numpy numbers as JSON numbers. A GeoDataFrame with no active geometry column is stored as `dataframe`; GeoParquet cannot represent one |
 | `bool` | `value_int` | `1` = True, `0` = False |
 | `int` | `value_int` | |
 | `float` | `value_float` | |
 | `str` | `value_str` | |
-| `list` | `value_json` | JSON array of native values |
-| `dict` | `value_json` | JSON object of native values |
+| `list` | `value_str` (its compressed JSON file, `<id>.json.zlib`) | JSON array of native values; a row kept before lists were files holds it in `value_json` |
+| `dict` | `value_str` (its compressed JSON file, `<id>.json.zlib`) | JSON object of native values; a row kept before dicts were files holds it in `value_json` |
 | `list_of_ids` | `value_json` | JSON array of child artifact IDs (when list contains DataFrames etc.) |
 | `dict_of_ids` | `value_json` | JSON object mapping keys to child artifact IDs |
 | `outputs` | `value_json` | JSON array of child artifact IDs; used for multi-output nodes |
