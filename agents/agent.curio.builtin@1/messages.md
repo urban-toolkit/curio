@@ -423,7 +423,7 @@ the circle {handle} of {target} that the plan connects to holds a connection dra
 
 ## change.plan-stopped
 
-someone removed {gone} while the plan landed, so the plan stopped there: {left} did not land, and what landed before stays. Tell the user what was left undone; they can undo the plan from this chat, or ask you again
+someone removed {gone} while the plan landed, so the plan stopped there: {left} did not land, and what landed before stays. Tell the user what was left undone; they can undo the plan from this chat, or ask you again.
 
 ## change.plan-target-removed
 
@@ -440,6 +440,10 @@ someone removed {gone} before the plan could join it, so nothing changed: read t
 ## change.plan-set-joined-new-nodes
 
 {name} joined the set {set}, whose outcomes it feeds: {count} new nodes in it hold no code yet, so the set's outcomes show nothing of it until Solve writes their code. Tell the user so.
+
+## change.plan-set-joined-unfed
+
+{name} joined the set {set}, but feeds none of its outcomes now.
 
 ## change.plan-took
 
@@ -659,7 +663,7 @@ scenarios[{index}] {name}: {member} is already in the scenario {owner}: a node b
 
 ## plan.scenario-member-shared
 
-scenarios[{index}] {name}: {member} is in the shared context or outcomes of {scenarios}: a node other scenarios read or feed stays outside every box
+scenarios[{index}] {name}: {member} is in the shared context or outcomes of {scenarios}: a node other scenarios list there stays outside every box
 
 ## plan.scenario-sets-many
 

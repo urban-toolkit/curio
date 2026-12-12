@@ -290,6 +290,30 @@ def sets_joined(plan: dict, dataflow: dict) -> tuple[dict, list[str]]:
     ) for i, hit in sorted(many.items())]
 
 
+def feeding_their_sets(dataflow: dict, scenario_ids) -> set[str]:
+    """Of the scenarios of *dataflow* that *scenario_ids* names, those that
+    feed a node of their own set's shared outcomes, by the rule that chose a
+    plan's new scenario's set (:func:`_sets_fed`), on *dataflow*: the
+    outcomes the set's other scenarios keep, and what each named one that
+    feeds them gives the set. A plan's result says a scenario it saved
+    joined a set whose outcomes it feeds only while it feeds them so on the
+    dataflow as the plan landed, which a node removed before the plan's last
+    write can change."""
+    wanted = set(scenario_ids)
+    scenarios = existing_scenarios({"dataflow": dataflow})
+    named = [s for s in scenarios if s["id"] in wanted]
+    joins, many = _sets_fed(
+        named, lambda s: s["nodes"], [n.get("id") for n in dataflow.get("nodes") or [] if isinstance(n, dict)],
+        [e for e in dataflow.get("edges") or [] if isinstance(e, dict)],
+        [s for s in scenarios if s["id"] not in wanted], _set_records(dataflow),
+    )
+    # The sets whose outcomes each feeds: the one it joins, or each of two or more.
+    fed = {i: {x["id"] for x in many.get(i, [])} for i in range(len(named))}
+    for i, joined in joins.items():
+        fed[i].add(joined["id"])
+    return {s["id"] for i, s in enumerate(named) if s.get("set") in fed[i]}
+
+
 def scenarios_fed(dataflow: dict) -> list[tuple[dict, list[str]]]:
     """Each scenario of *dataflow*, as a save keeps it, in its order, with
     what it feeds: every node downstream of its box and outside every box,
@@ -306,14 +330,14 @@ def scenarios_fed(dataflow: dict) -> list[tuple[dict, list[str]]]:
 def fed_said(dataflow: dict, scenario_ids, *, templates: Callable[[], dict]) -> str:
     """What each scenario of *dataflow* that *scenario_ids* names feeds
     (:func:`scenarios_fed`), for the model, in the dataflow's order: the
-    nodes by name, as the plan's card names them (``labels.told_apart``),
-    and that it feeds no others; or that it feeds none, so it has no shared
-    outcomes; either way counting no node it reaches only through another
-    scenario's box. *templates* answers each template's label by unversioned
-    id (``node_names.template_labels``), and is called only once a node is
-    named. A plan's result and ``scenario.duplicate``'s say it, so the
-    model's answer cannot claim a connection the dataflow does not hold.
-    "" when *scenario_ids* names none of its scenarios."""
+    nodes by name, told apart (``labels.told_apart``) among the nodes of
+    *dataflow*, and that it feeds no others; or that it feeds none, so it
+    has no shared outcomes; either way counting no node it reaches only
+    through another scenario's box. *templates* answers each template's
+    label by unversioned id (``node_names.template_labels``), and is called
+    only once a node is named. A plan's result and ``scenario.duplicate``'s
+    say it, so the model's answer cannot claim a connection the dataflow
+    does not hold. "" when *scenario_ids* names none of its scenarios."""
     wanted = set(scenario_ids)
     names: dict | None = None
     said = []

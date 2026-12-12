@@ -425,9 +425,12 @@ def _interaction_spec_edge(source: str, target: str, from_view: str | None = Non
 
 
 def _topology_clause(spec: dict, *, templates: dict | None = None) -> str:
-    """dev/112 (G5): the applied turn's verdict on the saved graph — what the
-    agent reads to confirm a repair instead of asserting one. A cycle the plan
-    could not have created (the user drew it) is reported here, never refused."""
+    """dev/112 (G5): the applied turn's verdict on *spec*, the dataflow as it
+    is once the plan landed (:func:`_land_dataflow_plan`), so a node someone
+    removed while the plan landed takes its connections out of it: what the
+    agent reads to confirm a repair instead of asserting one. A cycle the
+    plan could not have created (the user drew it) is reported here, never
+    refused."""
     cycle = _cycle_through(spec, templates=templates)
     return f"Topology: cycle through {cycle}." if cycle else "Topology: acyclic."
 
@@ -741,19 +744,25 @@ def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: di
         return "refused", agent_text.message("change.plan-target-removed", gone=gone), None
     agents_changes.landed(loop_ctx, steps.change, steps.canvas(), steps=steps.landed)
     templates = node_names.template_labels(user_key, project_id)
-    # What each scenario feeds, from the dataflow as it is once the plan
-    # landed: the spec of the plan's last step was read before its write, so
-    # it still holds a node someone removed meanwhile, with its connections.
-    now = (dataflow_docs.live(user_key, project_id) or steps.spec or {}).get("dataflow") or {}
+    # The dataflow as it is once the plan landed, which the result and the
+    # card's checks read: what each scenario feeds, whether a scenario it
+    # saved still feeds its set's outcomes, and the Topology verdict. The
+    # spec of the plan's last step was read before its write, so it still
+    # holds a node someone removed meanwhile, with its connections. That
+    # spec and the nodes before the plan still name nodes (``named``), so a
+    # removed node keeps its name.
+    live = dataflow_docs.live(user_key, project_id) or steps.spec or {}
+    now = live.get("dataflow") or {}
     fed = plan_scenarios.fed_said(now, steps.fed_named(now), templates=lambda: templates)
-    text, lines = _plan_landed_lines(steps.spec, steps.created, steps.edges, steps.removed_nodes, steps.removed_edges,
+    text, lines = _plan_landed_lines(live, steps.created, steps.edges, steps.removed_nodes, steps.removed_edges,
                                      steps.node_runs, steps.attached, steps.scenarios, steps.joined_with_new(),
                                      templates=templates,
                                      took=[(steps.named(took), name) for name, took in steps.taken], fed=fed)
     left_undone = None
     if left is not None:
         what, gone = steps.left_undone(), steps.named(left.gone)
-        text = agent_text.message("change.plan-stopped", gone=gone, left=what) + " " + text
+        # Its message ends its sentence, so the result's own starts the next.
+        text = agent_text.message("change.plan-stopped", gone=gone, left=what) + f" {text[:1].upper()}{text[1:]}"
         left_undone = f"Left undone: {what}, since {gone} was removed"
         # Before the Topology verdict, which the card ends with.
         lines.insert(len(lines) - 1, left_undone)
@@ -761,7 +770,7 @@ def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: di
     # What the card shows people: its checks in their words, in its Details,
     # and what was left undone, on the card itself. The model reads the same
     # in its lines, which stay as they are.
-    card["checks"] = _plan_checks(steps.spec, steps.attached, steps.titles(), templates=templates)
+    card["checks"] = _plan_checks(live, steps.attached, steps.titles(), templates=templates)
     if left_undone:
         card["leftUndone"] = left_undone
     return (agents_changes.LANDED, agent_text.message("change.plan-landed", result=text), card)
@@ -791,9 +800,12 @@ class _PlanSteps:
             user_key, spec, agents_spec_reads._definition(user_key, planner.get("coord", "")),
         )
         self.templates = _roster_templates(user_key, project_id)
-        #: What each scenario fed before the plan, by its id, which the result
-        #: compares with what each feeds once the plan landed (:meth:`fed_named`).
-        self.fed_before = {s["id"]: fed for s, fed in plan_scenarios.scenarios_fed(spec.get("dataflow") or {})}
+        #: The nodes each scenario fed before the plan, by its id, which the
+        #: result compares with what each feeds once the plan landed
+        #: (:meth:`fed_named`): read from the spec the landing's checks read,
+        #: not just before the plan's first write, as the planner's session
+        #: and plan its Undo puts back are.
+        self.fed_before = {s["id"]: set(fed) for s, fed in plan_scenarios.scenarios_fed(spec.get("dataflow") or {})}
         # The plan's nodes, laid out on the dataflow its removals leave.
         self.before = copy.deepcopy((spec.get("dataflow") or {}).get("nodes") or [])
         after = copy.deepcopy(spec)
@@ -1157,10 +1169,11 @@ class _PlanSteps:
         saved or put nodes in, and each other one that feeds other nodes in
         *flow* than before the plan (``plan_scenarios.scenarios_fed``),
         whoever changed them, a scenario made while the plan landed having
-        fed none before it."""
+        fed none before it. The nodes compare as sets, so one whose nodes a
+        write only reordered goes unnamed."""
         touched = {s.get("id") for s in [*self.scenarios, *self.joined] if isinstance(s, dict)}
         return [s["id"] for s, fed in plan_scenarios.scenarios_fed(flow)
-                if s["id"] in touched or fed != self.fed_before.get(s["id"], [])]
+                if s["id"] in touched or set(fed) != self.fed_before.get(s["id"], set())]
 
     def titles(self) -> dict:
         """Each planned node's title, by its node's id."""
@@ -2109,8 +2122,10 @@ def _attached_agent_lines(*results: dict) -> list[str]:
 
 def _plan_checks(spec: dict, attached_results: list, titles: dict, *, templates: dict | None = None) -> list[str]:
     """What a landed plan's card says it checked, in people's words, for its
-    Details: the cycle check, then the agents its new nodes got, each with
-    its nodes, by title when one, else counted, and those they did not: a
+    Details: the cycle check on *spec*, the dataflow as it is once the plan
+    landed, as the Topology verdict reads it (:func:`_topology_clause`),
+    then the agents its new nodes got, each with its nodes, by title when
+    one, else counted, and those they did not: a
     node of a kind an agent does not attach to by its kind, "none" when the
     agent was named before (board S02-details: ``Checks: no cycles. Node
     Builder on 3 nodes, Dataset Finder on CPL branches; none on the Python
@@ -2492,21 +2507,31 @@ def _plan_apply_session(spec: dict, attachment_id: str, proposal_id: str, create
 
 def _sets_joined_said(spec: dict, created_scenarios: list, created_nodes: list) -> str:
     """What a landed plan says of each scenario it saved that joined a set
-    already in the dataflow, one whose other scenarios were there before it:
-    the set, and that the plan's new nodes in it hold no code yet, so the
-    set's outcomes show nothing of it until Solve writes them."""
+    already in the dataflow, one whose other scenarios were there before it,
+    on *spec*, the dataflow as it is once the plan landed: the set, and,
+    while the scenario feeds the set's outcomes there by the rule that chose
+    the set (``plan_scenarios.feeding_their_sets``), that the plan's new
+    nodes in it hold no code yet, so the set's outcomes show nothing of it
+    until Solve writes them; else that it feeds none of them now, as after
+    someone removed the node a connection of the plan fed just before the
+    plan's last write. A scenario someone removed since is not named."""
     flow = spec.get("dataflow") or {}
     made = {s.get("id") for s in created_scenarios}
+    # Each scenario's set, by its id, and the sets of those the plan did not save.
+    here = {s.get("id"): s.get("set") for s in flow.get("scenarios") or [] if isinstance(s, dict)}
+    older = {in_set for scenario_id, in_set in here.items() if scenario_id not in made}
     sets = {x.get("id"): x.get("name") for x in flow.get("scenarioSets") or [] if isinstance(x, dict)}
     empty = {n.get("id") for n in created_nodes if not str(n.get("content") or "").strip()}
+    feeding = plan_scenarios.feeding_their_sets(flow, made) if created_scenarios else set()
     said = ""
     for scenario in created_scenarios:
-        if not any(isinstance(s, dict) and s.get("set") == scenario.get("set") and s.get("id") not in made
-                   for s in flow.get("scenarios") or []):
+        if scenario.get("id") not in here or scenario.get("set") not in older:
             continue
         name, joined = repr(scenario["name"]), repr(sets.get(scenario.get("set"), scenario.get("set")))
         bare = sum(1 for m in scenario.get("nodes") or [] if m in empty)
-        if bare > 1:
+        if scenario.get("id") not in feeding:
+            said += " " + agent_text.message("change.plan-set-joined-unfed", name=name, set=joined)
+        elif bare > 1:
             said += " " + agent_text.message("change.plan-set-joined-new-nodes", name=name, set=joined, count=bare)
         elif bare:
             said += " " + agent_text.message("change.plan-set-joined-new-node", name=name, set=joined)
@@ -2540,15 +2565,17 @@ def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, rem
                        removed_edge_ids: set, node_runs: dict, attached_results: list,
                        created_scenarios: list = (), joined_scenarios: list = (), *,
                        templates: dict | None = None, took: list = (), fed: str = "") -> tuple[str, list[str]]:
-    """What a landed plan did, for the model and for its card: truthful for
-    connections (dev/112), the topology verdict the agent needs to confirm a
-    fix instead of asserting one, the scenarios it saved (#662), each set on
-    the canvas one of them joined, those on the canvas it put new nodes in,
-    the nodes on the canvas it took into a box (*took*: the nodes, named,
-    and the scenario's name), and, for the model alone, *fed*, what each
-    scenario it saved or put nodes in feeds, and each other one that feeds
-    other nodes than before the plan (``plan_scenarios.fed_said``), and the
-    widgets its new nodes hold (:func:`_widgets_said`)."""
+    """What a landed plan did, for the model and for its card, on *spec*, the
+    dataflow as it is once the plan landed: truthful for connections
+    (dev/112), the topology verdict the agent needs to confirm a fix instead
+    of asserting one, the scenarios it saved (#662), each set on the canvas
+    one of them joined (:func:`_sets_joined_said`), those on the canvas it
+    put new nodes in, the nodes on the canvas it took into a box (*took*:
+    the nodes, named, and the scenario's name), and, for the model alone,
+    *fed*, what each scenario it saved or put nodes in feeds, and each other
+    one that feeds other nodes than before the plan
+    (``plan_scenarios.fed_said``), and the widgets its new nodes hold
+    (:func:`_widgets_said`)."""
     removed_summary = _removal_phrase(len(remove_node_set), len(removed_edge_ids))
     topology = _topology_clause(spec, templates=templates)
     scenario_summary = (
