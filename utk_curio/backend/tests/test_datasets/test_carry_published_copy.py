@@ -671,6 +671,46 @@ def test_an_unpublish_whose_read_of_the_rows_cannot_be_made_now_says_so_with_503
     assert (entry / "manifest.json").is_file(), "a refused unpublish took the entry out of the Data Catalog"
 
 
+def test_an_unpublish_whose_copy_meets_a_manifest_past_its_cap_says_so_with_400(
+    confined, db, tmp_path, monkeypatch,
+):
+    """An unpublish that copies the entry into the store of its publisher,
+    bringing a collection its rows name from what publishing kept, whose
+    manifest.json is a byte past ``manifest.MAX_DATASET_MANIFEST_BYTES``,
+    refuses with 400 in the cap's words, as the copy refused it, not 500,
+    leaves the entry in the Data Catalog and keeps no copy of it in her
+    store."""
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+    from utk_curio.backend.app.datasets.domain.manifest import MAX_DATASET_MANIFEST_BYTES
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    publisher = _account(db, "publisher")
+    key = _user_dir_key(publisher)
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    _run(key, confined)
+    _collection(key)
+    entry = _rows(catalog, publisher=str(publisher))
+    carry.publish(key, entry)
+    kept = carry.companion(ENTRY) / carry.COLLECTIONS / f"{COLLECTION}@1" / "manifest.json"
+    held = json.loads(kept.read_text(encoding="utf-8"))
+    bare = len(json.dumps({**held, "description": ""}).encode("utf-8"))
+    kept.write_text(json.dumps({**held, "description": "x" * (MAX_DATASET_MANIFEST_BYTES + 1 - bare)}),
+                    encoding="utf-8")
+    assert kept.stat().st_size == MAX_DATASET_MANIFEST_BYTES + 1
+
+    refused = _refusal(lambda: DatasetCatalogService(publisher).unpublish_dataset(ENTRY.split("@", 1)[0]))
+
+    assert refused == (
+        "DatasetCatalogError", 400,
+        "The files of Rows could not be copied: manifest.json takes more than 32 MiB, more than Curio reads.",
+    ), refused
+    assert (entry / "manifest.json").is_file(), "a refused unpublish took the entry out of the Data Catalog"
+    assert not dataset_dir(key, ENTRY).exists(), "a refused unpublish kept a copy of the entry in her store"
+
+
 def test_a_delete_in_an_account_not_handed_over_yet_says_so_and_removes_nothing(
     confined, db, tmp_path, monkeypatch,
 ):
@@ -987,7 +1027,7 @@ def test_a_copy_stopped_partway_takes_back_the_runs_folders_it_put(confined, tmp
     assert copied, "nothing was copied before the disk was full"
     held = _runs_held(TO)
     assert held == [], f"a copy that failed left runs' folders: {held}"
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
 
 
 def test_a_copy_stopped_partway_takes_back_the_collections_it_made(confined, tmp_path, monkeypatch):
@@ -1015,7 +1055,7 @@ def test_a_copy_stopped_partway_takes_back_the_collections_it_made(confined, tmp
     assert left == [], f"a copy that failed left the collections it made: {left}"
     assert index_repo.get_by_dir(TO, f"{COLLECTION}@1") is None, "a copy that failed left its collection indexed"
     assert _runs_held(TO) == [], f"a copy that failed left runs' folders: {_runs_held(TO)}"
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
 
 
 def test_a_copy_stopped_partway_puts_back_the_index_it_added_rows_to(confined, tmp_path, monkeypatch):
@@ -1041,7 +1081,7 @@ def test_a_copy_stopped_partway_puts_back_the_index_it_added_rows_to(confined, t
     assert index.read_bytes() == before, "the index a copy that failed added rows to was not put back"
     assert (theirs / "manifest.json").is_file(), "a copy that failed removed a collection the account held"
     assert index_repo.get_by_dir(TO, f"{COLLECTION}@1") is not None, "a copy that failed forgot the account's own"
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
 
 
 def test_a_copy_stopped_by_an_index_it_cannot_read_takes_back_what_it_put(confined, tmp_path):
@@ -1082,7 +1122,7 @@ def test_a_copy_whose_store_cannot_be_locked_says_why(confined, tmp_path, monkey
 
     refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
 
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
     assert _runs_held(TO) == [], f"a copy that could not lock its store put runs' folders: {_runs_held(TO)}"
 
 
@@ -1114,8 +1154,9 @@ def test_a_copy_whose_read_of_the_rows_fails_says_why_in_the_reads_words_and_kee
     made now, 503, ends without a result, or cannot be asked of the sandbox,
     says that the files could not be copied, with the words of the read, or
     of the error that says the sandbox could not be asked, as the reason,
-    with status 503 where the read could not be made now and 500 otherwise,
-    and keeps nothing of the copy."""
+    with status 503 where the read could not be made now or the sandbox
+    could not be asked, as a count takes both (``file_meta.counted``), and
+    500 where it ended without a result, and keeps nothing of the copy."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
@@ -1134,7 +1175,7 @@ def test_a_copy_whose_read_of_the_rows_fails_says_why_in_the_reads_words_and_kee
                 {"error": "sandbox_unreachable", "message": f"{unreachable}.", "path": "/read"}, 502,
             ),
             unreachable,
-            500,
+            503,
         ),
     }[failure]
     read = reads.read
@@ -1157,6 +1198,47 @@ def test_a_copy_whose_read_of_the_rows_fails_says_why_in_the_reads_words_and_kee
     assert refused == ("FilesNotCopied", status, f"The files of Rows could not be copied: {words}."), refused
 
 
+@pytest.mark.parametrize("copy", ["into-another-account", "a-publish"])
+def test_a_copy_whose_read_of_the_rows_times_out_says_so_in_the_reads_words_with_503(
+    app, tmp_path, monkeypatch, copy,
+):
+    """A copy into another account, or a publish, whose read of the media
+    URLs its rows hold gets nothing back from the sandbox in the read's time
+    (``reads.TIMEOUT_SECONDS``) says that the files could not be copied,
+    with the words of a read's timeout as the reason (``reads._timed_out``),
+    which say nothing of a node, as a node's run says
+    (``sandbox_client.timeout_words``), with status 503, as for a read whose
+    sandbox could not be asked, and keeps nothing of the copy. Each read is
+    asked of the sandbox's ``/read`` with isolation on, through the
+    backend's own client, which times out."""
+    import requests
+
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.execution import sandbox_client
+
+    asked = []
+
+    def post(url, **kwargs):
+        asked.append((url.rsplit("/", 1)[-1], kwargs.get("timeout")))
+        raise requests.exceptions.ReadTimeout("Read timed out.")
+
+    with folder_links.confined(monkeypatch) as uid:
+        _run(FROM, uid)
+        monkeypatch.setattr(sandbox_client._sandbox_session, "post", post)
+        if copy == "into-another-account":
+            rows = _rows(tmp_path / "datasets" / "copy")
+            refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
+            assert _runs_held(TO) == [], f"a copy that failed put runs' folders: {_runs_held(TO)}"
+        else:
+            entry = _rows(tmp_path / "datasets" / "catalog")
+            refused = _refusal(lambda: carry.publish(FROM, entry))
+            assert _held_whole(carry.companion(entry.name)) is None, "a publish that failed kept files for the dataset"
+    timed_out = f"The sandbox's answer to this read timed out: it sent nothing for {reads.TIMEOUT_SECONDS}s"
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows could not be copied: {timed_out}."), refused
+    assert asked and set(asked) == {("read", reads.TIMEOUT_SECONDS)}, asked
+
+
 def test_a_folder_copy_a_full_disk_stops_takes_back_what_it_made_and_says_why(app, tmp_path, monkeypatch):
     """The one copy of a dataset's folder (``carry.copy_folder``), where the
     disk has no room for its files, which ``shutil.copytree`` raises as a
@@ -1172,7 +1254,7 @@ def test_a_folder_copy_a_full_disk_stops_takes_back_what_it_made_and_says_why(ap
 
     refused = _refusal(lambda: carry.copy_folder(source, target, "Rows"))
 
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
     assert full.failed, "the copy wrote nothing where the disk had no room"
     assert not os.path.lexists(target), f"a copy that failed left {sorted(os.listdir(target))}"
     full.empty()
@@ -1206,7 +1288,7 @@ def test_a_folder_copy_whose_subfolder_finds_no_room_says_why(tmp_path, monkeypa
     refused = _refusal(lambda: carry.copy_folder(source, target, "Rows"))
 
     assert refused_folders, "the copy made no folder where the disk had no room"
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
     assert not os.path.lexists(target), f"a copy that failed left {sorted(os.listdir(target))}"
 
 
@@ -1228,7 +1310,7 @@ def test_a_file_copy_a_full_disk_stops_leaves_the_file_as_it_was_and_says_why(tm
     refused = _refusal(lambda: carry.copy_file(source, target, "Rows"))
 
     assert full.failed, "the copy wrote nothing where the disk had no room"
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
     assert target.read_bytes() == b"[1]"
     assert sorted(os.listdir(target.parent)) == ["rows.json"]
     full.empty()
@@ -1266,7 +1348,7 @@ def test_a_publish_that_cannot_put_its_companion_in_place_keeps_the_last_one(con
 
     assert before is not None, "the first publish kept no companion"
     assert _held_whole(kept) == before, "a publish that failed changed the last publish's companion"
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert refused == ("FilesNotCopied", 503, f"The files of Rows{NO_ROOM}"), refused
 
 
 def test_a_start_that_cannot_list_a_folder_tries_again_at_the_next(as_deployed, db, tmp_path, monkeypatch):

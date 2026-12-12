@@ -62,6 +62,7 @@ from utk_curio.backend.app.packages.domain.versions import (
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
 from utk_curio.backend.app.packages.repositories.store import list_user_packages
 from utk_curio.backend.app.packages.infrastructure import pip_runner
+from utk_curio.common import env_flags
 
 log = logging.getLogger(__name__)
 
@@ -138,7 +139,9 @@ class DependencyPolicy:
 
 def policy_from_env() -> DependencyPolicy:
     """The deployment's policy: registry from ``CURIO_JS_REGISTRY_URL``,
-    optional comma-separated ``CURIO_JS_DENIED_NAMES`` / ``_LICENSES``."""
+    optional comma-separated ``CURIO_JS_DENIED_NAMES`` / ``_LICENSES``, and
+    ``CURIO_JS_BLOCK_UNPINNED``, a flag read by the backend's rule
+    (``env_flags.flag``)."""
     def _csv(name: str) -> frozenset[str]:
         raw = os.environ.get(name) or ""
         return frozenset(p.strip().lower() for p in raw.split(",") if p.strip())
@@ -148,7 +151,7 @@ def policy_from_env() -> DependencyPolicy:
         js_registry_url=url,
         denied_names=_csv("CURIO_JS_DENIED_NAMES"),
         denied_licenses=_csv("CURIO_JS_DENIED_LICENSES"),
-        block_unpinned_js=(os.environ.get("CURIO_JS_BLOCK_UNPINNED") or "") == "1",
+        block_unpinned_js=env_flags.flag("CURIO_JS_BLOCK_UNPINNED"),
     )
 
 

@@ -93,6 +93,68 @@ def test_publish_persists_producer_lineage_in_hub_manifest(tmp_path, monkeypatch
     assert manifest["upstreamInputs"] == [{"nodeId": "up1", "nodeType": "DATA_LOADING"}]
 
 
+def _not_made_now(case: str) -> tuple[Exception, str]:
+    """A read of a dataset's count that cannot be made now, by *case*, and
+    the words a refusal of it gives: the read refused as one that cannot be
+    made now (``refused-now``), or a sandbox that could not be asked
+    (``sandbox-not-asked``)."""
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadRefused
+
+    if case == "refused-now":
+        return ReadRefused(503, "runner-unavailable", "No read slot is free now."), "No read slot is free now"
+    words = "Could not reach the sandbox on /read. Check that the sandbox process is running"
+    return SandboxTransportError({"error": "sandbox_unreachable", "message": f"{words}."}, 502), words
+
+
+@pytest.mark.parametrize("case", ["refused-now", "sandbox-not-asked"])
+def test_a_publish_whose_count_cannot_be_made_now_is_refused_in_the_reads_words_and_writes_nothing(
+    case, tmp_path, monkeypatch,
+):
+    """A publish whose read of its rows' count cannot be made now
+    (:func:`_not_made_now`: the read ``dataset.count`` refused 503
+    ``runner-unavailable``, or a sandbox that could not be asked, 502) is
+    refused with 503 in the read's words, or the sandbox's, as its read of
+    the rows' media is where it cannot be made now
+    (``carry.FilesNotCopied``), and writes nothing into the Data Catalog.
+    Once the read can be made, the publish keeps the count in its entry."""
+    from utk_curio.backend.app import reads
+
+    refusal, words = _not_made_now(case)
+    cat_root = tmp_path / "catalog"
+    cat_root.mkdir()
+    monkeypatch.setattr(ds_storage, "catalog_root", lambda: cat_root)
+    (cat_root / "src").mkdir()
+    data_file = cat_root / "src" / "out.csv"
+    data_file.write_text("a,b\n1,2\n3,4\n", encoding="utf-8")
+    read = reads.read
+
+    def count_refused(kind, *args, **kwargs):
+        if kind == "dataset.count":
+            raise refusal
+        return read(kind, *args, **kwargs)
+
+    svc = DatasetCatalogService(user=None)
+    monkeypatch.setattr(svc, "get_dataset", lambda *a, **k: {
+        "id": "computed.flow-1.n1", "title": "Counted", "format": "csv",
+        "path": data_file.as_posix(), "origin": "computed", "producerNodeId": "n1",
+    })
+    monkeypatch.setattr(reads, "read", count_refused)
+
+    with pytest.raises(DatasetCatalogError) as refused:
+        svc.publish_dataset("computed.flow-1.n1", {})
+    written = sorted(path.name for path in cat_root.iterdir())
+    monkeypatch.setattr(reads, "read", read)
+    svc.publish_dataset("computed.flow-1.n1", {})
+
+    assert (refused.value.status, str(refused.value)) == (
+        503, f"The files of Counted could not be copied: {words}.",
+    )
+    assert written == ["src"]
+    manifest = json.loads((cat_root / "computed.flow-1.n1@1" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest.get("rowCount") == 2, manifest
+
+
 def test_a_published_list_column_installs_as_lists(client, db, user_and_token, tmp_path, monkeypatch):
     """#700: a node output's list column survives publishing. Parquet holds the
     lists as JSON text, and the ``<file>.decode.json`` beside the file names the

@@ -872,6 +872,11 @@ def stage_dataset_paths(dataset_paths, scratch_dir, *, for_a_read=False):
                 from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, not_opened_now
 
                 if exc.errno in CANNOT_OPEN_NOW:
+                    # This server's own open as it stages the file: an ENOMEM
+                    # here is its passing state, not the file's, so it stays a
+                    # plain 503, not marked as out of memory
+                    # (``reads.refusal_of``), which a count would keep as a
+                    # lasting "no count" (``file_meta.counted``).
                     raise not_opened_now(Path(source).name, exc) from exc
             continue
     return staged

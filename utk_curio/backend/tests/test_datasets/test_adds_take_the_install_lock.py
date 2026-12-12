@@ -13,15 +13,23 @@ account's store kept no copy of a dataset its dataflow lists.
   nothing else of it beside it, and each dataflow lists the dataset: where
   the second starts as the first is about to copy the folder, as the first
   is about to make it, and while the first copies its files;
-- an add that cannot take the lock, its file finding no room, answers 500 in
+- an add that cannot take the lock, its file finding no room, answers 503 in
   words that say why, and the store and the dataflow hold nothing of the
   dataset;
+- an add whose copy finds no room on the disk or within its quota, or meets
+  an input or output error, answers 503 in words that say why, and the store
+  and the dataflow hold nothing of the dataset, its copy taken back; added
+  again once there is room, it answers 200;
+- an add whose count of its copy's rows, made under the lock, cannot be made
+  now answers 503 in the read's words, and the store and the dataflow hold
+  nothing of the dataset; one whose count is made writes it into the copy's
+  manifest while the lock is still held;
 - an add of a dataset whose rows name files of two collections the Data
   Catalog does not hold brings the first into the account's store, and is
   held as it writes the second's index, which then finds no room. An add of
   the first collection alone to another dataflow, started meanwhile, lists
   it only where the store holds it whole once both ended, and the dataset's
-  add answers 500 in words that say why and keeps nothing of it.
+  add answers 503 in words that say why and keeps nothing of it.
 
 The interleavings are forced with events, and every wait is bounded, so a
 missing wait fails at an assertion and never hangs. The database is a file,
@@ -196,7 +204,7 @@ def test_an_add_that_cannot_take_the_install_lock_says_why_and_keeps_nothing(
 ):
     """bob adds a dataset the Data Catalog holds, of which his store holds no
     copy, where the file of his folder's install lock finds no room. The add
-    answers 500 in words that say why, his store holds nothing of the
+    answers 503 in words that say why, his store holds nothing of the
     dataset, and his dataflow does not list it."""
     from utk_curio.backend.app.common import file_locks
 
@@ -214,8 +222,122 @@ def test_an_add_that_cannot_take_the_install_lock_says_why_and_keeps_nothing(
 
     added = _add(file_db_app, flow)
 
-    assert added == (500, f"The files of Street counts could not be copied: {os.strerror(errno.ENOSPC)}.")
+    assert added == (503, f"The files of Street counts could not be copied: {os.strerror(errno.ENOSPC)}.")
     assert (_left_of_it(bob), _lists_it(bob, flow)) == ([], False)
+
+
+@pytest.mark.parametrize("number", [errno.ENOSPC, errno.EDQUOT, errno.EIO], ids=errno.errorcode.get)
+def test_an_add_from_the_data_catalog_that_finds_no_room_answers_503_and_keeps_nothing(
+    number, file_db_app, bob, catalog, monkeypatch,
+):
+    """bob adds a dataset the Data Catalog holds, of which his store holds no
+    copy, where each write of the copy into his store fails with *number*:
+    no room on the disk, none within his quota, or an input or output error
+    (``_support/full_disk.NoRoom``). The add answers 503 in words that say
+    why, as an add whose count cannot be made now does, and takes its copy
+    back: his store holds no folder and no index row of the dataset, and
+    his dataflow does not list it. Added again once there is room, it
+    answers 200, his store holds the dataset's whole copy, and his dataflow
+    lists it."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.tests._support.full_disk import NoRoom
+
+    entry = _published(catalog, DATASET, "Curio")
+    (entry / NOTES).parent.mkdir()
+    (entry / NOTES).write_bytes(NOTES_BYTES)
+    flow = create_project(file_db_app.test_client(), TOKEN, name="Bob's streets")
+    full = NoRoom(monkeypatch, number).fill(_his(bob).parent)
+
+    added = _add(file_db_app, flow)
+    left = (_left_of_it(bob), index_repo.get_by_dir(_key(bob), f"{DATASET}@1"), _lists_it(bob, flow))
+    full.empty()
+    again = _add(file_db_app, flow)
+
+    assert full.failed, "the add wrote nothing where his store had no room"
+    assert added == (503, f"The files of Street counts could not be copied: {os.strerror(number)}.")
+    assert left == ([], None, False)
+    assert (again, _output_in(_his(bob)), _notes_in(_his(bob)), _lists_it(bob, flow)) == (
+        (200, ""), ("data/out.csv", ENTRY_BYTES), NOTES_BYTES, True,
+    )
+
+
+def test_an_add_whose_count_cannot_be_made_now_says_why_and_keeps_nothing(file_db_app, bob, catalog, monkeypatch):
+    """bob adds a dataset the Data Catalog holds, whose manifest gives no
+    count of its rows, of which his store holds no copy, where the read that
+    counts his copy's rows cannot be made now (``dataset.count`` refused 503
+    ``runner-unavailable``). The count is asked while his folder's install
+    lock is held. The add answers 503 in the read's words, as its read of
+    the rows' media is refused, his store holds nothing of the dataset, the
+    copy taken back while the lock is still held, and his dataflow does not
+    list it. Once the read can be made, the add answers 200 and his copy's
+    manifest keeps the count."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.install import copy as dataset_copy
+    from utk_curio.backend.app.datasets.install import installer
+    from utk_curio.sandbox.reads import ReadRefused
+
+    _published(catalog, DATASET, "Curio")
+    flow = create_project(file_db_app.test_client(), TOKEN, name="Bob's streets")
+    read, forget_placed = reads.read, dataset_copy.forget_placed
+    held = []
+
+    def lock_held(step):
+        with installer.output_install_lock_if_free(_his(bob)) as free:
+            held.append((step, not free))
+
+    def count_refused(kind, *args, **kwargs):
+        if kind == "dataset.count":
+            lock_held("counted")
+            raise ReadRefused(503, "runner-unavailable", "No read slot is free now.")
+        return read(kind, *args, **kwargs)
+
+    def taken_back(user_key, placed):
+        lock_held("taken back")
+        return forget_placed(user_key, placed)
+
+    monkeypatch.setattr(reads, "read", count_refused)
+    monkeypatch.setattr(dataset_copy, "forget_placed", taken_back)
+    added = _add(file_db_app, flow)
+    left = (_left_of_it(bob), _lists_it(bob, flow))
+    monkeypatch.setattr(reads, "read", read)
+    again = _add(file_db_app, flow)
+
+    assert added == (503, "The files of Street counts could not be copied: No read slot is free now.")
+    assert held == [("counted", True), ("taken back", True)]
+    assert left == ([], False)
+    assert again == (200, "")
+    assert json.loads((_his(bob) / "manifest.json").read_text(encoding="utf-8")).get("rowCount") == 1
+
+
+def test_an_adds_count_is_written_into_its_copys_manifest_while_the_install_lock_is_held(
+    file_db_app, bob, catalog, monkeypatch,
+):
+    """bob adds a dataset the Data Catalog holds, whose manifest gives no
+    count of its rows, of which his store holds no copy. The add writes its
+    count into his copy's manifest while his folder's install lock is held,
+    so no action that takes the lock makes, replaces or removes the folder
+    between the count and that write, and answers 200, the count kept."""
+    from utk_curio.backend.app.datasets.install import installer
+
+    _published(catalog, DATASET, "Curio")
+    flow = create_project(file_db_app.test_client(), TOKEN, name="Bob's streets")
+    his = _his(bob)
+    write_whole = installer.write_whole
+    held = []
+
+    def written(target, write, **kwargs):
+        if Path(target) == his / "manifest.json":
+            with installer.output_install_lock_if_free(his) as free:
+                held.append(not free)
+        return write_whole(target, write, **kwargs)
+
+    monkeypatch.setattr(installer, "write_whole", written)
+
+    added = _add(file_db_app, flow)
+
+    assert added == (200, "")
+    assert held == [True]
+    assert json.loads((his / "manifest.json").read_text(encoding="utf-8")).get("rowCount") == 1
 
 
 def _frames_with_their_collections(catalog: Path) -> None:
@@ -260,7 +382,7 @@ def test_an_add_of_a_collection_another_add_brings_lists_it_only_where_the_store
     second's index. He adds the first collection alone to another dataflow
     of his then, and that add is let run until it ends or asks for an
     install lock. The second collection's index then finds no room. Once
-    both ended, the dataset's add answers 500 in words that say why, and
+    both ended, the dataset's add answers 503 in words that say why, and
     neither his store nor his first dataflow holds anything of the dataset;
     and his other dataflow lists the first collection only where his store
     holds it whole: the add of it alone answers 200 and lists it, or 404 and
@@ -295,7 +417,7 @@ def test_an_add_of_a_collection_another_add_brings_lists_it_only_where_the_store
         _release_and_join(threads, release)
 
     assert (alone_step.while_held, first.get("value")) == (
-        True, (500, f"The files of Street frames could not be copied: {os.strerror(errno.ENOSPC)}."),
+        True, (503, f"The files of Street frames could not be copied: {os.strerror(errno.ENOSPC)}."),
     ), first
     assert (_left_of_it(bob, FRAMES), _lists_it(bob, flows[0], FRAMES)) == ([], False)
     status = (alone.get("value") or (None, ""))[0]

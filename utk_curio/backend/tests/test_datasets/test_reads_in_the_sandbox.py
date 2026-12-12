@@ -2505,9 +2505,11 @@ def test_a_zip_export_the_download_cannot_open_for_a_reason_of_its_own_keeps_its
     client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation,
 ):
     """With isolation on and off, a zip's Export whose download cannot open
-    the zip for a reason of its own, an input or output error, keeps its
+    the zip for a reason of its own, a file it may not open, keeps its
     answer, 500 with the error, and no folder of the zip is left: only an
-    open that cannot be made now answers 503."""
+    open that cannot be made now answers 503, and an input or output error,
+    in the words of the app's last handler
+    (:func:`test_a_zip_export_the_download_cannot_open_for_an_input_or_output_error_answers_503`)."""
     import errno
     import os
     import tempfile
@@ -2518,12 +2520,41 @@ def test_a_zip_export_the_download_cannot_open_for_a_reason_of_its_own_keeps_its
     monkeypatch.setattr(tempfile, "tempdir", str(temp))
     monkeypatch.setenv("CURIO_ISOLATION", isolation)
     download, query = _a_bundle_kept_live(client, token)
-    _zip_export_meets(monkeypatch, "its-send", errno.EIO)
+    _zip_export_meets(monkeypatch, "its-send", errno.EACCES)
 
     res = client.get(download, headers=auth_headers(token), query_string=query)
 
     assert res.status_code == 500, res.get_data(as_text=True)
-    assert res.get_json()["error"].startswith(f"[Errno {errno.EIO}] {os.strerror(errno.EIO)}"), res.get_json()
+    assert res.get_json()["error"].startswith(f"[Errno {errno.EACCES}] {os.strerror(errno.EACCES)}"), res.get_json()
+    assert sorted(path.name for path in temp.glob("curio-export-*")) == []
+
+
+@pytest.mark.parametrize("isolation", ["off", "fork"])
+def test_a_zip_export_the_download_cannot_open_for_an_input_or_output_error_answers_503(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation,
+):
+    """With isolation on and off, a zip's Export whose download cannot open
+    the zip for an input or output error, which no route answers in words
+    of its own, answers 503 in the words of the app's last handler, which
+    say Curio could not finish this now and why, naming no folder, and no
+    folder of the zip is left."""
+    import errno
+    import os
+    import tempfile
+
+    _, bearer = user_and_token
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setenv("CURIO_ISOLATION", isolation)
+    download, query = _a_bundle_kept_live(client, bearer)
+    _zip_export_meets(monkeypatch, "its-send", errno.EIO)
+
+    res = client.get(download, headers=auth_headers(bearer), query_string=query)
+
+    assert (res.status_code, res.get_json()) == (
+        503, {"error": f"Curio could not finish this now: {os.strerror(errno.EIO)}."},
+    ), res.get_data(as_text=True)
     assert sorted(path.name for path in temp.glob("curio-export-*")) == []
 
 

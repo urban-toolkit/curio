@@ -68,6 +68,7 @@ import pytest
 
 from utk_curio.backend.tests import parts, selection, shards
 from utk_curio.backend.tests.selection import is_e2e, marker_names, registered_markers
+from utk_curio.common import env_flags
 
 from . import runner_split
 
@@ -121,7 +122,10 @@ def kind(environ=os.environ) -> str:
 
 
 def opted_in(marker: str, environ=os.environ) -> bool:
-    return (environ.get(OPT_IN[marker]) or "").strip() == "1"
+    """Whether the run opts in to the tests marked *marker*: its variable
+    (:data:`OPT_IN`) read by the backend's rule (``env_flags.flag``), off by
+    default."""
+    return env_flags.flag(OPT_IN[marker], env=environ)
 
 
 def left_out(stack: str, environ=os.environ) -> tuple[str, ...]:

@@ -5,8 +5,9 @@ own while isolation is on: a CSV or GeoJSON dataset's count
 (``media.refs``), and a copy's paths pointed at the account it goes into
 (``carry.paths``). The backend's process parses none of the rows, and each
 read answers as the same function answers with isolation off. A saved
-output's media URLs are read at the run's memory budget, and a read of them
-whose answer is past the cap of a read's answer fails their record.
+output's media URLs are read, and a copy's paths pointed, at the run's
+memory budget, and a read of the media URLs whose answer is past the cap of a
+read's answer fails their record.
 
 Each test takes a sandbox whose isolation is on (``read_children`` in
 conftest.py), whose zygote notes what each child it forks reads. Names main
@@ -215,11 +216,36 @@ def test_a_saved_outputs_media_urls_whose_answer_is_past_a_reads_cap_raise_and_k
     assert read_children.reads() == ["media.refs", "media.refs"], "no child read the rows"
 
 
+def _rows_unlike(path, expected) -> list:
+    """What of the Parquet file at *path* is unlike *expected*, its columns
+    by name: its columns' names or its row count when they differ, else its
+    first three rows that differ, each ``(row, what it holds, what was
+    expected)``; [] when it holds *expected* exactly. A few lines at most,
+    since pytest's full diff of two tables of :data:`ROWS` paths that all
+    differ (``difflib.ndiff``) ran past the unit job's timeout."""
+    import pyarrow.parquet as pq
+
+    held = pq.read_table(path).to_pydict()
+    if list(held) != list(expected):
+        return [("columns", list(held), list(expected))]
+    rows = list(zip(*held.values()))
+    wanted = list(zip(*expected.values()))
+    if len(rows) != len(wanted):
+        return [("rows", len(rows), len(wanted))]
+    return [(at, row, want) for at, (row, want) in enumerate(zip(rows, wanted)) if row != want][:3]
+
+
 def test_a_copys_paths_are_pointed_in_a_child(read_children, monkeypatch):
     """With isolation on, a copy's Parquet table (``carry.point_paths_at``)
     has its paths pointed at the account it goes into by the read
-    ``carry.paths`` in one child, and this process reads none of its rows;
-    the table it leaves is the one it leaves with isolation off."""
+    ``carry.paths`` in one child, and this process reads none of its rows.
+    The table it leaves holds every row as it was, each path in a run's own
+    folder pointed at the same file of that folder in the account's media
+    folder as the backend names it with isolation on
+    (``media_dirs.derived_root``). With isolation off, the same table is
+    pointed in this process, and holds the same rows, its paths pointed at
+    the media folder named with isolation off, another folder. Each table is
+    compared with the rows it should hold (:func:`_rows_unlike`)."""
     import shutil
 
     import pyarrow as pa
@@ -241,15 +267,17 @@ def test_a_copys_paths_are_pointed_in_a_child(read_children, monkeypatch):
 
     isolated = carry.point_paths_at(data, "9", account=None)
     rows_here = list(read_here)
+    pointed_in_a_child = {"path": frames("9"), "riders": list(range(ROWS))}
     _isolation_off(monkeypatch)
     in_process = carry.point_paths_at(again, "9", account=None)
+    pointed_here = {"path": frames("9"), "riders": list(range(ROWS))}
 
     assert rows_here == [], f"this process read the table's rows: {rows_here}"
     assert asked == ["carry.paths"], asked
     assert read_children.reads() == ["carry.paths"], "no child pointed the table's paths"
     assert isolated is True and in_process is True
-    pointed = {"path": frames("9"), "riders": list(range(ROWS))}
-    assert pq.read_table(data).to_pydict() == pq.read_table(again).to_pydict() == pointed
+    assert _rows_unlike(data, pointed_in_a_child) == []
+    assert _rows_unlike(again, pointed_here) == []
 
 
 def test_a_saved_outputs_media_urls_are_read_at_the_runs_budget(read_children, monkeypatch):
@@ -278,3 +306,51 @@ def test_a_saved_outputs_media_urls_are_read_at_the_runs_budget(read_children, m
 
     assert media_records.write_record(data, account=None) == {RUN}
     assert read_children.reads() == ["media.refs"], "no child read the output's rows"
+
+
+#: How many rows the table of
+#: :func:`test_a_copys_paths_are_pointed_at_the_runs_budget` holds, in one
+#: row group: each the same path of about 150 bytes, so the file is small,
+#: and the read that points them holds the row group, its paths as Python
+#: text and its pointed paths at once, about 140 MB.
+BUDGET_ROWS = 200_000
+
+
+def test_a_copys_paths_are_pointed_at_the_runs_budget(read_children, monkeypatch):
+    """A copy's Parquet table has its paths pointed at the account it goes
+    into (``carry.paths``) at the run's memory budget
+    (``--exec-memory-mb``), not at a read's, as a saved output's media URLs
+    are read: with reads held to 64 MB and runs to 512 MB, a table of
+    :data:`BUDGET_ROWS` paths in a run's own folder, in one row group, which
+    the read holds whole as it points it, is pointed in one child, every row
+    of it."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.isolation import node_cgroups, runner
+
+    if read_children.memory_limit != node_cgroups.CGROUP:
+        pytest.fail("the zygote's children have no cgroup here; CI gives them one")
+    monkeypatch.setattr(runner, "READ_MEMORY_MB", 64, raising=False)
+    config = read_children.config
+    runs_at_512 = runner.IsolationConfig(
+        socket_path=config.socket_path, limits={**config.limits, "memory_mb": 512}, wall_timeout=config.wall_timeout,
+        exec_uid=config.exec_uid, parallelism=config.parallelism, read_parallelism=config.read_parallelism,
+    )
+    monkeypatch.setattr(api, "_isolation_state", (runner.execute_isolated, runs_at_512))
+    _the_backends_isolation_on(monkeypatch)
+
+    def frame(key):
+        return str(media_dirs.derived_root(key, kept=RUN) / "frames" / COLLECTION / "0.jpg")
+
+    data = read_children.folder / "datasets" / "copy" / "rows.parquet"
+    data.parent.mkdir(parents=True)
+    pq.write_table(pa.table({"path": [frame("8")] * BUDGET_ROWS}), data, row_group_size=BUDGET_ROWS)
+
+    assert pq.ParquetFile(data).metadata.num_row_groups == 1
+    assert carry.point_paths_at(data, "9", account=None) is True
+    assert read_children.reads() == ["carry.paths"], "no child pointed the table's paths"
+    assert _rows_unlike(data, {"path": [frame("9")] * BUDGET_ROWS}) == []

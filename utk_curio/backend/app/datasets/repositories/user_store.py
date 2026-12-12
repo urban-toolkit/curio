@@ -261,12 +261,14 @@ class UserDatasetRepository:
         data file. An import's: those the sidecar beside the file keeps, as
         the listing of Workspace data gives them, else those the read
         ``dataset.count`` gives once, made for the account whose store this
-        is (``exec_collections.read_account_for``), then kept in its manifest
-        under the folder's install lock (``file_meta.count_and_keep``). A
-        node's output (origin ``computed``) is counted so only where its
-        sidecar says its count is owed (``file_meta.count_owed``), as an
-        Install of it whose count could not be made, or kept, leaves it, and
-        so is an import's; a play's output is not counted. Counts that are
+        is (``exec_collections.read_account_for``), then kept beside the file
+        and in its manifest under the folder's install lock, taken only where
+        it is free, nothing written beside the file otherwise
+        (``file_meta.count_and_keep``). A node's output (origin
+        ``computed``) is counted so only where its sidecar says its count is
+        owed (``file_meta.count_owed``), as an Install of it leaves it until
+        the Install keeps its count, and so is an import's; a play's output
+        is not counted. Counts that are
         not kept, as the folder changed since the count or another action
         holds its lock, are not given. A count whose read could not be made
         now keeps nothing, so the next listing counts the file again. A
@@ -338,11 +340,34 @@ class UserDatasetRepository:
         return items
 
 
+def _removed_under_its_lock(dataset_root: Any) -> bool:
+    """Remove the store folder *dataset_root* as a delete of a dataset
+    removes its folders (``CatalogMutations.delete_dataset``): under its
+    install lock (``installer.install_locks``), which an install of the
+    dataset and the store's listing, as it keeps a count beside the data
+    file and in the folder's manifest (``file_meta.keep_counts``), hold
+    while they make, replace or write it, so none of them comes between,
+    and once more where something stayed. Whether it is gone: not where its lock cannot be taken, its file
+    finding no room, which ``install_locks`` logs."""
+    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+    from utk_curio.backend.app.datasets.install.installer import install_locks
+
+    try:
+        with install_locks({dataset_root: dataset_root.name}):
+            shutil.rmtree(dataset_root, ignore_errors=True)
+            if dataset_root.exists():
+                shutil.rmtree(dataset_root, ignore_errors=True)
+            return not dataset_root.exists()
+    except DatasetCatalogError:
+        return False
+
+
 def drop_dataflow_outputs(user_key: str, dataflow_ids: Iterable[str]) -> set[str]:
     """Delete the node outputs the dataflows *dataflow_ids* saved to the store
     of *user_key*, the folders their install names ``computed.<dataflow>.<node>``,
-    each with its index row. The dataflows one of whose folders could not be
-    deleted, which the caller keeps until it tries again."""
+    each with its index row, each folder under its install lock
+    (:func:`_removed_under_its_lock`). The dataflows one of whose folders could
+    not be deleted, which the caller keeps until it tries again."""
     from utk_curio.backend.app.datasets.infrastructure.storage import list_user_datasets
     from utk_curio.backend.app.datasets.install.installer import (
         dataflow_segment_from_computed_id,
@@ -357,8 +382,7 @@ def drop_dataflow_outputs(user_key: str, dataflow_ids: Iterable[str]) -> set[str
         dataflow_id = by_segment.get(dataflow_segment_from_computed_id(dataset_root.name) or "")
         if dataflow_id is None:
             continue
-        shutil.rmtree(dataset_root, ignore_errors=True)
-        if dataset_root.exists():
+        if not _removed_under_its_lock(dataset_root):
             staying.add(dataflow_id)
             continue
         index_repo.safe_forget(user_key, dataset_root.name)
@@ -371,7 +395,8 @@ def drop_uploads(user_key: str) -> list[str]:
     (``visitor_copies.added_by``), with its index row and what Curio made
     from its files; the folders that could not be deleted, and those kept
     whole. What Curio made from a dataset's files goes first
-    (``media_dirs.forget_media``), then its folder and its row. While the
+    (``media_dirs.forget_media``), then its folder, under its install lock
+    (:func:`_removed_under_its_lock`), and its row. While the
     account's folder is not its own yet (``media_dirs.handed_over``), what
     Curio made from those files in its media folder cannot be removed, so
     each such dataset is kept whole, its folder, its row and those files,
@@ -403,8 +428,7 @@ def drop_uploads(user_key: str) -> list[str]:
             logger.warning("Could not remove media made from %s", dataset_root.name, exc_info=True)
             left.append(dataset_root.name)
             continue
-        shutil.rmtree(dataset_root, ignore_errors=True)
-        if dataset_root.exists():
+        if not _removed_under_its_lock(dataset_root):
             left.append(dataset_root.name)
             continue
         index_repo.safe_forget(user_key, dataset_root.name)

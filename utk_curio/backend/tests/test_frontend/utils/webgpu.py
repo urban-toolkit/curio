@@ -34,13 +34,14 @@ either.
 
 from __future__ import annotations
 
-import os
 import time
 import warnings
 from dataclasses import dataclass, replace
 
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+from utk_curio.common import env_flags
 
 #: ``async () => ({ adapter, frame, answers, reason })``: one probe of the
 #: app's, and its record: when the page drew (absent when it had drawn
@@ -165,6 +166,6 @@ def require_webgpu(page) -> None:
     answer = webgpu_adapter(page)
     if answer:
         return
-    if os.environ.get("CURIO_REQUIRE_HARDWARE_WEBGPU") == "1":
+    if env_flags.flag("CURIO_REQUIRE_HARDWARE_WEBGPU"):
         pytest.fail(f"CURIO_REQUIRE_HARDWARE_WEBGPU=1 but this browser has no WebGPU adapter: {answer}")
     pytest.fail(f"Autark needs a WebGPU adapter, and this browser has none: {answer}")

@@ -291,6 +291,34 @@ def test_a_media_record_whose_read_ends_without_a_result_raises_and_keeps_the_la
     _raises_and_keeps_the_last_record(tmp_path, monkeypatch, raised)
 
 
+def test_a_media_record_whose_rows_the_read_cannot_read_names_nothing_and_the_log_says_so(
+    app, tmp_path, monkeypatch, caplog,
+):
+    """With isolation on, a saved output's JSON rows whose bytes can name
+    :data:`URL` but that are not JSON, cut short, are refused by the read
+    ``media.refs`` for a reason of the file's own, 422 ``unreadable``: their
+    record raises nothing and names no runs' folder, none is kept beside
+    them, and the log says which rows' files could not be read. So the
+    install, copy or publish that asked goes on."""
+    import logging
+
+    from utk_curio.backend.app.datasets.install import media_records
+
+    data = _output(tmp_path, "rows.json")
+    data.write_text(json.dumps([{"image": URL}])[:-2], encoding="utf-8")
+    asked = _isolation_on(monkeypatch)
+
+    with caplog.at_level(logging.WARNING, logger=media_records.logger.name):
+        recorded = media_records.write_record(data, account=None)
+
+    assert asked == ["media.refs"], asked
+    assert recorded == set()
+    assert not media_records.record_path(data).exists()
+    assert any(
+        record.getMessage() == f"Could not read which files the rows of {data} name" for record in caplog.records
+    ), caplog.text
+
+
 #: Each copy's table, by its case: its columns, given the path of a frame in
 #: a run's own folder of the account it is copied from.
 TABLES = {
