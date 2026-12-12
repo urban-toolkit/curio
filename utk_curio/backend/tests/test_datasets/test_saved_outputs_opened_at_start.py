@@ -137,11 +137,11 @@ def _rows_naming(run) -> bytes:
     return json.dumps([{"frame": url}]).encode()
 
 
-def _install(output, rows, folder, label="rows"):
+def _install(output, rows, folder):
     """Install *rows* as 41's output of the node ``later`` of the dataflow
     ``flow``, as a play saves it: a table, or the one part of a bundle,
-    labelled *label*, whose source is written in *folder*. The data file
-    whose record names the folders its rows name."""
+    whose source is written in *folder*. The data file whose record names
+    the folders its rows name."""
     from utk_curio.backend.app.common.user_storage import users_base
     from utk_curio.backend.app.datasets.install import bundle, installer
 
@@ -153,7 +153,7 @@ def _install(output, rows, folder, label="rows"):
     source.write_bytes(rows)
     parent = "1765400000000_0123abcd"
     bundle.install_computed_bundle_for_node(
-        "41", [bundle.BundlePart(0, f"{parent}_0", "dict", "json", label, source)],
+        "41", [bundle.BundlePart(0, f"{parent}_0", "dict", "json", "rows", source)],
         node_id="later", parent_artifact_id=parent, dataflow_id="flow",
     )
     return dest / "data" / "parts" / parent / "00_dict.json"
@@ -577,6 +577,36 @@ def test_an_install_opens_its_outputs_runs_folders_only_once_it_has_succeeded(sa
         "an install opened its run's folder before it had succeeded" if not opened else "no install opened it"
     )
     assert _owner_and_mode(later / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o640 if opened else 0o600)
+
+
+@pytest.mark.parametrize("output", ["table", "bundle"])
+def test_a_look_while_an_install_is_under_way_opens_nothing_of_it(saved_before, tmp_path, monkeypatch, output):
+    """An account's folder is its own, and no look has opened its runs'
+    folders yet. An install of an output of the account, a table or a
+    bundle's part, whose rows name a later run's folder of the account, has
+    written its data file and its record when a look runs, which opens the
+    runs' folders the account's saved outputs record, as its manifest is
+    about to be written; then the manifest fails, a full disk. The look
+    opened the run's folder a saved output of the account records, and
+    nothing the install names: the later run's folder and its file stay as
+    its run made them, the account's alone."""
+    from utk_curio.backend.app.datasets.install import bundle, installer, media_grants
+
+    later = _later_run(saved_before)
+    looked = []
+
+    def look_then_full_disk(*_args, **_kwargs):
+        looked.append(media_grants.open_saved_outputs(wait=0))
+        _full_disk()
+
+    monkeypatch.setattr(installer if output == "table" else bundle, "replace_manifest", look_then_full_disk)
+    with pytest.raises(OSError):
+        _install(output, _rows_naming(OTHER_RUN), tmp_path)
+
+    assert looked == [True], "no look ran while the install was under way"
+    assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert _owner_and_mode(later) == (ACCOUNT_41, ACCOUNT_41, 0o700), "a look opened what an install under way names"
+    assert _owner_and_mode(later / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o600)
 
 
 class _App:

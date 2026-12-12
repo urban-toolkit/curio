@@ -16,7 +16,8 @@ cannot remove, keeping it; so does the removal of runs' folders no output
 names any more, past a hosted guest's it cannot read, which keeps a folder
 an output kept on another dataflow names; a link where a dataset's folder of
 an account's store belongs keeps each of the account's runs' folders, and
-the log names it once; a gone run's
+the log names it once; so does each removal keep a run's folder an install
+under way names; a gone run's
 thumbnails are found by its name,
 those of a run it cannot look up stay while the pass goes on to the next
 account, and none goes while the account's folder is not its own yet."""
@@ -866,6 +867,53 @@ def test_a_link_in_an_accounts_store_keeps_its_runs_folders_and_is_named_once(co
     assert caplog.text.count(str(link)) == 1, caplog.text
     assert f"The store of the account {KEY} holds 1 link(s)" in caplog.text, caplog.text
     assert kept.LINKS_KEEP_EVERY_FOLDER in caplog.text, caplog.text
+
+
+@pytest.mark.parametrize("removal", ["sweep", "forget-kept", "forget-unnamed"])
+def test_a_runs_folder_an_install_under_way_names_stays_through_each_removal(confined, monkeypatch, removal):
+    """An account holds an old run's folder that no kept output names, and
+    an install of an output of its, whose rows name that folder, has
+    written its data file and its record, which no look reads until the
+    install has succeeded, when the folder is removed: by the sweep of old
+    runs' folders, as the kept outputs that named it go, or as a deleted
+    saved output that recorded it asks. The removal reads all it goes
+    through, and the run's folder stays as it was, since the install may yet
+    put that record in place. Then the install fails, a full disk as its
+    manifest is written, and the same removal removes the folder, which
+    nothing names any more."""
+    from utk_curio.backend.app.datasets.install import installer
+    from utk_curio.backend.app.runs import kept
+
+    run = _an_old_run(_media(), "kept", RUN)
+    before = snapshot(run)
+    rows = json.dumps([{"frame": f"/api/datasets/ds-1/media/0123456789abcdef@1000?variant=original&kept={RUN}"}])
+    remove = {
+        "sweep": kept.sweep_kept_media,
+        "forget-kept": lambda: kept.forget_kept_media([("a-dataflow", KEY, {RUN})]),
+        "forget-unnamed": lambda: kept.forget_unnamed_media(KEY, [RUN]),
+    }[removal]
+    removed, warned = [], []
+    monkeypatch.setattr(kept.log, "warning", lambda message, *args: warned.append(args))
+
+    def remove_then_full_disk(*_args, **_kwargs):
+        removed.append(remove())
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    with monkeypatch.context() as failing:
+        failing.setattr(installer, "replace_manifest", remove_then_full_disk)
+        with pytest.raises(OSError):
+            installer.install_computed_file_for_node(
+                KEY, rows.encode(), "data.json", "json", node_id="later", dataflow_id="flow",
+            )
+
+    assert removed, "no removal ran while the install was under way"
+    assert os.path.lexists(run), "a removal took a run's folder an install under way names"
+    assert snapshot(run) == before
+    assert warned == [], f"a removal could not read all it went through: {warned}"
+
+    remove()
+
+    assert not os.path.lexists(run), "the run's folder stayed once the failed install named it no more"
 
 
 def test_the_sweep_goes_on_when_the_folder_of_the_accounts_cannot_be_listed(confined, monkeypatch):

@@ -10,9 +10,10 @@ bundle's ``bundle.json``, is written under a name of its own beside it, with
 the files named after it (:meth:`Written.beside`), and each data file's
 record of the runs' folders its rows name under a name no read that opens
 those folders takes (:meth:`Written.held_back`); each is moved over the old
-one only once the install has succeeded (:meth:`Written.finish`), and only
-then are the runs' folders its records name opened to the editors the
-account invited (:meth:`Written.open_once_done`). An install
+one only once the install has succeeded (:meth:`Written.finish`), the
+records after every other file, and only then are the runs' folders its
+records name opened to the editors the account invited
+(:meth:`Written.open_once_done`). An install
 that fails before then, rows that cannot be read now among the reasons
 (``media_records.write_record``, 503), takes back what it made there that the
 folder did not hold (:func:`taken_back_if_it_fails`), so the folder holds the
@@ -54,6 +55,9 @@ class Written:
         #: after a data file, a record of rows that name no run's folder)
         #: takes the file of the name it goes to away.
         self.moves: list[tuple[Path, Path, bool]] = []
+        #: Each record's move (:meth:`held_back`), as :attr:`moves`, made
+        #: after every move there.
+        self.records: list[tuple[Path, Path, bool]] = []
         #: Each data file with the runs' folders its record names, opened
         #: once the install has succeeded (:meth:`open_once_done`).
         self.to_open: list[tuple[Path, set[str]]] = []
@@ -98,15 +102,16 @@ class Written:
         account invited does (``media_grants._look``), so none opens what an
         install still under way names, one that fails among them
         (``test_a_look_while_an_install_is_under_way_opens_nothing_of_it``).
-        Once the install has succeeded, :meth:`finish` moves it over *path*,
-        after the files written before it, or removes *path* when the
-        install wrote none, its rows naming no run's folder."""
+        Once the install has succeeded, :meth:`finish` moves it over *path*
+        after every other file the install puts in place, so a look reads
+        it only once the rest of the output is there, or removes *path* when
+        the install wrote none, its rows naming no run's folder."""
         from utk_curio.backend.app.datasets.install import media_records
 
         path = Path(path)
         held = media_records.held_path(path)
         self.note(held)
-        self.moves.append((held, path, False))
+        self.records.append((held, path, False))
         return held
 
     def open_once_done(self, path, folders) -> None:
@@ -120,19 +125,19 @@ class Written:
 
     def finish(self) -> None:
         """Once the install has succeeded, move each file :meth:`beside`
-        wrote under a name of its own, and each record :meth:`held_back`
-        held, over the file of the name it goes to, in the order they were
-        written, each data file before the files named after it
-        (:meth:`beside`'s *named_after*) and its record; a file named after
-        the old one, or a record, that the install did not write for the new
-        one goes. A move that fails stops there, is named in the log and
-        raises: what it has not moved stays under its own name beside the
-        output until the next install of a new output into the folder
-        removes it (``installer.drop_other_files``), and nothing is opened.
-        Then the runs' folders :meth:`open_once_done` was given are opened."""
+        wrote under a name of its own over the file of the name it goes to,
+        in the order they were written, each data file before the files
+        named after it (:meth:`beside`'s *named_after*), and then each
+        record :meth:`held_back` held; a file named after the old one, or a
+        record, that the install did not write for the new one goes. A move
+        that fails stops there, is named in the log and raises: what it has
+        not moved stays under its own name beside the output until the next
+        install of a new output into the folder removes it
+        (``installer.drop_other_files``), and nothing is opened. Then the
+        runs' folders :meth:`open_once_done` was given are opened."""
         from utk_curio.backend.app.datasets.install import media_grants
 
-        for source, target, there in self.moves:
+        for source, target, there in [*self.moves, *self.records]:
             try:
                 if there or os.path.lexists(source):
                     os.replace(source, target)

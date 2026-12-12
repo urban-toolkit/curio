@@ -1906,6 +1906,15 @@ Five design points worth knowing:
   `account_folders.open_run_folders`). An install that fails opens none of
   them
   (`test_an_install_opens_its_outputs_runs_folders_only_once_it_has_succeeded`).
+  Until then each record it writes is under a name no look reads
+  (`media_records.held_path`), and the records go in place after every
+  other file of the output, so a look reads the records of an install only
+  once all the rest of it is in place, and nothing of one that fails before
+  then (`take_back.Written.held_back`,
+  `test_a_look_while_an_install_is_under_way_opens_nothing_of_it`); the
+  removals of runs' folders read those records too, so the folders they
+  name stay while the install goes in
+  (`test_a_runs_folder_an_install_under_way_names_stays_through_each_removal`).
   A run's folder, or a folder or a
   file in one, that cannot be opened now is left as it is and counted, and
   the others are opened; so is the rest of a run's folder once a look, or a

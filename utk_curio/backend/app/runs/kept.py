@@ -980,7 +980,9 @@ def _saved_folders(key, sweep) -> set | None:
     """The runs' folders the saved outputs of the account *key* record
     (``media_records.account_folders``), the records of installs under way
     among them (*held*), so the folders an install's rows name stay while it
-    goes in, read through *sweep*; None when it could not read them all, or
+    goes in
+    (``test_a_runs_folder_an_install_under_way_names_stays_through_each_removal``),
+    read through *sweep*; None when it could not read them all, or
     when a link, or anything else no read follows, is where a dataset's
     folder or a record of the account's store belongs, as a record there
     could name any of the account's runs' folders: the removals then keep
