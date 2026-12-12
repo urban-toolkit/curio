@@ -735,3 +735,97 @@ def test_the_same_output_again_keeps_its_files(app):
     _install(art, "outputs")
 
     assert {file: file.stat().st_ino for file in data_files if file.exists()} == before
+
+
+# -- An output that names no node, and a compressed JSON output's record --------
+
+#: A media URL whose rows name the run's folder :data:`RUN`.
+RUNS_URL = f"/api/datasets/ds-1/media/0123456789abcdef@1000?variant=original&kept={RUN}"
+
+
+@pytest.mark.parametrize("rows", ["a-column-of-urls", "json-its-sidecar-names"])
+def test_an_output_that_names_no_node_is_installed_with_its_record(app, rows):
+    """An output that names no node goes in by the older path, under its
+    content's hash, as an add of such an output from the Data Catalog
+    installs it: the runs' folder its rows name is recorded beside its data
+    file, as a node's install records it, for rows of a column of media URLs
+    and for rows of JSON text its decode sidecar names, which goes in with
+    it. The folder holds the output's files alone."""
+    from utk_curio.backend.app.datasets.install import media_records
+
+    if rows == "a-column-of-urls":
+        file_bytes, sidecar = _rows_naming(RUN), None
+    else:
+        file_bytes = _parquet(pd.DataFrame({"frames": [json.dumps([{"url": RUNS_URL}])]}))
+        sidecar = json.dumps({"encoded_object_columns": ["frames"]})
+
+    result = installer_module.install_computed_file(
+        USER, file_bytes, "rows.parquet", "parquet", **({"decode_sidecar": sidecar} if sidecar else {}),
+    )
+
+    data = result.dest / result.manifest.data_file
+    assert json.loads(media_records.record_path(data).read_text(encoding="utf-8")) == {"folders": [RUN]}
+    assert installer_module.decode_sidecar_beside(data) == sidecar
+    assert {file.resolve() for file in _files_in(result.dest)} == _files_of_the_output(result.dest)
+
+
+def test_an_output_that_names_no_node_added_again_with_another_decode_sidecar_goes_in_with_it(app):
+    """The same rows of an output that names no node, added again with
+    another decode sidecar, one that names their column of JSON: the output
+    goes in again with that sidecar, and its record names the runs' folder
+    that JSON names, as the first add, whose sidecar named no column of
+    JSON, recorded none."""
+    from utk_curio.backend.app.datasets.install import media_records
+
+    file_bytes = _parquet(pd.DataFrame({"frames": [json.dumps([{"url": RUNS_URL}])]}))
+    first = installer_module.install_computed_file(
+        USER, file_bytes, "rows.parquet", "parquet", decode_sidecar=OLD_SIDECAR,
+    )
+    data = first.dest / first.manifest.data_file
+    assert not media_records.record_path(data).exists(), "text that is not a URL names no runs' folder"
+    sidecar = json.dumps({"encoded_object_columns": ["frames"]})
+
+    again = installer_module.install_computed_file(
+        USER, file_bytes, "rows.parquet", "parquet", decode_sidecar=sidecar,
+    )
+
+    assert again.dest / again.manifest.data_file == data
+    assert installer_module.decode_sidecar_beside(data) == sidecar
+    assert json.loads(media_records.record_path(data).read_text(encoding="utf-8")) == {"folders": [RUN]}
+    assert {file.resolve() for file in _files_in(again.dest)} == _files_of_the_output(again.dest)
+
+
+def test_an_output_that_names_no_node_whose_rows_cannot_be_read_now_is_refused_and_keeps_nothing(app, monkeypatch):
+    """An output that names no node goes in by the older path, and reading
+    which runs' folders its rows name meets an error that says nothing of
+    them, out of open files: the install is refused, 503, as a node's is,
+    and keeps nothing of it."""
+    import hashlib
+
+    from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.sandbox.reads import ReadRefused
+
+    file_bytes = _rows_naming(RUN)
+    dest = dataset_dir(USER, f"computed.x{hashlib.sha256(file_bytes).hexdigest()[:8]}@1")
+    monkeypatch.setattr(media_records, "_refs_in_parquet", _out_of_open_files)
+
+    with pytest.raises(ReadRefused) as refused:
+        installer_module.install_computed_file(USER, file_bytes, "rows.parquet", "parquet")
+
+    assert refused.value.status == 503, refused.value
+    assert not dest.exists(), sorted(_entries_in(dest))
+
+
+def test_the_record_of_a_compressed_json_output_names_the_runs_folders_its_rows_name(tmp_path):
+    """A dict or list output kept compressed, as the store keeps it
+    (``<id>.json.zlib``), whose rows name a run's folder: its record names
+    that folder, read through the one read of such a file."""
+    import zlib
+
+    from utk_curio.backend.app.datasets.install import media_records
+
+    data = tmp_path / "1765400000000_0123abcd.json.zlib"
+    data.write_bytes(zlib.compress(json.dumps([{"frame": RUNS_URL}]).encode()))
+
+    assert media_records.write_record(data) == {RUN}
+    assert json.loads(media_records.record_path(data).read_text(encoding="utf-8")) == {"folders": [RUN]}

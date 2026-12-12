@@ -1108,7 +1108,6 @@ class CatalogMutations:
                 # comes from: for a store artifact, which keeps a frame's
                 # decode in its row, the row's.
                 from utk_curio.backend.app.datasets.install.bundle import output_decode_sidecar
-                from utk_curio.backend.app.datasets.install.installer import write_decode_sidecar
 
                 decode_sidecar = output_decode_sidecar(data_path)
 
@@ -1145,7 +1144,6 @@ class CatalogMutations:
                             404,
                         )
                     fmt = result.manifest.format
-                    decode_sidecar = None
                 else:
                     from utk_curio.backend.app.datasets.install.installer import (
                         InstallerError,
@@ -1158,20 +1156,18 @@ class CatalogMutations:
                     self._refuse_hosted_guest("add outputs that name no node")
                     file_bytes = data_path.read_bytes()
                     try:
+                        # Its decode sidecar goes in with it, so the record of
+                        # the runs' folders its rows name reads them as JSON.
                         result = install_computed_file(
                             user_key, file_bytes, data_path.name, fmt,
                             title=resolved_title,
                             node_id=producer_node_id,
+                            decode_sidecar=decode_sidecar,
                         )
                     except InstallerError as exc:
                         raise DatasetCatalogError(str(exc)) from exc
 
                 inst_data_path = resolve_installed_data_path(user_key, result.manifest)
-
-                # The install without a producer writes no decode sidecar, so it
-                # is written here.
-                if decode_sidecar is not None:
-                    write_decode_sidecar(inst_data_path, decode_sidecar)
 
                 # Compute row/feature counts and patch the sidecar.
                 row_count, feature_count = count_file(inst_data_path, fmt)

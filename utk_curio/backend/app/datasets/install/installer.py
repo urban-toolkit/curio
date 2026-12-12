@@ -836,12 +836,23 @@ def install_computed_file(
     title: str | None = None,
     node_id: str | None = None,
     replace: bool = False,
+    decode_sidecar: str | None = None,
 ) -> InstallResult:
     """Save a node-computed output file into the user's dataset store.
 
     Similar to :func:`install_imported_file` but uses the ``computed.x{hash}@1``
     naming convention so computed datasets are visually distinct from user-uploaded
     imports.  The *node_id* is stored in the manifest tags for provenance.
+
+    As a node's install (:func:`install_computed_file_for_node`), it writes
+    *decode_sidecar*, the text of the data file's ``.decode.json``, beside
+    it, and records the runs' folders its rows name, read with that sidecar
+    (``media_records``), a record held back until every other file is in
+    place and the runs' folders it names opened once the install has
+    succeeded (``take_back.taken_back_if_it_fails``): rows that cannot be
+    read now refuse the install, 503, and an install that fails keeps
+    nothing
+    (``test_an_output_that_names_no_node_is_installed_with_its_record``).
 
     .. deprecated::
         Prefer :func:`install_computed_file_for_node` which keys the dataset
@@ -853,11 +864,15 @@ def install_computed_file(
 
     dest = dataset_dir(user_key, dir_name)
 
-    # Fast path: already fully installed and no replacement requested.
+    # Fast path: already fully installed and no replacement requested. An add
+    # that brings another decode sidecar installs the output again, with the
+    # record of the runs' folders its rows name read with that sidecar
+    # (test_an_output_that_names_no_node_added_again_with_another_decode_sidecar_goes_in_with_it).
     if dest.exists() and not replace:
         try:
             manifest = load_dataset_manifest(dest)
-            if (dest / manifest.data_file).is_file():
+            data = dest / manifest.data_file
+            if data.is_file() and (decode_sidecar is None or decode_sidecar_beside(data) == decode_sidecar):
                 return _index(
                     user_key,
                     InstallResult(manifest=manifest, dest=dest, replaced=False),
@@ -871,12 +886,8 @@ def install_computed_file(
             )
         shutil.rmtree(dest, ignore_errors=True)
 
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / "data").mkdir(exist_ok=True)
-
     safe_filename = _validate_store_filename(safe_filename)
     data_path = dest / "data" / safe_filename
-    data_path.write_bytes(file_bytes)
 
     now = _dated_now()
     display_title = title or title_from_filename(safe_filename)
@@ -898,7 +909,18 @@ def install_computed_file(
         feature_count=None,
         schema=None,
     )
-    write_manifest(manifest_obj, dest)
+    from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.datasets.install.take_back import taken_back_if_it_fails
+
+    with taken_back_if_it_fails(dest) as written:
+        target = written.beside(data_path, _decode_sidecar_path)
+        write_whole(target, lambda partial: partial.write_bytes(file_bytes))
+        written.note(_decode_sidecar_path(target))
+        write_decode_sidecar(target, decode_sidecar)
+        # Read with its decode sidecar, which names its columns of JSON.
+        record = written.held_back(media_records.record_path(data_path))
+        written.open_once_done(data_path, media_records.write_record(target, at=record))
+        write_manifest(manifest_obj, dest)
 
     try:
         manifest = load_dataset_manifest(dest)

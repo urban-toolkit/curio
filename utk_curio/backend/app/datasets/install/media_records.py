@@ -157,16 +157,21 @@ def _refs_in_parquet(data_path: Path) -> set[tuple]:
 def refs_in_file(data_path, *, strict: bool = False) -> set[tuple]:
     """``(collection, file id, run's folder or None)`` of each media URL the
     rows of the data file *data_path* hold: a parquet file's
-    (:func:`_refs_in_parquet`), or a JSON file's, read whole. Any other file
-    holds none. A file that cannot be read holds none, and says so in the
-    log; with *strict*, so only one whose rows do not parse, and an error
-    that says nothing of the rows, one with its number (out of open files, an
-    input or output error) or out of memory, raises ``reads.ReadRefused``,
-    503 ``runner-unavailable``, in words that name the file alone: which
-    folders they name cannot be read now, so their record is not made
+    (:func:`_refs_in_parquet`), a JSON file's, read whole, or a dict or list
+    output's kept compressed, ``.json.zlib``, read through
+    ``json_zlib.decompressed`` up to ``json_zlib.MAX_JSON_BYTES``
+    (``test_the_record_of_a_compressed_json_output_names_the_runs_folders_its_rows_name``).
+    Any other file holds none. A file that cannot be read holds none, and
+    says so in the log; with *strict*, so only one whose rows do not parse,
+    or do not decompress within that limit, and an error that says nothing
+    of the rows, one with its number (out of open files, an input or output
+    error) or out of memory, raises ``reads.ReadRefused``, 503
+    ``runner-unavailable``, in words that name the file alone: which folders
+    they name cannot be read now, so their record is not made
     (:func:`write_record`)."""
     import os
 
+    from utk_curio.common import json_zlib
     from utk_curio.sandbox.reads import ReadRefused
 
     path = Path(data_path)
@@ -176,6 +181,8 @@ def refs_in_file(data_path, *, strict: bool = False) -> set[tuple]:
             return _refs_in_parquet(path)
         if suffix == ".json":
             return _refs_in(json.loads(path.read_text(encoding="utf-8")))
+        if path.name.lower().endswith(".json.zlib"):
+            return _refs_in(json.loads(json_zlib.decompressed(path, json_zlib.MAX_JSON_BYTES)))
     except Exception as exc:  # noqa: BLE001 - an output Curio cannot read names no file
         if strict and (isinstance(exc, MemoryError) or (isinstance(exc, OSError) and exc.errno is not None)):
             why = "out of memory" if isinstance(exc, MemoryError) else os.strerror(exc.errno)
