@@ -70,6 +70,21 @@ def test_the_dataflow_builder_is_told_every_plan_that_lands_ends_with_a_topology
     )
 
 
+def test_the_dataflow_builder_is_told_a_result_says_what_each_scenario_feeds():
+    """A plan's result says what each scenario the plan saved or put nodes in
+    feeds, and each other one that feeds other nodes than before the plan,
+    and scenario.duplicate's says it of the copy (``plan_scenarios.fed_said``),
+    which ``test_what_a_scenario_feeds.py`` checks. So the Builder, and every
+    agent the scenarios skill is handed to, claims a chart, a map or a table
+    reads a scenario only when a result names it so."""
+    from utk_curio.backend.tests._support.prompt_files import prompt_text
+
+    told = ("Tell the user that a chart, a map or a table reads a scenario only when a result names it among what "
+            "that scenario feeds.")
+    assert told in _prompt(DATAFLOW_BUILDER)
+    assert told in prompt_text("scenarios/SKILL.md")
+
+
 def test_each_change_tool_says_it_lands_at_once_and_the_user_can_undo_it():
     """``proposals/changes.py`` lands a node's code, its settings, a new node
     and a plan once their checks pass, as the agent's change with its Undo;

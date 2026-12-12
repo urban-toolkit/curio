@@ -359,6 +359,27 @@ class TestUndoByKind:
         assert "changed this node after; nothing was undone." in refused.get_json()["error"]
         assert _by_id(_saved(client, token, project))["sum"]["content"] == "return input_0.mean()"
 
+    def test_undo_of_code_someone_changed_after_off_the_doc_is_refused_and_keeps_theirs(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The same Undo where the person's change also gives the node a field
+        the doc's layout has no place for, so it, and the Undo's write, go to
+        the file alone (``dataflow_docs._without_doc``): the Undo's code lands
+        only where the file still holds the code the change wrote, as in the
+        doc."""
+        user, token = user_and_token
+        project, att, card = self._content(client, user, token, monkeypatch)
+        alone = _to_the_file_alone(monkeypatch)
+        _person_writes_off_the_doc(user, project,
+                                   lambda flow: _by_id(flow)["sum"].update(content="return input_0.mean()"))
+        refused = _undo(client, token, project, att, card["changeId"])
+        # The person's write, then the Undo's, went to the file alone.
+        assert alone[:2] == ["edit", "code"], alone
+        assert refused.status_code == 409, refused.get_json()
+        assert "changed this node after; nothing was undone." in refused.get_json()["error"]
+        saved = _by_id(_saved(client, token, project))["sum"]
+        assert (saved["content"], saved.get("place")) == ("return input_0.mean()", "here"), saved
+
     def test_undo_takes_a_new_node_away_with_its_connections(self, client, user_and_token, tmp_curio, monkeypatch):
         user, token = user_and_token
         project, att = _setup(client, user, token)
