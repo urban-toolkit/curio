@@ -6,7 +6,12 @@ cannot be made now, 503 ``runner-unavailable``, in words that say so, its
 ``media.refs`` and ``carry.paths`` (``kinds._the_files_own_answer``). Any
 other read that meets an ``ENOMEM`` raised with its number is refused 503
 in words that name its open, its ``meta`` marked the same way
-(``reads.refusal_of``).
+(``reads.refusal_of``). A read whose kind runs out of memory otherwise,
+Python's ``MemoryError``, Arrow's among them, or GDAL's own, which pyogrio
+and rasterio each raise an error of their own while handling, is refused 503
+in words that say it needed more memory than a read may use, its ``meta``
+marked, while rasterio's error raised for another of GDAL's errors keeps the
+422 of a raster rasterio could not read.
 
 Each read is made in this process, with isolation off, the function of the
 read that reads the file standing in for one that runs out of memory: it
@@ -41,7 +46,9 @@ def _runs_out_of_memory(how):
     an ``OSError`` that carries ``ENOMEM``, as an open or a map past that
     cap raises it with its number; ``gdal``, GDAL's own
     ``CPLE_OutOfMemoryError``, which pyogrio raises an error of its own
-    while handling."""
+    while handling; ``rasterio``, the same error of rasterio's classes,
+    which rasterio raises an error of its own while handling
+    (:func:`_rasterio_raises_for`)."""
     def read(*_args, **_kwargs):
         if how == "python":
             raise MemoryError()
@@ -59,11 +66,27 @@ def _runs_out_of_memory(how):
                 raise CPLE_OutOfMemoryError(3, 2, "Out of memory allocating 1048576 bytes")
             except CPLE_OutOfMemoryError as gdals:
                 raise DataLayerError(str(gdals)) from None
+        if how == "rasterio":
+            _rasterio_raises_for("CPLE_OutOfMemoryError", 2, "Out of memory allocating 1048576 bytes")
         try:
             raise MemoryError()
         except MemoryError:
             raise ValueError("the rows could not be read") from None
     return read
+
+
+def _rasterio_raises_for(gdals, number, said):
+    """Raise rasterio's own error, ``RasterioIOError``, in GDAL's words
+    *said*, while handling GDAL's error *gdals* of rasterio's classes, whose
+    number is *number*: as rasterio raises its own for an error of GDAL's,
+    inside an ``except CPLE_BaseError`` of its own."""
+    import rasterio._err
+    from rasterio.errors import RasterioIOError
+
+    try:
+        raise getattr(rasterio._err, gdals)(3, number, said)
+    except rasterio._err.CPLE_BaseError as gdal_error:
+        raise RasterioIOError(str(gdal_error))
 
 
 @pytest.mark.parametrize("how", ["python", "arrow", "while-handling-one", "enomem"])
@@ -124,7 +147,7 @@ PAST_A_READS_MEMORY = "This read needed more memory than a read may use."
 RESULT_LINE = b'{"value": [1, 2], "success": true, "logs": []}'
 
 
-@pytest.mark.parametrize("how", ["python", "arrow", "while-handling-one", "gdal"])
+@pytest.mark.parametrize("how", ["python", "arrow", "while-handling-one", "gdal", "rasterio"])
 def test_a_read_whose_kind_runs_out_of_memory_is_refused_503_in_words_that_say_it_passed_a_reads_memory(
     tmp_path, how,
 ):
@@ -140,6 +163,33 @@ def test_a_read_whose_kind_runs_out_of_memory_is_refused_503_in_words_that_say_i
 
     assert reads.refusal_of(raised.value, [str(tmp_path)]) == {
         "status": 503, "code": "runner-unavailable", "message": PAST_A_READS_MEMORY, "meta": {"outOfMemory": True},
+    }
+
+
+#: GDAL's errors other than out of memory, of rasterio's classes, that
+#: rasterio raises its own error while handling: the class, its number, and
+#: GDAL's words after the read's folder, as they name a file of the read.
+GDALS_OTHER_ERRORS = [
+    pytest.param("CPLE_OpenFailedError", 4, "dem.tif: No such file or directory", id="open-failed"),
+    pytest.param(
+        "CPLE_AppDefinedError", 1, "dem.tif, band 1: IReadBlock failed at X offset 0, Y offset 0", id="read-failed",
+    ),
+]
+
+
+@pytest.mark.parametrize("gdals, number, said", GDALS_OTHER_ERRORS)
+def test_a_rasters_error_for_another_of_gdals_errors_keeps_its_422_in_gdals_words(tmp_path, gdals, number, said):
+    """rasterio's own error, raised while handling another of GDAL's errors
+    than out of memory, is refused as a raster rasterio could not read:
+    422 ``unreadable`` in GDAL's words, the read's folder taken out, and
+    not marked as a read that ran out of memory (``reads.refusal_of``)."""
+    from utk_curio.sandbox import reads
+
+    with pytest.raises(Exception) as raised:
+        _rasterio_raises_for(gdals, number, os.path.join(str(tmp_path), said))
+
+    assert reads.refusal_of(raised.value, [str(tmp_path)]) == {
+        "status": 422, "code": "unreadable", "message": f"This raster could not be read: {said}", "meta": None,
     }
 
 
