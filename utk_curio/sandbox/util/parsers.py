@@ -1,9 +1,12 @@
 import geopandas as gpd
 import pandas as pd
 import contextlib
+import errno
 import json
 import math
 import re
+import shutil
+import threading
 import zlib
 import os
 import sys
@@ -19,8 +22,10 @@ import io
 from utk_curio.common import json_zlib
 from utk_curio.common.kept_sessions import is_kept_session
 from utk_curio.sandbox.util.db import (
+    SPILL_SUFFIX as STORE_SPILL_SUFFIX,
     connection_in_use,
     get_connection,
+    get_db_path,
     get_read_connection,
     held_by_another_thread,
     init_db,
@@ -33,6 +38,7 @@ from utk_curio.sandbox.util.codec import (
     PARQUET_DECODE_SIDECAR_SUFFIX,
     PART_LABEL,
     SPILL_SUFFIX,
+    TableNotWritten,
     _decode_object_cell_from_parquet,
     _duration_ticks,
     _encode_object_cell_for_parquet,
@@ -55,6 +61,7 @@ from utk_curio.sandbox.util.codec import (
     holds_only_row_numbers,
     index_as_columns,
     index_levels,
+    kept_geo_table_metadata,
     kept_table_metadata,
     make_json_safe,
     restore_table_metadata,
@@ -653,21 +660,24 @@ def _parquet_source(value_str, blob):
     return io.BytesIO(blob)
 
 
+#: What the file that keeps a dict or list output's JSON, compressed, is
+#: named after its id (:meth:`ArtifactKeep.json_file`).
+JSON_ARTIFACT_SUFFIX = ".json.zlib"
+
+
 def _json_artifact_rel_path(art_id):
-    return f"artifacts/{art_id}.json.zlib"
+    return _stored_artifact_rel_path(art_id, JSON_ARTIFACT_SUFFIX)
 
 
-def _write_json_artifact(art_id, value):
+def _json_of(value):
+    """The JSON of *value*, a dict or list output, as the store keeps it:
+    each number that is not finite written as null, and no bare ``NaN`` or
+    ``Infinity`` anywhere. Raises ``TypeError`` for a value JSON cannot
+    write, such as one that holds frames."""
     # allow_nan=False makes invalid floats a hard error instead of silently
     # emitting bare NaN/Infinity tokens; _json_safe_value scrubs them to null
     # first so a legitimate non-finite value persists as null rather than raising.
-    payload = json.dumps(
-        _json_safe_value(value), ensure_ascii=False, allow_nan=False
-    ).encode("utf-8")
-    rel_path = _json_artifact_rel_path(art_id)
-    full_path = _resolve_stored_artifact_path(rel_path, create_parent=True)
-    full_path.write_bytes(zlib.compress(payload))
-    return rel_path
+    return json.dumps(_json_safe_value(value), ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
 #: The most JSON this sandbox reads of a dict or list output's compressed
@@ -676,19 +686,14 @@ def _write_json_artifact(art_id, value):
 MAX_JSON_BYTES = json_zlib.MAX_JSON_BYTES
 
 
-def _keep_json_artifact(art_id, handle):
-    """Keep the JSON *handle* reads as the dict or list output *art_id*,
-    compressed as :func:`_write_json_artifact` keeps one, a part at a time
-    as it is read, none of it parsed: the JSON a run's own process wrote as
-    that writer writes it (``isolation/child.py``)."""
-    rel_path = _json_artifact_rel_path(art_id)
-    full_path = _resolve_stored_artifact_path(rel_path, create_parent=True)
+def _compress_into(target, handle):
+    """Write the JSON *handle* reads into the open file *target*, compressed
+    as the store keeps a dict or list output's, a part at a time as it is
+    read, none of it parsed."""
     compressor = zlib.compressobj()
-    with open(full_path, "wb") as target:
-        for part in iter(lambda: handle.read(json_zlib.READ_BYTES), b""):
-            target.write(compressor.compress(part))
-        target.write(compressor.flush())
-    return rel_path
+    for part in iter(lambda: handle.read(json_zlib.READ_BYTES), b""):
+        target.write(compressor.compress(part))
+    target.write(compressor.flush())
 
 
 def _read_json_artifact(rel_path):
@@ -759,34 +764,204 @@ def output_past_the_limit(limit):
     )
 
 
-@contextlib.contextmanager
-def _table_kept_or_taken_back(parquet_path):
-    """The write of a table to *parquet_path* and of the row that names it,
-    made within: when either fails, nothing of the table stays, neither what
-    its write left of its file nor the folder DuckDB spilled in beside it
-    (``codec.spill_folder_beside``), whether its writer took them back or
-    not. No row names them, and the store's sweep removes such a file only
-    once its time is past the sweep's cutoff. The failure is raised as it
-    is."""
-    import shutil
+#: The errors that leave an output unkept now, whatever it holds: out of room
+#: (``ENOSPC``), past a quota (``EDQUOT``), an input or output error
+#: (``EIO``), and a file grown past the largest the process may write
+#: (``EFBIG``). A keep that fails for one raises ``codec.TableNotWritten``
+#: (:class:`ArtifactKeep`).
+NOT_KEPT_NOW = (errno.ENOSPC, errno.EDQUOT, errno.EIO, errno.EFBIG)
 
+#: The keep this thread is in, which a keep it begins in it joins
+#: (:class:`ArtifactKeep`).
+_keeping = threading.local()
+
+
+class ArtifactKeep:
+    """The one place that keeps an artifact in the store.
+
+    Every output the sandbox keeps in its store is kept here alone, whatever
+    its kind (a table, a geo table, a raster, a dict, a list or a value): the
+    file the store writes or moves into its artifacts folder for it, when it
+    has one, and its rows, each written with a kept table's reader tag in the
+    one statement that adds it, all in one transaction, so a keep that fails
+    at any step leaves no file, no folder DuckDB spilled in and no row.
+
+    ``with ArtifactKeep(tag) as keep:`` begins a keep whose rows carry the
+    reader tag *tag*, or none. Within it, :meth:`file` names a file its
+    caller writes or moves in, :meth:`json_file` writes a dict or list
+    output's JSON, and :meth:`row` adds a row. A keep begun within another on
+    the same thread joins it: its files and rows are the outermost keep's,
+    and when it fails, what it added goes. The rows are written as the
+    outermost keep ends, in one transaction. When anything within the keep
+    fails, or the rows' write or their commit does, its files go, each with
+    the folder DuckDB spilled in beside it (``codec.spill_folder_beside``),
+    and no row is kept. A failure out of room, past a quota, for an input or
+    output error or past the largest file the process may write
+    (:data:`NOT_KEPT_NOW`), told by an error's number or by DuckDB's words,
+    is raised as ``codec.TableNotWritten``, in whose words a route answers
+    503 and a run fails; any other is raised as it is. The outermost keep
+    holds the store's connection while it lasts (``db.connection_in_use``),
+    so the store's sweep leaves the folders DuckDB spills in.
+    """
+
+    #: The one statement that adds a row, its reader tag among its values.
+    _ADDS_A_ROW = (
+        "INSERT INTO artifacts (id, node_id, kind, session_id, value_int, value_float, value_str, value_json)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+
+    def __init__(self, tag=None):
+        self._tag = tag
+        self._outer = None
+        self._hold = None
+        self._files = []
+        self._rows = []
+        self._mark = (0, 0)
+
+    def __enter__(self):
+        outer = getattr(_keeping, "keep", None)
+        if outer is not None:
+            self._outer, self._files, self._rows = outer, outer._files, outer._rows
+            self._mark = (len(self._files), len(self._rows))
+            return self
+        self._hold = connection_in_use()
+        self._hold.__enter__()
+        try:
+            init_db()
+        except Exception as error:
+            self._hold.__exit__(None, None, None)
+            unkept = _not_kept_now(error)
+            if unkept is None or unkept is error:
+                raise
+            raise unkept from error
+        _keeping.keep = self
+        return self
+
+    def __exit__(self, kind, error, trace):
+        if self._outer is not None:
+            if error is None:
+                return False
+            taken = self._take_back()
+        else:
+            try:
+                if error is None:
+                    try:
+                        self._write_rows()
+                        return False
+                    except Exception as failed:
+                        error = failed
+                taken = self._take_back()
+            finally:
+                _keeping.keep = None
+                self._hold.__exit__(None, None, None)
+        unkept = _not_kept_now(error, taken)
+        if unkept is not None and unkept is not error:
+            raise unkept from error
+        if kind is None:
+            raise error
+        return False
+
+    def file(self, art_id, suffix=".parquet"):
+        """The file in the store's artifacts folder that keeps *art_id*,
+        named after it with *suffix*, its folder made: ``(name, path)``, the
+        name its row keeps and its path. The keep's caller writes it there,
+        or moves it in; it goes if the keep fails."""
+        name = _stored_artifact_rel_path(art_id, suffix)
+        path = _resolve_stored_artifact_path(name, create_parent=True)
+        self._files.append(path)
+        return name, path
+
+    def json_file(self, art_id, handle):
+        """Write the JSON *handle* reads into the file that keeps the dict or
+        list output *art_id*, compressed a part at a time as it is read, none
+        of it parsed (:func:`_compress_into`): the name its row keeps."""
+        name, path = self.file(art_id, JSON_ARTIFACT_SUFFIX)
+        with open(path, "wb") as target:
+            _compress_into(target, handle)
+        return name
+
+    def row(self, art_id, kind, *, node_id=None, value_int=None, value_float=None, value_str=None, value_json=None):
+        """Add the row of the artifact *art_id*, of *kind*, with the keep's
+        reader tag: written as the outermost keep ends."""
+        self._rows.append([art_id, node_id, kind, self._tag, value_int, value_float, value_str, value_json])
+
+    def _write_rows(self):
+        """Write the keep's rows in one transaction, or none of them."""
+        if not self._rows:
+            return
+        con = get_connection()
+        con.execute("BEGIN TRANSACTION")
+        try:
+            for row in self._rows:
+                con.execute(self._ADDS_A_ROW, row)
+            con.execute("COMMIT")
+        except BaseException:
+            # No transaction stays open on this thread's cursor, whatever
+            # stopped the write; a commit that failed has ended its own.
+            with contextlib.suppress(Exception):
+                con.execute("ROLLBACK")
+            raise
+
+    def _take_back(self):
+        """Remove each file this keep, and each keep that joined it, named
+        since it began, with the folder DuckDB spilled in beside it, and
+        forget their rows: the paths of those files and folders."""
+        files, rows = self._mark
+        taken = []
+        for path in reversed(self._files[files:]):
+            with contextlib.suppress(OSError):
+                path.unlink()
+            shutil.rmtree(spill_folder_beside(path), ignore_errors=True)
+            taken += [str(path), spill_folder_beside(path)]
+        del self._files[files:]
+        del self._rows[rows:]
+        return taken
+
+
+def _not_kept_now(error, files=()):
+    """The ``codec.TableNotWritten`` that *error*, raised as the store kept an
+    output, stands for, or None: *error* itself when it is one, else one of
+    :data:`NOT_KEPT_NOW` that *error*, or an error that caused it, carries as
+    its number, or says in DuckDB's words for a write, a sync or a commit
+    that failed, or for an open or a making of one of *files*, the keep's
+    files and the folders DuckDB spills in beside them, or of the store's
+    own (``combine.duckdb_write_error``)."""
+    import duckdb
+
+    from utk_curio.sandbox.reads.combine import duckdb_write_error
+
+    if isinstance(error, TableNotWritten):
+        return error
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        number = error.errno if isinstance(error, OSError) and error.errno in NOT_KEPT_NOW else None
+        if number is None and isinstance(error, duckdb.Error):
+            number = duckdb_write_error(error, (*files, *_store_files()), NOT_KEPT_NOW)
+        if number is not None:
+            return TableNotWritten(number, os.strerror(number))
+        error = error.__cause__
+    return None
+
+
+def _store_files():
+    """The store's database file, its log and the folder it spills in: what
+    DuckDB's words name when its open or making of one fails."""
     try:
-        yield
-    except Exception:
-        with contextlib.suppress(OSError):
-            parquet_path.unlink()
-        shutil.rmtree(spill_folder_beside(parquet_path), ignore_errors=True)
-        raise
+        path = get_db_path()
+    except OSError:
+        return ()
+    return (path, f"{path}.wal", f"{path}{STORE_SPILL_SUFFIX}")
 
 
 def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
     """
     Save a Python value to the artifacts table.
 
-    A table or a geo table whose save fails, its write or its row's, keeps
-    nothing: what was written of its file, and the folder DuckDB spilled in
-    beside it, go as the save fails, not at the store's sweep
-    (:func:`_table_kept_or_taken_back`).
+    The value is kept through the one place that keeps an artifact in the
+    store (:class:`ArtifactKeep`): its file, when it has one, and its rows,
+    each with a kept table's reader tag in the statement that adds it, or,
+    when any part of its save fails, nothing of it.
 
     Args:
         value: the raw Python object (DataFrame, GeoDataFrame, int, str, list, dict, tuple, rasterio dataset, etc.)
@@ -801,85 +976,54 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
         str: the id of the new artifact row.
 
     Raises:
-        codec.TableNotWritten: DuckDB could not write a table now, or spill it
-            beside its file, out of room or for an input or output error, or
-            Arrow could not write a geo table now so.
+        codec.TableNotWritten: the store could not keep the value now, out of
+            room, past a quota, for an input or output error or past the
+            largest file the process may write (:data:`NOT_KEPT_NOW`): DuckDB's
+            write of its table or its spill beside the table's file, Arrow's
+            write of its geo table, the write of its JSON, or the write of its
+            rows or their commit.
     """
-    init_db()
-    con = get_connection()
-    try:
+    with ArtifactKeep(session_id) as keep:
         art_id = art_id or _make_id()
 
         if value is None:
-            con.execute(
-                "INSERT INTO artifacts (id, node_id, kind) VALUES (?, ?, ?)",
-                [art_id, node_id, 'null']
-            )
+            keep.row(art_id, 'null', node_id=node_id)
 
         # --- Tuple: split into children + parent pointer row ---
         elif isinstance(value, tuple):
             child_ids = [save_to_duckdb(child, node_id=node_id, session_id=session_id) for child in value]
-            con.execute(
-                "INSERT INTO artifacts (id, node_id, kind, value_json) VALUES (?, ?, ?, ?)",
-                [art_id, node_id, 'outputs', json.dumps(child_ids)]
-            )
+            keep.row(art_id, 'outputs', node_id=node_id, value_json=json.dumps(child_ids))
 
         # --- bool MUST come before int (bool is a subclass of int) ---
         elif isinstance(value, bool):
-            con.execute(
-                "INSERT INTO artifacts (id, node_id, kind, value_int) VALUES (?, ?, ?, ?)",
-                [art_id, node_id, 'bool', 1 if value else 0]
-            )
+            keep.row(art_id, 'bool', node_id=node_id, value_int=1 if value else 0)
 
         elif isinstance(value, int):
-            con.execute(
-                "INSERT INTO artifacts (id, node_id, kind, value_int) VALUES (?, ?, ?, ?)",
-                [art_id, node_id, 'int', value]
-            )
+            keep.row(art_id, 'int', node_id=node_id, value_int=value)
 
         elif isinstance(value, float):
-            con.execute(
-                "INSERT INTO artifacts (id, node_id, kind, value_float) VALUES (?, ?, ?, ?)",
-                [art_id, node_id, 'float', value]
-            )
+            keep.row(art_id, 'float', node_id=node_id, value_float=value)
 
         elif isinstance(value, str):
-            con.execute(
-                "INSERT INTO artifacts (id, node_id, kind, value_str) VALUES (?, ?, ?, ?)",
-                [art_id, node_id, 'str', value]
-            )
+            keep.row(art_id, 'str', node_id=node_id, value_str=value)
 
-        elif isinstance(value, list):
+        elif isinstance(value, (list, dict)):
+            kind = 'list' if isinstance(value, list) else 'dict'
             try:
-                # fast path: list of JSON-native values (ints, strs, simple nested lists/dicts)
-                rel_path = _write_json_artifact(art_id, value)
-                con.execute(
-                    "INSERT INTO artifacts (id, node_id, kind, value_str) VALUES (?, ?, ?, ?)",
-                    [art_id, node_id, 'list', rel_path]
-                )
+                # fast path: JSON-native values (ints, strs, simple nested lists/dicts)
+                held = _json_of(value)
             except TypeError:
-                # fallback: list contains DataFrames/GeoDataFrames/etc.
-                # recursively save each element as its own artifact, store the IDs here
+                held = None
+            if held is not None:
+                keep.row(art_id, kind, node_id=node_id, value_str=keep.json_file(art_id, io.BytesIO(held)))
+            elif kind == 'list':
+                # fallback: the list holds DataFrames/GeoDataFrames/etc.: each
+                # element saved as its own artifact, their ids stored here
                 child_ids = [save_to_duckdb(child, node_id=node_id, session_id=session_id) for child in value]
-                con.execute(
-                    "INSERT INTO artifacts (id, node_id, kind, value_json) VALUES (?, ?, ?, ?)",
-                    [art_id, node_id, 'list_of_ids', json.dumps(child_ids)]
-                )
-
-        elif isinstance(value, dict):
-            try:
-                rel_path = _write_json_artifact(art_id, value)
-                con.execute(
-                    "INSERT INTO artifacts (id, node_id, kind, value_str) VALUES (?, ?, ?, ?)",
-                    [art_id, node_id, 'dict', rel_path]
-                )
-            except TypeError:
-                # fallback: dict values contain DataFrames/GeoDataFrames/etc.
+                keep.row(art_id, 'list_of_ids', node_id=node_id, value_json=json.dumps(child_ids))
+            else:
                 child_id_map = {k: save_to_duckdb(v, node_id=node_id, session_id=session_id) for k, v in value.items()}
-                con.execute(
-                    "INSERT INTO artifacts (id, node_id, kind, value_json) VALUES (?, ?, ?, ?)",
-                    [art_id, node_id, 'dict_of_ids', json.dumps(child_id_map)]
-                )
+                keep.row(art_id, 'dict_of_ids', node_id=node_id, value_json=json.dumps(child_id_map))
 
         # --- GeoDataFrame MUST come before DataFrame (gpd.GeoDataFrame subclasses pd.DataFrame) ---
         elif is_geospatial_frame(value):
@@ -887,70 +1031,51 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
                 value,
                 geometry_col=active_geometry_name(value),
             )
-            rel_path = _stored_artifact_rel_path(art_id)
-            parquet_path = _resolve_stored_artifact_path(rel_path, create_parent=True)
-            with _table_kept_or_taken_back(parquet_path):
-                # GeoParquet: CRS preserved automatically.
-                _write_geo_parquet(prepared, parquet_path)
-                # parquet drops Python-side attributes like ``gdf.metadata`` (set by
-                # parse_geodataframe when upstream JSON carried a metadata.name).
-                # Grammar visualizers historically depended on this name, so stash it
-                # in value_json and restore on load to preserve compatibility.
-                meta = getattr(value, 'metadata', None)
-                meta_json = _serialize_parquet_meta(
-                    frame_metadata=meta,
-                    encoded_object_columns=encoded_object_columns,
-                )
-                con.execute(
-                    "INSERT INTO artifacts (id, node_id, kind, value_str, value_json) VALUES (?, ?, ?, ?, ?)",
-                    [art_id, node_id, 'geodataframe', rel_path, meta_json]
-                )
+            rel_path, parquet_path = keep.file(art_id)
+            # GeoParquet: CRS preserved automatically.
+            _write_geo_parquet(prepared, parquet_path)
+            # parquet drops Python-side attributes like ``gdf.metadata`` (set by
+            # parse_geodataframe when upstream JSON carried a metadata.name), so
+            # the frame's own metadata, never a column of that name, is kept in
+            # value_json and restored on load (codec.kept_geo_table_metadata).
+            meta_json = _serialize_parquet_meta(
+                frame_metadata=kept_geo_table_metadata(value),
+                encoded_object_columns=encoded_object_columns,
+            )
+            keep.row(art_id, 'geodataframe', node_id=node_id, value_str=rel_path, value_json=meta_json)
 
         elif isinstance(value, pd.DataFrame):
             prepared, encoded_object_columns = _prepare_frame_for_parquet(value)
-            rel_path = _stored_artifact_rel_path(art_id)
-            parquet_path = _resolve_stored_artifact_path(rel_path, create_parent=True)
-            with _table_kept_or_taken_back(parquet_path):
-                # DuckDB spills beside the file, in a folder of the store's own
-                # that no other write shares. The write holds the store's
-                # connection while DuckDB may spill there, so the store's sweep
-                # leaves that folder (forget_made_before).
-                with connection_in_use():
-                    _write_dataframe_parquet(prepared, parquet_path, spill_folder=spill_folder_beside(parquet_path))
-                # A plain table keeps only its bundle part's label (codec.PART_LABEL).
-                meta_json = _serialize_parquet_meta(
-                    frame_metadata=kept_table_metadata(value),
-                    encoded_object_columns=encoded_object_columns,
-                )
-                con.execute(
-                    "INSERT INTO artifacts (id, node_id, kind, value_str, value_json) VALUES (?, ?, ?, ?, ?)",
-                    [art_id, node_id, 'dataframe', rel_path, meta_json]
-                )
+            rel_path, parquet_path = keep.file(art_id)
+            # DuckDB spills beside the file, in a folder of the store's own
+            # that no other write shares, while the keep holds the store's
+            # connection, so the store's sweep leaves that folder
+            # (forget_made_before).
+            _write_dataframe_parquet(prepared, parquet_path, spill_folder=spill_folder_beside(parquet_path))
+            # A plain table keeps only its bundle part's label (codec.PART_LABEL).
+            meta_json = _serialize_parquet_meta(
+                frame_metadata=kept_table_metadata(value),
+                encoded_object_columns=encoded_object_columns,
+            )
+            keep.row(art_id, 'dataframe', node_id=node_id, value_str=rel_path, value_json=meta_json)
 
         elif 'rasterio' in sys.modules and isinstance(value, sys.modules['rasterio'].io.DatasetReader):
-            con.execute(
-                "INSERT INTO artifacts (id, node_id, kind, value_str) VALUES (?, ?, ?, ?)",
-                [art_id, node_id, 'raster', value.name]
-            )
+            keep.row(art_id, 'raster', node_id=node_id, value_str=value.name)
 
         else:
             raise cannot_hand_on(value)
 
-        if session_id is not None:
-            con.execute(
-                "UPDATE artifacts SET session_id = ? WHERE id = ?",
-                [session_id, art_id]
-            )
-
         return art_id
-
-    finally:
-        con.close()
 
 
 def session_may_read(stored_session, session_id) -> bool:
     """Whether *session_id* may read an artifact row tagged *stored_session*:
-    its own, or a row from before rows carried a session.
+    its own, or a row that carries no reader tag.
+
+    A row carries none when it was made before rows carried one, or when a
+    keep made it for a run asked with no sign-in, which names no reader.
+    Every other row carries its tag from the moment it exists: a keep writes
+    the tag in the one statement that adds the row (:class:`ArtifactKeep`).
 
     A kept run's step (``common/kept_sessions.py``), a dashboard viewer's
     among them, also reads what that dataflow's other kept steps made. The
@@ -1475,7 +1600,7 @@ def _decode_output_file(path, name, missing):
 
     geo_open.require("json")
 
-    # dict/list artifacts are stored zlib-compressed (see _write_json_artifact);
+    # dict/list artifacts are stored zlib-compressed (see ArtifactKeep.json_file);
     # an installed copy of one keeps those bytes. They are read up to the
     # limit, and refused in words when they hold more or cannot be
     # decompressed (_held_json); plain JSON is read up to the same limit.
@@ -1931,8 +2056,9 @@ def forget_made_before(cutoff_ms) -> int:
       directory (:data:`_DATASET_FILE`), which a process stopped as DuckDB
       wrote leaves, whatever its age, at a sweep no other thread holds the
       store's connection at (``db.held_by_another_thread``).
-      :func:`save_to_duckdb` and :func:`save_dataset_parquet` hold it while
-      DuckDB may spill, so none of those folders is then in use, and a later
+      A keep of an output (:class:`ArtifactKeep`) holds it while it lasts,
+      and :func:`save_dataset_parquet` while DuckDB may spill, so none of
+      those folders is then in use, and a later
       write spills in a folder named after its own table
       (``test_store_sweep.py``).
     - The folder of the files a run wrote (``output_files``) goes with the
@@ -1943,8 +2069,6 @@ def forget_made_before(cutoff_ms) -> int:
       table :func:`save_dataset_parquet` writes among them, once their time
       is past the cutoff.
     """
-    import shutil
-
     init_db()
     con = get_connection()
     artifacts = (_shared_data_dir() / "artifacts").resolve()
@@ -2022,7 +2146,7 @@ def forget_made_before(cutoff_ms) -> int:
     # A folder DuckDB spilled in beside a table it wrote here, or at the top
     # of the shared data directory, which a process stopped as DuckDB wrote
     # leaves. Such a write holds the store's connection while DuckDB may
-    # spill (save_to_duckdb, save_dataset_parquet): while no other thread
+    # spill (ArtifactKeep, save_dataset_parquet): while no other thread
     # holds it, none of these folders is in use, and a later write spills in
     # a folder named after its own table.
     if spilled and not held_by_another_thread():
@@ -2111,7 +2235,7 @@ def save_dataset_parquet(output, kind):
             )
             _write_geo_parquet(prepared, full_path)
             meta_json = _serialize_parquet_meta(
-                frame_metadata=getattr(output, 'metadata', None),
+                frame_metadata=kept_geo_table_metadata(output),
                 encoded_object_columns=encoded_object_columns,
             )
         else:

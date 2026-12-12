@@ -1081,10 +1081,12 @@ STORABLE_KINDS = ('dataframe', 'geodataframe')
 
 
 def _not_written_now(unwritten):
-    """The answer of the two routes that keep rows a page made as a table of
-    the store, when that table could not be written now, out of room or for
-    an input or output error (``codec.TableNotWritten``): 503, in its words,
-    as a read is refused when a write of its own fails so
+    """The answer of the two routes that keep what a page made in the store,
+    when the store could not keep it now (``codec.TableNotWritten``): its
+    table, its JSON, its rows or their commit failing out of room, past a
+    quota, for an input or output error or past the largest file the
+    process may write. 503, in its words, as a read is refused when a write
+    of its own fails so
     (``reads.written_now``). The routes catch no other error of the write,
     and a write refused its folder's permissions answers 500
     (``test_duckdb_spill_folders.py``)."""

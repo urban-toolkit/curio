@@ -783,18 +783,17 @@ PARTIAL_STORES = {
 
 @pytest.mark.parametrize("route, kept", STORE_ROUTES)
 @pytest.mark.parametrize("where", list(PARTIAL_STORES))
-@pytest.mark.parametrize("error", ["ENOSPC", "EIO", "EFBIG"])
+@pytest.mark.parametrize("error", ["ENOSPC", "EDQUOT", "EIO", "EFBIG"])
 def test_a_store_route_whose_table_fails_after_part_of_a_file_keeps_nothing(
     workspace, monkeypatch, route, kept, where, error,
 ):
     """A route that keeps the rows a page made as a table of the store,
     whose write fails after it wrote part of a file, the table's or one
-    DuckDB spilled part of it in, answers 503 in words out of room or for an
-    input or output error, and 500 for another error, a file grown past the
-    largest size it may have. It keeps no row and nothing of the table: what
-    the write left goes as it fails, whether its writer takes it back or
-    not, not at the store's sweep."""
-    from utk_curio.sandbox.reads.combine import WRITE_ERRORS_NOW
+    DuckDB spilled part of it in, out of room, past a quota, for an input or
+    output error or past the largest file the process may write, answers 503
+    in words (``parsers.NOT_KEPT_NOW``). It keeps no row and nothing of the
+    table: what the write left goes as it fails, whether its writer takes it
+    back or not, not at the store's sweep."""
     from utk_curio.sandbox.util import parsers
 
     number = getattr(errno, error)
@@ -804,30 +803,37 @@ def test_a_store_route_whose_table_fails_after_part_of_a_file_keeps_nothing(
     response = _rows_kept_by(route, kept, GEO_ROWS if where == "geo-table" else TABLE_ROWS)
 
     said = {"error": f"This node's output could not be written now: {os.strerror(number)}"}
-    answer = (503, said) if number in WRITE_ERRORS_NOW else (500, None)
     stem = parts[0].name.split(".")[0] if parts else None
     written = [part.relative_to(artifacts).as_posix().replace(stem, "<id>") for part in parts]
     left = sorted(path.name for path in artifacts.iterdir())
     assert ((response.status_code, response.get_json()), _stored_rows(), written, left) == (
-        answer, 0, PARTIAL_STORES[where], [],
+        (503, said), 0, PARTIAL_STORES[where], [],
     )
 
 
 def _a_rows_write_fails(monkeypatch, number):
-    """The store's write of the row that names a table it wrote
-    (``parsers.save_to_duckdb``'s ``INSERT``) fails for the error *number*,
-    raised as DuckDB raises it when its commit cannot write the store's log
-    (measured on macOS, DuckDB 1.5.3, with a file grown past the largest
-    size the process may write). Returns the list of the rows each table's
-    file held as its row was asked."""
+    """The store's commit of the row that names a table it wrote
+    (``parsers.save_to_duckdb``) fails for the error *number*, raised as
+    DuckDB raises it when its commit cannot write the store's log (measured
+    on macOS, DuckDB 1.5.3, with a file grown past the largest size the
+    process may write): at the ``COMMIT`` of a transaction, which then has
+    ended, or, with none open, at the ``INSERT`` DuckDB commits on its own,
+    which then adds no row. Returns the list of the rows each table's file
+    held as its row was asked."""
     import duckdb
     import pyarrow.parquet as pq
 
     from utk_curio.sandbox.util import parsers
     from utk_curio.sandbox.util.db import STORE_FILE
 
-    asked = []
+    asked, begun = [], []
     connection = parsers.get_connection
+
+    def refused():
+        log = parsers._shared_data_dir() / f"{STORE_FILE}.wal"
+        return duckdb.TransactionException(
+            f'TransactionContext Error: Failed to commit: Could not write file "{log}": {os.strerror(number)}'
+        )
 
     class Refusing:
         def __init__(self, con):
@@ -837,33 +843,48 @@ def _a_rows_write_fails(monkeypatch, number):
             return getattr(self._con, attribute)
 
         def execute(self, sql, *args, **kwargs):
-            if not sql.startswith("INSERT INTO artifacts"):
-                return self._con.execute(sql, *args, **kwargs)
-            asked.append(pq.read_metadata(parsers._resolve_stored_artifact_path(args[0][3])).num_rows)
-            log = parsers._shared_data_dir() / f"{STORE_FILE}.wal"
-            raise duckdb.TransactionException(
-                f'TransactionContext Error: Failed to commit: Could not write file "{log}": {os.strerror(number)}'
-            )
+            statement = sql.strip().upper()
+            if statement.startswith("BEGIN"):
+                begun.append(sql)
+            elif statement == "COMMIT" and begun:
+                begun.clear()
+                self._con.execute("ROLLBACK")
+                raise refused()
+            elif statement.startswith("INSERT INTO ARTIFACTS"):
+                tables = [value for value in args[0] if isinstance(value, str) and value.endswith(".parquet")]
+                asked.extend(pq.read_metadata(parsers._resolve_stored_artifact_path(name)).num_rows for name in tables)
+                if not begun:
+                    raise refused()
+            return self._con.execute(sql, *args, **kwargs)
 
     monkeypatch.setattr(parsers, "get_connection", lambda: Refusing(connection()))
     return asked
 
 
+@pytest.mark.parametrize("error", ["ENOSPC", "EDQUOT", "EIO", "EFBIG"])
 @pytest.mark.parametrize("table", ["table", "geo-table"])
-def test_a_table_the_store_wrote_whole_whose_row_could_not_be_written_keeps_nothing(workspace, monkeypatch, table):
+def test_a_table_the_store_wrote_whole_whose_row_could_not_be_written_keeps_nothing(
+    workspace, monkeypatch, table, error,
+):
     """A table the store wrote whole, a table DuckDB writes or a geo table
     Arrow writes, whose row's write then fails, as DuckDB's commit of it
-    fails out of room, is not kept, and nothing of it stays: its file goes as
-    the save fails, not at the store's sweep, as no row names it."""
-    import duckdb
+    fails out of room, past a quota, for an input or output error or past
+    the largest file the process may write, is not kept, and nothing of it
+    stays: its file goes as the save fails, not at the store's sweep, as no
+    row names it. The save raises ``codec.TableNotWritten``, in whose words a
+    route answers 503 and a run fails."""
     import pandas as pd
 
     from utk_curio.sandbox.util import parsers
+    from utk_curio.sandbox.util.codec import TableNotWritten
 
-    asked = _a_rows_write_fails(monkeypatch, errno.ENOSPC)
+    number = getattr(errno, error)
+    asked = _a_rows_write_fails(monkeypatch, number)
     artifacts = parsers._shared_data_dir() / "artifacts"
 
-    with pytest.raises(duckdb.TransactionException, match=os.strerror(errno.ENOSPC)):
+    with pytest.raises(TableNotWritten) as unkept:
         parsers.save_to_duckdb(_a_geo_table() if table == "geo-table" else pd.DataFrame({"a": [1, 2]}))
 
-    assert (asked, _stored_rows(), sorted(path.name for path in artifacts.iterdir())) == ([2], 0, [])
+    assert (str(unkept.value), asked, _stored_rows(), sorted(path.name for path in artifacts.iterdir())) == (
+        f"This node's output could not be written now: {os.strerror(number)}", [2], 0, [],
+    )

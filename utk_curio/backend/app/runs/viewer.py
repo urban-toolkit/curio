@@ -781,9 +781,10 @@ def keep_tab_result(project_id: str, run_id: str, node_id: str, token: Optional[
     check what a browser sends. It is written to the sandbox as it came, never
     run. Answers ``{"output", "artifactIds"}``; the page's next start names
     the output as that step's (``browserOutputs``). A result the store could
-    not keep is refused: 503 in the store's words when it could not write
-    the result's table now, out of room or for an input or output error (its
-    503, the sandbox's ``api._not_written_now``), else 502. A result too big for
+    not keep is refused: 503 in the store's words when it could not keep the
+    result now, out of room, past a quota, for an input or output error or
+    past the largest file the process may write (its 503, the sandbox's
+    ``api._not_written_now``), else 502. A result too big for
     the dashboard to keep (``kept.keep``) is refused, its session forgotten."""
     known = _known_run(project_id, run_id, token)
     if node_id not in known.get("browserSteps", ()):

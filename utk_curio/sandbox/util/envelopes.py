@@ -20,7 +20,7 @@ def envelope_json(data) -> str:
 
     ``parseOutput`` sends a table's NaN and infinities as ``None``, but a dict
     or a list it sends as it reads it, and one kept before its writer scrubbed
-    it (``_write_json_artifact``) holds a bare ``Infinity``. One such number
+    it (``parsers._json_of``) holds a bare ``Infinity``. One such number
     makes the page refuse the whole body, so the dump refuses it, and the
     envelope goes again through :func:`finite_envelope`. That second pass
     walks the whole envelope, so it runs only when the first dump fails.

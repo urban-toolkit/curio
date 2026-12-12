@@ -1345,12 +1345,13 @@ def test_a_server_with_isolation_on_reads_no_stored_list_or_dict_itself(workspac
     from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util import parsers
     from utk_curio.sandbox.util.db import get_connection
-    from utk_curio.sandbox.util.staging import _insert_row
 
     listed = parsers.save_to_duckdb([1, 2])
     table = parsers.save_to_duckdb(pd.DataFrame({"a": [1, 2]}))
     in_its_row = "1700000000000_5a7ed0b4"
-    _insert_row(get_connection(), in_its_row, "list", value_json="[1, 2]")
+    get_connection().execute(
+        "INSERT INTO artifacts (id, kind, value_json) VALUES (?, 'list', ?)", [in_its_row, "[1, 2]"],
+    )
     saved = tmp_path / "1700000000000_5a7ed0b3.json"
     saved.write_text("[1, 2]", encoding="utf-8")
     named_otherwise = tmp_path / "rows.data"
@@ -2922,10 +2923,11 @@ def _a_legacy_row():
     """:func:`_rows` in a store row that keeps it inline, in ``value_json``,
     as rows did before the store kept a list in a file: its id."""
     from utk_curio.sandbox.util.db import get_connection
-    from utk_curio.sandbox.util.staging import _insert_row
 
     art_id = "1700000000000_5a7ed0c4"
-    _insert_row(get_connection(), art_id, "list", value_json=json.dumps(_rows()))
+    get_connection().execute(
+        "INSERT INTO artifacts (id, kind, value_json) VALUES (?, 'list', ?)", [art_id, json.dumps(_rows())],
+    )
     return art_id
 
 

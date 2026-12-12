@@ -356,6 +356,30 @@ def kept_table_metadata(frame):
     named ``metadata``."""
     return part_label_only(getattr(frame, "__dict__", {}).get("metadata"))
 
+def kept_geo_table_metadata(frame):
+    """What a geo table keeps of its ``metadata`` wherever it is stored: the
+    whole of it, its layer's name and type among it, each numpy number in it
+    a number of JSON's (:func:`_json_numbers`), or None when it has none. Read
+    from ``__dict__``, as :func:`kept_table_metadata` reads a plain table's:
+    an attribute lookup would give a column named ``metadata``."""
+    metadata = getattr(frame, "__dict__", {}).get("metadata")
+    return _json_numbers(metadata) if metadata else None
+
+def _json_numbers(value):
+    """*value*, a frame's ``metadata``, with each numpy number in it, at any
+    depth and as a key, the Python number JSON writes as a number, and each
+    number that is not finite None (:func:`_json_safe_value`)."""
+    if isinstance(value, (np.integer, np.floating, np.bool_)):
+        value = value.item()
+    if isinstance(value, dict):
+        return {
+            key.item() if isinstance(key, (np.integer, np.floating, np.bool_)) else key: _json_numbers(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_json_numbers(item) for item in value]
+    return _json_safe_value(value)
+
 def restore_table_metadata(frame, frame_metadata):
     """*frame*, a plain table read back, with the part label its stored
     *frame_metadata* holds (:func:`kept_table_metadata`)."""
@@ -1790,7 +1814,11 @@ class TableNotWritten(OSError):
     a read refuses it 503, as any write of its own that carries a number
     (``reads.written_now``), and a node's run fails in its words. So is a geo
     table that :func:`_write_geo_parquet` could not write now, its write or
-    open by Arrow failing so."""
+    open by Arrow failing so, and any output the store could not keep now,
+    its file's write, its row's or their commit failing out of room, past a
+    quota or the largest file the process may write, or for an input or
+    output error (``parsers.ArtifactKeep``): a route that keeps one answers
+    503 in its words."""
 
     def __str__(self):
         return f"This node's output could not be written now: {self.strerror}"

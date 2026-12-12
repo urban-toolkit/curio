@@ -8,8 +8,9 @@ byte crossing the boundary passes through here. Two directions:
     directory plus an input spec naming them (see ``isolation/protocol.py``).
 
 ``persist_output``
-    Scratch -> store. Takes a *validated* child output descriptor and writes it
-    into DuckDB.
+    Scratch -> store. Takes a *validated* child output descriptor and keeps it
+    in the store, through the one place that keeps an artifact there
+    (``parsers.ArtifactKeep``).
 
 The important property is that neither direction re-encodes a DataFrame.
 Frames are already persisted as parquet files under ``.curio/data/artifacts/``
@@ -30,15 +31,13 @@ import re
 import shutil
 from pathlib import Path
 
-from utk_curio.sandbox.util.db import get_connection, get_read_connection, init_db
+from utk_curio.sandbox.util.db import get_read_connection
 from utk_curio.sandbox.util import codec, output_files, parsers
 from utk_curio.sandbox.util.parsers import (
     session_may_read,
     _held_json,
-    _keep_json_artifact,
     _make_id,
     _resolve_stored_artifact_path,
-    _stored_artifact_rel_path,
 )
 
 
@@ -967,18 +966,6 @@ def stage_package_modules(package_modules, run_dir):
     return {"root": PACKAGE_MODULES_DIR, "names": staged} if staged else None
 
 
-def _insert_row(con, art_id, kind, *, node_id=None, session_id=None,
-                value_int=None, value_float=None, value_str=None,
-                value_json=None, blob=None):
-    con.execute(
-        "INSERT INTO artifacts "
-        "(id, node_id, kind, session_id, value_int, value_float, value_str, "
-        "value_json, blob) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [art_id, node_id, kind, session_id, value_int, value_float, value_str,
-         value_json, blob],
-    )
-
-
 def persist_output(descriptor, *, node_id=None, session_id=None, exec_uid=None, art_id=None):
     """Write a validated child output descriptor into the artifact store.
 
@@ -997,10 +984,16 @@ def persist_output(descriptor, *, node_id=None, session_id=None, exec_uid=None, 
     here: one that holds more JSON than the limit every read of one in this
     process reads (``parsers.MAX_JSON_BYTES``) is refused in words that name
     it (``reads.ReadRefused``), and no row names it.
+
+    The output is kept through the one place that keeps an artifact in the
+    store (``parsers.ArtifactKeep``): every file it moves in or writes, and
+    every row, each with a kept table's reader tag, or, when any part
+    fails, nothing of it. One the store could not keep now, out of
+    room, past a quota, for an input or output error or past the largest
+    file the process may write, raises ``codec.TableNotWritten``.
     """
-    init_db()
-    con = get_connection()
-    return _persist(con, descriptor, node_id=node_id, session_id=session_id, exec_uid=exec_uid, art_id=art_id)
+    with parsers.ArtifactKeep(session_id) as keep:
+        return _persist(keep, descriptor, node_id=node_id, exec_uid=exec_uid, art_id=art_id)
 
 
 #: A file a child wrote, once the store holds it: the sandbox's own, readable
@@ -1077,17 +1070,16 @@ def _copy_in_place(handle, path) -> None:
             Path(partial).unlink(missing_ok=True)
 
 
-def _persist(con, descriptor, *, node_id, session_id, exec_uid=None, art_id=None):
+def _persist(keep, descriptor, *, node_id, exec_uid=None, art_id=None):
+    """Keep *descriptor*'s output as *art_id*, or a new id, in *keep*
+    (``parsers.ArtifactKeep``), each part of a bundle as an artifact of its
+    own: its id."""
     kind = descriptor["kind"]
     art_id = art_id or _make_id()
 
     if kind == "outputs":
-        child_ids = [
-            _persist(con, item, node_id=node_id, session_id=session_id, exec_uid=exec_uid)
-            for item in descriptor["items"]
-        ]
-        _insert_row(con, art_id, "outputs", node_id=node_id, session_id=session_id,
-                    value_json=json.dumps(child_ids))
+        child_ids = [_persist(keep, item, node_id=node_id, exec_uid=exec_uid) for item in descriptor["items"]]
+        keep.row(art_id, "outputs", node_id=node_id, value_json=json.dumps(child_ids))
         return art_id
 
     if kind in ("list", "dict") and "items" in descriptor:
@@ -1095,37 +1087,26 @@ def _persist(con, descriptor, *, node_id, session_id, exec_uid=None, art_id=None
         # its own, as save_to_duckdb stores one in process.
         items = descriptor["items"]
         if kind == "list":
-            stored = [
-                _persist(con, item, node_id=node_id, session_id=session_id, exec_uid=exec_uid)
-                for item in items
-            ]
+            stored = [_persist(keep, item, node_id=node_id, exec_uid=exec_uid) for item in items]
         else:
-            stored = {
-                key: _persist(con, item, node_id=node_id, session_id=session_id, exec_uid=exec_uid)
-                for key, item in items.items()
-            }
-        _insert_row(con, art_id, f"{kind}_of_ids", node_id=node_id, session_id=session_id,
-                    value_json=json.dumps(stored))
+            stored = {key: _persist(keep, item, node_id=node_id, exec_uid=exec_uid) for key, item in items.items()}
+        keep.row(art_id, f"{kind}_of_ids", node_id=node_id, value_json=json.dumps(stored))
         return art_id
 
     if kind == "null":
-        _insert_row(con, art_id, "null", node_id=node_id, session_id=session_id)
+        keep.row(art_id, "null", node_id=node_id)
         return art_id
     if kind == "bool":
-        _insert_row(con, art_id, "bool", node_id=node_id, session_id=session_id,
-                    value_int=int(descriptor["value"]))
+        keep.row(art_id, "bool", node_id=node_id, value_int=int(descriptor["value"]))
         return art_id
     if kind == "int":
-        _insert_row(con, art_id, "int", node_id=node_id, session_id=session_id,
-                    value_int=descriptor["value"])
+        keep.row(art_id, "int", node_id=node_id, value_int=descriptor["value"])
         return art_id
     if kind == "float":
-        _insert_row(con, art_id, "float", node_id=node_id, session_id=session_id,
-                    value_float=descriptor["value"])
+        keep.row(art_id, "float", node_id=node_id, value_float=descriptor["value"])
         return art_id
     if kind == "str":
-        _insert_row(con, art_id, "str", node_id=node_id, session_id=session_id,
-                    value_str=descriptor["value"])
+        keep.row(art_id, "str", node_id=node_id, value_str=descriptor["value"])
         return art_id
 
     source = descriptor.get("path")
@@ -1150,14 +1131,12 @@ def _persist(con, descriptor, *, node_id, session_id, exec_uid=None, art_id=None
             limit = parsers.MAX_JSON_BYTES
             if os.fstat(handle.fileno()).st_size > limit:
                 raise parsers.output_past_the_limit(limit)
-            rel_path = _keep_json_artifact(art_id, handle)
-        _insert_row(con, art_id, kind, node_id=node_id, session_id=session_id,
-                    value_str=rel_path)
+            rel_path = keep.json_file(art_id, handle)
+        keep.row(art_id, kind, node_id=node_id, value_str=rel_path)
         return art_id
 
     if kind in ("dataframe", "geodataframe"):
-        rel_path = _stored_artifact_rel_path(art_id)
-        target = _resolve_stored_artifact_path(rel_path, create_parent=True)
+        rel_path, target = keep.file(art_id)
         shutil.move(source, target)
         if exec_uid is not None:
             _take_from_child(target)
@@ -1165,14 +1144,12 @@ def _persist(con, descriptor, *, node_id, session_id, exec_uid=None, art_id=None
         value_json = codec._serialize_parquet_meta(
             meta.get("frame_metadata"), meta.get("encoded_object_columns"),
         )
-        _insert_row(con, art_id, kind, node_id=node_id, session_id=session_id,
-                    value_str=rel_path, value_json=value_json)
+        keep.row(art_id, kind, node_id=node_id, value_str=rel_path, value_json=value_json)
         return art_id
 
     if kind == "raster":
         suffix = Path(source).suffix or ".tif"
-        rel_path = _stored_artifact_rel_path(art_id, suffix=suffix)
-        target = _resolve_stored_artifact_path(rel_path, create_parent=True)
+        _rel_path, target = keep.file(art_id, suffix)
         shutil.move(source, target)
         if exec_uid is not None:
             _take_from_child(target, copy_shared=True)
@@ -1181,8 +1158,7 @@ def _persist(con, descriptor, *, node_id, session_id, exec_uid=None, art_id=None
         # stores whatever the user opened (often relative to the launch dir),
         # which only resolves because the sandbox happens to share that cwd. A
         # child does not, so resolve it once here instead.
-        _insert_row(con, art_id, "raster", node_id=node_id, session_id=session_id,
-                    value_str=str(target))
+        keep.row(art_id, "raster", node_id=node_id, value_str=str(target))
         return art_id
 
     raise StagingError(f"cannot persist output of kind {kind!r}")

@@ -119,8 +119,9 @@ DUCKDB_OPEN_FAILED = 'Cannot open file "'
 DUCKDB_FOLDER_FAILED = 'Failed to create directory "'
 
 
-def duckdb_write_error(error, tables=()) -> int | None:
-    """The error of :data:`WRITE_ERRORS_NOW` that DuckDB's *error* says a
+def duckdb_write_error(error, tables=(), numbers=WRITE_ERRORS_NOW) -> int | None:
+    """The error among *numbers*, :data:`WRITE_ERRORS_NOW` unless a caller
+    names others (``parsers.NOT_KEPT_NOW``), that DuckDB's *error* says a
     write of a file met, a sync of what it wrote to the disk, or an open or
     a making of one of *tables*, the paths of the tables it is to write and
     of the folder it spills in, or of a file in a folder of them, one DuckDB
@@ -136,7 +137,7 @@ def duckdb_write_error(error, tables=()) -> int | None:
     said = str(error).rstrip()
     if isinstance(error, duckdb.FatalException):
         return errno.EIO if said.endswith(f": {DUCKDB_SYNC_FAILED_FATALLY}") else None
-    number = next((number for number in WRITE_ERRORS_NOW if said.endswith(f": {os.strerror(number)}")), None)
+    number = next((number for number in numbers if said.endswith(f": {os.strerror(number)}")), None)
     if number is None or DUCKDB_WRITE_FAILED in said or DUCKDB_SYNC_FAILED in said:
         return number
     for failed in (DUCKDB_OPEN_FAILED, DUCKDB_FOLDER_FAILED):

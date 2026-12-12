@@ -720,10 +720,10 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
             # runs.
             captured_stderr.write(str(refused))
         except TableNotWritten as unwritten:
-            # DuckDB or Arrow could not write the output's table into the store
-            # now, or DuckDB spill it beside its file, out of room or for an
-            # input or output error: the run fails in words, as on the
-            # isolated path.
+            # The store could not keep the output now (parsers.ArtifactKeep,
+            # parsers.NOT_KEPT_NOW), its table's write or spill, its JSON's
+            # write, or its rows' write or commit: the run fails in words, as
+            # on the isolated path.
             captured_stderr.write(str(unwritten))
         except BaseException:
             captured_stderr.write(traceback.format_exc())
@@ -1792,22 +1792,21 @@ def _told_result(told):
 def _keep_js_value(kind, text, node_type, session_id):
     """Keep the list or dict a JavaScript node returned, *kind*, *text* its
     JSON (:func:`_js_result`), unparsed, compressed as the store keeps a Python
-    node's (``parsers._keep_json_artifact``): its id. One whose JSON holds
-    more than :data:`MAX_RESULT_LINE` bytes is refused as a Python node's
-    output of that size is (``parsers.output_past_the_limit``)."""
+    node's, through the one place that keeps an artifact in the store
+    (``parsers.ArtifactKeep``): its id. One whose JSON holds more than
+    :data:`MAX_RESULT_LINE` bytes is refused as a Python node's output of
+    that size is (``parsers.output_past_the_limit``), and one the store could
+    not keep now raises ``codec.TableNotWritten``, its file and row gone."""
     import io
 
-    from utk_curio.sandbox.util import parsers, staging
-    from utk_curio.sandbox.util.db import get_connection, init_db
+    from utk_curio.sandbox.util import parsers
 
     held = text.encode('utf-8')
     if len(held) > MAX_RESULT_LINE:
         raise parsers.output_past_the_limit(MAX_RESULT_LINE)
     art_id = parsers._make_id()
-    rel_path = parsers._keep_json_artifact(art_id, io.BytesIO(held))
-    init_db()
-    staging._insert_row(get_connection(), art_id, kind, node_id=node_type, session_id=session_id,
-                        value_str=rel_path)
+    with parsers.ArtifactKeep(session_id) as keep:
+        keep.row(art_id, kind, node_id=node_type, value_str=keep.json_file(art_id, io.BytesIO(held)))
     return art_id
 
 
@@ -1913,6 +1912,7 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     from utk_curio.sandbox import reads
     from utk_curio.sandbox.isolation import accounts
     from utk_curio.sandbox.reads.geo_open import ReadInAChild, in_a_child_only
+    from utk_curio.sandbox.util.codec import TableNotWritten
     from utk_curio.sandbox.util.parsers import (
         load_artifact, save_to_duckdb, detect_kind,
     )
@@ -2047,14 +2047,21 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                 'output': {'path': '', 'dataType': 'str'},
             }
 
-        if kept is not None:
-            # A list or dict: kept as the JSON Node wrote, none of it parsed.
-            out_kind, text = kept
-            result_artifact = _keep_js_value(out_kind, text, node_type, session_id)
-        else:
-            raw_value = run_result.get('value')
-            result_artifact = save_to_duckdb(raw_value, node_id=node_type, session_id=session_id)
-            out_kind = detect_kind(raw_value)
+        try:
+            if kept is not None:
+                # A list or dict: kept as the JSON Node wrote, none of it parsed.
+                out_kind, text = kept
+                result_artifact = _keep_js_value(out_kind, text, node_type, session_id)
+            else:
+                raw_value = run_result.get('value')
+                result_artifact = save_to_duckdb(raw_value, node_id=node_type, session_id=session_id)
+                out_kind = detect_kind(raw_value)
+        except TableNotWritten as unwritten:
+            # The store could not keep the value now (parsers.ArtifactKeep,
+            # parsers.NOT_KEPT_NOW): the run fails in its words, as a Python
+            # node's does, with the lines it logged.
+            return {'stdout': run_result.get('logs', []), 'stderr': str(unwritten),
+                    'output': {'path': '', 'dataType': 'str'}}
 
         output = {'path': result_artifact, 'dataType': out_kind}
 

@@ -164,9 +164,9 @@ def connection_in_use():
 
 def held_by_another_thread() -> bool:
     """Whether a thread other than this one holds the shared connection
-    (:func:`connection_in_use`): a request, a node's run, or a table's write
-    into the store (``parsers.save_to_duckdb``) or at the top of the shared
-    data directory (``parsers.save_dataset_parquet``)."""
+    (:func:`connection_in_use`): a request, a node's run, a keep of an
+    output in the store (``parsers.ArtifactKeep``), or a table's write at the
+    top of the shared data directory (``parsers.save_dataset_parquet``)."""
     with _state_lock:
         return _in_use > getattr(_thread_state, "holds", 0)
 

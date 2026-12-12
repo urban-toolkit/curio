@@ -707,8 +707,10 @@ def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None):
         )
         codec._write_geo_parquet(prepared, os.path.join(scratch_dir, name))
         meta = {"encoded_object_columns": encoded}
-        frame_metadata = getattr(value, "metadata", None)
-        if isinstance(frame_metadata, dict) and frame_metadata:
+        # The frame's own metadata, never a column of that name, its numpy
+        # numbers JSON's (codec.kept_geo_table_metadata).
+        frame_metadata = codec.kept_geo_table_metadata(value)
+        if isinstance(frame_metadata, dict):
             meta["frame_metadata"] = frame_metadata
         return {"kind": kind, "file": name, "meta": meta}
 
