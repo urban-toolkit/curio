@@ -1433,8 +1433,8 @@ def test_no_reader_of_a_flag_reads_it_by_a_rule_of_its_own():
     JavaScript and shell readers are not Python, and the search reads none."""
     from utk_curio.backend.tests._support import flag_readers
 
-    root = Path(utk_curio.__file__).resolve().parent.parent
-    sources = list(flag_readers.curio_sources(root))
+    checkout = Path(utk_curio.__file__).resolve().parent.parent
+    sources = list(flag_readers.curio_sources(checkout))
     own, values = flag_readers.own_rules(sources)
     presence = {reading for reading in own if (reading.path, reading.scope, reading.variable) in PRESENCE_READERS}
     left = [reading for reading in own if reading.variable not in OTHER_PROGRAMS_FLAGS

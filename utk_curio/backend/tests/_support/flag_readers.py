@@ -113,16 +113,17 @@ class Found:
     value_reads: set[object] = field(default_factory=set)
 
 
-def curio_sources(root: Path) -> Iterator[tuple[str, str]]:
-    """Each Python file of Curio's code in the checkout *root*: every one
-    under ``utk_curio/`` and ``scripts/`` but those of a ``node_modules``
-    folder, and ``curio.py``; as its path from *root* and its text."""
+def curio_sources(checkout: Path) -> Iterator[tuple[str, str]]:
+    """Each Python file of Curio's code in the checkout whose folder is
+    *checkout*: every one under ``utk_curio/`` and ``scripts/`` but those of
+    a ``node_modules`` folder, and ``curio.py``; as its path from
+    *checkout* and its text."""
     for folder in ("utk_curio", "scripts"):
-        for path in sorted((root / folder).rglob("*.py")):
+        for path in sorted((checkout / folder).rglob("*.py")):
             if "node_modules" in path.parts:
                 continue
-            yield path.relative_to(root).as_posix(), path.read_text(encoding="utf-8")
-    launcher = root / "curio.py"
+            yield path.relative_to(checkout).as_posix(), path.read_text(encoding="utf-8")
+    launcher = checkout / "curio.py"
     if launcher.is_file():
         yield "curio.py", launcher.read_text(encoding="utf-8")
 
