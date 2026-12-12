@@ -1247,7 +1247,10 @@ class TestResearcher:
         # each scenario feeds, and the Builder tells the user a chart, a map
         # or a table reads a scenario only when a result names it among what
         # that scenario feeds (rule 6; step 10.13).
-        "9b3a8829fa6695f333a19120b863addd034e657f9345550e0ce6fca0b33d476c"
+        # 2026-12-12: rule 4 tells the Builder to keep a node other scenarios
+        # read or feed outside every box, since a plan's check refuses only
+        # the nodes another scenario lists (step 10.13).
+        "49409b8677d1007ce65f40c4ee838028e94404807bf5a090fac916001939c5b9"
     )
 
     def test_manifest_surface(self):
