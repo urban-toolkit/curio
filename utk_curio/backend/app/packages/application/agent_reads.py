@@ -8,8 +8,6 @@ every caller, and import order between siblings cannot matter.
 
 from __future__ import annotations
 
-import json
-
 from utk_curio.backend.app.packages.domain.package_closure import required_packages
 from utk_curio.backend.app.packages.domain.versions import ResolverError
 from utk_curio.backend.app.packages.repositories import catalog_dir as packages_catalog_dir
@@ -26,6 +24,7 @@ from utk_curio.backend.app.packages.application import (
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
 from utk_curio.backend.app.packages.application.resolution import resolve_for_project_unlocked
 from utk_curio.backend.app.packages.application.seeding import BUILTIN_PACKAGE_ID
+from utk_curio.common import json_text
 
 #: At most this many characters of functions, as JSON, in one
 #: ``packages.resolve`` report, which then stays whole under the tool's
@@ -165,7 +164,7 @@ def _bounded_functions(rows: list[dict], budget: list[int]) -> tuple[list[dict],
     for row in rows:
         functions = []
         for function in row["functions"]:
-            cost = len(json.dumps(function, ensure_ascii=False))
+            cost = len(json_text.dumps(function, ensure_ascii=False))
             if left_out or cost > budget[0]:
                 left_out += 1
                 continue

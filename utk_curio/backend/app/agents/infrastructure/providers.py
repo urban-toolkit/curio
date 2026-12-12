@@ -230,7 +230,6 @@ from __future__ import annotations
 
 import contextvars
 import itertools
-import json
 import queue
 import socket
 import threading
@@ -900,7 +899,7 @@ def _openai_message(m: dict) -> dict:
                 {
                     "id": call["id"],
                     "type": "function",
-                    "function": {"name": call["name"], "arguments": json.dumps(call.get("arguments") or {})},
+                    "function": {"name": call["name"], "arguments": json_text.dumps(call.get("arguments") or {})},
                 }
                 for call in m["tool_calls"]
             ],

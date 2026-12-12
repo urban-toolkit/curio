@@ -19,7 +19,6 @@ key, its data being the tab's. Nothing runs and nothing is written.
 """
 from __future__ import annotations
 
-
 from utk_curio.backend.app.runs import kept
 from utk_curio.common import json_text
 

@@ -38,7 +38,6 @@ build a run's config. Every other method returns refs without it.
 
 from __future__ import annotations
 
-import json
 import logging
 import secrets
 import time
@@ -164,7 +163,7 @@ def pick_choice(endpoint_name: str, model: str) -> str:
 
     Canonical, so one pick is always the same text: the compact JSON that the
     page's ``JSON.stringify`` writes too, non-ASCII kept as it is."""
-    return PICK_PREFIX + json.dumps([endpoint_name, model], separators=(",", ":"), ensure_ascii=False)
+    return PICK_PREFIX + json_text.dumps([endpoint_name, model], separators=(",", ":"), ensure_ascii=False)
 
 
 def is_pick(choice: object) -> bool:

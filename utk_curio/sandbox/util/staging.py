@@ -24,7 +24,6 @@ reach it: ``stage_input`` refuses an artifact belonging to another session, the
 same rule ``load_from_duckdb`` enforces.
 """
 
-import json
 import os
 import re
 import shutil
@@ -397,7 +396,7 @@ def _write_json(path, value, *, ensure_ascii=False):
     """Write *value* at *path* as valid JSON (``codec._json_safe_value``),
     every character that is not ASCII escaped when *ensure_ascii*."""
     path.write_text(
-        json.dumps(codec._json_safe_value(value), ensure_ascii=ensure_ascii, allow_nan=False),
+        json_text.dumps(codec._json_safe_value(value), ensure_ascii=ensure_ascii, allow_nan=False),
         encoding="utf-8",
     )
 
@@ -1088,7 +1087,7 @@ def _persist(con, descriptor, *, node_id, session_id, exec_uid=None, art_id=None
             for item in descriptor["items"]
         ]
         _insert_row(con, art_id, "outputs", node_id=node_id, session_id=session_id,
-                    value_json=json.dumps(child_ids))
+                    value_json=json_text.dumps(child_ids))
         return art_id
 
     if kind in ("list", "dict") and "items" in descriptor:
@@ -1106,7 +1105,7 @@ def _persist(con, descriptor, *, node_id, session_id, exec_uid=None, art_id=None
                 for key, item in items.items()
             }
         _insert_row(con, art_id, f"{kind}_of_ids", node_id=node_id, session_id=session_id,
-                    value_json=json.dumps(stored))
+                    value_json=json_text.dumps(stored))
         return art_id
 
     if kind == "null":

@@ -102,7 +102,7 @@ def merge_missing_manifest_created_at(package_root: Path) -> bool:
     raw["createdAt"] = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
     # Indented, a manifest nested deep would take many times the bytes it
     # was extracted in.
-    text = json.dumps(raw, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    text = json_text.dumps(raw, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
     if len(text) > _MAX_FILE_BYTES:
         raise InstallerError(
             f"manifest.json, as Curio keeps it, would be larger than {limit_in_words(_MAX_FILE_BYTES)}"

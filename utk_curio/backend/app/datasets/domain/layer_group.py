@@ -30,7 +30,6 @@ path and an entry for the group naming its layers
 
 from __future__ import annotations
 
-import json
 import re
 from typing import Any
 
@@ -47,6 +46,7 @@ from utk_curio.backend.app.datasets.domain.constants import (
 )
 from utk_curio.backend.app.datasets.infrastructure.catalog_utils import iso_from_timestamp
 from utk_curio.sandbox.util.catalog_helpers import layer_group_entry, layers_of_group
+from utk_curio.common import json_text
 
 # Strips a trailing " (points)" / " (multipolygons)" layer suffix from a member
 # title to recover the import's base name.
@@ -122,7 +122,7 @@ def _members_loader_snippet(fmt: str, members: list[dict[str, Any]]) -> dict[str
     node's code."""
     lines = ["layers = {}"]
     for name, member_id in named_layers(members):
-        lines.append(f"layers[{json.dumps(name)}] = curio_load_data({json.dumps(member_id)})")
+        lines.append(f"layers[{json_text.dumps(name)}] = curio_load_data({json_text.dumps(member_id)})")
     return {
         "language": "python",
         "imports": [],

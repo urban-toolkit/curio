@@ -8,14 +8,13 @@ outputs hold.
 """
 from __future__ import annotations
 
-import json
-
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
 from utk_curio.backend.app.runs import viewer
 from utk_curio.backend.app.runs.service import RunError
+from utk_curio.common import json_text
 
 dashboard_runs_bp = Blueprint("dashboard_runs_api", __name__)
 # Every JSON answer without a saved key, a leaf at a time (``sink_keys``).
@@ -80,7 +79,7 @@ def stream(project_id: str, run_id: str):
 
     def _sse():
         for kind, payload in events:
-            yield f"event: {kind}\ndata: {json.dumps(payload, default=str)}\n\n"
+            yield f"event: {kind}\ndata: {json_text.dumps(payload, default=str)}\n\n"
 
     return Response(
         stream_with_context(_sse()),

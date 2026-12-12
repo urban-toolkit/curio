@@ -12,7 +12,6 @@ request.
 from __future__ import annotations
 
 import contextlib
-import json
 import time
 from dataclasses import dataclass
 
@@ -1379,7 +1378,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
             response = sandbox_request(
                 'post', endpoint,
                 label=label, timeout=SANDBOX_EXEC_TIMEOUT,
-                data=json.dumps(body),
+                data=json_text.dumps(body),
                 headers={"Content-Type": "application/json"},
             )
         except BaseException:
@@ -1391,7 +1390,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     sent_keys = sink_keys.keys(dataflow=run.dataflow_id, accounts=(sink_keys.account_of(user),), also=exec_secrets)
 
     try:
-        response_json = sent_keys(response.json())
+        response_json = sent_keys(json_text.reply(response))
     except Exception as e:
         print(f"[{tag}] sandbox {endpoint} returned non-JSON: "
               f"status={response.status_code} "

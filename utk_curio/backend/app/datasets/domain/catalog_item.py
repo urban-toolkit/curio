@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from functools import lru_cache
@@ -16,6 +15,7 @@ from utk_curio.backend.app.datasets.infrastructure.data_size import data_size_by
 from utk_curio.backend.app.datasets.infrastructure.file_meta import read_file_meta
 from utk_curio.backend.app.datasets.domain.manifest import DatasetManifest
 from utk_curio.common import shared_constants
+from utk_curio.common import json_text
 
 #: How node code names a catalog's item, and the line a Data Loading node
 #: loads a dataset with, per format: one table this generator and the
@@ -63,9 +63,9 @@ def _path_expr(path: str | None) -> str:
     # collapses // -> / and corrupts the scheme), and a non-str path must not
     # raise TypeError here and 500 the whole listing.
     if path is None:
-        return json.dumps("<dataset-path>")
+        return json_text.dumps("<dataset-path>")
     _p = str(path)
-    return json.dumps(_p if "://" in _p else Path(_p).as_posix())
+    return json_text.dumps(_p if "://" in _p else Path(_p).as_posix())
 
 
 # Loader body for ``format: bundle`` datasets (multi-output node results: a
@@ -174,7 +174,7 @@ def loader_snippet(
     """
     safe_id = _safe_dataset_id(dataset_id)
     if safe_id:
-        quoted = json.dumps(safe_id)
+        quoted = json_text.dumps(safe_id)
         if fmt == "collection":
             code, variable = f"collection = curio_load_collection({quoted})", "collection"
         elif fmt in LOADED_VARIABLES:
@@ -207,7 +207,7 @@ def loader_snippet(
     if fmt in {"geojson", "shp"}:
         code = f"dataset_path = {expr}\ngdf = gpd.read_file(dataset_path)"
         if layer_type in AUTARK_LAYER_TYPES:
-            code += f"\ngdf.metadata = {{\"layerType\": {json.dumps(layer_type)}}}"
+            code += f"\ngdf.metadata = {{\"layerType\": {json_text.dumps(layer_type)}}}"
         return {
             "language": "python",
             "imports": ["import geopandas as gpd"],
@@ -248,7 +248,7 @@ def loader_snippet(
             "            df.isetitem(_pos, df.iloc[:, _pos].apply(lambda _v: json.loads(_v) if isinstance(_v, str) and _v else _v))"
         )
         if layer_type in AUTARK_LAYER_TYPES:
-            code += f"\ndf.metadata = {{\"layerType\": {json.dumps(layer_type)}}}"
+            code += f"\ndf.metadata = {{\"layerType\": {json_text.dumps(layer_type)}}}"
         return {
             "language": "python",
             "imports": [
@@ -319,7 +319,7 @@ def loader_snippet(
                 "language": "python",
                 "imports": [],
                 "pathVariable": None,
-                "code": f"collection = curio_load_collection({json.dumps(safe_id)})",
+                "code": f"collection = curio_load_collection({json_text.dumps(safe_id)})",
                 "returnVariable": "collection",
             }
         return {

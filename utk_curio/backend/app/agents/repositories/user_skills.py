@@ -18,7 +18,6 @@ definition's do.
 
 from __future__ import annotations
 
-import json
 import logging
 import shutil
 from collections.abc import Mapping
@@ -103,7 +102,7 @@ def write(user_key: str, name: str, files: Mapping[str, str | bytes], *, replace
     kept = {path: content for path, content in files.items()
             if not any(part.startswith(".") for part in Path(path).parts)}
     if copied:
-        kept[SOURCE_FILE] = json.dumps({"version": _SOURCE_VERSION, "from": FROM_CATALOG}) + "\n"
+        kept[SOURCE_FILE] = json_text.dumps({"version": _SOURCE_VERSION, "from": FROM_CATALOG}) + "\n"
     return write_folder_atomic(skills_dir(user_key), target, kept, replace=replace)
 
 

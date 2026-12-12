@@ -59,7 +59,6 @@ naming its new spelling.
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from typing import Iterable
@@ -302,7 +301,7 @@ def _kind_of(value) -> str:
 def _choice_list(choices: dict) -> str:
     """The values a picked widget's choices answer, quoted, as one text:
     ``"a"``, ``"a" and "b"``, ``"a", "b" and "c"``."""
-    quoted = [json.dumps(key, ensure_ascii=False) for key in choices]
+    quoted = [json_text.dumps(key, ensure_ascii=False) for key in choices]
     return quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " and " + quoted[-1]
 
 
@@ -351,7 +350,7 @@ def _picked(reference: str, widget: dict, inputs: list, language: str) -> tuple[
         )
     if value not in choices:
         return None, (
-            f"{reference}: {label} has no choice for {json.dumps(value, ensure_ascii=False)}, "
+            f"{reference}: {label} has no choice for {json_text.dumps(value, ensure_ascii=False)}, "
             f"the value of {by}. Its choices are {_choice_list(choices)}."
         )
     return choices[value], None
@@ -442,16 +441,16 @@ def widget_literal(value, language: str) -> str:
             return "None" if language == "python" else "null"
         return js_number(value)
     if isinstance(value, str):
-        return json.dumps(value, ensure_ascii=False)
+        return json_text.dumps(value, ensure_ascii=False)
     if isinstance(value, list):
         return "[" + ", ".join(widget_literal(v, language) for v in value) + "]"
     if isinstance(value, dict):
         # A location's {"lat": ..., "lon": ...}: a dict in Python, an object in
         # JavaScript and JSON.
         return "{" + ", ".join(
-            json.dumps(str(k), ensure_ascii=False) + ": " + widget_literal(v, language) for k, v in value.items()
+            json_text.dumps(str(k), ensure_ascii=False) + ": " + widget_literal(v, language) for k, v in value.items()
         ) + "}"
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return json_text.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 def _parse_scenario_chip(rest: str) -> dict:
@@ -590,7 +589,7 @@ def _escape_for(text: str, context: tuple, language: str) -> str:
     if kind == "code":
         return text
     if language == "json":
-        return json.dumps(text, ensure_ascii=False)[1:-1]
+        return json_text.dumps(text, ensure_ascii=False)[1:-1]
     quote = context[1]
     out = text.replace("\\", "\\\\")
     if quote == "`":
@@ -1569,7 +1568,7 @@ def with_chip_placeholders(code: str) -> str:
         if context[0] == "string":
             continue
         out.append(code[last:ref.start()])
-        out.append(json.dumps(ref.group(0), ensure_ascii=False))
+        out.append(json_text.dumps(ref.group(0), ensure_ascii=False))
         last = ref.end()
     out.append(code[last:])
     return "".join(out)

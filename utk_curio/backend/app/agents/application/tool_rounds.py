@@ -9,7 +9,6 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import copy
-import json as _json
 import logging
 import re
 import time
@@ -713,7 +712,7 @@ def _request_key(req: dict) -> str:
     else:
         name, params = req.get("tool"), req.get("params")
     try:
-        args = _json.dumps(params if params is not None else {}, ensure_ascii=False,
+        args = json_text.dumps(params if params is not None else {}, ensure_ascii=False,
                            sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError):
         args = str(params)
@@ -782,7 +781,7 @@ def _failure_record(status: str, text: object, params: object) -> dict:
     if detail:
         fields["detail"] = _bounded_text(detail, _FAILURE_DETAIL_MAX_CHARS)
     try:
-        arguments = _json.dumps(params if params is not None else {}, ensure_ascii=False)
+        arguments = json_text.dumps(params if params is not None else {}, ensure_ascii=False)
     except (TypeError, ValueError):
         arguments = str(params)
     fields["arguments"] = _bounded_text(arguments, _FAILURE_ARGUMENTS_MAX_CHARS)
@@ -839,7 +838,7 @@ def _fenced_request_reply(text: str, req: dict) -> str:
                                        "inputs": req.get("inputs") or {}}}
     else:
         payload = {"toolRequest": {"tool": req.get("tool"), "params": req.get("params") or {}}}
-    block = f"{content.TAIL_FENCE}\n{_json.dumps(payload, ensure_ascii=False)}\n```"
+    block = f"{content.TAIL_FENCE}\n{json_text.dumps(payload, ensure_ascii=False)}\n```"
     return f"{text}\n\n{block}" if text else block
 
 

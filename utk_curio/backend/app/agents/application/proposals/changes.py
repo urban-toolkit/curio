@@ -68,7 +68,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import json
 import time
 import uuid
 from typing import Callable
@@ -90,6 +89,7 @@ from utk_curio.backend.app.collaboration import history
 from utk_curio.backend.app.execution.code_references import normalize_widgets
 from utk_curio.backend.app.projects import saved_joins
 from utk_curio.common import shared_constants
+from utk_curio.common import json_text
 
 #: The kinds of change, by the tool that makes each.
 CONTENT, SETTINGS, NODE, PLAN, SCENARIO = "content", "settings", "node", "plan", "scenario"
@@ -313,7 +313,7 @@ def settings_basis(node: dict, change: dict) -> str:
         "settings": {key: setting for key, setting in node_settings.saved(metadata).items() if key in change},
         "widgets": [widget for widget in normalize_widgets(metadata.get("widgets")) if widget["name"] in values],
     }
-    return hashlib.sha256(json.dumps(touched, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json_text.dumps(touched, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def hold_declared_widgets(node: dict, declared: list | None) -> None:

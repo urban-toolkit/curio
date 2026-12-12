@@ -43,7 +43,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import json
 import re
 import textwrap
 import time
@@ -229,7 +228,7 @@ def record_execution(
         directory = projects_storage.ensure_project_dir(user_key, project_id) / "runtime"
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{_node_segment(node_id)}.json"
-        path.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+        path.write_text(json_text.dumps(record, ensure_ascii=False), encoding="utf-8")
     except Exception:
         # Observational store: an execution must never fail over its journal.
         pass
@@ -306,7 +305,7 @@ def record_browser_execution(
         directory = projects_storage.ensure_project_dir(user_key, project_id) / "runtime"
         directory.mkdir(parents=True, exist_ok=True)
         (directory / f"{_node_segment(node_id)}{_RENDER_SUFFIX}").write_text(
-            json.dumps(record, ensure_ascii=False), encoding="utf-8",
+            json_text.dumps(record, ensure_ascii=False), encoding="utf-8",
         )
     except Exception:
         # Observational store: a render must never fail over its journal.

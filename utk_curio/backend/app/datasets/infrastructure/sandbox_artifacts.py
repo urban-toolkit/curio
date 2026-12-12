@@ -18,6 +18,8 @@ import os
 
 import requests
 
+from utk_curio.common import json_text
+
 log = logging.getLogger(__name__)
 
 SANDBOX_TOKEN_HEADER = "X-Curio-Sandbox-Token"
@@ -97,7 +99,7 @@ def artifact_row(art_id: str) -> tuple | None:
         return None
 
     try:
-        body = response.json()
+        body = json_text.reply(response)
     except ValueError:
         return None
     return (
@@ -203,7 +205,7 @@ def readable(reads: dict, sessions=()) -> set[str]:
                 timeout=_TIMEOUT_S,
             )
             response.raise_for_status()
-            found.update(str(art_id) for art_id in (response.json() or {}).get("readable") or [])
+            found.update(str(art_id) for art_id in (json_text.reply(response) or {}).get("readable") or [])
         except (requests.RequestException, ValueError) as exc:
             log.warning("could not ask the sandbox which of %d outputs are readable: %s", len(call), exc)
     return found & set(asked)
@@ -243,7 +245,7 @@ def wrapped_names(art_id: str, saved_path: str | None = None) -> list[str] | Non
     if not response.ok:
         return None
     try:
-        wraps = (response.json() or {}).get("wraps")
+        wraps = (json_text.reply(response) or {}).get("wraps")
     except ValueError:
         return None
     return [str(name) for name in wraps if name] if isinstance(wraps, list) else None
@@ -276,6 +278,6 @@ def made_by_a_kept_run(art_id: str) -> bool:
     if not response.ok:
         return True
     try:
-        return bool((response.json() or {}).get("keptRun"))
+        return bool((json_text.reply(response) or {}).get("keptRun"))
     except ValueError:
         return True

@@ -22,7 +22,6 @@ the held lookup: the same area, dates and choices are the same dataset.
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import re
 from dataclasses import dataclass, field, replace
@@ -30,6 +29,7 @@ from datetime import date
 from typing import Any
 
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
+from utk_curio.common import json_text
 
 PARAMETER_TYPES = ("area", "dateRange", "choice", "number", "integer", "boolean", "text", "url", "tags")
 AREA_FORMS = ("box", "names")
@@ -484,7 +484,7 @@ def values_hash(values: dict[str, Any]) -> str:
             return [strip(v) for v in value]
         return value
 
-    canonical = json.dumps(strip(values), sort_keys=True, separators=(",", ":"))
+    canonical = json_text.dumps(strip(values), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 

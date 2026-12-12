@@ -27,7 +27,6 @@ Invariants (dev/89 §3.2, v1):
 from __future__ import annotations
 
 import hashlib
-import json
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -74,7 +73,7 @@ def compute_files_digest(files: Mapping[str, bytes]) -> str:
     ``{path: sha256(bytes)}`` map. This is the ``baseDigest`` an extend
     request pins and the value :func:`verify_base_unchanged` recomputes."""
     per_file = {path: hashlib.sha256(body).hexdigest() for path, body in files.items()}
-    canonical = json.dumps(per_file, sort_keys=True, separators=(",", ":"))
+    canonical = json_text.dumps(per_file, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -187,7 +186,7 @@ class MergePlan:
         }
 
     def plan_digest(self) -> str:
-        canonical = json.dumps(self.to_payload(), sort_keys=True, separators=(",", ":"))
+        canonical = json_text.dumps(self.to_payload(), sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 

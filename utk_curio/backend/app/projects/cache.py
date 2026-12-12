@@ -7,10 +7,10 @@ All public functions are no-ops when the flag is off. No wiring into
 from __future__ import annotations
 
 import hashlib
-import json
 from typing import Optional
 
 from utk_curio.backend.config import _env_flag
+from utk_curio.common import json_text
 
 
 def _flag_enabled() -> bool:
@@ -19,7 +19,7 @@ def _flag_enabled() -> bool:
 
 def content_key(code: str, input_filenames: list[str], params: dict) -> str:
     """Deterministic hash of code + sorted inputs + serialised params."""
-    payload = code + "\0" + "\0".join(sorted(input_filenames)) + "\0" + json.dumps(params, sort_keys=True)
+    payload = code + "\0" + "\0".join(sorted(input_filenames)) + "\0" + json_text.dumps(params, sort_keys=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 

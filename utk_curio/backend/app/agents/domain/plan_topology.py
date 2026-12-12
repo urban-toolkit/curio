@@ -32,7 +32,6 @@ on eight example fixtures rather than as a wrong score.
 """
 from __future__ import annotations
 
-
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain.contracts import AUTK_TEMPLATE
 from utk_curio.backend.app.execution import code_references, run_plan

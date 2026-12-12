@@ -146,7 +146,7 @@ def synthetic_fixtures(template_id: str) -> dict[str, Any]:
 
 def _inline_json(value: Any) -> str:
     """JSON safe to inline inside a ``<script>`` element."""
-    return json.dumps(value, ensure_ascii=False).replace("</", "<\\/")
+    return json_text.dumps(value, ensure_ascii=False).replace("</", "<\\/")
 
 
 def _inline_script(code: str) -> str:

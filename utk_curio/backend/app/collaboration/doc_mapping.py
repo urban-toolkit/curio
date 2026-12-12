@@ -46,7 +46,6 @@ same text.
 """
 from __future__ import annotations
 
-import json
 import logging
 import math
 from typing import Any, Iterable, Optional
@@ -165,9 +164,9 @@ def encode(value: Any) -> str:
     """*value* as the JSON text the doc holds: what ``JSON.stringify`` writes,
     a number that is not finite as ``null``."""
     try:
-        return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        return json_text.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     except ValueError:
-        return json.dumps(_finite(value), separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        return json_text.dumps(_finite(value), separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
 def _finite(value: Any) -> Any:
@@ -593,7 +592,7 @@ def same(a: Any, b: Any) -> bool:
     two orders of an object's keys one, and so are two missing fields."""
     if a is MISSING or b is MISSING:
         return a is b
-    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+    return json_text.dumps(a, sort_keys=True) == json_text.dumps(b, sort_keys=True)
 
 
 def _field(source: Any, name: str) -> Any:

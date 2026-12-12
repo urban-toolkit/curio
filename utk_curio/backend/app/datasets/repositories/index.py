@@ -24,7 +24,6 @@ Three rules hold everywhere in this module:
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 from typing import Any, Optional
@@ -68,7 +67,7 @@ def _manifest_stat(dataset_root: Path) -> tuple[Optional[int], Optional[int]]:
 def _dumps(value: Any) -> Optional[str]:
     if value is None:
         return None
-    return json.dumps(value)
+    return json_text.dumps(value)
 
 
 def _loads(raw: Optional[str], fallback: Any) -> Any:

@@ -20,13 +20,13 @@ deterministic suite. A live evaluation never calls it.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 from utk_curio.backend.app.agents.application import source_grounding
 from utk_curio.backend.app.agents.domain import map_edits
 from utk_curio.backend.app.datasets.domain.code_refs import dataset_widget_ids
 from utk_curio.backend.app.execution.workflow_spec import slot_handle_id
+from utk_curio.common import json_text
 
 #: The fence the plan grammar recognises (``content.py``); fence-agnostic
 #: recovery exists, but the oracle emits the canonical spelling.
@@ -83,7 +83,7 @@ class OraclePlan:
                 "edges": [dict(e) for e in self.edges],
             }
         }
-        return f"{preamble}\n```{_FENCE}\n{json.dumps(payload)}\n```"
+        return f"{preamble}\n```{_FENCE}\n{json_text.dumps(payload)}\n```"
 
 
 def _intent_for(

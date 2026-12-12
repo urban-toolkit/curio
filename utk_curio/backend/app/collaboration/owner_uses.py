@@ -47,7 +47,6 @@ when it is first read (:func:`recorded`) or first changed (:func:`changed`).
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import threading
@@ -129,7 +128,7 @@ class Record(NamedTuple):
 
 
 def _text(value) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return json_text.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
 
 
 def entries(dataflow) -> Counter:

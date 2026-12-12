@@ -27,7 +27,6 @@ is wrong; nothing is stored.
 
 from __future__ import annotations
 
-import json
 import shutil
 import zipfile
 from pathlib import Path
@@ -231,7 +230,7 @@ def unpack(archive: Path, work: Path) -> dict[str, Any]:
                 value = {"value": part["value"]} if kind in SCALAR_KINDS else part["value"]
                 # Compact: indented, a value nested deep takes many times the
                 # bytes its bundle.json gave it.
-                text = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                text = json_text.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 if len(text) > MAX_MANIFEST_BYTES:
                     raise BundleZipRefused(
                         f"its part {part['label']!r}, as Curio keeps it, would be larger than "

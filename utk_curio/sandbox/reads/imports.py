@@ -43,7 +43,6 @@ it again (``mutations._as_imported``;
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import shutil
@@ -292,7 +291,7 @@ def pack_layers(layers, left_out, path) -> None:
         ]
         with open(path, "wb") as target:
             head = {"layers": listing, "leftOut": [str(name) for name in left_out]}
-            target.write(json.dumps(head).encode("utf-8") + b"\n")
+            target.write(json_text.dumps(head).encode("utf-8") + b"\n")
             for _name, file, _features, _geometry in layers:
                 with open(file, "rb") as source:
                     shutil.copyfileobj(source, target, 1 << 20)

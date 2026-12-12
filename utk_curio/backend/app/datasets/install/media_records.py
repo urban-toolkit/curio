@@ -20,7 +20,6 @@ reads them (:func:`named_in_file`).
 """
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 from typing import NamedTuple
@@ -143,7 +142,7 @@ def write_record(data_path, *, account) -> set[str]:
     if not folders:
         record.unlink(missing_ok=True)
         return folders
-    text = json.dumps({"folders": sorted(folders)})
+    text = json_text.dumps({"folders": sorted(folders)})
     write_whole(record, lambda partial: partial.write_text(text, encoding="utf-8"))
     media_grants.open_to_invited_editors(data_path, folders)
     return folders

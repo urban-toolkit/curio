@@ -107,7 +107,7 @@ class PackageSeedRecord:
 
 def copy_digest(integrity: dict[str, str]) -> str:
     """One digest for a package copy's ``integrity.json`` map."""
-    body = json.dumps(integrity, sort_keys=True, separators=(",", ":"))
+    body = json_text.dumps(integrity, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 

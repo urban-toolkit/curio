@@ -56,7 +56,6 @@ parent on a half-read stream; the parent reads the file after the child exits.
 """
 
 import contextlib
-import json
 import os
 import sys
 
@@ -678,7 +677,7 @@ def serialize_output(value, scratch_dir, *, slot="out"):
         try:
             with open(path, "w", encoding="utf-8") as handle:
                 json_text.dump(codec._json_safe_value(value), handle, ensure_ascii=False,
-                          allow_nan=False)
+                               allow_nan=False)
             return {"kind": kind, "file": name}
         except TypeError:
             # It holds values JSON cannot carry, such as a layer group's
@@ -737,7 +736,7 @@ def _json_key(key):
     if isinstance(key, str):
         return key
     if key is None or isinstance(key, (bool, int, float)):
-        return json.dumps(key)
+        return json_text.dumps(key)
     raise TypeError(f"keys must be str, int, float, bool or None, not {type(key).__name__}")
 
 

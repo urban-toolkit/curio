@@ -53,7 +53,6 @@ shared data directory holds at most that many days of results.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import secrets
@@ -120,7 +119,7 @@ def account_private(user_id) -> str:
 
 def canonical(value) -> str:
     """*value* as the one JSON text a key hashes."""
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+    return json_text.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
 
 
 # ---------------------------------------------------------------------------
@@ -301,11 +300,11 @@ def _sandbox_sessions(path: str, session_ids: list) -> list:
         response = sandbox_request(
             "post", f"/artifact-sessions/{path}",
             label=f"/artifact-sessions/{path}", timeout=SANDBOX_SESSIONS_TIMEOUT,
-            data=json.dumps({"sessionIds": session_ids[start:start + SESSIONS_PER_CALL]}),
+            data=json_text.dumps({"sessionIds": session_ids[start:start + SESSIONS_PER_CALL]}),
             headers={"Content-Type": "application/json"},
         )
         try:
-            answers.append(response.json() or {})
+            answers.append(json_text.reply(response) or {})
         except ValueError:
             answers.append({})
     return answers
@@ -364,7 +363,7 @@ def _newest_holding(query, name: str, made_by: Optional[str] = MADE_BY_OWNER) ->
     for entry in (
         query.filter(db.or_(
             KeptStepOutput.output_path == name,
-            KeptStepOutput.artifact_ids.contains(json.dumps(name)),
+            KeptStepOutput.artifact_ids.contains(json_text.dumps(name)),
         ))
         .filter(_alive(now))
         .order_by(KeptStepOutput.created_at.desc())
@@ -712,7 +711,7 @@ def keep(
         described = {}
     path = str(output.get("path") or "")
     ids = [str(i) for i in described.get("ids") or []] or [path]
-    folders = json.dumps(sorted(set(media_folders))) if media_folders else None
+    folders = json_text.dumps(sorted(set(media_folders))) if media_folders else None
     media = MAX_KEPT_BYTES + 1 if media_bytes is None else int(media_bytes or 0)
     size = int(described.get("bytes") or 0) + media
     if made_by not in _FOR_THEIR_DAYS and size > MAX_KEPT_BYTES:
@@ -723,7 +722,7 @@ def keep(
     def _apply():
         entry = KeptStepOutput(
             project_id=project_id, node_id=node_id, step_key=key, session_id=session_id,
-            output=json.dumps(output), output_path=path, artifact_ids=json.dumps(ids),
+            output=json_text.dumps(output), output_path=path, artifact_ids=json_text.dumps(ids),
             size_bytes=size, private_to=private_to, made_by=made_by,
             media_folders=folders, created_at=now, used_at=now,
         )
@@ -875,7 +874,7 @@ def folders_named_by(project_id: str, names, saved=None) -> set:
         return found
     holding = db.or_(
         KeptStepOutput.output_path.in_(names),
-        *[KeptStepOutput.artifact_ids.contains(json.dumps(name)) for name in names],
+        *[KeptStepOutput.artifact_ids.contains(json_text.dumps(name)) for name in names],
     )
     return found | _named_folders(
         KeptStepOutput.query.filter(KeptStepOutput.project_id == project_id).filter(holding)
@@ -1092,7 +1091,7 @@ def readable_output(project_id: str, file_name: str, token: Optional[str]) -> Ke
         KeptStepOutput.query.filter_by(project_id=project_id)
         .filter(db.or_(
             KeptStepOutput.output_path == file_name,
-            KeptStepOutput.artifact_ids.contains(json.dumps(file_name)),
+            KeptStepOutput.artifact_ids.contains(json_text.dumps(file_name)),
         ))
         .filter(_alive(now))
         .order_by(KeptStepOutput.created_at.desc())
@@ -1172,11 +1171,11 @@ def sweep_store(now=None) -> int:
     made_before = int((now - timedelta(days=KEPT_DAYS) - datetime(1970, 1, 1)).total_seconds() * 1000)
     response = sandbox_request(
         "post", "/artifacts/sweep", label="/artifacts/sweep", timeout=STORE_SWEEP_TIMEOUT,
-        data=json.dumps({"madeBefore": made_before}),
+        data=json_text.dumps({"madeBefore": made_before}),
         headers={"Content-Type": "application/json"},
     )
     try:
-        return int((response.json() or {}).get("forgotten") or 0)
+        return int((json_text.reply(response) or {}).get("forgotten") or 0)
     except (TypeError, ValueError):
         return 0
 

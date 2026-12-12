@@ -19,7 +19,6 @@ other back. Anywhere else they do nothing.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import threading
@@ -201,7 +200,7 @@ def _keep_done(mark, accounts) -> None:
     at all: under a name of its own, then renamed over it."""
     mark.parent.mkdir(parents=True, exist_ok=True)
     partial = mark.with_name(f"{mark.name}.partial")
-    partial.write_text(json.dumps({"accounts": sorted(accounts)}) + "\n", encoding="utf-8")
+    partial.write_text(json_text.dumps({"accounts": sorted(accounts)}) + "\n", encoding="utf-8")
     partial.replace(mark)
 
 

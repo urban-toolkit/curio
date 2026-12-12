@@ -31,7 +31,6 @@ slider's minimum, maximum and step, and the value is judged against them
 """
 from __future__ import annotations
 
-import json
 import math
 
 from utk_curio.backend.app.execution.code_references import (
@@ -47,6 +46,7 @@ from utk_curio.backend.app.execution.code_references import (
 )
 from utk_curio.backend.app.execution.workflow_spec import CONTENT_KIND_GRAMMAR
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.common import json_text
 
 #: The keys a widget has, in the order a node stores them.
 WIDGET_KEYS = ("name", "type", "label", "default", "value", "options")
@@ -79,7 +79,7 @@ def _number(value: object) -> bool:
 
 def _size_problem(value: object, where: str) -> str | None:
     try:
-        text = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        text = json_text.dumps(value, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError):
         return agent_text.message("widget.value-not-json", where=where)
     if len(text) > _VALUE_MAX_CHARS:
@@ -190,7 +190,7 @@ def choice_problem(widget: dict, value: object, where: str) -> str | None:
         return None
     return agent_text.message(
         "widget.not-a-choice", where=where, widget=widget.get("name"), choices=", ".join(choices),
-        value=json.dumps(value, ensure_ascii=False, default=str),
+        value=json_text.dumps(value, ensure_ascii=False, default=str),
     )
 
 
@@ -469,5 +469,5 @@ def describe_value(widget: dict, value: object) -> str:
     """*value* as a change card reads it, beside the words the widget's row
     in its Widgets tab shows, its label or else its name: ``Combine: max``. A
     text reads as it is, any other value as JSON."""
-    shown = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    shown = value if isinstance(value, str) else json_text.dumps(value, ensure_ascii=False)
     return f"{widget.get('label') or widget['name']}: {shown}"

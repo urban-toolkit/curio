@@ -12,7 +12,6 @@ run is never deleted.
 """
 from __future__ import annotations
 
-import json
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, List, Optional
 from uuid import uuid4
@@ -90,7 +89,7 @@ def _scrubbed(run_id: str, fields: dict, names: tuple) -> dict:
     if "install_warnings" in texts:
         # JSON: each text in it is a unit, so the column still reads as JSON.
         try:
-            texts["install_warnings"] = json.dumps(scrub(json_text.loads(texts["install_warnings"])))
+            texts["install_warnings"] = json_text.dumps(scrub(json_text.loads(texts["install_warnings"])))
         except ValueError:
             texts["install_warnings"] = scrub(texts["install_warnings"])
     return {**fields, **{name: text if name == "install_warnings" else scrub(text) for name, text in texts.items()}}
@@ -145,7 +144,7 @@ def create_run(
             user_id=user_id,
             trigger=trigger,
             target_node_id=target_node_id or None,
-            target_node_ids=json.dumps(targets) if targets else None,
+            target_node_ids=json_text.dumps(targets) if targets else None,
             rerun_of=rerun_of,
             spec_revision=spec_revision,
             status="queued",

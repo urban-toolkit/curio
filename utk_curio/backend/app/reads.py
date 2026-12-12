@@ -611,7 +611,7 @@ def not_imported(broken):
 def _json_of(response) -> dict:
     """The JSON object *response* holds, else an empty one."""
     try:
-        payload = response.json()
+        payload = json_text.reply(response)
     except ValueError:
         return {}
     return payload if isinstance(payload, dict) else {}

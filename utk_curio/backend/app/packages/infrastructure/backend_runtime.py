@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import json
 from dataclasses import dataclass
 import logging
 import os
@@ -536,7 +535,7 @@ def _append_ledger(user_key: str, dir_name: str, row: Mapping[str, Any]) -> None
         day_dir.mkdir(parents=True, exist_ok=True)
         day_file = day_dir / (datetime.now(timezone.utc).strftime("%Y-%m-%d") + ".jsonl")
         with open(day_file, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(dict(row), ensure_ascii=False) + "\n")
+            fh.write(json_text.dumps(dict(row), ensure_ascii=False) + "\n")
     except OSError:
         log.warning("package-backend ledger append failed for %s/%s",
                     user_key, dir_name, exc_info=True)
@@ -929,7 +928,7 @@ def _run_invocation(
     the ledger *row* — refused (413/422), worker-<status>, no-reply, or the
     reply's own verdict — and the result payload on success."""
     try:
-        row["payloadBytes"] = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+        row["payloadBytes"] = len(json_text.dumps(payload, ensure_ascii=False).encode("utf-8"))
     except (TypeError, ValueError):
         pass  # build_request refuses it below with the honest 422
     try:
@@ -961,7 +960,7 @@ def _run_invocation(
             + (f": {detail}" if detail else ""), 502,
         )
     row["status"] = "ok" if envelope["ok"] else f"reply-{envelope.get('kind')}"
-    row["resultBytes"] = len(json.dumps(envelope, ensure_ascii=False).encode("utf-8"))
+    row["resultBytes"] = len(json_text.dumps(envelope, ensure_ascii=False).encode("utf-8"))
     return {
         "reply": envelope,
         "invocationId": invocation_id,

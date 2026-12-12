@@ -11,6 +11,7 @@ from utk_curio.backend.app.execution.sandbox_client import (
     SandboxTransportError,
     sandbox_request,
 )
+from utk_curio.common import json_text
 
 ARROW_IPC_MIME = "application/vnd.apache.arrow.stream"
 
@@ -130,7 +131,7 @@ def _refusal_in(resp):
     if resp.status_code not in {refusal[0] for refusal in RELAYED_REFUSALS}:
         return None
     try:
-        body = resp.json()
+        body = json_text.reply(resp)
     except ValueError:
         # Not the refusal's JSON: the reply's status says what failed.
         return None
@@ -188,7 +189,7 @@ def version():
             label='/version', timeout=SANDBOX_VERSION_TIMEOUT,
         )
         if response.status_code == 200:
-            payload = response.json()
+            payload = json_text.reply(response)
             isolation = payload.get('isolation', 'unknown')
             # An older sandbox does not send this. 'unknown' rather than 'off':
             # the badge only downgrades on an explicit 'off', so a missing
@@ -542,7 +543,7 @@ def store_output():
     if isinstance(resp, tuple):
         return resp
     try:
-        answer = resp.json()
+        answer = json_text.reply(resp)
     except ValueError:
         answer = {"error": f"The sandbox could not keep the output (HTTP {resp.status_code})."}
     return jsonify(answer), resp.status_code

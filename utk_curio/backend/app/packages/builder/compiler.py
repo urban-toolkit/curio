@@ -47,6 +47,7 @@ from utk_curio.backend.app.packages.infrastructure.workspace import (
     collect_outputs,
     run_worker,
 )
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -230,9 +231,8 @@ def _write_generated_entry(workspace: BuildWorkspace, request: PackageBuildReque
 
 
 def json_string(value: str) -> str:
-    import json
 
-    return json.dumps(value)
+    return json_text.dumps(value)
 
 
 def compile_behavior_bundle(

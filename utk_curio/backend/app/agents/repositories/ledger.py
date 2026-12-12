@@ -47,7 +47,6 @@ on disk.
 
 from __future__ import annotations
 
-import json
 import os
 import threading
 import uuid
@@ -168,7 +167,7 @@ def _append(user_key: str, day: str, entry: dict, written: list[int]) -> None:
     path = _day_path(user_key, day)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry) + "\n")
+        handle.write(json_text.dumps(entry) + "\n")
         handle.flush()
         written.append(os.dup(handle.fileno()))
 

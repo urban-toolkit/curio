@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import json
 import logging
 import os
 import re
@@ -130,7 +129,7 @@ def stage_artifact(user_key: str, data: bytes | os.PathLike) -> str:
             shutil.copyfile(source, tmp)
         os.replace(tmp, target)
     _meta_path(user_key, digest).write_text(
-        json.dumps({"createdAt": time.time(), "bytes": size}),
+        json_text.dumps({"createdAt": time.time(), "bytes": size}),
         encoding="utf-8",
     )
     return digest

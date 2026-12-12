@@ -23,7 +23,6 @@ those in.
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 from functools import cached_property
@@ -550,7 +549,7 @@ def autk_grammar_refusal(document: object) -> str | None:
         kind = str(source.get("type"))
         if source["after"] != "compute":
             return _fill(AUTK_GRAMMAR_REFUSES["afterNotCompute"], at=str(at), type=kind,
-                         value=json.dumps(source["after"]))
+                         value=json_text.dumps(source["after"]))
         for table in _tables_read_after(source):
             for index, held in enumerate(passes):
                 if not isinstance(held, dict) or held.get("writeBack") is True:
@@ -703,7 +702,7 @@ def autk_schema_curio_runs(schema: dict) -> dict:
     schema does not (``AUTK_REQUIRED_KEYS``) required. The agents' text and
     reply schema are made from it, so an agent does not write what a node
     refuses."""
-    schema = json_text.loads(json.dumps(schema))
+    schema = json_text.loads(json_text.dumps(schema))
     for rule in AUTK_NOT_RUN_YET:
         for place in _places(schema, rule["in"]):
             if "value" in rule:
@@ -1308,14 +1307,14 @@ def _compact_json(value, depth: int = 0) -> str:
     """JSON indented two spaces, with a list of plain values on one line."""
     pad = "  " * depth
     if isinstance(value, dict) and value:
-        items = [f"{pad}  {json.dumps(k)}: {_compact_json(v, depth + 1)}" for k, v in value.items()]
+        items = [f"{pad}  {json_text.dumps(k)}: {_compact_json(v, depth + 1)}" for k, v in value.items()]
         return "{\n" + ",\n".join(items) + f"\n{pad}}}"
     if isinstance(value, list) and any(isinstance(v, (dict, list)) for v in value):
         items = [f"{pad}  {_compact_json(v, depth + 1)}" for v in value]
         return "[\n" + ",\n".join(items) + f"\n{pad}]"
     if isinstance(value, list):
-        return "[" + ", ".join(json.dumps(v) for v in value) + "]"
-    return json.dumps(value)
+        return "[" + ", ".join(json_text.dumps(v) for v in value) + "]"
+    return json_text.dumps(value)
 
 
 def _is_python_code(template: dict) -> bool:
@@ -1678,21 +1677,21 @@ def _input_kind_several(_src: _Sources) -> str:
     """The ``inputContract`` kind of several circles, one value each, quoted."""
     from utk_curio.backend.app.agents.domain.input_contract import KIND_SEVERAL
 
-    return json.dumps(KIND_SEVERAL)
+    return json_text.dumps(KIND_SEVERAL)
 
 
 def _input_kind_gathered(_src: _Sources) -> str:
     """The ``inputContract`` kind of one circle holding several edges' values, quoted."""
     from utk_curio.backend.app.agents.domain.input_contract import KIND_GATHERED
 
-    return json.dumps(KIND_GATHERED)
+    return json_text.dumps(KIND_GATHERED)
 
 
 def _input_kind_single(_src: _Sources) -> str:
     """The ``inputContract`` kind of one circle that is one value, quoted."""
     from utk_curio.backend.app.agents.domain.input_contract import KIND_SINGLE
 
-    return json.dumps(KIND_SINGLE)
+    return json_text.dumps(KIND_SINGLE)
 
 
 def _vega_runtime_field(_src: _Sources, name: str) -> str:
@@ -1702,7 +1701,7 @@ def _vega_runtime_field(_src: _Sources, name: str) -> str:
 
     if name not in RUNTIME_FIELDS:
         raise PromptTemplateError(f"{name!r} is not one of RUNTIME_FIELDS {RUNTIME_FIELDS}")
-    return json.dumps(name)
+    return json_text.dumps(name)
 
 
 def _handler_pattern(_src: _Sources) -> str:
@@ -1716,7 +1715,7 @@ def _timeout_classes(_src: _Sources) -> str:
     """The timeout classes a handler may declare, quoted, as ``"a"|"b"``."""
     from utk_curio.backend.app.packages.domain.backend_contract import TIMEOUT_CLASSES
 
-    return "|".join(json.dumps(name) for name in TIMEOUT_CLASSES)
+    return "|".join(json_text.dumps(name) for name in TIMEOUT_CLASSES)
 
 
 def _server_code_permission(_src: _Sources) -> str:
@@ -1744,7 +1743,7 @@ def _default_timeout_class(_src: _Sources) -> str:
     """The timeout class a handler that declares none gets, quoted."""
     from utk_curio.backend.app.packages.domain.backend_contract import DEFAULT_TIMEOUT_CLASS
 
-    return json.dumps(DEFAULT_TIMEOUT_CLASS)
+    return json_text.dumps(DEFAULT_TIMEOUT_CLASS)
 
 
 def _payload_mib(_src: _Sources) -> str:
@@ -1914,7 +1913,7 @@ def _image_column(_src: _Sources, name: str) -> str:
     """One of ``IMAGE_COLUMNS``, quoted; the argument must be one of them."""
     if name not in IMAGE_COLUMNS:
         raise PromptTemplateError(f"{name!r} is not one of IMAGE_COLUMNS {IMAGE_COLUMNS}")
-    return json.dumps(name)
+    return json_text.dumps(name)
 
 
 def _image_extensions(_src: _Sources) -> str:
@@ -2141,7 +2140,7 @@ def _render_keyword_types(value) -> str:
         line = f"- {entry['name']}: {entry['description']}"
         examples = entry.get("examples") or []
         if examples:
-            line += " Examples: " + ", ".join(json.dumps(e, ensure_ascii=False) for e in examples) + "."
+            line += " Examples: " + ", ".join(json_text.dumps(e, ensure_ascii=False) for e in examples) + "."
         lines.append(line)
     return "\n".join(lines)
 

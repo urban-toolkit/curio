@@ -1,7 +1,6 @@
 import geopandas as gpd
 import pandas as pd
 import contextlib
-import json
 import math
 import re
 import zlib
@@ -785,7 +784,7 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             child_ids = [save_to_duckdb(child, node_id=node_id, session_id=session_id) for child in value]
             con.execute(
                 "INSERT INTO artifacts (id, node_id, kind, value_json) VALUES (?, ?, ?, ?)",
-                [art_id, node_id, 'outputs', json.dumps(child_ids)]
+                [art_id, node_id, 'outputs', json_text.dumps(child_ids)]
             )
 
         # --- bool MUST come before int (bool is a subclass of int) ---
@@ -827,7 +826,7 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
                 child_ids = [save_to_duckdb(child, node_id=node_id, session_id=session_id) for child in value]
                 con.execute(
                     "INSERT INTO artifacts (id, node_id, kind, value_json) VALUES (?, ?, ?, ?)",
-                    [art_id, node_id, 'list_of_ids', json.dumps(child_ids)]
+                    [art_id, node_id, 'list_of_ids', json_text.dumps(child_ids)]
                 )
 
         elif isinstance(value, dict):
@@ -842,7 +841,7 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
                 child_id_map = {k: save_to_duckdb(v, node_id=node_id, session_id=session_id) for k, v in value.items()}
                 con.execute(
                     "INSERT INTO artifacts (id, node_id, kind, value_json) VALUES (?, ?, ?, ?)",
-                    [art_id, node_id, 'dict_of_ids', json.dumps(child_id_map)]
+                    [art_id, node_id, 'dict_of_ids', json_text.dumps(child_id_map)]
                 )
 
         # --- GeoDataFrame MUST come before DataFrame (gpd.GeoDataFrame subclasses pd.DataFrame) ---

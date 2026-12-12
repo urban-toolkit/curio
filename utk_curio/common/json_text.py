@@ -1,15 +1,18 @@
 """JSON text parsed, and written indented or to a file, in one place.
 
-Every JSON text the backend, the sandbox and ``utk_curio/common/`` parse, and
-every one they write indented or to a file, goes through this module, so a
-value nested deeper than Python takes, whether it comes from a node, a file,
-a request, a model or a portal, fails in words, as JSON that does not parse or
-as a value too deep to write, never with ``RecursionError``.
+Every JSON text the backend, the sandbox and ``utk_curio/common/`` parse, a
+request's body among them, and every one they write indented or to a file
+goes through this module, but for three calls
+``sandbox/tests/test_json_text_guard.py`` lists, so a value nested deeper
+than Python takes, from a node, a file, a request, a model or a portal, fails
+in words, as JSON that does not parse or as a value too deep to write, never
+with ``RecursionError``.
 
 - :func:`loads` and :func:`load` raise :class:`NestedTooDeep`, a
   ``json.JSONDecodeError``, for a text nested deeper than Python's parser
   reads (about 10,000 levels on Python 3.12), so each caller answers it as
-  it answers any text that does not parse.
+  it answers any text that does not parse. The backend's and the sandbox's
+  Flask apps parse a request's body with it (:func:`flask_json`).
 - :func:`dumps` and :func:`dump` write compact text with the C encoder, which
   takes a level where the parser takes one, so any value the parser read is
   written. Python's own encoder writes an indented text, a frame of the stack
@@ -19,9 +22,9 @@ as a value too deep to write, never with ``RecursionError``.
   for a value made in Python, they raise :class:`TooDeepToWrite`, and
   :func:`dump` writes nothing.
 
-A compact ``json.dumps`` called directly is the C encoder too.
-``sandbox/tests/test_json_text_guard.py`` fails on any other call of json's
-four functions in those folders, but the few it lists with their reasons.
+A compact ``json.dumps`` called directly is the C encoder too. The guard
+fails on any other call of json's four functions in those folders but the
+three it lists with their reasons, in modules that import no Curio module.
 """
 
 from __future__ import annotations
@@ -98,14 +101,30 @@ def dump(value, handle, **kwargs) -> None:
     handle.write(dumps(value, **kwargs))
 
 
+def reply(response, **kwargs) -> Any:
+    """The JSON an HTTP reply holds, as its own ``json()`` parses it,
+    :class:`NestedTooDeep` for one nested deeper than the parser reads."""
+    try:
+        return response.json(**kwargs)
+    except RecursionError:
+        raise NestedTooDeep() from None
+
+
 def flask_json(app):
-    """*app*'s JSON, Flask's own but for its parse, which is :func:`loads`:
-    a request's body nested deeper than the parser reads is one that does
-    not parse, which ``request.get_json`` answers with 400, or None where it
-    is silent."""
+    """*app*'s JSON, Flask's own but parsed by :func:`loads` and written by
+    :func:`dumps`: a request's body nested deeper than the parser reads is
+    one that does not parse, which ``request.get_json`` answers with 400, or
+    None where it is silent, and a response's value too deep to write raises
+    :class:`TooDeepToWrite`."""
     from flask.json.provider import DefaultJSONProvider
 
     class Provider(DefaultJSONProvider):
+        def dumps(self, obj, **kwargs):
+            kwargs.setdefault("default", self.default)
+            kwargs.setdefault("ensure_ascii", self.ensure_ascii)
+            kwargs.setdefault("sort_keys", self.sort_keys)
+            return dumps(obj, **kwargs)
+
         def loads(self, s, **kwargs):
             return loads(s, **kwargs)
 

@@ -24,7 +24,6 @@ dependency to talk to the product would be one more thing to keep working.
 
 from __future__ import annotations
 
-import json
 import os
 import time
 import urllib.error
@@ -91,7 +90,7 @@ class HttpClient:
         data = None
         headers = {"Authorization": f"Bearer {self.token}"}
         if payload is not None:
-            data = json.dumps(payload).encode("utf-8")
+            data = json_text.dumps(payload).encode("utf-8")
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:

@@ -31,7 +31,6 @@ calls to every process use them too (``testing/every_process.py``).
 from __future__ import annotations
 
 import hmac
-import json
 import logging
 import urllib.error
 import urllib.request
@@ -178,7 +177,7 @@ def _address_of(process: int) -> tuple[int, str]:
 
 def _post(port: int, secret: str, path: str, payload: dict, timeout: float) -> dict:
     call = urllib.request.Request(
-        f"http://127.0.0.1:{port}{path}", method="POST", data=json.dumps(payload).encode("utf-8"),
+        f"http://127.0.0.1:{port}{path}", method="POST", data=json_text.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json", TOKEN_HEADER: secret},
     )
     try:

@@ -113,6 +113,9 @@ def build_request(handler: str, payload: Any) -> bytes:
         )
     try:
         payload_text = json.dumps(payload, ensure_ascii=False)
+    except RecursionError:
+        # Past the C encoder's levels, far past the levels a payload may take.
+        raise BackendContractError(f"payload nests deeper than {PAYLOAD_MAX_DEPTH} levels") from None
     except (TypeError, ValueError) as exc:
         raise BackendContractError(f"payload is not JSON-serializable: {exc}") from exc
     if len(payload_text.encode("utf-8")) > PAYLOAD_MAX_BYTES:

@@ -2052,7 +2052,7 @@ def _dashboard_envelope_reader(saved_path_of=_no_saved_path, *, account):
         if isinstance(resp, tuple):  # transport failure, already a Flask tuple
             raise KeyError(filename)
         resp.raise_for_status()
-        return resp.json()
+        return json_text.reply(resp)
 
     return read
 
@@ -2099,7 +2099,7 @@ def _dashboard_raster_reader(saved_path_of=_no_saved_path, *, account):
                     "geotiff": resp.content,
                 }
             try:
-                body = resp.json()
+                body = json_text.reply(resp)
             except ValueError:
                 body = None
             body = body if isinstance(body, dict) else {}
@@ -2412,7 +2412,7 @@ def _kept_output_envelope(file_name: str, session_id: str, *, account) -> dict:
     try:
         if resp.status_code != 200:
             raise ProjectError("This output could not be read; try again in a moment.", 503)
-        return resp.json()
+        return json_text.reply(resp)
     finally:
         resp.close()
 

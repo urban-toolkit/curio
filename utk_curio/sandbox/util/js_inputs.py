@@ -7,7 +7,6 @@ parts alone (:func:`inert_json`), and is not parsed on its way.
 """
 from __future__ import annotations
 
-import json
 import re
 
 from utk_curio.common import json_text
@@ -137,4 +136,4 @@ def inputs_json(inputs, *, names=None, folder=None) -> str:
     """*inputs*, ``{"input_k": value}``, as the JSON text a JavaScript node's
     run hands Node: each value as :func:`to_js_value` makes it, each cell
     JSON refuses as :func:`js_cell` writes it."""
-    return json.dumps({name: to_js_value(value, names, folder) for name, value in inputs.items()}, default=js_cell)
+    return json_text.dumps({name: to_js_value(value, names, folder) for name, value in inputs.items()}, default=js_cell)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 from pathlib import Path
@@ -246,7 +245,7 @@ def mark_count_owed(data_path: Path) -> None:
     (``UserDatasetRepository._counted_once``), a node's output among them,
     which it counts only so. Best-effort, as :func:`write_file_meta`."""
     try:
-        meta_path(data_path).write_text(json.dumps({COUNT_OWED: True}), encoding="utf-8")
+        meta_path(data_path).write_text(json_text.dumps({COUNT_OWED: True}), encoding="utf-8")
     except Exception:
         logger.debug("Could not mark the count of %s owed", data_path, exc_info=True)
 

@@ -37,7 +37,6 @@ including what the projection drops (the conditionals, ``minItems``).
 from __future__ import annotations
 
 import copy
-import json
 import re
 import threading
 from dataclasses import dataclass, field
@@ -173,7 +172,7 @@ class _Projector:
         if "allOf" in node:
             members = node["allOf"]
             if not all(isinstance(m, dict) and "then" in m and set(m) <= {"if", "then"} for m in members):
-                raise ReplySchemaError(f"an allOf the projection does not know: {json.dumps(node)[:160]}")
+                raise ReplySchemaError(f"an allOf the projection does not know: {json_text.dumps(node)[:160]}")
             union = {"anyOf": [self.project(m["then"]) for m in members]}
             return {**union, "description": description} if description else union
         if "anyOf" in node:
@@ -355,7 +354,7 @@ class _Codec:
         schema = self._resolve(schema)
         mark = schema.get(_MARK)
         if mark == _MARK_JSON:
-            return json.dumps(value, ensure_ascii=False)
+            return json_text.dumps(value, ensure_ascii=False)
         if mark == _MARK_MAP and isinstance(value, dict):
             item = schema["items"]["properties"]["value"]
             return [{"key": key, "value": self.encode(v, item, f"{where}.{key}")} for key, v in value.items()]

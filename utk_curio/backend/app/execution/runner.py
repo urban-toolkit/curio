@@ -120,7 +120,7 @@ def load_artifact_as_dict(artifact_id: str) -> dict:
             f"sandbox /get fileName={artifact_id} -> {resp.status_code}\n"
             f"{redaction.kept_line(resp.text, None, 2000)}"
         )
-    result = resp.json()
+    result = json_text.reply(resp)
     # No `json.loads(json.dumps(result, default=str))` round-trip: it is a no-op
     # that costs two extra copies of the whole artifact. `resp.json()` has
     # already parsed the body, so every value is JSON-native and `default` can
@@ -231,7 +231,7 @@ def _http_exec(endpoint: str, payload: dict) -> dict:
     if resp.status_code == 401:
         raise RuntimeError(_SANDBOX_REJECTED.format(path=endpoint))
     resp.raise_for_status()
-    body = resp.json()
+    body = json_text.reply(resp)
     if isinstance(body, dict) and body.get("error"):
         # The sandbox failed the run itself, after its status had gone out (#889).
         raise RuntimeError(f"the sandbox failed the run on {endpoint}: "

@@ -21,7 +21,6 @@ whose errors carry no number: they keep the answer GDAL's words give.
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 
 from utk_curio.common import json_text
@@ -163,7 +162,7 @@ def result_told(run_result) -> dict:
 
 def _as_text(value) -> str:
     """*value* as text: itself when it is text, else its JSON."""
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return value if isinstance(value, str) else json_text.dumps(value, ensure_ascii=False)
 
 
 def json_wrapper(values, options, folder):
@@ -439,7 +438,7 @@ def geo_geojson(values, options, folder):
     # null in its place, as the preview does (``finite_geojson``). A file
     # that spells none of them stays as ``to_json`` wrote it.
     if "Infinity" in text or "NaN" in text:
-        text = json.dumps(finite_geojson(text), allow_nan=False)
+        text = json_text.dumps(finite_geojson(text), allow_nan=False)
     with written_now(), open(os.path.join(folder, GEOJSON_FILE), "w", encoding="utf-8") as handle:
         handle.write(text)
     return {"geo": True}, [(GEOJSON_FILE, "application/geo+json")]
@@ -476,7 +475,7 @@ def parquet_first_rows(values, options, folder):
     from utk_curio.sandbox.util.tabular_preview import first_parquet_rows
 
     rows = first_parquet_rows(Path(values[0]), int(options["limit"]))
-    text = json.dumps({"rows": rows}, default=_value_as_json)
+    text = json_text.dumps({"rows": rows}, default=_value_as_json)
     with written_now(), open(os.path.join(folder, FIRST_ROWS_FILE), "w", encoding="utf-8") as handle:
         handle.write(text)
     return None, [(FIRST_ROWS_FILE, "application/json")]

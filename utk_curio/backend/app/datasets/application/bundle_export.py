@@ -32,7 +32,6 @@ as a read that cannot be made now, 503, and leaves nothing either
 
 from __future__ import annotations
 
-import json
 import shutil
 import tempfile
 from pathlib import Path
@@ -107,7 +106,7 @@ def _stored_part(part, container: str, files: list[str]) -> dict[str, Any]:
         row = _artifact_value_row(part.artifact_id)
         if row is None:
             raise _gone()
-        return {**entry, "value_json": json.dumps(_row_value(part.kind, row))}
+        return {**entry, "value_json": json_text.dumps(_row_value(part.kind, row))}
     source = part.source_path
     if source is None or not source.is_file():
         raise _gone()

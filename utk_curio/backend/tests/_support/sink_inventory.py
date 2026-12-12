@@ -203,7 +203,7 @@ REASONS = {
         "takes a cache room's lock file; writes no text",
     ('discovery/application/cache_collection.py', '_room_held', 'exclusive_lock(lock, namespace="media-room", key=user_key)'):
         "takes the media room's lock file; writes no text",
-    ('discovery/application/cache_collection.py', '_keep', 'part.write_text(json.dumps(reserved, sort_keys=True), encoding="utf-8")'):
+    ('discovery/application/cache_collection.py', '_keep', 'part.write_text(json_text.dumps(reserved, sort_keys=True), encoding="utf-8")'):
         "writes byte counts by cache key only",
     ('discovery/application/cache_collection.py', '_open_part', 'os.fdopen(fd, "wb")'):
         "a collection file's bytes, through CredentialedTransport.download, a choke, or a mount",
@@ -241,7 +241,7 @@ REASONS = {
         "image bytes through CredentialedTransport.download, a choke",
     ('discovery/providers/mapillary.py', 'MapillaryService._download', 'part.open("wb")'):
         "image bytes through CredentialedTransport.download, a choke",
-    ('discovery/providers/mapillary.py', 'MapillaryService._features', 'path.write_text( json.dumps({"type": "FeatureCollection", "features": features}, separators=(",", ":")), encoding="utf-8", )'):
+    ('discovery/providers/mapillary.py', 'MapillaryService._features', 'path.write_text( json_text.dumps({"type": "FeatureCollection", "features": features}, separators=(",", ":")), encoding="utf-8", )'):
         "map features answered through CredentialedTransport.json_get, a choke",
     ('discovery/service.py', 'DiscoveryService._credential_for', 'credentials.credential_header(self.user, manifest)'):
         "handed to CredentialedTransport.for_source, which alone sends it",
@@ -297,7 +297,7 @@ REASONS = {
         "handed to runs_repo.update_run, a choke",
     ('runs/service.py', '_run_thread', 'runs_repo.update_step( run_id, payload["nodeId"], status="running", started_at=_at(payload["startedAt"]), )'):
         "handed to runs_repo.update_step, a choke",
-    ('runs/service.py', '_run_thread', 'runs_repo.update_step(run_id, step.node_id, install_warnings=json.dumps(warnings))'):
+    ('runs/service.py', '_run_thread', 'runs_repo.update_step(run_id, step.node_id, install_warnings=json_text.dumps(warnings))'):
         "handed to runs_repo.update_step, a choke",
     ('runs/service.py', '_run_thread', 'runs_repo.update_run( run_id, status=payload["status"], finished_at=datetime.now(timezone.utc), ok_count=payload["ok"], failed_count=payload["failed"], skipped_count=payload["skipped"], waiting_count=payload["waiting"], )'):
         "handed to runs_repo.update_run, a choke",
@@ -387,7 +387,7 @@ REASONS = {
         "unpacks a person's upload, or a source's download through CredentialedTransport.download, a choke",
     ('common/safe_archive.py', 'gunzip', 'open(dest, "wb")'):
         "unpacks a person's upload, or a source's download through CredentialedTransport.download, a choke",
-    ('common/shared_budgets.py', '_write', 'part.write_text(json.dumps(doc, sort_keys=True), encoding="utf-8")'):
+    ('common/shared_budgets.py', '_write', 'part.write_text(json_text.dumps(doc, sort_keys=True), encoding="utf-8")'):
         "writes budget counts and holders' ids only",
     ('common/shared_budgets.py', 'State.held', 'exclusive_lock(folder / "state.lock", namespace="budget-state", key=self.name)'):
         "takes a budget's lock file; writes no text",

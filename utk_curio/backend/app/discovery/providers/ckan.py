@@ -46,7 +46,7 @@ DATA_LINK_RE = _URL_RE
 #: The verify.py refinement contract: what this family is called, and how
 #: the text of its metadata reads as a document (JSON).
 PROVIDER_TYPE = "ckan"
-metadata_document = json.loads
+metadata_document = json_text.loads
 
 
 def recognize(url: str) -> str | None:

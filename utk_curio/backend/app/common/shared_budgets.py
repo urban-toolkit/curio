@@ -36,7 +36,6 @@ process frees one. A file holds what is live, and stays small.
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import re
 import threading
@@ -99,7 +98,7 @@ def _write(path: Path, doc: dict) -> None:
     """Write *doc* whole: a reader sees the file before or this one."""
     part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        part.write_text(json.dumps(doc, sort_keys=True), encoding="utf-8")
+        part.write_text(json_text.dumps(doc, sort_keys=True), encoding="utf-8")
         os.replace(part, path)
     finally:
         part.unlink(missing_ok=True)
@@ -123,9 +122,9 @@ class State:
             doc = _read(path)
             state = doc.get("state") if doc.get("boot") == BOOT_ID else None
             state = state if isinstance(state, dict) else {}
-            before = json.dumps(state, sort_keys=True)
+            before = json_text.dumps(state, sort_keys=True)
             yield state
-            if json.dumps(state, sort_keys=True) != before:
+            if json_text.dumps(state, sort_keys=True) != before:
                 _write(path, {"boot": BOOT_ID, "state": state})
 
     def clear(self) -> None:

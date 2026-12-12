@@ -579,7 +579,7 @@ def build_read_request(*, kind, inputs, options, scratch_dir, work_dir=None, lim
 
 def encode_request(request):
     """Serialize a request for the pipe. Compact, single line, UTF-8."""
-    return json.dumps(request, separators=(",", ":")).encode("utf-8")
+    return json_text.dumps(request, separators=(",", ":")).encode("utf-8")
 
 
 def decode_request(raw):

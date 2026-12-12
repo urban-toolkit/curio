@@ -20,13 +20,13 @@ Pure over the preview payload; the fetching is the runner's (bounded there).
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Mapping
 
 from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain.input_contract import MAX_SLOTS
 from utk_curio.common import redaction
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ def _kept(value: object, keys: Mapping[str, str] | None = None, *, cut: bool = T
     if value is None or isinstance(value, bool):
         return value
     number = isinstance(value, (int, float))
-    text = json.dumps(value, default=str) if number else str(value)
+    text = json_text.dumps(value, default=str) if number else str(value)
     if number or not cut or len(text) <= MAX_VALUE_CHARS:
         room = max([len(text), *(len(redaction.REDACTED_TEMPLATE.format(name=name)) for name in keys or {})])
         kept = redaction.kept_cut(text, keys, room, anew=True)

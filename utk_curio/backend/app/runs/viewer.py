@@ -76,7 +76,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import json
 import logging
 import secrets
 import threading
@@ -796,11 +795,11 @@ def keep_tab_result(project_id: str, run_id: str, node_id: str, token: Optional[
     response = sandbox_request(
         "post", "/artifact-sessions/store",
         label="/artifact-sessions/store", timeout=SANDBOX_STORE_TIMEOUT,
-        data=json.dumps({"sessionId": session_id, "value": value, "nodeType": "dashboard-tab"}),
+        data=json_text.dumps({"sessionId": session_id, "value": value, "nodeType": "dashboard-tab"}),
         headers={"Content-Type": "application/json"},
     )
     try:
-        output = (response.json() or {}).get("output") or {}
+        output = (json_text.reply(response) or {}).get("output") or {}
     except ValueError:
         output = {}
     if not output.get("path"):

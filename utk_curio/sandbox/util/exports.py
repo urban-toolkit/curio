@@ -23,13 +23,14 @@ from __future__ import annotations
 
 import datetime
 import decimal
-import json
 import os
 import pathlib
 import re
 import shutil
 import unicodedata
 import uuid
+
+from utk_curio.common import json_text
 
 #: The stem of a file whose data carries no name of its own.
 DEFAULT_STEM = "data_export"
@@ -182,7 +183,7 @@ def write(data, path: str, *, opened=None) -> None:
         geo_open.copy_raster(data, path, driver="GTiff")
         return
     # Whole before the file is opened, so a value JSON refuses leaves none.
-    text = json.dumps(_json_safe_value(data), ensure_ascii=False, default=_json_default)
+    text = json_text.dumps(_json_safe_value(data), ensure_ascii=False, default=_json_default)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(text)
 

@@ -9,7 +9,6 @@ that goes away never ends a turn.
 
 from __future__ import annotations
 
-import json
 from flask import Response
 from flask import jsonify
 from flask import request
@@ -26,6 +25,7 @@ from utk_curio.backend.app.agents.routes.common import agents_bp
 from utk_curio.backend.app.agents.service import AgentServiceError
 from utk_curio.backend.app.projects import repositories as projects_repo
 from utk_curio.backend.app.users.dependencies import require_auth
+from utk_curio.common import json_text
 
 
 def _message_and_context():
@@ -45,7 +45,7 @@ def _event_stream(events):
 
     def _sse():
         for kind, data in events:
-            yield f"event: {kind}\ndata: {json.dumps(data)}\n\n"
+            yield f"event: {kind}\ndata: {json_text.dumps(data)}\n\n"
 
     return Response(
         stream_with_context(_sse()),

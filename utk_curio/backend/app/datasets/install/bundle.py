@@ -69,7 +69,7 @@ def _frame_meta(meta_json: Any) -> tuple[dict | None, list]:
     from utk_curio.sandbox.util.codec import _parse_parquet_meta
 
     if isinstance(meta_json, (dict, list)):
-        meta_json = json.dumps(meta_json)
+        meta_json = json_text.dumps(meta_json)
     frame_metadata, encoded = _parse_parquet_meta(meta_json)
     return (frame_metadata if isinstance(frame_metadata, dict) else None), list(encoded or [])
 
@@ -268,7 +268,7 @@ def _serialize_scalar_part(dest: Path, kind: str, art_id: str) -> None:
     """
     row = _artifact_value_row(art_id)
     if row is None:
-        dest.write_text(json.dumps({"artifactId": art_id, "kind": kind}), encoding="utf-8")
+        dest.write_text(json_text.dumps({"artifactId": art_id, "kind": kind}), encoding="utf-8")
         return
     payload = {"value": _row_value(kind, row)}
     dest.write_text(json_text.dumps(payload, indent=2, default=str), encoding="utf-8")

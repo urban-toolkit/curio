@@ -78,7 +78,6 @@ its pid is stopped, since nothing will read its result.
 import argparse
 import contextlib
 import errno
-import json
 import os
 import signal
 import socket
@@ -770,7 +769,7 @@ def _read_line(connection):
 
 
 def _send(connection, payload):
-    connection.sendall(json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n")
+    connection.sendall(json_text.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n")
 
 
 def _answer(connection, payload):
@@ -862,7 +861,7 @@ def _make_places(memory_mb, pids_max=None):
         places = None
     else:
         said = {"limit": node_cgroups.CGROUP}
-    print(f"{node_cgroups.MEMORY_LINE} {json.dumps(said)}", flush=True)
+    print(f"{node_cgroups.MEMORY_LINE} {json_text.dumps(said)}", flush=True)
     return places
 
 

@@ -27,7 +27,6 @@ system is read with the box moved into it, and keeps its own.
 
 from __future__ import annotations
 
-import json
 import os
 import posixpath
 from dataclasses import dataclass
@@ -162,7 +161,7 @@ def area_in(remote: RemoteParquet, area, *, placed: dict | None = None) -> Box:
     from utk_curio.backend.app import reads
     from utk_curio.sandbox.reads import ReadRefused
 
-    key = json.dumps([crs, box], sort_keys=True)
+    key = json_text.dumps([crs, box], sort_keys=True)
     if placed is not None and key in placed:
         return placed[key]
     try:
@@ -271,7 +270,7 @@ def combined_geo(geos: list[dict[str, Any]], *, what: str) -> tuple[dict[str, An
     geo: dict[str, Any] | None = None
     extent = [float("inf"), float("inf"), float("-inf"), float("-inf")]
     for own in geos:
-        own = json_text.loads(json.dumps(own))
+        own = json_text.loads(json_text.dumps(own))
         column = own["columns"][own["primary_column"]]
         if geo is None:
             geo = own

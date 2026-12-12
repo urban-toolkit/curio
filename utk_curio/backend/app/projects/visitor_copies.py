@@ -81,7 +81,6 @@ a list kept under a digest of its sign-in (:func:`new_dataflows`).
 from __future__ import annotations
 
 import dataclasses
-import json
 import logging
 import os
 import re
@@ -296,7 +295,7 @@ def _make(project_id: str, own: str) -> None:
             return
         # Named a copy before it holds a spec, so one cut short is dropped too.
         (storage.project_dir(GUEST_KEY, own) / VISITOR_FILE).write_text(
-            json.dumps({"copies": project_id}), encoding="utf-8",
+            json_text.dumps({"copies": project_id}), encoding="utf-8",
         )
         copied = {key: value for key, value in spec.items() if key not in storage.HISTORY_KEYS}
         dataflow_docs.create(GUEST_KEY, own, copied, dataflow_docs.by_curio(GUEST_KEY, "copy"))
@@ -784,7 +783,7 @@ def _list(sign_in: str, own: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
         try:
-            tmp.write_text(json.dumps({"dataflows": [*listed, own]}), encoding="utf-8")
+            tmp.write_text(json_text.dumps({"dataflows": [*listed, own]}), encoding="utf-8")
             os.replace(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)
@@ -809,7 +808,7 @@ def new_dataflow(user, spec: dict, *, sign_in: Optional[str] = None) -> Optional
     with storage.spec_write_lock(GUEST_KEY, own):
         folder = storage.project_dir(GUEST_KEY, own)
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / VISITOR_FILE).write_text(json.dumps({"copies": made}), encoding="utf-8")
+        (folder / VISITOR_FILE).write_text(json_text.dumps({"copies": made}), encoding="utf-8")
         dataflow_docs.create(GUEST_KEY, own, spec, dataflow_docs.person(GUEST_KEY, "create"))
     _list(sign_in, own)
     return own

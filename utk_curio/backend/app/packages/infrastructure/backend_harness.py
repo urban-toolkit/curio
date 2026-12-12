@@ -134,8 +134,10 @@ def main() -> int:
         tail = traceback.format_exception_only(type(exc), exc)[-1].strip()
         return fail("handler-error", f"handler {handler_name!r} raised: {tail}")
 
+    reply = {"contract": bc.PKGBACKEND_CONTRACT_VERSION, "ok": True, "result": result}
     try:
-        json.dumps(result)
+        # The reply as _write_reply writes it, a level deeper than the result.
+        json.dumps(reply)
     except RecursionError:
         # Past the C encoder's levels; this file imports no Curio module, so
         # it says so as utk_curio/common/json_text.py does.
@@ -144,9 +146,7 @@ def main() -> int:
     except (TypeError, ValueError) as exc:
         return fail("handler-error",
                     f"handler {handler_name!r} returned a non-JSON result: {exc}")
-    _write_reply(output_dir, {
-        "contract": bc.PKGBACKEND_CONTRACT_VERSION, "ok": True, "result": result,
-    })
+    _write_reply(output_dir, reply)
     return 0
 
 

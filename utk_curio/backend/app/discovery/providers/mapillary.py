@@ -26,7 +26,6 @@ skipped and counted, and the rest are kept.
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from dataclasses import dataclass, field
@@ -437,7 +436,7 @@ class MapillaryService:
             })
         path = out_dir / "map_features.geojson"
         path.write_text(
-            json.dumps({"type": "FeatureCollection", "features": features}, separators=(",", ":")),
+            json_text.dumps({"type": "FeatureCollection", "features": features}, separators=(",", ":")),
             encoding="utf-8",
         )
         return LoadedLayer(layer="map-features", path=path, features=len(features))

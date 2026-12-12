@@ -28,10 +28,10 @@ one whose cells hold an input chip spelled the old way (``[!! input 0 !!]``).
 
 from __future__ import annotations
 
-import json
 import textwrap
 
 from utk_curio.backend.app.execution import sandbox_client
+from utk_curio.common import json_text
 
 #: The node type the run goes by in the sandbox's logs and its records.
 RUN_LABEL = "notebook-import"
@@ -116,10 +116,10 @@ def altair_specs(charts: list[dict], *, user, session_token: str | None) -> dict
     # A hosted guest's run, as their Play is (``exec_collections.visitors_run``).
     body.update(visitor_field(body["user_key"]))
     try:
-        reply = sandbox_client.sandbox_request(
+        reply = json_text.reply(sandbox_client.sandbox_request(
             "post", "/exec", label=_LABEL, timeout=SANDBOX_EXEC_TIMEOUT,
-            data=json.dumps(body), headers={"Content-Type": "application/json"},
-        ).json()
+            data=json_text.dumps(body), headers={"Content-Type": "application/json"},
+        ))
     except (sandbox_client.SandboxTransportError, ValueError) as e:
         _note(f"the sandbox could not be asked: {e}")
         return {}
@@ -128,10 +128,10 @@ def altair_specs(charts: list[dict], *, user, session_token: str | None) -> dict
         _note(f"the run made no output: {_last_line(reply)}")
         return {}
     try:
-        stored = sandbox_client.sandbox_request(
+        stored = json_text.reply(sandbox_client.sandbox_request(
             "get", "/get", label=_LABEL, timeout=SANDBOX_GET_TIMEOUT,
             params={"fileName": output["path"], "sessionId": session_token}, account=read_account(account),
-        ).json()
+        ))
     except (sandbox_client.SandboxTransportError, ValueError) as e:
         _note(f"the run's output could not be read: {e}")
         return {}

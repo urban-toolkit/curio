@@ -35,10 +35,10 @@ Pure, as the rest of ``evaluation/`` is: it takes the dataflow as a value.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable, Mapping
 
 from utk_curio.backend.app.execution.run_plan import is_interaction_edge
+from utk_curio.common import json_text
 
 #: What the canvas says of a node with no output (``nodeRuntimeSummary.ts``).
 NEVER_EXECUTED = "never-executed"
@@ -82,7 +82,7 @@ GRAPH_READS = ("dataflowContext", "graphContext")
 
 def _json(value) -> str:
     """*value* as ``JSON.stringify`` writes it: no spaces, no escaped non-ASCII."""
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return json_text.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 def _declared(value) -> str:

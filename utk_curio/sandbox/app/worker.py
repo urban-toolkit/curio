@@ -1287,7 +1287,6 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
     whose execution account does not exist: this returns
     ``(None, [], [why])``.
     """
-    import json
     import pathlib
     import re
     import secrets
@@ -1384,7 +1383,7 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
         '__INPUT_ARGS__': ', '.join(f'__inputs.{name}' for name in params),
         '__DYNAMIC_IMPORTS__': dynamic_imports_block,
         '__INPUTS_JSON__': inputs_json,
-        '__OVERPASS_USER_AGENT__': json.dumps(OVERPASS_USER_AGENT),
+        '__OVERPASS_USER_AGENT__': json_text.dumps(OVERPASS_USER_AGENT),
         '__USER_CODE__': indented,
     }
     placeholders = re.compile('|'.join(re.escape(placeholder) for placeholder in filled))

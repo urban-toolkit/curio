@@ -30,7 +30,6 @@ the index (:func:`join_metadata`); this process reads none of the table.
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import shutil
 import tempfile
@@ -48,6 +47,7 @@ from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManif
 from utk_curio.backend.app.discovery.domain.templates import compile_template
 from utk_curio.sandbox.reads import collection_index
 from utk_curio.sandbox.reads.collection_index import BLOCK_ONLY_COLUMNS
+from utk_curio.common import json_text
 
 PROBE_WORKERS = 4
 
@@ -595,7 +595,7 @@ def to_frame(spec: ResourceSpec, rows: list[dict[str, Any]]):
     frame = pd.DataFrame(rows)
     if "transform" in frame.columns:
         frame["transform"] = frame["transform"].map(
-            lambda t: json.dumps(t) if isinstance(t, list) else None
+            lambda t: json_text.dumps(t) if isinstance(t, list) else None
         )
     # A service's images have no path template; what it says about each is
     # in the row already.

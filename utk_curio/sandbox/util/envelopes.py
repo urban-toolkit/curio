@@ -3,11 +3,11 @@ page reads it: by the route when it reads the value itself, and by a read's
 child (``reads/kinds.py``) when the value holds a raster."""
 from __future__ import annotations
 
-import json
 import math
 import os
 
 from utk_curio.sandbox.util.codec import _json_safe_value
+from utk_curio.common import json_text
 
 
 def envelope_json(data) -> str:
@@ -28,7 +28,7 @@ def envelope_json(data) -> str:
     from flask.json.provider import DefaultJSONProvider
 
     def dumps(value):
-        return json.dumps(
+        return json_text.dumps(
             value, default=DefaultJSONProvider.default, ensure_ascii=DefaultJSONProvider.ensure_ascii,
             sort_keys=False, separators=(",", ":"), allow_nan=False,
         )
@@ -50,7 +50,7 @@ def finite_envelope(value):
     the key that the route sent before."""
     if isinstance(value, dict):
         return {
-            (json.dumps(key) if isinstance(key, float) and not math.isfinite(key) else key):
+            (json_text.dumps(key) if isinstance(key, float) and not math.isfinite(key) else key):
             finite_envelope(sub)
             for key, sub in value.items()
         }

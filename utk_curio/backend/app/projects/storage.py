@@ -17,7 +17,6 @@ save-time gate would reject specs users can currently save. Enforcement lives in
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 import shutil
@@ -490,7 +489,7 @@ def _read_log_bytes(folder: Path, key: str) -> Optional[bytes]:
 def _line(record: list) -> bytes:
     """One record as the log writes it: compact JSON on one line, ASCII only,
     as the spec file escapes what is not."""
-    return json.dumps(record, separators=(",", ":")).encode("ascii") + b"\n"
+    return json_text.dumps(record, separators=(",", ":")).encode("ascii") + b"\n"
 
 
 def _replay(data: bytes, section) -> tuple:

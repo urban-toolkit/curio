@@ -29,7 +29,6 @@ through that module so a test patches them in one place.
 
 from __future__ import annotations
 
-import json
 import logging
 import queue as _queue
 import threading
@@ -66,6 +65,7 @@ from utk_curio.backend.app.execution.code_references import node_run_code, widge
 from utk_curio.backend.app.packages import service as packages_services
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.common import redaction
+from utk_curio.common import json_text
 
 log = logging.getLogger(__name__)
 
@@ -560,7 +560,7 @@ class VerifiedRounds:
                 # The widgets that attempt declared beside its code, no more
                 # than a node holds, and none past the attempt's own bound.
                 widgets = self.previous_widgets[:widget_grammar.MAX_WIDGETS]
-                if widgets and len(json.dumps(widgets, ensure_ascii=False, default=str)) <= 6000:
+                if widgets and len(json_text.dumps(widgets, ensure_ascii=False, default=str)) <= 6000:
                     inputs["previousWidgets"] = widgets
             if self.url_evidence:
                 inputs["urlEvidence"] = self.url_evidence

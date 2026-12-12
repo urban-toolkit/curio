@@ -5,14 +5,13 @@ it; an editor, the runs he started. Only a run's starter reports its browser
 steps."""
 from __future__ import annotations
 
-import json
-
 from flask import Blueprint, Response, g, jsonify, request, stream_with_context
 
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.runs import service
 from utk_curio.backend.app.runs.service import RunError
 from utk_curio.backend.app.users.dependencies import get_current_token, require_auth
+from utk_curio.common import json_text
 
 runs_bp = Blueprint("runs_api", __name__)
 # Every JSON answer without a saved key, a leaf at a time (``sink_keys``).
@@ -122,9 +121,9 @@ def stream_run(run_id: str):
     events = service.follow(run, reader=g.user)
 
     def _sse():
-        yield f"event: run\ndata: {json.dumps(head)}\n\n"
+        yield f"event: run\ndata: {json_text.dumps(head)}\n\n"
         for kind, payload in events:
-            yield f"event: {kind}\ndata: {json.dumps(payload, default=str)}\n\n"
+            yield f"event: {kind}\ndata: {json_text.dumps(payload, default=str)}\n\n"
 
     return Response(
         stream_with_context(_sse()),

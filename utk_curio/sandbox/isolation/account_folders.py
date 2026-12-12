@@ -669,7 +669,7 @@ def _write_mark(base, done: _Pass) -> None:
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         os.fchmod(handle.fileno(), 0o600)
         json_text.dump({"accounts": done.accounts, "entries": done.entries, "copies": done.copies,
-                   "copied_bytes": done.copied_bytes, "removed": done.removed}, handle)
+                        "copied_bytes": done.copied_bytes, "removed": done.removed}, handle)
         handle.write("\n")
 
 

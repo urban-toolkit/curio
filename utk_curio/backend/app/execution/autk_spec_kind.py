@@ -18,7 +18,6 @@ runs on its input on the server too.
 """
 from __future__ import annotations
 
-
 from utk_curio.common import shared_constants
 from utk_curio.common import json_text
 

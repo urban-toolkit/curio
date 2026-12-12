@@ -39,7 +39,6 @@ null, as in any column.
 from __future__ import annotations
 
 import calendar
-import json
 import math
 import re
 from dataclasses import dataclass
@@ -384,7 +383,7 @@ def cell(value: Any) -> Any:
     if value is _MISSING:
         return None
     if isinstance(value, (dict, list)):
-        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        return json_text.dumps(value, ensure_ascii=False, separators=(",", ":"))
     return value
 
 
@@ -483,7 +482,7 @@ def _bool(value: Any) -> bool:
 
 
 def _string(value: Any) -> str:
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return value if isinstance(value, str) else json_text.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 _CONVERT: dict[str, Callable[[Any], Any]] = {

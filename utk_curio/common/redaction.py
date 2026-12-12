@@ -41,10 +41,11 @@ from __future__ import annotations
 
 import bisect
 import html
-import json
 import re
 from typing import Callable, Iterable, Mapping
 from urllib.parse import quote, quote_plus, unquote, unquote_plus
+
+from utk_curio.common import json_text
 
 #: Values shorter than this are a part of many words: :func:`redact` leaves
 #: them, since replacing "abc" everywhere would mangle ordinary text, and
@@ -173,7 +174,7 @@ def written_forms(value: str) -> set[str]:
     for encoded in (quote(value, safe="", errors="surrogatepass"), quote_plus(value, errors="surrogatepass")):
         head, *escapes = encoded.split("%")
         forms |= {encoded, head + "".join("%" + escape[:2].lower() + escape[2:] for escape in escapes)}
-    in_json = json.dumps(value)[1:-1]
+    in_json = json_text.dumps(value)[1:-1]
     forms |= {in_json, in_json.replace("/", "\\/")}
     return forms | _repr_forms(value)
 

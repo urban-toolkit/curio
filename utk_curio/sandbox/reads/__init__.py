@@ -42,6 +42,8 @@ import errno
 import os
 import shutil
 
+from utk_curio.common import json_text
+
 #: The file ``artifact.raster`` writes: the raster as a GeoTIFF.
 RASTER_FILE = "raster.tif"
 #: The file ``artifact.envelope`` writes: the JSON ``/get`` answers.
@@ -158,9 +160,8 @@ def json_in_a_header(name: str, value, *, what: str, beside: str, allow_nan: boo
     file it made (:func:`answer_beside_a_file`), a stored table's column
     types and a geo table's metadata beside its Arrow rows, and a raster's
     description beside its GeoTIFF (``api._json_header``)."""
-    import json
 
-    text = json.dumps(value, allow_nan=allow_nan)
+    text = json_text.dumps(value, allow_nan=allow_nan)
     most = most_in_a_header(name)
     if len(text) > most:
         raise ReadRefused(400, "too-large", (

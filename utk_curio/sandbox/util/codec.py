@@ -18,7 +18,6 @@ without any access to the artifact store can import this module alone.
 import base64
 import contextlib
 import datetime
-import json
 import math
 import os
 import re
@@ -190,7 +189,7 @@ def _encode_object_cell_for_parquet(val):
     if _is_missing_value(val):
         return None
     normalized = _make_serializable(val)
-    return json.dumps(normalized, ensure_ascii=False, default=str)
+    return json_text.dumps(normalized, ensure_ascii=False, default=str)
 
 def _decode_object_cell_from_parquet(val):
     if _is_missing_value(val):
@@ -318,7 +317,7 @@ def _serialize_parquet_meta(frame_metadata=None, encoded_object_columns=None):
         payload["frame_metadata"] = frame_metadata
     if encoded_object_columns:
         payload["encoded_object_columns"] = encoded_object_columns
-    return json.dumps(payload) if payload else None
+    return json_text.dumps(payload) if payload else None
 
 def _parse_parquet_meta(meta_json):
     if not meta_json:
@@ -1623,7 +1622,7 @@ def _labels_read_back(entries, column_indexes, names):
 
     key = {"index_columns": [], "column_indexes": column_indexes, "columns": entries}
     schema = pa.schema(
-        [pa.field(name, pa.null()) for name in names], metadata={"pandas": json.dumps(key)},
+        [pa.field(name, pa.null()) for name in names], metadata={"pandas": json_text.dumps(key)},
     )
     try:
         return schema.empty_table().to_pandas().columns
@@ -1689,7 +1688,7 @@ def _as_stored(frame):
     frame, index_columns, index_entries = _index_as_stored(frame, names)
     if not index_columns and not label_entries:
         return frame, None
-    return frame, json.dumps({
+    return frame, json_text.dumps({
         "index_columns": index_columns,
         "column_indexes": column_indexes,
         "columns": [*index_entries, *label_entries],

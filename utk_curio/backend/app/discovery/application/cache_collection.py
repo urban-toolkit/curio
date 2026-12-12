@@ -30,7 +30,6 @@ Catalog ships, the account's copy of it, never the catalog's
 from __future__ import annotations
 
 import functools
-import json
 import os
 import shutil
 import stat
@@ -598,7 +597,7 @@ def _keep(user_key: str, reserved: dict[str, int]) -> None:
     path, _lock = media_dirs.room_files(user_key)
     part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        part.write_text(json.dumps(reserved, sort_keys=True), encoding="utf-8")
+        part.write_text(json_text.dumps(reserved, sort_keys=True), encoding="utf-8")
         os.replace(part, path)
     finally:
         part.unlink(missing_ok=True)

@@ -54,7 +54,6 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import hashlib
-import json
 import logging
 import os
 import re
@@ -959,7 +958,7 @@ def _run_probe(mapping: Mapping[str, str]) -> Optional[dict[str, str]]:
     try:
         proc = subprocess.run(
             [sys.executable, "-c", _PROBE_SRC],
-            input=json.dumps(mapping),
+            input=json_text.dumps(mapping),
             capture_output=True,
             text=True,
             timeout=min(300, _IMPORT_PROBE_TIMEOUT * len(mapping)),
@@ -1205,7 +1204,7 @@ def _run_target_probe(names, search_path,
     (:func:`_as_node_code`). Anywhere else it runs as this process, with
     this process's environment.
     """
-    payload = json.dumps({"names": names, "nonLibrary": sorted(_NON_LIBRARY_MODULES)})
+    payload = json_text.dumps({"names": names, "nonLibrary": sorted(_NON_LIBRARY_MODULES)})
     # The WORKER's interpreter, not this process's. An overlay exists to be
     # imported by a backend handler, and handlers run under
     # ``sandbox_interpreter()`` - which an operator can pin

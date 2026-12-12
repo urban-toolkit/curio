@@ -50,7 +50,6 @@ before its first other word (:func:`named_in`), and those whose
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from collections.abc import Iterable, Mapping
@@ -62,6 +61,7 @@ from types import MappingProxyType
 import yaml
 
 from utk_curio import shipped
+from utk_curio.common import json_text
 
 #: The folder of the skills Curio ships, by its repository path
 #: (``utk_curio/shipped.py`` finds it).
@@ -444,7 +444,7 @@ def _scalar(value: str) -> str:
     (agentskills.io's ``skills-ref``) would end the frontmatter there."""
     if value and value == value.strip() and "\n" not in value and "---" not in value and _reads_back(value):
         return value
-    quoted = "".join(f"\\u{ord(c):04x}" if c in _ESCAPED else c for c in json.dumps(value, ensure_ascii=False))
+    quoted = "".join(f"\\u{ord(c):04x}" if c in _ESCAPED else c for c in json_text.dumps(value, ensure_ascii=False))
     return quoted.replace("---", "\\x2d--")
 
 

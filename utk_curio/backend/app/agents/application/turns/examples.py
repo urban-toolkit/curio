@@ -24,7 +24,6 @@ read at each call, so an edit shows on the next run.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import posixpath
@@ -510,7 +509,7 @@ def trill_text(spec: object) -> str:
     (``widget_grammar.set_over``). Valid JSON."""
     dataflow = _dataflow(spec)
     declared = _declared_widgets()
-    head = [f"  {json.dumps(key)}: {_dump(value)}," for key, value in _kept(dataflow, _DATAFLOW_FIELDS).items()]
+    head = [f"  {json_text.dumps(key)}: {_dump(value)}," for key, value in _kept(dataflow, _DATAFLOW_FIELDS).items()]
     nodes = ",\n".join(
         f"    {_dump(_kept(_shown_node(node, declared), _NODE_FIELDS))}" for node in _dicts(dataflow.get("nodes"))
     )
@@ -689,4 +688,4 @@ def _empty(value: object) -> bool:
 
 
 def _dump(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False)
+    return json_text.dumps(value, ensure_ascii=False)

@@ -29,7 +29,6 @@ Part types (v1) and their bounds — the single place limits are named:
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 
@@ -355,7 +354,7 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
                 )
             )
         try:
-            rest_bytes = len(json.dumps(rest).encode("utf-8"))
+            rest_bytes = len(json_text.dumps(rest).encode("utf-8"))
         except (TypeError, ValueError) as exc:
             return None, [agent_text.message("request.params-not-json", exc=exc)]
         if rest_bytes > _CONTENT_PARAM_REST_MAX_BYTES:
@@ -370,8 +369,8 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
         # stays in the rest, as a content field does.
         rest = {key: value for key, value in params.items() if key != "notes"}
         try:
-            notes_bytes = len(json.dumps(params["notes"]).encode("utf-8"))
-            rest_bytes = len(json.dumps(rest).encode("utf-8"))
+            notes_bytes = len(json_text.dumps(params["notes"]).encode("utf-8"))
+            rest_bytes = len(json_text.dumps(rest).encode("utf-8"))
         except (TypeError, ValueError) as exc:
             return None, [agent_text.message("request.params-not-json", exc=exc)]
         if notes_bytes > _NOTES_PARAM_MAX_BYTES:
@@ -386,7 +385,7 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
     else:
         budget = _TOOL_PARAM_BUDGETS.get(tool, _TOOL_PARAMS_MAX_BYTES)
         try:
-            params_bytes = len(json.dumps(params).encode("utf-8"))
+            params_bytes = len(json_text.dumps(params).encode("utf-8"))
         except (TypeError, ValueError) as exc:
             return None, [agent_text.message("request.params-not-json", exc=exc)]
         if params_bytes > budget:
@@ -1253,7 +1252,7 @@ def parse_delegate_request_verbose(raw: object) -> tuple[dict | None, list[str]]
         else _DELEGATE_INPUTS_MAX_BYTES
     )
     try:
-        size = len(json.dumps(inputs).encode("utf-8"))
+        size = len(json_text.dumps(inputs).encode("utf-8"))
     except (TypeError, ValueError) as exc:
         return None, [agent_text.message("request.delegate-inputs-not-json", exc=exc)]
     if size > budget:
@@ -1373,7 +1372,7 @@ _ANY_BLOCK_RE = re.compile(r"```curio\.v1[ \t]*\n(.*?)\n?```", re.DOTALL)
 def _call_identity(kind: str, name: object, args: object) -> tuple | None:
     """A call's kind, its tool or capability, and its arguments as JSON."""
     try:
-        return kind, name, json.dumps(args, sort_keys=True)
+        return kind, name, json_text.dumps(args, sort_keys=True)
     except (TypeError, ValueError):
         return None
 

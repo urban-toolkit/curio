@@ -33,7 +33,6 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
-import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping
@@ -48,6 +47,7 @@ from utk_curio.backend.app.packages.domain.package_id import (
 )
 from utk_curio.backend.app.packages.application.note_palette import NOTE_PALETTE
 from utk_curio.backend.app.packages.domain.node_appearance import AppearanceError, normalize_appearance
+from utk_curio.common import json_text
 
 BUILD_CONTRACT_VERSION = "1"
 
@@ -494,7 +494,7 @@ def request_digest(request: PackageBuildRequest) -> str:
     """SHA-256 of the normalized request — the build's identity (dev/89 §3.1):
     identical requests are identical builds, so retries are idempotent and
     successful results cacheable by this digest."""
-    canonical = json.dumps(
+    canonical = json_text.dumps(
         canonical_request_payload(request),
         ensure_ascii=False, sort_keys=True, separators=(",", ":"),
     )

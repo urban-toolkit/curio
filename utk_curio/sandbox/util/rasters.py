@@ -22,12 +22,13 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
-import json
 import math
 import os
 import re
 import sys
 from pathlib import Path
+
+from utk_curio.common import json_text
 
 #: The response header the raster route describes the raster in, as JSON.
 RASTER_META_HEADER = "X-Curio-Raster"
@@ -269,7 +270,7 @@ def raster_from_envelope(envelope, directory):
     epsg = int(named[1]) if named and named[0].upper() == "EPSG" and named[1].isdigit() else None
     labels = band_labels(envelope, ids)
     digest = hashlib.sha256(
-        json.dumps({key: grid[key] for key in sorted(grid)}, sort_keys=True).encode("utf-8")
+        json_text.dumps({key: grid[key] for key in sorted(grid)}, sort_keys=True).encode("utf-8")
         + "\0".join(ids).encode("utf-8")
         + "\0".join(labels).encode("utf-8")
         + values.tobytes()
@@ -400,8 +401,8 @@ def read_window(dataset, bounds, output_file, *, name: str = "the raster"):
         "compress": "deflate",
     }
     digest = hashlib.sha256(
-        json.dumps([list(transform)[:6], str(dataset.crs), repr(dataset.nodata), values.dtype.str,
-                    list(values.shape)]).encode("utf-8")
+        json_text.dumps([list(transform)[:6], str(dataset.crs), repr(dataset.nodata), values.dtype.str,
+                         list(values.shape)]).encode("utf-8")
         + values.tobytes()
     ).hexdigest()[:24]
     path = output_file(f"window-{digest}.tif")

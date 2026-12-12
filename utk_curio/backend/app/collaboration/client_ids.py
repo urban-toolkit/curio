@@ -38,7 +38,6 @@ least recently goes, unless a socket of the doc still names it.
 from __future__ import annotations
 
 import errno
-import json
 import logging
 import os
 from collections import OrderedDict
@@ -214,7 +213,7 @@ class Bindings:
         and the next read drop with it (``OSError``)."""
         if self.path is None:
             return
-        data = memoryview((json.dumps(line, separators=(",", ":")) + "\n").encode("utf-8"))
+        data = memoryview((json_text.dumps(line, separators=(",", ":")) + "\n").encode("utf-8"))
         # Unbuffered, so what failed is not written again as the file closes.
         with open(self.path, "ab", buffering=0) as file:
             size = file.seek(0, os.SEEK_END)
@@ -252,7 +251,7 @@ class Bindings:
         partial = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
         try:
             with open(partial, "w", encoding="utf-8") as file:
-                file.write("".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows))
+                file.write("".join(json_text.dumps(row, separators=(",", ":")) + "\n" for row in rows))
                 file.flush()
                 _fsync(file.fileno())
             os.replace(partial, self.path)

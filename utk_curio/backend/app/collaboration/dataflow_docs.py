@@ -211,7 +211,6 @@ from __future__ import annotations
 
 import copy
 import errno
-import json
 import logging
 import os
 import re
@@ -772,7 +771,7 @@ def _write_pointer(entry: _OpenDoc, *, segment: Optional[str] = None, folded: Op
     }
     if writing is not None:
         pointer["writing"] = writing
-    _write_atomically(entry.folder() / POINTER_FILE, json.dumps(pointer).encode("utf-8"))
+    _write_atomically(entry.folder() / POINTER_FILE, json_text.dumps(pointer).encode("utf-8"))
 
 
 def _start_segment(entry: _OpenDoc, day: str, *, named: bool = False) -> None:
@@ -3513,7 +3512,7 @@ def _encoded_states(rows) -> bytes:
         encoder.write_var_uint(client_id)
         encoder.write_var_uint(clock)
         # ASCII JSON: pycrdt's encoder writes a string's length in characters.
-        encoder.write_var_string(json.dumps(state, separators=(",", ":")))
+        encoder.write_var_string(json_text.dumps(state, separators=(",", ":")))
     return encoder.to_bytes()
 
 

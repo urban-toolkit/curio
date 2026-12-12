@@ -10,10 +10,11 @@ drafted by a model and not yet reviewed by a person is refused by default.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
+
+from utk_curio.common import json_text
 
 SPLITS = ("train", "validation", "heldout")
 
@@ -95,7 +96,7 @@ def write_jsonl(rows: Iterable, path: Path) -> int:
     written = 0
     with target.open("w", encoding="utf-8") as handle:
         for row in rows:
-            handle.write(json.dumps(row.as_dict(), sort_keys=True) + "\n")
+            handle.write(json_text.dumps(row.as_dict(), sort_keys=True) + "\n")
             written += 1
     return written
 

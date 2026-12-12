@@ -12,7 +12,6 @@ collection as JSON again.
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from utk_curio.common import json_text
@@ -80,4 +79,4 @@ def layer_geojson(path, *, in_wgs84: bool) -> bytes:
     if not in_wgs84:
         collection = to_wgs84(collection)
     collection = with_numbers(collection)
-    return json.dumps(collection, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return json_text.dumps(collection, separators=(",", ":"), ensure_ascii=False).encode("utf-8")

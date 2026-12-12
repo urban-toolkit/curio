@@ -6,7 +6,6 @@ of ``routes.py`` by resource, bodies verbatim, registered on the one ``agents_bp
 
 from __future__ import annotations
 
-import json
 from flask import Response
 from flask import jsonify
 from flask import request
@@ -22,6 +21,7 @@ from utk_curio.backend.app.agents.infrastructure import agent_jobs as agents_age
 from utk_curio.backend.app.datasets import service as datasets_service
 from utk_curio.backend.app.projects import repositories as projects_repo
 from utk_curio.backend.app.users.dependencies import require_auth
+from utk_curio.common import json_text
 
 
 # ── Attachments (private agent instances on a node/canvas/connection) ─────────
@@ -223,10 +223,10 @@ def attach_job_stream(project_id: str, attachment_id: str):
     events = agents_agent_jobs.subscribe(job)
 
     def _sse():
-        yield f"event: job\ndata: {json.dumps(job.to_payload())}\n\n"
+        yield f"event: job\ndata: {json_text.dumps(job.to_payload())}\n\n"
         for kind, payload in events:
             data = {"error": payload} if kind == "error" else payload
-            yield f"event: {kind}\ndata: {json.dumps(data)}\n\n"
+            yield f"event: {kind}\ndata: {json_text.dumps(data)}\n\n"
 
     return Response(
         stream_with_context(_sse()),

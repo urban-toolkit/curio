@@ -55,7 +55,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import json
 import logging
 import os
 import re
@@ -330,7 +329,7 @@ def _read_points(folder: Path) -> list[dict]:
 
 
 def _line(point: dict) -> bytes:
-    return json.dumps(point, separators=(",", ":")).encode("ascii") + b"\n"
+    return json_text.dumps(point, separators=(",", ":")).encode("ascii") + b"\n"
 
 
 #: Per thread: whether the points it adds now are changes' own: added as the
@@ -580,7 +579,7 @@ def _code_in(doc, node_id: str) -> Optional[str]:
     if isinstance(held, str):
         # Code that is no text, held as its JSON.
         value = doc_mapping.decode(held)
-        return value if isinstance(value, str) else json.dumps(value)
+        return value if isinstance(value, str) else json_text.dumps(value)
     return str(held)
 
 
@@ -1374,7 +1373,7 @@ def _node_code(flow: Optional[dict], node_id: str) -> Optional[str]:
     for node in flow.get("nodes") or []:
         if isinstance(node, dict) and node.get("id") == node_id:
             content = node.get("content")
-            return content if isinstance(content, str) else ("" if content is None else json.dumps(content))
+            return content if isinstance(content, str) else ("" if content is None else json_text.dumps(content))
     return None
 
 

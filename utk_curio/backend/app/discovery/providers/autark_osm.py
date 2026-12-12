@@ -17,7 +17,6 @@ area's ``maxAreaKm2`` as a box is: their box comes from the place search.
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import signal
 import subprocess
@@ -203,7 +202,7 @@ class AutarkOsmService:
         for reader in readers:
             reader.start()
         with contextlib.suppress(BrokenPipeError):
-            proc.stdin.write(json.dumps(request))
+            proc.stdin.write(json_text.dumps(request))
             proc.stdin.close()
 
         started = time.monotonic()

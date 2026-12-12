@@ -13,7 +13,6 @@ read outside them is refused rather than another request.
 from __future__ import annotations
 
 import io
-import json
 import os
 from typing import Any, Callable
 
@@ -309,7 +308,7 @@ def written_geo(geo: dict[str, Any], extent) -> dict[str, Any]:
     version and the geometry column GeoParquet's defaults give where *geo*
     names none. It reads no file: the backend makes it too, from what a
     file's footer read answered (``parquet_area.write``)."""
-    geo = json_text.loads(json.dumps(geo)) if geo else {}
+    geo = json_text.loads(json_text.dumps(geo)) if geo else {}
     primary = geo.get("primary_column") or "geometry"
     geo.setdefault("version", "1.1.0")
     geo["primary_column"] = primary
@@ -329,7 +328,7 @@ def with_geo(part, path, geo: dict[str, Any], extent) -> None:
 
     geo = written_geo(geo, extent)
     source = pq.ParquetFile(part)
-    schema = source.schema_arrow.with_metadata({b"geo": json.dumps(geo).encode("utf-8")})
+    schema = source.schema_arrow.with_metadata({b"geo": json_text.dumps(geo).encode("utf-8")})
     with written_now(), pq.ParquetWriter(path, schema) as writer:
         for g in range(source.num_row_groups):
             writer.write_table(source.read_row_group(g).replace_schema_metadata(schema.metadata))

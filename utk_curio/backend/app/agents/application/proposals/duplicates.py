@@ -19,7 +19,6 @@ still holds the code it was given and the scenario holds no other node.
 
 from __future__ import annotations
 
-import json
 import uuid
 
 from utk_curio.backend.app.agents.application import attachments
@@ -43,6 +42,7 @@ from utk_curio.backend.app.scenario_catalog.domain.duplicate_scenario import (
     placed_nodes,
     scenario_copy,
 )
+from utk_curio.common import json_text
 
 TOOL = "scenario.duplicate"
 #: What the call takes.
@@ -254,7 +254,7 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     ]
     text = agent_text.message(
         "change.scenario-duplicated", original=repr(done["scenario"]["name"]), name=repr(twin["name"]),
-        scenario_id=twin["id"], nodes=json.dumps(done["ids"]), edges=json.dumps(done["edgeIds"]),
+        scenario_id=twin["id"], nodes=json_text.dumps(done["ids"]), edges=json_text.dumps(done["edgeIds"]),
     )
     return agents_changes.LANDED, text, agents_changes.card(part, change, lines)
 

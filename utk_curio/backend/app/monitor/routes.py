@@ -50,6 +50,7 @@ from utk_curio.backend.app.monitor import (
     storage,
     usage,
 )
+from utk_curio.common import json_text
 
 monitor_bp = Blueprint("monitor", __name__, url_prefix="/api/monitor")
 
@@ -96,7 +97,7 @@ def _sandbox_monitor():
             return None
         if response.status_code != 200:
             return None
-        payload = response.json()
+        payload = json_text.reply(response)
         return payload if isinstance(payload, dict) else None
     except ValueError:
         # A 200 whose body is not JSON. Odd but not actionable, and not a

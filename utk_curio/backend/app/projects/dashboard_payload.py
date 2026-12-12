@@ -43,7 +43,6 @@ would draw the tile empty, as if the dataflow had never run.
 from __future__ import annotations
 
 import base64
-import json
 import logging
 from collections import deque
 from dataclasses import dataclass, field
@@ -412,7 +411,7 @@ def _raster_record(filename: str, part: Optional[int], answer: dict) -> dict:
 
 
 def _json_bytes(value: object) -> int:
-    return len(json.dumps(value, default=str).encode("utf-8"))
+    return len(json_text.dumps(value, default=str).encode("utf-8"))
 
 
 @dataclass

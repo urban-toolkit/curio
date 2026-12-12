@@ -61,7 +61,6 @@ node names the new package's id. Its archive is written to a file
 from __future__ import annotations
 
 import io
-import json
 import logging
 import re
 import shutil
@@ -339,7 +338,7 @@ def _as_model_package(
     sources import."""
     manifest = dict(draft.get("manifest") or {})
     manifest["kind"] = "model"
-    manifest["model"] = json_text.loads(json.dumps(model.block))
+    manifest["model"] = json_text.loads(json_text.dumps(model.block))
     declared = _declared_together(manifest.get("dataflowCategories"), model.dataflow_categories)
     if declared:
         manifest["dataflowCategories"] = declared
@@ -501,7 +500,7 @@ def _validate_manifest_dict(raw: dict[str, Any]) -> PackageManifest:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td) / f"{package_id}@{major}"
         root.mkdir()
-        (root / "manifest.json").write_text(json.dumps(raw), encoding="utf-8")
+        (root / "manifest.json").write_text(json_text.dumps(raw), encoding="utf-8")
         try:
             return load_package_manifest(root)
         except ManifestError as exc:

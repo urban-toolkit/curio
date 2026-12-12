@@ -9,7 +9,6 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import hashlib
-import json as _json
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import attachments
@@ -20,6 +19,7 @@ from utk_curio.backend.app.agents.domain.manifest import AgentManifest
 from utk_curio.backend.app.agents.repositories import project_agents as agents_project_agents
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.projects import storage as projects_storage
+from utk_curio.common import json_text
 
 
 # ── attachments (private agent instances in the project graph) ───────────────
@@ -90,7 +90,7 @@ def _graph_shape_digest(spec: dict) -> str:
         for e in (dataflow.get("edges") or [])
         if isinstance(e, dict)
     )
-    basis = _json.dumps([node_ids, edge_ids])
+    basis = json_text.dumps([node_ids, edge_ids])
     return hashlib.sha256(basis.encode("utf-8")).hexdigest()
 
 

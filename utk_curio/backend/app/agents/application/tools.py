@@ -32,7 +32,6 @@ params are the base entry's ``tools.md``, the section named by its id
 from __future__ import annotations
 
 import copy
-import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -1047,7 +1046,7 @@ def _execute_scenarios_search(project_id: str, params: dict) -> tuple[str, str]:
         }
         for item in ScenarioCatalogService(user).list_catalog(q=q).get("items") or []
     ]
-    return "ok", _truncate(json.dumps(_cut("scenarios", rows, _SCENARIOS_SEARCH_MAX_ROWS), ensure_ascii=False))
+    return "ok", _truncate(json_text.dumps(_cut("scenarios", rows, _SCENARIOS_SEARCH_MAX_ROWS), ensure_ascii=False))
 
 
 def _whole_number(value: object) -> int | None:
@@ -1123,7 +1122,7 @@ def _execute_examples_read(user_key: str, project_id: str, params: dict) -> tupl
         return "error", agent_text.message("tools.example-key-invalid")
     exclude = worked_examples.excluded_by(projects_storage.read_spec(user_key, project_id))
     if not (key or "").strip():
-        return "ok", _truncate(json.dumps({"examples": worked_examples.listing(exclude=exclude)}, ensure_ascii=False))
+        return "ok", _truncate(json_text.dumps({"examples": worked_examples.listing(exclude=exclude)}, ensure_ascii=False))
     try:
         example = worked_examples.find(key.strip(), exclude=exclude)
     except LookupError as exc:
@@ -1170,7 +1169,7 @@ def _execute_packages_resolve(user_key: str, params: dict) -> tuple[str, str]:
         report = packages_services.agent_resolve_report(user_key, cleaned)
     except packages_services.PackageServiceError as exc:
         return "error", str(exc)
-    return "ok", _truncate(json.dumps(report, ensure_ascii=False))
+    return "ok", _truncate(json_text.dumps(report, ensure_ascii=False))
 
 
 def _node_row(node: dict, goal_cap: int | None, *, lineage: bool = True, values: bool = True) -> dict:
@@ -1329,7 +1328,7 @@ def _graph_text(spec: dict, user_key: str, project_id: str, bound: int) -> str:
     from utk_curio.backend.app.agents.repositories import project_agents
 
     stripped = project_agents.strip_agent_state(spec)
-    return json.dumps(_dataflow_projection(stripped, user_key, project_id, bound=bound), ensure_ascii=False)
+    return json_text.dumps(_dataflow_projection(stripped, user_key, project_id, bound=bound), ensure_ascii=False)
 
 
 def _dataflow_projection(stripped: dict, user_key: str, project_id: str, *,
@@ -1400,7 +1399,7 @@ def _fit_projection(projection: dict, nodes_raw: list[dict], bound: int = TOOL_R
 
     def over() -> bool:
         shown = {**projection, "elided": elided} if elided else projection
-        return len(json.dumps(shown, ensure_ascii=False)) > bound
+        return len(json_text.dumps(shown, ensure_ascii=False)) > bound
 
     if over():
         elided.append(agent_text.message("tools.goals-shortened"))
@@ -1522,11 +1521,11 @@ def _execute_node_history_read(spec: dict, target: dict | None, params: dict,
     )
     if not records:
         note = agent_text.message("tools.node-history-none", node_id=repr(node_id))
-        return "ok", json.dumps({"nodeId": node_id, "entries": [], "note": note}, ensure_ascii=False)
+        return "ok", json_text.dumps({"nodeId": node_id, "entries": [], "note": note}, ensure_ascii=False)
     asked = params.get("entryId")
     if asked is None:
         rows = [_history_row(record) for record in records]
-        return "ok", _truncate(json.dumps(
+        return "ok", _truncate(json_text.dumps(
             {"nodeId": node_id, **_cut("entries", rows, _NODE_HISTORY_MAX_ENTRIES)}, ensure_ascii=False,
         ))
     entry_id = _whole_number(asked)
@@ -1541,7 +1540,7 @@ def _execute_node_history_read(spec: dict, target: dict | None, params: dict,
     # An edit whose parent does not hold the code it replaced holds it itself.
     if isinstance(record.get("before"), str):
         payload.update(_cut_text("before", record["before"], _NODE_HISTORY_CODE_MAX_CHARS))
-    return "ok", _truncate(json.dumps(payload, ensure_ascii=False))
+    return "ok", _truncate(json_text.dumps(payload, ensure_ascii=False))
 
 
 def _discovery_service():
@@ -1734,25 +1733,25 @@ def execute_read_tool(
         # package tools below.
         if tool_id == "discovery.sources":
             return "ok", _truncate(
-                json.dumps({"sources": _discovery_source_rows()}, ensure_ascii=False)
+                json_text.dumps({"sources": _discovery_source_rows()}, ensure_ascii=False)
             )
         if tool_id == "discovery.search":
             rows, unavailable = _discovery_search_rows(params)
             payload = {"resources": rows}
             if unavailable:
                 payload["unavailableSources"] = unavailable
-            return "ok", _truncate(json.dumps(payload, ensure_ascii=False))
+            return "ok", _truncate(json_text.dumps(payload, ensure_ascii=False))
         if tool_id == "models.search":
             payload = _cut(
                 "models", _models_search_all(user_key, params),
                 _row_limit(params.get("limit"), _MODELS_SEARCH_MAX_ROWS),
             )
-            return "ok", _truncate(json.dumps(payload, ensure_ascii=False))
+            return "ok", _truncate(json_text.dumps(payload, ensure_ascii=False))
         if tool_id == "examples.read":
             return _execute_examples_read(user_key, project_id, params)
         if tool_id == "packages.catalog":
             rows = _packages_catalog_rows(user_key, project_id, params)
-            return "ok", _truncate(json.dumps(_cut("packages", rows, _PACKAGES_CATALOG_MAX_ROWS), ensure_ascii=False))
+            return "ok", _truncate(json_text.dumps(_cut("packages", rows, _PACKAGES_CATALOG_MAX_ROWS), ensure_ascii=False))
         if tool_id == "packages.resolve":
             return _execute_packages_resolve(user_key, params)
         if tool_id == "scenarios.search":
@@ -1764,7 +1763,7 @@ def execute_read_tool(
             include = params.get("include")
             if isinstance(include, list) and "content" in include:
                 # The pre-dev/67-2 full dump, on request (large; may truncate).
-                return "ok", _truncate(json.dumps(project_agents.strip_agent_state(spec), ensure_ascii=False))
+                return "ok", _truncate(json_text.dumps(project_agents.strip_agent_state(spec), ensure_ascii=False))
             # Fit to the bound by the parts it sheds, never cut.
             return "ok", _graph_text(spec, user_key, project_id, TOOL_RESULT_MAX_CHARS)
         if tool_id == "node.read":
@@ -1775,7 +1774,7 @@ def execute_read_tool(
             node = next((n for n in nodes if isinstance(n, dict) and n.get("id") == node_id), None)
             if node is None:
                 return "error", agent_text.message("tools.node-not-in-spec", node_id=repr(node_id))
-            return "ok", _truncate(json.dumps(node, ensure_ascii=False))
+            return "ok", _truncate(json_text.dumps(node, ensure_ascii=False))
         if tool_id == "node.runtime.read":
             from utk_curio.backend.app.execution import run_text, runtime_journal
 
@@ -1796,7 +1795,7 @@ def execute_read_tool(
             ran = runtime_journal.read_record(user_key, project_id, node_id)
             render = runtime_journal.read_render_record(user_key, project_id, node_id)
             if ran is None and render is None:
-                return "ok", json.dumps(
+                return "ok", json_text.dumps(
                     {"nodeId": node_id, "status": "never-executed"}, ensure_ascii=False
                 )
             text.prepare([ran, render])
@@ -1808,12 +1807,12 @@ def execute_read_tool(
             current_sha = runtime_journal.normalized_code_sha256(str(node.get("content") or ""))
             # Best-effort staleness signal: the run predates the current content.
             record["contentChangedSinceRun"] = bool(executed_sha) and executed_sha != current_sha
-            return "ok", _truncate(json.dumps(record, ensure_ascii=False))
+            return "ok", _truncate(json_text.dumps(record, ensure_ascii=False))
         if tool_id == "node.history.read":
             return _execute_node_history_read(spec, target, params, user_key, project_id)
         if tool_id == "catalog.search":
             rows = _catalog_listing_rows(user_key, project_id, params)
-            return "ok", _truncate(json.dumps(_cut("datasets", rows, _CATALOG_SEARCH_MAX_ROWS), ensure_ascii=False))
+            return "ok", _truncate(json_text.dumps(_cut("datasets", rows, _CATALOG_SEARCH_MAX_ROWS), ensure_ascii=False))
         return "error", agent_text.message("tools.unknown-read-tool", tool_id=repr(tool_id))
     except Exception as exc:  # tool failures are data, never run errors
         return "error", agent_text.message("tools.tool-failed", exc=exc)
@@ -1844,7 +1843,7 @@ def _execute_web_fetch(params: dict) -> tuple[str, str]:
         return "error", f"{agent_text.message("tools.egress-refused")}: {exc}"
     except Exception as exc:
         return "error", agent_text.message("tools.endpoint-unreachable", exc=exc)
-    return "ok", _truncate(json.dumps({
+    return "ok", _truncate(json_text.dumps({
         "url": result.url,
         "finalUrl": result.final_url,
         "status": result.status,
@@ -1922,7 +1921,7 @@ def _execute_web_search(params: dict) -> tuple[str, str]:
             "snippet": keys(str(row.get("snippet") or row.get("content")
                                 or row.get("description") or ""))[:300],
         })
-    return "ok", _truncate(json.dumps({"results": rows}, ensure_ascii=False))
+    return "ok", _truncate(json_text.dumps({"results": rows}, ensure_ascii=False))
 
 
 #: Where ``web.search`` looks when the deployment names no provider.

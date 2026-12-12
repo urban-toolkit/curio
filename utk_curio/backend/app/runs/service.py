@@ -25,7 +25,6 @@ how the step went, and none of its text.
 """
 from __future__ import annotations
 
-import json
 import logging
 import time
 from datetime import datetime, timedelta, timezone
@@ -681,7 +680,7 @@ def _run_thread(
                     if warnings:
                         # The output that could not be installed, as a save
                         # reports it, so the canvas warns as after a save.
-                        runs_repo.update_step(run_id, step.node_id, install_warnings=json.dumps(warnings))
+                        runs_repo.update_step(run_id, step.node_id, install_warnings=json_text.dumps(warnings))
                         payload = {**payload, "installWarnings": warnings}
             elif kind == "run_finished":
                 counted = True
@@ -747,11 +746,11 @@ def _record_step(run_id, step, payload, runtime_journal) -> None:
             code_sha256=runtime_journal.normalized_code_sha256(step.content),
             stdout_tail=payload.get("stdoutTail"),
             stderr_tail=payload.get("stderrTail"),
-            missing_module=json.dumps(reply["missingModule"]) if reply.get("missingModule") else None,
+            missing_module=json_text.dumps(reply["missingModule"]) if reply.get("missingModule") else None,
             reused_made_at=_moment(reused.get("madeAt")),
             # What its run read (``node_exec._what_it_read``), which decides
             # who but its starter reads what it printed; null when not known.
-            reads=json.dumps(reply["reads"]) if isinstance(reply.get("reads"), dict) else None,
+            reads=json_text.dumps(reply["reads"]) if isinstance(reply.get("reads"), dict) else None,
         )
     elif step.role == "missing":
         # What the run says of it: no installed package provides its type.

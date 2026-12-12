@@ -18,10 +18,11 @@ empty, by column and reason. A blank line is not counted.
 """
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass, field
 from typing import Any
+
+from utk_curio.common import json_text
 
 
 @dataclass
@@ -293,6 +294,6 @@ def _as_text(values: list[Any]):
     import pyarrow as pa
 
     return pa.array(
-        [value if value is None or isinstance(value, str) else json.dumps(value) for value in values],
+        [value if value is None or isinstance(value, str) else json_text.dumps(value) for value in values],
         type=pa.string(),
     )

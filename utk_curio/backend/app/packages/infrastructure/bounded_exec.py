@@ -22,7 +22,6 @@ Without a switch each limit is set where it can be.
 
 from __future__ import annotations
 
-import json
 import sys
 from collections.abc import Mapping, Sequence
 
@@ -90,7 +89,7 @@ def bounded_argv(argv: Sequence[str], bounds: Mapping) -> list[str]:
     drop = bounds.get("drop")
     if drop is not None:
         spec["drop"] = [int(drop[0]), int(drop[1])]
-    return [sys.executable, *_PREFIX, json.dumps(spec), *argv]
+    return [sys.executable, *_PREFIX, json_text.dumps(spec), *argv]
 
 
 def bounds_of(argv: Sequence[str]) -> dict | None:

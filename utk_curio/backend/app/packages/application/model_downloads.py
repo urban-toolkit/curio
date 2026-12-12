@@ -29,7 +29,6 @@ what to tell a client about the package it added (:func:`model_package_row`).
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import shutil
@@ -125,13 +124,13 @@ def model_node(node_type: object) -> ModelNode:
     deps = raw.get("dependencies") if isinstance(raw.get("dependencies"), dict) else {}
     declared = raw.get("dataflowCategories")
     return ModelNode(
-        template=json_text.loads(json.dumps(template)),
+        template=json_text.loads(json_text.dumps(template)),
         code=path.read_text(encoding="utf-8"),
         model_id=package_id,
         packages=dict(deps.get("packages") or {}),
         package=folder.name,
         model_type=parsed.model.type,
-        dataflow_categories=json_text.loads(json.dumps(declared)) if isinstance(declared, dict) else {},
+        dataflow_categories=json_text.loads(json_text.dumps(declared)) if isinstance(declared, dict) else {},
     )
 
 
@@ -281,7 +280,7 @@ def _bring(folder: Path, raw: dict, node: ModelNode) -> bool:
     refuses is not."""
     dependencies = dict(raw.get("dependencies") or {})
     dependencies["packages"] = {**node.packages, **dict(dependencies.get("packages") or {})}
-    upgraded = {**raw, "dependencies": dependencies, "templates": [json_text.loads(json.dumps(node.template))]}
+    upgraded = {**raw, "dependencies": dependencies, "templates": [json_text.loads(json_text.dumps(node.template))]}
     try:
         package_manifest_from_dict(upgraded, manifest_path=folder / "manifest.json", dir_name=folder.name)
     except ManifestError as exc:
