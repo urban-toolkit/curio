@@ -58,9 +58,10 @@ the colour its code names and returns the row it derived, as
   409, and the second answers 200 and lists the dataset, which her store
   holds whole, with its index row;
 - an owner's Apply whose dataflow finds no room to list the dataset once its
-  folder is copied answers 409, and her store keeps the copy whole, with its
-  index row, unlisted; her Apply again answers 200 and lists it, from that
-  copy and that row;
+  folder is copied answers 503, in words that say it is in her store but not
+  yet listed, and her store keeps the copy whole, with its index row,
+  unlisted; her Apply again answers 200 and lists it, from that copy and that
+  row;
 - an open whose copy of a dataset cut short in the store cannot be removed
   says why that dataset did not come;
 - unpublishing leaves the publisher's newer output in her store as it is.
@@ -1961,10 +1962,11 @@ def test_an_apply_whose_dataset_cannot_be_listed_keeps_its_whole_copy_in_her_sto
     """bob, invited to edit a dataflow of alice's, asks her to add a table he
     uploaded. Her Apply copies the table's folder into her store, which held
     none, and then the dataflow finds no room to list the table: the Apply
-    answers 409 in words that say why, her dataflow does not list the table,
-    and her store keeps the table's folder whole, with its index row. Her
-    Apply again, once the dataflow has room, answers 200 and lists the
-    table, from the same folder and index row."""
+    answers 503 in words that say the table could not be added now, and why,
+    and that it is in her store but not yet listed in her dataflow, which
+    does not list it, and her store keeps the table's folder whole, with its
+    index row. Her Apply again, once the dataflow has room, answers 200 and
+    lists the table, from the same folder and index row."""
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
     from utk_curio.backend.app.datasets.repositories import index as index_repo
     from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
@@ -2004,8 +2006,10 @@ def test_an_apply_whose_dataset_cannot_be_listed_keeps_its_whole_copy_in_her_sto
                                   headers=auth_headers(alice_sign_in)))
 
     assert listings == [True], "the Apply never came to list the table it copied"
-    assert (applied.status, "could not be added" in applied.said,
-            applied.said.endswith(os.strerror(errno.ENOSPC))) == (409, True, True), applied
+    assert (applied.status, f" could not be added now: {os.strerror(errno.ENOSPC)}." in applied.said,
+            applied.said.endswith(". It is in your store but not yet listed in this dataflow.")) == (
+        503, True, True,
+    ), applied
     assert dataset_id not in _listed_in(alices, flow)
     assert (_output_in(hers), index_repo.get_by_dir(alices, hers.name) is not None) == ((data_file, table), True), (
         "her store lost the folder, or the row, of the table her Apply copied whole"
