@@ -861,10 +861,11 @@ def folders_named_by(project_id: str, names, saved=None) -> Optional[set]:
     too, since a step hands on rows it read (a filter, a join). A saved
     output among them (*saved*, ``{name: {"path"}}`` as a run's saved inputs
     hold them, ``node_exec.resolve_saved_inputs``) names those its data
-    file's record names (``media_records.folders_of_data_file``), kept
-    output or not. None when such a record cannot be read now: which folders
-    those rows name is not known, so the step that read them keeps no output
-    that could leave one out
+    file's record names (``media_records.folders_of_data_file``), and the
+    record an install under way wrote for it, kept output or not. None when
+    such a record cannot be read now: which folders those rows name is not
+    known, so the step that read them keeps no output that could leave one
+    out
     (``test_no_output_is_kept_that_hands_on_a_saved_outputs_rows_while_its_record_cannot_be_read``)."""
     from utk_curio.backend.app.datasets.install import media_records
 
@@ -872,7 +873,7 @@ def folders_named_by(project_id: str, names, saved=None) -> Optional[set]:
     for entry in (saved or {}).values():
         path = entry.get("path") if isinstance(entry, dict) else None
         if path:
-            named = media_records.folders_of_data_file(path)
+            named = media_records.folders_of_data_file(path, held=True)
             if named is None:
                 return None
             found |= named
@@ -977,11 +978,13 @@ LINKS_KEEP_EVERY_FOLDER = (
 
 def _saved_folders(key, sweep) -> set | None:
     """The runs' folders the saved outputs of the account *key* record
-    (``media_records.account_folders``), read through *sweep*; None when it
-    could not read them all, or when a link, or anything else no read
-    follows, is where a dataset's folder or a record of the account's store
-    belongs, as a record there could name any of the account's runs'
-    folders: the removals then keep every one of them, and the log names
+    (``media_records.account_folders``), the records of installs under way
+    among them (*held*), so the folders an install's rows name stay while it
+    goes in, read through *sweep*; None when it could not read them all, or
+    when a link, or anything else no read follows, is where a dataset's
+    folder or a record of the account's store belongs, as a record there
+    could name any of the account's runs' folders: the removals then keep
+    every one of them, and the log names
     each such entry once, in words, so it can be found and removed
     (``media_records.tell_links``,
     ``test_a_link_in_an_accounts_store_keeps_its_runs_folders_and_is_named_once``).
@@ -990,7 +993,7 @@ def _saved_folders(key, sweep) -> set | None:
     from utk_curio.backend.app.datasets.install import media_records
 
     links: list = []
-    folders = media_records.account_folders(key, sweep=sweep, links=links)
+    folders = media_records.account_folders(key, sweep=sweep, links=links, held=True)
     if not links:
         return folders
     media_records.tell_links(key, links, "removals", LINKS_KEEP_EVERY_FOLDER)

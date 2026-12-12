@@ -7,10 +7,12 @@ files go only once the folder names the new one
 ``bundle.install_computed_bundle_for_node``). A file of a name the folder
 holds, a data file or a bundle's part of the old output's name, or a
 bundle's ``bundle.json``, is written under a name of its own beside it, with
-the files named after it (:meth:`Written.beside`), and moved over the old
-one only once the install has succeeded (:meth:`Written.finish`); only then
-are the runs' folders its records name opened to the editors the account
-invited (:meth:`Written.open_once_done`). An install
+the files named after it (:meth:`Written.beside`), and each data file's
+record of the runs' folders its rows name under a name no read that opens
+those folders takes (:meth:`Written.held_back`); each is moved over the old
+one only once the install has succeeded (:meth:`Written.finish`), and only
+then are the runs' folders its records name opened to the editors the
+account invited (:meth:`Written.open_once_done`). An install
 that fails before then, rows that cannot be read now among the reasons
 (``media_records.write_record``, 503), takes back what it made there that the
 folder did not hold (:func:`taken_back_if_it_fails`), so the folder holds the
@@ -36,18 +38,22 @@ class Written:
     """What an install writes in the dataset folder *dest*: each path it
     notes before it writes it that the folder did not hold (:meth:`note`),
     taken back when the install fails (:meth:`take_back`), and each file it
-    writes beside one of a name the folder holds (:meth:`beside`), put in
-    its place once the install has succeeded (:meth:`finish`), with the
-    runs' folders its records name opened then (:meth:`open_once_done`)."""
+    writes beside one of a name the folder holds (:meth:`beside`), and each
+    record (:meth:`held_back`), put in its place once the install has
+    succeeded (:meth:`finish`), with the runs' folders its records name
+    opened then (:meth:`open_once_done`)."""
 
     def __init__(self, dest):
         self.dest = Path(dest)
         #: Each entry noted, by its names below the folder that holds *dest*,
         #: the store's folder of datasets.
         self.made: list[tuple[str, ...]] = []
-        #: Each file written under a name of its own (:meth:`beside`): that
-        #: name, the name it goes to, and what names the files named after it.
-        self.placed: list[tuple[Path, Path, tuple[Callable[[Path], Path], ...]]] = []
+        #: Each move :meth:`finish` makes, in the order the install wrote the
+        #: files: the file written under a name of its own, the name it goes
+        #: to, and whether it is always there; one that is not (a file named
+        #: after a data file, a record of rows that name no run's folder)
+        #: takes the file of the name it goes to away.
+        self.moves: list[tuple[Path, Path, bool]] = []
         #: Each data file with the runs' folders its record names, opened
         #: once the install has succeeded (:meth:`open_once_done`).
         self.to_open: list[tuple[Path, set[str]]] = []
@@ -69,20 +75,39 @@ class Written:
         """Where the install writes the file *path* of the dataset's folder:
         *path* itself when it is new (:meth:`note`); else a name of its own
         beside it, noted, with a dot first and *path*'s name last, so it is
-        read as a file of its kind. No read of the output names it, but the
-        reads of the folder's records read the record named after it
-        (``media_records._records_in``), so the runs' folders its rows name
-        are kept while it goes in. Once the install has succeeded,
-        :meth:`finish` moves it over *path*, and each file a function of
-        *named_after* names after it (``installer._decode_sidecar_path``,
-        ``media_records.record_path``) over the one it names after *path*."""
+        read as a file of its kind, and no read of the output names it. Once
+        the install has succeeded, :meth:`finish` moves it over *path*, and
+        each file a function of *named_after* names after it
+        (``installer._decode_sidecar_path``) over the one it names after
+        *path*."""
         path = Path(path)
         if self.note(path):
             return path
         own = path.with_name(f".{uuid.uuid4().hex[:12]}-{path.name}")
         self.note(own)
-        self.placed.append((own, path, named_after))
+        self.moves += [(own, path, True), *((name(own), name(path), False) for name in named_after)]
         return own
+
+    def held_back(self, path) -> Path:
+        """Where the install writes the record *path* of the runs' folders a
+        data file's rows name (``media_records.write_record``): a name of
+        its own beside it (``media_records.held_path``), noted, which only
+        the reads that keep runs' folders read (``kept._saved_folders``,
+        ``kept.folders_named_by``), so the folders its rows name stay while
+        the install goes in, and no read that opens them to the editors an
+        account invited does (``media_grants._look``), so none opens what an
+        install still under way names, one that fails among them
+        (``test_a_look_while_an_install_is_under_way_opens_nothing_of_it``).
+        Once the install has succeeded, :meth:`finish` moves it over *path*,
+        after the files written before it, or removes *path* when the
+        install wrote none, its rows naming no run's folder."""
+        from utk_curio.backend.app.datasets.install import media_records
+
+        path = Path(path)
+        held = media_records.held_path(path)
+        self.note(held)
+        self.moves.append((held, path, False))
+        return held
 
     def open_once_done(self, path, folders) -> None:
         """Open the runs' folders *folders* the record of the data file
@@ -95,31 +120,31 @@ class Written:
 
     def finish(self) -> None:
         """Once the install has succeeded, move each file :meth:`beside`
-        wrote under a name of its own over the file of the name it goes to,
-        in the order they were written, each before the files named after it
-        (:meth:`beside`'s *named_after*); a file named after the old one
-        that the install did not write for the new one goes. A move that
-        fails stops there, is named in the log and raises: what it has not
-        moved stays under its own name beside the output until the next
-        install of a new output into the folder removes it
-        (``installer.drop_other_files``), and nothing is opened. Then the
-        runs' folders :meth:`open_once_done` was given are opened."""
+        wrote under a name of its own, and each record :meth:`held_back`
+        held, over the file of the name it goes to, in the order they were
+        written, each data file before the files named after it
+        (:meth:`beside`'s *named_after*) and its record; a file named after
+        the old one, or a record, that the install did not write for the new
+        one goes. A move that fails stops there, is named in the log and
+        raises: what it has not moved stays under its own name beside the
+        output until the next install of a new output into the folder
+        removes it (``installer.drop_other_files``), and nothing is opened.
+        Then the runs' folders :meth:`open_once_done` was given are opened."""
         from utk_curio.backend.app.datasets.install import media_grants
 
-        for own, path, named_after in self.placed:
-            for source, target in ((own, path), *((name(own), name(path)) for name in named_after)):
-                try:
-                    if source is own or os.path.lexists(source):
-                        os.replace(source, target)
-                    else:
-                        target.unlink(missing_ok=True)
-                except OSError as exc:
-                    logger.warning(
-                        "An install into %s could not put its %s in place, written as %s: %s. What it has not "
-                        "put in place stays beside the output until the next install of a new output into the "
-                        "folder removes it", self.dest, target.name, source.name, exc,
-                    )
-                    raise
+        for source, target, there in self.moves:
+            try:
+                if there or os.path.lexists(source):
+                    os.replace(source, target)
+                else:
+                    target.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning(
+                    "An install into %s could not put its %s in place, written as %s: %s. What it has not put in "
+                    "place stays beside the output until the next install of a new output into the folder "
+                    "removes it", self.dest, target.name, source.name, exc,
+                )
+                raise
         for path, folders in self.to_open:
             media_grants.open_to_invited_editors(path, folders)
 

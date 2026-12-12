@@ -26,6 +26,14 @@ logger = logging.getLogger(__name__)
 #: What a data file's record of its rows' folders is named after it.
 MEDIA_SIDECAR_SUFFIX = ".media.json"
 
+#: What the name of a file of a dataset's folder that is not in place ends
+#: with: a record an install writes, until the install has succeeded
+#: (:func:`held_path`), and an old file an install keeps beside the output
+#: while it puts the new one in place (``take_back._second_name``). Only the
+#: reads that keep runs' folders read such a record (*held*,
+#: :func:`_records_in`).
+HELD_SUFFIX = ".held"
+
 #: The suffix of a parquet file's decode sidecar, which names its object
 #: columns stored as JSON text (``codec.PARQUET_DECODE_SIDECAR_SUFFIX``).
 _DECODE_SIDECAR_SUFFIX = ".decode.json"
@@ -35,6 +43,15 @@ def record_path(data_path) -> Path:
     """The record of *data_path*'s rows' folders: ``<file>.media.json``."""
     data_path = Path(data_path)
     return data_path.with_name(data_path.name + MEDIA_SIDECAR_SUFFIX)
+
+
+def held_path(record) -> Path:
+    """Where an install writes the record *record* until it has succeeded
+    (``take_back.Written.held_back``): ``.<record's name>.held`` beside it,
+    a dot first, so no ``<stem>.*`` look-up of the files read beside a data
+    file takes it (``files_read_beside``)."""
+    record = Path(record)
+    return record.with_name(f".{record.name}{HELD_SUFFIX}")
 
 
 def _refs_in(value) -> set[tuple]:
@@ -173,10 +190,13 @@ def folders_in_file(data_path) -> set[str]:
     return {kept for _dataset, _file, kept in refs_in_file(data_path, strict=True) if kept}
 
 
-def write_record(data_path) -> set[str]:
+def write_record(data_path, *, at=None) -> set[str]:
     """Record beside the data file *data_path* the runs' folders its rows
-    name (:func:`folders_in_file`), or remove its record when they name
-    none; the folders. Rows that cannot be read now raise
+    name (:func:`folders_in_file`), in the file *at*, its record
+    (:func:`record_path`) when none is given, or remove that file when they
+    name none; the folders. An install writes it where no read that opens
+    runs' folders looks until the install has succeeded (*at*,
+    ``take_back.Written.held_back``). Rows that cannot be read now raise
     ``reads.ReadRefused``, 503 (:func:`refs_in_file`), before the record is
     written or removed, so the record it has stays, and the install that
     writes it keeps nothing: the output its dataset held stays, with its
@@ -190,7 +210,7 @@ def write_record(data_path) -> set[str]:
     from utk_curio.backend.app.datasets.install.installer import write_whole
 
     folders = folders_in_file(data_path)
-    record = record_path(data_path)
+    record = record_path(data_path) if at is None else Path(at)
     if not folders:
         record.unlink(missing_ok=True)
         return folders
@@ -232,19 +252,22 @@ def recorded_folders(folder, *, sweep=None) -> set[str] | None:
     return found if _records_under(sweep, folder, found) else None
 
 
-def folders_of_data_file(data_path, *, sweep=None, links=None) -> set[str] | None:
+def folders_of_data_file(data_path, *, sweep=None, links=None, held=False) -> set[str] | None:
     """The runs' folders a saved output's data file *data_path* records, the
     file a run reads it from (``node_exec.resolve_saved_inputs``): its own
     record, looked up and read by descriptor without following a link
     (``exec_folders.Sweep.status``, ``exec_folders.Sweep.read``) in the
-    folder that holds the file, opened by its path; for a bundle
-    (``bundle.json``), every record of its dataset's folder, two levels up,
-    where its parts are, every level down (:func:`_records_under`). Each
-    read through *sweep* (``exec_folders.Sweep``, one of its own when none
-    is given). None when it could not read the record, which *sweep* counts,
-    or the bundle's dataset's folder whole (:func:`_records_under`): which
-    folders the output's rows name is not known, so no output that hands
-    its rows on is kept (``kept.folders_named_by``,
+    folder that holds the file, opened by its path, and with *held* the
+    record an install under way wrote for it too (:func:`held_path`), as
+    the reads that keep runs' folders read them (``kept.folders_named_by``);
+    for a bundle (``bundle.json``), every record of its dataset's folder,
+    two levels up, where its parts are, every level down
+    (:func:`_records_under`, with *held*). Each read through *sweep*
+    (``exec_folders.Sweep``, one of its own when none is given). None when
+    it could not read a record, which *sweep* counts, or the bundle's
+    dataset's folder whole (:func:`_records_under`): which folders the
+    output's rows name is not known, so no output that hands its rows on is
+    kept (``kept.folders_named_by``,
     ``test_no_output_is_kept_that_hands_on_a_saved_outputs_rows_while_its_record_cannot_be_read``),
     and an invited editor's read that looks for it answers that the file
     cannot be opened now when no record read names the file's folder
@@ -256,23 +279,26 @@ def folders_of_data_file(data_path, *, sweep=None, links=None) -> set[str] | Non
 
     sweep = exec_folders.Sweep() if sweep is None else sweep
     path = Path(data_path)
+    found: set[str] = set()
     if path.name == "bundle.json":
-        found: set[str] = set()
-        return found if _records_under(sweep, path.parent.parent, found, links) else None
+        return found if _records_under(sweep, path.parent.parent, found, links, held) else None
     folder = sweep.opened(exec_folders.open_base, path.parent)
     if not folder:
         return set() if folder is exec_folders.GONE else None
     record = record_path(path)
     with folder:
-        status = sweep.status(folder, record.name)
-        if status and not stat.S_ISREG(status.st_mode):
-            return set() if _not_followed(links, folder.at(record.name)) else None
-        text = sweep.read(folder, record.name) if status else status
-    if text is exec_folders.GONE:
-        return set()  # no record: its rows name no run's folder
-    if text is exec_folders.NOT_READ:
-        return None
-    return _named_in(text, record)
+        for name in (record.name, held_path(record).name) if held else (record.name,):
+            status = sweep.status(folder, name)
+            if status and not stat.S_ISREG(status.st_mode):
+                if not _not_followed(links, folder.at(name)):
+                    return None
+                continue
+            text = sweep.read(folder, name) if status else status
+            if text is exec_folders.NOT_READ:
+                return None
+            if text is not exec_folders.GONE:  # gone: no record, its rows name no run's folder
+                found |= _named_in(text, record.with_name(name))
+    return found
 
 
 def _not_followed(links, where) -> bool:
@@ -324,14 +350,14 @@ def tell_links(key, links, reader: str, outcome: str) -> None:
         )
 
 
-def _records_under(sweep, path, found: set, links=None) -> bool:
+def _records_under(sweep, path, found: set, links=None, held=False) -> bool:
     """Add to *found* the runs' folders the records in the folder *path*, a
     dataset's folder, name, every level down, the folder opened by its path
     through *sweep* (``exec_folders.Sweep``). Whether it read every record
-    there (:func:`_records_in`, which takes *links*): so too when no folder
-    has the path, and not when *sweep* counted something it could not read
-    on the way, the folder itself, a listing of a folder in it or an entry's
-    status among it."""
+    there (:func:`_records_in`, which takes *links* and *held*): so too when
+    no folder has the path, and not when *sweep* counted something it could
+    not read on the way, the folder itself, a listing of a folder in it or
+    an entry's status among it."""
     from utk_curio.sandbox.isolation import exec_folders
 
     before = sweep.unread[0]
@@ -339,11 +365,11 @@ def _records_under(sweep, path, found: set, links=None) -> bool:
     if not folder:
         return folder is exec_folders.GONE
     with folder:
-        whole = _records_in(sweep, folder, found, links)
+        whole = _records_in(sweep, folder, found, links, held)
     return whole and sweep.unread[0] == before
 
 
-def account_folders(user_key: str, *, sweep=None, links=None) -> set[str] | None:
+def account_folders(user_key: str, *, sweep=None, links=None, held=False) -> set[str] | None:
     """The runs' folders the datasets of the account *user_key* name: the
     records of every dataset of its store, its saved outputs and its copies
     of another account's (an added published dataset, Save a copy, an Apply
@@ -359,8 +385,13 @@ def account_folders(user_key: str, *, sweep=None, links=None) -> set[str] | None
     read follows where a dataset's folder or a record belongs goes there
     instead, and the read goes on (:func:`_not_followed`): that look names
     it and opens the rest
-    (``test_a_link_in_an_accounts_store_holds_no_account_and_the_look_opens_the_rest``)."""
-    return _store_folders(user_key, "", sweep, links)
+    (``test_a_link_in_an_accounts_store_holds_no_account_and_the_look_opens_the_rest``).
+    With *held*, the records of installs under way too (:func:`held_path`),
+    as the removals read them, so the folders an install's rows name stay
+    while it goes in; the look reads none, so it opens nothing an install
+    still under way names, a failed one among them
+    (``test_a_look_while_an_install_is_under_way_opens_nothing_of_it``)."""
+    return _store_folders(user_key, "", sweep, links, held)
 
 
 def dataflow_folders(user_key: str, dataflow_id: str, *, sweep=None, links=None) -> set[str] | None:
@@ -381,16 +412,16 @@ def dataflow_folders(user_key: str, dataflow_id: str, *, sweep=None, links=None)
     return _store_folders(user_key, f"computed.{sanitize_node_id_segment(str(dataflow_id))}.", sweep, links)
 
 
-def _store_folders(user_key: str, prefix: str, sweep, links=None) -> set[str] | None:
+def _store_folders(user_key: str, prefix: str, sweep, links=None, held=False) -> set[str] | None:
     """The runs' folders the records of the datasets of the store *user_key*
     whose folders' names start with *prefix* name. Read by descriptor,
     following no link, through *sweep* (``exec_folders.Sweep``, one of its
     own when none is given): the folder of the accounts' stores, the store's
     folder of datasets, each dataset's folder every level down
-    (:func:`_records_in`) and each record. None when it could not read one
-    of those, which *sweep* counts, or found a link where one of them
-    belongs, or anything else no read follows; with *links*, a list, what no
-    read follows goes there instead, and the read goes on
+    (:func:`_records_in`, with *held*) and each record. None when it could
+    not read one of those, which *sweep* counts, or found a link where one
+    of them belongs, or anything else no read follows; with *links*, a
+    list, what no read follows goes there instead, and the read goes on
     (:func:`_not_followed`). A record that does not read as a record names
     none, and the log says so. No folder for a key that names no account's
     store, nor for a store with no datasets."""
@@ -435,16 +466,18 @@ def _store_folders(user_key: str, prefix: str, sweep, links=None) -> set[str] | 
                 whole = (sweep.unread[0] == unread and _not_followed(links, datasets.at(name))) and whole
                 continue
             with folder:
-                whole = _records_in(sweep, folder, found, links) and whole
+                whole = _records_in(sweep, folder, found, links, held) and whole
     return found if whole and sweep.unread[0] == before else None
 
 
-def _records_in(sweep, folder, found: set, links=None) -> bool:
+def _records_in(sweep, folder, found: set, links=None, held=False) -> bool:
     """Add to *found* the runs' folders the records in *folder*, a dataset's
     folder or one in it, open by descriptor, name, every level down: each
     entry listed with its status, each folder reached and each record read
-    by *sweep* (``exec_folders.Sweep``), one entry at a time. Whether it
-    read every record there: not when it could not read a folder or a
+    by *sweep* (``exec_folders.Sweep``), one entry at a time. A record not
+    in place, an install's until it has succeeded or an old one an install
+    keeps beside the output (:data:`HELD_SUFFIX`), only with *held*. Whether
+    it read every record there: not when it could not read a folder or a
     record in it, which *sweep* counts, nor when it found a link in it, a
     record that is not a regular file, or a folder no walk takes (on
     another filesystem, too deep), any of which may lead to one; with
@@ -465,10 +498,10 @@ def _records_in(sweep, folder, found: set, links=None) -> bool:
                 whole = (sweep.unread[0] == unread and _not_followed(links, folder.at(name))) and whole
                 continue
             with inner:
-                whole = _records_in(sweep, inner, found, links) and whole
+                whole = _records_in(sweep, inner, found, links, held) and whole
         elif stat.S_ISLNK(status.st_mode):
             whole = _not_followed(links, folder.at(name)) and whole  # what it leads to is not read
-        elif name.endswith(MEDIA_SIDECAR_SUFFIX):
+        elif name.endswith(MEDIA_SIDECAR_SUFFIX) or (held and name.endswith(MEDIA_SIDECAR_SUFFIX + HELD_SUFFIX)):
             if not stat.S_ISREG(status.st_mode):
                 whole = _not_followed(links, folder.at(name)) and whole
                 continue

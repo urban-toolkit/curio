@@ -524,16 +524,17 @@ def install_computed_bundle_for_node(
     # back what it wrote that the folder did not hold (``take_back``,
     # test_an_install_that_fails_takes_back_the_parts_it_wrote). A part of
     # the old bundle's name, in the folder a held bundle of the same artifact
-    # names, and the bundle.json are written under names of their own and
-    # moved over the old ones once the install has succeeded
-    # (``take_back.Written.beside``,
+    # names, and the bundle.json are written under names of their own, and
+    # each part's record under a name no look reads, and moved over the old
+    # ones once the install has succeeded (``take_back.Written.beside``,
+    # ``take_back.Written.held_back``,
     # test_a_bundle_whose_manifest_fails_keeps_the_old_bundle_as_it_was).
     with output_install_lock(dest):
         parts_dir = dest / "data" / "parts" / parts_folder
         with taken_back_if_it_fails(dest) as written:
             for part, filename in part_files:
                 part_file = parts_dir / filename
-                dest_file = written.beside(part_file, _decode_sidecar_path, media_records.record_path)
+                dest_file = written.beside(part_file, _decode_sidecar_path)
                 source = part.source_path
 
                 if source is not None and source.is_file():
@@ -566,8 +567,8 @@ def install_computed_bundle_for_node(
                         indent=2,
                     )
                     write_whole(dest_file, lambda f: f.write_text(placeholder, encoding="utf-8"))
-                written.note(media_records.record_path(dest_file))
-                written.open_once_done(part_file, media_records.write_record(dest_file))
+                record = written.held_back(media_records.record_path(part_file))
+                written.open_once_done(part_file, media_records.write_record(dest_file, at=record))
 
             bundle_path = dest / "data" / "bundle.json"
             bundle_text = json.dumps(bundle_spec, indent=2)

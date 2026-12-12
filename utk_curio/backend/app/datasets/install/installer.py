@@ -794,13 +794,16 @@ def install_computed_file_for_node(
     # what it wrote that the folder did not hold (``take_back``,
     # test_an_install_refused_as_its_rows_cannot_be_read_takes_back_what_it_wrote).
     # A data file of the old output's name is written under a name of its
-    # own, with its sidecar and record, and moved over the old one's once the
-    # install has succeeded (``take_back.Written.beside``,
-    # test_an_install_that_fails_at_each_step_keeps_the_old_output_of_its_name_as_it_was).
+    # own, with its sidecar, and moved over the old one's once the install
+    # has succeeded (``take_back.Written.beside``,
+    # test_an_install_that_fails_at_each_step_keeps_the_old_output_of_its_name_as_it_was),
+    # and its record goes into place then, so no look opens what an install
+    # still under way names (``take_back.Written.held_back``,
+    # test_a_look_while_an_install_is_under_way_opens_nothing_of_it).
     with output_install_lock(dest):
         data_path = dest / data_file
         with taken_back_if_it_fails(dest) as written:
-            target = written.beside(data_path, _decode_sidecar_path, media_records.record_path)
+            target = written.beside(data_path, _decode_sidecar_path)
             if source_path is not None:
                 write_whole(target, lambda partial: _link_or_copy(source_path, partial))
             else:
@@ -808,8 +811,8 @@ def install_computed_file_for_node(
             written.note(_decode_sidecar_path(target))
             write_decode_sidecar(target, decode_sidecar)
             # Read with its decode sidecar, which names its columns of JSON.
-            written.note(media_records.record_path(target))
-            written.open_once_done(data_path, media_records.write_record(target))
+            record = written.held_back(media_records.record_path(data_path))
+            written.open_once_done(data_path, media_records.write_record(target, at=record))
 
             replace_manifest(manifest_obj, dest)
         try:

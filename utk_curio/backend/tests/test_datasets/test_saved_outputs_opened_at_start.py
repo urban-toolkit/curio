@@ -137,11 +137,11 @@ def _rows_naming(run) -> bytes:
     return json.dumps([{"frame": url}]).encode()
 
 
-def _install(output, rows, folder):
+def _install(output, rows, folder, label="rows"):
     """Install *rows* as 41's output of the node ``later`` of the dataflow
     ``flow``, as a play saves it: a table, or the one part of a bundle,
-    whose source is written in *folder*. The data file whose record names
-    the folders its rows name."""
+    labelled *label*, whose source is written in *folder*. The data file
+    whose record names the folders its rows name."""
     from utk_curio.backend.app.common.user_storage import users_base
     from utk_curio.backend.app.datasets.install import bundle, installer
 
@@ -153,7 +153,7 @@ def _install(output, rows, folder):
     source.write_bytes(rows)
     parent = "1765400000000_0123abcd"
     bundle.install_computed_bundle_for_node(
-        "41", [bundle.BundlePart(0, f"{parent}_0", "dict", "json", "rows", source)],
+        "41", [bundle.BundlePart(0, f"{parent}_0", "dict", "json", label, source)],
         node_id="later", parent_artifact_id=parent, dataflow_id="flow",
     )
     return dest / "data" / "parts" / parent / "00_dict.json"
