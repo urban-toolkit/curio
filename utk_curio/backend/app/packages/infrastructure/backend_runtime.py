@@ -379,6 +379,14 @@ def dep_destinations_raw(manifest: Mapping[str, Any]) -> tuple[str, str]:
     )
 
 
+def builds_an_overlay(manifest) -> bool:
+    """Whether a provision of the copy the TYPED *manifest* describes may
+    build its package a dependency overlay: it declares libraries, and they
+    go to an overlay (:func:`dep_destinations`). A provision builds none for
+    a copy that declares none (``provisioning.provision_python_deps``)."""
+    return bool(manifest.python_deps) and dep_destinations(manifest)[0] in ("overlay", "both")
+
+
 def build_overlay(user_key: str, dir_name: str, deps: dict,
                   on_line=None) -> dict[str, Any]:
     """dev/97: wipe-and-rebuild the package's dependency overlay via the ONE

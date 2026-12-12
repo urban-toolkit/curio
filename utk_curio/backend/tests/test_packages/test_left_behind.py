@@ -210,13 +210,21 @@ _HOLDS = frozenset({
 })
 #: What writes the record of what a take-back left.
 _WRITERS = frozenset({"note_libraries", "note_overlay"})
-#: The removals whose hold is taken before they change anything, by module,
-#: function and the holds their ``try`` takes: when it cannot be taken, what
-#: the hold guards stays whole for a later removal.
-_KEPT_WHOLE = {
-    ("application/guest_packages.py", "_take_off", frozenset({"holding_for_a_take_back"})),
-    ("application/prune.py", "prune_unreferenced_packages", frozenset({"holding_for_a_take_back"})),
-    ("application/prune.py", "prune_unreferenced_packages", frozenset({"holding_the_overlay"})),
+#: Each ``try`` of the feature that takes such a hold and has a handler that
+#: goes on, by module, function and the holds it takes, with why that leaves
+#: nothing behind for good.
+_LISTED = {
+    ("application/guest_packages.py", "_take_off", frozenset({"holding_for_a_take_back"})):
+        "a removal that takes its hold before it changes anything: when it cannot be taken, the copy, its "
+        "libraries and its defaults entry stay for the next start's take-off",
+    ("application/prune.py", "prune_unreferenced_packages", frozenset({"holding_for_a_take_back"})):
+        "a removal that takes its hold before it changes anything: the candidates with libraries stay whole "
+        "for a later removal, and those with none have nothing to take back",
+    ("application/prune.py", "prune_unreferenced_packages", frozenset({"holding_the_overlay"})):
+        "a removal that takes its hold before it changes anything: the candidate stays whole for a later removal",
+    ("application/store_install.py", "hold_the_overlay_for_its_new_copy", frozenset({"holding_tree"})):
+        "a hold taken for a new copy before its swap: the copy goes in place without it, and the take-back after "
+        "the swap meets the same lock and records the overlay (backend_runtime.take_back_overlay)",
 }
 #: The take-backs the record names as its reach, and the writer each calls.
 _THE_REACH = {
@@ -250,10 +258,10 @@ def _calls(statements) -> set[str]:
 class TestEveryHoldATakeBackCannotTake:
     """The guard: in the packages feature, each ``try`` that takes a hold a
     take-back takes either raises from each handler, or writes the record of
-    what a take-back left (``note_libraries``, ``note_overlay``), or is a
-    removal that takes it before it changes anything (:data:`_KEPT_WHOLE`).
-    A handler that logs a lock it could not take and goes on leaves what it
-    would take back behind for good."""
+    what a take-back left (``note_libraries``, ``note_overlay``), or is one
+    listed with why it leaves nothing behind (:data:`_LISTED`). A handler
+    that logs a lock it could not take and goes on leaves what it would take
+    back behind for good."""
 
     def test_no_handler_logs_and_goes_on(self):
         from utk_curio.backend.app import packages
@@ -274,7 +282,7 @@ class TestEveryHoldATakeBackCannotTake:
                         writes = _calls(handler.body) & _WRITERS
                         written.setdefault((module, function.name), set()).update(writes)
                         raises = any(isinstance(each, ast.Raise) for each in _own(handler.body))
-                        if not (raises or writes or (module, function.name, frozenset(holds)) in _KEPT_WHOLE):
+                        if not (raises or writes or (module, function.name, frozenset(holds)) in _LISTED):
                             silent.append(f"{module}:{handler.lineno} {function.name} ({sorted(holds)})")
 
         assert not silent, (
