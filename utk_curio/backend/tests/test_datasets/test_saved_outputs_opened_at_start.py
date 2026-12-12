@@ -426,6 +426,33 @@ def test_a_link_in_an_accounts_store_holds_no_account_and_the_look_opens_the_res
     assert "The store of the account 41 holds 1 link(s)" in caplog.text, caplog.text
 
 
+#: More links than one line of the log names (``media_records.NAMED_LINKS``).
+LINKS = 25
+
+
+def test_a_look_names_each_link_in_an_accounts_store_however_many(saved_before, tmp_path, caplog):
+    """An account's folder is its own, with a run's folder its saved outputs
+    record, and more links than one line of the log names where other
+    datasets' folders of its store belong. The start's look opens the run's
+    folder and names each link once, over as many lines as it takes."""
+    from utk_curio.backend.app.common.user_storage import users_base
+    from utk_curio.backend.app.datasets.install import media_grants, media_records
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    links = [users_base() / "41" / "datasets" / f"computed.flow.other{index:02d}@1" for index in range(LINKS)]
+    for link in links:
+        link.symlink_to(elsewhere, target_is_directory=True)
+
+    with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        assert media_grants.open_saved_outputs(wait=0) is True
+
+    assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert _accounts_in_the_mark() == ["41"]
+    assert [caplog.text.count(str(link)) for link in links] == [1] * LINKS, caplog.text
+    assert LINKS > media_records.NAMED_LINKS
+
+
 def test_an_accounts_folder_that_is_a_link_is_named_once_and_nothing_is_opened_through_it(saved_before, tmp_path,
                                                                                          caplog):
     """Two accounts' saved outputs each record a run's folder. The first's

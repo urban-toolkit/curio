@@ -307,20 +307,21 @@ def tell_links(key, links, reader: str, outcome: str) -> None:
     """Name in the log, once each for *reader*, with how many, what no read
     follows that a read of the records of the store of the account *key*
     found where a dataset's folder or a record belongs (*links*,
-    :func:`account_folders`), then *outcome*, in words, what *reader* does
-    while it is there: so an operator can find it and remove it. The look
-    that opens the runs' folders (``media_grants._look``) and the removals
-    of runs' folders (``kept._saved_folders``) name them so."""
+    :func:`account_folders`), at most :data:`NAMED_LINKS` on a line, on as
+    many lines as it takes, each line then *outcome*, in words, what
+    *reader* does while it is there: so an operator can find each one and
+    remove it
+    (``test_a_look_names_each_link_in_an_accounts_store_however_many``). The
+    look that opens the runs' folders (``media_grants._look``) and the
+    removals of runs' folders (``kept._saved_folders``) name them so."""
     with _telling:
         new = sorted(where for where in {str(where) for where in links} if (reader, key, where) not in _told_links)
         _told_links.update((reader, key, where) for where in new)
-    if not new:
-        return
-    more = f" and {len(new) - NAMED_LINKS} more" if len(new) > NAMED_LINKS else ""
-    logger.warning(
-        "The store of the account %s holds %d link(s), or other entries no read follows, where a dataset's "
-        "folder or a record belongs: %s%s. %s", key, len(new), ", ".join(new[:NAMED_LINKS]), more, outcome,
-    )
+    for first in range(0, len(new), NAMED_LINKS):
+        logger.warning(
+            "The store of the account %s holds %d link(s), or other entries no read follows, where a dataset's "
+            "folder or a record belongs: %s. %s", key, len(new), ", ".join(new[first:first + NAMED_LINKS]), outcome,
+        )
 
 
 def _records_under(sweep, path, found: set, links=None) -> bool:
