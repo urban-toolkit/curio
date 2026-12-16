@@ -169,10 +169,12 @@ def _written_now(title: str, *, kept: str | None = None):
     number or in SQLite's words (``extensions.not_written_now``), as a
     read's write that cannot be made now is refused, then *kept*, where
     given: what the add keeps. The install of an output keeps nothing
-    (``installer._taken_back_if_it_fails``); the write of the dataflow's list
-    keeps the dataset in the store (:data:`_KEPT_UNLISTED`), or a layer
-    group's layers (:data:`_KEPT_LAYERS_UNLISTED`). The dataflow's row,
-    written after its list, is :func:`_row_written_now`'s
+    (``take_back.taken_back_if_it_fails``, and
+    ``installer._taken_back_if_it_fails`` where the folder holds the output
+    already); the write of the dataflow's list keeps the dataset in the
+    store (:data:`_KEPT_UNLISTED`), or a layer group's layers
+    (:data:`_KEPT_LAYERS_UNLISTED`). The dataflow's row, written after its
+    list, is :func:`_row_written_now`'s
     (``projects.services.RowNotWrittenNow``), and any other error is raised
     as it is."""
     from utk_curio.backend.app.projects.services import RowNotWrittenNow
@@ -1289,8 +1291,9 @@ class CatalogMutations:
                         # file it comes from: for a store artifact, which keeps
                         # a frame's decode in its row, the row's. The install
                         # writes it beside its copy under the folder's install
-                        # lock, and a write it cannot make now refuses the
-                        # Install with 503 (``_written_now``).
+                        # lock, so the record of the runs' folders its rows
+                        # name reads them as JSON, and a write it cannot make
+                        # now refuses the Install with 503 (``_written_now``).
                         with _written_now(named):
                             result = install_computed_file(
                                 user_key, file_bytes, data_path.name, fmt,
@@ -2610,7 +2613,9 @@ class CatalogMutations:
         #    file behind (common on Windows) while reporting nothing, which
         #    used to surface as a hardcoded success and a reappearing row (#173).
         #    A saved output's records of the runs' folders its rows name are
-        #    read first: the folders go with it once nothing else names them.
+        #    read first: the folders go with it once nothing else names them,
+        #    or wait for the sweep of old runs' folders when its records cannot
+        #    all be read now, as the log says.
         #    All of it under the install lock of each of its folders, which an
         #    install or an unpublish of the dataset into her store holds while
         #    it makes, replaces or puts back the folder: each such action ends
@@ -2620,7 +2625,8 @@ class CatalogMutations:
 
         deleted_any = False
         failed_dirs: list[str] = []
-        recorded: set[str] = set()
+        # None once a record cannot be read: which folders they name is not known.
+        recorded: set[str] | None = set()
         own = [dataset_root for dataset_root in list_user_datasets(user_key)
                if dataset_root.name.split("@")[0] == dataset_id or dataset_root.name == dataset_id]
         with contextlib.ExitStack() as held:
@@ -2634,7 +2640,8 @@ class CatalogMutations:
                 failed_dirs = [dataset_root.name for dataset_root in own]
             else:
                 for dataset_root in own:
-                    recorded |= media_records.recorded_folders(dataset_root)
+                    named = media_records.recorded_folders(dataset_root)
+                    recorded = None if named is None or recorded is None else recorded | named
                     shutil.rmtree(dataset_root, ignore_errors=True)
                     if dataset_root.exists():
                         # One retry for transient locks, then report honestly.
@@ -2686,12 +2693,20 @@ class CatalogMutations:
             # The runs' folders it recorded, once no kept output and no other
             # saved output of the account names them: a play of a canvas not
             # saved yet kept no output, so its saved output alone named them.
+            # When its records could not all be read, those folders are left
+            # to the sweep of old runs' folders (``kept.sweep_kept_media``).
             from utk_curio.backend.app.runs import kept
 
-            try:
-                kept.forget_unnamed_media(user_key, recorded)
-            except Exception:  # noqa: BLE001 - the dataset itself is gone
-                logger.warning("Could not remove the runs' folders %s recorded", dataset_id, exc_info=True)
+            if recorded is None:
+                logger.warning(
+                    "The runs' folders %s recorded are left to the sweep of old runs' folders: its records could "
+                    "not all be read now", dataset_id,
+                )
+            else:
+                try:
+                    kept.forget_unnamed_media(user_key, recorded)
+                except Exception:  # noqa: BLE001 - the dataset itself is gone
+                    logger.warning("Could not remove the runs' folders %s recorded", dataset_id, exc_info=True)
 
         if not deleted_any and not failed_dirs and not removed_from and not unpublished:
             raise DatasetCatalogError(

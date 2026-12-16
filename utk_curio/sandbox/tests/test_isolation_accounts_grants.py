@@ -3,8 +3,9 @@ it invited.
 
 Where each account runs as a system account of its own
 (``isolation/accounts.py``), a file a run derives in its run's folder is its
-account's alone. Once a saved output records that folder
-(``media_records.write_record``), the runs of an editor the account invited
+account's alone. Once the install of a saved output that records that folder
+has succeeded (``media_records.write_record``,
+``take_back.Written.open_once_done``), the runs of an editor the account invited
 read the file by its name and list none of its folders, and a run of an
 account it did not invite still cannot read it. Checked on Linux as the CI
 image starts the sandbox (``test_isolation_accounts.two_accounts``).
@@ -40,9 +41,12 @@ def _saved_by_the_owner(accounts, monkeypatch) -> set:
     """Save an output of 41's whose rows name a file of the run's folder
     :data:`RUN`, recorded as an install records it, the read of its rows
     made for 41 and answered by the sandbox's own route in this process
-    (``sandbox_reads.answered_here``); the folders the record names."""
+    (``sandbox_reads.answered_here``), and opened as it opens them once it
+    has succeeded (``take_back.taken_back_if_it_fails``); the folders the
+    record names."""
     from utk_curio.backend.app.common.user_storage import users_base
     from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.datasets.install.take_back import taken_back_if_it_fails
     from utk_curio.backend.tests._support import sandbox_reads
 
     monkeypatch.setenv("CURIO_STATE_DIR", str(accounts.base / "state"))
@@ -51,7 +55,10 @@ def _saved_by_the_owner(accounts, monkeypatch) -> set:
     data.parent.mkdir(parents=True)
     url = f"/api/datasets/ds-1/media/0123456789abcdef@1000?variant=original&kept={RUN}"
     data.write_text(json.dumps([{"frame": url}]))
-    return media_records.write_record(data, account="41")
+    with taken_back_if_it_fails(data.parents[1]) as written:
+        folders = media_records.write_record(data, account="41")
+        written.open_once_done(data, folders)
+    return folders
 
 
 def test_an_editors_run_reads_the_files_the_owners_saved_output_names(two_accounts, monkeypatch):

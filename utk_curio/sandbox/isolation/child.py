@@ -60,6 +60,7 @@ import json
 import os
 import sys
 
+from utk_curio.common.node_code_environment import duckdb_spills_in
 from utk_curio.common.redaction import redact_cut, redact_lines
 from utk_curio.sandbox.isolation import node_cgroups, seccomp_filter
 from utk_curio.sandbox.util import input_names
@@ -1075,6 +1076,11 @@ def main(request, namespace_factory, *, uid=None, gid=None, require_seccomp=Fals
             groups=groups,
         )
         point_numba_at_scratch(scratch_dir)
+        if not isinstance(request.get("read"), dict):
+            # Each DuckDB database node code opens spills in a folder of its
+            # own in this run's scratch directory, which this account can
+            # write, the working folder unchanged.
+            duckdb_spills_in(scratch_dir)
     except BaseException:
         import traceback
         with contextlib.suppress(Exception):

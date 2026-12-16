@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import threading
 
 import pytest
 
@@ -1283,15 +1284,100 @@ class TestRemovingAPackageTheStoreDoesNotHold:
             f"the 404 for {dir_name}, which the store does not hold, left a lock's file of its overlay")
 
 
+def _the_lock_file_of_the_overlay_of(user_key: str, dir_name: str):
+    """Where the lock's file of the dependency overlay of the account
+    *user_key*'s package *dir_name* belongs, in pip's own folder
+    (``pip_runner._pip_state``), which this makes no more than the file."""
+    import hashlib
+
+    from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+    overlay = rt.overlay_dir_for(user_key, dir_name)
+    name = hashlib.sha256(str(overlay.resolve()).encode("utf-8")).hexdigest()[:32]
+    return pip_runner._pip_state(create=False) / f"{name}.lock"
+
+
+class TestARemovalOfAPackageWithNoOverlay:
+    """A package with no backend part has no dependency overlay, and no
+    build of one ever took its lock. Its removal took that lock all the same
+    (``backend_runtime.holding_the_overlay``, ``take_back_overlay``), so each
+    package removed left a lock's file in pip's own folder for an overlay
+    that never was. It now holds nothing there
+    (``backend_runtime._no_overlay_to_hold``)."""
+
+    def test_remove_from_account_leaves_no_lock_file_of_its_overlay(
+        self, in_process, launch_tree, install_package, manifest_dict,
+    ):
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        manifest = install_package("7", manifest_dict("ai.test.no-overlay")).manifest
+
+        store_install.remove_package("7", manifest.dir_name)
+
+        assert not package_dir("7", manifest.dir_name).exists()
+        assert not os.path.lexists(_the_lock_file_of_the_overlay_of("7", manifest.dir_name)), (
+            f"Remove from account of {manifest.dir_name}, which has no overlay, left a lock's file of one")
+
+    def test_a_prune_leaves_no_lock_file_of_its_overlay(
+        self, in_process, launch_tree, install_package, manifest_dict, client, user_and_token,
+    ):
+        from utk_curio.backend.app.packages.application import prune
+
+        user_key, _token = _the_account_of(user_and_token)
+        manifest = install_package(user_key, manifest_dict("ai.test.no-overlay")).manifest
+
+        result = prune.prune_unreferenced_packages(user_key, [manifest.dir_name])
+
+        assert result["pruned"] == {manifest.dir_name}, result
+        assert not os.path.lexists(_the_lock_file_of_the_overlay_of(user_key, manifest.dir_name)), (
+            f"the prune of {manifest.dir_name}, which has no overlay, left a lock's file of one")
+
+    def test_a_guest_packages_take_off_leaves_no_lock_file_of_its_overlay(
+        self, in_process, launch_tree, install_package, manifest_dict,
+    ):
+        from utk_curio.backend.app.packages.application import guest_packages
+        from utk_curio.backend.app.packages.repositories import guest_record
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        manifest = install_package("guest", manifest_dict("ai.test.no-overlay")).manifest
+
+        left = guest_packages._take_off("guest", {manifest.dir_name: guest_record.GivenPackage(store=True)})
+
+        assert left == {}
+        assert not package_dir("guest", manifest.dir_name).exists()
+        assert not os.path.lexists(_the_lock_file_of_the_overlay_of("guest", manifest.dir_name)), (
+            f"the take-off of {manifest.dir_name}, which has no overlay, left a lock's file of one")
+
+    def test_the_next_start_takes_the_entry_of_an_overlay_that_is_gone_out_of_the_record(
+        self, in_process, tmp_curio, launch_tree,
+    ):
+        """The record names an overlay that is no longer there, and no lock's
+        file of it is: the start's take-back takes its entry out, and takes
+        no lock (``libraries.take_back_what_was_left``)."""
+        from utk_curio.backend.app.packages.repositories import left_behind
+
+        dir_name = "ai.test.no-overlay@1"
+        left_behind.note_overlay("7", dir_name)
+
+        libraries.take_back_what_was_left()
+
+        assert left_behind.overlays_left() == {}, "the start kept the entry of an overlay that is gone"
+        assert not os.path.lexists(_the_lock_file_of_the_overlay_of("7", dir_name)), (
+            f"the start's take-back of the overlay of {dir_name}, which is not there, left a lock's file of it")
+
+
 class TestAnOverlayAnAddsTakeBackLeft:
     """An add from the catalog copies first the packages its package needs.
     When a later copy's library fails, the add takes back each copy it made
     (``store_install._take_back``), and where the lock of a copy's
     dependency overlay, which the add built, cannot be taken then, that
-    overlay stays after the copy goes (``backend_runtime.remove_backend_residue``).
-    A retry of the add, once the lock can be taken, takes it back when it
-    fails again, and keeps it as the overlay of the package's new copy when
-    it lands."""
+    overlay stays after the copy goes, in the record of what take-backs left
+    (``backend_runtime.take_back_overlay``). A retry of the add, once the
+    lock can be taken, takes it back when it fails again, and builds it
+    again for the package's new copy when it lands; either way it leaves the
+    record. With no retry, the next start takes it back
+    (``test_left_behind.py``'s ``TestAnOverlayATakeBackLeft``)."""
 
     @staticmethod
     def _an_add_whose_take_back_leaves_an_overlay(tmp_path, monkeypatch, make_archive, manifest_dict):
@@ -1354,6 +1440,7 @@ class TestAnOverlayAnAddsTakeBackLeft:
     ):
         from utk_curio.backend.app.packages.application import store_install
         from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories import left_behind
         from utk_curio.backend.app.packages.repositories.store import package_dir
 
         first, added, overlay, _ = self._an_add_whose_take_back_leaves_an_overlay(
@@ -1364,21 +1451,31 @@ class TestAnOverlayAnAddsTakeBackLeft:
 
         assert not package_dir("7", first).exists(), "the retry left the copy it made of the package it needs"
         assert not overlay.exists(), "the retry took back the copy it made, and left the overlay the add built"
+        assert left_behind.overlays_left() == {}, "the overlay is gone, and the record still names it"
 
-    def test_a_retry_that_lands_keeps_the_overlay_as_the_overlay_of_the_packages_new_copy(
+    def test_a_retry_that_lands_builds_the_overlay_again_for_the_packages_new_copy(
         self, in_process, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
     ):
+        """The overlay the record names is no copy's: the retry's provision
+        of the package it needs reads it as not built, and builds it again
+        (``provisioning._overlay_import_failures``)."""
         from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.repositories import left_behind
         from utk_curio.backend.app.packages.repositories.store import package_dir
 
         first, added, overlay, fails = self._an_add_whose_take_back_leaves_an_overlay(
             tmp_path, monkeypatch, make_archive, manifest_dict)
+        assert set(left_behind.overlays_left()) == {("7", first)}
+        (overlay / "left-by-the-take-back.py").write_text("", encoding="utf-8")
         fails[0] = False
 
         store_install.install_to_store("7", added)
 
         assert package_dir("7", added).is_dir() and package_dir("7", first).is_dir()
         assert (overlay / "humanize.py").is_file(), "the retry's copy of the package it needs has no overlay"
+        assert not (overlay / "left-by-the-take-back.py").exists(), (
+            "the retry's copy imports from the overlay the take-back left, which no build made for it")
+        assert left_behind.overlays_left() == {}, "the retry built the overlay, and the record still names it"
 
 
 @pytest.fixture
@@ -1859,15 +1956,15 @@ class TestRemoveFromAccountTakesBackTheLibrariesOnlyItAskedFor:
 
 
 def _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest: dict,
-                       extra_files: dict[str, bytes] | None = None) -> str:
-    """A shared catalog of the test's own (``CURIO_PACKAGES_ROOT``) holding
-    the package *manifest* describes, with *extra_files* when given, as its
-    archive unpacks; its dirName."""
+                       extra_files: dict[str, bytes] | None = None, folder: str = "catalog") -> str:
+    """A shared catalog of the test's own (``CURIO_PACKAGES_ROOT``), the
+    test's folder *folder*, holding the package *manifest* describes, with
+    *extra_files* when given, as its archive unpacks; its dirName."""
     import io
     import zipfile
 
     dir_name = f"{manifest['id']}@{manifest['compatibility']['major']}"
-    root = tmp_path / "catalog"
+    root = tmp_path / folder
     with zipfile.ZipFile(io.BytesIO(make_archive(manifest=manifest, extra_files=extra_files))) as archive:
         archive.extractall(root / dir_name)
     monkeypatch.setenv("CURIO_PACKAGES_ROOT", str(root))
@@ -1967,6 +2064,371 @@ class TestAnUpdateGivesWayToTheImage:
         assert held(tree) == {"torch": OTHER_TORCH.version}, (
             f"the Update to 1.1.0 took torch {OTHER_TORCH.version} out of account {user_key}'s tree, though 1.1.0 "
             f"declares torch>={OTHER_TORCH.version}, which the image's {image_torch} is below")
+
+
+def _a_backend_package(manifest_dict, version: str, python_deps: dict[str, str]) -> dict:
+    """The manifest of ``ai.test.overlay-update`` at *version*: one handler,
+    ``word-count``, whose libraries *python_deps* go to the package's own
+    dependency overlay, and one node that runs no code of its own."""
+    manifest = manifest_dict("ai.test.overlay-update", version=version, python_deps=python_deps, kinds=[{
+        "id": "counter-kind", "label": "Counter", "category": "computation",
+        "engine": "python", "editor": "none", "hasCode": False,
+        "hasWidgets": False, "hasGrammar": False,
+        "inputPorts": [], "outputPorts": [{"types": ["JSON"], "cardinality": "1"}],
+        "backendHandler": "word-count",
+    }])
+    manifest["permissions"] = ["server-code"]
+    manifest["backend"] = {"entry": "backend/handler.py",
+                           "handlers": [{"name": "word-count", "timeoutClass": "quick"}]}
+    return manifest
+
+
+class TestAnInstallOverACopyTakesBackItsOverlay:
+    """A package's handlers import their libraries from its dependency
+    overlay, which its provision builds, and it builds none for a version
+    whose handlers declare no library (``provisioning.provision_python_deps``).
+    An install over a copy kept the overlay the replaced version's install
+    built, and the new version's handlers imported from it. Each install
+    over a copy now takes that overlay back as the copy goes
+    (``store_install.take_back_the_overlay_it_replaced``), and so does the
+    seeder's refresh.
+
+    Here the account's copy is version 1.0.0, whose handler takes
+    ``ovl_dep`` from its overlay, and the catalog's is 1.1.0, whose handler
+    declares no library and answers whether it finds ``ovl_dep``."""
+
+    _FINDS = ("def handle(payload):\n"
+              "    try:\n"
+              "        import ovl_dep\n"
+              "    except ImportError:\n"
+              "        return {'finds_ovl_dep': False}\n"
+              "    return {'finds_ovl_dep': True}\n")
+
+    @staticmethod
+    def _version_1_0_0_with_its_overlay(user_key, tmp_path, monkeypatch, make_archive, manifest_dict):
+        """The catalog's version 1.0.0, added to *user_key*'s store, whose add
+        built its overlay; its dirName and the overlay."""
+        from utk_curio.backend.app.packages.application import store_install
+
+        _no_import_probe(monkeypatch)
+        dir_name = _a_catalog_holding(
+            tmp_path, monkeypatch, make_archive, _a_backend_package(manifest_dict, "1.0.0", {"ovl_dep": ""}),
+            extra_files={"backend/handler.py": b"def handle(payload):\n    import ovl_dep\n    return {}\n"},
+            folder="catalog-1.0.0")
+        store_install.install_to_store(user_key, dir_name)
+        overlay = rt.overlay_dir_for(user_key, dir_name)
+        assert (overlay / "ovl_dep.py").is_file(), "the add of 1.0.0 built no overlay"
+        return dir_name, overlay
+
+    @classmethod
+    def _the_catalog_moves_to_1_1_0(cls, tmp_path, monkeypatch, make_archive, manifest_dict) -> str:
+        return _a_catalog_holding(
+            tmp_path, monkeypatch, make_archive, _a_backend_package(manifest_dict, "1.1.0", {}),
+            extra_files={"backend/handler.py": cls._FINDS.encode()}, folder="catalog-1.1.0")
+
+    @classmethod
+    def _update_to_1_1_0(cls, tmp_path, monkeypatch, make_archive, manifest_dict, client, token):
+        dir_name = cls._the_catalog_moves_to_1_1_0(tmp_path, monkeypatch, make_archive, manifest_dict)
+        return client.post(
+            "/api/packages/catalog/install", json={"dirName": dir_name, "replace": True},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    def test_an_update_to_a_version_whose_handler_declares_no_library_leaves_it_no_overlay(
+        self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+        client, user_and_token,
+    ):
+        from utk_curio.backend.app.packages.application.backend_invoke import invoke_backend_handler
+
+        user_key, token = _the_account_of(user_and_token)
+        dir_name, overlay = self._version_1_0_0_with_its_overlay(
+            user_key, tmp_path, monkeypatch, make_archive, manifest_dict)
+
+        updated = self._update_to_1_1_0(tmp_path, monkeypatch, make_archive, manifest_dict, client, token)
+
+        assert updated.status_code == 201, updated.get_data(as_text=True)
+        called = invoke_backend_handler(user_key, dir_name, "word-count", {})
+        assert called["reply"]["result"] == {"finds_ovl_dep": False}, (
+            "after the Update to 1.1.0, whose handler declares no library, the handler imported from the overlay "
+            f"the add of 1.0.0 built: {called}")
+        assert not overlay.exists(), "the Update left the overlay of the version it replaced"
+
+    def test_an_overlay_the_update_cannot_lock_stays_off_the_handler_until_the_next_start_takes_it_back(
+        self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+        client, user_and_token,
+    ):
+        """The overlay's lock cannot be taken as the Update replaces the
+        copy: the overlay stays, in the record of what take-backs left
+        (``backend_runtime.take_back_overlay``)."""
+        from utk_curio.backend.app.packages.application.backend_invoke import invoke_backend_handler
+        from utk_curio.backend.app.packages.repositories import left_behind
+
+        user_key, token = _the_account_of(user_and_token)
+        dir_name, overlay = self._version_1_0_0_with_its_overlay(
+            user_key, tmp_path, monkeypatch, make_archive, manifest_dict)
+        lock = _no_lock_can_be_taken_on_a_packages_overlay(user_key, dir_name)
+
+        updated = self._update_to_1_1_0(tmp_path, monkeypatch, make_archive, manifest_dict, client, token)
+
+        assert updated.status_code == 201, updated.get_data(as_text=True)
+        assert set(left_behind.overlays_left()) == {(user_key, dir_name)}, (
+            "the Update could not lock the overlay of the version it replaced, and the record does not name it")
+        called = invoke_backend_handler(user_key, dir_name, "word-count", {})
+        assert called["reply"]["result"] == {"finds_ovl_dep": False}, (
+            f"the handler imported from the overlay the record names, which no copy's install built: {called}")
+        lock.rmdir()
+
+        libraries.take_back_what_was_left()
+
+        assert not overlay.exists(), "the next start left the overlay the Update could not take back"
+        assert left_behind.overlays_left() == {}
+
+    def test_the_seeders_refresh_takes_back_the_overlay_of_the_copy_it_replaced(
+        self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """The catalog moves on from 1.0.0, a copy of it nobody changed, and
+        the seeder's refresh puts 1.1.0 in its place
+        (``seeding.seed_dev_packages``)."""
+        from utk_curio.backend.app.packages.application import seeding
+        from utk_curio.backend.app.packages.application.backend_invoke import invoke_backend_handler
+
+        dir_name, overlay = self._version_1_0_0_with_its_overlay(
+            "7", tmp_path, monkeypatch, make_archive, manifest_dict)
+        self._the_catalog_moves_to_1_1_0(tmp_path, monkeypatch, make_archive, manifest_dict)
+
+        refreshed = seeding.seed_dev_packages(user_key="7")
+
+        assert dir_name in refreshed, f"the seeder did not refresh account 7's copy: {refreshed}"
+        called = invoke_backend_handler("7", dir_name, "word-count", {})
+        assert called["reply"]["result"] == {"finds_ovl_dep": False}, (
+            f"after the refresh to 1.1.0 the handler imported from the overlay the add of 1.0.0 built: {called}")
+        assert not overlay.exists(), "the seeder's refresh left the overlay of the copy it replaced"
+
+
+class TestAnOverlayAProvisionOfTheNewCopyBuilds:
+    """An install over a copy and the seeder's refresh took back the
+    replaced copy's dependency overlay once the store's lock was let go
+    (``store_install.take_back_the_overlay_it_replaced``). A provision of the
+    new copy from another request, once that copy was in place and before
+    the take-back, built the new copy's overlay, and the take-back removed
+    it: the new version's handler had no overlay until the next provision.
+    Where the new copy's provision builds an overlay, the install and the
+    refresh now hold it from before the swap until the take-back
+    (``store_install.hold_the_overlay_for_its_new_copy``), and that build
+    waits for them.
+
+    Here the account's copy is version 1.0.0, whose handler takes ``ovl_dep``
+    from its overlay, and the catalog's is 1.1.0, whose handler takes
+    ``ovl_dep_two`` from its own and answers which of the two it finds. As
+    1.1.0's backend entry is pinned, once its copy is in place, another
+    thread builds 1.1.0's overlay, as a provision of it does
+    (``provisioning.provision_python_deps``, through
+    ``backend_runtime.build_overlay``). The install is the catalog's
+    (``store_install.install_from_catalog``), without the provision the
+    Update's route runs after it, which would build the overlay again.
+
+    A provision also checked the overlay outside that hold: one in between
+    that found 1.0.0's overlay, holding the library 1.1.0 declares, built
+    none, and the take-back left 1.1.0 with no overlay. A provision now
+    holds the overlay from its check through its build
+    (``provisioning.provision_python_deps``)."""
+
+    _FINDS = ("def handle(payload):\n"
+              "    found = []\n"
+              "    for name in ('ovl_dep', 'ovl_dep_two'):\n"
+              "        try:\n"
+              "            __import__(name)\n"
+              "        except ImportError:\n"
+              "            continue\n"
+              "        found.append(name)\n"
+              "    return {'finds': found}\n")
+
+    @classmethod
+    def _the_catalog_moves_to_1_1_0(cls, tmp_path, monkeypatch, make_archive, manifest_dict) -> None:
+        _a_catalog_holding(
+            tmp_path, monkeypatch, make_archive, _a_backend_package(manifest_dict, "1.1.0", {"ovl_dep_two": ""}),
+            extra_files={"backend/handler.py": cls._FINDS.encode()}, folder="catalog-1.1.0")
+
+    @staticmethod
+    def _a_provision_as_the_new_copy_lands(monkeypatch, user_key: str, dir_name: str):
+        """As the copy's backend entry is pinned
+        (``backend_runtime.record_entry_pin``), a thread starts building
+        1.1.0's overlay, as a provision from another request does. Where
+        nothing holds the overlay then, the pin waits for that build to end,
+        so it ends before the take-back; where the install holds it, the
+        build waits for that hold. Answers the thread, and a list of what
+        its build raised."""
+        from utk_curio.backend.app.common import file_locks
+
+        lock = _the_lock_file_of_the_overlay_of(user_key, dir_name)
+        raised: list[Exception] = []
+
+        def _build() -> None:
+            try:
+                rt.build_overlay(user_key, dir_name, {"ovl_dep_two": ""})
+            except Exception as exc:  # the test reads it
+                raised.append(exc)
+
+        provision = threading.Thread(target=_build, daemon=True)
+        pin = rt.record_entry_pin
+
+        def _pinned_then_provisioned(key: str, name: str):
+            pinned = pin(key, name)
+            if (key, name) == (user_key, dir_name) and provision.ident is None:
+                held = file_locks.is_held(lock)
+                provision.start()
+                if not held:
+                    provision.join(timeout=60)
+            return pinned
+
+        monkeypatch.setattr(rt, "record_entry_pin", _pinned_then_provisioned)
+        return provision, raised
+
+    @staticmethod
+    def _its_overlay_stays(provision, overlay, user_key: str, dir_name: str) -> None:
+        """The build of 1.1.0's overlay ended, and once the install or the
+        refresh is done that overlay is there, with nothing of 1.0.0's, and
+        1.1.0's handler imports from it."""
+        from utk_curio.backend.app.packages.application.backend_invoke import invoke_backend_handler
+
+        thread, raised = provision
+        assert thread.ident is not None, "1.1.0's backend entry was never pinned"
+        thread.join(timeout=60)
+        assert not thread.is_alive(), "the build of 1.1.0's overlay did not end"
+        assert raised == [], f"the build of 1.1.0's overlay failed: {raised}"
+        assert (overlay / "ovl_dep_two.py").is_file(), (
+            "1.1.0 has no overlay: the take-back of 1.0.0's removed the one a provision of 1.1.0 built, or found "
+            "meeting 1.1.0, once 1.1.0 was in place")
+        assert not (overlay / "ovl_dep.py").exists(), "1.0.0's overlay is still there"
+        called = invoke_backend_handler(user_key, dir_name, "word-count", {})
+        assert called["reply"]["result"] == {"finds": ["ovl_dep_two"]}, called
+
+    def test_an_update_keeps_the_overlay_a_provision_of_the_new_version_builds_as_it_lands(
+        self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        from utk_curio.backend.app.packages.application import store_install
+
+        dir_name, overlay = TestAnInstallOverACopyTakesBackItsOverlay._version_1_0_0_with_its_overlay(
+            "7", tmp_path, monkeypatch, make_archive, manifest_dict)
+        self._the_catalog_moves_to_1_1_0(tmp_path, monkeypatch, make_archive, manifest_dict)
+        provision = self._a_provision_as_the_new_copy_lands(monkeypatch, "7", dir_name)
+
+        store_install.install_from_catalog("7", dir_name, replace=True)
+
+        self._its_overlay_stays(provision, overlay, "7", dir_name)
+
+    def test_the_seeders_refresh_keeps_the_overlay_a_provision_of_the_new_version_builds_as_it_lands(
+        self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        from utk_curio.backend.app.packages.application import seeding
+
+        dir_name, overlay = TestAnInstallOverACopyTakesBackItsOverlay._version_1_0_0_with_its_overlay(
+            "7", tmp_path, monkeypatch, make_archive, manifest_dict)
+        self._the_catalog_moves_to_1_1_0(tmp_path, monkeypatch, make_archive, manifest_dict)
+        provision = self._a_provision_as_the_new_copy_lands(monkeypatch, "7", dir_name)
+
+        refreshed = seeding.seed_dev_packages(user_key="7")
+
+        assert dir_name in refreshed, f"the seeder did not refresh account 7's copy: {refreshed}"
+        self._its_overlay_stays(provision, overlay, "7", dir_name)
+
+    @staticmethod
+    def _a_provision_finding_1_0_0s_overlay_as_1_1_0_lands(monkeypatch, user_key: str, dir_name: str):
+        """1.0.0's overlay holds ``ovl_dep_two`` too, the library 1.1.0
+        declares, as pip may bring one library with another, and the import
+        probe answers by what an overlay holds. As 1.1.0's backend entry is
+        pinned (``backend_runtime.record_entry_pin``), a thread runs another
+        request's provision of it (``store_install.install_to_store``, which
+        the install of a dataflow's declared packages runs for each), and the
+        pin waits until that provision ends or asks for the overlay's lock
+        (``pip_runner.holding_tree``), which the install holds until its
+        take-back. Answers the thread, and a list of what the provision
+        raised."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        overlay = rt.overlay_dir_for(user_key, dir_name)
+        (overlay / "ovl_dep_two.py").write_text("", encoding="utf-8")
+        monkeypatch.setattr(pip_runner, "import_failures_in", lambda deps, path, interpreter=None: {
+            name: "not installed" for name in deps if not os.path.isfile(os.path.join(path, f"{name}.py"))})
+        raised: list[Exception] = []
+        asked = threading.Event()
+
+        def _provision() -> None:
+            try:
+                store_install.install_to_store(user_key, dir_name)
+            except Exception as exc:  # the test reads it
+                raised.append(exc)
+            finally:
+                asked.set()
+
+        provision = threading.Thread(target=_provision, daemon=True)
+        holding_tree = pip_runner.holding_tree
+
+        def _asked_for(target_dir):
+            if threading.current_thread() is provision and str(target_dir) == str(overlay):
+                asked.set()
+            return holding_tree(target_dir)
+
+        monkeypatch.setattr(pip_runner, "holding_tree", _asked_for)
+        pin = rt.record_entry_pin
+
+        def _pinned_then_provisioned(key: str, name: str):
+            pinned = pin(key, name)
+            if (key, name) == (user_key, dir_name) and provision.ident is None:
+                provision.start()
+                asked.wait(timeout=60)
+            return pinned
+
+        monkeypatch.setattr(rt, "record_entry_pin", _pinned_then_provisioned)
+        return provision, raised
+
+    def test_a_provision_as_the_new_version_lands_checks_after_the_take_back_and_builds_its_overlay(
+        self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """1.0.0's overlay holds the library 1.1.0 declares: a provision that
+        checked it in between, outside the install's hold, found it met 1.1.0
+        and built none, and the take-back then removed it."""
+        from utk_curio.backend.app.packages.application import store_install
+
+        dir_name, overlay = TestAnInstallOverACopyTakesBackItsOverlay._version_1_0_0_with_its_overlay(
+            "7", tmp_path, monkeypatch, make_archive, manifest_dict)
+        self._the_catalog_moves_to_1_1_0(tmp_path, monkeypatch, make_archive, manifest_dict)
+        provision = self._a_provision_finding_1_0_0s_overlay_as_1_1_0_lands(monkeypatch, "7", dir_name)
+
+        store_install.install_from_catalog("7", dir_name, replace=True)
+
+        self._its_overlay_stays(provision, overlay, "7", dir_name)
+
+    def test_an_update_whose_hold_cannot_be_taken_lands_and_leaves_the_old_overlay_in_the_record(
+        self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """The overlay's lock cannot be taken, and the hold logs it: 1.1.0
+        goes in place all the same, and the take-back after the swap, which
+        meets the same lock, leaves 1.0.0's overlay in the record of what
+        take-backs left, off the handler, for the next start."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.application.backend_invoke import invoke_backend_handler
+        from utk_curio.backend.app.packages.repositories import left_behind
+
+        dir_name, overlay = TestAnInstallOverACopyTakesBackItsOverlay._version_1_0_0_with_its_overlay(
+            "7", tmp_path, monkeypatch, make_archive, manifest_dict)
+        self._the_catalog_moves_to_1_1_0(tmp_path, monkeypatch, make_archive, manifest_dict)
+        lock = _no_lock_can_be_taken_on_a_packages_overlay("7", dir_name)
+
+        result, _brought = store_install.install_from_catalog("7", dir_name, replace=True)
+
+        assert result.manifest.version == "1.1.0", result.manifest
+        assert set(left_behind.overlays_left()) == {("7", dir_name)}, (
+            "the take-back could not lock 1.0.0's overlay, and the record does not name it")
+        called = invoke_backend_handler("7", dir_name, "word-count", {})
+        assert called["reply"]["result"] == {"finds": []}, called
+        lock.rmdir()
+
+        libraries.take_back_what_was_left()
+
+        assert not overlay.exists(), "the next start left the overlay the Update could not take back"
+        assert left_behind.overlays_left() == {}
 
 
 class TestAnAddDecidesUnderTheTreesLock:

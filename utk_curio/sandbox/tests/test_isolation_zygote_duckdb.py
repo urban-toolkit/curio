@@ -394,7 +394,9 @@ class ReadersTest(unittest.TestCase):
 
 class WarmUpTest(unittest.TestCase):
     def test_the_release_comes_after_the_imports(self):
-        """The imports are what open the connection; releasing first is useless."""
+        """The imports are what open the connection; releasing first is
+        useless. Node code's DuckDB is readied last, before any fork, so no
+        child pays for it (``node_code_environment.ready_node_duckdb``)."""
         calls = []
 
         def imports():
@@ -404,9 +406,11 @@ class WarmUpTest(unittest.TestCase):
         with unittest.mock.patch.object(zygote, "build_namespace_template",
                                         side_effect=imports), \
                 unittest.mock.patch.object(zygote, "_release_import_time_duckdb",
-                                           side_effect=lambda: calls.append("release")):
+                                           side_effect=lambda: calls.append("release")), \
+                unittest.mock.patch.object(zygote, "ready_node_duckdb",
+                                           side_effect=lambda: calls.append("ready")):
             zygote.Zygote("unused.sock").warm_up()
-        self.assertEqual(calls, ["imports", "release"])
+        self.assertEqual(calls, ["imports", "release", "ready"])
 
 
 class ThreadReportTest(unittest.TestCase):

@@ -736,7 +736,10 @@ receive the overlay on `PYTHONPATH` automatically; a post-Apply probe with the r
 gates activation (rollback on failure). Handlers therefore import declared dependencies
 LAZILY inside `handle()` - they do not exist at build time, and the probe's refusal names
 exactly that fix when an author forgets. Uninstall sweeps the overlay, data dir, and entry
-pin; the invocation ledger survives for retention.
+pin; the invocation ledger survives for retention. An install over a copy, an Update or an
+Apply among them, takes back the replaced copy's overlay, so the new version's handlers
+import only from the overlay its own install builds, and from none when it declares no
+library.
 
 **Activation lifecycle**: invocations and
 promotes serialize on one per-target lock, so an Apply and a node Run never interleave

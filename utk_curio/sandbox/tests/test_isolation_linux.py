@@ -2216,6 +2216,162 @@ def test_node_code_can_still_use_duckdb(isolated, workspace):
     assert load_from_duckdb(result["output"]["path"]) == 42
 
 
+# ---------------------------------------------------------------------------
+# Where node code's own DuckDB spills: a folder of its own for each database,
+# in the run's scratch directory (node_code_environment.duckdb_spills_in)
+# ---------------------------------------------------------------------------
+
+def _with_room(config):
+    """*config* at the sandbox's default memory headroom, as
+    ``test_node_code_can_still_use_duckdb`` runs: a DuckDB database a node
+    opens starts a thread per core, past the fixtures' 256 MB on a runner of
+    many cores."""
+    import copy
+
+    from utk_curio.sandbox.isolation import supervisor
+
+    roomy = copy.copy(config)
+    roomy.limits = dict(config.limits, memory_mb=supervisor.DEFAULT_LIMITS["memory_mb"])
+    return roomy
+
+
+def _scratch_folders():
+    """Where each run's scratch directory is made, as a real path."""
+    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+
+    return os.path.realpath(exec_folders.scratch_base(str(_shared_data_dir())))
+
+
+def test_each_duckdb_database_a_node_opens_spills_in_its_runs_scratch_directory(isolated, workspace):
+    """Node code's DuckDB spilled, by DuckDB's default, in ``.tmp`` under the
+    working folder, here the launch folder, which the runs share. Each
+    database the code opens now spills in a folder of its own in the run's
+    scratch directory, the default connection's too, and its spill files go
+    with that directory as the run ends. A folder the code names is kept, the
+    working folder is the same, and DuckDB still finds a frame a query names
+    in the code's variables."""
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    from .test_duckdb_spill_folders import SPILLED_ROWS, SPILLS_IN_TWO_DATABASES, node_spill_folders
+
+    result = run_isolated(_with_room(isolated), SPILLS_IN_TWO_DATABASES, launch_dir=str(workspace))
+
+    assert result["stderr"] == "", result["stderr"]
+    said = load_from_duckdb(result["output"]["path"])
+    run, apart = node_spill_folders(said)
+    assert run is not None and apart, said
+    assert (os.path.dirname(run), os.path.basename(run)[:5]) == (_scratch_folders(), "exec-"), said
+    launch = os.path.realpath(workspace)
+    assert (said["sorted"], said["named"], said["by name"], said["cwd"]) == (
+        SPILLED_ROWS, os.path.join(launch, "its-own-folder"), 3, launch,
+    )
+    assert (os.path.exists(run), (workspace / ".tmp").exists()) == (False, False)
+
+
+#: A node's code that waits until its twin's run is under way, then spills a
+#: table bigger than the memory its DuckDB database may hold, and returns
+#: whether its twin's run was under way, its spill files and the rows of a
+#: sort of the table.
+_SPILLS_WITH_ITS_TWIN = r'''
+    open('started-MINE', 'w').close()
+    waited = time.time() + 15
+    while not os.path.exists('started-THEIRS') and time.time() < waited:
+        time.sleep(0.01)
+    saw_its_twin = os.path.exists('started-THEIRS')
+    con = duckdb.connect(config={'memory_limit': '32MB', 'threads': 1})
+    con.execute("CREATE TABLE big AS SELECT i, md5(i::VARCHAR) AS h FROM range(ROWS) t(i)")
+    return {
+        'saw its twin': saw_its_twin,
+        'files': [path for (path,) in con.execute('SELECT path FROM duckdb_temporary_files()').fetchall()],
+        'sorted': con.execute('SELECT count(*) FROM (SELECT * FROM big ORDER BY h)').fetchall()[0][0],
+    }
+'''
+
+
+@pytest.fixture
+def isolated_two_at_once(request, workspace, monkeypatch):
+    """``isolated``, whose pool runs two nodes at once whatever the
+    environment sets (``CURIO_EXEC_PARALLELISM``)."""
+    monkeypatch.setenv("CURIO_EXEC_PARALLELISM", "2")
+    with _a_live_zygote(request, workspace, monkeypatch) as config:
+        yield config
+
+
+def test_two_nodes_spilling_at_once_each_spill_in_their_own_runs_folder(isolated_two_at_once, workspace):
+    """Two runs at once spilled in the one ``.tmp`` of their launch folder,
+    where two spills at once failed or crashed (measured on macOS, DuckDB
+    1.5.3). Each now spills in its own run's scratch directory, and both
+    return, each having seen the other's run under way as it spilled."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    from .test_duckdb_spill_folders import SPILLED_ROWS, spill_folders
+
+    config = _with_room(isolated_two_at_once)
+    assert config.parallelism == 2, config.parallelism
+    codes = [
+        _SPILLS_WITH_ITS_TWIN.replace("MINE", str(k)).replace("THEIRS", str(1 - k)).replace("ROWS", str(SPILLED_ROWS))
+        for k in (0, 1)
+    ]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda code: run_isolated(config, code, launch_dir=str(workspace)), codes))
+
+    assert [result["stderr"] for result in results] == ["", ""], [result["stderr"][-2000:] for result in results]
+    said = [load_from_duckdb(result["output"]["path"]) for result in results]
+    assert [each["saw its twin"] for each in said] == [True, True], said
+    folders = [spill_folders(each["files"]) for each in said]
+    runs = [os.path.realpath(os.path.dirname(each[0])) if len(each) == 1 else None for each in folders]
+    assert [each["sorted"] for each in said] == [SPILLED_ROWS, SPILLED_ROWS]
+    assert None not in runs and runs[0] != runs[1], folders
+    assert [(os.path.dirname(run), os.path.basename(run)[:5], os.path.exists(run)) for run in runs] == [
+        (_scratch_folders(), "exec-", False),
+    ] * 2, folders
+
+
+def test_a_file_database_a_node_reads_spills_in_its_runs_scratch_directory(isolated_dropped):
+    """A file database spilled, by DuckDB's default, in ``<file>.tmp`` beside
+    it: a node that reads one where its account cannot write failed as its
+    query spilled. It now spills in a folder of its own in the run's scratch
+    directory, which its account can write, and nothing is left beside the
+    file."""
+    from pathlib import Path
+
+    import duckdb
+
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    from .test_duckdb_spill_folders import SPILLED_ROWS, named_as_node_codes
+
+    shipped = Path(os.environ["CURIO_LAUNCH_CWD"]) / "shipped"
+    shipped.mkdir()
+    database = shipped / "big.duckdb"
+    made = duckdb.connect(str(database))
+    made.execute(f"CREATE TABLE big AS SELECT i, md5(i::VARCHAR) AS h FROM range({SPILLED_ROWS}) t(i)")
+    made.close()
+    os.chmod(shipped, 0o755)
+    os.chmod(database, 0o644)
+    code = (
+        f"    con = duckdb.connect({str(database)!r}, read_only=True, config={{'memory_limit': '32MB', 'threads': 1}})\n"
+        "    return {\n"
+        "        'sorted': con.execute('SELECT count(*) FROM (SELECT * FROM big ORDER BY h)').fetchall()[0][0],\n"
+        "        'spills in': con.execute(\"SELECT current_setting('temp_directory')\").fetchall()[0][0],\n"
+        "    }\n"
+    )
+
+    result = run_isolated(_with_room(isolated_dropped), code)
+
+    assert result["stderr"] == "", result["stderr"][-2000:]
+    said = load_from_duckdb(result["output"]["path"])
+    run = os.path.realpath(os.path.dirname(said["spills in"]))
+    assert (said["sorted"], named_as_node_codes(said["spills in"])) == (SPILLED_ROWS, True), said
+    assert (os.path.dirname(run), os.path.basename(run)[:5], os.path.exists(run)) == (
+        _scratch_folders(), "exec-", False,
+    ), said
+    assert sorted(path.name for path in shipped.iterdir()) == ["big.duckdb"]
+
+
 def test_the_zygote_is_replaced_if_it_dies(isolated):
     from utk_curio.sandbox.isolation import lifecycle
 

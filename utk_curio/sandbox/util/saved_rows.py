@@ -97,15 +97,23 @@ def may_name_media(path) -> bool:
             held = window[-_OVERLAP:]
 
 
-def refs_in_json(path) -> set:
+def refs_in_json(path, *, compressed=False) -> set:
     """``(collection, file id, run's folder or None)`` of each media URL the
     JSON file at *path* holds (``collections.media_refs``), parsed whole as
     UTF-8 after the mark a parse of JSON in the sandbox asks first
-    (``geo_open.require``)."""
+    (``geo_open.require``). With *compressed*, a dict or list output the
+    store keeps compressed (``<id>.json.zlib``), decompressed first up to
+    ``json_zlib.MAX_JSON_BYTES`` (``json_zlib.decompressed``), which raises
+    for one that holds more."""
     from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util.collections import media_refs
 
     geo_open.require("json")
+    if compressed:
+        from utk_curio.common import json_zlib
+
+        text = json_zlib.decompressed(path, json_zlib.MAX_JSON_BYTES).decode("utf-8")
+        return {tuple(ref) for ref in media_refs(json.loads(text))}
     with open(path, encoding="utf-8") as handle:
         return {tuple(ref) for ref in media_refs(json.load(handle))}
 

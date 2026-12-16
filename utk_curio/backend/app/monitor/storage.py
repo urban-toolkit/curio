@@ -101,9 +101,13 @@ def _roots() -> dict:
 
 
 def _walk_everything() -> dict:
+    from utk_curio.sandbox.isolation.exec_folders import Sweep
+
     started = time.perf_counter()
     budget = [MAX_ENTRIES]
-    unread = [0]
+    # Every open, listing and status of the walk goes through one sweep,
+    # which counts what it could not read.
+    sweep = Sweep()
     truncated = False
     breakdown = []
 
@@ -113,17 +117,17 @@ def _walk_everything() -> dict:
     # walked that holds it, users first.
     seen: set = set()
     for area in AREAS:
-        total, files, hit_cap = _measure(roots[area], budget, seen, account=_account_of(area), unread=unread)
+        total, files, hit_cap = _measure(roots[area], budget, seen, account=_account_of(area), sweep=sweep)
         truncated = truncated or hit_cap
         breakdown.append({"area": area, "bytes": total, "files": files})
 
-    store_sizes, stores_capped = _user_store_sizes(roots["users"], budget, unread)
+    store_sizes, stores_capped = _user_store_sizes(roots["users"], budget, sweep)
     truncated = truncated or stores_capped
 
     return {
         "computedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "walkMs": int((time.perf_counter() - started) * 1000),
-        "truncated": truncated or unread[0] > 0,
+        "truncated": truncated or sweep.unread[0] > 0,
         "userStores": _summarise_stores(store_sizes),
         "breakdown": breakdown,
         "disk": _disk(roots["users"]),
@@ -139,17 +143,17 @@ def _account_of(area: str):
     return exec_folders.confined_uid() if area == "exec-scratch" else None
 
 
-def _measure(path: Path, budget: list, seen: set | None = None, *, account=None, unread=None) -> tuple:
-    """(bytes, files, hit_cap) for one tree, walked by descriptor from *path*
-    without following a link (``exec_folders.walk``), *account* as for
+def _measure(path: Path, budget: list, seen: set | None = None, *, account=None, sweep) -> tuple:
+    """(bytes, files, hit_cap) for one tree, opened from *path* and walked by
+    descriptor without following a link, through *sweep*
+    (``exec_folders.Sweep``, ``Sweep.walked``), *account* as for
     ``exec_folders.open_base``. A missing area is normal (no exec-overlays
     without isolation), and a folder that cannot be read is skipped: neither
-    fails the response. With *unread*, a list of one number, the area or a
-    folder in it that cannot be opened or listed, and a file in it whose
-    details cannot be read, for another reason than that it is not there or
-    is not one a walk takes (a link, another filesystem), each count one
-    there (``exec_folders.walk``'s *unread*): the response then says its
-    measurement is truncated, as it does past :data:`MAX_ENTRIES`
+    fails the response. The area or a folder in it that cannot be opened or
+    listed, and a file in it whose details cannot be read, for another
+    reason than that it is not there or is not one a walk takes (a link,
+    another filesystem), each count one in *sweep*: the response then says
+    its measurement is truncated, as it does past :data:`MAX_ENTRIES`
     (``test_a_folder_or_a_file_the_walk_cannot_read_marks_the_measurement_truncated``).
 
     A file with more than one name (a hard link) counts once: *seen* holds the
@@ -158,26 +162,19 @@ def _measure(path: Path, budget: list, seen: set | None = None, *, account=None,
     """
     from utk_curio.sandbox.isolation import exec_folders
 
-    try:
-        base = exec_folders.open_base(path, account=account)
-    except (FileNotFoundError, NotADirectoryError, exec_folders.LinkRefused, ValueError):
-        return 0, 0, False
-    except OSError:
-        if unread is not None:
-            unread[0] += 1  # an area that cannot be opened: its size is not known
-        return 0, 0, False
+    base = sweep.opened(exec_folders.open_base, path, account=account)
+    if not base:
+        return 0, 0, False  # not there, not one a walk takes, or not opened, which the sweep counts
     with base:
-        return _measure_folder(base, budget, seen, unread)
+        return _measure_folder(base, budget, seen, sweep)
 
 
-def _measure_folder(folder, budget: list, seen: set | None = None, unread=None) -> tuple:
+def _measure_folder(folder, budget: list, seen: set | None, sweep) -> tuple:
     """:func:`_measure` of the folder *folder*, open by descriptor."""
-    from utk_curio.sandbox.isolation import exec_folders
-
     seen = set() if seen is None else seen
     total = 0
     files = 0
-    for _names, status in exec_folders.walk(folder, budget=budget, unread=unread):
+    for _names, status in sweep.walked(folder, budget=budget):
         # Regular files only, read without following a link, so a link into
         # a shared tree is not counted as a copy of it.
         if not stat.S_ISREG(status.st_mode):
@@ -192,42 +189,31 @@ def _measure_folder(folder, budget: list, seen: set | None = None, unread=None) 
     return total, files, budget[0] < 0
 
 
-def _user_store_sizes(users_root: Path, budget: list, unread=None) -> tuple:
+def _user_store_sizes(users_root: Path, budget: list, sweep) -> tuple:
     """One size per store directory, each walked by descriptor as the folder
-    of stores is read, one entry at a time. The NAMES stay in this
-    function. With *unread*, as :func:`_measure` takes it, the folder of
-    stores, or a store, that cannot be opened or listed, and what a store's
-    walk cannot read, each count one there."""
+    of stores is read, one entry at a time, through *sweep*
+    (``exec_folders.Sweep``), as :func:`_measure` walks. The NAMES stay in
+    this function. The folder of stores, or a store, that cannot be opened
+    or listed, and what a store's walk cannot read, each count one in
+    *sweep*; a store that cannot be opened counts as empty, and a folder of
+    stores whose listing stops adds the stores it listed before."""
     from utk_curio.sandbox.isolation import exec_folders
 
     sizes = []
-    try:
-        users = exec_folders.open_base(users_root)
-    except (FileNotFoundError, NotADirectoryError, ValueError):
-        return [], False
-    except OSError:
-        if unread is not None:
-            unread[0] += 1  # a folder of stores that cannot be opened: their sizes are not known
-        return [], False
+    users = sweep.opened(exec_folders.open_base, users_root)
+    if not users:
+        return [], False  # no stores, or their folder is not opened, which the sweep counts
     with users:
-        try:
-            for name in users.folders():
-                try:
-                    store = users.child(name)
-                except exec_folders.LinkRefused:
-                    continue  # no longer a folder there
-                except OSError as error:
-                    if unread is not None and not isinstance(error, FileNotFoundError):
-                        unread[0] += 1  # its size is not known
-                    sizes.append(0)  # a store that cannot be opened counts as empty
-                    continue
-                with store:
-                    # Each store counts each of its own files once.
-                    sizes.append(_measure_folder(store, budget, set(), unread)[0])
-        except OSError:
-            if unread is not None:
-                unread[0] += 1  # the stores after it are not known
-            return sizes, budget[0] < 0  # a folder of stores that cannot be read further adds none
+        for name in sweep.folder_names(users):
+            before = sweep.unread[0]
+            store = sweep.reached(users, [name])
+            if not store:
+                if store is exec_folders.GONE or sweep.unread[0] != before:
+                    sizes.append(0)  # gone since it was listed, or not opened: counts as empty
+                continue  # else no longer a folder there
+            with store:
+                # Each store counts each of its own files once.
+                sizes.append(_measure_folder(store, budget, set(), sweep)[0])
     return sizes, budget[0] < 0
 
 
