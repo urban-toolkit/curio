@@ -1336,8 +1336,11 @@ def test_each_reader_of_a_flag_reads_it_by_the_backends_rule(monkeypatch, word, 
     case and the spaces around it, turns each on, one that turns one off
     turns each off, and another word, or none, leaves each at its default,
     off but for the tour's switches and ``CURIO_NO_AUTH`` in the sandbox,
-    on, so a sandbox started with no launcher is no hosted one. The readers
-    that keep their own words are :data:`OWN_WORD_READERS`."""
+    on, so a sandbox started with no launcher is no hosted one. So does the
+    e2e helpers' guest login where they ask the environment, as the
+    backend's settings read it: another word, the empty one among them, or
+    none leaves it at its default, on but in production (``CURIO_ENV``).
+    The readers that keep their own words are :data:`OWN_WORD_READERS`."""
     from utk_curio.backend.tests.test_frontend import tour
     from utk_curio.backend.tests.test_frontend import test_walkthrough_videos as videos
     from utk_curio.backend.tests.test_frontend.utils import environment as e2e_environment
@@ -1346,7 +1349,7 @@ def test_each_reader_of_a_flag_reads_it_by_the_backends_rule(monkeypatch, word, 
     from utk_curio.sandbox.isolation import mode
 
     names = ("CURIO_SKIP_DEP_INSTALL", "CURIO_NO_AUTH", "CURIO_E2E_SOME_FLAG",
-             "CURIO_WALKTHROUGH_CURSOR", "CURIO_TOUR_MP4")
+             "CURIO_WALKTHROUGH_CURSOR", "CURIO_TOUR_MP4", "ALLOW_GUEST_LOGIN")
     for name in names:
         if word is None:
             monkeypatch.delenv(name, raising=False)
@@ -1354,6 +1357,8 @@ def test_each_reader_of_a_flag_reads_it_by_the_backends_rule(monkeypatch, word, 
             monkeypatch.setenv(name, word)
     # The tour's transcode asks for an ffmpeg only where its switch is on.
     monkeypatch.setattr(tour.shutil, "which", lambda program: f"/found/{program}")
+    # The guest login helper asks the running backend first; none answers here.
+    monkeypatch.setattr(e2e_environment, "_fetch_public_config", lambda: None)
     on = turned is True
     no_auth = True if turned is None else turned
 
@@ -1367,6 +1372,13 @@ def test_each_reader_of_a_flag_reads_it_by_the_backends_rule(monkeypatch, word, 
     assert mode.mode_from_environment()[1] is (not no_auth), word
     given = {} if word is None else {"CURIO_NO_AUTH": word}
     assert mode.mode_from_environment(given)[1] is (not no_auth), word
+    for where in (None, "dev", "prod"):
+        if where is None:
+            monkeypatch.delenv("CURIO_ENV", raising=False)
+        else:
+            monkeypatch.setenv("CURIO_ENV", where)
+        guests = where != "prod" if turned is None else turned
+        assert e2e_environment.allow_guest_login_env() is guests, (word, where)
 
 
 #: The readers of a flag that keep the words they took for on before the
@@ -1379,11 +1391,8 @@ def test_each_reader_of_a_flag_reads_it_by_the_backends_rule(monkeypatch, word, 
 #: are ``1`` as ``--with-examples`` writes it; a package build's policy, the
 #: skills' evaluations and the test rigs' recording and requiring switches
 #: take the ``1`` their guides give; a live evaluation's opt-in takes ``1``,
-#: ``true`` and ``yes``; the e2e stack's opt-ins take ``1``, its sign-in and
-#: project switches ``1``, ``true``, ``yes`` and ``on`` as written; and guest
-#: login, where the e2e helpers ask the environment, is a flag where it is
-#: set, off for any word of none, the empty one among them, and on but in
-#: production where it is not.
+#: ``true`` and ``yes``; and the e2e stack's opt-ins take ``1``, its sign-in
+#: and project switches ``1``, ``true``, ``yes`` and ``on`` as written.
 OWN_WORD_READERS = {
     ("utk_curio/backend/app/agents/application/turns/examples.py", "used_examples", "CURIO_DEV"): ("1",),
     ("utk_curio/backend/app/agents/domain/agent_text.py", "page_file", "CURIO_DEV"): ("1",),
@@ -1404,7 +1413,6 @@ OWN_WORD_READERS = {
         ("1", "on", "true", "yes"),
     ("utk_curio/backend/tests/test_frontend/fixtures.py", "_sign_in_and_project_args", "CURIO_NO_PROJECT"):
         ("1", "on", "true", "yes"),
-    ("utk_curio/backend/tests/test_frontend/utils/environment.py", "allow_guest_login_env", "ALLOW_GUEST_LOGIN"): (),
     ("utk_curio/backend/tests/_support/route_table.py", "assert_route_table_unchanged", "CURIO_ROUTE_TABLE_RECORD"):
         ("1",),
     ("utk_curio/backend/tests/test_agents/test_stream_characterization.py", "<module>", "CURIO_CHARACTERIZE"): ("1",),
@@ -1425,23 +1433,16 @@ def test_each_reader_that_keeps_its_own_words_takes_no_other_word_for_on(monkeyp
     evaluation's opt-in ``1``, ``true`` and ``yes``, so ``on`` and ``TRUE``
     refuse it; a package build's policy ``1`` alone. Every other word is
     off, one the backend's rule takes for on among them, and so is a
-    variable that is not set. Guest login, where the e2e helpers ask the
-    environment, is the rule's flag where it is set, off for a word of
-    neither kind and for the empty one, and on but in production where it
-    is not set."""
+    variable that is not set."""
     from utk_curio.backend.app.agents.evaluation import live
     from utk_curio.backend.app.packages.builder import deps
     from utk_curio.backend.tests.test_frontend import stacks
-    from utk_curio.backend.tests.test_frontend.utils import environment as e2e_environment
 
-    for name in ("CURIO_JS_BLOCK_UNPINNED", "ALLOW_GUEST_LOGIN", live.LIVE_ENV_FLAG):
+    for name in ("CURIO_JS_BLOCK_UNPINNED", live.LIVE_ENV_FLAG):
         if word is None:
             monkeypatch.delenv(name, raising=False)
         else:
             monkeypatch.setenv(name, word)
-    monkeypatch.delenv("CURIO_ENV", raising=False)
-    # The helper asks the running backend first; no backend answers here.
-    monkeypatch.setattr(e2e_environment, "_fetch_public_config", lambda: None)
     try:
         live.require_opt_in()
         opted_in = True
@@ -1455,7 +1456,6 @@ def test_each_reader_that_keeps_its_own_words_takes_no_other_word_for_on(monkeyp
         else "not no_accounts and not no_project and not stress and not tour and not gallery"), word
     assert opted_in is (word in ("1", "true", "yes", " 1 ")), word
     assert deps.policy_from_env().block_unpinned_js is (word == "1"), word
-    assert e2e_environment.allow_guest_login_env() is (True if word is None else turned is True), word
 
 
 @pytest.mark.parametrize("word, _turned", FLAG_WORDS)

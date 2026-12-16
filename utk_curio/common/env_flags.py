@@ -7,14 +7,16 @@ reloader switch, the launcher's skip of the dependency install and its
 ``CURIO_NO_OPEN``, the sandbox's check of a hosted launch
 (``sandbox/app/auth.hosted_mode``,
 ``sandbox/isolation/mode.mode_from_environment``) and the test rigs'
-switches. A reader that took fewer words for on keeps them, so a word this
-rule takes for on and it took for off stays off: ``CURIO_DEV``, ``1`` as
-``--dev`` writes it, the launcher's examples, a package build's policy, the
-skills' evaluations, a live evaluation's opt-in, the e2e stack's opt-ins,
-its sign-in and project switches and its guest login, and the test rigs'
-recording and requiring switches (``test_launcher_env.py`` lists them with
-their words). A search of the code finds any other reader, a test of a
-flag's truth or presence among them, a flag named through a value too
+switches; and the e2e helpers' guest login reads it as the backend's
+settings do (``config.ALLOW_GUEST_LOGIN``). A reader that took fewer words
+for on keeps them, so a word this rule takes for on and it took for off
+stays off: ``CURIO_DEV``, ``1`` as ``--dev`` writes it, the launcher's
+examples, a package build's policy, the skills' evaluations, a live
+evaluation's opt-in, the e2e stack's opt-ins, its sign-in and project
+switches, and the test rigs' recording and requiring switches
+(``test_launcher_env.py`` lists them with their words). A search of the
+code finds any other reader, a test of a flag's truth or presence among
+them, a flag named through a value too
 (``backend/tests/_support/flag_readers.py``), but for the flags of other
 programs, read by their word (``WERKZEUG_RUN_MAIN``, ``GITHUB_ACTIONS``),
 the package backend's worker entry, which has no Curio to import, the e2e
