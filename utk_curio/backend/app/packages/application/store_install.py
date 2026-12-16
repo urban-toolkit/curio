@@ -456,10 +456,12 @@ def hold_the_overlay_for_its_new_copy(held: contextlib.ExitStack, user_key: str,
     install over a copy (:func:`install_package_from_archive`) and the
     seeder's refresh (``seeding.seed_dev_packages``) hold it from before the
     swap until the take-back of the overlay the replaced copy's install
-    built (:func:`take_back_the_overlay_it_replaced`). A build of the new
-    copy's overlay, by a provision of it from another request once it is in
-    place, then comes after that take-back, which does not remove it
-    (``test_user_node_envs.py``'s ``TestAnOverlayAProvisionOfTheNewCopyBuilds``).
+    built (:func:`take_back_the_overlay_it_replaced`). A provision of the new
+    copy from another request once it is in place, which holds the overlay
+    from its check through its build (``provisioning.provision_python_deps``),
+    then checks and builds after that take-back, which does not remove what
+    it builds (``test_user_node_envs.py``'s
+    ``TestAnOverlayAProvisionOfTheNewCopyBuilds``).
     A new copy whose provision builds no overlay needs no hold: no build of
     it comes, and the take-back removes only what the replaced copy's
     builds made.
