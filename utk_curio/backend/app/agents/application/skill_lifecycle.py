@@ -102,9 +102,13 @@ def _zip_members(data: bytes) -> list[tuple[str, bytes]]:
     """The files of the zip *data*, by their paths in it, through the one
     extractor of every archive Curio opens (``common/safe_archive.py``): a
     name that climbs out, a link, an encrypted member and a zip past the
-    limits are refused."""
+    limits are refused, a zip whose list of members takes more than
+    ``safe_archive.MAX_ZIP_DIRECTORY_BYTES`` among them, before that list is
+    read (``safe_archive.open_zip``)."""
     try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
+        archive = safe_archive.open_zip(io.BytesIO(data))
+    except safe_archive.ArchiveRefused as exc:
+        raise AgentServiceError(str(exc), 413) from exc
     except zipfile.BadZipFile as exc:
         raise AgentServiceError(f"the zip cannot be read ({exc})", 400) from exc
     members = [info for info in archive.infolist() if not info.is_dir()]

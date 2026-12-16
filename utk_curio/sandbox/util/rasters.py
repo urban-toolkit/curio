@@ -199,11 +199,6 @@ def write_geotiff(dataset, target) -> None:
     geo_open.copy_raster(dataset, target, driver="GTiff", COMPRESS="DEFLATE")
 
 
-def meta_header(meta: dict) -> str:
-    """The header value: JSON, ASCII only, so any HTTP stack carries it."""
-    return json.dumps(meta, ensure_ascii=True, allow_nan=False)
-
-
 # ---------------------------------------------------------------------------
 # Autark's raster collection, for a Python node
 # ---------------------------------------------------------------------------

@@ -13,10 +13,13 @@ zipped shapefile with it too, ``datasets/application/mutations.py``):
 - a ``.zip`` whose root, or single top folder, holds ``stops.txt`` and another
   GTFS table is a GTFS feed.
 
-Anything else is refused, saying what was found. Every member passes through
-the shared extractor (``common/safe_archive.py``): a name that climbs out of
-the archive, a symbolic link and an archive inside the archive are refused, and
-the bytes written are counted against the caps below as they are written.
+Anything else is refused, saying what was found. :func:`_unzip` opens a zip
+through the shared extractor (``common/safe_archive.py``, ``open_zip``) only
+when its end record says its list of members takes at most
+``safe_archive.MAX_ZIP_DIRECTORY_BYTES``, and every member passes through it:
+a name that climbs out of the archive, a symbolic link and an archive inside
+the archive are refused, and the bytes written are counted against the caps
+below as they are written.
 Members land under names this module mints, never under their own.
 """
 
@@ -179,7 +182,7 @@ class _Member:
 
 def _unzip(archive: Path, *, work: Path, check) -> Unpacked:
     try:
-        zf = zipfile.ZipFile(archive)
+        zf = safe_archive.open_zip(archive)
     except (zipfile.BadZipFile, OSError) as exc:
         raise UnsupportedFormatError(f"the zip archive could not be read ({exc})") from exc
     with zf:

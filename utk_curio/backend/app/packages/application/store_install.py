@@ -19,6 +19,7 @@ import zipfile
 from pathlib import Path
 from typing import IO, Callable, Iterator
 
+from utk_curio.backend.app.common import safe_archive
 from utk_curio.backend.app.common.safe_paths import is_within
 from utk_curio.backend.app.packages.domain.manifest import ManifestError
 from utk_curio.backend.app.packages.domain.package_id import BUILTIN_PACKAGE_ID, PACKAGE_DIR_RE, PackageIdError
@@ -332,7 +333,9 @@ def install_package_from_archive(
 
 def _open_archive(archive: bytes | IO[bytes]) -> zipfile.ZipFile:
     """Step 1 of :func:`install_package_from_archive`: *archive*, its bytes or
-    a stream, opened as a zip from its start."""
+    a stream, opened as a zip from its start once its list of members takes
+    at most ``safe_archive.MAX_ZIP_DIRECTORY_BYTES``
+    (``safe_archive.open_zip``), else refused in its words."""
     if isinstance(archive, (bytes, bytearray)):
         stream: IO[bytes] = io.BytesIO(archive)
     else:
@@ -341,7 +344,9 @@ def _open_archive(archive: bytes | IO[bytes]) -> zipfile.ZipFile:
             stream.seek(0)
 
     try:
-        return zipfile.ZipFile(stream, mode="r")
+        return safe_archive.open_zip(stream)
+    except safe_archive.ArchiveRefused as exc:
+        raise InstallerError(str(exc)) from exc
     except zipfile.BadZipFile as exc:
         raise InstallerError(f"archive is not a valid zip: {exc}") from exc
 

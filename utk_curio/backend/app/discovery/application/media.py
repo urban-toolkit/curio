@@ -556,10 +556,10 @@ def _made_for_its_picture(found: Located, what: str):
     picture of *found*'s file: a read inbox folder (``reads.inbox_folder``),
     the copy of a bucket's file fetched into one (:func:`_fetched`), or the
     media cache's folder of the picture and its file (:func:`thumbnail`,
-    :func:`_render`). One it cannot make or write, for any reason, says
-    nothing of the file, which cannot be drawn now, 503
+    :func:`_render`). One it cannot make or write, an ``OSError`` whatever
+    its number, says nothing of the file, which cannot be drawn now, 503
     (:class:`DrawingUnavailable`), in words that say *what* failed and name
-    no folder."""
+    no folder. Any other error of the block is raised as it is."""
     try:
         yield
     except OSError as exc:
@@ -619,7 +619,7 @@ def _fetched(found: Located, folder: Path) -> Path:
     gone (``reads.cannot_open_now``), says nothing of the file: it cannot be
     drawn now (:class:`DrawingUnavailable`); any other failure of the fetch
     answers as it does. The copy it writes here is this server's own: one it
-    cannot make or write, for any reason, cannot be drawn now either
+    cannot make or write (an ``OSError``) cannot be drawn now either
     (:func:`_made_for_its_picture`)."""
     from utk_curio.backend.app import reads
 
@@ -730,8 +730,8 @@ def sample_thumbnail(manifest, provider, sample, *, user_key: str | None = None)
     *user_key*'s own media cache for a source that sends a token. Never in the
     source itself. Drawn by a read made for *user_key*'s account
     (``exec_collections.read_account``), or for none for a public source.
-    The cache's folder is this server's own: one it cannot make, for any
-    reason, says nothing of the file, which cannot be drawn now, 503, in
+    The cache's folder is this server's own: one it cannot make (an
+    ``OSError``) says nothing of the file, which cannot be drawn now, 503, in
     words that name no folder, as :func:`_made_for_its_picture`'s do. A
     sample of a bucket whose mount is down that is not fetched answers 503
     too, as a collection's file does (:func:`_held_source`;

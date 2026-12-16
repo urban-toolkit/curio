@@ -64,6 +64,13 @@ def answered_here(monkeypatch) -> list:
     return kinds
 
 
+def answering_a_read() -> bool:
+    """Whether this thread is answering a read the backend sent the sandbox
+    (:func:`answered_here`) now: a stand-in of a test that fails an open of
+    the backend's own tells the opens of the read's own folder by it."""
+    return bool(getattr(_answering, "read", False))
+
+
 #: What requests raises for a stream cut short, as the tests' streams break.
 BROKEN_OFF = "Connection broken: IncompleteRead(8 bytes read, 1 more expected)"
 

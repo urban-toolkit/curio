@@ -1,8 +1,10 @@
 """A disk with no room left in some folders, for the tests of what each copy
 of a dataset's files says when it finds none.
 
-The fault is ENOSPC at the lowest write a copy makes, and only for a file in
-the folders given, the receiving store:
+The fault is ENOSPC at the lowest write a copy makes, or the number a test
+gives in its place (:class:`NoRoom`'s *number*: EDQUOT for no room within a
+quota, EIO for an input or output error), and only for a file in the folders
+given, the receiving store:
 
 - ``shutil.copyfile``, which ``shutil.copy2`` looks up each time it runs, and
   so every ``shutil.copytree``: the target is made, as the real copy makes it
@@ -40,10 +42,12 @@ def fd_path(fd) -> str | None:
 
 class NoRoom:
     """No room left in *folders*, once :meth:`fill` is called, until
-    :meth:`empty` is. ``failed`` lists each write it failed, by its kind and
+    :meth:`empty` is: each write there fails with *number*, ENOSPC unless a
+    test gives another. ``failed`` lists each write it failed, by its kind and
     file name."""
 
-    def __init__(self, monkeypatch):
+    def __init__(self, monkeypatch, number: int = errno.ENOSPC):
+        self.number = number
         self.folders: list[str] = []
         self.failed: list[tuple[str, str]] = []
         self._copyfile = shutil.copyfile
@@ -74,7 +78,7 @@ class NoRoom:
         with open(target_path, "wb"):
             pass  # made, as the real copy makes its target before its first write
         self.failed.append(("copyfile", os.path.basename(target_path)))
-        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), os.fspath(source), None, target_path)
+        raise OSError(self.number, os.strerror(self.number), os.fspath(source), None, target_path)
 
     def _no_room_to_write(self, fd, mode="r", *args, **kwargs):
         if not any(flag in mode for flag in "wax+") or not self.holds(fd_path(fd)):
@@ -84,7 +88,7 @@ class NoRoom:
         class _Full(io.FileIO):
             def write(self, data):
                 full.failed.append(("write", os.path.basename(fd_path(self.fileno()) or "")))
-                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+                raise OSError(full.number, os.strerror(full.number))
 
         raw = _Full(fd, "w", closefd=True)
         buffered = io.BufferedWriter(raw, buffer_size=raw._blksize if raw._blksize > 1 else io.DEFAULT_BUFFER_SIZE)

@@ -1,8 +1,8 @@
-"""What the bytes of a JSON text say of it, none of it parsed: one scanner
-that the backend and the sandbox both import.
+"""What the bytes of a JSON text say of it, none of it parsed.
 
 - :func:`json_items`: how many rows the text holds as a dataset counts them,
-  which the backend's row count of a JSON dataset reads
+  which the read ``dataset.count`` counts a JSON dataset's rows by
+  (``sandbox/reads/counts.py``), for the backend's row count of it
   (``file_meta.count_file``).
 - :func:`one_list_or_dict`: whether the text is one list or dict whose
   brackets close at its end, which the sandbox asks of the value of a

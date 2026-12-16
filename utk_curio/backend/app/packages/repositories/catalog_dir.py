@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import IO
 
 from utk_curio import shipped
+from utk_curio.backend.app.common import safe_archive
 from utk_curio.backend.app.common.safe_paths import is_within
 from utk_curio.backend.app.packages.domain.manifest import ManifestError
 from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
@@ -95,6 +96,9 @@ def publish_package_archive_to_catalog_dir(
     per-user package tree. Uses :func:`shutil.move` so staging may live on a
     different filesystem than the catalog root.
 
+    The archive is opened once its list of members takes at most
+    ``safe_archive.MAX_ZIP_DIRECTORY_BYTES`` (``safe_archive.open_zip``).
+
     Raises
     ------
     InstallerError
@@ -112,7 +116,9 @@ def publish_package_archive_to_catalog_dir(
     staging_alive: Path | None = staging_root
     try:
         try:
-            zf_ctx = zipfile.ZipFile(stream, mode="r")
+            zf_ctx = safe_archive.open_zip(stream)
+        except safe_archive.ArchiveRefused as exc:
+            raise InstallerError(str(exc)) from exc
         except zipfile.BadZipFile as exc:
             raise InstallerError(f"archive is not a valid zip: {exc}") from exc
 

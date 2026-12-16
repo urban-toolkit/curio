@@ -5,7 +5,6 @@ from __future__ import annotations
 import dataclasses
 import filecmp
 import hashlib
-import json
 import logging
 import os
 import re
@@ -16,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
-from utk_curio.backend.app.common.file_locks import exclusive_lock
+from utk_curio.backend.app.common.file_locks import exclusive_lock, exclusive_lock_if_free
 from utk_curio.backend.app.datasets.domain.manifest import (
     DatasetManifest,
     ManifestError,
@@ -31,7 +30,9 @@ from utk_curio.backend.app.datasets.domain.constants import NETCDF_SIGNATURES, T
 from utk_curio.backend.app.datasets.domain.onnx_model import is_onnx_model
 from utk_curio.backend.app.datasets.infrastructure import storage
 from utk_curio.backend.app.datasets.infrastructure.catalog_utils import title_from_filename
+from utk_curio.backend.app.datasets.infrastructure.file_meta import COUNTED_FORMATS, mark_count_owed, meta_path
 from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+from utk_curio.backend.extensions import DISK_NOT_WRITTEN_NOW
 
 
 def _validate_store_filename(safe_filename: str) -> str:
@@ -94,14 +95,20 @@ def _index(user_key: str, result: InstallResult) -> InstallResult:
 def update_collection(user_key: str, dataset_root: Path, fields: dict) -> None:
     """Merge *fields* into the ``collection`` block of the collection installed
     at *dataset_root*, in its manifest and in the index entry that mirrors it:
-    what a cache of a bucket's files read from them, which its details show."""
+    what a cache of a bucket's files read from them, which its details show.
+    A manifest past ``manifest.MAX_DATASET_MANIFEST_BYTES``, or one the
+    fields would take past it, is refused in words, :class:`InstallerError`,
+    as an install past it is, the held one left as it was."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
-    manifest = load_dataset_manifest(dataset_root)
-    if manifest.collection is None:
-        return
-    block = {**manifest.collection, **fields}
-    replace_manifest(dataclasses.replace(manifest, collection=block), dataset_root)
+    try:
+        manifest = load_dataset_manifest(dataset_root)
+        if manifest.collection is None:
+            return
+        block = {**manifest.collection, **fields}
+        replace_manifest(dataclasses.replace(manifest, collection=block), dataset_root)
+    except ManifestError as exc:
+        raise InstallerError(f"Failed to update collection manifest: {exc}") from exc
     index_repo.safe_upsert_from_dir(user_key, dataset_root)
 
 
@@ -126,17 +133,29 @@ def _left_out_data_file(dir_name: str, manifest: DatasetManifest, src: Path) -> 
         raise InstallerError(str(exc)) from exc
 
 
-def write_whole(target: Path, write: Callable[[Path], object]) -> None:
+def write_whole(target: Path, write: Callable[[Path], object], *, make_folder: bool = True) -> None:
     """Have *write* make the file at *target* under a temporary name in the
     same folder, then move it into place, so a reader that finds *target*
-    finds all of it, and a write that fails leaves *target* as it was."""
-    target.parent.mkdir(parents=True, exist_ok=True)
+    finds all of it, and a write that fails leaves *target* as it was. With
+    *make_folder* False, a folder of *target* that is not there is not made:
+    the write fails."""
+    if make_folder:
+        target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(f".{target.name}.{uuid.uuid4().hex}.part")
     try:
         write(partial)
         os.replace(partial, target)
     finally:
         partial.unlink(missing_ok=True)
+
+
+#: The numbers of the errors that stop a write into the store now: no room
+#: left on its disk or within its quota, and an input or output error, the
+#: one set the app's last handler reads too (``extensions.DISK_NOT_WRITTEN_NOW``).
+#: The Install of an output whose install one stops answers 503, in words
+#: that say why (``CatalogMutations.install_dataset``), and the install keeps
+#: nothing (:func:`_taken_back_if_it_fails`).
+NOT_WRITTEN_NOW = DISK_NOT_WRITTEN_NOW
 
 
 #: How many times an action that copies a dataset into a store tries, where
@@ -150,6 +169,7 @@ def install_dataset_from_catalog(
     dir_name: str,
     *,
     replace: bool = False,
+    then: Callable[[InstallResult], object] | None = None,
 ) -> InstallResult:
     """Copy ``<repo_root>/datasets/<dirName>/`` into the user's dataset store.
 
@@ -163,9 +183,17 @@ def install_dataset_from_catalog(
     (``carry.NotHeld``), it lets go and tries again, :data:`TRIES` times in
     all, then refuses in words that say to try again, status 409
     (``carry.TryAgain``). A lock that cannot be taken, its file finding no
-    room for one, refuses the install in carry's words, status 500, before
-    anything of the folder is looked at. A caller that holds the locks calls
-    :func:`install_from_catalog_under_the_lock`."""
+    room for one, refuses the install in carry's words, with carry's status,
+    503 for no room or an input or output error, before anything of the
+    folder is looked at. A copy that cannot finish refuses it the same way,
+    once the folder it made is taken back. A caller that holds the locks calls
+    :func:`install_from_catalog_under_the_lock`.
+
+    *then*, when given, is called with the copy's :class:`InstallResult`
+    while the locks are still held, as an add counts its copy's rows
+    (``CatalogMutations._copy_from_catalog``): where it raises, the folder
+    this install made goes, with its index row, before the locks are let go
+    (:func:`_then_or_taken_back`), and what it raised is raised."""
     src, manifest = _catalog_entry(dir_name)
     dest = dataset_dir(user_key, dir_name)
     from utk_curio.backend.app.datasets.install import carry
@@ -179,13 +207,32 @@ def install_dataset_from_catalog(
             except carry.FilesNotCopied as error:
                 raise InstallerError(str(error), error.status) from error
             try:
-                return _install_from_catalog(user_key, dir_name, src, manifest, dest, replace, held=held)
+                result = _install_from_catalog(user_key, dir_name, src, manifest, dest, replace, held=held)
             except carry.NotHeld:
                 # Its collections changed before the locks were taken: they
                 # are read again, and the install tries again.
-                pass
+                continue
+            if then is not None:
+                _then_or_taken_back(user_key, result, then)
+            return result
     refused = carry.TryAgain(name)
     raise InstallerError(str(refused), refused.status) from refused
+
+
+def _then_or_taken_back(user_key: str, result: InstallResult, then: Callable[[InstallResult], object]) -> None:
+    """*then* called with *result*, the copy of a caller that holds the
+    install lock of its folder (:func:`install_dataset_from_catalog`): where
+    it raises, the folder the copy made (``InstallResult.made``) goes, with
+    its index row (``copy.forget_placed``), and what it raised is raised. A
+    folder the copy found whole, or replaced, stays."""
+    from utk_curio.backend.app.datasets.install import copy as dataset_copy
+
+    try:
+        then(result)
+    except Exception:
+        if result.made:
+            dataset_copy.forget_placed(user_key, [result.dest])
+        raise
 
 
 def install_from_catalog_under_the_lock(
@@ -219,8 +266,8 @@ def install_locks(named: dict[Path, str]) -> Iterator[frozenset[Path]]:
     the resolved folders it holds, which carry checks the collections it
     touches against (``carry.into_account``'s *held*). A lock that cannot be
     taken, its file finding no room for one, lets go of those taken and
-    refuses in carry's words, status 500, naming its dataset
-    (``carry.FilesNotCopied``)."""
+    refuses in carry's words, naming its dataset, with carry's status, 503
+    for no room or an input or output error (``carry.FilesNotCopied``)."""
     from utk_curio.backend.app.datasets.install import carry
 
     folders: dict[Path, tuple[Path, str]] = {}
@@ -291,7 +338,8 @@ def _install_from_catalog(
         try:
             shutil.rmtree(dest)
         except OSError as error:
-            raise InstallerError(carry.files_not_copied(name, error), 500) from error
+            refused = carry.FilesNotCopied(name, error)
+            raise InstallerError(str(refused), refused.status) from error
         replaced = True
 
     # The lock is held since before the look at the folder, so a folder at
@@ -467,12 +515,50 @@ def output_install_lock(dest: Path) -> Iterator[None]:
     where the store's listings skip it.
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with exclusive_lock(
-        dest.parent / f".{dest.name}.install.lock",
-        namespace=_INSTALL_LOCK_NAMESPACE,
-        key=str(dest),
-    ):
+    with exclusive_lock(_install_lock_file(dest), namespace=_INSTALL_LOCK_NAMESPACE, key=str(dest)):
         yield
+
+
+@contextmanager
+def output_install_lock_if_free(dest: Path) -> Iterator[bool]:
+    """:func:`output_install_lock`'s hold of the folder *dest*, taken only
+    where no other hold has it now (``file_locks.exclusive_lock_if_free``):
+    yields True while it holds it, False where another hold has it. It never
+    waits, so a listing of the store that keeps a count in a folder's
+    manifest under it (``file_meta.keep_counts``) waits for no action on the
+    folder. A store whose folder is gone raises ``OSError``: its lock file
+    is not made."""
+    with exclusive_lock_if_free(_install_lock_file(dest), namespace=_INSTALL_LOCK_NAMESPACE, key=str(dest)) as held:
+        yield held
+
+
+def _install_lock_file(dest: Path) -> Path:
+    """The file of the install lock of the store's folder *dest*, beside it,
+    where the store's listings skip it."""
+    return dest.parent / f".{dest.name}.install.lock"
+
+
+@contextmanager
+def _own_folders_install_lock(dest: Path) -> Iterator[None]:
+    """:func:`output_install_lock`'s hold of the folder *dest* an import
+    makes, whose name is its own: no other install is made into a folder of
+    that name. Where the import is refused and its folder is gone, the
+    lock's file goes too once the hold is let go, so a refused import leaves
+    the store as it was. Every other install keeps its lock's file: another
+    install of the same folder may be waiting on it."""
+    try:
+        with output_install_lock(dest):
+            yield
+    except Exception:
+        if not os.path.lexists(dest):
+            lock_file = _install_lock_file(dest)
+            try:
+                lock_file.unlink(missing_ok=True)
+            except OSError as exc:
+                # Held open elsewhere, as Windows keeps a waiter's: it stays,
+                # empty, where the store's listings skip it.
+                logger.debug("Could not remove %s, a refused import's install lock: %s", lock_file, exc)
+        raise
 
 
 def drop_other_files(dest: Path, keep: Iterable[Path]) -> None:
@@ -562,6 +648,51 @@ def write_decode_sidecar(data_path: Path, text: str | None) -> None:
         write_whole(sidecar, lambda partial: partial.write_text(text, encoding="utf-8"))
 
 
+@contextmanager
+def _taken_back_if_it_fails(dest: Path, data_path: Path) -> Iterator[None]:
+    """A block of an install that puts the data file *data_path* in the
+    dataset folder *dest* with the files it writes beside it, its decode
+    sidecar, its record of the runs' folders its rows name and its counts
+    sidecar, then names it in the folder's manifest, all under the folder's
+    install lock (:func:`output_install_lock`). Where the block fails, a
+    write that no room or an input or output error stops among the reasons,
+    the install keeps nothing: the folder goes where the install made it;
+    otherwise each of those files the folder did not hold before goes, and
+    the folder of *data_path* where the install made it, so the folder holds
+    what it held, and what it raised is raised. A file the folder held
+    before under the same name, which the install wrote over, stays as it
+    is now. A file that cannot be removed stays, with a warning: no
+    manifest names it, so no listing lists or counts it, and the next
+    install removes it (:func:`drop_other_files`)."""
+    from utk_curio.backend.app.datasets.install.media_records import record_path
+
+    made = [folder for folder in (dest, data_path.parent) if not os.path.lexists(folder)]
+    written = [data_path, _decode_sidecar_path(data_path), record_path(data_path), meta_path(data_path)]
+    held = {path for path in written if os.path.lexists(path)}
+
+    def stays(_function, path, error) -> None:
+        logger.warning("Could not take back %s, which an install that failed wrote: %s", path, error)
+
+    try:
+        yield
+    except Exception:
+        if dest in made:
+            if os.path.lexists(dest):
+                shutil.rmtree(dest, onexc=stays)
+        else:
+            for path in [*(path for path in written if path not in held), *made]:
+                if not os.path.lexists(path):
+                    continue
+                try:
+                    if path in made:
+                        path.rmdir()
+                    else:
+                        path.unlink()
+                except OSError as exc:
+                    stays(None, path, exc)
+        raise
+
+
 def _holds_data(
     dest: Path, data_file: str, *, source_path: Path | None, file_bytes: bytes | None,
     decode_sidecar: str | None = None,
@@ -581,7 +712,29 @@ def _holds_data(
     return False
 
 
-def keep_installed_output(user_key: str, dest: Path, manifest: DatasetManifest) -> InstallResult:
+def _refuse_a_large_manifest(manifest: DatasetManifest, what: str) -> None:
+    """Refuse in words, :class:`InstallerError`, an install whose *manifest*
+    would take more than ``manifest.MAX_DATASET_MANIFEST_BYTES``, which its
+    read refuses (``manifest.manifest_json``). A node output's install asks
+    it before it writes the output's files or its manifest, so a folder that
+    held an output keeps it. *what* names the dataset in the words."""
+    try:
+        manifest_text(manifest)
+    except ManifestError as exc:
+        raise InstallerError(f"Failed to create {what} manifest: {exc}") from exc
+
+
+def _owes_a_count(manifest: DatasetManifest) -> bool:
+    """Whether the install an Install of a node's output makes keeps that the
+    count of the file *manifest* names is owed (*owe_count*): the read
+    ``dataset.count`` counts its format (``file_meta.COUNTED_FORMATS``), and
+    *manifest* holds no count."""
+    return manifest.format in COUNTED_FORMATS and manifest.row_count is None and manifest.feature_count is None
+
+
+def keep_installed_output(
+    user_key: str, dest: Path, manifest: DatasetManifest, *, owe_count: bool = False,
+) -> InstallResult:
     """Keep the output a dataset folder already holds, under *manifest*.
 
     A save sends the output of every node the canvas keeps, and a run records
@@ -589,22 +742,38 @@ def keep_installed_output(user_key: str, dest: Path, manifest: DatasetManifest) 
     already there. Installing it again would remove the folder first, and a
     reader that does not take the project's spec lock would find no output
     (#941). The folder stays; its manifest is replaced only when it changed,
-    a renamed node for one.
+    a renamed node for one. A manifest that would take more than
+    ``manifest.MAX_DATASET_MANIFEST_BYTES`` is refused in words,
+    :class:`InstallerError`, the held one left as it was.
 
     The manifest is written under the folder's install lock
     (:func:`output_install_lock`), after reading the folder again: a play
     that installed a newer output since the caller looked keeps it, and this
     manifest is not written over it, naming files that install removed.
+    With *owe_count*, as an Install asks (:func:`install_computed_file_for_node`),
+    that the count of the output it keeps is owed is kept beside its file
+    first, under the same lock (:func:`_owes_a_count`,
+    ``file_meta.mark_count_owed``), or the install fails and the folder is
+    left as it was: a manifest that cannot be written then takes that back
+    (:func:`_taken_back_if_it_fails`).
     """
     with output_install_lock(dest):
         held = _held_manifest(dest)
         if held is not None and held.data_file == manifest.data_file:
-            try:
-                held_text = (dest / "manifest.json").read_text(encoding="utf-8")
-            except OSError:
-                held_text = None
-            if held_text != manifest_text(manifest):
-                replace_manifest(manifest, dest)
+            with _taken_back_if_it_fails(dest, dest / manifest.data_file):
+                if owe_count and _owes_a_count(manifest):
+                    mark_count_owed(dest / manifest.data_file, strict=True)
+                try:
+                    held_text = (dest / "manifest.json").read_text(encoding="utf-8")
+                except OSError:
+                    held_text = None
+                try:
+                    # A manifest past what its read takes is refused unwritten
+                    # (``manifest.manifest_json``), the held one left as it was.
+                    if held_text != manifest_text(manifest):
+                        replace_manifest(manifest, dest)
+                except ManifestError as exc:
+                    raise InstallerError(f"Failed to update computed dataset manifest: {exc}") from exc
     return _index(
         user_key, InstallResult(manifest=load_dataset_manifest(dest), dest=dest, replaced=False),
     )
@@ -612,8 +781,11 @@ def keep_installed_output(user_key: str, dest: Path, manifest: DatasetManifest) 
 
 def _holds_whole_output(dest: Path, held: DatasetManifest) -> bool:
     """Whether the dataset folder *dest* holds the whole output *held* names:
-    its data file, and for a bundle every part its ``bundle.json`` lists."""
-    from utk_curio.sandbox.util.catalog_helpers import listed_bundle_parts
+    its data file, and for a bundle every part its ``bundle.json`` lists. A
+    folder whose ``bundle.json`` takes more than 16 MiB holds none: that
+    file is not parsed (``catalog_helpers.read_bundle_json``), and the
+    caller installs the output again."""
+    from utk_curio.sandbox.util.catalog_helpers import listed_bundle_parts, read_bundle_json
 
     data = dest / held.data_file
     if not data.is_file():
@@ -621,7 +793,7 @@ def _holds_whole_output(dest: Path, held: DatasetManifest) -> bool:
     if data.name != "bundle.json":
         return True
     try:
-        named = json.loads(data.read_text(encoding="utf-8")).get("parts")
+        named = read_bundle_json(data).get("parts")
     except (OSError, ValueError, AttributeError):
         return False
     return isinstance(named, list) and bool(named) and len(listed_bundle_parts(data)) == len(named)
@@ -690,6 +862,7 @@ def install_computed_file_for_node(
     title: str | None = None,
     source_path: Path | None = None,
     decode_sidecar: str | None = None,
+    owe_count: bool = False,
 ) -> InstallResult:
     """Save a node-computed output into the user's dataset store keyed by *node_id*.
 
@@ -720,6 +893,21 @@ def install_computed_file_for_node(
     A *dataflow_id* is required: persisting without one would mint the legacy
     un-namespaced ``computed.<node>`` id, which permanently duplicates the
     namespaced dataset the dataflow save writes moments later (issue #166).
+
+    With *owe_count*, as the Install of a node's output asks
+    (``CatalogMutations.install_dataset``), the install keeps beside the
+    output's file that its count is owed (``file_meta.mark_count_owed``)
+    where the read ``dataset.count`` counts its format (:func:`_owes_a_count`),
+    under the folder's install lock and before the manifest names the file,
+    or fails, the manifest naming what it named. The Install then counts
+    the file and keeps the count in its place (``file_meta.count_and_keep``),
+    and where it cannot, the store's listing counts the file later. A play's
+    install keeps none, and its output is not counted.
+
+    An install that fails, a write that no room or an input or output error
+    stops among the reasons, keeps nothing: what it wrote that the folder
+    did not hold goes (:func:`_taken_back_if_it_fails`), and the Install
+    answers 503 in words where a write stopped so (:data:`NOT_WRITTEN_NOW`).
     """
     if not dataflow_id:
         raise InstallerError(
@@ -776,28 +964,34 @@ def install_computed_file_for_node(
         upstream_inputs=list(upstream_inputs) if upstream_inputs else None,
     )
     if holds_data:
-        return keep_installed_output(user_key, dest, manifest_obj)
+        return keep_installed_output(user_key, dest, manifest_obj, owe_count=owe_count)
     if source_path is None and file_bytes is None:
         raise InstallerError("install_computed_file_for_node requires file_bytes or source_path")
+    _refuse_a_large_manifest(manifest_obj, "computed dataset")
 
     from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
     # A new output goes in beside the one the folder holds, the manifest then
     # names it, and only then do the old output's files go. A reader, which
     # takes no lock, finds the whole old output or the whole new one, and an
-    # install that fails leaves the old one as it was.
+    # install that fails leaves the old one as it was and keeps nothing of
+    # the new one.
     with output_install_lock(dest):
         data_path = dest / data_file
-        if source_path is not None:
-            write_whole(data_path, lambda partial: _link_or_copy(source_path, partial))
-        else:
-            write_whole(data_path, lambda partial: partial.write_bytes(file_bytes))
-        write_decode_sidecar(data_path, decode_sidecar)
-        # Read with its decode sidecar, which names its columns of JSON.
-        media_records.write_record(data_path)
-
-        replace_manifest(manifest_obj, dest)
+        with _taken_back_if_it_fails(dest, data_path):
+            if source_path is not None:
+                write_whole(data_path, lambda partial: _link_or_copy(source_path, partial))
+            else:
+                write_whole(data_path, lambda partial: partial.write_bytes(file_bytes))
+            write_decode_sidecar(data_path, decode_sidecar)
+            # Read with its decode sidecar, which names its columns of JSON,
+            # for the account whose runs wrote the output.
+            media_records.write_record(data_path, account=read_account(user_key))
+            if owe_count and _owes_a_count(manifest_obj):
+                mark_count_owed(data_path, strict=True)
+            replace_manifest(manifest_obj, dest)
         try:
             manifest = load_dataset_manifest(dest)
         except ManifestError as exc:
@@ -817,12 +1011,27 @@ def install_computed_file(
     title: str | None = None,
     node_id: str | None = None,
     replace: bool = False,
+    decode_sidecar: str | None = None,
+    owe_count: bool = False,
 ) -> InstallResult:
     """Save a node-computed output file into the user's dataset store.
 
     Similar to :func:`install_imported_file` but uses the ``computed.x{hash}@1``
     naming convention so computed datasets are visually distinct from user-uploaded
     imports.  The *node_id* is stored in the manifest tags for provenance.
+
+    The folder is looked at and written under its install lock
+    (:func:`output_install_lock`), as a node's output's is
+    (:func:`install_computed_file_for_node`), the data file's decode sidecar
+    *decode_sidecar* with it (:func:`write_decode_sidecar`), so no action
+    that takes the lock, a delete of the dataset among them, comes between.
+    With *owe_count*, as the Install of an output asks, it keeps that the
+    count of the file the folder holds is owed, under that lock, as a node's
+    output's install does. An install that fails keeps nothing, as a node's
+    output's does: the folder it made goes (:func:`_taken_back_if_it_fails`).
+    A name that is not one safe segment and a manifest past its cap are
+    refused before the lock is taken, whatever the folder holds, so a
+    refused install makes no lock's file in the store.
 
     .. deprecated::
         Prefer :func:`install_computed_file_for_node` which keys the dataset
@@ -834,31 +1043,11 @@ def install_computed_file(
 
     dest = dataset_dir(user_key, dir_name)
 
-    # Fast path: already fully installed and no replacement requested.
-    if dest.exists() and not replace:
-        try:
-            manifest = load_dataset_manifest(dest)
-            if (dest / manifest.data_file).is_file():
-                return _index(
-                    user_key,
-                    InstallResult(manifest=manifest, dest=dest, replaced=False),
-                )
-        except ManifestError:
-            # Corrupt or incomplete prior install; remove and reinstall below.
-            logger.debug(
-                "Corrupt or incomplete prior install at %s; reinstalling",
-                dest,
-                exc_info=True,
-            )
-        shutil.rmtree(dest, ignore_errors=True)
-
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / "data").mkdir(exist_ok=True)
-
+    # Its name and its manifest are refused before the folder's install lock
+    # is taken, whatever the store holds, as a node's output's install
+    # refuses them before it takes that lock: a refused install leaves the
+    # store as it was, with no lock's file made in it.
     safe_filename = _validate_store_filename(safe_filename)
-    data_path = dest / "data" / safe_filename
-    data_path.write_bytes(file_bytes)
-
     now = _dated_now()
     display_title = title or title_from_filename(safe_filename)
     manifest_obj = DatasetManifest(
@@ -879,13 +1068,44 @@ def install_computed_file(
         feature_count=None,
         schema=None,
     )
-    write_manifest(manifest_obj, dest)
+    _refuse_a_large_manifest(manifest_obj, "computed dataset")
 
-    try:
-        manifest = load_dataset_manifest(dest)
-    except ManifestError as exc:
-        shutil.rmtree(dest, ignore_errors=True)
-        raise InstallerError(f"Failed to create computed dataset manifest: {exc}") from exc
+    with output_install_lock(dest):
+        # Fast path: already fully installed and no replacement requested.
+        if dest.exists() and not replace:
+            try:
+                manifest = load_dataset_manifest(dest)
+                if (dest / manifest.data_file).is_file():
+                    if owe_count and _owes_a_count(manifest):
+                        mark_count_owed(dest / manifest.data_file, strict=True)
+                    return _index(
+                        user_key,
+                        InstallResult(manifest=manifest, dest=dest, replaced=False),
+                    )
+            except ManifestError:
+                # Corrupt or incomplete prior install; remove and reinstall below.
+                logger.debug(
+                    "Corrupt or incomplete prior install at %s; reinstalling",
+                    dest,
+                    exc_info=True,
+                )
+            shutil.rmtree(dest, ignore_errors=True)
+
+        data_path = dest / "data" / safe_filename
+        with _taken_back_if_it_fails(dest, data_path):
+            dest.mkdir(parents=True, exist_ok=True)
+            (dest / "data").mkdir(exist_ok=True)
+            data_path.write_bytes(file_bytes)
+            write_decode_sidecar(data_path, decode_sidecar)
+            if owe_count and _owes_a_count(manifest_obj):
+                mark_count_owed(data_path, strict=True)
+            write_manifest(manifest_obj, dest)
+
+        try:
+            manifest = load_dataset_manifest(dest)
+        except ManifestError as exc:
+            shutil.rmtree(dest, ignore_errors=True)
+            raise InstallerError(f"Failed to create computed dataset manifest: {exc}") from exc
 
     return _index(user_key, InstallResult(manifest=manifest, dest=dest, replaced=True))
 
@@ -1026,7 +1246,15 @@ def _install_imported(
     visitor: str | None = None,
 ) -> InstallResult:
     """Mint ``imported.x<uuid>@1``, or a hosted guest's ``imported.<visitor>.x<uuid>@1``,
-    let *place_data* put the file, write the manifest."""
+    let *place_data* put the file, write the manifest.
+
+    The folder is made, written and indexed under its install lock
+    (:func:`output_install_lock`), as every other install's is, so no action
+    that takes the lock comes between: a start's drop of the hosted guests'
+    uploads that finds the folder as it is made waits, then removes it whole
+    (``user_store.drop_uploads``). A refused import takes its folder away,
+    and the lock's file with it (:func:`_own_folders_install_lock`): the
+    store holds what it held before."""
     # A per-import unique token — never the file content — guarantees each import
     # is a distinct dataset. The dir-name regex requires each dot-segment to
     # start with [a-z]; the 'x' prefix keeps the (hex) uuid segment letter-first.
@@ -1040,49 +1268,51 @@ def _install_imported(
     # (secure_filename) — keep the "validate at every write boundary" invariant.
     safe_filename = _validate_store_filename(safe_filename)
 
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / "data").mkdir(exist_ok=True)
-    data_path = dest / "data" / safe_filename
-    try:
-        place_data(data_path)
-        _check_content(data_path, fmt, safe_filename)
-    except Exception:
-        shutil.rmtree(dest, ignore_errors=True)
-        raise
+    with _own_folders_install_lock(dest):
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "data").mkdir(exist_ok=True)
+        data_path = dest / "data" / safe_filename
+        try:
+            place_data(data_path)
+            _check_content(data_path, fmt, safe_filename)
+        except Exception:
+            shutil.rmtree(dest, ignore_errors=True)
+            raise
 
-    now = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
-    display_title = title or title_from_filename(safe_filename)
-    manifest_obj = DatasetManifest(
-        id=dataset_id,
-        name=display_title,
-        version="1.0.0",
-        format=fmt,
-        description=description or f"{fmt.upper()} dataset imported by the user.",
-        publisher="User",
-        license="",
-        tags=[fmt, "imported"],
-        data_file=f"data/{safe_filename}",
-        major=1,
-        source_label="Imported",
-        created_at=now,
-        updated_at=now,
-        source_updated_at=source_updated_at,
-        row_count=None,
-        feature_count=None,
-        schema=None,
-        group_id=group_id,
-        layer_name=layer_name,
-        source_encoding=source_encoding,
-        discovery_source=discovery_source,
-        collection=collection,
-    )
-    write_manifest(manifest_obj, dest)
+        now = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+        display_title = title or title_from_filename(safe_filename)
+        manifest_obj = DatasetManifest(
+            id=dataset_id,
+            name=display_title,
+            version="1.0.0",
+            format=fmt,
+            description=description or f"{fmt.upper()} dataset imported by the user.",
+            publisher="User",
+            license="",
+            tags=[fmt, "imported"],
+            data_file=f"data/{safe_filename}",
+            major=1,
+            source_label="Imported",
+            created_at=now,
+            updated_at=now,
+            source_updated_at=source_updated_at,
+            row_count=None,
+            feature_count=None,
+            schema=None,
+            group_id=group_id,
+            layer_name=layer_name,
+            source_encoding=source_encoding,
+            discovery_source=discovery_source,
+            collection=collection,
+        )
+        try:
+            # A manifest past what its read takes is refused unwritten
+            # (``manifest.manifest_json``), and answered as its read's refusal is.
+            write_manifest(manifest_obj, dest)
+            manifest = load_dataset_manifest(dest)
+        except ManifestError as exc:
+            shutil.rmtree(dest, ignore_errors=True)
+            raise InstallerError(f"Failed to create imported dataset manifest: {exc}") from exc
 
-    try:
-        manifest = load_dataset_manifest(dest)
-    except ManifestError as exc:
-        shutil.rmtree(dest, ignore_errors=True)
-        raise InstallerError(f"Failed to create imported dataset manifest: {exc}") from exc
-
-    # A fresh unique dir is always created — never a reuse of a prior import.
-    return _index(user_key, InstallResult(manifest=manifest, dest=dest, replaced=False))
+        # A fresh unique dir is always created, never a reuse of a prior import.
+        return _index(user_key, InstallResult(manifest=manifest, dest=dest, replaced=False))

@@ -223,6 +223,13 @@ CARRY = {
         {".copy_tree_in": 1, ".link_tree_in": 1}, "a run's folder the rows of a copy name, into its account",
         RUNS_FOLDERS_CASES,
     ),
+    (CARRY_MODULE, "point_paths_at"): Site(
+        {"shutil.copyfileobj": 1},
+        "a copy's table with its paths pointed at its account, as the read carry.paths wrote it, put in place of "
+        "the copy's data file as a new file renamed over it, whole or not at all",
+        "no full-disk case reaches its write: the copy of the folder it writes in, or of the runs' folders its rows "
+        "name, comes first and finds no room first; into_account takes back what it put and says why",
+    ),
     (CARRY_MODULE, "_second_name"): Site(
         {"os.link": 1}, "a second name of a collection's index, kept while a copy replaces it", SECOND_NAME,
     ),
@@ -626,6 +633,9 @@ UNRESOLVED = {
         ("acquire",), "self._lock, the lock threading.RLock() makes in its __init__, whose acquire is threading's",
     ),
     ("common/file_locks.py", "exclusive_lock"): Unresolved(
+        ("acquire",), "thread_lock, the threading.Lock keyed_thread_lock returns, whose acquire is threading's",
+    ),
+    ("common/file_locks.py", "exclusive_lock_if_free"): Unresolved(
         ("acquire",), "thread_lock, the threading.Lock keyed_thread_lock returns, whose acquire is threading's",
     ),
     ("common/shared_budgets.py", "Semaphore.acquire"): Unresolved(

@@ -191,6 +191,72 @@ def exclusive_lock(lock_path: Path, *, namespace: str, key: str):
 
 
 @contextmanager
+def exclusive_lock_if_free(lock_path: Path, *, namespace: str, key: str):
+    """:func:`exclusive_lock`'s hold, taken only where the resource is free
+    now: yields True while it holds both layers, or False, holding nothing,
+    where another hold has the thread lock or the cross-process lock, or a
+    reader (:func:`shared_lock`) holds the resource. It never waits.
+
+    The lock file's parent directory must already exist.
+    """
+    thread_lock = keyed_thread_lock(namespace, key)
+    if not thread_lock.acquire(blocking=False):
+        yield False
+        return
+    try:
+        readers = _readers.get((namespace, key))
+        read_now = False
+        if readers is not None:
+            with readers.left:
+                read_now = readers.count > 0
+        if read_now:
+            yield False
+        else:
+            with _interprocess_lock_if_free(lock_path) as held:
+                yield held
+    finally:
+        thread_lock.release()
+
+
+@contextmanager
+def _interprocess_lock_if_free(lock_path: Path):
+    """:func:`interprocess_lock`'s exclusive hold, taken only where no other
+    hold has it now: yields True while it holds it, False where another does.
+    It never waits. Where this platform has no file locks it yields True, as
+    :func:`interprocess_lock` holds nothing there."""
+    if fcntl is not None:
+        with open(lock_path, "w") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                held = False
+            else:
+                held = True
+            try:
+                yield held
+            finally:
+                if held:
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+    elif msvcrt is not None:  # pragma: no cover - exercised only on Windows
+        with open(lock_path, "a+") as handle:
+            handle.seek(0)
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                held = False
+            else:
+                held = True
+            try:
+                yield held
+            finally:
+                if held:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:  # pragma: no cover - neither POSIX nor Windows locking available
+        yield True
+
+
+@contextmanager
 def shared_lock(lock_path: Path, *, namespace: str, key: str):
     """A reader's hold of one resource: any number of readers hold it at
     once, never with a writer (:func:`exclusive_lock`). The reader passes

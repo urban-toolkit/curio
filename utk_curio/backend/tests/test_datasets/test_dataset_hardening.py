@@ -153,7 +153,7 @@ def test_geojson_preview_handles_null_crs(app, tmp_path):
     )
 
     svc = DatasetPreviewService()
-    preview = svc._preview_geojson(geojson, 50, 0, {})
+    preview = svc._preview_geojson(geojson, 50, 0, {}, account=None)
     assert preview["schema"]["crs"] is None
     assert preview["rows"][0]["name"] == "A"
 

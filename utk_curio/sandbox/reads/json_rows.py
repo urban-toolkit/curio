@@ -62,7 +62,8 @@ MAX_COLUMNS = 256
 MAX_PATH_CHARS = 256
 MAX_NAME_CHARS = 128
 
-#: Columns a combined table uses while it is made (``combine_tables``) start so.
+#: Columns a combined table uses while it is made (``combine.combine_tables``)
+#: start so.
 RESERVED_PREFIX = "__curio_"
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -75,11 +76,41 @@ class OptionError(ValueError):
 
 
 class LineSkipped(Exception):
-    """A line that gives no rows, and why."""
+    """A line that gives no rows, and why: one of :func:`skip_reasons`."""
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+#: Why a line gives no rows, in the same words for each table.
+NOT_UTF8 = "not UTF-8 text"
+NOT_JSON = "not JSON"
+NOT_AN_OBJECT = "not a JSON object"
+
+
+def _not_json_text(path: JsonPath) -> str:
+    """Why a line whose ``parse`` field at *path* holds text that is not
+    JSON gives no rows."""
+    return f"{path.text} is not JSON text"
+
+
+def _no_list_or_object(level: Level) -> str:
+    """Why a line where *level*'s path holds no list or object gives no
+    rows."""
+    return f"no list or object at {level.where}"
+
+
+def skip_reasons(rows: LineRows) -> tuple[str, ...]:
+    """The reasons :class:`LineSkipped` gives for a line read as *rows*
+    says, in one order: :data:`NOT_UTF8`, :data:`NOT_JSON` and
+    :data:`NOT_AN_OBJECT`, then one for each ``parse`` field, then one for
+    each ``unpack`` level."""
+    return (
+        NOT_UTF8, NOT_JSON, NOT_AN_OBJECT,
+        *(_not_json_text(path) for path in rows.parse),
+        *(_no_list_or_object(level) for level in rows.levels),
+    )
 
 
 @dataclass(frozen=True)
@@ -286,11 +317,11 @@ def read_line(raw: bytes | str) -> dict[str, Any]:
     try:
         record = json.loads(raw, parse_constant=_no_number)
     except UnicodeDecodeError as exc:
-        raise LineSkipped("not UTF-8 text") from exc
+        raise LineSkipped(NOT_UTF8) from exc
     except (ValueError, RecursionError) as exc:
-        raise LineSkipped("not JSON") from exc
+        raise LineSkipped(NOT_JSON) from exc
     if not isinstance(record, dict):
-        raise LineSkipped("not a JSON object")
+        raise LineSkipped(NOT_AN_OBJECT)
     return record
 
 
@@ -489,7 +520,7 @@ def rows_of(
             try:
                 holder[at] = json.loads(text, parse_constant=_no_number)
             except (ValueError, RecursionError) as exc:
-                raise LineSkipped(f"{path.text} is not JSON text") from exc
+                raise LineSkipped(_not_json_text(path)) from exc
     if rows.columns is None and not rows.levels:
         # A line with no fields has nothing to hold.
         return [{name: cell(value) for name, value in record.items()}] if record else []
@@ -519,7 +550,7 @@ def _unpack(
     elif isinstance(found, dict):
         entries = found.items()
     else:
-        raise LineSkipped(f"no list or object at {level.where}")
+        raise LineSkipped(_no_list_or_object(level))
     last = depth == len(levels) - 1
     for key, child in entries:
         row = kept + (key,) if level.key is not None else kept

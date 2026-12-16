@@ -6,7 +6,7 @@ import secrets
 from pathlib import Path
 
 from utk_curio.cli.logs import log_always, log_warning
-from utk_curio.common import llm_endpoint
+from utk_curio.common import env_flags, llm_endpoint
 
 
 #: The unprivileged account isolated node code runs as. The Docker image
@@ -199,7 +199,7 @@ def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_
         os.environ["CURIO_NO_AUTH"] = "1"
         os.environ["CURIO_NO_PROJECT"] = "1" if no_project else "0"
 
-    hosted = os.environ["CURIO_NO_AUTH"] == "0"
+    hosted = not env_flags.flag("CURIO_NO_AUTH")
 
     # Node-execution isolation (utk_curio/sandbox/isolation/).
     #
@@ -470,7 +470,9 @@ def _use_bucket_mounts(mounts_dir, socket_path, *, deploy):
 
 
 def _is_testing() -> bool:
-    return os.environ.get("CURIO_TESTING", "").lower() in ("1", "true", "yes")
+    """Whether this start is a test rig's (``CURIO_TESTING``), by the rule
+    the backend and the sandbox's reads read it by (``env_flags.testing``)."""
+    return env_flags.testing()
 
 
 def _refuse_the_old_llm_variables():

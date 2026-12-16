@@ -191,7 +191,10 @@ class _LocalFiles:
 
 def documents() -> dict[str, tuple[str, bytes, dict]]:
     """Every answer: ``{key: (fixture file, body, index entry)}``."""
-    from utk_curio.backend.app.discovery.infrastructure.remote_parquet import RemoteParquet
+    import pyarrow.parquet as pq
+
+    from utk_curio.backend.app.discovery.infrastructure.remote_parquet import RemoteParquet, Span
+    from utk_curio.sandbox.reads.remote_parquet import row_group_span
 
     out: dict[str, tuple[str, bytes, dict]] = {}
 
@@ -226,8 +229,10 @@ def documents() -> dict[str, tuple[str, bytes, dict]]:
         for name, path in sorted(paths.items()):
             url = _file_url(theme, kind, name)
             remote = RemoteParquet(local, url, path.stat().st_size, max_footer_bytes=1 << 20)
-            for g in range(remote.metadata.num_row_groups):
-                remote.read_row_group(g)
+            remote.fetch_footer()
+            metadata = pq.ParquetFile(path).metadata
+            for g in range(metadata.num_row_groups):
+                remote.fetch(Span(*row_group_span(metadata, g)))
         blobs = {url: path.read_bytes() for url, path in ((_file_url(theme, kind, n), p) for n, p in paths.items())}
         for url, first, last in local.asked:
             stem = url.rsplit("/", 1)[-1].removesuffix(".zstd.parquet")

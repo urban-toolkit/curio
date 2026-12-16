@@ -27,6 +27,11 @@ api_port = int(os.getenv('FLASK_SANDBOX_PORT', 2000))
 #: (``/storeOutput``) or a dashboard step's result (``runs/viewer.py``).
 SANDBOX_STORE_TIMEOUT = 120
 
+#: The sandbox's routes that run a node's code. A timeout of one of these
+#: says the node is likely still running; another call's does not
+#: (:func:`timeout_words`).
+NODE_RUN_PATHS = frozenset({'/exec', '/execJs'})
+
 
 class SandboxTransportError(Exception):
     """The sandbox could not be asked: it timed out, was unreachable, or
@@ -59,12 +64,27 @@ def read_timed_out(exc: Exception) -> bool:
     )
 
 
+def timeout_words(path: str, timeout: int) -> str:
+    """The words of a call of the sandbox's *path* that sent nothing for
+    *timeout* seconds: which call did not answer and after how long, and for
+    a node's run (:data:`NODE_RUN_PATHS`) that the node is likely still
+    running, with the advice for large data loads. Another call, such as
+    ``/get`` or a store of rows, runs no node, and a read's timeout has
+    words of its own (``reads._timed_out``)."""
+    words = f'The sandbox did not respond within {timeout}s on {path}.'
+    if path not in NODE_RUN_PATHS:
+        return words
+    return (f'{words} The node is likely still running - check the sandbox log. '
+            'For large data loads, consider trimming columns or rows before returning from the node.')
+
+
 def sandbox_request(
     method: str, path: str, *, label: str, timeout: int, account: str | None = None, owners=(), **kwargs,
 ) -> requests.Response:
     """Call the sandbox over the pooled session with consistent error handling.
 
-    Raises :class:`SandboxTransportError` for a timeout (:func:`read_timed_out`),
+    Raises :class:`SandboxTransportError` for a timeout (:func:`read_timed_out`,
+    in :func:`timeout_words`),
     ``requests.ConnectionError`` and a reply cut short instead of letting them
     escape (which would otherwise surface to the browser as an opaque
     'NetworkError when attempting to fetch resource').
@@ -111,10 +131,7 @@ def sandbox_request(
             print(f"[backend {label}] sandbox call timed out after {timeout}s: {e}", flush=True)
             raise SandboxTransportError({
                 'error': 'sandbox_timeout',
-                'message': (f'The sandbox did not respond within {timeout}s on {path}. '
-                            'The node is likely still running - check the sandbox log. '
-                            'For large data loads, consider trimming columns or rows '
-                            'before returning from the node.'),
+                'message': timeout_words(path, timeout),
                 'path': path,
                 'timeout_seconds': timeout,
             }, 504) from e

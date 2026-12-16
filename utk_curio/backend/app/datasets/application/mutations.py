@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import shutil
 import zlib
 from copy import deepcopy
@@ -34,12 +35,17 @@ from utk_curio.backend.app.datasets.domain.constants import (
     account_folder_origin,
     is_layer_group_id,
 )
-from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError, ListedNotDated
 from utk_curio.backend.app.datasets.infrastructure.data_size import data_size_bytes
 from utk_curio.backend.app.datasets.infrastructure.file_meta import (
     JsonTooLarge,
+    NotCountedNow,
+    count_and_keep,
     count_file,
+    counted,
+    file_identity,
     json_zlib_bytes,
+    keep_counts,
     patch_manifest_file,
     write_file_meta,
 )
@@ -124,6 +130,75 @@ def _data_to_publish(
         ) from exc
     except zlib.error as exc:
         raise DatasetCatalogError(f"Could not decompress this output to publish it: {exc}", 500) from exc
+
+
+def _counted_for(path: Path, fmt: str, name: str, *, account) -> tuple[int | None, int | None]:
+    """The counts of the dataset file *path* of the format *fmt*, for a
+    publish or an add of the dataset *name* (``file_meta.counted``, made for
+    *account*). A count whose read could not be made now
+    (``file_meta.NotCountedNow``) refuses the action with 503, in the read's
+    words, as the same action's read of its rows' media is refused where it
+    cannot be made now (``carry.FilesNotCopied``). The publish counts before
+    it writes anything; the add counts its copy under the install locks it
+    holds, and its copy is taken back."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    try:
+        return counted(path, fmt, account=account)
+    except NotCountedNow as unmade:
+        refused = carry.FilesNotCopied(name, unmade.__cause__)
+        refused.status = 503
+        raise refused from unmade
+
+
+#: What an add whose dataflow's list could not be written now says it kept
+#: (:func:`_written_now`).
+_KEPT_UNLISTED = "It is in your store but not yet listed in this dataflow."
+#: What an add of a layer group's layers whose dataflow's list could not be
+#: written now says it kept (``CatalogMutations._install_layer_group``).
+_KEPT_LAYERS_UNLISTED = "Its layers are in your store but not yet listed in this dataflow."
+
+
+@contextlib.contextmanager
+def _written_now(title: str, *, kept: str | None = None):
+    """A block of an add that writes into the account's store or into the
+    dataflow's list of its datasets: a write that no room or an input or
+    output error stops (``installer.NOT_WRITTEN_NOW``) refuses the add with
+    503, in words that say *title* could not be added now, and why, by the
+    error's number, as a read's write that cannot be made now is refused,
+    then *kept*, where given: what the add keeps. The install of an output
+    keeps nothing (``installer._taken_back_if_it_fails``); the write of the
+    dataflow's list keeps the dataset in the store (:data:`_KEPT_UNLISTED`),
+    or a layer group's layers (:data:`_KEPT_LAYERS_UNLISTED`).
+    Any other error is raised as it is."""
+    from utk_curio.backend.app.datasets.install.installer import NOT_WRITTEN_NOW
+
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in NOT_WRITTEN_NOW:
+            raise
+        words = f"{title} could not be added now: {os.strerror(exc.errno)}."
+        raise DatasetCatalogError(f"{words} {kept}" if kept else words, 503) from exc
+
+
+@contextlib.contextmanager
+def _row_written_now(listed: str):
+    """An add's write of the dataflow's list of its datasets, after which
+    the dataflow's row takes its updated date: where SQLite refuses the
+    row's write for no room or an input or output error, the list written
+    (``projects.services.RowNotWrittenNow``), the add answers 503 in words
+    that say *listed*, that the dataflow's updated date could not be written
+    now, and SQLite's reason (``ListedNotDated``: the dataset is added). Any
+    other error is raised as it is."""
+    from utk_curio.backend.app.projects.services import RowNotWrittenNow
+    from utk_curio.backend.extensions import database_not_written_now
+
+    try:
+        yield
+    except RowNotWrittenNow as exc:
+        reason = database_not_written_now(exc)
+        raise ListedNotDated(f"{listed}, but the dataflow's updated date could not be written now: {reason}.") from exc
 
 
 def _publish_data(
@@ -561,12 +636,20 @@ class CatalogMutations:
         feature_count_override: int | None = None,
         row_count_override: int | None = None,
     ) -> dict[str, Any]:
-        """Counts, sidecar and catalog item for a freshly installed import."""
+        """Counts, sidecar and catalog item for a freshly installed import.
+
+        The counts are kept as the store's listing keeps the counts it makes
+        (``file_meta.keep_counts``): beside the file and in the manifest,
+        under the folder's install lock, which the import waits for, as an
+        action waits for another, and only where the folder still holds the
+        file counted. Counts not kept are not answered: the item gives the
+        manifest's."""
         from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
 
-        # Compute row/feature counts and patch the manifest if they were missing.
+        # Compute row/feature counts and keep them if the manifest had none.
         data_path = result.dest / result.manifest.data_file
-        row_count, feature_count = count_file(data_path, fmt)
+        counted_file = file_identity(data_path)
+        row_count, feature_count = count_file(data_path, fmt, account=self._read_account())
         if row_count is None and row_count_override is not None:
             row_count = row_count_override
         # count_file doesn't parse parquet; use a caller-supplied count if given.
@@ -575,8 +658,9 @@ class CatalogMutations:
         if (result.manifest.row_count is None and row_count is not None) or (
             result.manifest.feature_count is None and feature_count is not None
         ):
-            patch_manifest_file(result.dest / "manifest.json", row_count, feature_count)
-            write_file_meta(data_path, row_count, feature_count)
+            counts = (row_count, feature_count)
+            if not keep_counts(result.dest, result.manifest.data_file, counted_file, counts, wait=True):
+                row_count = feature_count = None
 
         manifest = load_dataset_manifest(result.dest)
         item = item_from_manifest(manifest, result.dest, origin="imported")
@@ -837,7 +921,7 @@ class CatalogMutations:
         prior_source_label = item.get("sourceLabel")
         prior_producer_node_id = item.get("producerNodeId")
 
-        # ── Compute counts from the local data file ──────────────────────────
+        # ── The local data file ──────────────────────────────────────────────
         local_path: Path | None = None
         live = False
         path_value = item.get("path")
@@ -854,14 +938,6 @@ class CatalogMutations:
         # dataflow lists, is the owner's to publish.
         if local_path is not None and self.installed.in_listed_folder(local_path):
             raise DatasetCatalogError(OWNERS_DATASET_PUBLISH_REFUSAL, 403)
-
-        if local_path is not None:
-            fmt = item.get("format", "")
-            row_count, feature_count = count_file(local_path, fmt)
-            if row_count is not None and item.get("rowCount") is None:
-                item["rowCount"] = row_count
-            if feature_count is not None and item.get("featureCount") is None:
-                item["featureCount"] = feature_count
 
         # ── Write to the local catalog ────────────────────────────────────────
         catalog_id = item.get("id", "")
@@ -915,8 +991,23 @@ class CatalogMutations:
         publish_title = publish_title or catalog_id
         item["title"] = publish_title
 
+        # ── Its counts, read before anything is written ──────────────────────
+        # A count whose read cannot be made now refuses the publish (_counted_for).
+        row_count, feature_count = _counted_for(
+            local_path, item.get("format", ""), publish_title, account=self._read_account(),
+        )
+        if row_count is not None and item.get("rowCount") is None:
+            item["rowCount"] = row_count
+        if feature_count is not None and item.get("featureCount") is None:
+            item["featureCount"] = feature_count
+
         # ── manifest.json with all fields ─────────────────────────────────────
-        from utk_curio.backend.app.datasets.domain.manifest import DatasetManifest, replace_manifest
+        from utk_curio.backend.app.datasets.domain.manifest import (
+            DatasetManifest,
+            ManifestError,
+            manifest_text,
+            replace_manifest,
+        )
         from utk_curio.backend.app.datasets.install import carry
 
         now = iso_from_timestamp()
@@ -950,6 +1041,13 @@ class CatalogMutations:
             upstream_inputs=item.get("upstreamInputs"),
             dataflow_categories=self._declared_dataflow_categories(item),
         )
+        # A manifest past what its read takes, a long description among the
+        # reasons, is refused in words before the entry is set aside or
+        # written (``manifest.manifest_json``).
+        try:
+            manifest_text(manifest_obj)
+        except ManifestError as refused:
+            raise DatasetCatalogError(str(refused), 400) from refused
 
         # ── Write the entry, whole or not at all ─────────────────────────────
         # Publishing again replaces what the entry held: a node's output is a
@@ -960,7 +1058,9 @@ class CatalogMutations:
         # beside the accounts' folders while it is published, so an account
         # that adds it reads them: ``install/carry.py``) are written in one
         # go. Where any of it fails, the entry is put back as the publish found
-        # it, and a file that could not be written is said in words.
+        # it, and a file that could not be written is said in carry's words,
+        # with its status: 503 where no room or an input or output error
+        # stopped it, as where the files its rows need found none.
         publisher_key = self._paths._user_key() if self.user is not None else None
         earlier = None
         try:
@@ -972,7 +1072,7 @@ class CatalogMutations:
             if earlier is not None:
                 _put_back(dest, earlier)
             if isinstance(error, OSError):
-                raise DatasetCatalogError(carry.files_not_copied(publish_title, error), 500) from error
+                raise carry.FilesNotCopied(publish_title, error) from error
             raise
         _drop_set_aside(dest)
 
@@ -1104,13 +1204,7 @@ class CatalogMutations:
                 # removed on uninstall), so we prefer the client-resolved node label
                 # and on-disk fallbacks instead of ``item["title"]``.
                 resolved_title = _resolve_computed_install_title(item, node_title, user_key)
-                # The installed file carries the decode sidecar of the file it
-                # comes from: for a store artifact, which keeps a frame's
-                # decode in its row, the row's.
-                from utk_curio.backend.app.datasets.install.bundle import output_decode_sidecar
-                from utk_curio.backend.app.datasets.install.installer import write_decode_sidecar
-
-                decode_sidecar = output_decode_sidecar(data_path)
+                named = resolved_title or item.get("title") or dataset_id
 
                 if producer_node_id:
                     from utk_curio.backend.app.datasets.install.bundle import install_node_output
@@ -1122,21 +1216,26 @@ class CatalogMutations:
                     # A live output is a store artifact, installed as a play
                     # installs its own: a table linked with the decode its row
                     # keeps, a JSON value decompressed, a tuple, list or dict
-                    # output as a bundle of its parts.
+                    # output as a bundle of its parts. A write a full disk or
+                    # an input or output error stops refuses the Install with
+                    # 503, its install keeping nothing (``_written_now``).
                     try:
-                        result = install_node_output(
-                            user_key,
-                            node_id=producer_node_id,
-                            path_ref=str(item.get("uri") or "")[len("curio://outputs/"):],
-                            data_type=item.get("dataType"),
-                            node_name=resolved_title,
-                            # Namespace by the dataflow it lands on so the
-                            # promoted id matches the account-level dataset's
-                            # id: a hosted guest's own copy of the installing
-                            # dataflow, whose outputs list for that guest alone.
-                            dataflow_id=self.installed.lands_on(dataflow_id),
-                            node_type=item.get("producerNodeType"),
-                        )
+                        with _written_now(named):
+                            result = install_node_output(
+                                user_key,
+                                node_id=producer_node_id,
+                                path_ref=str(item.get("uri") or "")[len("curio://outputs/"):],
+                                data_type=item.get("dataType"),
+                                node_name=resolved_title,
+                                # Namespace by the dataflow it lands on so the
+                                # promoted id matches the account-level
+                                # dataset's id: a hosted guest's own copy of the
+                                # installing dataflow, whose outputs list for
+                                # that guest alone.
+                                dataflow_id=self.installed.lands_on(dataflow_id),
+                                node_type=item.get("producerNodeType"),
+                                owe_count=True,
+                            )
                     except InstallerError as exc:
                         raise DatasetCatalogError(str(exc), exc.status) from exc
                     if result is None:
@@ -1145,8 +1244,8 @@ class CatalogMutations:
                             404,
                         )
                     fmt = result.manifest.format
-                    decode_sidecar = None
                 else:
+                    from utk_curio.backend.app.datasets.install.bundle import output_decode_sidecar
                     from utk_curio.backend.app.datasets.install.installer import (
                         InstallerError,
                         install_computed_file,
@@ -1158,28 +1257,35 @@ class CatalogMutations:
                     self._refuse_hosted_guest("add outputs that name no node")
                     file_bytes = data_path.read_bytes()
                     try:
-                        result = install_computed_file(
-                            user_key, file_bytes, data_path.name, fmt,
-                            title=resolved_title,
-                            node_id=producer_node_id,
-                        )
+                        # The installed file carries the decode sidecar of the
+                        # file it comes from: for a store artifact, which keeps
+                        # a frame's decode in its row, the row's. The install
+                        # writes it beside its copy under the folder's install
+                        # lock, and a write it cannot make now refuses the
+                        # Install with 503 (``_written_now``).
+                        with _written_now(named):
+                            result = install_computed_file(
+                                user_key, file_bytes, data_path.name, fmt,
+                                title=resolved_title,
+                                node_id=producer_node_id,
+                                decode_sidecar=output_decode_sidecar(data_path),
+                                owe_count=True,
+                            )
                     except InstallerError as exc:
                         raise DatasetCatalogError(str(exc)) from exc
 
                 inst_data_path = resolve_installed_data_path(user_key, result.manifest)
 
-                # The install without a producer writes no decode sidecar, so it
-                # is written here.
-                if decode_sidecar is not None:
-                    write_decode_sidecar(inst_data_path, decode_sidecar)
-
-                # Compute row/feature counts and patch the sidecar.
-                row_count, feature_count = count_file(inst_data_path, fmt)
-                if (result.manifest.row_count is None and row_count is not None) or (
-                    result.manifest.feature_count is None and feature_count is not None
-                ):
-                    patch_manifest_file(result.dest / "manifest.json", row_count, feature_count)
-                    write_file_meta(inst_data_path, row_count, feature_count)
+                # Its install kept, under the folder's install lock, that its
+                # count is owed (``owe_count``). Count its rows once and keep
+                # the counts in its manifest under that lock, as the store's
+                # listing does; a count not kept, its read not made now or its
+                # lock not taken, stays owed, and the store's listing makes it
+                # (``file_meta.count_and_keep``).
+                counts = count_and_keep(
+                    result.dest, result.manifest.data_file, fmt, account=self._read_account(), owe=True,
+                )
+                row_count, feature_count = counts or (None, None)
 
                 from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
 
@@ -1206,11 +1312,20 @@ class CatalogMutations:
         # row at listing time (dedup merge), so a reinstall can never resurrect
         # stale state. ``installedAt`` is always the new install's timestamp.
         # The transform runs inside the section writer's lock (dev/82) so a
-        # concurrent mutation of another dataset can't be lost.
-        self.installed.mutate_refs(
-            dataflow_id,
-            lambda refs: [r for r in refs if r.get("datasetId") != item["id"]] + [ref],
-        )
+        # concurrent mutation of another dataset can't be lost. A list the
+        # dataflow cannot write now, as on a full disk, refuses the add with
+        # 503 in the words of an install that could not be made now, and
+        # keeps the dataset whole in the store, as a play's install leaves an
+        # output: the next add finds it there and lists it (``_written_now``).
+        # The dataflow's row, written after its list, that SQLite cannot
+        # write now answers 503 too, in words that say the dataset is listed
+        # (``_row_written_now``).
+        title = item.get("title") or item["id"]
+        with _written_now(title, kept=_KEPT_UNLISTED), _row_written_now(f"{title} is listed in this dataflow"):
+            self.installed.mutate_refs(
+                dataflow_id,
+                lambda refs: [r for r in refs if r.get("datasetId") != item["id"]] + [ref],
+            )
         installed_item = deepcopy(item)
         installed_item["origin"] = ref["origin"]
         installed_item["installed"] = True
@@ -1275,10 +1390,19 @@ class CatalogMutations:
         copy brings, *held* their folders
         (``installer.install_from_catalog_under_the_lock``). *item* becomes
         what an add lists of the copy: its data file, size and folder, its
-        counts where the catalog's manifest gives none, written into the
-        copy's manifest too, and the origin ``imported``. *made*, when given,
-        receives the copy's folder where the copy made it, the store holding
-        none (``InstallResult.made``)."""
+        counts where the catalog's manifest gives none, and the origin
+        ``imported``. *made*, when given, receives the copy's folder where the
+        copy made it, the store holding none (``InstallResult.made``).
+
+        The counts are made while the install locks are held, by this add
+        (the installer's *then*) or by its caller, and written into the
+        copy's manifest and its counts sidecar then, so no action that takes
+        the folder's install lock makes, replaces or removes the folder
+        between the count and the write. A count whose read cannot be made
+        now refuses the add in the read's words (:func:`_counted_for`), the
+        folder the copy made taken back before the locks are let go: by the
+        installer, or by the caller that holds them
+        (:meth:`_members_copied`)."""
         dir_name = item.get("dirName")
         if not dir_name:
             raise DatasetCatalogError("Catalog dataset is missing catalog directory metadata", 500)
@@ -1290,33 +1414,44 @@ class CatalogMutations:
         )
 
         user_key = self._paths._user_key()
+        account = self._read_account()
+        found: dict[str, Any] = {}
+
+        def counted_in(result) -> None:
+            data_path = resolve_installed_data_path(user_key, result.manifest)
+            found["data_path"] = data_path
+            # The catalog's manifest gives no counts (older entries): they
+            # go into the copy's manifest and its sidecar.
+            if item.get("rowCount") is not None or item.get("featureCount") is not None:
+                return
+            counts = _counted_for(data_path, item.get("format", ""), result.manifest.name or dir_name, account=account)
+            found["counts"] = counts
+            if counts != (None, None):
+                patch_manifest_file(result.dest / "manifest.json", *counts)
+                write_file_meta(data_path, *counts)
+
         try:
             if under_the_lock:
                 result = install_from_catalog_under_the_lock(user_key, dir_name, held=held)
+                if made is not None and result.made:
+                    made.append(result.dest)
+                counted_in(result)
             else:
-                result = install_dataset_from_catalog(user_key, dir_name)
-            if made is not None and result.made:
-                made.append(result.dest)
-            data_path = resolve_installed_data_path(user_key, result.manifest)
+                result = install_dataset_from_catalog(user_key, dir_name, then=counted_in)
+                if made is not None and result.made:
+                    made.append(result.dest)
         except InstallerError as exc:
             raise DatasetCatalogError(str(exc), exc.status) from exc
+        data_path = found["data_path"]
         item["path"] = data_path.as_posix()
         data_path.stat()  # a data file gone mid-install still raises OSError
         item["sizeBytes"] = data_size_bytes(result.manifest.format, data_path)
         item["dirName"] = dir_name
-
-        # Backfill rowCount/featureCount into the user-store manifest when
-        # the hub manifest didn't include them (older catalog entries, etc.)
-        if item.get("rowCount") is None and item.get("featureCount") is None:
-            fmt = item.get("format", "")
-            row_count, feature_count = count_file(data_path, fmt)
-            if row_count is not None:
-                item["rowCount"] = row_count
-            if feature_count is not None:
-                item["featureCount"] = feature_count
-            if row_count is not None or feature_count is not None:
-                patch_manifest_file(result.dest / "manifest.json", row_count, feature_count)
-                write_file_meta(data_path, row_count, feature_count)
+        row_count, feature_count = found.get("counts", (None, None))
+        if row_count is not None:
+            item["rowCount"] = row_count
+        if feature_count is not None:
+            item["featureCount"] = feature_count
 
         # Project install is a user-store copy, not a global hub row.
         item["origin"] = "imported"
@@ -1373,9 +1508,9 @@ class CatalogMutations:
         installed), is there and whole: its manifest loads and names a data
         file it holds. It is looked at under the folder's install lock,
         which a copy into the folder holds, with its take-back, from before
-        it makes the folder (an upload's and an output's that names no node
-        take none, ``installer._install_imported``,
-        ``installer.install_computed_file``): a folder found whole there is
+        it makes the folder, and so do the install of an output that names
+        no node (``installer.install_computed_file``) and an upload's
+        (``installer._install_imported``): a folder found whole there is
         no take-back's to remove, and the add lists it once the lock is let
         go. A caller that holds the lock already, *held* the folders of the
         install locks it holds (``installer.install_locks``), has it looked
@@ -1406,16 +1541,18 @@ class CatalogMutations:
         the rows name as the account does. Best-effort: the dataset is listed
         whatever becomes of its collections."""
         from utk_curio.backend.app.datasets.install import carry
+        from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+        from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
         user_key = self._paths._user_key()
         folder = carry.held(user_key, dataset_id)
         if folder is None:
             return
         try:
-            named = [cid for cid in carry.collections_named(folder)
+            named = [cid for cid in carry.collections_named(folder, account=self._read_account())
                      if cid != dataset_id and carry.held(user_key, cid) is not None]
             listed = {ref.get("datasetId") for ref in self.installed.list_refs(dataflow_id)} if named else set()
-        except (OSError, ValueError):
+        except (OSError, ValueError, ReadFailed, ReadRefused, SandboxTransportError):
             logger.warning("Could not read which collections the rows of %s name", dataset_id, exc_info=True)
             return
         for collection_id in named:
@@ -1477,14 +1614,16 @@ class CatalogMutations:
         # A dataflow made later lists the collections its rows name too, as
         # each existing one now does (:meth:`_list_collections_named`).
         from utk_curio.backend.app.datasets.install import carry
+        from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+        from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
         folder = carry.held(user_key, dataset_id)
         if folder is not None:
             try:
-                for collection_id in carry.collections_named(folder):
+                for collection_id in carry.collections_named(folder, account=self._read_account()):
                     if collection_id != dataset_id and carry.held(user_key, collection_id) is not None:
                         dataset_defaults.add_to_dataset_defaults(user_key, collection_id)
-            except (OSError, ValueError):
+            except (OSError, ValueError, ReadFailed, ReadRefused, SandboxTransportError):
                 logger.warning("Could not read which collections the rows of %s name", dataset_id, exc_info=True)
 
         return {
@@ -1571,10 +1710,19 @@ class CatalogMutations:
         held them, go with their index rows before it lets go; a folder the
         store held before stays as it was. Once every member is copied, the
         add lets go, then lists them all in one write: a copy it made stays
-        whole in the store where that write fails. The collections their
-        rows name are listed after them (:meth:`_list_collections_named`),
-        and a member with no folder in the store is added after them, as an
-        add of it alone adds it."""
+        whole in the store where that write fails. A write that no room or an
+        input or output error stops refuses the add with 503, in words that
+        name the group as its card does, say it could not be added now, and
+        why, and that its layers are in the store but not yet listed in this
+        dataflow (:func:`_written_now`, :data:`_KEPT_LAYERS_UNLISTED`): the
+        next add of the group finds them there and lists them. Where SQLite
+        refuses so the write of the dataflow's row, its updated date, which
+        follows that list, the add answers 503 in words that say its layers
+        are listed (:func:`_row_written_now`). The collections their rows name are
+        listed after them (:meth:`_list_collections_named`), and a member
+        with no folder in the store is added after them, as an add of it
+        alone adds it."""
+        from utk_curio.backend.app.datasets.domain.layer_group import group_base_title, sort_group_members
         from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.datasets.install.installer import TRIES
 
@@ -1620,9 +1768,17 @@ class CatalogMutations:
         refs = [self._ref_from_item(item) for item in copied]
         ids = {ref["datasetId"] for ref in refs}
         if refs:
-            self.installed.mutate_refs(
-                dataflow_id, lambda current: [r for r in current if r.get("datasetId") not in ids] + refs,
-            )
+            # A list the dataflow cannot write now, as on a full disk, refuses
+            # the add with 503, in words that name the group as its card
+            # does, and keeps the copies whole in the store (``_written_now``);
+            # so does a row SQLite cannot write now, the list written
+            # (``_row_written_now``).
+            title = group_base_title(sort_group_members(members), group_id)
+            listed = f"The layers of {title} are listed in this dataflow"
+            with _written_now(title, kept=_KEPT_LAYERS_UNLISTED), _row_written_now(listed):
+                self.installed.mutate_refs(
+                    dataflow_id, lambda current: [r for r in current if r.get("datasetId") not in ids] + refs,
+                )
         for item in copied:
             self._list_collections_named(dataflow_id, item["id"])
         for member in members:
@@ -2107,10 +2263,17 @@ class CatalogMutations:
         output among them. Else the entry is copied into her store first:
         her folder, when she has one, is set aside in her store, and goes
         once the copy is whole. A copy that is not whole afterwards, whatever
-        stopped it, refuses the unpublish in words that say why, with 409
-        where her folder of the accounts' folders is not hers yet, until the
-        server's start hands it over (``carry.FilesNotCopied``), and leaves
-        the entry, and her folder, as they were. Once her folder is whole, as
+        stopped it, refuses the unpublish in words that say why, with 400
+        where a manifest.json the copy reads or writes is past
+        ``manifest.MAX_DATASET_MANIFEST_BYTES``, in the cap's words
+        (:func:`_past_the_manifest_cap`), 409 where her folder of the
+        accounts' folders is not hers yet, until the server's start hands it
+        over, 503 where a read of the rows could not be made now, or no room
+        or an input or output error stopped the copy
+        (``carry.FilesNotCopied``), else 500, and leaves
+        the entry, and her folder, as they were. So does a move that cannot
+        set her folder aside, in words that say why: 503 where no room or an
+        input or output error stopped it, else 500. Once her folder is whole, as
         found or as copied, what an earlier unpublish set aside of it and
         could not put back goes too.
 
@@ -2155,8 +2318,16 @@ class CatalogMutations:
                     placed = False
                     try:
                         if own.exists() or own.is_symlink():
-                            aside = own.with_name(f".{dir_name}.{uuid.uuid4().hex}{_ASIDE}")
-                            os.replace(own, aside)
+                            moved = own.with_name(f".{dir_name}.{uuid.uuid4().hex}{_ASIDE}")
+                            try:
+                                os.replace(own, moved)
+                            except OSError as error:
+                                # Her folder is not set aside, and stays as it
+                                # was: the unpublish says why, with 503 where
+                                # no room or an input or output error stopped
+                                # the move (``carry.FilesNotCopied``).
+                                raise carry.FilesNotCopied(name, error) from error
+                            aside = moved
                         placed = True
                         install_from_catalog_under_the_lock(user_key, dir_name, held=held)
                         if not _whole(own):
@@ -2170,13 +2341,22 @@ class CatalogMutations:
                             # Its collections changed before the locks were
                             # taken: they are read again, and it tries again.
                             continue
+                        past_its_cap = _past_the_manifest_cap(exc)
                         words = (str(exc) if isinstance(exc, (carry.FilesNotCopied, InstallerError))
-                                 else carry.files_not_copied(name))
+                                 else carry.files_not_copied(name, past_its_cap))
                         logger.warning("The publisher's copy of %s could not be made whole", dir_name,
                                        exc_info=True)
-                        # 409 where her folder is not hers yet: asked again once
-                        # the server's start hands it over, the copy is made.
-                        status = 409 if getattr(exc, "status", None) == 409 else 500
+                        # 400 where a manifest.json is past its cap, as the
+                        # copy refused it; 409 where her folder is not hers
+                        # yet: asked again once the server's start hands it
+                        # over, the copy is made; 503 where a read of the rows
+                        # could not be made now, or the copy found no room.
+                        # Any other 400 of the copy's stays a 500, as it was.
+                        status = getattr(exc, "status", None)
+                        if past_its_cap is not None:
+                            status = 400
+                        elif status not in (409, 503):
+                            status = 500
                         raise DatasetCatalogError(words, status) from exc
                 # Her folder is whole: what this unpublish set aside of it goes,
                 # and what an earlier one could not put back (:func:`_her_folder_back`).
@@ -2684,6 +2864,25 @@ def _gives_a_copy(catalog_dir: Path):
     except (ManifestError, OSError, ValueError):
         return None
     return manifest if holds else None
+
+
+def _past_the_manifest_cap(error: BaseException) -> BaseException | None:
+    """The refusal of a manifest.json past
+    ``manifest.MAX_DATASET_MANIFEST_BYTES`` (``manifest.ManifestTooLarge``)
+    that stopped a copy: *error* itself, or an error it was raised from, as
+    the installer raises its refusal from carry's, and carry's from the
+    cap's (``installer._install_from_catalog``, ``carry.into_account``);
+    None where none did."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestTooLarge
+
+    seen: set[int] = set()
+    cause: BaseException | None = error
+    while cause is not None and id(cause) not in seen:
+        if isinstance(cause, ManifestTooLarge):
+            return cause
+        seen.add(id(cause))
+        cause = cause.__cause__
+    return None
 
 
 def _looked_at(folder: Path, title: str) -> bool:

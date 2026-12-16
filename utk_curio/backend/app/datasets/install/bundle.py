@@ -17,6 +17,7 @@ from utk_curio.backend.app.datasets.install.installer import (
     _held_manifest,
     _link_or_copy,
     _names_one_output,
+    _refuse_a_large_manifest,
     computed_dataset_id,
     decode_sidecar_beside,
     drop_other_files,
@@ -350,7 +351,7 @@ def _bundle_parent(dest: Path) -> str | None:
     """The artifact the bundle in *dest* was written from, or ``None``."""
     try:
         spec = json.loads((dest / "data" / "bundle.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     parent = spec.get("parentArtifactId") if isinstance(spec, dict) else None
     return parent if isinstance(parent, str) and parent else None
@@ -399,6 +400,23 @@ def _held_json(source: Path, what: str) -> bytes:
         ) from exc
     except zlib.error as exc:
         raise InstallerError(f"Could not decompress {what} to install it: {exc}", 500) from exc
+
+
+def _refuse_a_large_bundle_json(bundle_spec: dict[str, Any]) -> None:
+    """Refuse a bundle whose ``bundle.json`` would take more than
+    ``protocol.MAX_MANIFEST_BYTES``, as an imported bundle's may not
+    (``bundle_zip.unpack``): the backend parses a bundle's ``bundle.json`` on
+    each listing of it (``catalog_helpers.listed_bundle_parts``).
+    :func:`install_computed_bundle_for_node` asks it before it writes
+    anything."""
+    from utk_curio.common.json_zlib import limit_in_words
+    from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+
+    if len(json.dumps(bundle_spec, indent=2).encode("utf-8")) > MAX_MANIFEST_BYTES:
+        raise InstallerError(
+            f"This output's parts take more than {limit_in_words(MAX_MANIFEST_BYTES)} to list in its "
+            "bundle.json, more than a bundle keeps."
+        )
 
 
 def install_computed_bundle_for_node(
@@ -468,6 +486,7 @@ def install_computed_bundle_for_node(
             "file": f"data/parts/{parts_folder}/{filename}",
             **_layer_of(part.meta_json),
         })
+    _refuse_a_large_bundle_json(bundle_spec)
 
     created_at, updated_at = _computed_dates(held, same_output=same_output)
     part_count = len(bundle_spec["parts"])
@@ -510,8 +529,10 @@ def install_computed_bundle_for_node(
     )
     if same_output and held is not None and _holds_bundle(dest, bundle_spec):
         return keep_installed_output(user_key, dest, manifest_obj)
+    _refuse_a_large_manifest(manifest_obj, "bundle")
 
     from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside, listed_bundle_parts
 
     # As a single output (``installer.install_computed_file_for_node``): the
@@ -553,11 +574,13 @@ def install_computed_bundle_for_node(
                     indent=2,
                 )
                 write_whole(dest_file, lambda f: f.write_text(placeholder, encoding="utf-8"))
-            media_records.write_record(dest_file)
+            media_records.write_record(dest_file, account=read_account(user_key))
 
         bundle_path = dest / "data" / "bundle.json"
-        bundle_text = json.dumps(bundle_spec, indent=2)
-        write_whole(bundle_path, lambda f: f.write_text(bundle_text, encoding="utf-8"))
+        # The bytes _refuse_a_large_bundle_json measured: in text mode, a
+        # line break takes two bytes on Windows.
+        bundle_bytes = json.dumps(bundle_spec, indent=2).encode("utf-8")
+        write_whole(bundle_path, lambda f: f.write_bytes(bundle_bytes))
 
         replace_manifest(manifest_obj, dest)
         try:
@@ -586,13 +609,17 @@ def install_node_output(
     node_type: str | None = None,
     dataflow_name: str | None = None,
     upstream_inputs: list[dict] | None = None,
+    owe_count: bool = False,
 ) -> Any:
     """Install a single file or multi-part ``outputs`` bundle from shared storage.
 
     *node_name* (the producing node's canvas display name) becomes the dataset
     title when provided; otherwise the installer derives a title from the
     generated filename. *dataflow_id* namespaces the dataset id and, with the
-    other lineage arguments, is persisted on the manifest.
+    other lineage arguments, is persisted on the manifest. *owe_count*, as
+    the Install of a node's output asks, keeps that a single file's count is
+    owed as it is installed (``installer.install_computed_file_for_node``);
+    a bundle's rows are not counted.
     """
     from utk_curio.backend.app.datasets.infrastructure.output_paths import resolve_shared_output_path
     from utk_curio.backend.app.datasets.domain.provenance import computed_output_format
@@ -707,4 +734,5 @@ def install_node_output(
         title=node_name,
         source_path=source_path,
         decode_sidecar=decode_sidecar,
+        owe_count=owe_count,
     )

@@ -24,6 +24,7 @@ from utk_curio.cli.logs import (
     log_info,
     log_warning,
 )
+from utk_curio.common import env_flags
 
 
 #: The one Python Curio runs on: ``requires-python`` in ``pyproject.toml``.
@@ -99,8 +100,19 @@ def _skip_dep_install() -> bool:
     same interpreter and ``npm install`` into the same ``node_modules`` at the
     same time. The driver does one warm-up (``curio.py setup`` and a root
     ``npm install``) before the first pair starts.
+
+    Read by the rule the backend's settings read a flag by
+    (``env_flags.flag``), off by default.
     """
-    return os.environ.get("CURIO_SKIP_DEP_INSTALL", "").strip().lower() in ("1", "true", "yes", "on")
+    return env_flags.flag("CURIO_SKIP_DEP_INSTALL")
+
+
+def _seeds_examples() -> bool:
+    """Whether this launch seeds the bundled examples: ``CURIO_SEED_EXAMPLES``
+    is ``1``, as ``--with-examples`` writes it. Every other word is off, as
+    it always was here: one the backend's rule takes for on
+    (``env_flags.flag``), ``true`` or ``yes``, does not turn it on."""
+    return os.environ.get("CURIO_SEED_EXAMPLES") == "1"
 
 
 #: What fails without the sandbox's Node.js packages.
@@ -542,7 +554,7 @@ def _walk_manifests(
     # packages into the user store; on later starts the user-store walk
     # below covers them.
     catalog_globs = ["curio.builtin@*"]
-    if os.environ.get("CURIO_SEED_EXAMPLES") == "1":
+    if _seeds_examples():
         catalog_globs += [f"{pid}@*" for pid in example_dep_package_ids()]
     if whole_catalog:
         catalog_globs.append("*@*")

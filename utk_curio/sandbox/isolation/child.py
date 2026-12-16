@@ -646,13 +646,19 @@ def rebuild_input(spec, scratch_dir):
 # Serializing the node's output
 # ---------------------------------------------------------------------------
 
-def serialize_output(value, scratch_dir, *, slot="out"):
+def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None):
     """Write *value* into the scratch directory and describe it for the parent.
 
     Produces exactly the descriptor shape ``protocol.validate_payload``
     accepts. Filenames are flat by construction, because that is all the parent
-    will accept.
+    will accept. A table with no geometry is written by DuckDB
+    (``codec._write_dataframe_parquet``), which spills in *spill_folder*, by
+    default in the folder it writes in, a run's own scratch directory or a
+    read's folder (``combine.spill_folder``), and a geo table by Arrow
+    (``codec._write_geo_parquet``). A write of either that fails out of room
+    or for an input or output error raises ``codec.TableNotWritten``.
     """
+    from utk_curio.sandbox.reads import combine
     from utk_curio.sandbox.util import codec
 
     kind = codec.detect_kind(value)
@@ -661,7 +667,7 @@ def serialize_output(value, scratch_dir, *, slot="out"):
         return {
             "kind": "outputs",
             "items": [
-                serialize_output(item, scratch_dir, slot=f"{slot}_{index}")
+                serialize_output(item, scratch_dir, slot=f"{slot}_{index}", spill_folder=spill_folder)
                 for index, item in enumerate(value)
             ],
         }
@@ -686,11 +692,11 @@ def serialize_output(value, scratch_dir, *, slot="out"):
             os.remove(path)
         if kind == "list":
             return {"kind": kind, "items": [
-                serialize_output(item, scratch_dir, slot=f"{slot}_{index}")
+                serialize_output(item, scratch_dir, slot=f"{slot}_{index}", spill_folder=spill_folder)
                 for index, item in enumerate(value)
             ]}
         return {"kind": kind, "items": {
-            _json_key(key): serialize_output(item, scratch_dir, slot=f"{slot}_{index}")
+            _json_key(key): serialize_output(item, scratch_dir, slot=f"{slot}_{index}", spill_folder=spill_folder)
             for index, (key, item) in enumerate(value.items())
         }}
 
@@ -699,18 +705,21 @@ def serialize_output(value, scratch_dir, *, slot="out"):
         prepared, encoded = codec._prepare_frame_for_parquet(
             value, geometry_col=codec.active_geometry_name(value)
         )
-        prepared.to_parquet(os.path.join(scratch_dir, name),
-                            row_group_size=codec.PARQUET_ROW_GROUP_ROWS)
+        codec._write_geo_parquet(prepared, os.path.join(scratch_dir, name))
         meta = {"encoded_object_columns": encoded}
-        frame_metadata = getattr(value, "metadata", None)
-        if isinstance(frame_metadata, dict) and frame_metadata:
+        # The frame's own metadata, never a column of that name, its numpy
+        # numbers JSON's (codec.kept_geo_table_metadata).
+        frame_metadata = codec.kept_geo_table_metadata(value)
+        if isinstance(frame_metadata, dict):
             meta["frame_metadata"] = frame_metadata
         return {"kind": kind, "file": name, "meta": meta}
 
     if kind == "dataframe":
         name = f"{slot}.parquet"
         prepared, encoded = codec._prepare_frame_for_parquet(value)
-        codec._write_dataframe_parquet(prepared, os.path.join(scratch_dir, name))
+        codec._write_dataframe_parquet(
+            prepared, os.path.join(scratch_dir, name), spill_folder=spill_folder or combine.spill_folder(scratch_dir),
+        )
         meta = {"encoded_object_columns": encoded}
         # A plain table keeps only its bundle part's label (codec.PART_LABEL).
         frame_metadata = codec.kept_table_metadata(value)
@@ -804,12 +813,16 @@ def run_node(request, namespace_factory):
 
     Never raises: every failure becomes ``ok: false`` plus a traceback in
     ``stderr``, because that is the contract the frontend renders and the
-    in-process path already honours.
+    in-process path already honours; a table of the output DuckDB or Arrow
+    could not write now, out of room or for an input or output error,
+    DuckDB's spill among it, is said in words instead
+    (``codec.TableNotWritten``).
     """
     import io
     import traceback
     import warnings
 
+    from utk_curio.sandbox.util.codec import TableNotWritten
     from utk_curio.sandbox.util.package_modules import importable
 
     scratch_dir = request["scratch_dir"]
@@ -921,6 +934,11 @@ def run_node(request, namespace_factory):
             result = namespace["userCode"](**inputs)
             output_descriptor = serialize_output(result, scratch_dir)
             ok = True
+    except TableNotWritten as unwritten:
+        # DuckDB or Arrow could not write the output's table now, or DuckDB
+        # spill it in this run's own folder, out of room or for an input or
+        # output error: the run fails in words, as in process.
+        captured_stderr.write(str(unwritten))
     except BaseException:  # noqa: BLE001 - mirrors execute_code's catch-all
         captured_stderr.write(traceback.format_exc())
 

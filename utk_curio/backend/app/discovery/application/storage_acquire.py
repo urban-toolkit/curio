@@ -375,9 +375,11 @@ class StorageAcquire:
         name, title, held, fingerprint, items, stage, cancelled,
     ) -> dict[str, Any]:
         """The rows of a row's GeoParquet *files* in an area: each file's
-        footer, then only its row groups that meet the area
-        (``infrastructure/parquet_area.py``). One file lands as its part;
-        several are combined from their parts as a whole row's files are."""
+        footer, then only its row groups that meet the area, by reads made
+        for the account it adds for (``infrastructure/parquet_area.py``).
+        One file lands as its part; several are combined from their parts as
+        a whole row's files are, into GeoParquet with the metadata the parts
+        share."""
         from utk_curio.backend.app.discovery.application.service_acquire import place_label
         from utk_curio.backend.app.discovery.infrastructure import parquet_area
         from utk_curio.backend.app.discovery.infrastructure.remote_parquet import (
@@ -394,19 +396,23 @@ class StorageAcquire:
             for found in files
         ]
         found_by = {id(remote): found for remote, found in zip(remotes, files)}
-        parts = parquet_area.plan(remotes, area, bound=_file_bound(manifest), what=spec.name)
+        parts = parquet_area.plan(
+            remotes, area, bound=_file_bound(manifest), what=spec.name, account=self._read_account(),
+        )
         with tempfile.TemporaryDirectory(dir=self._tmp_dir()) as tmp:
             work = Path(tmp)
             staged: dict[str, Path] = {}
             rows: dict[str, int] = {}
+            geos: dict[str, dict[str, Any]] = {}
             digest = hashlib.sha256()
             for index, part in enumerate(parts, start=1):
                 found = found_by[id(part.remote)]
                 path = work / f"area-{index:06d}.parquet"
-                kept_rows = parquet_area.write([part], path, stage=stage)
-                if kept_rows:
+                wrote = parquet_area.write([part], path, stage=stage, account=self._read_account())
+                if wrote.rows:
                     staged[found.relpath] = path
-                    rows[found.relpath] = kept_rows
+                    rows[found.relpath] = wrote.rows
+                    geos[found.relpath] = wrote.geo
                     digest.update(f"{found.relpath} {_sha256_of(path)}\n".encode())
                 if items is not None:
                     items(index, len(parts))
@@ -437,16 +443,14 @@ class StorageAcquire:
                     discovery_source=discovery_source, description=f"The rows of {only.relpath} in {place}.",
                     row_count=rows[only.relpath], feature_count=rows[only.relpath],
                 )
-            parts_read = [staged[found.relpath] for found in kept]
-            geo, extent = parquet_area.combined_geo(parts_read, what=spec.name)
-            combined = combine_tables.combine(
-                spec, kept, stage=lambda found, _into, _index: staged[found.relpath],
-                tmp=work, dest=work / "combined.parquet", cancelled=cancelled, account=self._read_account(),
-            )
+            geo, extent = parquet_area.combined_geo([geos[found.relpath] for found in kept], what=spec.name)
             # The combined table, as GeoParquet whatever the combining wrote.
             dest = work / "dataset" / f"{spec.id}.parquet"
             dest.parent.mkdir()
-            parquet_area.with_geo(combined.path, dest, geo, extent)
+            combined = combine_tables.combine(
+                spec, kept, stage=lambda found, _into, _index: staged[found.relpath],
+                tmp=work, dest=dest, cancelled=cancelled, account=self._read_account(), geo=(geo, extent),
+            )
             discovery_source["fields"] = ",".join(spec.template.names)
             return self._install_path(
                 dest, dest.name, "parquet", title=title, discovery_source=discovery_source,
@@ -465,18 +469,21 @@ class StorageAcquire:
             manifest, provider, spec, files, items=items, cancelled=cancelled, account=self._read_account(),
         )
         frame, columns = index_collection.to_frame(spec, rows)
-        frame = index_collection.join_metadata(manifest, provider, spec, frame)
-        if spec.metadata:
-            columns = columns[:-3] + [
-                c for c in frame.columns
-                if c not in columns and c != "geometry" and c not in index_collection.BLOCK_ONLY_COLUMNS
-            ] + columns[-3:]
         with tempfile.TemporaryDirectory(dir=self._tmp_dir()) as tmp:
             dest = Path(tmp) / "index.parquet"
-            has_gps = index_collection.write_index(spec, frame, columns, dest)
-            block = index_collection.collection_block(
-                manifest, spec, resource_id, selection, files, frame, has_gps=has_gps
+            joined = index_collection.join_metadata(
+                manifest, provider, spec, frame, columns, dest, account=self._read_account(),
             )
+            if joined is None:
+                has_gps = index_collection.write_index(spec, frame, columns, dest)
+                block = index_collection.collection_block(
+                    manifest, spec, resource_id, selection, files, frame, has_gps=has_gps
+                )
+            else:
+                has_gps, summary = joined
+                block = index_collection.collection_block_of(
+                    manifest, spec, resource_id, selection, files, summary, has_gps=has_gps
+                )
             discovery_source = {
                 "sourceId": manifest.dir_name,
                 "sourceName": manifest.name,
@@ -585,7 +592,8 @@ class StorageAcquire:
                 self._copy(provider, found.relpath, local, _file_bound(manifest), found.size, None, cancelled)
         if lines is not None:
             parts = lines.read(
-                Path(local), found.relpath, into, f"part-{index:06d}", stage=stage, cancelled=cancelled,
+                Path(local), found.relpath, into, f"part-{index:06d}", account=self._read_account(), stage=stage,
+                cancelled=cancelled,
             )
             if copied:
                 # Its rows are in the parts; the next file's copy takes its room.

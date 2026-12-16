@@ -44,12 +44,21 @@ def _is_lock_conflict(exc: Exception) -> bool:
     )
 
 
+#: What the folder the store's database spills in is named after its file,
+#: beside it: DuckDB's own name for it, which each open of the store names
+#: (:func:`_connect_with_retry`).
+SPILL_SUFFIX = ".tmp"
+
+
 def _connect_with_retry(path: str, *, read_only: bool = False):
-    """Open a DuckDB connection, retrying transient cross-process lock conflicts."""
+    """Open the store's database at *path*, retrying transient cross-process
+    lock conflicts. DuckDB spills beside the file, in the folder each open
+    names (:data:`SPILL_SUFFIX`): in one process, DuckDB refuses an open of
+    the file that names another folder, or none, while one is open."""
     last_exc: Exception | None = None
     for attempt in range(_LOCK_RETRY_ATTEMPTS):
         try:
-            return duckdb.connect(path, read_only=read_only)
+            return duckdb.connect(path, read_only=read_only, config={"temp_directory": f"{path}{SPILL_SUFFIX}"})
         except Exception as exc:  # noqa: BLE001 - re-raised below if not a lock conflict
             if not _is_lock_conflict(exc):
                 raise
@@ -135,18 +144,31 @@ def connection_in_use():
     another thread while this is held is remembered and carried out when the
     last holder leaves -- so the cross-process contract still holds (the
     sandbox does not keep the write handle open between requests) without a
-    request losing its connection mid-query.
+    request losing its connection mid-query. Each thread's own holds are
+    counted too, so a thread tells whether another holds it
+    (:func:`held_by_another_thread`).
     """
     global _in_use
     with _state_lock:
         _in_use += 1
+        _thread_state.holds = getattr(_thread_state, "holds", 0) + 1
     try:
         yield
     finally:
         with _state_lock:
             _in_use -= 1
+            _thread_state.holds -= 1
             if _in_use == 0 and _close_pending:
                 _close_now()
+
+
+def held_by_another_thread() -> bool:
+    """Whether a thread other than this one holds the shared connection
+    (:func:`connection_in_use`): a request, a node's run, a keep of an
+    output in the store (``parsers.ArtifactKeep``), or a table's write at the
+    top of the shared data directory (``parsers.save_dataset_parquet``)."""
+    with _state_lock:
+        return _in_use > getattr(_thread_state, "holds", 0)
 
 
 def _ensure_data_dir() -> Path:

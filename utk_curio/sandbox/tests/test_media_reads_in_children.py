@@ -368,7 +368,9 @@ def test_a_file_or_a_result_a_read_cannot_open_now_refuses_it_503(monkeypatch, t
     cannot be opened now, out of open files or of memory, or a bucket's
     mount gone, refuse the read 503 ``runner-unavailable``: it says nothing
     of the file, and asking again later can make it. The words name the
-    file and the error alone."""
+    file and the error alone. Both opens are this server's own, so an
+    ``ENOMEM`` there is not marked as a read that ran out of memory: the
+    refusal's ``meta`` is empty."""
     from utk_curio.sandbox import reads
     from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util import output_files
@@ -383,6 +385,7 @@ def test_a_file_or_a_result_a_read_cannot_open_now_refuses_it_503(monkeypatch, t
             reads.open_held(str(picture), str(tmp_path))
     assert (held.value.status, held.value.code) == (503, "runner-unavailable"), str(held.value)
     assert str(held.value) == f"a.png could not be opened now: {words}"
+    assert held.value.meta is None, held.value.meta
 
     with monkeypatch.context() as patched:
         patched.setattr(output_files, "open_regular_file", failing)
@@ -390,6 +393,7 @@ def test_a_file_or_a_result_a_read_cannot_open_now_refuses_it_503(monkeypatch, t
             reads.read_result(str(folder))
     assert (result.value.status, result.value.code) == (503, "runner-unavailable"), str(result.value)
     assert str(result.value) == f"This read's result could not be opened now: {words}"
+    assert result.value.meta is None, result.value.meta
 
 
 def test_a_file_or_a_result_a_read_cannot_open_for_a_reason_of_its_own_is_not_refused_503(monkeypatch, tmp_path):

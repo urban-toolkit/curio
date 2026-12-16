@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
-from werkzeug.datastructures import FileStorage
-from werkzeug.utils import secure_filename
-
 from utk_curio.backend.app.datasets.domain.catalog_item import format_for_path, item_from_file
-from utk_curio.backend.app.datasets.domain.constants import SIDECAR_SUFFIXES, SUPPORTED_SUFFIXES
-from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
-from utk_curio.backend.app.datasets.infrastructure.file_meta import count_file, meta_path, write_file_meta
+from utk_curio.backend.app.datasets.domain.constants import SIDECAR_SUFFIXES
+from utk_curio.backend.app.datasets.infrastructure.file_meta import count_once, meta_path
 from utk_curio.common.data_roots import data_root_dirs
 
 
@@ -40,11 +35,12 @@ class LocalDatasetRepository:
                 fmt = format_for_path(path)
                 if fmt is None:
                     continue
-                # Lazily generate the sidecar for pre-existing files that have
-                # never been imported through save_import.
+                # A file with no counts sidecar is counted once and its
+                # sidecar written (file_meta.count_once), for no account: the
+                # files of these folders (common/data_roots.py) are no
+                # account's own, nor is the count their sidecar keeps.
                 if not meta_path(path).exists():
-                    row_count, feature_count = count_file(path, fmt)
-                    write_file_meta(path, row_count, feature_count)
+                    count_once(path, fmt, account=None)
                 item = item_from_file(path, source_label=source_label)
                 if item is None or item["id"] in seen:
                     continue
@@ -52,25 +48,3 @@ class LocalDatasetRepository:
                 seen.add(item["id"])
 
         return items
-
-    def save_import(self, file: FileStorage) -> dict[str, Any]:
-        filename = secure_filename(file.filename or "")
-        if not filename:
-            raise DatasetCatalogError("No file selected")
-        suffix = Path(filename).suffix.lower()
-        if suffix not in SUPPORTED_SUFFIXES:
-            raise DatasetCatalogError(f"Unsupported dataset format: {suffix or filename}")
-        launch_dir = Path(os.environ.get("CURIO_LAUNCH_CWD", os.getcwd()))
-        data_dir = launch_dir / "data"
-        data_dir.mkdir(parents=True, exist_ok=True)
-        target = data_dir / filename
-        file.save(target)
-        # Compute counts once at import time and persist to sidecar so that
-        # every subsequent catalog listing reads cheaply from the cache.
-        fmt = SUPPORTED_SUFFIXES[suffix]
-        row_count, feature_count = count_file(target, fmt)
-        write_file_meta(target, row_count, feature_count)
-        item = item_from_file(target, source_label="Workspace data")
-        if item is None:
-            raise DatasetCatalogError("Imported file could not be cataloged")
-        return item

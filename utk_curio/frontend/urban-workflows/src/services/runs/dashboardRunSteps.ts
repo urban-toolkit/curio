@@ -13,15 +13,18 @@ interface Asked {
   runId: string;
   token: string;
   nodeIds: Set<string>;
-  /** The steps that ran here but whose result the run could not keep. */
-  notKept: Set<string>;
+  /**
+   * The steps that ran here but whose result the run could not keep, each
+   * with the words its answer said why in, or null when it said none.
+   */
+  notKept: Map<string, string | null>;
 }
 
 let asked: Asked | null = null;
 
 /** The run *runId* leaves *nodeIds* to this page. */
 export function askPage(projectId: string, runId: string, token: string, nodeIds: Iterable<string>): void {
-  asked = { projectId, runId, token, nodeIds: new Set(nodeIds), notKept: new Set() };
+  asked = { projectId, runId, token, nodeIds: new Set(nodeIds), notKept: new Map() };
 }
 
 /** No step is this page's to run for a viewer's run any more. */
@@ -40,6 +43,15 @@ export function pageResultNotKept(nodeId: string): boolean {
 }
 
 /**
+ * The words the run's answer said it could not keep what *nodeId* made here
+ * in, its `error`: null when the run kept it, or when its answer carried no
+ * `error`, as when no answer came.
+ */
+export function whyNotKept(nodeId: string): string | null {
+  return asked?.notKept.get(nodeId) ?? null;
+}
+
+/**
  * Send what the page made of *nodeId* to the run that asked for it. The
  * output it answers is read, as the run's other outputs are, on the
  * dashboard's own routes with the run's token.
@@ -50,7 +62,9 @@ export async function keepPageResult(nodeId: string, value: unknown): Promise<{ 
     throw new Error("No run of this dashboard asked the page for this node.");
   }
   const kept = await dashboardRunsApi.keepStep(run.projectId, run.runId, run.token, nodeId, value).catch((error) => {
-    run.notKept.add(nodeId);
+    // A refusal holds the answer it read (apiFetch): its words, when it said why.
+    const said = error?.body?.error;
+    run.notKept.set(nodeId, typeof said === "string" && said ? said : null);
     throw error;
   });
   rememberDashboardRunFiles(run.projectId, run.token, [kept.output.path, ...(kept.artifactIds ?? [])]);

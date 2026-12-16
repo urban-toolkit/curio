@@ -11,9 +11,14 @@ child forked from a zygote that had never opened a DuckDB database died with
 signal 11 in DuckDB's ``COPY``. Whether the zygote really ends up
 single-threaded needs a live zygote on Linux, so that is in
 test_isolation_linux.py.
+
+:class:`ReadersTest` pins the readers the zygote imports for a read's child
+(``zygote.READERS``), pyarrow's Parquet and dataset readers among them, and
+that importing them after the namespace starts no thread.
 """
 
 import io
+import json
 import os
 import subprocess
 import sys
@@ -335,6 +340,55 @@ class RealDuckdbTest(unittest.TestCase):
             probe, 0,
             f"the release left DuckDB's default connection open: asked for "
             f"afterwards, it started no threads of its own: {seen}",
+        )
+
+
+class ReadersTest(unittest.TestCase):
+    def test_the_zygote_imports_pyarrows_parquet_and_dataset_readers(self):
+        self.assertIn("pyarrow.parquet", zygote.READERS)
+        self.assertIn("pyarrow.dataset", zygote.READERS)
+
+    def test_the_readers_the_zygote_imports_start_no_thread(self):
+        """Importing what a read's child reads with (``zygote._import_readers``)
+        after the namespace every child starts from, as the zygote's warm-up
+        does, starts no thread in a fresh interpreter, so the zygote forks
+        holding none of theirs. pyarrow's jemalloc background thread is let
+        be, as ``test_isolation_linux.test_the_zygote_is_single_threaded_once_it_has_forked``
+        lets it be. Where /proc is absent the threads are counted, not named."""
+        script = textwrap.dedent("""
+            import json
+            import sys
+
+            import psutil
+            from utk_curio.sandbox.isolation import zygote
+            from utk_curio.sandbox.util import duckdb_threads
+
+            def threads():
+                names = duckdb_threads.thread_names()
+                if names is None:
+                    return psutil.Process().num_threads()
+                return sorted(name for name in names if name != "jemalloc_bg_thd")
+
+            zygote.build_namespace_template()
+            before = threads()
+            zygote._import_readers()
+            after = threads()
+            imported = [name for name in zygote.READERS if name in sys.modules]
+            print(json.dumps({"before": before, "after": after, "imported": imported}))
+        """)
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join(
+            p for p in (REPO_ROOT, env.get("PYTHONPATH")) if p
+        )
+        result = subprocess.run([sys.executable, "-c", script], env=env,
+                                capture_output=True, text=True, timeout=300)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seen = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertIn("pyarrow.parquet", seen["imported"])
+        self.assertIn("pyarrow.dataset", seen["imported"])
+        self.assertEqual(
+            seen["after"], seen["before"],
+            f"the readers' imports started threads: {seen}\n{result.stderr[-2000:]}",
         )
 
 

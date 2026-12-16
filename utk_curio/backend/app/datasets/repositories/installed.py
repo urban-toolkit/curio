@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -81,11 +80,15 @@ def _ids_naming(owner_key: str, project_id: str, spec: dict | None) -> dict[str,
 
 def _manifest_id(store_key: str, folder: str) -> str | None:
     """The id the manifest in the folder *folder* of the store *store_key*
-    gives its dataset; None when the folder holds no dataset of the store."""
+    gives its dataset, read as a dataset's manifest is
+    (``manifest._read_manifest_json``); None when the folder holds no
+    dataset of the store, or its manifest.json is past
+    ``manifest.MAX_DATASET_MANIFEST_BYTES``, which is not parsed."""
+    from utk_curio.backend.app.datasets.domain.manifest import _read_manifest_json
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
 
     try:
-        manifest = json.loads((dataset_dir(store_key, folder) / "manifest.json").read_text(encoding="utf-8"))
+        manifest = _read_manifest_json(dataset_dir(store_key, folder))
     except Exception:  # noqa: BLE001 - a folder that holds no readable dataset of hers lists nothing
         return None
     dataset_id = manifest.get("id") if isinstance(manifest, dict) else None
