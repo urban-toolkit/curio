@@ -587,6 +587,89 @@ def test_a_javascript_runs_list_the_store_could_not_keep_fails_the_run_in_words(
     )
 
 
+#: Each fatal error DuckDB ends a commit of the store's rows with that a
+#: keep says in words: its checkpoint of the store's file at the commit
+#: failing for each error of ``codec.NOT_KEPT_NOW``, in DuckDB 1.5.3's words
+#: and in 2.0.1's (measured on macOS, the file grown past the largest the
+#: process may write, the rows not kept), and the sync of its log failing
+#: for an input or output error.
+FATAL_COMMITS = [
+    pytest.param(said, error, id=f"{said}-{error}") for said in ("1.5.3", "2.0.1") for error in NOT_KEPT_NOW
+] + [pytest.param("its-logs-sync", "EIO", id="its-logs-sync-EIO")]
+
+
+def _fatal_commit_words(said, number, store):
+    """DuckDB's words for the fatal error *said* names (:data:`FATAL_COMMITS`)
+    for the error *number*, the store's file at *store*."""
+    if said == "its-logs-sync":
+        return "FATAL Error: fsync failed!"
+    why = f'Could not write file "{store}": {os.strerror(number)}'
+    if said == "1.5.3":
+        return f"FATAL Error: Failed to create checkpoint because of error: FATAL Error: Failed to create checkpoint: IO Error: {why}"
+    return f"FATAL Error: Failed to create checkpoint because of error: {why}"
+
+
+@pytest.mark.parametrize("said, error", FATAL_COMMITS)
+def test_a_keep_whose_commit_duckdb_ends_with_a_fatal_write_error_keeps_nothing_and_says_so_in_words(
+    workspace, monkeypatch, said, error,
+):
+    """A keep whose rows' commit DuckDB ends with a fatal error, its
+    checkpoint of the store's file failing out of room, past a quota, for an
+    input or output error or past the largest file the process may write, or
+    the sync of its log failing for an input or output error, keeps nothing
+    and raises ``codec.TableNotWritten`` in that error's words, not DuckDB's
+    (``combine.duckdb_write_error``)."""
+    import duckdb
+    import pandas as pd
+
+    from utk_curio.sandbox.util import parsers
+    from utk_curio.sandbox.util.codec import TableNotWritten
+    from utk_curio.sandbox.util.db import get_db_path
+
+    number = getattr(errno, error)
+    ended = duckdb.FatalException(_fatal_commit_words(said, number, get_db_path()))
+
+    def execute(con, sql, *args, **kwargs):
+        if sql.strip().upper() == "COMMIT":
+            con.execute("ROLLBACK")
+            raise ended
+        return con.execute(sql, *args, **kwargs)
+
+    _on_the_stores_connection(monkeypatch, execute)
+
+    with pytest.raises(TableNotWritten) as unkept:
+        parsers.save_to_duckdb(pd.DataFrame({"a": [1, 2]}), session_id="reader-a")
+
+    assert (str(unkept.value), _rows(), _left(workspace)) == (_unkept(number), 0, [])
+
+
+def test_the_store_keeps_the_next_output_after_a_keep_whose_commit_duckdb_ended_with_a_fatal_error(workspace):
+    """A keep whose rows' commit DuckDB ends with a fatal error, a checkpoint
+    of the store's file at the commit failing (here one DuckDB is told to
+    stop before it writes its header, ``debug_checkpoint_abort``, whose words
+    are no write error's and are raised as they are), keeps nothing, and the
+    store opens again: DuckDB answers nothing on a database after a fatal
+    error until it is opened again (measured on macOS, DuckDB 1.5.3 and
+    2.0.1), and the next keep is kept and read."""
+    import duckdb
+    import pandas as pd
+
+    from utk_curio.sandbox.util import parsers
+    from utk_curio.sandbox.util.db import get_connection
+
+    con = get_connection()
+    con.execute("SET checkpoint_threshold = '1B'")
+    con.execute("SET debug_checkpoint_abort = 'before_header'")
+
+    with pytest.raises(duckdb.FatalException):
+        parsers.save_to_duckdb(pd.DataFrame({"a": [1, 2]}), session_id="reader-a")
+    unkept = (_rows(), _left(workspace))
+
+    art_id = parsers.save_to_duckdb(7, session_id="reader-a")
+
+    assert (unkept, parsers.load_from_duckdb(art_id, session_id="reader-a"), _rows()) == ((0, []), 7, 1)
+
+
 # ---------------------------------------------------------------------------
 # A kept table's reader tag
 # ---------------------------------------------------------------------------

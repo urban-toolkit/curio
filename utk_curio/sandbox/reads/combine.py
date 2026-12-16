@@ -130,13 +130,15 @@ def duckdb_write_error(error, tables=(), numbers=WRITE_ERRORS_NOW) -> int | None
     :data:`DUCKDB_SYNC_FAILED`, :data:`DUCKDB_OPEN_FAILED`,
     :data:`DUCKDB_FOLDER_FAILED`), and, for a sync's input or output error,
     by the fatal error DuckDB raises for it alone
-    (:data:`DUCKDB_SYNC_FAILED_FATALLY`). None for any other error of
-    DuckDB's, an open of any other file among them."""
+    (:data:`DUCKDB_SYNC_FAILED_FATALLY`). A fatal error that says a write
+    failed so is told as one (DuckDB 1.5.3 and 2.0.1 raise one for a
+    checkpoint of a database file that could not be written). None for any
+    other error of DuckDB's, an open of any other file among them."""
     import duckdb
 
     said = str(error).rstrip()
-    if isinstance(error, duckdb.FatalException):
-        return errno.EIO if said.endswith(f": {DUCKDB_SYNC_FAILED_FATALLY}") else None
+    if isinstance(error, duckdb.FatalException) and said.endswith(f": {DUCKDB_SYNC_FAILED_FATALLY}"):
+        return errno.EIO
     number = next((number for number in numbers if said.endswith(f": {os.strerror(number)}")), None)
     if number is None or DUCKDB_WRITE_FAILED in said or DUCKDB_SYNC_FAILED in said:
         return number
