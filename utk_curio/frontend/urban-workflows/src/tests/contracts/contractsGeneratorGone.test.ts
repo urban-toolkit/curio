@@ -14,17 +14,24 @@ const GENERATOR = ["generate", "contracts"].join("_");
 /** Folders of installed, built or downloaded files, and git's own. */
 const NOT_SOURCE = new Set(["node_modules", ".git", "dist", "build", "ci-report", "__pycache__", ".curio"]);
 const TEXT = /\.(py|ts|tsx|js|jsx|mjs|cjs|json|md|yml|yaml|toml|cfg|ini|in|sh|txt|css|html)$|^Dockerfile$/;
-/** Larger files are data, such as src/components/vega-schema.json, not code or prose. */
+/** Larger files are data, such as src/components/vega-schema.json, not code. */
 const MAX_BYTES = 1_000_000;
+/** A guide is prose at any size, docs/ARCHITECTURE.md among them, which runs near MAX_BYTES. */
+const PROSE = /\.md$/;
 
 function textFiles(dir: string, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (NOT_SOURCE.has(entry.name) || entry.name.endsWith(".egg-info")) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) textFiles(full, out);
-    else if (entry.isFile() && TEXT.test(entry.name) && fs.statSync(full).size <= MAX_BYTES) out.push(full);
+    else if (entry.isFile() && TEXT.test(entry.name) && readHere(entry.name, full)) out.push(full);
   }
   return out;
+}
+
+/** Whether the read takes a text file: a guide at any size, any other file up to MAX_BYTES. */
+function readHere(name: string, full: string): boolean {
+  return PROSE.test(name) || fs.statSync(full).size <= MAX_BYTES;
 }
 
 test("no file of the repository is, names or runs the contracts generator", () => {
