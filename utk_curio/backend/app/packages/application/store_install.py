@@ -213,11 +213,8 @@ def install_package_from_archive(
     6. Atomically move the tmp dir to the final destination.
     7. Pin the backend entry, or clear an old pin for a copy with none
        (``backend_runtime.record_entry_pin``).
-    8. Take back the dependency overlay of a copy it replaced
-       (:func:`take_back_the_overlay_it_replaced`), held from before the
-       swap when the new copy's provision builds one
-       (:func:`hold_the_overlay_for_its_new_copy`), then that copy's
-       libraries (:func:`take_back_what_it_replaced`) once it is let go.
+    8. Take back a replaced copy's dependency overlay (:func:`take_back_the_overlay_it_replaced`), held as
+       :func:`hold_the_overlay_for_its_new_copy` says, then its libraries (:func:`take_back_what_it_replaced`).
 
     Parameters
     ----------
@@ -330,10 +327,8 @@ def install_package_from_archive(
         except Exception:
             shutil.rmtree(staging_root, ignore_errors=True)
             raise
-        # Every install pins its backend entry here, once its files land, the
-        # copy a rollback puts back among them: a handler's call checks its
-        # entry against the pin (memo dev/91), and a copy with no backend part
-        # clears an old one (``backend_runtime.record_entry_pin``).
+        # Every install pins its backend entry here (step 7) once its files land, the copy a rollback puts
+        # back among them: a handler's call checks its entry against the pin (memo dev/91).
         packages_backend_runtime.record_entry_pin(user_key, result.manifest.dir_name)
         if result.replaced_existing:  # once the store lock, a leaf the take-backs take, is let go
             take_back_the_overlay_it_replaced(user_key, result.manifest.dir_name)
