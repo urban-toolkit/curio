@@ -1,6 +1,7 @@
 import contextlib
 import duckdb
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -75,15 +76,41 @@ class _NonClosingConn:
     parsers.py calls con.close() after every save/load. With a shared persistent
     connection those calls must not actually close it, or the next call would
     fail. All other attribute access is forwarded transparently to the real
-    connection via __getattr__.
+    connection via __getattr__, each call counted while it runs and a call
+    that returns the connection itself answered with this wrapper. A call
+    DuckDB ends with a fatal error, after which its database answers no
+    statement until it is opened again, has the store opened again
+    (:func:`_failed_fatally`). *generation* is the opening of the store the
+    connection belongs to (``_cursor_generation``).
     """
-    __slots__ = ('_con',)
+    __slots__ = ('_con', '_generation')
 
-    def __init__(self, con):
+    def __init__(self, con, generation):
         object.__setattr__(self, '_con', con)
+        object.__setattr__(self, '_generation', generation)
 
     def __getattr__(self, name):
-        return getattr(object.__getattribute__(self, '_con'), name)
+        con = object.__getattribute__(self, '_con')
+        attribute = getattr(con, name)
+        if not callable(attribute):
+            return attribute
+        generation = object.__getattribute__(self, '_generation')
+
+        def call(*args, **kwargs):
+            fatal = None
+            _count_running(1)
+            try:
+                result = attribute(*args, **kwargs)
+            except duckdb.FatalException as error:
+                fatal = error
+                raise
+            finally:
+                _count_running(-1)
+                if fatal is not None:
+                    _failed_fatally(fatal, generation)
+            return self if result is con else result
+
+        return call
 
     def close(self):
         pass  # intentional no-op — the real connection stays open
@@ -134,6 +161,56 @@ _writer_process: bool = False
 # cursor on a dead connection.
 _thread_state = threading.local()
 _cursor_generation: int = 0
+
+# A statement DuckDB ends with a fatal error, a failed sync of the store's log
+# or a failed checkpoint among them, invalidates its database: every statement
+# on it after that fails, in every thread, until it is opened again, which
+# replays its log (measured on macOS, DuckDB 1.5.3 and 2.0.1). ``_invalidated``
+# says the store's is, and ``_running`` counts the calls running on its
+# connection now, in every thread: the store is closed once none runs, so the
+# next use opens it again (:func:`_failed_fatally`). Closing it under a call
+# that still runs waits for the call with DuckDB 1.5.3, and with 2.0.1 is
+# refused and leaves it half closed.
+_invalidated: bool = False
+_running: int = 0
+
+
+def _count_running(step: int) -> None:
+    """Count a call on the store's connection as it starts (*step* 1) and
+    as it ends (-1)."""
+    global _running
+    with _state_lock:
+        _running += step
+
+
+def _failed_fatally(error, generation: int) -> None:
+    """DuckDB ended a call on the store's connection of the opening
+    *generation* with the fatal error *error*: the store answers no statement
+    until it is opened again. It is closed now if no call runs on it, else
+    by the first use after the last ends (:func:`get_connection`), which
+    opens it again. An error of an opening closed since changes nothing."""
+    global _invalidated
+    with _state_lock:
+        if generation != _cursor_generation or _connection is None:
+            return
+        if not _invalidated:
+            print(f"[store] DuckDB ended a statement with a fatal error; the store opens again: {error}",
+                  file=sys.__stderr__, flush=True)
+        _invalidated = True
+        _close_invalidated()
+
+
+def _close_invalidated() -> None:
+    """Close the store's database once DuckDB invalidated it and no call runs
+    on it, so the next use opens it again. Callers hold ``_state_lock``."""
+    if not _invalidated or _running:
+        return
+    try:
+        _close_now()
+    except duckdb.Error as refused:
+        # A call this module does not count still ran on it: the next use
+        # tries again.
+        print(f"[store] the store could not close yet: {refused}", file=sys.__stderr__, flush=True)
 
 
 @contextlib.contextmanager
@@ -218,7 +295,7 @@ def _thread_cursor(master: '_NonClosingConn') -> '_NonClosingConn':
     generation = getattr(_thread_state, "generation", None)
     if cursor is None or generation != _cursor_generation:
         raw = object.__getattribute__(master, "_con")
-        cursor = _NonClosingConn(raw.cursor())
+        cursor = _NonClosingConn(raw.cursor(), _cursor_generation)
         _thread_state.cursor = cursor
         _thread_state.generation = _cursor_generation
     return cursor
@@ -231,15 +308,18 @@ def get_connection() -> '_NonClosingConn':
     close() on the returned wrapper is a no-op.
 
     Reopens when ``CURIO_LAUNCH_CWD`` / ``CURIO_SHARED_DATA`` change — e.g.
-    pytest switches per-test workspaces while reusing the same process.
+    pytest switches per-test workspaces while reusing the same process. Also
+    reopens once DuckDB ended a statement with a fatal error and none runs on
+    it any more (:func:`_failed_fatally`).
     """
     global _connection, _connection_path, _writer_process
     path = get_db_path()
     with _state_lock:
+        _close_invalidated()
         if _connection is not None and _connection_path != path:
             release_connection()
         if _connection is None:
-            _connection = _NonClosingConn(_connect_with_retry(path))
+            _connection = _NonClosingConn(_connect_with_retry(path), _cursor_generation)
             _connection_path = path
             _writer_process = True
         return _thread_cursor(_connection)
@@ -255,6 +335,7 @@ def get_read_connection():
       close() on the returned raw connection actually closes it.
     """
     with _state_lock:
+        _close_invalidated()
         if _connection is not None:
             return _thread_cursor(_connection)
         if _writer_process:
@@ -267,13 +348,14 @@ def get_read_connection():
 def _close_now() -> None:
     """Close the connection and reset state. Callers hold ``_state_lock``."""
     global _connection, _connection_path, _initialized, _close_pending
-    global _cursor_generation
+    global _cursor_generation, _invalidated
     if _connection is not None:
         object.__getattribute__(_connection, '_con').close()
         _connection = None
     _connection_path = None
     _initialized = False
     _close_pending = False
+    _invalidated = False
     # Every per-thread cursor is dead with the master; make them be recreated.
     _cursor_generation += 1
 

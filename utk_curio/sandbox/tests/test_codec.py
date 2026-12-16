@@ -1536,7 +1536,7 @@ class TestParsersReExports(unittest.TestCase):
     """
 
     MOVED = (
-        "PARQUET_DECODE_SIDECAR_SUFFIX", "_decode_object_cell_from_parquet",
+        "NOT_KEPT_NOW", "PARQUET_DECODE_SIDECAR_SUFFIX", "_decode_object_cell_from_parquet",
         "_encode_object_cell_for_parquet", "_is_missing_value",
         "_json_safe_value", "_make_serializable",
         "_object_column_needs_json_encoding", "_parse_parquet_meta",

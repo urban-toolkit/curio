@@ -2082,10 +2082,11 @@ jobs:
           python -m pytest utk_curio/backend/tests/test_packages/test_reference_preview_runner.py \
             -v -ra --junitxml=ci-report/preview-runner.xml
 
-      # These read the Dockerfile, MANIFEST.in, the CI compose files and .nvmrc.
-      # The image ships no Dockerfile, compose files or .nvmrc, so the unit job
-      # deselects the tests marked checkout (tests/places.py). Here is the
-      # checkout, where a missing file fails its test.
+      # These read the Dockerfile, MANIFEST.in, the CI compose files, .nvmrc,
+      # the workflows and git's list of the files the repository tracks. The
+      # image ships none of them, so the unit job deselects the tests marked
+      # checkout (tests/places.py). Here is the checkout, where a missing file
+      # fails its test.
       - name: 🧪 Run the packaging checks that need the checkout
         if: ${{ !cancelled() }}
         shell: bash
@@ -2098,7 +2099,8 @@ jobs:
             "$tests/test_discovery/test_shipped_sources.py::test_the_ci_container_is_pointed_at_the_recorded_corpus" \
             "$tests/test_model_catalog/test_model_catalog.py::TestItShips::test_models_ship_as_model_packages_and_no_models_folder_does" \
             "$tests/test_packages/test_model_packages.py::test_the_image_copies_local_relief" \
-            "$tests/test_scripts/test_launcher_node_version.py::test_node_version_declarations_agree"
+            "$tests/test_scripts/test_launcher_node_version.py::test_node_version_declarations_agree" \
+            "$tests/test_scripts/test_launcher_env.py::test_the_search_reads_every_python_file_the_repository_tracks_and_what_it_runs_inline"
 
       - name: 📤 Upload the results for the CI report
         if: always()

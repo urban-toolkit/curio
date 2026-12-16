@@ -9,7 +9,9 @@ failures: ``Connection Error: Connection already closed!`` from the INSERT in
 threads racing ``init_db``'s migration.
 
 These tests pin the two halves of the fix: a release waits for the requests
-still in flight, and ``init_db`` is serialized.
+still in flight, and ``init_db`` is serialized. The last ones pin that the
+store opens again after DuckDB ends one of its statements with a fatal error,
+after which DuckDB answers nothing on it until it is opened again.
 """
 from __future__ import annotations
 
@@ -166,3 +168,66 @@ def test_a_cursor_is_not_reused_after_the_connection_closes(workspace):
     second = db_module.get_connection()
     assert second is not first
     assert second.execute("SELECT 1").fetchone() == (1,)
+
+
+def _end_with_a_fatal_error(con):
+    """Have DuckDB end a statement on the store's connection *con* with a
+    fatal error, as it ends a checkpoint of the store's file that fails: one
+    it is told to stop before it writes its header (``debug_checkpoint_abort``),
+    of a row *con* adds first. DuckDB then answers no statement on the
+    database, in any thread, until it is opened again (measured on macOS,
+    DuckDB 1.5.3 and 2.0.1)."""
+    import duckdb
+
+    con.execute("INSERT INTO artifacts (id, node_id, kind, value_str) VALUES ('ended', 'n', 'str', 'v')")
+    con.execute("SET debug_checkpoint_abort = 'before_header'")
+    with pytest.raises(duckdb.FatalException):
+        con.execute("CHECKPOINT")
+
+
+def test_the_store_answers_again_after_duckdb_ends_one_of_its_statements_with_a_fatal_error(workspace):
+    """A statement DuckDB ends with a fatal error, a failed sync of the
+    store's log or a failed checkpoint of its file among them, leaves the
+    database answering nothing until it is opened again: the store opens it
+    again, which replays its log, so the next use is answered and finds what
+    was committed before."""
+    db_module.init_db()
+    con = db_module.get_connection()
+    con.execute("INSERT INTO artifacts (id, node_id, kind, value_str) VALUES ('before', 'n', 'str', 'v')")
+    _end_with_a_fatal_error(con)
+
+    with db_module.connection_in_use():
+        db_module.init_db()
+        db_module.get_connection().execute(
+            "INSERT INTO artifacts (id, node_id, kind, value_str) VALUES ('after', 'n', 'str', 'v')"
+        )
+        ids = db_module.get_read_connection().execute("SELECT id FROM artifacts ORDER BY id").fetchall()
+
+    assert ids == [("after",), ("before",), ("ended",)]
+
+
+def test_the_store_answers_again_after_a_fatal_error_while_a_run_holds_it(workspace):
+    """A run holds the store for as long as it runs (``run_place``): after
+    DuckDB ends a statement with a fatal error, the store opens again once no
+    statement runs on it, not once no run holds it, so a run that holds it
+    does not leave it answering nothing."""
+    db_module.init_db()
+    holding, done = threading.Event(), threading.Event()
+
+    def a_run():
+        with db_module.connection_in_use():
+            holding.set()
+            done.wait(timeout=60)
+
+    run = threading.Thread(target=a_run)
+    run.start()
+    try:
+        assert holding.wait(timeout=30)
+        with db_module.connection_in_use():
+            _end_with_a_fatal_error(db_module.get_connection())
+            answered = db_module.get_connection().execute("SELECT id FROM artifacts").fetchall()
+    finally:
+        done.set()
+        run.join(timeout=60)
+
+    assert answered == [("ended",)]
