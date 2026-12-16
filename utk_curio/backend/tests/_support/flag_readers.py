@@ -1,10 +1,17 @@
-"""The readers of a flag of the environment in Curio's Python, found by a
-search of its source rather than kept in a list, so that a new reader that
-reads a flag by a rule of its own is found as it is written
+"""The readers of a flag of the environment in the repository's Python,
+found by a search of its source rather than kept in a list, so that a new
+reader that reads a flag by a rule of its own is found as it is written
 (``test_scripts/test_launcher_env.py``). The search reads every Python file
-of the checkout's ``utk_curio/`` and ``scripts/``, and ``curio.py``
-(:func:`curio_sources`); a reader in JavaScript or a shell script is not
-Python, and the search reads none.
+of the repository: those at its top, ``curio.py`` and ``setup.py``, and
+those of the folders that hold its Python, Curio's code and its tests, the
+e2e tests among them, the scripts, the packages' node code and the docs'
+examples (:func:`curio_sources`, :data:`PYTHON_FOLDERS`); and the Python
+the repository's shell scripts, workflows and actions run inline, a
+heredoc's, a ``-c``'s or a step's whose shell is Python
+(:func:`inline_sources`). A test on a checkout fails on a Python file the
+repository tracks that the search does not read. The lines of a shell
+script or a step, and JavaScript, are not Python, and the search reads
+none.
 
 A flag is read by one rule, ``env_flags.flag``. A variable of the
 environment is a flag where the code reads it as one anywhere:
@@ -113,19 +120,142 @@ class Found:
     value_reads: set[object] = field(default_factory=set)
 
 
+#: The folders of the repository that hold its Python, beside the files at
+#: its top: Curio's code and its tests, the e2e tests among them, the
+#: developer and CI scripts, the packages' node code, and the docs' examples
+#: (a model package to import). The image ships the Python of each.
+PYTHON_FOLDERS = ("utk_curio", "scripts", "packages", "docs")
+
+
 def curio_sources(checkout: Path) -> Iterator[tuple[str, str]]:
-    """Each Python file of Curio's code in the checkout whose folder is
-    *checkout*: every one under ``utk_curio/`` and ``scripts/`` but those of
-    a ``node_modules`` folder, and ``curio.py``; as its path from
-    *checkout* and its text."""
-    for folder in ("utk_curio", "scripts"):
+    """Each Python file of the repository in the checkout whose folder is
+    *checkout*: each at its top, then every one under :data:`PYTHON_FOLDERS`
+    but those of a ``node_modules`` folder and of a model package's weights
+    (``packages/<id>/models/``); as its path from *checkout* and its text."""
+    for path in sorted(checkout.glob("*.py")):
+        yield path.name, path.read_text(encoding="utf-8")
+    for folder in PYTHON_FOLDERS:
         for path in sorted((checkout / folder).rglob("*.py")):
-            if "node_modules" in path.parts:
+            parts = path.relative_to(checkout).parts
+            if "node_modules" in parts or (parts[0] == "packages" and parts[2:3] == ("models",)):
                 continue
-            yield path.relative_to(checkout).as_posix(), path.read_text(encoding="utf-8")
-    launcher = checkout / "curio.py"
-    if launcher.is_file():
-        yield "curio.py", launcher.read_text(encoding="utf-8")
+            yield "/".join(parts), path.read_text(encoding="utf-8")
+
+
+#: A shell word that runs Python: ``python`` or ``python3``, whatever its
+#: case, named by a path or a variable too (``"$PYTHON"``,
+#: ``"$venv/bin/python"``), after a space, an operator or ``(``.
+_PYTHON = r"""(?:(?<=[\s;|&(`])|^)["']?[\w./${}-]*?(?i:python)3?["'}]?"""
+
+#: Python's own options before its program (``-I``, ``-u``), ``-c`` left out.
+_OPTIONS = r"""(?:[ \t]+-[A-Za-bd-z]\w*)*"""
+
+#: A heredoc whose body Python reads as its program: ``python3 - <<'PY'``,
+#: with its arguments and redirections, or ``python3 <<'PY'``; ``<<-`` takes
+#: the tabs off its lines.
+_HEREDOC = re.compile(
+    _PYTHON + _OPTIONS
+    + r"""(?:[ \t]+-(?=[ \t])[^\n]*?|[ \t]*)<<(?P<tabs>-?)[ \t]*(?P<quote>["']?)(?P<tag>\w+)(?P=quote)[^\n]*\n"""
+    + r"""(?P<body>.*?)\n\t*(?P=tag)$""",
+    re.M | re.S)
+
+#: The program of a ``-c``, in single or in double quotes.
+_INLINE = re.compile(
+    _PYTHON + _OPTIONS + r"""[ \t]+-c[ \t]+(?:'(?P<single>[^']*)'|"(?P<double>(?:[^"\\]|\\.)*)")""",
+    re.M | re.S)
+
+#: An expression GitHub Actions puts its value in place of before a step's
+#: shell reads it (``${{ ... }}``).
+_ACTIONS_EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.S)
+
+#: What the shell does to a text in double quotes or in a heredoc whose tag
+#: is not quoted: an escape it undoes, or an expansion it puts a value in
+#: place of (a variable, ``${...}``, ``$(...)``, a command in backquotes).
+_SHELL_TEXT = re.compile(r"""\\(?P<escaped>[$`"\\\n])|\$(?:\{[^}]*\}|\([^)]*\)|\w+|[@*#?$!-])|`[^`]*`""")
+
+#: The name an expansion is read as: Python is handed the value it stands for.
+_EXPANDED = "_expanded"
+
+
+def _as_handed(text: str, *, expands: bool, quotes: bool = False) -> str:
+    """*text* as Python is handed it: each expression of GitHub Actions,
+    and, where the shell *expands* it, each expansion, read as one name
+    (:data:`_EXPANDED`), with the shell's escapes undone, ``\\"`` only in
+    double quotes (*quotes*)."""
+    text = _ACTIONS_EXPRESSION.sub(_EXPANDED, text)
+    if not expands:
+        return text
+
+    def handed(match: re.Match) -> str:
+        escaped = match.group("escaped")
+        if escaped is None:
+            return _EXPANDED
+        if escaped == '"' and not quotes:
+            return match.group(0)
+        return "" if escaped == "\n" else escaped
+
+    return _SHELL_TEXT.sub(handed, text)
+
+
+def inline_programs(path: str, text: str, first_line: int = 1) -> Iterator[tuple[str, str]]:
+    """Each Python program the shell text *text* hands Python inline, *text*
+    the file at *path* or a step of it that starts on its line *first_line*:
+    a heredoc's body Python reads as its program, and the program of a
+    ``-c`` in quotes; as ``<path>:<line>``, the line its text starts on, and
+    its text as Python is handed it (:func:`_as_handed`)."""
+    found = []
+    for match in _HEREDOC.finditer(text):
+        body = match.group("body")
+        if match.group("tabs"):
+            body = "\n".join(line.lstrip("\t") for line in body.split("\n"))
+        found.append((match.start("body"), _as_handed(body, expands=not match.group("quote"))))
+    for match in _INLINE.finditer(text):
+        if match.group("single") is not None:
+            found.append((match.start("single"), _as_handed(match.group("single"), expands=False)))
+        else:
+            found.append((match.start("double"), _as_handed(match.group("double"), expands=True, quotes=True)))
+    for start, program in sorted(found):
+        yield f"{path}:{first_line + text.count(chr(10), 0, start)}", program
+
+
+def _steps_run(text: str) -> list[tuple[int, str, bool]]:
+    """Each ``run`` of the workflow's or the action's text *text*, as GitHub
+    Actions hands it to its step's shell: the line its text starts on, the
+    text, and whether that shell is Python (``shell: python``)."""
+    import yaml
+
+    runs = []
+    nodes = [yaml.compose(text, Loader=yaml.SafeLoader)]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, yaml.MappingNode):
+            values = {key.value: value for key, value in node.value if isinstance(key, yaml.ScalarNode)}
+            run, shell = values.get("run"), values.get("shell")
+            if isinstance(run, yaml.ScalarNode):
+                python = isinstance(shell, yaml.ScalarNode) and shell.value.strip().startswith("python")
+                runs.append((run.start_mark.line + (2 if run.style in ("|", ">") else 1), run.value, python))
+            nodes += [value for _key, value in node.value]
+        elif isinstance(node, yaml.SequenceNode):
+            nodes += node.value
+    return sorted(runs)
+
+
+def inline_sources(checkout: Path, paths: Iterable[str]) -> Iterator[tuple[str, str]]:
+    """Each Python program the files at *paths* in the checkout run inline,
+    as ``<path>:<line>`` and its text: a workflow's or an action's
+    (``.yml``, ``.yaml``), each step's ``run`` read as GitHub Actions hands
+    it to its shell (:func:`inline_programs`), or as one program where that
+    shell is Python, and a shell script's, read as it is written."""
+    for path in paths:
+        text = (checkout / path).read_text(encoding="utf-8")
+        if not path.endswith((".yml", ".yaml")):
+            yield from inline_programs(path, text)
+            continue
+        for line, run, python in _steps_run(text):
+            if python:
+                yield f"{path}:{line}", _as_handed(run, expands=False)
+            else:
+                yield from inline_programs(path, run, line)
 
 
 def _last_name(variable: str) -> str:

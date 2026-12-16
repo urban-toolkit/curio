@@ -1,8 +1,9 @@
 """The rule the backend's settings read a flag of the environment by
 (``config._env_flag``), and the launcher, the backend and the sandbox's
-reads read ``CURIO_TESTING`` by. The other readers of a flag in Curio's
-Python, in ``utk_curio/``, ``scripts/`` and ``curio.py``, read it by this
-rule too where it takes for off every word they took for off: the servers'
+reads read ``CURIO_TESTING`` by. The other readers of a flag in the
+repository's Python, every Python file of it and the Python its shell
+scripts and workflows run inline, read it by this rule too where it takes
+for off every word they took for off: the servers'
 reloader switch, the launcher's skip of the dependency install and its
 ``CURIO_NO_OPEN``, the sandbox's check of a hosted launch
 (``sandbox/app/auth.hosted_mode``,
@@ -21,8 +22,9 @@ them, a flag named through a value too
 programs, read by their word (``WERKZEUG_RUN_MAIN``, ``GITHUB_ACTIONS``),
 the package backend's worker entry, which has no Curio to import, the e2e
 trace, which takes ``full`` too, and the checks of variables Curio no
-longer reads, which ask only whether one is set. A reader in JavaScript or
-a shell script is not Python, and the search reads none.
+longer reads, which ask only whether one is set. The lines of a shell
+script or a workflow's step, and JavaScript, are not Python, and the
+search reads none.
 
 A flag is on when its variable holds a word of :data:`YES`, and off when it
 holds one of :data:`NO`, whatever its case and the spaces around it; a

@@ -13,6 +13,7 @@ when launching through ``curio.py``.
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -1516,8 +1517,10 @@ PRESENCE_READERS = {
 
 
 def test_no_reader_of_a_flag_reads_it_by_a_rule_of_its_own():
-    """Every reader of a flag of the environment in Curio's Python, in
-    ``utk_curio/``, ``scripts/`` and ``curio.py``, reads it by the backend's
+    """Every reader of a flag of the environment in the repository's Python,
+    in every Python file of it (Curio's code and its tests, the e2e tests
+    among them, the scripts, the packages' node code, the docs' examples,
+    ``curio.py`` and ``setup.py``), reads it by the backend's
     rule (``env_flags.flag``), as a search of the code finds them, not a
     list: none compares a variable's value with a flag's words, as
     ``== "1"`` or ``in ("1", "true")`` do, and none tests a flag's truth or
@@ -1530,8 +1533,11 @@ def test_no_reader_of_a_flag_reads_it_by_a_rule_of_its_own():
     that takes a flag's word among others, which the search finds too, the
     functions that ask only whether a variable that is no flag is set, and
     the readers that keep the words they took for on before the rule,
-    found with exactly those words (:data:`OWN_WORD_READERS`). JavaScript
-    and shell readers are not Python, and the search reads none."""
+    found with exactly those words (:data:`OWN_WORD_READERS`). The Python
+    the repository's shell scripts and workflows run inline is searched on
+    a checkout, which alone holds the workflows (a test below). The lines of
+    a shell script or a step, and JavaScript, are not Python, and the
+    search reads none."""
     from utk_curio.backend.tests._support import flag_readers
 
     checkout = Path(utk_curio.__file__).resolve().parent.parent
@@ -1545,7 +1551,7 @@ def test_no_reader_of_a_flag_reads_it_by_a_rule_of_its_own():
             and reading not in presence and reading not in kept]
 
     searched = {path.split("/")[0] for path, _ in sources}
-    assert searched == {"utk_curio", "scripts", "curio.py"}, searched
+    assert searched == {"utk_curio", "scripts", "packages", "docs", "curio.py", "setup.py"}, searched
     assert left == [], "\n".join(
         f"{r.path}:{r.line} reads {r.variable} by a rule of its own: read it with env_flags.flag"
         for r in left)
@@ -1667,24 +1673,152 @@ def test_the_search_for_readers_of_a_flag_finds_each_rule_of_its_own():
         ("a_mode", "CURIO_MODE", ("off",))]
 
 
-def test_the_search_reads_curios_scripts_and_reads_no_javascript_or_shell(tmp_path):
-    """The search reads every Python file of ``utk_curio/`` and ``scripts/``,
-    and ``curio.py``, but a ``node_modules`` folder's, so a reader of a flag
-    by a rule of its own in a script is found as one in Curio's own code is;
-    a JavaScript or shell file is not Python, and it reads none."""
+def test_the_search_reads_every_python_folder_of_the_repository_and_no_javascript_or_shell(tmp_path):
+    """The search reads every Python file at the repository's top and in the
+    folders that hold its Python, ``utk_curio/``, ``scripts/``,
+    ``packages/`` and ``docs/``, but a ``node_modules`` folder's and a model
+    package's weights', so a reader of a flag by a rule of its own in a
+    script, a package's node code or an example of the docs is found as one
+    in Curio's own code is. It reads no other folder (a test on a checkout
+    fails on a Python file the repository tracks there), and a JavaScript
+    or shell file is not Python, and it reads none."""
     from utk_curio.backend.tests._support import flag_readers
 
     reader = 'import os\nON = os.environ.get("CURIO_R") == "1"\n'
-    for path in ("utk_curio/a.py", "scripts/b.py", "scripts/ci/c.py", "curio.py",
-                 "scripts/node_modules/d.py", "docs/e.py", "scripts/f.sh", "scripts/g.js"):
+    for path in ("utk_curio/a.py", "scripts/b.py", "scripts/ci/c.py", "curio.py", "setup.py",
+                 "packages/p@1/sources/d.py", "docs/e/f.py", "scripts/node_modules/g.py",
+                 "packages/m@1/models/w/h.py", "other/i.py", "scripts/j.sh", "scripts/k.js"):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text(reader, encoding="utf-8")
 
     sources = list(flag_readers.curio_sources(tmp_path))
     own, _values = flag_readers.own_rules(sources)
 
-    assert [path for path, _ in sources] == ["utk_curio/a.py", "scripts/b.py", "scripts/ci/c.py", "curio.py"]
-    assert [reading.path for reading in own] == ["curio.py", "scripts/b.py", "scripts/ci/c.py", "utk_curio/a.py"]
+    read = ["curio.py", "setup.py", "utk_curio/a.py", "scripts/b.py", "scripts/ci/c.py",
+            "packages/p@1/sources/d.py", "docs/e/f.py"]
+    assert [path for path, _ in sources] == read
+    assert [reading.path for reading in own] == sorted(read)
+
+
+def _parses(program: str) -> bool:
+    """Whether *program* is Python that parses."""
+    try:
+        ast.parse(program)
+    except SyntaxError:
+        return False
+    return True
+
+
+#: A workflow whose steps run Python inline, each in a way a step may: a
+#: heredoc after a line of shell, a ``-c`` in single quotes over lines, one
+#: in double quotes with the shell's expansion and escapes, and a step whose
+#: shell is Python, with an expression of GitHub Actions; beside a step that
+#: runs no Python.
+INLINE_WORKFLOW = '''\
+on: push
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo start
+          BUMP="${{ env.BUMP }}" python3 - > out.txt <<'PY'
+          import os
+          ON = os.environ.get("CURIO_S") == "1"
+          PY
+      - run: |
+          python3 -c '
+          import os
+          if os.environ.get("CURIO_T"):
+              print("on")
+          ' input.xml
+      - run: port=5; "$PYTHON" -c "import os; print(os.environ.get(\\"CURIO_U\\", \\"\\") in (\\"1\\", \\"yes\\"), $port)"
+      - shell: python
+        run: |
+          import os
+          print(os.environ["CURIO_V"] == "true", "${{ inputs.mode }}")
+      - run: npm test
+'''
+
+#: A shell script that runs Python inline: a ``-c`` in a command's
+#: substitution, a heredoc whose tag is not quoted, which the shell expands,
+#: and a heredoc a module reads, which is no program.
+INLINE_SCRIPT = '''\
+#!/usr/bin/env bash
+cores=$("$PYTHON" -c 'import os; print(os.cpu_count())')
+PYTHONPATH="$ROOT" "$PYTHON" - "$@" <<PY
+import os, sys
+print(os.environ.get("CURIO_W", "") == "on", "$HOME", sys.argv)
+PY
+python3 -m pytest tests/ <<'EOF'
+not a program
+EOF
+'''
+
+
+def test_the_search_finds_a_reader_in_the_python_a_workflow_or_a_shell_script_runs_inline(tmp_path):
+    """The search reads the Python a workflow's steps and a shell script
+    hand Python inline (``flag_readers.inline_sources``), each program by
+    the line its text starts on and as Python is handed it: a heredoc's
+    body after ``python3 -`` or ``"$PYTHON" -``, a ``-c``'s program in single
+    or double quotes, and the whole of a step whose shell is Python, each
+    expression of GitHub Actions, and each expansion of the shell where it
+    expands, read as a name, the shell's escapes undone; not a heredoc a
+    module reads, nor a step that runs no Python. A reader of a flag by a
+    rule of its own in any of them is found."""
+    from utk_curio.backend.tests._support import flag_readers
+
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    (tmp_path / ".github" / "workflows" / "check.yml").write_text(INLINE_WORKFLOW, encoding="utf-8")
+    (tmp_path / "run.sh").write_text(INLINE_SCRIPT, encoding="utf-8")
+
+    programs = dict(flag_readers.inline_sources(tmp_path, [".github/workflows/check.yml", "run.sh"]))
+    own, _values = flag_readers.own_rules(programs.items())
+
+    workflow = ".github/workflows/check.yml"
+    assert list(programs) == [
+        f"{workflow}:9", f"{workflow}:13", f"{workflow}:18", f"{workflow}:21", "run.sh:2", "run.sh:4"]
+    assert [where for where, program in programs.items() if not _parses(program)] == []
+    assert programs[f"{workflow}:18"] == 'import os; print(os.environ.get("CURIO_U", "") in ("1", "yes"), _expanded)'
+    assert programs[f"{workflow}:21"] == 'import os\nprint(os.environ["CURIO_V"] == "true", "_expanded")\n'
+    assert programs["run.sh:4"] == 'import os, sys\nprint(os.environ.get("CURIO_W", "") == "on", "_expanded", sys.argv)'
+    assert {(reading.path, reading.variable) for reading in own} == {
+        (f"{workflow}:9", "CURIO_S"), (f"{workflow}:13", "CURIO_T"), (f"{workflow}:18", "CURIO_U"),
+        (f"{workflow}:21", "CURIO_V"), ("run.sh:4", "CURIO_W")}
+
+
+@pytest.mark.checkout
+def test_the_search_reads_every_python_file_the_repository_tracks_and_what_it_runs_inline():
+    """On a checkout: every Python file the repository tracks is one the
+    search reads (``flag_readers.curio_sources``), so Python in a folder it
+    does not read fails here, and the Python the repository's shell
+    scripts, workflows and actions run inline (``flag_readers.inline_sources``),
+    the CI workflows' and ``scripts/test.sh``'s among it, parses and reads
+    no flag by a rule of its own. The CI image ships neither ``.github/`` nor
+    git's list of the files the repository tracks, so a run there leaves
+    this out, and the preview-runner job runs it on the checkout
+    (``places.py``)."""
+    from utk_curio.backend.tests._support import flag_readers
+
+    checkout = Path(utk_curio.__file__).resolve().parent.parent
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--", "*.py", "*.sh", ".github/*.yml", ".github/*.yaml"],
+        cwd=checkout, capture_output=True, check=True,
+    ).stdout.decode("utf-8").split("\0")
+    tracked = [path for path in listed if path and "node_modules" not in path.split("/")]
+    read = {path for path, _ in flag_readers.curio_sources(checkout)}
+    programs = list(flag_readers.inline_sources(checkout, [path for path in tracked if not path.endswith(".py")]))
+    own, values = flag_readers.own_rules(programs)
+
+    assert [path for path in tracked if path.endswith(".py") and path not in read] == []
+    assert {where.rsplit(":", 1)[0] for where, _ in programs} >= {
+        ".github/workflows/bump-version.yml", ".github/workflows/deploy.yml",
+        ".github/workflows/docker-compose.yml", "scripts/test.sh"}
+    assert [where for where, program in programs if not _parses(program)] == []
+    assert own == [], "\n".join(
+        f"{r.path} (its line {r.line}) reads {r.variable} by a rule of its own: read it with env_flags.flag"
+        for r in own)
+    assert values == []
 
 
 def test_the_flag_rule_loads_nothing_of_the_backend_the_sandbox_or_flask():
