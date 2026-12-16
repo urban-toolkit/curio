@@ -1,7 +1,12 @@
 """Copies of an account's cached files and of its runs' folders take only
 regular files: a link among the files copied is left out, and a link where a
 copy lands is not followed. A copy's rows are pointed at its files through
-plain names only."""
+plain names only.
+
+With isolation on, the reads of a dataset's rows that a copy or a publish
+asks the sandbox for are answered by the sandbox's own route in this process
+(``sandbox_reads.answered_here``), so the rows a test writes lie in a folder
+those reads come from, the launch folder's ``datasets/``."""
 
 from __future__ import annotations
 
@@ -9,7 +14,7 @@ import json
 
 import pytest
 
-from utk_curio.backend.tests._support import folder_links
+from utk_curio.backend.tests._support import folder_links, sandbox_reads
 from utk_curio.backend.tests._support.folder_links import (
     ELSEWHERE_BYTES,
     Reached,
@@ -35,6 +40,11 @@ CARRIED = [".", "frames", f"frames/{COLLECTION}", f"frames/{COLLECTION}/0.jpg"]
 
 @pytest.fixture()
 def confined(app, monkeypatch):
+    """Node code confined as a hosted deployment runs it
+    (``folder_links.confined``), the reads of a dataset's rows answered by
+    the sandbox's own route in this process (``sandbox_reads.answered_here``).
+    Yields the execution account's uid."""
+    sandbox_reads.answered_here(monkeypatch)
     with folder_links.confined(monkeypatch) as uid:
         yield uid
 
@@ -114,7 +124,7 @@ def test_a_run_folder_carried_into_an_account_takes_no_link(confined, tmp_path, 
 
     folder = elsewhere(tmp_path)
     _run_folder(folder)
-    rows = _rows(tmp_path / "copy")
+    rows = _rows(tmp_path / "datasets" / "copy")
     before = snapshot(folder)
     reached = Reached(monkeypatch)
 
@@ -133,7 +143,7 @@ def test_a_run_folder_is_carried_in_without_following_a_link_at_kept(confined, t
 
     folder = elsewhere(tmp_path)
     _run_folder(elsewhere(tmp_path, "another"))
-    rows = _rows(tmp_path / "copy")
+    rows = _rows(tmp_path / "datasets" / "copy")
     _media(TO).mkdir(parents=True)
     (_media(TO) / "kept").symlink_to(folder, target_is_directory=True)
     before = snapshot(folder)
@@ -153,7 +163,7 @@ def test_publishing_takes_no_link_into_the_published_copy(confined, tmp_path, mo
 
     folder = elsewhere(tmp_path)
     _run_folder(folder)
-    entry = _rows(tmp_path / "catalog")
+    entry = _rows(tmp_path / "datasets" / "catalog")
     before = snapshot(folder)
     reached = Reached(monkeypatch)
 
@@ -186,7 +196,7 @@ def test_a_rows_path_is_pointed_at_the_copy_through_plain_names_only(app, tmp_pa
     data = tmp_path / "rows.parquet"
     pq.write_table(pa.table({"path": [inside, back_inside, outside, not_plain]}), data)
 
-    changed = carry.point_paths_at(data, TO)
+    changed = carry.point_paths_at(data, TO, account=None)
 
     assert changed
     copy = str(media_dirs.derived_root(TO, kept=RUN) / "frames" / COLLECTION / "0.jpg")

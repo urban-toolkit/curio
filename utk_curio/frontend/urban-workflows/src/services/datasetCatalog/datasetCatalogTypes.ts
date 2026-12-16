@@ -378,6 +378,9 @@ export interface DatasetPreviewPart {
   rowLimit: number;
   offset: number;
   totalRows: number;
+  /** The part holds more rows than ``totalRows``, the rows of what a preview
+   * reads of it (a CSV file's first 64 MiB): its total is at least that. */
+  totalAtLeast?: boolean;
   truncated: boolean;
   unsupported?: boolean;
   message?: string;
@@ -393,6 +396,10 @@ export interface DatasetPreviewResponse {
   rowLimit: number;
   offset: number;
   totalRows: number;
+  /** The dataset's file holds more rows than ``totalRows``, the rows of what
+   * a preview reads of it (a CSV file's first 64 MiB) when its import
+   * recorded no count: its total is at least that. */
+  totalAtLeast?: boolean;
   truncated: boolean;
   unsupported?: boolean;
   message?: string;

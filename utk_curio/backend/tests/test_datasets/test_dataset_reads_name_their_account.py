@@ -215,6 +215,38 @@ def test_an_import_is_read_for_the_account_that_imports_it(client, user_and_toke
     assert heard and heard == [str(user.id)] * len(heard), heard
 
 
+#: A CSV, a JSON and a GeoJSON file of two rows, by their names, with the
+#: count an import of each gives.
+COUNTED_UPLOADS = {
+    "stops.csv": (b"stop,riders\nalpha,1\nbeta,2\n", ("rowCount", 2)),
+    "stops.json": (b'[{"stop": "alpha"}, {"stop": "beta"}]', ("rowCount", 2)),
+    "stops.geojson": (json.dumps({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"stop": stop}, "geometry": {"type": "Point", "coordinates": [-87.62, 41.88]}}
+        for stop in ("alpha", "beta")
+    ]}).encode("utf-8"), ("featureCount", 2)),
+}
+
+
+@pytest.mark.parametrize("name", list(COUNTED_UPLOADS))
+def test_an_imports_rows_are_counted_for_the_account_that_imports_it(client, user_and_token, monkeypatch, name):
+    """The rows of an imported CSV, JSON or GeoJSON file are counted by the
+    read ``dataset.count``, made for the account whose Data Catalog it
+    imports into, its one read; the imported item gives the count."""
+    user, token = user_and_token
+    blob, (field, count) = COUNTED_UPLOADS[name]
+    heard = heard_by_this_sandbox(monkeypatch)
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+
+    imported = client.post(
+        "/api/datasets/import", headers={"Authorization": f"Bearer {token}"},
+        data={"file": (io.BytesIO(blob), name)}, content_type="multipart/form-data",
+    )
+
+    assert imported.status_code == 201, imported.get_data(as_text=True)
+    assert imported.get_json().get(field) == count, imported.get_json()
+    assert heard == [str(user.id)], heard
+
+
 def test_a_read_outside_a_request_that_names_no_account_is_made_for_none_and_said_so(
     app, tmp_path, monkeypatch, caplog,
 ):

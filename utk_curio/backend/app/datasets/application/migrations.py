@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import json
 import logging
 import os
 from pathlib import Path
@@ -33,8 +32,8 @@ from typing import Optional
 from utk_curio.backend.app.common.file_locks import exclusive_lock
 from utk_curio.backend.app.datasets.domain.manifest import (
     ManifestError,
-    build_manifest_dict,
     load_dataset_manifest_from_dir,
+    manifest_text,
 )
 from utk_curio.backend.app.datasets.infrastructure.storage import (
     dataset_dir,
@@ -332,12 +331,11 @@ def migrate_computed_dataset_ids(user_key: str) -> int:
         )
         sidecar = dataset_root / _MANIFEST_SIDECAR
         try:
-            sidecar.write_text(
-                json.dumps(build_manifest_dict(updated), indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            # A manifest its new ids would take past its cap stays as it is
+            # (``manifest.manifest_json``), its dataset left unmigrated.
+            sidecar.write_text(manifest_text(updated), encoding="utf-8")
             os.rename(dataset_root, dest)
-        except OSError:
+        except (OSError, ManifestError):
             logger.warning("Could not rename %s → %s", dir_name, new_dir_name, exc_info=True)
             with contextlib.suppress(OSError):
                 if sidecar.is_file():

@@ -7,17 +7,21 @@ dir whose stale-id manifest the strict loader rejects — the dataset vanished.
 
 These tests pin the fixed behavior: success-only flagging with a filesystem
 marker, retry-on-failure, marker short-circuit, deferred marker while
-unattributable legacy dirs remain, crash-window self-healing, and preservation
-of the source ``@<major>``.
+unattributable legacy dirs remain, crash-window self-healing, preservation
+of the source ``@<major>``, and a dir left as it is when its new ids would
+take its manifest past the most the parser reads.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 
 from utk_curio.backend.app.datasets.application import migrations
 from utk_curio.backend.app.datasets.domain.manifest import (
     load_dataset_manifest,
     load_dataset_manifest_from_dir,
+    manifest_text,
+    write_manifest,
 )
 from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
 from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
@@ -148,6 +152,30 @@ def test_rename_failure_leaves_legacy_dir_loadable(app, client, user_and_token, 
         manifest = load_dataset_manifest(legacy_dir)
         assert manifest.id == legacy_id
         assert not (legacy_dir / migrations._MANIFEST_SIDECAR).exists()
+
+
+def test_a_legacy_dir_its_new_ids_would_take_past_the_manifest_cap_stays_loadable(app, client, user_and_token):
+    """Its manifest takes 32 MiB, the most of one the parser reads, and its
+    new ids would make it longer: the migration leaves the dir as it is."""
+    user, token = user_and_token
+    with app.app_context():
+        user_key = _user_dir_key(user)
+    project_id = create_project(client, token, name="Manifest cap owner")
+    legacy_id = write_legacy_computed_dir(user_key, "cap-node")
+    _write_owning_spec(app, user, project_id, legacy_id, "cap-node")
+
+    with app.app_context():
+        legacy_dir = dataset_dir(user_key, f"{legacy_id}@1")
+        legacy = load_dataset_manifest(legacy_dir)
+        bare = len(manifest_text(dataclasses.replace(legacy, description="")).encode("utf-8"))
+        write_manifest(dataclasses.replace(legacy, description="x" * (32 * 1024 * 1024 - bare)), legacy_dir)
+
+        assert migrations.migrate_computed_dataset_ids(user_key) == 0
+
+        assert load_dataset_manifest(legacy_dir).id == legacy_id
+        assert not (legacy_dir / migrations._MANIFEST_SIDECAR).exists()
+        new_id = computed_dataset_id("cap-node", project_id)
+        assert not dataset_dir(user_key, f"{new_id}@1").exists()
 
 
 def test_crashed_rename_self_heals_on_next_run(app, client, user_and_token):

@@ -359,6 +359,7 @@ def test_a_play_that_cannot_read_its_rows_now_saves_nothing_and_the_saved_output
     from utk_curio.backend.app.common.user_storage import users_base
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.runs import kept
+    from utk_curio.sandbox.util import saved_rows
 
     _, token = user_and_token
     project_id = create_project(client, token, name="Overlays")
@@ -369,7 +370,7 @@ def test_a_play_that_cannot_read_its_rows_now_saves_nothing_and_the_saved_output
     def out_of_open_files(_path):
         raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
 
-    monkeypatch.setattr(media_records, "_refs_in_parquet", out_of_open_files)
+    monkeypatch.setattr(saved_rows, "refs_in_parquet", out_of_open_files)
     blue = _play(client, sandbox, token, project_id, "blue", save=True)
 
     assert blue.reply["datasetDiagnostic"]["status"] == "failed", blue.reply["datasetDiagnostic"]

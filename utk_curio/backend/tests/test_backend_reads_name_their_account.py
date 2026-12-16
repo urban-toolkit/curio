@@ -109,6 +109,9 @@ REQUEST_SERVED = {
 NAMES_NONE = {
     "utk_curio.backend.app.discovery.infrastructure.parquet_area.area_in":
         "opens no file: it builds a box in the coordinate system a remote file's footer names",
+    "utk_curio.backend.app.datasets.repositories.local.LocalDatasetRepository.list_items":
+        "counts a file of Workspace data or of Curio's sample data (common/data_roots.py), folders no account "
+        "owns, and keeps the count in the file's sidecar",
 }
 
 #: The functions whose call of a client names its path by a value, with

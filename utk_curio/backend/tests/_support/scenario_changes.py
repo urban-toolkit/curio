@@ -135,7 +135,7 @@ def numeric_tags(frame) -> list:
     """*frame*'s columns that are numeric OpenStreetMap tags, in its order: the
     tags both Autark loaders hand on as numbers, by the one rule the Discovery
     Catalog's download reads them by too (``osm_values.NUMERIC_KEYS``)."""
-    from utk_curio.backend.app.discovery.domain.osm_values import NUMERIC_KEYS
+    from utk_curio.sandbox.reads.osm_values import NUMERIC_KEYS
 
     return [column for column in frame.columns if column in NUMERIC_KEYS]
 

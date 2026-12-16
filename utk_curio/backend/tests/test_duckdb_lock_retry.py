@@ -28,7 +28,7 @@ def test_retries_lock_conflict_then_succeeds(monkeypatch):
     calls = {"n": 0}
     sentinel = object()
 
-    def fake_connect(path, read_only=False):
+    def fake_connect(path, read_only=False, config=None):
         calls["n"] += 1
         if calls["n"] < 3:
             raise Exception("Could not set lock on file: Conflicting lock is held")
@@ -42,7 +42,7 @@ def test_retries_lock_conflict_then_succeeds(monkeypatch):
 def test_non_lock_error_is_not_retried(monkeypatch):
     calls = {"n": 0}
 
-    def fake_connect(path, read_only=False):
+    def fake_connect(path, read_only=False, config=None):
         calls["n"] += 1
         raise Exception("syntax error near FROM")
 
@@ -55,7 +55,7 @@ def test_non_lock_error_is_not_retried(monkeypatch):
 def test_persistent_lock_conflict_eventually_raises(monkeypatch):
     calls = {"n": 0}
 
-    def fake_connect(path, read_only=False):
+    def fake_connect(path, read_only=False, config=None):
         calls["n"] += 1
         raise Exception("Conflicting lock is held")
 
@@ -116,7 +116,7 @@ def test_windows_sharing_violation_is_retried(monkeypatch):
     calls = {"n": 0}
     sentinel = object()
 
-    def fake_connect(path, read_only=False):
+    def fake_connect(path, read_only=False, config=None):
         calls["n"] += 1
         if calls["n"] < 4:
             raise Exception(WINDOWS_SHARING_VIOLATION)

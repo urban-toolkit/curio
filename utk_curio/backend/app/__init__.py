@@ -7,7 +7,7 @@ from logging.handlers import RotatingFileHandler
 
 from utk_curio.backend.config import Config as config_class
 from utk_curio.backend.config import _is_dev, _is_testing
-from utk_curio.backend.extensions import db, migrate
+from utk_curio.backend.extensions import db, migrate, not_written_now
 from utk_curio.common import backend_processes, shared_constants
 
 #: The header a dashboard viewer's tab sends its run's token in.
@@ -246,6 +246,14 @@ def create_app(config_class=config_class, *, startup_work=None):
 
     @app.errorhandler(Exception)
     def handle_unhandled_exception(err):
+        """Every error no route answers in words of its own ends here: no
+        room on Curio's disk or within its quota, or an input or output
+        error (an ``OSError`` ``ENOSPC``, ``EDQUOT`` or ``EIO``), or SQLite's
+        "database or disk is full" or "disk I/O error", as SQLite raises it
+        or as SQLAlchemy wraps it (``extensions.not_written_now``), answers
+        503 in words that say Curio could not finish this now and why,
+        naming no path and no statement, and any other answers 500 with its
+        text."""
         formatted = traceback.format_exc()
         app.logger.error("Unhandled exception: %s\n%s", err, formatted)
         # Only the catch-all, never handle_http_exception above. Every 404 and
@@ -258,8 +266,13 @@ def create_app(config_class=config_class, *, startup_work=None):
             detail=formatted,
             context={"method": request.method, "path": request.path},
         )
-        response = jsonify({"error": str(err)})
-        response.status_code = 500
+        reason = not_written_now(err)
+        if reason is None:
+            response = jsonify({"error": str(err)})
+            response.status_code = 500
+        else:
+            response = jsonify({"error": f"Curio could not finish this now: {reason}."})
+            response.status_code = 503
         return _apply_cors(response)
 
     # Every log record without a saved key of the scope it is made in, nor

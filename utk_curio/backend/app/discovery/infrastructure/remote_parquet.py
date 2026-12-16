@@ -10,8 +10,11 @@ Every byte comes through ``transport.download``: the egress address policy
 applies, and under test the recorded corpus answers each range by its own key
 (``<url> bytes=<a>-<b>``). The requests are computed here from the footer,
 never left to the Parquet reader, so a recorded answer stays valid whatever
-the reader's own reading pattern is: pyarrow reads from the bytes already
-fetched, and a read outside them is an error rather than another request.
+the reader's own reading pattern is. The bytes fetched are read by reads of
+the sandbox (``sandbox/reads/remote_parquet.py``, through
+``backend/app/reads.py``; ``parquet_area.py`` asks for them): pyarrow reads
+from the bytes already fetched, and a read outside them is refused rather
+than another request.
 
 A file whose size nobody gave (a pasted link) is asked for its first byte,
 and the answer's ``Content-Range`` says the size.
@@ -19,22 +22,16 @@ and the answer's ``Content-Range`` says the size.
 
 from __future__ import annotations
 
-import io
-import json
 import re
 import struct
 from dataclasses import dataclass
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
 from urllib.parse import urlsplit
 
 from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge, ProviderError
 
 #: Parquet's magic, at both ends of a file.
 MAGIC = b"PAR1"
-
-#: The columns of a GeoParquet ``bbox`` covering, as the footer names them,
-#: when the file's ``geo`` metadata names none.
-BBOX_COLUMNS = ("bbox.xmin", "bbox.ymin", "bbox.xmax", "bbox.ymax")
 
 #: How much of a file's end the Parquet reader reads first, whatever its
 #: footer's length (Arrow's default footer read size).
@@ -68,60 +65,6 @@ class Span:
         return self.stop - self.start
 
 
-class SparseFile(io.RawIOBase):
-    """A file of *size* bytes of which only some ranges are held.
-
-    What pyarrow reads from: a read inside a held range answers from it, and a
-    read anywhere else raises, so a reading pattern that would need bytes not
-    fetched fails loudly instead of quietly asking the network again.
-    """
-
-    def __init__(self, size: int) -> None:
-        super().__init__()
-        self.size = size
-        self.position = 0
-        self.held: list[tuple[int, bytes]] = []
-
-    def hold(self, start: int, data: bytes) -> None:
-        self.held.append((start, data))
-
-    def drop(self, start: int) -> None:
-        self.held = [(s, d) for s, d in self.held if s != start]
-
-    def readable(self) -> bool:
-        return True
-
-    def seekable(self) -> bool:
-        return True
-
-    def tell(self) -> int:
-        return self.position
-
-    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
-        if whence == io.SEEK_SET:
-            self.position = offset
-        elif whence == io.SEEK_CUR:
-            self.position += offset
-        elif whence == io.SEEK_END:
-            self.position = self.size + offset
-        return self.position
-
-    def readinto(self, buffer) -> int:
-        want = min(len(buffer), self.size - self.position)
-        if want <= 0:
-            return 0
-        for start, data in self.held:
-            if start <= self.position and self.position + want <= start + len(data):
-                offset = self.position - start
-                buffer[:want] = data[offset:offset + want]
-                self.position += want
-                return want
-        raise ProviderError(
-            f"the Parquet reader asked for bytes {self.position}-{self.position + want - 1}, "
-            "which were not fetched"
-        )
-
-
 class RemoteParquet:
     """One remote Parquet file, read in ranges.
 
@@ -138,9 +81,15 @@ class RemoteParquet:
         self.max_footer_bytes = max_footer_bytes
         self.cancelled = cancelled
         self.requests: list[Span] = []
-        self._metadata = None
         self.size = size
-        self.file: SparseFile | None = None
+        #: The bytes of the file's end that hold its footer, and the byte
+        #: they start at (:meth:`fetch_footer`).
+        self.tail: bytes | None = None
+        self.tail_start: int | None = None
+        #: What the footer says, as the read ``discovery.parquet_footer``
+        #: answered (``parquet_area.read_footer``): ``geo``, ``covering``
+        #: and ``groups``.
+        self.footer: dict[str, Any] | None = None
         if size is not None:
             self._sized(size)
 
@@ -148,7 +97,6 @@ class RemoteParquet:
         if size < 12:
             raise ProviderError(f"{self.url} is too small to be a Parquet file")
         self.size = size
-        self.file = SparseFile(size)
 
     def fetch(self, span: Span) -> bytes:
         """The bytes of *span*, in one request."""
@@ -188,111 +136,63 @@ class RemoteParquet:
             raise ProviderError(f"{self.url} answered a part of the file without saying how large the file is")
         self._sized(int(match.group(1)))
 
-    @property
-    def metadata(self):
-        """The file's footer, read with two requests: its length, then itself.
+    def fetch_footer(self) -> None:
+        """Fetch the bytes of the file's footer, with two requests: its
+        length, then itself, kept as :attr:`tail` from :attr:`tail_start`.
+        A footer longer than *max_footer_bytes* is refused before it is
+        fetched.
 
         The second takes at least the file's last :data:`READER_TAIL_BYTES`,
         which the Parquet reader reads first whatever the footer's length.
         """
-        if self._metadata is None:
-            import pyarrow.parquet as pq
+        if self.tail is not None:
+            return
+        if self.size is None:
+            self._probe_size()
+        tail = self.fetch(Span(self.size - 8, self.size))
+        length = struct.unpack("<I", tail[:4])[0]
+        if tail[4:] != MAGIC:
+            raise ProviderError(f"{self.url} does not end as a Parquet file does")
+        if length + 8 > self.size or length > self.max_footer_bytes:
+            raise ProviderError(
+                f"{self.url} has a footer of {length:,} bytes, more than Curio reads "
+                f"({self.max_footer_bytes:,})"
+            )
+        start = max(0, self.size - max(length + 8, READER_TAIL_BYTES))
+        self.tail = self.fetch(Span(start, self.size))
+        self.tail_start = start
 
-            if self.file is None:
-                self._probe_size()
-            tail = self.fetch(Span(self.size - 8, self.size))
-            length = struct.unpack("<I", tail[:4])[0]
-            if tail[4:] != MAGIC:
-                raise ProviderError(f"{self.url} does not end as a Parquet file does")
-            if length + 8 > self.size or length > self.max_footer_bytes:
-                raise ProviderError(
-                    f"{self.url} has a footer of {length:,} bytes, more than Curio reads "
-                    f"({self.max_footer_bytes:,})"
-                )
-            start = max(0, self.size - max(length + 8, READER_TAIL_BYTES))
-            self.file.hold(start, self.fetch(Span(start, self.size)))
-            self._metadata = pq.ParquetFile(self.file).metadata
-        return self._metadata
+    def geo(self) -> dict[str, Any]:
+        """The file's GeoParquet ``geo`` metadata, or ``{}``, as its footer
+        says (:attr:`footer`)."""
+        return dict(self.footer["geo"])
 
-    def geo(self) -> dict:
-        """The file's GeoParquet ``geo`` metadata, or ``{}``."""
-        raw = (self.metadata.metadata or {}).get(b"geo")
-        try:
-            return json.loads(raw) if raw else {}
-        except ValueError:
-            return {}
+    def covering(self) -> tuple[str, ...] | None:
+        """The columns holding each row's box, as the footer names them
+        (``bbox.xmin`` and so on), or None when the file has none."""
+        names = self.footer["covering"]
+        return None if names is None else tuple(names)
 
     def row_group_span(self, index: int) -> Span:
         """Where row group *index* lies: from its first column chunk's first
-        page to the end of its last."""
-        group = self.metadata.row_group(index)
-        starts, stops = [], []
-        for c in range(group.num_columns):
-            column = group.column(c)
-            first = column.data_page_offset
-            if column.dictionary_page_offset is not None and 0 < column.dictionary_page_offset < first:
-                first = column.dictionary_page_offset
-            starts.append(first)
-            stops.append(first + column.total_compressed_size)
-        return Span(min(starts), max(stops))
-
-    def covering(self) -> tuple[str, str, str, str] | None:
-        """The columns holding each row's box, as the footer names them
-        (``bbox.xmin`` and so on), or None when the file has none.
-
-        GeoParquet 1.1 names them in the primary geometry column's
-        ``covering``; a file that names none may still have Overture's.
-        """
-        meta = self.metadata
-        paths = [meta.schema.column(c).path for c in range(meta.num_columns)]
-        geo = self.geo()
-        column = (geo.get("columns") or {}).get(geo.get("primary_column") or "geometry") or {}
-        named = ((column.get("covering") or {}).get("bbox")) or {}
-        try:
-            declared = tuple(".".join(named[key]) for key in ("xmin", "ymin", "xmax", "ymax"))
-        except (KeyError, TypeError):
-            declared = BBOX_COLUMNS
-        return declared if all(name in paths for name in declared) else None
+        page to the end of its last, as its footer says."""
+        start, stop = self.footer["groups"][index]["span"]
+        return Span(int(start), int(stop))
 
     def row_groups_meeting(self, box) -> list[int]:
-        """The row groups whose box statistics meet *box*.
+        """The row groups whose box statistics meet *box*, as its footer
+        gives them.
 
         A file with no box columns, or a group missing a statistic, cannot be
         narrowed: its every group is kept.
         """
-        meta = self.metadata
-        paths = [meta.schema.column(c).path for c in range(meta.num_columns)]
-        names = self.covering()
-        if names is None:
-            return list(range(meta.num_row_groups))
-        where = {name: paths.index(name) for name in names}
-        xmin, ymin, xmax, ymax = names
-        kept = []
-        for g in range(meta.num_row_groups):
-            group = meta.row_group(g)
-            stats = {name: group.column(i).statistics for name, i in where.items()}
-            if any(s is None or not s.has_min_max for s in stats.values()):
-                kept.append(g)
-                continue
-            extent = (stats[xmin].min, stats[ymin].min, stats[xmax].max, stats[ymax].max)
-            if boxes_meet(extent, box):
-                kept.append(g)
-        return kept
+        groups = self.footer["groups"]
+        if self.covering() is None:
+            return list(range(len(groups)))
+        return [g for g, group in enumerate(groups) if group["box"] is None or boxes_meet(group["box"], box)]
 
     def planned_bytes(self, groups: Iterable[int]) -> int:
         return sum(len(self.row_group_span(g)) for g in groups)
 
-    def read_row_group(self, index: int):
-        """Row group *index* as a pyarrow table, fetched in one request."""
-        import pyarrow.parquet as pq
 
-        span = self.row_group_span(index)
-        self.file.hold(span.start, self.fetch(span))
-        try:
-            reader = pq.ParquetFile(self.file, metadata=self.metadata, pre_buffer=False)
-            return reader.read_row_group(index)
-        finally:
-            self.file.drop(span.start)
-
-
-__all__ = ["RemoteParquet", "SparseFile", "Span", "boxes_meet", "BBOX_COLUMNS", "MAX_FOOTER_BYTES"]
+__all__ = ["RemoteParquet", "Span", "boxes_meet", "MAX_FOOTER_BYTES"]

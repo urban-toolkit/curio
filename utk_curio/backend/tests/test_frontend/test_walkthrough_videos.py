@@ -36,6 +36,8 @@ import traceback
 
 import pytest
 
+from utk_curio.common import env_flags
+
 from . import tour
 from .walkthroughs import (
     WALKTHROUGHS,
@@ -59,8 +61,9 @@ VIDEO_SIZE = {"width": 1280, "height": 800}
 
 
 def _cursor_on() -> bool:
-    """``CURIO_WALKTHROUGH_CURSOR=1``: record with the tour's cursor (off by default)."""
-    return os.environ.get("CURIO_WALKTHROUGH_CURSOR", "0").strip().lower() in ("1", "true", "yes", "on")
+    """``CURIO_WALKTHROUGH_CURSOR=1``: record with the tour's cursor, a flag
+    read by the backend's rule (``env_flags.flag``), off by default."""
+    return env_flags.flag("CURIO_WALKTHROUGH_CURSOR")
 
 
 def _report(walk: Walkthrough) -> str:

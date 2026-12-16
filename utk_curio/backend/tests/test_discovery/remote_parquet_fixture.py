@@ -201,12 +201,17 @@ class _LocalFiles:
 
 def _ranges(path: Path) -> list[tuple[int, int]]:
     """The ranges the reader asks of *path*: the tail, the footer and every row group."""
-    from utk_curio.backend.app.discovery.infrastructure.remote_parquet import RemoteParquet
+    import pyarrow.parquet as pq
+
+    from utk_curio.backend.app.discovery.infrastructure.remote_parquet import RemoteParquet, Span
+    from utk_curio.sandbox.reads.remote_parquet import row_group_span
 
     local = _LocalFiles(path)
     remote = RemoteParquet(local, "file", path.stat().st_size, max_footer_bytes=1 << 20)
-    for g in range(remote.metadata.num_row_groups):
-        remote.read_row_group(g)
+    remote.fetch_footer()
+    metadata = pq.ParquetFile(path).metadata
+    for g in range(metadata.num_row_groups):
+        remote.fetch(Span(*row_group_span(metadata, g)))
     return local.asked
 
 

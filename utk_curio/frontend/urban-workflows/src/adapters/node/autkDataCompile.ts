@@ -677,7 +677,7 @@ export function withOsmIds(table: { source?: string; type?: string } | null | un
 // does not have stays missing. A building's own tags and each part's in
 // `properties.parts` are read alike. The Discovery Catalog's OpenStreetMap
 // downloads write their numbers by this rule and these keys (its Python twin,
-// discovery/domain/osm_values.py), and both run the cases of
+// sandbox/reads/osm_values.py), and both run the cases of
 // autkOsmNumbers.cases.json. The surface, a raster and a layer from another
 // source come back as they are; the input is never changed. A feature whose
 // geometry is null keeps it, as in withOsmIds. Both loaders hand

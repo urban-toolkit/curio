@@ -2,8 +2,43 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
+
+#: How SQLite refuses a write, word for word as SQLite says it, asked of
+#: SQLite itself, and what an add or a removal whose write of the dataflow's
+#: row meets it answers: a database with no room left and a disk that fails
+#: a write, which say the write could not be made now
+#: (``extensions.DATABASE_NOT_WRITTEN_NOW``), and a database opened
+#: read-only.
+SQLITE_REFUSALS = [
+    ("database or disk is full", 503),
+    ("disk I/O error", 503),
+    ("attempt to write a readonly database", 500),
+]
+
+
+def the_dataflows_log_stopped(monkeypatch, number: int) -> list:
+    """Have the next append to a dataflow's update log fail with the error
+    *number*, as a full disk or a disk that fails a write fails it, nothing
+    of it reaching the file: the doc takes the change back out and its write
+    raises ``dataflow_docs.NotLogged``. Only the doc module's own ``open`` is
+    patched, which the log's append alone calls. The logs it stopped."""
+    import builtins
+
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    stopped: list = []
+
+    def opened(file, mode="r", *args, **kwargs):
+        if str(file).endswith(".updates") and "a" in mode and not stopped:
+            stopped.append(file)
+            raise OSError(number, os.strerror(number), str(file))
+        return builtins.open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(dataflow_docs, "open", opened, raising=False)
+    return stopped
 
 
 def auth_headers(token: str) -> dict[str, str]:

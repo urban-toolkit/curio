@@ -268,7 +268,7 @@ A Direct URL link to a `.parquet` file, and a bucket or Hugging Face row of `par
 ### Adding a model
 
 - **What Curio runs.** Semantic segmentation models, as ONNX graphs or as Transformers checkpoints with safetensors weights. A model with only `.bin` weights is refused, since loading those runs code from the model; so is a model of another task, one whose `config.json` names no labels, and one larger than 2 GB. The row says why.
-- **The files.** Curio downloads the model's files as they are at the commit the Hub lists, with its `config.json` and `preprocessor_config.json`, which say how to read an image and what each class is called.
+- **The files.** Curio downloads the model's files as they are at the commit the Hub lists, with its `config.json` and `preprocessor_config.json`, which say how to read an image and what each class is called. As it adds the model, it reads each of the two it needs up to 16 MiB: an add whose file is larger fails, saying so.
 - **What lands.** A model package in your store: the model's files, and an **Image Segmentation** node that runs it, whose code loads the model by its id. The Model Catalog lists it under **Browse all**, and **Add to project** there adds it to a dataflow, with its node.
 - **Libraries.** An ONNX model needs `onnxruntime`, and a Transformers model `torch`, `transformers` and `safetensors`, which Curio installs when the model is added, the way a node package's libraries install. When they do not install, the model is kept and the message says why. An account that may not install libraries cannot add a model.
 - **Gated models.** A model whose page asks you to accept its terms downloads once you have accepted them on Hugging Face and saved your Hugging Face token.

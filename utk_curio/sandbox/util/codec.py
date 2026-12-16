@@ -2,9 +2,11 @@
 
 Split out of ``parsers.py`` so that converting a Python value to its stored
 representation (and back) no longer drags in the artifact store. Nothing here
-opens DuckDB, resolves a path under ``.curio/data``, or touches the shared
-connection in ``util/db.py`` - it only maps values to parquet/JSON bytes and
-reports what kind of thing a value is.
+resolves a path under ``.curio/data`` or touches the shared connection in
+``util/db.py``, which it does not import, nor ``parsers.py``: it maps values
+to parquet/JSON bytes, writes a table to the file its caller names with a
+DuckDB of its own, in memory, that spills in the folder its caller names
+(:func:`_write_dataframe_parquet`), and reports what kind of thing a value is.
 
 That separation is the point: ``parsers.py`` keeps the persistence half
 (``save_to_duckdb`` / ``load_from_duckdb`` and the artifact path helpers) and
@@ -353,6 +355,30 @@ def kept_table_metadata(frame):
     type). Read from ``__dict__``: an attribute lookup would give a column
     named ``metadata``."""
     return part_label_only(getattr(frame, "__dict__", {}).get("metadata"))
+
+def kept_geo_table_metadata(frame):
+    """What a geo table keeps of its ``metadata`` wherever it is stored: the
+    whole of it, its layer's name and type among it, each numpy number in it
+    a number of JSON's (:func:`_json_numbers`), or None when it has none. Read
+    from ``__dict__``, as :func:`kept_table_metadata` reads a plain table's:
+    an attribute lookup would give a column named ``metadata``."""
+    metadata = getattr(frame, "__dict__", {}).get("metadata")
+    return _json_numbers(metadata) if metadata else None
+
+def _json_numbers(value):
+    """*value*, a frame's ``metadata``, with each numpy number in it, at any
+    depth and as a key, the Python number JSON writes as a number, and each
+    number that is not finite None (:func:`_json_safe_value`)."""
+    if isinstance(value, (np.integer, np.floating, np.bool_)):
+        value = value.item()
+    if isinstance(value, dict):
+        return {
+            key.item() if isinstance(key, (np.integer, np.floating, np.bool_)) else key: _json_numbers(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_json_numbers(item) for item in value]
+    return _json_safe_value(value)
 
 def restore_table_metadata(frame, frame_metadata):
     """*frame*, a plain table read back, with the part label its stored
@@ -1767,9 +1793,56 @@ def _sql_text(text):
     return "'" + text.replace("'", "''") + "'"
 
 
-def _write_dataframe_parquet(frame, parquet_path):
+#: What the folder a table spills in beside its file is named after it
+#: (:func:`spill_folder_beside`).
+SPILL_SUFFIX = ".spill"
+
+
+def spill_folder_beside(path) -> str:
+    """The folder DuckDB spills in as it writes the table *path* into a
+    folder other writes share, the store's: beside it and named after it,
+    so no other write spills there (:data:`SPILL_SUFFIX`)."""
+    return f"{path}{SPILL_SUFFIX}"
+
+
+class TableNotWritten(OSError):
+    """A table :func:`_write_dataframe_parquet` could not write now: DuckDB's
+    write of it, its open of it, its sync of it to the disk, its making of
+    the folder it spills in, or its open or write of a file there, failed out
+    of room or for an input or output error, that error's number its
+    ``errno`` (``combine.duckdb_write_error``). It says nothing of the frame:
+    a read refuses it 503, as any write of its own that carries a number
+    (``reads.written_now``), and a node's run fails in its words. So is a geo
+    table that :func:`_write_geo_parquet` could not write now, its write or
+    open by Arrow failing so, and any output the store could not keep now,
+    its file's write, its row's or their commit failing out of room, past a
+    quota or the largest file the process may write, or for an input or
+    output error (``parsers.ArtifactKeep``): a route that keeps one answers
+    503 in its words."""
+
+    def __str__(self):
+        return f"This node's output could not be written now: {self.strerror}"
+
+
+def _write_dataframe_parquet(frame, parquet_path, *, spill_folder):
+    """Write *frame* to *parquet_path* as Parquet with a DuckDB of its own,
+    in memory (:func:`_writer_config`), which spills what that memory cannot
+    hold in *spill_folder*, a folder its caller names and no other write
+    spills in at once: DuckDB makes it as it first spills there and removes
+    it as it closes. Each DuckDB connection the backend and the sandbox make
+    that can write or spill names the folder it spills in as it opens, as
+    ``sandbox/tests/test_duckdb_spill_folders.py`` keeps it: this one for
+    each table DuckDB writes from a frame, a run's in the run's own folder, a
+    read's in the read's folder and the store's beside its file, a Discovery
+    job's read in the read's folder (``combine.duckdb_for_a_read``), and the
+    store's database beside its file (``db._connect_with_retry``). A write that
+    names none is refused, ``TypeError`` or ``ValueError``, before DuckDB
+    opens. A write, or a spill, that DuckDB says failed out of room or for an
+    input or output error raises :class:`TableNotWritten`."""
+    if not spill_folder:
+        raise ValueError("A table's write names the folder DuckDB spills in: spill_folder.")
     frame, key_values = _parquet_key_values(frame)
-    writer = duckdb.connect(database=":memory:", config=_writer_config())
+    writer = duckdb.connect(database=":memory:", config={**_writer_config(), "temp_directory": str(spill_folder)})
     try:
         options = f"FORMAT PARQUET, ROW_GROUP_SIZE {PARQUET_ROW_GROUP_ROWS}"
         if key_values:
@@ -1777,11 +1850,38 @@ def _write_dataframe_parquet(frame, parquet_path):
             options += f", KV_METADATA {{{pairs}}}"
         writer.register("curio_frame", frame)
         escaped_path = str(parquet_path).replace("'", "''")
-        writer.execute(f"COPY curio_frame TO '{escaped_path}' ({options})")
+        try:
+            writer.execute(f"COPY curio_frame TO '{escaped_path}' ({options})")
+        except (duckdb.IOException, duckdb.FatalException) as exc:
+            from utk_curio.sandbox.reads.combine import duckdb_write_error
+
+            number = duckdb_write_error(exc, (str(parquet_path), str(spill_folder)))
+            if number is None:
+                raise
+            raise TableNotWritten(number, os.strerror(number)) from exc
     finally:
         with contextlib.suppress(Exception):
             writer.unregister("curio_frame")
         writer.close()
+
+
+def _write_geo_parquet(frame, parquet_path):
+    """Write *frame*, a geo table, to *parquet_path* as GeoParquet with Arrow
+    (GeoPandas' ``to_parquet``), which keeps its coordinate system. Arrow's
+    errors carry their number: a write, or an open of the file, that failed
+    out of room or for an input or output error (``combine.WRITE_ERRORS_NOW``)
+    raises :class:`TableNotWritten`, as DuckDB's does for a table with no
+    geometry (:func:`_write_dataframe_parquet`), and another error is raised
+    as it is."""
+    try:
+        frame.to_parquet(parquet_path, row_group_size=PARQUET_ROW_GROUP_ROWS)
+    except OSError as exc:
+        from utk_curio.sandbox.reads.combine import WRITE_ERRORS_NOW
+
+        if exc.errno not in WRITE_ERRORS_NOW:
+            raise
+        raise TableNotWritten(exc.errno, os.strerror(exc.errno)) from exc
+
 
 def detect_kind(obj):
     """Return the Curio 'kind' string for a Python object (no conversion)."""

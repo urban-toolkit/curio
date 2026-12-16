@@ -412,9 +412,10 @@ class TestABucket:
         """The thumbnail of a bucket's file that is not on this machine, of a
         collection added from the bucket or of a sample of its listing, whose
         read inbox folder, or the copy of the file's bytes written there for
-        the read that draws it, this server cannot make or write, for any
-        reason, out of room, a folder it may not write or an input or output
-        error, answers 503, as a thumbnail that cannot be drawn now: that
+        the read that draws it, this server cannot make or write, an
+        ``OSError`` whatever its number, out of room, a folder it may not
+        write or an input or output error, answers 503, as a thumbnail that
+        cannot be drawn now: that
         folder and that copy are the server's own, and their failure says
         nothing of the file, which can be drawn later."""
         import errno
@@ -463,8 +464,9 @@ class TestABucket:
     ):
         """An add of a bucket's images whose read inbox folder, or the copy
         of a file's first bytes written there for the read of its details,
-        this server cannot make or write, for any reason, out of room or of
-        its quota or an input or output error, fails as an add whose read
+        this server cannot make or write, an ``OSError`` whatever its number,
+        out of room or of its quota or an input or output error, fails as an
+        add whose read
         cannot be made now does, in words that say so, and adds no dataset:
         that folder and that copy are the server's own, their failure says
         nothing of the files, and adding again reads them."""
@@ -549,8 +551,9 @@ class TestABucket:
     ):
         """A sample's thumbnail of a bucket's raster, whose folder in the
         source's cache of its samples' thumbnails (``media.sample_thumbnail``)
-        cannot be made, for any reason, out of room or a folder it may not
-        write, answers 503 in words that say so and name no folder: that
+        cannot be made, an ``OSError`` whatever its number, out of room or a
+        folder it may not write, answers 503 in words that say so and name no
+        folder: that
         folder is the server's own, and its failure says nothing of the file,
         which can be drawn later."""
         import errno

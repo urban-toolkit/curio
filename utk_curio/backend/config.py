@@ -1,27 +1,19 @@
 import os
 from dotenv import load_dotenv
 
-from utk_curio.common import llm_endpoint
+from utk_curio.common import env_flags, llm_endpoint
 
 
 basedir = os.path.abspath(os.path.dirname(__file__))
 load_dotenv(os.path.join(basedir, '.env'))
 load_dotenv(os.path.join(basedir, '.flaskenv'))
 
-_TRUE_VALUES = {"1", "true", "yes", "on"}
-_FALSE_VALUES = {"0", "false", "no", "off"}
-
 
 def _env_flag(name: str, default: bool = False) -> bool:
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    value = raw.strip().lower()
-    if value in _TRUE_VALUES:
-        return True
-    if value in _FALSE_VALUES:
-        return False
-    return default
+    """The flag the environment's variable *name* holds, by the rule the
+    launcher and the sandbox's reads read ``CURIO_TESTING`` by too
+    (``env_flags.flag``)."""
+    return env_flags.flag(name, default)
 
 
 CURIO_ENV = os.environ.get("CURIO_ENV", "dev")  # dev | prod
@@ -134,9 +126,10 @@ def _is_testing() -> bool:
     """True when the backend is running against the dedicated test database.
 
     A single env flag switches every DB path to a test-only location so dev
-    state is never touched by pytest / Playwright.
+    state is never touched by pytest / Playwright. It is read by the rule
+    the launcher and the sandbox's reads read it by (``env_flags.testing``).
     """
-    return _env_flag("CURIO_TESTING", False)
+    return env_flags.testing()
 
 
 def _test_launch_dir() -> str:

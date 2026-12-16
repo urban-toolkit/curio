@@ -5,6 +5,8 @@ import os
 import signal
 import sys
 
+from utk_curio.common import env_flags
+
 @app.route('/health', methods=['GET'])
 def health():
     return 'OK', 200
@@ -206,7 +208,7 @@ if __name__ == '__main__':
         port=int(os.getenv('FLASK_SANDBOX_PORT', 2000)),
         threaded=True,
         debug=False,
-        use_reloader=os.getenv('FLASK_USE_RELOADER', '1') != '0',
+        use_reloader=env_flags.flag('FLASK_USE_RELOADER', True),
         exclude_patterns=RELOADER_EXCLUDE_PATTERNS,
         reloader_type=DEFAULT_RELOADER_TYPE,
     )

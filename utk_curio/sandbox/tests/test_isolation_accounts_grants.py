@@ -39,20 +39,24 @@ def _derived_by_the_owner(accounts) -> str:
 
 def _saved_by_the_owner(accounts, monkeypatch) -> set:
     """Save an output of 41's whose rows name a file of the run's folder
-    :data:`RUN`, recorded as an install records it, and opened as it opens
-    them once it has succeeded (``take_back.taken_back_if_it_fails``); the
-    folders the record names."""
+    :data:`RUN`, recorded as an install records it, the read of its rows
+    made for 41 and answered by the sandbox's own route in this process
+    (``sandbox_reads.answered_here``), and opened as it opens them once it
+    has succeeded (``take_back.taken_back_if_it_fails``); the folders the
+    record names."""
     from utk_curio.backend.app.common.user_storage import users_base
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.datasets.install.take_back import taken_back_if_it_fails
+    from utk_curio.backend.tests._support import sandbox_reads
 
     monkeypatch.setenv("CURIO_STATE_DIR", str(accounts.base / "state"))
+    sandbox_reads.answered_here(monkeypatch)
     data = users_base() / "41" / "datasets" / "computed.flow.node@1" / "data" / "data.json"
     data.parent.mkdir(parents=True)
     url = f"/api/datasets/ds-1/media/0123456789abcdef@1000?variant=original&kept={RUN}"
     data.write_text(json.dumps([{"frame": url}]))
     with taken_back_if_it_fails(data.parents[1]) as written:
-        folders = media_records.write_record(data)
+        folders = media_records.write_record(data, account="41")
         written.open_once_done(data, folders)
     return folders
 

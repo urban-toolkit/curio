@@ -505,9 +505,173 @@ class TestMetadataTables:
              "metadata": {"path": "clips/telemetry.csv"}}
         ])
         manifest = load_source_manifest(discovery_dir / SOURCE)
-        frame = pd.DataFrame({"name": ["f_1.jpg"], "sequence": ["a"], "frame": [1]})
-        joined = index_collection.join_metadata(manifest, bucket, manifest.resources[0], frame)
-        assert list(joined["gps_lat"]) == [41.88]
+        frame = pd.DataFrame({
+            "name": ["f_1.jpg"], "kind": ["image"], "sequence": ["a"], "frame": [1], "probe_error": [None],
+        })
+        dest = tmp_path / "work" / "index.parquet"
+        dest.parent.mkdir()
+        joined = index_collection.join_metadata(
+            manifest, bucket, manifest.resources[0], frame, list(frame.columns), dest, account=None,
+        )
+        assert joined is not None and joined[0] is True
+        assert list(pd.read_parquet(dest)["gps_lat"]) == [41.88]
+
+    def test_a_table_listed_past_its_bound_is_refused_before_it_is_read(
+        self, app, discovery_dir, tmp_path, monkeypatch,
+    ):
+        """A metadata table its listing gives more bytes than
+        ``MAX_METADATA_BYTES`` refuses the add in words that say so, and no
+        read is asked for; one of that many bytes is joined."""
+        import pandas as pd
+
+        from utk_curio.backend.app.discovery.application import index_collection
+
+        table = b"file_name,lat,lon\nf_1.jpg,41.88,-87.63\n"
+        bucket = MemoryBucket({"clips/telemetry.csv": table})
+        a_source(discovery_dir, tmp_path, [
+            {"id": "f", "name": "Frames", "kind": "frames", "path": "clips/{sequence}/f_{frame:int}.jpg",
+             "metadata": {"path": "clips/telemetry.csv"}}
+        ])
+        manifest = load_source_manifest(discovery_dir / SOURCE)
+        frame = pd.DataFrame({
+            "name": ["f_1.jpg"], "kind": ["image"], "sequence": ["a"], "frame": [1], "probe_error": [None],
+        })
+        asked = []
+        real = index_collection.reads.read
+
+        def recording(kind, *args, **kwargs):
+            asked.append(kind)
+            return real(kind, *args, **kwargs)
+
+        monkeypatch.setattr(index_collection.reads, "read", recording)
+
+        def joined(bound, name):
+            monkeypatch.setattr(index_collection, "MAX_METADATA_BYTES", bound)
+            dest = tmp_path / name / "index.parquet"
+            dest.parent.mkdir()
+            return index_collection.join_metadata(
+                manifest, bucket, manifest.resources[0], frame, list(frame.columns), dest, account=None,
+            )
+
+        with pytest.raises(index_collection.IndexError_) as refused:
+            joined(len(table) - 1, "past")
+        assert str(refused.value) == (
+            f"Frames: the metadata table clips/telemetry.csv is {len(table):,} bytes; "
+            f"one is joined only up to {len(table) - 1:,}"
+        )
+        assert asked == []
+        assert joined(len(table), "at")[0] is True
+        assert asked == ["discovery.metadata"]
+
+    def test_a_table_on_this_machine_past_its_bound_where_it_is_read_is_refused(
+        self, app, discovery_dir, tmp_path, monkeypatch,
+    ):
+        """A metadata table on this machine that holds more bytes than
+        ``MAX_METADATA_BYTES`` where the read reads it, as one that grew
+        after its listing gave its size, refuses the add in words that say
+        so, though its listing gave it no more bytes than that."""
+        import pandas as pd
+
+        from utk_curio.backend.app.discovery.application import index_collection
+
+        listed = b"file_name,lat,lon\nf_1.jpg,41.88,-87.63\n"
+        table = tmp_path / "f" / "clips" / "telemetry.csv"
+        table.parent.mkdir(parents=True)
+        table.write_bytes(listed + b"f_2.jpg,41.89,-87.62\n")
+
+        class Folder(MemoryBucket):
+            """A folder on this machine, listed when its table held *listed*."""
+
+            def local_path(self, relpath):
+                return str(tmp_path / "f" / relpath)
+
+        a_source(discovery_dir, tmp_path / "f", [
+            {"id": "f", "name": "Frames", "kind": "frames", "path": "clips/{sequence}/f_{frame:int}.jpg",
+             "metadata": {"path": "clips/telemetry.csv"}}
+        ])
+        manifest = load_source_manifest(discovery_dir / SOURCE)
+        frame = pd.DataFrame({
+            "name": ["f_1.jpg"], "kind": ["image"], "sequence": ["a"], "frame": [1], "probe_error": [None],
+        })
+        monkeypatch.setattr(index_collection, "MAX_METADATA_BYTES", len(listed))
+        dest = tmp_path / "work" / "index.parquet"
+        dest.parent.mkdir()
+
+        with pytest.raises(index_collection.IndexError_) as refused:
+            index_collection.join_metadata(
+                manifest, Folder({"clips/telemetry.csv": listed}), manifest.resources[0], frame,
+                list(frame.columns), dest, account=None,
+            )
+
+        assert str(refused.value) == (
+            f"Frames: the metadata table clips/telemetry.csv holds more than {len(listed):,} bytes; "
+            f"one is joined only up to {len(listed):,}"
+        )
+
+    def test_a_tables_copy_for_its_read_holds_its_bound_and_one_byte_at_most_with_isolation_on(
+        self, app, discovery_dir, tmp_path, monkeypatch,
+    ):
+        """With isolation on, the copy in the read inbox that a metadata
+        table on this machine is read from (``reads.in_the_inbox``) holds
+        ``MAX_METADATA_BYTES`` and one byte at most: a table that grew past
+        that after its listing gave its size is copied only that far, its
+        first bytes, which the read refuses by its size in words that say
+        so, and a table of that many bytes is copied whole and joined."""
+        import pandas as pd
+
+        from utk_curio.backend.app.discovery.application import index_collection
+        from utk_curio.backend.tests._support import sandbox_reads
+
+        listed = b"file_name,lat,lon\nf_1.jpg,41.88,-87.63\n"
+        table = tmp_path / "f" / "clips" / "telemetry.csv"
+        table.parent.mkdir(parents=True)
+
+        class Folder(MemoryBucket):
+            """A folder on this machine, listed when its table held *listed*."""
+
+            def local_path(self, relpath):
+                return str(tmp_path / "f" / relpath)
+
+        a_source(discovery_dir, tmp_path / "f", [
+            {"id": "f", "name": "Frames", "kind": "frames", "path": "clips/{sequence}/f_{frame:int}.jpg",
+             "metadata": {"path": "clips/telemetry.csv"}}
+        ])
+        manifest = load_source_manifest(discovery_dir / SOURCE)
+        frame = pd.DataFrame({
+            "name": ["f_1.jpg"], "kind": ["image"], "sequence": ["a"], "frame": [1], "probe_error": [None],
+        })
+        monkeypatch.setattr(index_collection, "MAX_METADATA_BYTES", len(listed))
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        asked = sandbox_reads.answered_here(monkeypatch)
+        copied = []
+        real = index_collection.reads.read
+
+        def recording(kind, paths, *args, **kwargs):
+            copied.extend(Path(path).read_bytes() for path in paths[1:])
+            return real(kind, paths, *args, **kwargs)
+
+        monkeypatch.setattr(index_collection.reads, "read", recording)
+
+        def joined(held, name):
+            table.write_bytes(held)
+            dest = tmp_path / name / "index.parquet"
+            dest.parent.mkdir()
+            return index_collection.join_metadata(
+                manifest, Folder({"clips/telemetry.csv": listed}), manifest.resources[0], frame,
+                list(frame.columns), dest, account=None,
+            )
+
+        grown = listed + b"f_2.jpg,41.89,-87.62\n" * 1000
+        with pytest.raises(index_collection.IndexError_) as refused:
+            joined(grown, "grown")
+        assert str(refused.value) == (
+            f"Frames: the metadata table clips/telemetry.csv holds more than {len(listed):,} bytes; "
+            f"one is joined only up to {len(listed):,}"
+        )
+        assert copied == [grown[:len(listed) + 1]]
+        assert joined(listed, "at")[0] is True
+        assert copied[1:] == [listed]
+        assert asked == ["discovery.metadata", "discovery.metadata"]
 
 
 #: A public bucket, read over HTTP: an image's first bytes are one ranged
@@ -688,8 +852,9 @@ class TestIndexingOneFileAtATime:
         self, app, discovery_dir, monkeypatch, error,
     ):
         """An add of a bucket's image whose first bytes were fetched, and
-        whose copy of them for the read cannot be written, for any reason,
-        out of room or of its quota or an input or output error, fails as an
+        whose copy of them for the read cannot be written, an ``OSError``
+        whatever its number, out of room or of its quota or an input or
+        output error, fails as an
         add whose read cannot be made now does, 503 ``runner-unavailable``,
         and writes no row: that copy is this process's own, and its failure
         says nothing of the file."""

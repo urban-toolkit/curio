@@ -15,6 +15,12 @@ output does (``runs/kept.py``), and deleting the output from the Data Catalog
 removes the folders nothing else names (``datasets/application/mutations.py``).
 The record is a file of the dataset's folder, so every copy of the dataset
 carries it (``datasets/install/copy.py``), and it goes with that folder.
+
+The rows are read here only within the caps of ``sandbox/util/saved_rows.py``:
+a Parquet file's footer, a row group's text and its decode sidecar, and a JSON
+file whose bytes cannot name a media URL. Past them, and for a dict or list
+output kept compressed, the read ``media.refs`` reads them
+(:func:`named_in_file`).
 """
 from __future__ import annotations
 
@@ -22,6 +28,7 @@ import json
 import logging
 import threading
 from pathlib import Path
+from typing import NamedTuple
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +42,6 @@ MEDIA_SIDECAR_SUFFIX = ".media.json"
 #: Only the reads that keep runs' folders read such a record (*held*,
 #: :func:`_records_in`).
 HELD_SUFFIX = ".held"
-
-#: The suffix of a parquet file's decode sidecar, which names its object
-#: columns stored as JSON text (``codec.PARQUET_DECODE_SIDECAR_SUFFIX``).
-_DECODE_SIDECAR_SUFFIX = ".decode.json"
 
 
 def record_path(data_path) -> Path:
@@ -56,167 +59,134 @@ def held_path(record) -> Path:
     return record.with_name(f".{record.name}{HELD_SUFFIX}")
 
 
-def _refs_in(value) -> set[tuple]:
-    """``(collection, file id, run's folder or None)`` of each media URL
-    anywhere in *value*."""
-    from utk_curio.sandbox.util.collections import media_refs
+class Named(NamedTuple):
+    """What the rows of a saved output's data file name: *folders*, the
+    runs' folders their media URLs name, and *files*, each collection's
+    files they name, by the id of the file each is or was derived from."""
 
-    return {tuple(ref) for ref in media_refs(value)}
-
-
-def _encoded_columns(data_path: Path) -> set[str]:
-    """The columns of the parquet file *data_path* stored as JSON text, as
-    its decode sidecar names them."""
-    sidecar = data_path.with_name(data_path.name + _DECODE_SIDECAR_SUFFIX)
-    try:
-        payload = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.is_file() else None
-    except (OSError, ValueError):
-        return set()
-    named = payload.get("encoded_object_columns") if isinstance(payload, dict) else None
-    return {str(name) for name in named} if isinstance(named, list) else set()
+    folders: frozenset
+    files: dict
 
 
-#: What every media URL starts with (``collections.media_url``): a value
-#: without it names no file, and is not parsed.
-_MEDIA_URL_START = "/api/datasets/"
+#: The rows of a file that name no media URL.
+NOTHING_NAMED = Named(frozenset(), {})
 
 
-def _holds_text(kind) -> bool:
-    """Whether a column of the Arrow type *kind* holds text anywhere: a
-    string, or a list, struct, map or dictionary of them. A binary column, a
-    feature's geometry among them, and a column of numbers hold no URL."""
-    import pyarrow as pa
+def named_in_file(data_path, *, account, strict: bool = False) -> Named:
+    """What the rows of the data file *data_path* name (:class:`Named`):
+    a Parquet file's, read here within the caps
+    ``saved_rows.refs_in_parquet`` holds it to, and a JSON file's, of which
+    a file whose bytes cannot name a media URL is not parsed
+    (``saved_rows.may_name_media``). A Parquet file past those caps, a
+    JSON file whose bytes can name one, and a dict or list output kept
+    compressed, ``.json.zlib``, decompressed there up to
+    ``json_zlib.MAX_JSON_BYTES``
+    (``test_the_record_of_a_compressed_json_output_names_the_runs_folders_its_rows_name``),
+    are read by the read ``media.refs``, made for *account* as
+    ``reads.read`` makes it. A file of another kind names none.
 
-    if pa.types.is_string(kind) or pa.types.is_large_string(kind):
-        return True
-    if pa.types.is_dictionary(kind):
-        return _holds_text(kind.value_type)
-    if pa.types.is_map(kind):
-        return _holds_text(kind.key_type) or _holds_text(kind.item_type)
-    if pa.types.is_list(kind) or pa.types.is_large_list(kind) or pa.types.is_fixed_size_list(kind):
-        return _holds_text(kind.value_type)
-    if pa.types.is_struct(kind):
-        return any(_holds_text(kind.field(i).type) for i in range(kind.num_fields))
-    return False
-
-
-def _refs_in_column(column, *, encoded: bool) -> set[tuple]:
-    """The media URLs one batch of one column holds (:func:`_refs_in`): a
-    text column's values, the JSON they hold when *encoded*, or a nested
-    column's values. Only the values that hold a media URL are read in
-    Python."""
-    import pyarrow as pa
-    import pyarrow.compute as pc
-
-    from utk_curio.sandbox.util.collections import media_ref
-
-    if pa.types.is_dictionary(column.type):
-        column = column.cast(column.type.value_type)
-    if not (pa.types.is_string(column.type) or pa.types.is_large_string(column.type)):
-        return _refs_in(column.to_pylist())
-    # JSON text holds a URL anywhere, a list's or a dict's; a URL column's
-    # value is the URL.
-    holds = pc.match_substring(column, _MEDIA_URL_START) if encoded else pc.starts_with(column, _MEDIA_URL_START)
-    found: set[tuple] = set()
-    for value in pc.unique(pc.filter(column, holds)).to_pylist():
-        if not isinstance(value, str):
-            continue
-        if encoded:
-            try:
-                found |= _refs_in(json.loads(value))
-            except ValueError:
-                found |= _refs_in(value)
-            continue
-        ref = media_ref(value)
-        if ref is not None:
-            found.add(tuple(ref))
-    return found
-
-
-def _refs_in_parquet(data_path: Path) -> set[tuple]:
-    """The media URLs the rows of a parquet file hold: its text columns'
-    (the JSON its object columns hold, decoded), and its nested columns' that
-    hold text, read a batch at a time."""
-    import pyarrow.parquet as pq
-
-    parquet = pq.ParquetFile(data_path)
-    try:
-        wanted = [field.name for field in parquet.schema_arrow if _holds_text(field.type)]
-        if not wanted:
-            return set()
-        encoded = _encoded_columns(data_path)
-        found: set[tuple] = set()
-        for batch in parquet.iter_batches(columns=wanted):
-            for name, column in zip(batch.schema.names, batch.columns):
-                found |= _refs_in_column(column, encoded=name in encoded)
-        return found
-    finally:
-        parquet.close()
-
-
-def refs_in_file(data_path, *, strict: bool = False) -> set[tuple]:
-    """``(collection, file id, run's folder or None)`` of each media URL the
-    rows of the data file *data_path* hold: a parquet file's
-    (:func:`_refs_in_parquet`), a JSON file's, read whole, or a dict or list
-    output's kept compressed, ``.json.zlib``, read through
-    ``json_zlib.decompressed`` up to ``json_zlib.MAX_JSON_BYTES``
-    (``test_the_record_of_a_compressed_json_output_names_the_runs_folders_its_rows_name``).
-    Any other file holds none. A file that cannot be read holds none, and
-    says so in the log; with *strict*, so only one whose rows do not parse,
-    or do not decompress within that limit, and an error that says nothing
-    of the rows, one with its number (out of open files, an input or output
-    error) or out of memory, raises ``reads.ReadRefused``, 503
-    ``runner-unavailable``, in words that name the file alone: which folders
-    they name cannot be read now, so their record is not made
-    (:func:`write_record`)."""
+    A read that could not be made now (``reads.not_made_now``), a read that
+    ended without a result (``reads.ended_without_a_result``: its process
+    stopped past its time or memory budget, or its answer refused, one past
+    ``protocol.MAX_MANIFEST_BYTES`` among them) and a sandbox that could not
+    be asked raise what they raised: the install, copy or publish that
+    asked fails, and the record :func:`write_record` keeps stays as it was
+    (``test_saved_rows_in_place.py``, ``test_saved_rows_reads.py``). So does
+    an open here that cannot be made now (``reads.cannot_open_now``), but
+    with *strict*, as the record's own read asks (:func:`folders_in_file`):
+    there an error here that says nothing of the rows, one with its number
+    (out of open files, an input or output error) or out of memory, raises
+    ``reads.ReadRefused``, 503 ``runner-unavailable``, raised from it, in
+    words that name the file alone, and the install that asked keeps
+    nothing
+    (``test_an_install_refused_as_its_rows_cannot_be_read_takes_back_what_it_wrote``).
+    A file that cannot be read for a reason of its own names none, and the
+    log says so."""
     import os
 
-    from utk_curio.common import json_zlib
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadRefused
+    from utk_curio.sandbox.util import saved_rows
 
     path = Path(data_path)
     suffix = path.suffix.lower()
     try:
         if suffix == ".parquet":
-            return _refs_in_parquet(path)
+            try:
+                refs = saved_rows.refs_in_parquet(path)
+            except saved_rows.PastTheCaps:
+                return _named(reads.read("media.refs", [path], {"format": "parquet"}, account=account))
+            return _named(saved_rows.named(refs))
         if suffix == ".json":
-            return _refs_in(json.loads(path.read_text(encoding="utf-8")))
+            if not saved_rows.may_name_media(path):
+                return NOTHING_NAMED
+            return _named(reads.read("media.refs", [path], {"format": "json"}, account=account))
         if path.name.lower().endswith(".json.zlib"):
-            return _refs_in(json.loads(json_zlib.decompressed(path, json_zlib.MAX_JSON_BYTES)))
+            return _named(reads.read("media.refs", [path], {"format": "json.zlib"}, account=account))
     except Exception as exc:  # noqa: BLE001 - an output Curio cannot read names no file
+        if isinstance(exc, SandboxTransportError) or reads.not_made_now(exc) or reads.ended_without_a_result(exc):
+            raise
         if strict and (isinstance(exc, MemoryError) or (isinstance(exc, OSError) and exc.errno is not None)):
             why = "out of memory" if isinstance(exc, MemoryError) else os.strerror(exc.errno)
             raise ReadRefused(
                 503, "runner-unavailable", f"The rows of {path.name} could not be read now: {why}.",
             ) from exc
+        if reads.cannot_open_now(exc):
+            raise
         logger.warning("Could not read which files the rows of %s name", path, exc_info=True)
-    return set()
+    return NOTHING_NAMED
 
 
-def folders_in_file(data_path) -> set[str]:
+def _named(answer) -> Named:
+    """The :class:`Named` that the grouped answer *answer* gives
+    (``saved_rows.named``), each run's folder, collection and file checked
+    as a media URL names them (``collections.media_ref``): one of another
+    shape is left out."""
+    from utk_curio.sandbox.util.collections import KEPT_NAME_RE, media_ref
+
+    answer = answer if isinstance(answer, dict) else {}
+    folders = answer.get("folders")
+    files = answer.get("files")
+    kept = frozenset(
+        name for name in (folders if isinstance(folders, list) else [])
+        if isinstance(name, str) and KEPT_NAME_RE.match(name)
+    )
+    named: dict = {}
+    for collection, ids in (files.items() if isinstance(files, dict) else []):
+        for file_id in (ids if isinstance(ids, list) else []):
+            ref = media_ref(f"/api/datasets/{collection}/media/{file_id}") if isinstance(file_id, str) else None
+            if ref is not None and ref[0] == collection and ref[1] == file_id:
+                named.setdefault(collection, set()).add(file_id)
+    return Named(kept, named)
+
+
+def folders_in_file(data_path, *, account) -> set[str]:
     """The runs' folders the rows of the data file *data_path* name
-    (:func:`refs_in_file`, *strict*)."""
-    return {kept for _dataset, _file, kept in refs_in_file(data_path, strict=True) if kept}
+    (:func:`named_in_file`, its read made for *account*, *strict*)."""
+    return set(named_in_file(data_path, account=account, strict=True).folders)
 
 
-def write_record(data_path, *, at=None) -> set[str]:
+def write_record(data_path, *, account, at=None) -> set[str]:
     """Record beside the data file *data_path* the runs' folders its rows
-    name (:func:`folders_in_file`), in the file *at*, its record
-    (:func:`record_path`) when none is given, or remove that file when they
-    name none; the folders. An install writes it where no read that opens
-    runs' folders looks until the install puts it in place (*at*,
-    ``take_back.Written.held_back``). Rows that cannot be read now raise
-    ``reads.ReadRefused``, 503 (:func:`refs_in_file`), before the record is
-    written or removed, so the record it has stays, and the install that
-    writes it keeps nothing: the output its dataset held stays, with its
-    record
+    name (:func:`folders_in_file`, its read made for *account*), in the file
+    *at*, its record (:func:`record_path`) when none is given, or remove
+    that file when they name none; the folders. An install writes it where
+    no read that opens runs' folders looks until the install puts it in
+    place (*at*, ``take_back.Written.held_back``). Rows that cannot be read
+    now raise (:func:`named_in_file`, *strict*: ``reads.ReadRefused``, 503,
+    or what the read raised) before the record is written or removed, so
+    the record it has stays, and the install that writes it keeps nothing:
+    the output its dataset held stays, with its record
     (``test_a_play_that_cannot_read_its_rows_now_saves_nothing_and_the_saved_output_keeps_its_record``). Where
     each account runs as a system account of its own, the install opens the
     folders to the editors the account whose store holds the file invited
     once it has succeeded, and a failed one opens none
     (``take_back.Written.open_once_done``,
     ``test_an_install_opens_its_outputs_runs_folders_only_once_it_has_succeeded``)."""
-    return write_folders(folders_in_file(data_path), at=record_path(data_path) if at is None else at)
+    return write_folders(
+        folders_in_file(data_path, account=account), at=record_path(data_path) if at is None else at,
+    )
 
 
 def write_folders(folders, *, at) -> set[str]:
@@ -242,13 +212,13 @@ def write_folders(folders, *, at) -> set[str]:
 
 def _named_in(text, record) -> set[str]:
     """The runs' folders the record *record* names, *text* its text or its
-    bytes; none when it does not read as JSON of a record's shape, which the
-    log says."""
+    bytes; none when it does not read as JSON of a record's shape, nested
+    deeper than Python's parser takes among it, which the log says."""
     from utk_curio.sandbox.util.collections import KEPT_NAME_RE
 
     try:
         named = json.loads(text).get("folders")
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         logger.warning("Could not read the record %s", record)
         return set()
     if not isinstance(named, list):

@@ -49,7 +49,7 @@ def _zip_target(title: str, options: dict[str, Any], files: list[str]) -> dict[s
     """Write the zip the read ``bundle.zip`` makes of *files* with *options*,
     as ``download_target`` answers: the file, its name ``<title>.zip``, and
     the folder to remove as soon as the download's response holds it open.
-    That folder is this process's own: one it cannot make, for any reason,
+    That folder is this process's own: one it cannot make (an ``OSError``)
     is refused as a read that cannot be made now, 503 ``runner-unavailable``
     (``reads._made_here``)."""
     from utk_curio.backend.app import reads

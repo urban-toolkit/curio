@@ -107,7 +107,8 @@ def _ran_out_of_memory(exc) -> bool:
     GDAL's own, ``CPLE_OutOfMemoryError``, which pyogrio raises an error of
     its own while handling (``raise ... from None`` keeps it as its
     context). GDAL's is told by its name, as each binding of GDAL names
-    it."""
+    it. The reads of a dataset's file ask it too
+    (``kinds._the_files_own_answer``)."""
     seen = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
