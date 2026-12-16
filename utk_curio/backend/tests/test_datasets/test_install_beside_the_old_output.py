@@ -23,7 +23,9 @@ whose dataflow's row SQLite cannot write now, after the dataflow lists the
 output, answers 503 in words that say it is listed; one whose read of that
 row SQLite cannot make now, before the list is written, answers 503 in the
 words of the app's last handler. The Install of a list output that names no
-node counts its rows.
+node counts its rows. An install whose rows the read ``media.refs`` reads,
+and whose read meets an input or output error, refuses 503 and keeps
+nothing, as one whose rows the backend reads itself does.
 
 Artifacts are written through the real ``save_to_duckdb``, as node runs write
 them.
@@ -1290,6 +1292,129 @@ def test_the_record_of_a_compressed_json_output_names_the_runs_folders_its_rows_
 
     assert media_records.write_record(data, account=None) == {RUN}
     assert json.loads(media_records.record_path(data).read_text(encoding="utf-8")) == {"folders": [RUN]}
+
+
+#: A media URL whose rows name the run's folder :data:`OTHER_RUN`.
+OTHER_RUNS_URL = RUNS_URL.replace(RUN, OTHER_RUN)
+
+
+def _reads_answered_here(monkeypatch) -> None:
+    """The backend's isolation on, each read it asks the sandbox for answered
+    by the sandbox's own route in this process, on the thread that asked
+    (``sandbox_reads.answered_here``), as a read's own process answers it."""
+    from utk_curio.backend.tests._support import sandbox_reads
+
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    sandbox_reads.answered_here(monkeypatch)
+
+
+def _the_read_meets(monkeypatch, name: str, number: int) -> list:
+    """Have each call of ``saved_rows.<name>`` that a read makes, on a thread
+    answering a read (``sandbox_reads.answering_a_read``), meet the error
+    *number*, raised with its number, as a disk that fails a read of the rows
+    meets it; the backend's own calls go on as they were. The name of each
+    file the read met it on, in a list that grows as it meets one."""
+    from utk_curio.backend.tests._support import sandbox_reads
+    from utk_curio.sandbox.util import saved_rows
+
+    real, met = getattr(saved_rows, name), []
+
+    def read(path, *args, **kwargs):
+        if sandbox_reads.answering_a_read():
+            met.append(Path(path).name)
+            raise OSError(number, os.strerror(number), str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(saved_rows, name, read)
+    return met
+
+
+def _a_list_output_that_names_no_node(_monkeypatch):
+    """A node's list output whose rows name :data:`RUN`, kept compressed as
+    the store keeps it (``<id>.json.zlib``), added as an output that names
+    no node (``installer.install_computed_file``): the folder its add makes,
+    named after its bytes, and the add."""
+    import hashlib
+
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import stored_artifact_file
+
+    stored = stored_artifact_file(store_sandbox_artifact([{"frame": RUNS_URL}]))
+    assert stored.name.endswith(".json.zlib"), stored.name
+    file_bytes = stored.read_bytes()
+    dest = dataset_dir(USER, f"computed.x{hashlib.sha256(file_bytes).hexdigest()[:8]}@1")
+    return dest, lambda: installer_module.install_computed_file(USER, file_bytes, stored.name, "json")
+
+
+def _a_dict_output_saved_as_json(_monkeypatch):
+    """A node's dict output whose value names :data:`RUN`, which a save
+    installs as ``.json`` (``bundle.install_node_output``), over the node's
+    older dict output, whose value names :data:`OTHER_RUN`, saved first:
+    the node's dataset's folder, and the save."""
+    _install(store_sandbox_artifact({"frame": OTHER_RUNS_URL}), "dict")
+    art_id = store_sandbox_artifact({"frame": RUNS_URL})
+    return _dest(), lambda: _install(art_id, "dict")
+
+
+def _a_table_past_the_caps(monkeypatch):
+    """A node's table output whose rows name :data:`RUN`, of the data file's
+    name (:data:`SAME_NAME`) of the node's older output, whose rows name
+    :data:`OTHER_RUN`, saved first and read in place; then the caps the
+    backend reads a Parquet file in place within are passed
+    (``saved_rows.MAX_TEXT_GROUP_BYTES`` lowered to 0, as
+    ``test_saved_rows_reads.py`` lowers it), so the read ``media.refs``
+    reads the new rows: the node's dataset's folder, and the save."""
+    from utk_curio.sandbox.util import saved_rows
+
+    _install_named(_rows_naming(OTHER_RUN), None)
+    monkeypatch.setattr(saved_rows, "MAX_TEXT_GROUP_BYTES", 0)
+    file_bytes = _rows_naming(RUN)
+    return _dest(), lambda: _install_named(file_bytes, None)
+
+
+#: Each output whose rows the read ``media.refs`` reads, by its case: what
+#: makes it and installs it, and the function of ``saved_rows`` the read
+#: reads its rows with.
+READ_BY_THE_READ = {
+    "a-list-output-that-names-no-node": (_a_list_output_that_names_no_node, "refs_in_json"),
+    "a-dict-output-saved-as-json": (_a_dict_output_saved_as_json, "refs_in_json"),
+    "a-table-past-the-caps": (_a_table_past_the_caps, "refs_in_parquet"),
+}
+
+
+@pytest.mark.parametrize("output", list(READ_BY_THE_READ))
+def test_an_install_whose_read_of_its_rows_meets_an_input_or_output_error_refuses_503_and_keeps_nothing(
+    app, monkeypatch, output,
+):
+    """With isolation on, the install of an output whose rows the read
+    ``media.refs`` reads: a list output that names no node, kept
+    compressed; a node's dict output, saved as ``.json``, whose bytes the
+    backend's own scan finds can name a media URL; and a node's table past
+    the caps the backend reads a Parquet file in place within. The read
+    meets an input or output error, raised with its number, as it reads
+    the rows, which says nothing of them: the install is refused, 503, in
+    words that say the rows could not be read now, and why, as one whose
+    rows the backend reads itself is, and it keeps nothing. No folder of the
+    list output is left, and the node's dataset holds its older output's
+    entries as they were, its record of the runs' folder its rows name
+    among them."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    make, read_with = READ_BY_THE_READ[output]
+    dest, install = make(monkeypatch)
+    before = _held(dest)
+    records = [json.loads(data) for name, data in (before or {}).items() if name.endswith(".media.json")]
+    assert records == ([] if output == "a-list-output-that-names-no-node" else [{"folders": [OTHER_RUN]}]), before
+    _reads_answered_here(monkeypatch)
+    met = _the_read_meets(monkeypatch, read_with, errno.EIO)
+
+    with pytest.raises(ReadRefused) as refused:
+        install()
+
+    assert len(met) == 1, met
+    assert (refused.value.status, refused.value.code, str(refused.value)) == (
+        503, "runner-unavailable", f"The rows of {met[0]} could not be read now: {os.strerror(errno.EIO)}.",
+    )
+    assert _held(dest) == before, "a refused install left what it wrote, or took what the folder held"
 
 
 @pytest.mark.parametrize("fails", ["as-its-rows-are-read", "as-its-record-moves-into-place"])

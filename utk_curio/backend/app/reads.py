@@ -164,6 +164,23 @@ def ran_out_of_memory(failed) -> bool:
     return isinstance(failed, ReadRefused) and isinstance(failed.meta, dict) and failed.meta.get(OUT_OF_MEMORY) is True
 
 
+def error_number(failed) -> int | None:
+    """The number of the error with its number, an input or output error
+    among them, that a read met as it read a dataset's file, when *failed*,
+    what :func:`read` raised, is that read's refusal: 422 ``unreadable``,
+    its ``meta`` marked with the number (``sandbox/reads.ERROR_NUMBER``,
+    ``sandbox/reads/kinds._the_files_own_answer``), with isolation on as
+    with it off. None for any other, and for a mark that is no such number.
+    The error says nothing of the file: the record of a saved output's rows
+    refuses its install 503 for it (``media_records.named_in_file``)."""
+    from utk_curio.sandbox.reads import ERROR_NUMBER, ReadRefused
+
+    if not (isinstance(failed, ReadRefused) and failed.status == 422 and isinstance(failed.meta, dict)):
+        return None
+    number = failed.meta.get(ERROR_NUMBER)
+    return number if type(number) is int and 0 < number < 1 << 31 else None
+
+
 def cannot_open_now(exc: BaseException) -> OSError | None:
     """The error of an open that cannot be made now
     (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files or memory, or a

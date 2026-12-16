@@ -726,8 +726,13 @@ def _the_files_own_answer():
     GDAL's own) or an ``ENOMEM`` raised with its number
     (``reads.out_of_memory_by_number``), as a read's process meets past its
     address-space cap (``RLIMIT_AS``), says nothing of the file either: it
-    is refused 503 ``runner-unavailable`` (:func:`_out_of_memory`)."""
-    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, ReadRefused, imports, out_of_memory_by_number
+    is refused 503 ``runner-unavailable`` (:func:`_out_of_memory`). Another
+    error with its number (an ``OSError``'s), an input or output error among
+    them, is refused 422 ``unreadable`` too, its ``meta`` marked with that
+    number (``reads.ERROR_NUMBER``), by which the record of a saved output's
+    rows, which must read them, refuses its install for it
+    (``backend/app/reads.error_number``)."""
+    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, ERROR_NUMBER, ReadRefused, imports, out_of_memory_by_number
 
     try:
         yield
@@ -742,7 +747,8 @@ def _the_files_own_answer():
             raise
         if imports._ran_out_of_memory(exc):
             raise _out_of_memory() from exc
-        raise ReadRefused(422, "unreadable", _words_of(exc)) from exc
+        numbered = isinstance(exc, OSError) and isinstance(exc.errno, int)
+        raise ReadRefused(422, "unreadable", _words_of(exc), {ERROR_NUMBER: exc.errno} if numbered else None) from exc
 
 
 def _out_of_memory():

@@ -94,12 +94,14 @@ def named_in_file(data_path, *, account, strict: bool = False) -> Named:
     (``test_saved_rows_in_place.py``, ``test_saved_rows_reads.py``). So does
     an open here that cannot be made now (``reads.cannot_open_now``), but
     with *strict*, as the record's own read asks (:func:`folders_in_file`):
-    there an error here that says nothing of the rows, one with its number
-    (out of open files, an input or output error) or out of memory, raises
+    there an error that says nothing of the rows raises
     ``reads.ReadRefused``, 503 ``runner-unavailable``, raised from it, in
     words that name the file alone, and the install that asked keeps
-    nothing
-    (``test_an_install_refused_as_its_rows_cannot_be_read_takes_back_what_it_wrote``).
+    nothing: one with its number (out of open files, an input or output
+    error), met here or in the read, which refuses it 422 marked with that
+    number (``reads.error_number``), or out of memory here
+    (``test_an_install_refused_as_its_rows_cannot_be_read_takes_back_what_it_wrote``,
+    ``test_an_install_whose_read_of_its_rows_meets_an_input_or_output_error_refuses_503_and_keeps_nothing``).
     A file that cannot be read for a reason of its own names none, and the
     log says so."""
     import os
@@ -127,8 +129,9 @@ def named_in_file(data_path, *, account, strict: bool = False) -> Named:
     except Exception as exc:  # noqa: BLE001 - an output Curio cannot read names no file
         if isinstance(exc, SandboxTransportError) or reads.not_made_now(exc) or reads.ended_without_a_result(exc):
             raise
-        if strict and (isinstance(exc, MemoryError) or (isinstance(exc, OSError) and exc.errno is not None)):
-            why = "out of memory" if isinstance(exc, MemoryError) else os.strerror(exc.errno)
+        number = exc.errno if isinstance(exc, OSError) else reads.error_number(exc)
+        if strict and (isinstance(exc, MemoryError) or number is not None):
+            why = "out of memory" if isinstance(exc, MemoryError) else os.strerror(number)
             raise ReadRefused(
                 503, "runner-unavailable", f"The rows of {path.name} could not be read now: {why}.",
             ) from exc
