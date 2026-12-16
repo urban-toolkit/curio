@@ -121,7 +121,7 @@ DUCKDB_FOLDER_FAILED = 'Failed to create directory "'
 
 def duckdb_write_error(error, tables=(), numbers=WRITE_ERRORS_NOW) -> int | None:
     """The error among *numbers*, :data:`WRITE_ERRORS_NOW` unless a caller
-    names others (``parsers.NOT_KEPT_NOW``), that DuckDB's *error* says a
+    names others (``codec.NOT_KEPT_NOW``), that DuckDB's *error* says a
     write of a file met, a sync of what it wrote to the disk, or an open or
     a making of one of *tables*, the paths of the tables it is to write and
     of the folder it spills in, or of a file in a folder of them, one DuckDB

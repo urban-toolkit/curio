@@ -1,7 +1,6 @@
 import geopandas as gpd
 import pandas as pd
 import contextlib
-import errno
 import json
 import math
 import re
@@ -35,6 +34,7 @@ from utk_curio.sandbox.util.db import (
 # from parsers keep working (worker.py seeds detect_kind into every node's
 # namespace, and test_sandbox_namespace.py pins that).
 from utk_curio.sandbox.util.codec import (
+    NOT_KEPT_NOW,
     PARQUET_DECODE_SIDECAR_SUFFIX,
     PART_LABEL,
     SPILL_SUFFIX,
@@ -763,13 +763,6 @@ def output_past_the_limit(limit):
         f"This node's output holds more than {json_zlib.limit_in_words(limit)} of JSON, more than Curio keeps.",
     )
 
-
-#: The errors that leave an output unkept now, whatever it holds: out of room
-#: (``ENOSPC``), past a quota (``EDQUOT``), an input or output error
-#: (``EIO``), and a file grown past the largest the process may write
-#: (``EFBIG``). A keep that fails for one raises ``codec.TableNotWritten``
-#: (:class:`ArtifactKeep`).
-NOT_KEPT_NOW = (errno.ENOSPC, errno.EDQUOT, errno.EIO, errno.EFBIG)
 
 #: The keep this thread is in, which a keep it begins in it joins
 #: (:class:`ArtifactKeep`).

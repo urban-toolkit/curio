@@ -300,6 +300,17 @@ SPILL_FAILURES = [
     for error in ("ENOSPC", "EIO")
 ]
 
+#: Each failure of a run's own write of its table: DuckDB's write of the
+#: table's file and each failure of a spill (:data:`SPILL_FAILURES`), for
+#: each error the store's keep says in words (``codec.NOT_KEPT_NOW``): out
+#: of room, past a quota, an input or output error and past the largest file
+#: the process may write.
+RUN_WRITE_FAILURES = [
+    pytest.param(says, error, id=f"{says}-{error}")
+    for says in ("table-write", "spill-folder", "spill-open", "spill-write")
+    for error in ("ENOSPC", "EDQUOT", "EIO", "EFBIG")
+]
+
 #: What a node's code returns in these tests: a table DuckDB writes.
 RETURNS_A_TABLE = "    return pd.DataFrame({'a': [1, 2]})\n"
 
@@ -309,8 +320,10 @@ def _codecs_copies(monkeypatch, fails=None):
     written with (``codec._write_dataframe_parquet``), whose connections note
     the folder each spills in as it opens, then, at a ``COPY`` of a table to
     a file, the file and that folder, and copy, or with *fails*, ``(says,
-    number)``, raise what DuckDB raises when the spill *says* names fails for
-    the error *number*. Returns the two lists of what they noted."""
+    number)``, raise what DuckDB raises when what *says* names fails for the
+    error *number*: ``table-write``, its write of the table's file, or a
+    spill (:data:`SPILL_FAILURES`). Returns the two lists of what they
+    noted."""
     from utk_curio.sandbox.util import codec
 
     opened, copied = [], []
@@ -333,6 +346,8 @@ def _codecs_copies(monkeypatch, fails=None):
                 copied.append((target.group(1).replace("''", "'"), spills_in))
                 if fails:
                     says, number = fails
+                    if says == "table-write":
+                        raise _duckdbs_error("write", copied[-1][0], number)
                     raise _duckdbs_error(
                         "write" if says == "spill-write" else says, os.path.join(spills_in, SPILL_FILE), number,
                         spills_in,
@@ -399,8 +414,17 @@ def test_an_isolated_runs_table_spills_in_the_runs_own_folder(tmp_path, monkeypa
     assert pd.read_parquet(tmp_path / result["output"]["file"])["a"].tolist() == [1, 2]
 
 
-@pytest.mark.parametrize("says, error", SPILL_FAILURES)
-def test_an_isolated_run_whose_table_could_not_spill_fails_in_words(tmp_path, monkeypatch, says, error):
+@pytest.mark.parametrize("says, error", RUN_WRITE_FAILURES)
+def test_an_isolated_run_whose_table_could_not_be_written_or_spill_fails_in_words(
+    tmp_path, monkeypatch, says, error,
+):
+    """With isolation on, a node's table, which DuckDB writes in the run's
+    own scratch directory, whose write or spill fails out of room, past a
+    quota, for an input or output error or past the largest file the process
+    may write, fails the run in the words the store says an output it could
+    not keep in (``codec.NOT_KEPT_NOW``), as a run with isolation off does
+    (:func:`test_an_in_process_run_whose_table_could_not_be_written_or_spill_fails_in_words`),
+    not in DuckDB's."""
     number = getattr(errno, error)
     _codecs_copies(monkeypatch, fails=(says, number))
 
@@ -425,8 +449,10 @@ def test_a_table_an_in_process_run_stores_spills_beside_its_file(workspace, monk
     assert (result["output"]["dataType"], copied) == ("dataframe", [(stored, f"{stored}.spill")]), result["stderr"]
 
 
-@pytest.mark.parametrize("says, error", SPILL_FAILURES)
-def test_an_in_process_run_whose_table_could_not_spill_fails_in_words(workspace, monkeypatch, says, error):
+@pytest.mark.parametrize("says, error", RUN_WRITE_FAILURES)
+def test_an_in_process_run_whose_table_could_not_be_written_or_spill_fails_in_words(
+    workspace, monkeypatch, says, error,
+):
     number = getattr(errno, error)
     _codecs_copies(monkeypatch, fails=(says, number))
 
@@ -559,12 +585,13 @@ def _arrows_write_fails(monkeypatch, number):
     return tried
 
 
-@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+@pytest.mark.parametrize("error", ["ENOSPC", "EDQUOT", "EIO", "EFBIG"])
 def test_an_isolated_run_whose_geo_table_could_not_be_written_fails_in_words(tmp_path, monkeypatch, error):
     """With isolation on, a node's geo table, which Arrow writes in the run's
-    own scratch directory, whose write fails out of room or for an input or
-    output error fails the run in the words of a table DuckDB could not
-    write now (``codec.TableNotWritten``)."""
+    own scratch directory, whose write fails out of room, past a quota, for
+    an input or output error or past the largest file the process may write
+    fails the run in the words of a table DuckDB could not write now
+    (``codec.TableNotWritten``), as with isolation off."""
     number = getattr(errno, error)
     tried = _arrows_write_fails(monkeypatch, number)
 
@@ -576,11 +603,12 @@ def test_an_isolated_run_whose_geo_table_could_not_be_written_fails_in_words(tmp
     )
 
 
-@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+@pytest.mark.parametrize("error", ["ENOSPC", "EDQUOT", "EIO", "EFBIG"])
 def test_an_in_process_run_whose_geo_table_could_not_be_written_fails_in_words(workspace, monkeypatch, error):
     """With isolation off, a node's geo table, which Arrow writes into the
-    store, whose write fails out of room or for an input or output error
-    fails the run in the same words, and the store keeps no row."""
+    store, whose write fails out of room, past a quota, for an input or
+    output error or past the largest file the process may write fails the
+    run in the same words, and the store keeps no row."""
     number = getattr(errno, error)
     tried = _arrows_write_fails(monkeypatch, number)
 
@@ -590,6 +618,104 @@ def test_an_in_process_run_whose_geo_table_could_not_be_written_fails_in_words(w
         f"This node's output could not be written now: {os.strerror(number)}", {"path": "", "dataType": "str"},
         1, 0,
     )
+
+
+#: What a node's code returns in these tests: a list and a dict, whose JSON
+#: an isolated run writes in its own scratch directory
+#: (``child.serialize_output``).
+RETURNS_JSON = {
+    "list": "    return [1, 2, 3]\n",
+    "dict": "    return {'a': [1, 2]}\n",
+}
+
+
+def _runs_json_writes_cut_short(monkeypatch, number):
+    """Each write of the JSON of an isolated run's list or dict output, in
+    the run's own scratch directory (``<slot>.json``), writes half of what it
+    is handed, then fails for the error *number*, as a write out of room
+    does, opened through ``open`` as ``child`` names it. Returns the list of
+    the files it cut short."""
+    import builtins
+
+    from utk_curio.sandbox.isolation import child
+
+    real = builtins.open
+    cut = []
+
+    class CutShort:
+        def __init__(self, handle):
+            self._handle = handle
+
+        def write(self, text):
+            if not text:
+                return 0
+            self._handle.write(text[: max(1, len(text) // 2)])
+            self._handle.flush()
+            raise OSError(number, os.strerror(number))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_raised):
+            self._handle.close()
+            return False
+
+    def opened(path, mode="r", *args, **kwargs):
+        handle = real(path, mode, *args, **kwargs)
+        if isinstance(path, (str, os.PathLike)) and "w" in mode and os.fspath(path).endswith(".json"):
+            cut.append(Path(path))
+            return CutShort(handle)
+        return handle
+
+    monkeypatch.setattr(child, "open", opened, raising=False)
+    return cut
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EDQUOT", "EIO", "EFBIG"])
+@pytest.mark.parametrize("value", list(RETURNS_JSON))
+def test_an_isolated_run_whose_json_could_not_be_written_fails_in_words(tmp_path, monkeypatch, value, error):
+    """With isolation on, a node's list or dict output, whose JSON the run
+    writes in its own scratch directory, whose write fails out of room, past
+    a quota, for an input or output error or past the largest file the
+    process may write, fails the run in the words the store says an output
+    it could not keep in (``codec.TableNotWritten``), as with isolation off
+    (``test_artifact_keep.py``), not with a traceback."""
+    number = getattr(errno, error)
+    cut = _runs_json_writes_cut_short(monkeypatch, number)
+
+    result = _isolated_run(RETURNS_JSON[value], tmp_path)
+
+    assert (result["ok"], result["stderr"], result["output"], cut) == (
+        False, f"This node's output could not be written now: {os.strerror(number)}", None, [tmp_path / "out.json"],
+    )
+
+
+@pytest.mark.parametrize("returns", ["table", "geo-table", "json"])
+def test_an_isolated_run_whose_output_is_refused_for_another_error_fails_with_its_traceback(
+    tmp_path, monkeypatch, returns,
+):
+    """With isolation on, a node's output whose write in the run's own
+    scratch directory is refused for its folder's permissions, its table's
+    by DuckDB, its geo table's by Arrow or its JSON's, is another error than
+    those the store says in words: the run fails with its traceback, which
+    names the error."""
+    number = errno.EACCES
+    if returns == "table":
+        _codecs_copies(monkeypatch, fails=("table-write", number))
+        code = RETURNS_A_TABLE
+    elif returns == "geo-table":
+        _arrows_write_fails(monkeypatch, number)
+        code = RETURNS_A_GEO_TABLE
+    else:
+        _runs_json_writes_cut_short(monkeypatch, number)
+        code = RETURNS_JSON["list"]
+
+    result = _isolated_run(code, tmp_path)
+
+    assert (
+        result["ok"], result["stderr"].startswith("Traceback (most recent call last):"),
+        os.strerror(number) in result["stderr"], result["output"],
+    ) == (False, True, True, None)
 
 
 @pytest.mark.parametrize("route, kept", STORE_ROUTES)
