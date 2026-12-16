@@ -417,7 +417,7 @@ def execute_isolated(
             )
         except TableNotWritten as unwritten:
             # The store could not keep the output now (parsers.ArtifactKeep,
-            # parsers.NOT_KEPT_NOW): the run fails in its words, as in
+            # codec.NOT_KEPT_NOW): the run fails in its words, as in
             # process, with what the node printed.
             output_files.forget_run_output(art_id)
             return {

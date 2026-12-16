@@ -288,7 +288,7 @@ def test_a_write_outside_the_keep_fails_the_scan_unless_it_is_listed():
 # Each place that keeps an output, a step of its keep failing
 # ---------------------------------------------------------------------------
 
-#: Each error that leaves an output unkept now (``parsers.NOT_KEPT_NOW``).
+#: Each error that leaves an output unkept now (``codec.NOT_KEPT_NOW``).
 NOT_KEPT_NOW = ["ENOSPC", "EDQUOT", "EIO", "EFBIG"]
 
 

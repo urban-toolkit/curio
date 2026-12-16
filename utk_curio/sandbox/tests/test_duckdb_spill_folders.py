@@ -917,7 +917,7 @@ def test_a_store_route_whose_table_fails_after_part_of_a_file_keeps_nothing(
     whose write fails after it wrote part of a file, the table's or one
     DuckDB spilled part of it in, out of room, past a quota, for an input or
     output error or past the largest file the process may write, answers 503
-    in words (``parsers.NOT_KEPT_NOW``). It keeps no row and nothing of the
+    in words (``codec.NOT_KEPT_NOW``). It keeps no row and nothing of the
     table: what the write left goes as it fails, whether its writer takes it
     back or not, not at the store's sweep."""
     from utk_curio.sandbox.util import parsers
