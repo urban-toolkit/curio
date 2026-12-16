@@ -47,6 +47,7 @@ from utk_curio.backend.app.packages.repositories.store import (
     user_packages_dir,
 )
 from utk_curio.backend.app.packages.infrastructure import backend_runtime as packages_backend_runtime
+from utk_curio.backend.app.packages.infrastructure import pip_runner as packages_pip_runner
 from utk_curio.backend.app.packages.infrastructure import server_code as packages_server_code
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
 from utk_curio.backend.app.packages.infrastructure.pip_runner import PipInstallError
@@ -212,6 +213,8 @@ def install_package_from_archive(
     6. Atomically move the tmp dir to the final destination.
     7. Pin the backend entry, or clear an old pin for a copy with none
        (``backend_runtime.record_entry_pin``).
+    8. Take back a replaced copy's dependency overlay (:func:`take_back_the_overlay_it_replaced`), held as
+       :func:`hold_the_overlay_for_its_new_copy` says, then its libraries (:func:`take_back_what_it_replaced`).
 
     Parameters
     ----------
@@ -230,8 +233,9 @@ def install_package_from_archive(
         the store copy on the catalog's refresh track (#194). Everything
         else is the user's own content, and the seeder leaves it alone (#564).
     take_back:
-        Whether a copy it replaces gets what a removal of it gets
-        (:func:`take_back_what_it_replaced`): all but an applied build.
+        Whether the libraries of a copy it replaces are taken back at once
+        (:func:`take_back_what_it_replaced`): all but an applied build. Its
+        dependency overlay goes either way.
     putting_back:
         ``True`` for a rollback's backup, the copy the store held: it goes
         back with a backend part even where this Curio refuses new ones.
@@ -252,7 +256,7 @@ def install_package_from_archive(
         ``replace=False``, or the package has a backend part where this
         Curio runs no package's server code (:func:`_staged_manifest`).
     """
-    with _open_archive(archive) as zf:
+    with contextlib.ExitStack() as overlay_held, _open_archive(archive) as zf:
         # Stage extraction in a tmp dir **outside** the user's package
         # store. Writing ``.py`` templates into ``<user>/packages/`` would
         # trigger Werkzeug's watchdog reloader mid-install and kill the
@@ -290,6 +294,8 @@ def install_package_from_archive(
                 json.dumps({"sha256": integrity}, indent=2, sort_keys=True),
                 encoding="utf-8",
             )
+            if replace and packages_backend_runtime.builds_an_overlay(manifest):
+                hold_the_overlay_for_its_new_copy(overlay_held, user_key, dir_name)
             # Replace and record under the store lock (memo dev/99), the one
             # the seeder swaps under: a reader never sees the package missing
             # between the rmtree and the move, and a seeding pass cannot decide
@@ -321,12 +327,13 @@ def install_package_from_archive(
         except Exception:
             shutil.rmtree(staging_root, ignore_errors=True)
             raise
-    # Every install pins its backend entry here, once its files land, the copy
-    # a rollback puts back among them: a handler's call checks its entry
-    # against the pin (memo dev/91), and a copy with no backend part clears an
-    # old one (``backend_runtime.record_entry_pin``).
-    packages_backend_runtime.record_entry_pin(user_key, result.manifest.dir_name)
-    if result.replaced_existing and take_back:  # once the store lock, a leaf the take-back takes, is let go
+        # Every install pins its backend entry here (step 7) once its files land, the copy a rollback puts
+        # back among them: a handler's call checks its entry against the pin (memo dev/91).
+        packages_backend_runtime.record_entry_pin(user_key, result.manifest.dir_name)
+        if result.replaced_existing:  # once the store lock, a leaf the take-backs take, is let go
+            take_back_the_overlay_it_replaced(user_key, result.manifest.dir_name)
+    # Once the overlay is let go: where node code imports from comes before it in the locks' order.
+    if result.replaced_existing and take_back:
         take_back_what_it_replaced(user_key, result.replaced_libraries)
     return result
 
@@ -396,13 +403,85 @@ def take_back_what_it_replaced(user_key: str, libraries) -> None:
     new version's. An applied build installs with ``take_back=False`` and
     calls this once it can no longer roll back
     (``builder/promotion.confirm_nodes_created``). The copy is replaced
-    already and the install stands, so a failure is logged, and the next
-    start gives way instead."""
+    already and the install stands, so a failure is logged: libraries whose
+    lock cannot be taken, or whose uninstall fails, go into the record of
+    what take-backs left, and the next start takes them back
+    (``libraries.take_back_what_was_left``, ``test_left_behind.py``)."""
     try:
         packages_libraries.take_back_after_a_removal(user_key, libraries)
     except Exception:  # noqa: BLE001 - the new copy is in place, and its install must stand
         log.warning("Could not take back the libraries %s of a copy an install replaced for %s",
                     sorted(libraries), user_key, exc_info=True)
+
+
+def take_back_the_overlay_it_replaced(user_key: str, dir_name: str) -> None:
+    """After an install replaced the copy of *dir_name* in *user_key*'s
+    store, or the seeder's refresh did (``seeding.seed_dev_packages``), take
+    back the dependency overlay that copy's install built
+    (``backend_runtime.take_back_overlay``), before the new version's
+    provision builds its own. A version whose handlers declare no libraries
+    builds none (``provisioning.provision_python_deps``), and its handlers
+    imported from the overlay of the version it replaced
+    (``test_user_node_envs.py``'s ``TestAnInstallOverACopyTakesBackItsOverlay``).
+
+    Every install over a copy takes it back at once, whatever path made
+    it: an Update, Import package with replace, the wizard's Save and
+    install, a model downloaded again, an applied build, whose own
+    provision then builds the new version's, and its rollback's put-back,
+    after which the version put back has no overlay until its next
+    provision builds it again, as after a failed rebuild
+    (``backend_runtime.build_overlay``). Where the new copy's provision
+    builds an overlay, the install holds it from before the swap until this
+    take-back (:func:`hold_the_overlay_for_its_new_copy`), so this
+    take-back never removes what that provision builds.
+
+    An overlay whose lock cannot be taken, or that cannot be removed, stays
+    in the record of what take-backs left: no handler's call imports from
+    it, a provision of the package builds it again, and the next start
+    takes it back (``backend_runtime.built_overlay``,
+    ``libraries.take_back_what_was_left``). The copy is replaced already and
+    the install stands, so a failure is logged."""
+    try:
+        packages_backend_runtime.take_back_overlay(user_key, dir_name)
+    except Exception:  # noqa: BLE001 - the new copy is in place, and its install must stand
+        log.warning("Could not take back the dependency overlay of the copy of %s an install replaced for %s",
+                    dir_name, user_key, exc_info=True)
+
+
+def hold_the_overlay_for_its_new_copy(held: contextlib.ExitStack, user_key: str, dir_name: str) -> None:
+    """Hold, in *held*, the dependency overlay of the account *user_key*'s
+    package *dir_name* as a build of it holds it (``pip_runner.holding_tree``),
+    for a copy of the package that goes in place of the store's and whose
+    provision builds an overlay (``backend_runtime.builds_an_overlay``): an
+    install over a copy (:func:`install_package_from_archive`) and the
+    seeder's refresh (``seeding.seed_dev_packages``) hold it from before the
+    swap until the take-back of the overlay the replaced copy's install
+    built (:func:`take_back_the_overlay_it_replaced`). A provision of the new
+    copy from another request once it is in place, which holds the overlay
+    from its check through its build (``provisioning.provision_python_deps``),
+    then checks and builds after that take-back, which does not remove what
+    it builds (``test_user_node_envs.py``'s
+    ``TestAnOverlayAProvisionOfTheNewCopyBuilds``).
+    A new copy whose provision builds no overlay needs no hold: no build of
+    it comes, and the take-back removes only what the replaced copy's
+    builds made.
+
+    The hold comes before the store lock in the locks' order, and after
+    where node code imports from, so the take-back of the replaced copy's
+    libraries (:func:`take_back_what_it_replaced`) comes once it is let go.
+    It is taken whether an overlay is there or not, making its lock's file,
+    which the new copy's provision makes anyway. When its lock cannot be
+    taken (an ``OSError``, as one where the lock's file opens), which is
+    logged, the copy goes in place without it: the take-back after the swap
+    meets the same lock, and the overlay stays in the record of what
+    take-backs left
+    (``test_an_update_whose_hold_cannot_be_taken_lands_and_leaves_the_old_overlay_in_the_record``)."""
+    overlay = packages_backend_runtime.overlay_dir_for(user_key, dir_name)
+    try:
+        held.enter_context(packages_pip_runner.holding_tree(overlay))
+    except OSError:
+        log.warning("Could not hold the dependency overlay of %s for account %s before its copy is replaced: its "
+                    "take-back tries again", dir_name, user_key, exc_info=True)
 
 
 def uninstall_package(user_key: str, dir_name: str) -> bool:
@@ -654,7 +733,7 @@ def _copy_from_catalog(user_key: str, dir_names: list[str], *, libraries: bool =
             import_errors.update(outcome.import_errors)
     except Exception:
         for dir_name in reversed(copied):
-            _take_back(user_key, dir_name)
+            _take_back(user_key, dir_name, libraries=libraries)
         raise
     return InstallOutcome(copied=bool(copied), installed=sorted(installed), import_errors=import_errors)
 
@@ -688,7 +767,7 @@ def _copy_one_from_catalog(user_key: str, dir_name: str, *, libraries: bool = Tr
         ) from exc
 
 
-def _take_back(user_key: str, dir_name: str) -> None:
+def _take_back(user_key: str, dir_name: str, *, libraries: bool = True) -> None:
     """Remove a copy an install made, with its backend residue and its seed
     record. Best-effort: a cleanup failure is logged, and the failure that
     asked for the cleanup is the one the caller raises. An overlay whose
@@ -696,15 +775,30 @@ def _take_back(user_key: str, dir_name: str) -> None:
     (``backend_runtime.remove_backend_residue``, ``test_user_node_envs.py``'s
     ``TestAnOverlayWhoseLockCannotBeTaken``). Where that overlay is one the
     add built for a package it copied before the one that failed, it stays
-    after the package's copy goes, until the add is tried again: a retry
-    that fails again takes it back, and one that lands keeps it as the
-    overlay of the package's new copy (``TestAnOverlayAnAddsTakeBackLeft``)."""
+    after the package's copy goes, in the record of what take-backs left
+    (``backend_runtime.take_back_overlay``): no handler's call imports from
+    it, a retry of the add builds it again and one that fails again takes
+    it back (``TestAnOverlayAnAddsTakeBackLeft``), and the next start takes
+    back one no retry came for (``test_left_behind.py``).
+
+    With *libraries*, when the add installed the copy's libraries, the copy
+    then gets what a removal gets: the libraries its install put where node
+    code imports from, read before its files go, are taken back when nothing
+    asks for them now, or written into that record when they cannot be
+    (``libraries.take_back_after_a_removal``, ``test_left_behind.py``'s
+    ``TestAnAddsTakeBackOfItsCopies``)."""
+    its_libraries = packages_libraries.node_libraries_of(user_key, dir_name) if libraries else set()
     try:
         shutil.rmtree(package_dir(user_key, dir_name), ignore_errors=True)
         packages_backend_runtime.remove_backend_residue(user_key, dir_name)
         seed_state.clear(user_key, dir_name)
     except Exception:  # noqa: BLE001
         log.warning("Failed to roll back %s after dep failure", dir_name, exc_info=True)
+    if its_libraries:
+        try:
+            packages_libraries.take_back_after_a_removal(user_key, its_libraries)
+        except Exception:  # noqa: BLE001 - the copy is gone, and the failure that asked for this is the one raised
+            log.warning("Could not take back the libraries of %s after its add failed", dir_name, exc_info=True)
 
 
 def install_to_store(user_key: str, dir_name: str) -> InstallOutcome:
@@ -817,8 +911,11 @@ def install_from_catalog(user_key: str, dir_name: str, *, replace: bool) -> tupl
     code imports from are taken back when nothing asks for them now, and a
     copy in the account's tree that the new version's ranges let the image's
     win over goes at once, not at the next start
-    (:func:`install_package_from_archive`, *take_back*). The caller installs
-    the new version's libraries after."""
+    (:func:`install_package_from_archive`, *take_back*). The dependency
+    overlay the replaced version's install built goes too
+    (:func:`take_back_the_overlay_it_replaced`). The caller installs the new
+    version's libraries after, and builds its overlay, none for handlers
+    that declare no libraries."""
     packages_provisioning.assert_may_install()
     src = packages_catalog_dir.catalog_root() / dir_name
     if not src.is_dir():
@@ -859,7 +956,9 @@ def remove_package(user_key: str, dir_name: str) -> None:
     package and its libraries stay for a later removal, which takes them
     back (``TestARemovalWhoseLibrariesCannotBeLocked``). A package the store
     does not hold answers 404 before either lock is taken, and leaves no
-    lock file of its overlay (``TestRemovingAPackageTheStoreDoesNotHold``)."""
+    lock file of its overlay (``TestRemovingAPackageTheStoreDoesNotHold``),
+    and neither does the removal of a package that has no overlay
+    (``TestARemovalOfAPackageWithNoOverlay``)."""
     if dir_name.startswith(f"{BUILTIN_PACKAGE_ID}@"):
         raise PackageServiceError(f"{BUILTIN_PACKAGE_ID} is built-in and cannot be uninstalled", 400)
     # Read before its files go.

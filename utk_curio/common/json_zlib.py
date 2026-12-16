@@ -2,8 +2,10 @@
 ``<id>.json.zlib``, read decompressed a part at a time up to a limit. Every
 read of such a file in the backend's process or the sandbox server's reads
 it through :func:`decompressed`, with :data:`MAX_JSON_BYTES`: the backend's
-(``file_meta.json_zlib_bytes``), the sandbox's (``parsers._held_json``), and
-the reads that write the zip of a dataset's parts (``sandbox/reads/kinds.py``).
+(``file_meta.json_zlib_bytes``), the sandbox's (``parsers._held_json``), the
+read of the runs' folders its rows name (``saved_rows.refs_in_json``, the
+read ``media.refs``), and the reads that write the zip of a dataset's parts
+(``sandbox/reads/kinds.py``).
 ``sandbox/tests/test_decompress_guard.py`` keeps every other decompression
 of the package to the few places it lists."""
 

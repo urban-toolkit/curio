@@ -196,7 +196,7 @@ class TestPerUserTreesChangeWhatRefCountingMeans:
     ):
         from utk_curio.backend.app.packages.infrastructure import backend_runtime
 
-        _, alice_token = user_and_token
+        alice, alice_token = user_and_token
         _make_user(db, "bob", "bob-token")
         client.post("/api/packages/libraries",
                     json={"kind": "python", "spec": "humanize"},
@@ -206,6 +206,9 @@ class TestPerUserTreesChangeWhatRefCountingMeans:
                     headers=_auth("bob-token"))
         pip_calls.clear()
         monkeypatch.setattr(backend_runtime, "per_user_node_envs", lambda: True)
+        # Alice's own tree, which her libraries go to under per-user trees: an
+        # account with none has nothing to take back (libs._no_libraries_there).
+        backend_runtime.make_user_node_overlay_dir(_user_key(alice))
         # Record at the service boundary: under per-user trees the removal goes
         # to the target uninstaller, never to the shared interpreter, so the
         # question is whether the route got past the ref-count gate at all.
@@ -214,7 +217,8 @@ class TestPerUserTreesChangeWhatRefCountingMeans:
         removed = []
         monkeypatch.setattr(
             libs, "uninstall_user_libraries",
-            lambda user_key, names: removed.extend((user_key, name) for name in names),
+            lambda user_key, names: removed.extend((user_key, name) for name in names)
+            or UninstallReport(removed=list(names), kept=[]),
         )
 
         resp = client.delete("/api/packages/libraries/python/humanize",
@@ -231,11 +235,14 @@ class TestPerUserTreesChangeWhatRefCountingMeans:
     ):
         from utk_curio.backend.app.packages.infrastructure import backend_runtime
 
-        _, token = user_and_token
+        user, token = user_and_token
         client.post("/api/packages/libraries",
                     json={"kind": "python", "spec": "humanize"},
                     headers=_auth(token))
         monkeypatch.setattr(backend_runtime, "per_user_node_envs", lambda: True)
+        # The account's own tree, so the Remove decides there
+        # (libs._no_libraries_there).
+        backend_runtime.make_user_node_overlay_dir(_user_key(user))
 
         def _boom(*a, **kw):
             raise AssertionError("listed_by_others asked under per-user trees")

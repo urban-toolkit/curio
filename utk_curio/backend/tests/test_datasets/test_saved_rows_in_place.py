@@ -291,6 +291,34 @@ def test_a_media_record_whose_read_ends_without_a_result_raises_and_keeps_the_la
     _raises_and_keeps_the_last_record(tmp_path, monkeypatch, raised)
 
 
+#: The refusals of a read that say nothing of the rows it was to read, by
+#: their code, as the sandbox's ``/read`` answers them: a file outside the
+#: folders it reads from, a link, a file it does not find, and a read it
+#: does not make. Each: its status and its words.
+REFUSED_FOR_NO_REASON_OF_THE_ROWS = {
+    "outside-the-read-folders": (403, "rows.json is not in a folder this sandbox reads from."),
+    "a-link": (403, "rows.json is a link, which a read does not follow."),
+    "not-found": (404, "rows.json is not there."),
+    "bad-read": (400, "a read of a saved output's media names its format"),
+}
+
+
+@pytest.mark.parametrize("code", list(REFUSED_FOR_NO_REASON_OF_THE_ROWS))
+def test_a_media_record_whose_read_is_refused_for_no_reason_of_the_rows_raises_and_keeps_the_last_record(
+    app, tmp_path, monkeypatch, code,
+):
+    """With isolation on, a saved output's rows whose read the sandbox
+    refuses with a status other than 422, which says nothing of them (a
+    file outside the folders it reads from, a link, a file it does not
+    find, a read it does not make), raise what the read raised, so the
+    install, copy or publish that asked fails; the record beside the rows
+    is left as it was."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    status, words = REFUSED_FOR_NO_REASON_OF_THE_ROWS[code]
+    _raises_and_keeps_the_last_record(tmp_path, monkeypatch, ReadRefused(status, code, words))
+
+
 def test_a_media_record_whose_rows_the_read_cannot_read_names_nothing_and_the_log_says_so(
     app, tmp_path, monkeypatch, caplog,
 ):

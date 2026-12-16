@@ -43,6 +43,7 @@ had silently vanished, and left one observed store holding a single file.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -489,17 +490,36 @@ def seed_dev_packages(*, user_key: str = "guest") -> list[str]:
 
     A refresh puts the catalog's version in place of a store copy, so once
     the pass has let the store lock go, the copies it replaced get what a
-    removal of them gets, as an install over a copy does
-    (``store_install.take_back_what_it_replaced``): the libraries their
-    installs put where node code imports from are taken back when nothing
-    asks for them now, and the account's tree gives way to the image. The
-    pass installs none of the new versions' libraries; the next start does.
-    A pass under ``CURIO_RESEED_PACKAGES``, which puts every package in place
+    removal of them gets, as an install over a copy does: the dependency
+    overlay each one's install built goes
+    (``store_install.take_back_the_overlay_it_replaced``), and the libraries
+    their installs put where node code imports from are taken back when
+    nothing asks for them now, and the account's tree gives way to the image
+    (``store_install.take_back_what_it_replaced``). The pass installs none
+    of the new versions' libraries, which the next start does, and builds
+    none of their overlays, which the next provision of the package does. A
+    pass under ``CURIO_RESEED_PACKAGES``, which puts every package in place
     again, takes none back.
+
+    A copy whose catalog version's provision builds a dependency overlay
+    (``backend_runtime.builds_an_overlay``) is refreshed in a pass of its
+    own, which holds that overlay from before the swap until the take-back
+    of the one the replaced copy's install built, as an install over a copy
+    holds it (``store_install.hold_the_overlay_for_its_new_copy``): the
+    hold comes before the store lock, so the first pass leaves the copy as
+    it is, and the pass of its own decides again under the lock
+    (:func:`_refresh_holding_its_overlay`).
     """
-    seeded, replaced_libraries = _seed_dev_packages_locked(user_key=user_key)
-    if replaced_libraries is not None:
-        packages_store_install.take_back_what_it_replaced(user_key, replaced_libraries)
+    seeded, replaced, held_back = _seed_dev_packages_locked(user_key=user_key)
+    for dir_name in sorted(replaced or {}):
+        packages_store_install.take_back_the_overlay_it_replaced(user_key, dir_name)
+    for dir_name in held_back:
+        more, again = _refresh_holding_its_overlay(user_key, dir_name)
+        seeded += more
+        if again is not None:
+            replaced = {**(replaced or {}), **again}
+    if replaced is not None:
+        packages_store_install.take_back_what_it_replaced(user_key, set().union(*replaced.values()))
     try:
         packages_model_downloads.upgrade_downloaded_models(user_key)
     except Exception:  # noqa: BLE001 - an old download's upgrade never blocks a read of the store
@@ -507,13 +527,34 @@ def seed_dev_packages(*, user_key: str = "guest") -> list[str]:
     return seeded
 
 
-def _seed_dev_packages_locked(*, user_key: str) -> tuple[list[str], set[str] | None]:
+def _refresh_holding_its_overlay(user_key: str, dir_name: str) -> tuple[list[str], dict[str, set[str]] | None]:
+    """The pass of its own of *dir_name*, a copy :func:`seed_dev_packages`'s
+    first pass left as it was, since its catalog version's provision builds
+    a dependency overlay: the overlay is held from before the swap until the
+    take-back of the one the replaced copy's install built
+    (``store_install.hold_the_overlay_for_its_new_copy``). The pass decides
+    again under the store lock, since the store may have changed since the
+    first. Answers the packages it seeded and the copy it replaced, as
+    :func:`_seed_locked` does."""
+    with contextlib.ExitStack() as held:
+        packages_store_install.hold_the_overlay_for_its_new_copy(held, user_key, dir_name)
+        seeded, replaced, _held_back = _seed_dev_packages_locked(user_key=user_key, only=dir_name)
+        if replaced is not None:
+            packages_store_install.take_back_the_overlay_it_replaced(user_key, dir_name)
+    return seeded, replaced
+
+
+def _seed_dev_packages_locked(
+    *, user_key: str, only: str | None = None,
+) -> tuple[list[str], dict[str, set[str]] | None, list[str]]:
     """Body of :func:`seed_dev_packages`. Plans the fixture reads unlocked,
-    then takes the per-user store lock for the store work itself. Answers
-    what :func:`_seed_locked` answers."""
+    then takes the per-user store lock for the store work itself. With
+    *only*, the pass of that package alone, whose dependency overlay the
+    caller holds (:func:`_refresh_holding_its_overlay`). Answers what
+    :func:`_seed_locked` answers."""
     src_root = packages_catalog_dir.catalog_root()
     if not src_root.is_dir():
-        return [], None
+        return [], None, []
 
     dest_base = user_packages_dir(user_key)
     dest_base.mkdir(parents=True, exist_ok=True)
@@ -538,9 +579,9 @@ def _seed_dev_packages_locked(*, user_key: str) -> tuple[list[str], set[str] | N
     installed_names = frozenset(
         p.name for p in dest_base.iterdir() if p.is_dir() and PACKAGE_DIR_RE.match(p.name)
     ) if dest_base.is_dir() else frozenset()
-    plan = _plan_seed(src_root, installed_names)
+    plan = _plan_seed(src_root, installed_names, only=only)
     with package_seed_lock(user_key):
-        return _seed_locked(user_key, dest_base, plan)
+        return _seed_locked(user_key, dest_base, plan, holding=only)
 
 
 class _SeedPlan:
@@ -558,7 +599,18 @@ class _SeedPlan:
         self.candidates = candidates
 
 
-def _plan_seed(src_root: Path, installed_names: frozenset[str] = frozenset()) -> _SeedPlan:
+def _builds_an_overlay(src: Path) -> bool:
+    """Whether a provision of *src*, a catalog copy, builds its package a
+    dependency overlay (``backend_runtime.builds_an_overlay``); not of a
+    copy whose manifest does not read, whose provision builds nothing."""
+    try:
+        return packages_backend_runtime.builds_an_overlay(load_package_manifest(src))
+    except (ManifestError, OSError, ValueError):
+        return False
+
+
+def _plan_seed(src_root: Path, installed_names: frozenset[str] = frozenset(), *,
+               only: str | None = None) -> _SeedPlan:
     # The built-in package ships with every Curio install. We seed exactly the
     # latest installed major and clean up any older `curio.builtin@<X>` copies
     # the user may still have from a previous version. Tombstones don't apply
@@ -593,24 +645,35 @@ def _plan_seed(src_root: Path, installed_names: frozenset[str] = frozenset()) ->
             continue
         if src.name not in keep_names:
             continue
+        if only is not None and src.name != only:
+            continue
         candidates.append((src, _max_mtime(src)))
     return _SeedPlan(keep_builtin_name, candidates)
 
 
-def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[str], set[str] | None]:
+def _seed_locked(
+    user_key: str, dest_base: Path, plan: _SeedPlan, *, holding: str | None = None,
+) -> tuple[list[str], dict[str, set[str]] | None, list[str]]:
     """One seeding pass over the user's STORE, holding the per-user seed lock.
 
-    Everything about the fixture catalog arrived in *plan*; nothing in here
-    reads outside ``dest_base``, the seed-state marker and the account's
-    backend entry pins, which each swap records
-    (``backend_runtime.record_entry_pin``).
+    Everything about the fixture catalog arrived in *plan* but the catalog
+    copies of the packages the store holds, which a refresh decision hashes
+    (:func:`_refresh_decision`) and whose manifest a refresh reads
+    (:func:`_builds_an_overlay`); nothing else in here reads outside
+    ``dest_base``, the seed-state marker and the account's backend entry
+    pins, which each swap records (``backend_runtime.record_entry_pin``).
 
     Answers the packages seeded or refreshed, and, when it replaced a copy
-    the store held (unless ``CURIO_RESEED_PACKAGES`` forced the pass), the
-    libraries those copies' installs put where node code imports from
-    (``libraries.node_libraries_of``), read before their files go, for
-    :func:`seed_dev_packages` to take back once the lock is let go; else
-    None.
+    the store held (unless ``CURIO_RESEED_PACKAGES`` forced the pass), each
+    copy it replaced by its dirName, with the libraries its install put
+    where node code imports from (``libraries.node_libraries_of``), read
+    before its files go, for :func:`seed_dev_packages` to take back, with
+    the copy's dependency overlay, once the lock is let go; else None. And
+    the copies it left as they were, which it would have replaced, whose
+    catalog copy's provision builds a dependency overlay
+    (:func:`_builds_an_overlay`), but *holding*, the one whose overlay the
+    caller holds: their refresh holds that overlay, a lock that comes before
+    this one (:func:`_refresh_holding_its_overlay`).
     """
     _sweep_seed_staging(dest_base)
 
@@ -632,7 +695,8 @@ def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[
                 log.warning("Failed to prune old builtin %s: %s", old, exc)
 
     seeded: list[str] = []
-    replaced_libraries: set[str] | None = None
+    replaced: dict[str, set[str]] | None = None
+    held_back: list[str] = []
     for src, fixture_mtime in plan.candidates:
         dest = dest_base / src.name
         record = records.get(src.name)
@@ -705,6 +769,11 @@ def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[
         # A copy this swap replaces: what its install put where node code
         # imports from, read before its files go.
         replaces = dest.exists() and not force
+        if replaces and src.name != holding and _builds_an_overlay(src):
+            # Its refresh holds the copy's dependency overlay from before the
+            # swap, a lock that comes before this one: a pass of its own.
+            held_back.append(src.name)
+            continue
         its_libraries = packages_libraries.node_libraries_of(user_key, src.name) if replaces else set()
         if not _swap_in_package(src, dest, dest_base):
             continue
@@ -713,7 +782,7 @@ def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[
         # under the store lock, the pins' own lock takes none beneath it.
         packages_backend_runtime.record_entry_pin(user_key, src.name)
         if replaces:
-            replaced_libraries = (replaced_libraries or set()) | its_libraries
+            replaced = {**(replaced or {}), src.name: set(its_libraries)}
         swapped = _integrity_map(dest)
         seed_state.mark_seeded(
             user_key, src.name, fixture_mtime,
@@ -721,7 +790,7 @@ def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[
         )
         seeded.append(src.name)
         log.info("Seeded dev package %s into %s (%s)", src.name, dest_base, reason)
-    return seeded, replaced_libraries
+    return seeded, replaced, held_back
 
 
 def ensure_user_packages_initialized(user_key: str) -> None:

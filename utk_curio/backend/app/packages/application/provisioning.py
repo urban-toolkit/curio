@@ -128,8 +128,9 @@ def _declared_import_failures(
     # No handler imports the overlay where this Curio runs no package's
     # server code, so it is not asked about there.
     if destination in ("overlay", "both") and packages_server_code.runs_here():
-        overlay = packages_backend_runtime.overlay_dir_for(user_key, dir_name)
-        if overlay.is_dir():
+        # An overlay a removal's take-back left is no copy's: not built.
+        overlay = packages_backend_runtime.built_overlay(user_key, dir_name)
+        if overlay is not None:
             failures.update(_import_failures_or_silence(deps, overlay_dir=overlay, account=user_key))
         else:
             # An overlay that was never built is a REPORTABLE failure, not a
@@ -188,9 +189,13 @@ def _overlay_import_failures(user_key: str, dir_name: str, deps):
 
     A probe that cannot run answers ``{}``: the overlay is left alone, and the
     diagnostic's own failure does not turn into destructive action.
+
+    An overlay a removal's take-back left (``repositories/left_behind.py``)
+    answers ``None`` too: it is no copy's, so it is built again
+    (``backend_runtime.built_overlay``).
     """
-    overlay = packages_backend_runtime.overlay_dir_for(user_key, dir_name)
-    if not overlay.is_dir():
+    overlay = packages_backend_runtime.built_overlay(user_key, dir_name)
+    if overlay is None:
         return None
     return _import_failures_or_silence(deps, overlay_dir=overlay, account=user_key)
 
@@ -379,6 +384,20 @@ def provision_python_deps(user_key: str, dir_name: str, manifest) -> InstallOutc
     and cannot be imported is NOT a failure here: the package installed fine,
     the environment is broken, and the repair (a matching GDAL, a conda-forge
     build) is the user's. Report, do not undo.
+
+    A package's dependency overlay is held from the check of it through its
+    build, as a build holds it
+    (``backend_runtime.holding_the_overlay_to_build``), and let go before
+    where node code imports from, which comes before it in the locks'
+    order. An install over a copy holds it from before the swap until it
+    takes back the replaced copy's overlay
+    (``store_install.hold_the_overlay_for_its_new_copy``), so a provision of
+    the new copy in between checks once that take-back is done and builds
+    the overlay it removed, rather than finding the replaced copy's and
+    building none (``test_user_node_envs.py``'s
+    ``TestAnOverlayAProvisionOfTheNewCopyBuilds``). An ``OSError`` of taking
+    its lock fails the provision as it fails a build,
+    :class:`~.pip_runner.PipInstallError`.
     """
     py_deps = dict(manifest.python_deps or {})
     if not py_deps:
@@ -398,10 +417,15 @@ def provision_python_deps(user_key: str, dir_name: str, manifest) -> InstallOutc
         # and rebuilding there deletes a working overlay and re-runs pip over
         # the network. Offline that is not merely slow: the wipe happens first,
         # so a failed rebuild leaves the package with no overlay at all.
-        verdict = _overlay_import_failures(user_key, dir_name, py_deps)
-        if verdict is None or verdict:
-            packages_backend_runtime.build_overlay(user_key, dir_name, py_deps)
-            verdict = _overlay_import_failures(user_key, dir_name, py_deps) or {}
+        # The check and the build hold the overlay as a build does, and let it
+        # go before where node code imports from, which comes first in the
+        # locks' order: a check outside the hold could find the overlay of a
+        # copy an install is replacing, which that install then takes back.
+        with packages_backend_runtime.holding_the_overlay_to_build(user_key, dir_name):
+            verdict = _overlay_import_failures(user_key, dir_name, py_deps)
+            if verdict is None or verdict:
+                packages_backend_runtime.build_overlay(user_key, dir_name, py_deps)
+                verdict = _overlay_import_failures(user_key, dir_name, py_deps) or {}
         failures.update(verdict)
     if destination in ("host", "both"):
         # "host" names the environment NODE code runs in, and #332 moved where

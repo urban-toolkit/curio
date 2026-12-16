@@ -321,8 +321,11 @@ def not_copied_words(error: BaseException) -> str | None:
 def copy_folder(source, target, name: str, *, copy_function=None, ignore=None, manifest=None) -> None:
     """Copy the dataset folder *source* to *target*, which is not there yet,
     whole or not at all: each file by *copy_function*, ``shutil.copy2`` by
-    default, what *ignore* names left out (``shutil.copytree``), then, when
-    *manifest* is given, that manifest written in the copy
+    default, what *ignore* names left out (``shutil.copytree``), and the
+    files an install under way works on there, under names of their own, too
+    (``take_back.working_file``,
+    ``test_a_copy_made_while_an_install_is_under_way_leaves_out_the_files_it_works_on``),
+    then, when *manifest* is given, that manifest written in the copy
     (``write_manifest``). A copy that cannot finish, for any reason, removes
     what it made of *target* and raises :class:`FilesNotCopied`, naming the
     dataset *name*, with the reason of the first ``OSError`` that stopped it:
@@ -332,6 +335,7 @@ def copy_folder(source, target, name: str, *, copy_function=None, ignore=None, m
     would take more than ``manifest.MAX_DATASET_MANIFEST_BYTES`` is refused
     so, with 400 and the cap's words (``manifest.ManifestTooLarge``)."""
     from utk_curio.backend.app.datasets.domain.manifest import write_manifest
+    from utk_curio.backend.app.datasets.install.take_back import working_file
 
     copy = copy_function or shutil.copy2
     first: list[OSError] = []
@@ -343,9 +347,13 @@ def copy_folder(source, target, name: str, *, copy_function=None, ignore=None, m
             first.append(error)
             raise
 
+    def left_out(folder, names):
+        named = set(ignore(folder, names)) if ignore is not None else set()
+        return named | {name for name in names if working_file(name)}
+
     there = os.path.lexists(target)
     try:
-        shutil.copytree(source, target, copy_function=copy_one, ignore=ignore)
+        shutil.copytree(source, target, copy_function=copy_one, ignore=left_out)
         if manifest is not None:
             write_manifest(manifest, Path(target))
     except Exception as error:

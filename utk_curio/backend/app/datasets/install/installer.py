@@ -154,7 +154,8 @@ def write_whole(target: Path, write: Callable[[Path], object], *, make_folder: b
 #: one set the app's last handler reads too (``extensions.DISK_NOT_WRITTEN_NOW``).
 #: The Install of an output whose install one stops answers 503, in words
 #: that say why (``CatalogMutations.install_dataset``), and the install keeps
-#: nothing (:func:`_taken_back_if_it_fails`).
+#: nothing (``take_back.taken_back_if_it_fails``; :func:`_taken_back_if_it_fails`
+#: where it keeps the output the folder holds).
 NOT_WRITTEN_NOW = DISK_NOT_WRITTEN_NOW
 
 
@@ -872,7 +873,10 @@ def install_computed_file_for_node(
     keeping a stable dataset identity across multiple executions. A new
     output takes the place of the one the folder holds, so the latest
     execution's file is always reflected; it goes in beside the old one,
-    which goes only once the manifest names the new one. The output the
+    which goes only once the manifest names the new one, and an install that
+    fails before then takes back what it wrote that the folder did not hold,
+    a data file of the old one's name among it, written under a name of its
+    own until then (``take_back.taken_back_if_it_fails``). The output the
     folder already holds, the same data file byte
     for byte, is not written again (:func:`keep_installed_output`), and
     writing it again keeps the dataset's dates (:func:`_computed_dates`).
@@ -906,8 +910,13 @@ def install_computed_file_for_node(
 
     An install that fails, a write that no room or an input or output error
     stops among the reasons, keeps nothing: what it wrote that the folder
-    did not hold goes (:func:`_taken_back_if_it_fails`), and the Install
-    answers 503 in words where a write stopped so (:data:`NOT_WRITTEN_NOW`).
+    did not hold goes, the mark that its count is owed among it, and what it
+    replaced is put back (``take_back.taken_back_if_it_fails``), and the
+    Install answers 503 in words where a write stopped so
+    (:data:`NOT_WRITTEN_NOW`). Over an output of the same file name, whose
+    counts the folder holds, the mark is written over them, and it stays
+    when the install fails: the store's listing then counts that output's
+    file again.
     """
     if not dataflow_id:
         raise InstallerError(
@@ -970,27 +979,48 @@ def install_computed_file_for_node(
     _refuse_a_large_manifest(manifest_obj, "computed dataset")
 
     from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.datasets.install.take_back import taken_back_if_it_fails
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
     # A new output goes in beside the one the folder holds, the manifest then
     # names it, and only then do the old output's files go. A reader, which
-    # takes no lock, finds the whole old output or the whole new one, and an
-    # install that fails leaves the old one as it was and keeps nothing of
-    # the new one.
+    # takes no lock, finds the whole old output or the whole new one but
+    # while files of the old output's names move into place, one at a time,
+    # and an install that fails before the manifest names the new one takes
+    # back what it wrote that the folder did not hold (``take_back``,
+    # test_an_install_refused_as_its_rows_cannot_be_read_takes_back_what_it_wrote).
+    # A data file of the old output's name is written under a name of its
+    # own, with its sidecar, and moved over the old one's once the manifest
+    # names the new output (``take_back.Written.beside``,
+    # test_an_install_that_fails_at_each_step_keeps_the_old_output_of_its_name_as_it_was),
+    # and its record goes into place last, so no look opens anything of an
+    # install that fails as it writes or moves its files
+    # (``take_back.Written.held_back``,
+    # test_a_look_while_an_install_is_under_way_opens_nothing_of_it).
     with output_install_lock(dest):
         data_path = dest / data_file
-        with _taken_back_if_it_fails(dest, data_path):
+        with taken_back_if_it_fails(dest) as written:
+            target = written.beside(data_path, _decode_sidecar_path)
             if source_path is not None:
-                write_whole(data_path, lambda partial: _link_or_copy(source_path, partial))
+                write_whole(target, lambda partial: _link_or_copy(source_path, partial))
             else:
-                write_whole(data_path, lambda partial: partial.write_bytes(file_bytes))
-            write_decode_sidecar(data_path, decode_sidecar)
+                write_whole(target, lambda partial: partial.write_bytes(file_bytes))
+            written.note(_decode_sidecar_path(target))
+            write_decode_sidecar(target, decode_sidecar)
             # Read with its decode sidecar, which names its columns of JSON,
             # for the account whose runs wrote the output.
-            media_records.write_record(data_path, account=read_account(user_key))
+            record = written.held_back(media_records.record_path(data_path))
+            written.open_once_done(
+                data_path, media_records.write_record(target, account=read_account(user_key), at=record),
+            )
             if owe_count and _owes_a_count(manifest_obj):
+                # Kept beside the data file's name before the manifest names
+                # it; one the folder did not hold is taken back with what the
+                # install wrote when it fails.
+                written.note(meta_path(data_path))
                 mark_count_owed(data_path, strict=True)
+
             replace_manifest(manifest_obj, dest)
         try:
             manifest = load_dataset_manifest(dest)
@@ -1020,17 +1050,29 @@ def install_computed_file(
     naming convention so computed datasets are visually distinct from user-uploaded
     imports.  The *node_id* is stored in the manifest tags for provenance.
 
+    As a node's install (:func:`install_computed_file_for_node`), it writes
+    *decode_sidecar*, the text of the data file's ``.decode.json``, beside
+    it, and records the runs' folders its rows name, read with that sidecar
+    (``media_records``), a record held back until every other file is in
+    place and the runs' folders it names opened once the install has
+    succeeded (``take_back.taken_back_if_it_fails``): rows that cannot be
+    read now refuse the install, 503, and an install that fails keeps
+    nothing: the folder it made goes
+    (``test_an_output_that_names_no_node_is_installed_with_its_record``).
+    The same rows added again with another decode sidecar go in over the
+    output the folder holds, in place, as a node's new output does: each old
+    file stays until its new one moves in, so a reader finds the dataset at
+    every step, and an add that fails puts each one back
+    (``test_an_output_that_names_no_node_added_again_with_another_decode_sidecar_is_there_at_every_step``,
+    ``test_an_output_that_names_no_node_added_again_with_another_decode_sidecar_that_fails_keeps_the_old_one_whole``).
     The folder is looked at and written under its install lock
-    (:func:`output_install_lock`), as a node's output's is
-    (:func:`install_computed_file_for_node`), the data file's decode sidecar
-    *decode_sidecar* with it (:func:`write_decode_sidecar`), so no action
-    that takes the lock, a delete of the dataset among them, comes between.
-    With *owe_count*, as the Install of an output asks, it keeps that the
-    count of the file the folder holds is owed, under that lock, as a node's
-    output's install does. An install that fails keeps nothing, as a node's
-    output's does: the folder it made goes (:func:`_taken_back_if_it_fails`).
-    A name that is not one safe segment and a manifest past its cap are
-    refused before the lock is taken, whatever the folder holds, so a
+    (:func:`output_install_lock`), as a node's output's is, so two adds of
+    the same rows do not interleave, and no action that takes the lock, a
+    delete of the dataset among them, comes between. With *owe_count*, as
+    the Install of an output asks, it keeps that the count of the file the
+    folder holds is owed, under that lock, as a node's output's install
+    does. A name that is not one safe segment and a manifest past its cap
+    are refused before the lock is taken, whatever the folder holds, so a
     refused install makes no lock's file in the store.
 
     .. deprecated::
@@ -1048,6 +1090,7 @@ def install_computed_file(
     # refuses them before it takes that lock: a refused install leaves the
     # store as it was, with no lock's file made in it.
     safe_filename = _validate_store_filename(safe_filename)
+    data_path = dest / "data" / safe_filename
     now = _dated_now()
     display_title = title or title_from_filename(safe_filename)
     manifest_obj = DatasetManifest(
@@ -1072,42 +1115,72 @@ def install_computed_file(
 
     with output_install_lock(dest):
         # Fast path: already fully installed and no replacement requested.
+        held = None
         if dest.exists() and not replace:
             try:
                 manifest = load_dataset_manifest(dest)
                 if (dest / manifest.data_file).is_file():
-                    if owe_count and _owes_a_count(manifest):
-                        mark_count_owed(dest / manifest.data_file, strict=True)
-                    return _index(
-                        user_key,
-                        InstallResult(manifest=manifest, dest=dest, replaced=False),
-                    )
+                    held = manifest
             except ManifestError:
-                # Corrupt or incomplete prior install; remove and reinstall below.
                 logger.debug(
                     "Corrupt or incomplete prior install at %s; reinstalling",
                     dest,
                     exc_info=True,
                 )
-            shutil.rmtree(dest, ignore_errors=True)
+            if held is None:
+                # Corrupt or incomplete prior install, which holds no output a
+                # reader finds: remove it and reinstall below.
+                shutil.rmtree(dest, ignore_errors=True)
+        if held is not None and (
+            decode_sidecar is None or decode_sidecar_beside(dest / held.data_file) == decode_sidecar
+        ):
+            if owe_count and _owes_a_count(held):
+                mark_count_owed(dest / held.data_file, strict=True)
+            result = InstallResult(manifest=held, dest=dest, replaced=False)
+        else:
+            from utk_curio.backend.app.datasets.install import media_records
+            from utk_curio.backend.app.datasets.install.take_back import taken_back_if_it_fails
+            from utk_curio.backend.app.discovery.application.exec_collections import read_account
+            from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
-        data_path = dest / "data" / safe_filename
-        with _taken_back_if_it_fails(dest, data_path):
-            dest.mkdir(parents=True, exist_ok=True)
-            (dest / "data").mkdir(exist_ok=True)
-            data_path.write_bytes(file_bytes)
-            write_decode_sidecar(data_path, decode_sidecar)
-            if owe_count and _owes_a_count(manifest_obj):
-                mark_count_owed(data_path, strict=True)
-            write_manifest(manifest_obj, dest)
+            # An add that brings another decode sidecar installs the output
+            # again, with the record of the runs' folders its rows name read
+            # with that sidecar
+            # (test_an_output_that_names_no_node_added_again_with_another_decode_sidecar_goes_in_with_it),
+            # beside the one the folder holds, as a node's new output goes in
+            # (install_computed_file_for_node): a file of a name the folder
+            # holds is written under a name of its own and moved over the old
+            # one once the manifest, replaced whole, names the new output, and
+            # an add that fails puts back each old file it moved over.
+            with taken_back_if_it_fails(dest) as written:
+                target = written.beside(data_path, _decode_sidecar_path)
+                write_whole(target, lambda partial: partial.write_bytes(file_bytes))
+                written.note(_decode_sidecar_path(target))
+                write_decode_sidecar(target, decode_sidecar)
+                # Read with its decode sidecar, which names its columns of JSON,
+                # for the account whose runs wrote the output.
+                record = written.held_back(media_records.record_path(data_path))
+                written.open_once_done(
+                    data_path, media_records.write_record(target, account=read_account(user_key), at=record),
+                )
+                if owe_count and _owes_a_count(manifest_obj):
+                    # Kept beside the data file's name before the manifest
+                    # names it, as a node's output's install keeps it.
+                    written.note(meta_path(data_path))
+                    mark_count_owed(data_path, strict=True)
+                replace_manifest(manifest_obj, dest)
 
-        try:
-            manifest = load_dataset_manifest(dest)
-        except ManifestError as exc:
-            shutil.rmtree(dest, ignore_errors=True)
-            raise InstallerError(f"Failed to create computed dataset manifest: {exc}") from exc
+            try:
+                manifest = load_dataset_manifest(dest)
+            except ManifestError as exc:
+                shutil.rmtree(dest, ignore_errors=True)
+                raise InstallerError(f"Failed to create computed dataset manifest: {exc}") from exc
+            # What the output the folder held left under other names goes once
+            # the manifest names the new one.
+            drop_other_files(dest, [data_path, *files_read_beside(data_path)])
+            result = InstallResult(manifest=manifest, dest=dest, replaced=True)
 
-    return _index(user_key, InstallResult(manifest=manifest, dest=dest, replaced=True))
+    return _index(user_key, result)
 
 
 def install_imported_file(

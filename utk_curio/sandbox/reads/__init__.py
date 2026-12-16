@@ -109,7 +109,9 @@ class ReadRefused(Exception):
     value, or, for a read that ran out of memory as it read a dataset's
     file, or that met ``ENOMEM`` raised with its number, or whose kind ran
     out of memory otherwise, :data:`OUT_OF_MEMORY`
-    (``kinds._the_files_own_answer``, :func:`refusal_of`)."""
+    (``kinds._the_files_own_answer``, :func:`refusal_of`), or, for a read
+    that met another error with its number as it read a dataset's file,
+    :data:`ERROR_NUMBER` (``kinds._the_files_own_answer``)."""
 
     def __init__(self, status: int, code: str, message: str, meta=None):
         super().__init__(message)
@@ -125,6 +127,14 @@ class ReadRefused(Exception):
 #: :func:`refusal_of`), by which the backend tells it from another read
 #: that cannot be made now (``backend/app/reads.ran_out_of_memory``).
 OUT_OF_MEMORY = "outOfMemory"
+
+#: The key of the ``meta`` of the refusal of a read that met an error with
+#: its number as it read a dataset's file (an ``OSError``'s: an input or
+#: output error, a permission, a stale handle), refused 422 ``unreadable``
+#: as the file's own: that number, ``{"errorNumber": 5}``
+#: (``kinds._the_files_own_answer``), by which the backend tells it from a
+#: file that does not read as its format (``backend/app/reads.error_number``).
+ERROR_NUMBER = "errorNumber"
 
 #: The words of the refusal of a read whose kind ran out of memory as it ran,
 #: past what a read may use (:func:`refusal_of`).

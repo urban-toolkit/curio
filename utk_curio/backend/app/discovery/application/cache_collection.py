@@ -136,9 +136,9 @@ def cached_file(user_key: str, dataset_id: str, file_id: str, ext: str) -> Path 
 def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
     """How many of a collection's files are on this machine, and their bytes:
     the regular files of its folder, read by descriptor without following a
-    link (``media_dirs.media_folder``), one entry at a time
-    (``exec_folders.statuses``), a file still being fetched (a ``.part``)
-    left out. Both are 0 when the folder is not there, or is not reached
+    link (``media_dirs.media_folder``), one entry at a time through a sweep
+    (``exec_folders.Sweep.statuses``), a file still being fetched (a
+    ``.part``) left out. Both are 0 when the folder is not there, or is not reached
     without following a link. Of a folder that holds more than
     :data:`CACHED_ENTRIES` entries, the files among the first
     :data:`CACHED_ENTRIES` entries read count. While the account's folder is
@@ -152,7 +152,7 @@ def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
     cache it then offers skips each file it finds cached (:func:`_cache`).
     Both are 0 too when an open on the way fails for another reason,
     refused among them, and a file whose details cannot be read is left out
-    (``exec_folders.statuses``): a count that errs toward files not cached.
+    (``exec_folders.Sweep.statuses``): a count that errs toward files not cached.
     A cache the panel then offers looks at each file itself, and fetches
     none while its open of the folder is refused (:func:`reaching`) or the
     size of the account's cached files cannot be read whole
@@ -169,8 +169,9 @@ def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
     except (OSError, ValueError):  # no folder of its cached files
         return 0, 0
     count = total = 0
+    sweep = exec_folders.Sweep()
     with folder:
-        for name, status in exec_folders.statuses(folder, budget=[CACHED_ENTRIES]):
+        for name, status in sweep.statuses(folder, budget=[CACHED_ENTRIES]):
             if stat.S_ISREG(status.st_mode) and not name.endswith(".part"):
                 count += 1
                 total += status.st_size
@@ -180,7 +181,8 @@ def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
 def used_bytes(user_key: str) -> int | None:
     """What this account's cached files take: the regular files below its
     media folder's ``objects``, read by descriptor without following a link
-    (``exec_folders.walk``). A file still being fetched (a ``.part``) counts
+    through a sweep (``exec_folders.Sweep.walked``), from the folder this
+    request opens. A file still being fetched (a ``.part``) counts
     in its cache's pending bytes instead (:func:`check_room`). None when
     they hold more than :data:`CACHED_ENTRIES` entries, the most it reads,
     or a folder more than ``exec_folders.DEPTH`` folders deep. A folder
@@ -193,9 +195,9 @@ def used_bytes(user_key: str) -> int | None:
     link. ``objects`` or a folder on the way to it that cannot be opened for
     another reason, a folder below it that cannot be opened, ``objects`` or a
     folder below it that cannot be listed, and a file below it whose details
-    cannot be read (``exec_folders.walk``'s *unread*) are refused with 503
-    too, in words that name no folder (:class:`FolderNotOpenedNow`), rather
-    than left out of the size
+    cannot be read (what the sweep counts, ``exec_folders.Sweep.unread``) are
+    refused with 503 too, in words that name no folder
+    (:class:`FolderNotOpenedNow`), rather than left out of the size
     (``test_a_cache_whose_folder_or_file_cannot_be_read_takes_no_more_files``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
@@ -208,15 +210,15 @@ def used_bytes(user_key: str) -> int | None:
     except OSError as exc:  # a folder that cannot be opened: their size is not known
         raise FolderNotOpenedNow(f"{refused}: {exc.strerror or 'a folder of them cannot be opened'}") from exc
     budget = [CACHED_ENTRIES]
-    unread = [0]
+    sweep = exec_folders.Sweep()
     total = 0
     with objects:
-        for names, status in exec_folders.walk(objects, budget=budget, too_deep_spends=True, unread=unread):
+        for names, status in sweep.walked(objects, budget=budget, too_deep_spends=True):
             if stat.S_ISREG(status.st_mode) and not names[-1].endswith(".part"):
                 total += status.st_size
     if budget[0] < 0:
         return None
-    if unread[0]:
+    if sweep.unread[0]:
         raise FolderNotOpenedNow(f"{refused}: a folder or a file among them cannot be read")
     return total
 
@@ -349,7 +351,10 @@ def cache(
     handed it over, nothing is fetched, and it raises
     :class:`FolderBeingHandedOver`, in words that say so; and so, with
     :class:`FolderNotOpenedNow`, while an open on the way to the folder
-    cannot be made now (:func:`reaching`).
+    cannot be made now (:func:`reaching`). A cached file it cannot read
+    stays as found, and once the others are cached it raises
+    :class:`FolderNotOpenedNow`, in words that say how many it left
+    (:func:`_cache`).
     """
     from utk_curio.backend.app.discovery.application import bucket_mount_sources
 
@@ -373,7 +378,23 @@ def cache(
 
 
 def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe) -> dict[str, Any]:
+    """:func:`cache`'s fetch, holding the collection's claim and its lock.
+
+    The collection's folder is opened as the cache starts, answered as
+    :func:`reaching` says; what is in it is read, looked up and removed
+    through a sweep (``exec_folders.Sweep``). A file it cannot look up is
+    neither fetched nor replaced, and the cache goes on to the next; once the
+    others are cached and their details read, it raises
+    :class:`FolderNotOpenedNow` (503), in words that say how many it left
+    (``test_a_cache_leaves_a_cached_file_it_cannot_read_as_found``). A file
+    whose details cannot be read either, as a refused file's cannot, leaves
+    the size of the account's cached files not known, and the cache fetches
+    none (:func:`check_room`). What a cache that never ended left half
+    fetched, when it cannot be read or removed, stops it with 503 before any
+    fetch (:func:`_drop_parts`,
+    ``test_a_cache_that_cannot_remove_what_an_earlier_cache_left_fetches_none_of_its_files``)."""
     from utk_curio.backend.app.discovery.application.storage_acquire import Cancelled
+    from utk_curio.sandbox.isolation import exec_folders
 
     if provider.local_path is None or getattr(provider, "type", "") == "folder":
         raise CapabilityUnsupported("this collection's files are already on this machine")
@@ -385,12 +406,21 @@ def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe)
     # put in place, by descriptor, following no link.
     with reaching(user_key, "These files cannot be cached now"):
         target = media_dirs.media_folder(user_key, "objects", dataset["id"], create=True)
+    sweep = exec_folders.Sweep()
     with target:
-        _drop_parts(target)
+        _drop_parts(sweep, target)
+        if sweep.unread[0]:
+            raise FolderNotOpenedNow(
+                "These files cannot be cached now: what an earlier cache left half fetched cannot be read or removed"
+            )
         todo = []
+        left = 0
         for row in index[["file_id", "relpath", "ext", "bytes"]].itertuples(index=False):
-            existing = target.stat_entry(cached_name(row.file_id, row.ext))
-            if existing is not None and stat.S_ISREG(existing.st_mode) and existing.st_size == int(row.bytes):
+            existing = sweep.status(target, cached_name(row.file_id, row.ext))
+            if existing is exec_folders.NOT_READ:
+                left += 1
+                continue  # not read: neither fetched nor replaced, for a later cache
+            if existing and stat.S_ISREG(existing.st_mode) and existing.st_size == int(row.bytes):
                 continue
             todo.append(row)
         check_sizes(todo)
@@ -420,7 +450,7 @@ def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe)
                     landed = True
                 finally:
                     if not landed:
-                        target.remove(part)
+                        sweep.removed(target, part)
                 done_bytes += int(row.bytes)
                 if items is not None:
                     items(count, len(todo))
@@ -429,6 +459,12 @@ def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe)
         finally:
             # What landed is read even when the cache stops partway.
             _read_cached_details(user_key, dataset, describe)
+    if left:
+        files = "1 file" if left == 1 else f"{left:,} files"
+        raise FolderNotOpenedNow(
+            f"These files cannot all be cached now: {files} could not be read and stayed as found; "
+            f"the others are on this machine"
+        )
     return {"cached": len(todo), "bytes": done_bytes, "total": len(index)}
 
 
@@ -612,14 +648,16 @@ def _give_back(user_key: str, key: str) -> None:
             _keep(user_key, reserved)
 
 
-def _drop_parts(folder) -> None:
+def _drop_parts(sweep, folder) -> None:
     """Remove what a cache that never ended left half fetched in the
-    collection's folder *folder*, open by descriptor. Called holding the
-    collection's claim and its lock, so no cache in any process is writing
-    one."""
-    for entry in folder.entries():
-        if entry.name.endswith(".part"):
-            folder.remove(entry.name)
+    collection's folder *folder*, open by descriptor, through *sweep*
+    (``exec_folders.Sweep``): the folder read one entry at a time, then each
+    such file removed by its name. What it cannot list or remove counts in
+    *sweep*. Called holding the collection's claim and its lock, so no cache
+    in any process is writing one."""
+    parts = [entry.name for entry in sweep.listed(folder) if entry.name.endswith(".part")]
+    for name in parts:
+        sweep.removed(folder, name)
 
 
 def _open_part(folder, name: str, relpath: str):
@@ -679,10 +717,13 @@ def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) 
     cache writes (:func:`details_index`) lacks, those an earlier cache copied
     among them, and write them into it. Each cached file that is whole, a
     regular file of the collection's folder looked up by descriptor without
-    following a link (:func:`_whole`), is read by the read
+    following a link through a sweep (:func:`_whole`), is read by the read
     ``collection.probe``, a batch at a time, from the file the read takes
-    open (``index_collection.described``); one that is not there, not whole
-    or not opened so is left for a later cache. A file whose read ended
+    open (``index_collection.described``); one that is not there, not whole,
+    not looked up or not opened so is left for a later cache, and the others
+    are read
+    (``test_the_details_of_the_other_cached_files_are_read_while_one_cannot_be_looked_up``).
+    A file whose read ended
     without a result, stopped or failed, says why in its row's
     ``probe_error``, with isolation on as with it off
     (``reads.ended_without_a_result``, ``test_media_reads.py``'s
@@ -700,14 +741,20 @@ def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) 
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.discovery.application import index_collection
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
+    from utk_curio.sandbox.isolation import exec_folders
 
     try:
         into = details_index(user_key, dataset)
         if into is None:
             return
+        sweep = exec_folders.Sweep()
+        folder = sweep.opened(media_dirs.media_folder, user_key, "objects", dataset["id"])
+        if not folder:
+            return  # no cached files, or their folder is not read: left for a later cache
+        with folder:
+            rows = [row for row in _unread(_index_columns(into, _READ)) if _whole(sweep, folder, row)]
         found = {}
         account = read_account(user_key)
-        rows = [row for row in _unread(_index_columns(into, _READ)) if _whole(user_key, dataset["id"], row)]
         for start in range(0, len(rows), index_collection.PROBE_BATCH):
             batch = rows[start:start + index_collection.PROBE_BATCH]
             described = index_collection.described(
@@ -729,12 +776,14 @@ def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) 
         )
 
 
-def _whole(user_key: str, dataset_id: str, row) -> bool:
-    """Whether the cached file of *row* is in the collection's folder as a
-    regular file of the row's size, looked up by descriptor without
-    following a link (``media_dirs.media_file_status``)."""
-    status = media_dirs.media_file_status(user_key, "objects", dataset_id, cached_name(row.file_id, row.ext))
-    return status is not None and status.st_size == int(row.bytes)
+def _whole(sweep, folder, row) -> bool:
+    """Whether the cached file of *row* is in the collection's folder
+    *folder*, open by descriptor, as a regular file of the row's size,
+    looked up by *sweep* without following a link
+    (``exec_folders.Sweep.status``): not when it is not there, or cannot be
+    looked up."""
+    status = sweep.status(folder, cached_name(row.file_id, row.ext))
+    return bool(status) and stat.S_ISREG(status.st_mode) and status.st_size == int(row.bytes)
 
 
 def _held_cached(user_key: str, dataset_id: str, row):

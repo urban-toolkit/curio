@@ -644,6 +644,33 @@ class TestDependencyOverlay:
                                 overlay_dir=explicit, limits=FAST)
         assert out["reply"]["result"] == {"which": "explicit"}
 
+    def test_an_overlay_a_take_back_left_is_not_imported(self, monkeypatch, tmp_path):
+        """An overlay a removal's take-back could not take back stays, in the
+        record of what take-backs left, until the next start takes it back
+        (``repositories/left_behind.py``). It is no copy's: a later copy of
+        the package with no Python libraries builds none, and its handlers'
+        calls would import from it."""
+        from utk_curio.backend.app.packages.repositories import left_behind
+
+        _install_pkg(
+            monkeypatch, tmp_path,
+            handler_src="def handle(payload):\n"
+                        "    try:\n"
+                        "        import overlay_probe\n"
+                        "    except ImportError:\n"
+                        "        return {'which': 'none'}\n"
+                        "    return {'which': overlay_probe.WHICH}\n")
+        left = rt.overlay_dir_for(USER, PKG)
+        left.mkdir(parents=True)
+        (left / "overlay_probe.py").write_text("WHICH = 'left by a take-back'\n", encoding="utf-8")
+        left_behind.note_overlay(USER, PKG)
+
+        out = rt.invoke_handler(USER, PKG, "word-count", {}, limits=FAST)
+
+        assert out["reply"]["result"] == {"which": "none"}, out["reply"]
+        left_behind.forget_overlay(left_behind.overlay_left(USER, PKG))
+        assert rt.built_overlay(USER, PKG) == left, "an overlay the record does not name is the package's own"
+
     def test_residue_sweep_removes_overlay_data_and_pin_keeps_ledger(
             self, monkeypatch, tmp_path):
         _install_pkg(monkeypatch, tmp_path)

@@ -726,8 +726,13 @@ def _the_files_own_answer():
     GDAL's own) or an ``ENOMEM`` raised with its number
     (``reads.out_of_memory_by_number``), as a read's process meets past its
     address-space cap (``RLIMIT_AS``), says nothing of the file either: it
-    is refused 503 ``runner-unavailable`` (:func:`_out_of_memory`)."""
-    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, ReadRefused, imports, out_of_memory_by_number
+    is refused 503 ``runner-unavailable`` (:func:`_out_of_memory`). Another
+    error with its number (an ``OSError``'s), an input or output error among
+    them, is refused 422 ``unreadable`` too, its ``meta`` marked with that
+    number (``reads.ERROR_NUMBER``), by which the record of a saved output's
+    rows, which must read them, refuses its install for it
+    (``backend/app/reads.error_number``)."""
+    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, ERROR_NUMBER, ReadRefused, imports, out_of_memory_by_number
 
     try:
         yield
@@ -742,7 +747,8 @@ def _the_files_own_answer():
             raise
         if imports._ran_out_of_memory(exc):
             raise _out_of_memory() from exc
-        raise ReadRefused(422, "unreadable", _words_of(exc)) from exc
+        numbered = isinstance(exc, OSError) and isinstance(exc.errno, int)
+        raise ReadRefused(422, "unreadable", _words_of(exc), {ERROR_NUMBER: exc.errno} if numbered else None) from exc
 
 
 def _out_of_memory():
@@ -783,7 +789,9 @@ def dataset_count(values, options, folder):
 def media_refs(values, options, folder):
     """The media URLs the rows of a saved output's data file, *values*' one
     file, hold, of the format ``format`` names: a JSON file's, parsed whole
-    (``saved_rows.refs_in_json``), or a Parquet file's, a batch of rows at a
+    (``saved_rows.refs_in_json``), a dict or list output's the store keeps
+    compressed (``json.zlib``), decompressed first up to
+    ``json_zlib.MAX_JSON_BYTES``, or a Parquet file's, a batch of rows at a
     time (``saved_rows.refs_in_parquet``), answered as ``saved_rows.named``
     groups them, ``{folders, files}``. A file that does not read as its
     format is refused as :func:`_the_files_own_answer` says."""
@@ -791,11 +799,13 @@ def media_refs(values, options, folder):
     from utk_curio.sandbox.util import saved_rows
 
     fmt = options.get("format")
-    if fmt not in ("json", "parquet"):
+    if fmt not in ("json", "json.zlib", "parquet"):
         raise ReadRefused(400, "bad-read", "a read of a saved output's media names its format")
     with _the_files_own_answer():
         if fmt == "json":
             refs = saved_rows.refs_in_json(values[0])
+        elif fmt == "json.zlib":
+            refs = saved_rows.refs_in_json(values[0], compressed=True)
         else:
             refs = saved_rows.refs_in_parquet(values[0], capped=False)
     return saved_rows.named(refs), []

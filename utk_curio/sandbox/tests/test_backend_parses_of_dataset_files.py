@@ -218,9 +218,6 @@ ALLOWED = {
     ("backend/app/datasets/install/media_grants.py", "_accounts_done"): Parse(
         1, (CURIO,), "the record of the accounts whose grants are made",
     ),
-    ("backend/app/datasets/install/media_records.py", "_read_record"): Parse(
-        1, (CURIO,), "a saved output's media record, which Curio writes beside it",
-    ),
     ("backend/app/datasets/seed.py", "example_dep_dataset_dirs"): Parse(
         1, (CURIO,), "a shipped example's dataflow",
     ),
@@ -251,7 +248,7 @@ ALLOWED = {
     ("backend/app/discovery/service.py", "DiscoveryService.collection_status"): Parse(
         1, (CURIO,), _INDEX, caps=("DEFAULT_MAX_FILES",), checked_in=INDEX_ROWS,
     ),
-    ("backend/app/packages/infrastructure/pip_runner.py", "_remove_one_distribution"): Parse(
+    ("backend/app/packages/infrastructure/pip_runner.py", "_record_rows"): Parse(
         1, (NO_DATASET,), "pip's record of the files of a library it installed",
     ),
     ("sandbox/util/catalog_helpers.py", "read_bundle_json"): Parse(

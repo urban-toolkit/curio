@@ -10,7 +10,8 @@ producer, so a reload of the target restores it as that node's output. The copy
 is the target's own: a later run of the source rewrites the source's dataset,
 never this one, and the source's account deleting its dataset leaves the copy.
 
-The folder is copied as it is, sidecars and bundle parts included, rather than
+The folder is copied as it is, sidecars and bundle parts included, but the
+files an install under way works on (``carry.copy_folder``), rather than
 installed again from the sandbox's artifacts, which the run that made it may no
 longer have. Its files are linked, not copied: an output's files are written
 once, so the copy holds the source's data under a second name and a drop adds
