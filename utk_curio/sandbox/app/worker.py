@@ -31,6 +31,7 @@ import time
 from utk_curio.common.backend_address import backend_base_url
 from utk_curio.common.exec_pool import js_parallelism
 from utk_curio.common.json_zlib import MAX_JSON_BYTES
+from utk_curio.common.node_code_environment import duckdb_spilling_in
 from utk_curio.common.redaction import redact_lines, redact_text
 from utk_curio.sandbox import run_place
 from utk_curio.sandbox.util.node_runtime import (
@@ -480,6 +481,28 @@ def _stage_package_modules(package_modules):
     return run_dir, (os.path.join(run_dir, staged["root"]), tuple(staged["names"]))
 
 
+def _node_duckdb_base():
+    """``exec-scratch``, the folder that holds the runs' scratch folders,
+    made by ``exec_folders`` when it is not there: while a run runs, each
+    DuckDB database its code opens spills in a folder of its own there,
+    named for the database, which DuckDB makes at the database's first spill
+    and removes as the database closes, so one that outlives the run, as the
+    module's default connection does, keeps its folder in the next run
+    (``node_code_environment.duckdb_spilling_in``). No run removes it, as it
+    holds every run's folders. None when it cannot be made: they spill where
+    DuckDB spills."""
+    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+
+    try:
+        with exec_folders.open_base(exec_folders.scratch_base(str(_shared_data_dir())), create=True) as base:
+            return base.path
+    except OSError:
+        # Not made, or not a folder (exec_folders.LinkRefused): the run's
+        # databases spill where DuckDB spills.
+        return None
+
+
 def _put_back_the_environment(environment):
     """``os.environ`` as *environment* again, once a node's code has run in
     this process: each variable the code added removed, and each it changed
@@ -597,6 +620,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
         # returns, named after it (util/output_files.py): made when the code
         # first writes there, removed when the run stores no output.
         art_id = _make_id()
+        # Where each DuckDB database the code opens spills, in a folder of its
+        # own named for the database.
+        node_duckdb_base = _node_duckdb_base()
 
         try:
             # catch_warnings: a node's run keeps the warning filters it changes
@@ -607,7 +633,8 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
             with warnings.catch_warnings(), \
                  contextlib.redirect_stdout(captured_stdout), \
                  contextlib.redirect_stderr(captured_stderr), \
-                 importable(*modules):
+                 importable(*modules), \
+                 duckdb_spilling_in(node_duckdb_base):
 
                 # Fresh namespace per call, so user *variables* never leak between
                 # executions. Imports are the deliberate exception: this session's

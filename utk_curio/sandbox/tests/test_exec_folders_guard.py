@@ -195,6 +195,11 @@ ALLOWED = {
     ("backend/app/monitor/storage.py", "_walk_everything"): (
         2, "sizes each area and each store from its base, the way to exec-scratch checked for the execution account",
     ),
+    ("sandbox/app/worker.py", "_node_duckdb_base"): (
+        1, "names exec-scratch, beside the shared data folder, through the module, which makes it when it is not "
+           "there, for the run: each DuckDB database a run's code opens with isolation off spills in a folder of "
+           "its own in it, named for the database",
+    ),
     ("sandbox/app/worker.py", "_node_home"): (
         1, "has Node's home made in exec-scratch and filled by the module, and names it for Node",
     ),
