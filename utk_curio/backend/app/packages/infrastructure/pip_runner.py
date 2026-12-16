@@ -637,10 +637,13 @@ def outside_their_ranges_in_front(deps: Mapping[str, str], target_dir) -> list[s
 #: names under the version of Curio that noted them: every backend process
 #: of a start reads and writes it, and a restart of that version keeps it.
 #: Another version reads that interpreter's names as none and writes its own
-#: over them, since its requirements, or a new image's under the same
-#: ``sys.prefix``, may hold a library the record names. Changed holding its
-#: lock's file beside it, a leaf of the locks' order, and written whole, a
-#: temporary file moved over it. A name is noted only when Curio's pip
+#: over them, since its requirements, or its image's under the same
+#: ``sys.prefix``, may hold a library the record names. A new image of the
+#: same version under the same ``sys.prefix`` reads the names noted before
+#: it, as a restart does, so a library that image holds and the record names
+#: is one a removal may uninstall. Changed holding its lock's file beside it,
+#: a leaf of the locks' order, and written whole, a temporary file moved over
+#: it. A name is noted only when Curio's pip
 #: installed it where the interpreter held none (:func:`_note_installed_here`),
 #: outside :func:`not_noted`, which the launcher's install at a start runs in.
 _INSTALLED_HERE = "installed-here.json"
@@ -752,15 +755,12 @@ def installed_here(names: Iterable[str]) -> list[str]:
     Curio's to take back, whoever declares it: Curio's requirements, the
     image's torch, the shipped catalog's libraries, the user's own. Nor is one
     pip only upgraded: uninstalling it would remove it, not put back the
-    version it replaced. A record that cannot be read names none, so every
-    library stays.
+    version it replaced. Raises ``OSError`` when the record cannot be read
+    or locked: the removal's take-back then takes nothing back, and keeps
+    what it would decide on for the next (``libraries.names_to_take_back``).
     """
-    try:
-        with _the_record() as record:
-            noted = set(record)
-    except OSError as exc:
-        log.warning("The record of what Curio's pip installed did not read, so no library is taken back: %s", exc)
-        return []
+    with _the_record() as record:
+        noted = set(record)
     return sorted(
         name for name in set(names)
         if _canonical_dist_name(name) in noted and _is_installed(name)
@@ -1592,7 +1592,8 @@ def _install_in_front(
     ``--target`` leaves one it holds as it is; so is a requirement's copy in
     the tree at a version its range does not accept where this interpreter's
     meets it, which then wins. When one of them cannot be taken out, its
-    RECORD unread, the install fails, naming it (:func:`_take_out_of_the_tree`)."""
+    RECORD unread, the install fails, naming it, and none of the copies to
+    be taken out with it goes (:func:`_take_out_of_the_tree`)."""
     in_tree = tree_versions(target_dir)
     wanted, hiding = {}, []
     for name, spec in deps.items():
@@ -1624,12 +1625,23 @@ def _install_in_front(
 
 
 def _take_out_of_the_tree(names: list[str], target_dir: str) -> None:
-    """Take *names* out of the tree *target_dir* for :func:`_install_in_front`
-    (:func:`uninstall_python_deps_from_target`). A copy whose RECORD cannot
-    be read stays as it was, where node code would import it in front of the
-    image's copy, or beside the version the install puts in, so this raises
-    ``PipInstallError``, naming it, before anything goes in."""
-    unread = uninstall_python_deps_from_target(names, target_dir).unread
+    """Take *names* out of the tree *target_dir* for :func:`_install_in_front`,
+    which holds the tree's lock (:func:`uninstall_python_deps_from_target`).
+    A copy whose RECORD cannot be read would stay as it was, where node code
+    would import it in front of the image's copy, or beside the version the
+    install puts in, so every RECORD of every name is read first
+    (:func:`_records_of`), and when one cannot be read this raises
+    ``PipInstallError``, naming each such copy, before any copy goes out or
+    anything goes in."""
+    tree = Path(target_dir).resolve()
+    unread = []
+    for name in names:
+        try:
+            _records_of(tree, name)
+        except OSError:
+            unread.append(name)
+    if not unread:
+        unread = uninstall_python_deps_from_target(names, target_dir).unread
     if unread:
         raise PipInstallError(
             f"{', '.join(unread)} could not be taken out of the folder of this account's libraries: "
@@ -1905,84 +1917,83 @@ def uninstall_python_deps_from_target(
     those not found, or found without a readable RECORD, so the caller can log
     rather than claim something it did not do. ``unread`` names those of
     *kept* found with a RECORD that could not be read: each stays as it was,
-    its files and its metadata, so a later call finds it again and reads its
-    RECORD then (``libraries.take_back_after_a_removal`` keeps it in the
-    record of what take-backs left for that). Transitive dependencies stay, as
-    they do for ``pip uninstall``.
+    its files and its metadata, every dist-info of it, since each RECORD of a
+    name is read before any of its files goes (:func:`_records_of`), so a
+    later call finds it again and reads its RECORD then
+    (``libraries.take_back_after_a_removal`` keeps it in the record of what
+    take-backs left for that). Transitive dependencies stay, as they do for
+    ``pip uninstall``.
 
     Holds the tree's lock, as an install into it does (:func:`_one_run_into`).
     """
     from utk_curio.backend.app.common.safe_paths import is_within
 
-    root = Path(target_dir).resolve()
+    tree = Path(target_dir).resolve()
     removed: list[str] = []
     kept: list[str] = []
     unread: list[str] = []
     with _one_run_into(target_dir):
         for name in names:
             validate_python_requirement(name)
-            dist_infos = _target_dist_infos(root, name)
-            if not dist_infos:
-                kept.append(name)
-                continue
-            outcomes = {_remove_one_distribution(dist_info, root, is_within) for dist_info in dist_infos}
-            if _UNREAD in outcomes:
+            try:
+                records = _records_of(tree, name)
+            except OSError:
                 unread.append(name)
                 kept.append(name)
-            else:
-                (removed if _TAKEN_OUT in outcomes else kept).append(name)
-        _prune_empty_dirs(root)
+                continue
+            for dist_info, rows in records:
+                _remove_one_distribution(dist_info, rows, tree, is_within)
+            (removed if any(rows is not None for _dist_info, rows in records) else kept).append(name)
+        _prune_empty_dirs(tree)
     return UninstallReport(removed=removed, kept=kept, unread=unread)
 
 
-#: What :func:`_remove_one_distribution` did with one distribution: its
-#: files and its metadata taken out, as its RECORD lists them; its metadata
-#: alone, as it has no RECORD; or nothing, as its RECORD could not be read.
-_TAKEN_OUT, _NO_RECORD, _UNREAD = "taken out", "no record", "unread"
-
-
-def _remove_one_distribution(dist_info: Path, root: Path, is_within) -> str:
-    """Unlink one distribution's files, then its dist-info: :data:`_TAKEN_OUT`.
-
-    A dist-info with no RECORD (pip killed mid-install) still gets removed, so
-    the metadata stops claiming an install, but its files are left alone: there
-    is no safe way to guess them. Deleting ``<root>/<name>/`` would take a
-    namespace sibling with it. ``pip uninstall`` refuses such a distribution
-    too, and with its metadata gone nothing names it any more
-    (:data:`_NO_RECORD`).
-
-    One whose RECORD is there but cannot be read stays as it was, its
-    dist-info with its files, so a later take-out, which finds it again, can
-    read its RECORD then (:data:`_UNREAD`).
-    """
+def _record_rows(dist_info: Path) -> Optional[list[list[str]]]:
+    """The rows of *dist_info*'s RECORD, the list of its files; None when it
+    has none (pip killed mid-install). Raises ``OSError`` when it is there
+    and cannot be read."""
     import csv
 
     record = dist_info / "RECORD"
-    outcome = _NO_RECORD
-    if record.is_file():
-        outcome = _TAKEN_OUT
+    if not record.is_file():
+        return None
+    return list(csv.reader(record.read_text(encoding="utf-8", errors="replace").splitlines()))
+
+
+def _records_of(tree: Path, name: str) -> list[tuple[Path, Optional[list[list[str]]]]]:
+    """Each dist-info of *name* in the ``--target`` tree *tree* with its
+    RECORD's rows (:func:`_record_rows`), read before any of them goes.
+    Raises ``OSError`` when a RECORD of one is there and cannot be read."""
+    return [(dist_info, _record_rows(dist_info)) for dist_info in _target_dist_infos(tree, name)]
+
+
+def _remove_one_distribution(dist_info: Path, rows: Optional[list[list[str]]], tree: Path, is_within) -> None:
+    """Unlink one distribution's files in the tree *tree*, as *rows*, its
+    RECORD's, list them, then its dist-info.
+
+    A dist-info with no RECORD (*rows* None: pip killed mid-install) still
+    gets removed, so the metadata stops claiming an install, but its files
+    are left alone: there is no safe way to guess them. Deleting
+    ``<tree>/<name>/`` would take a namespace sibling with it. ``pip
+    uninstall`` refuses such a distribution too, and with its metadata gone
+    nothing names it any more.
+    """
+    for row in rows or ():
+        if not row or not row[0]:
+            continue           # a truncated final line has no path
+        rel = row[0]
+        if os.path.isabs(rel):
+            continue
+        target = (dist_info.parent / rel)
         try:
-            rows = list(csv.reader(record.read_text(
-                encoding="utf-8", errors="replace").splitlines()))
+            resolved = target.resolve()
         except OSError:
-            return _UNREAD
-        for row in rows:
-            if not row or not row[0]:
-                continue           # a truncated final line has no path
-            rel = row[0]
-            if os.path.isabs(rel):
-                continue
-            target = (dist_info.parent / rel)
-            try:
-                resolved = target.resolve()
-            except OSError:
-                continue
-            if not is_within(resolved, root):
-                continue           # a "../../" row never escapes the tree
-            with contextlib.suppress(OSError, IsADirectoryError):
-                resolved.unlink()
+            continue
+        if not is_within(resolved, tree):
+            continue           # a "../../" row never escapes the tree
+        with contextlib.suppress(OSError, IsADirectoryError):
+            resolved.unlink()
     shutil.rmtree(dist_info, ignore_errors=True)
-    return outcome
 
 
 def _prune_empty_dirs(root: Path) -> None:

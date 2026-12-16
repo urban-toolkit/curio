@@ -233,7 +233,9 @@ def built_overlay(user_key: str, dir_name: str) -> Path | None:
     removal could not take back (``repositories/left_behind.py``) is no
     copy's, so a handler's call does not import from it
     (:func:`_read_installed_backend`), and a provision of the package builds
-    it again (``provisioning._overlay_import_failures``)."""
+    it again (``provisioning._overlay_import_failures``). While the record
+    cannot be read, which is logged, it names no overlay here: an overlay
+    that is there is answered, one a take-back left among them."""
     overlay = overlay_dir_for(user_key, dir_name)
     if not overlay.is_dir() or left_behind.overlay_left(user_key, dir_name):
         return None
@@ -377,6 +379,34 @@ def dep_destinations_raw(manifest: Mapping[str, Any]) -> tuple[str, str]:
     )
 
 
+def builds_an_overlay(manifest) -> bool:
+    """Whether a provision of the copy the TYPED *manifest* describes may
+    build its package a dependency overlay: it declares libraries, and they
+    go to an overlay (:func:`dep_destinations`). A provision builds none for
+    a copy that declares none (``provisioning.provision_python_deps``)."""
+    return bool(manifest.python_deps) and dep_destinations(manifest)[0] in ("overlay", "both")
+
+
+@contextlib.contextmanager
+def holding_the_overlay_to_build(user_key: str, dir_name: str):
+    """Hold the dependency overlay of the account *user_key*'s package
+    *dir_name* as a pip run into it does (``pip_runner.holding_tree``), for
+    its build (:func:`build_overlay`) and for a provision of the package
+    from its check of the overlay through that build
+    (``provisioning.provision_python_deps``). A thread that holds it already
+    holds it on. An ``OSError`` of taking its lock, as one where the lock's
+    file opens (``file_locks.interprocess_lock``), fails as pip failing
+    does, :class:`~.pip_runner.PipInstallError`, which says why. What the
+    block it holds raises goes on as it is."""
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(pip_runner.holding_tree(overlay_dir_for(user_key, dir_name)))
+        except OSError as exc:
+            raise pip_runner.PipInstallError(
+                f"the folder of this package's dependency overlay could not be locked: {exc}") from exc
+        yield
+
+
 def build_overlay(user_key: str, dir_name: str, deps: dict,
                   on_line=None) -> dict[str, Any]:
     """dev/97: wipe-and-rebuild the package's dependency overlay via the ONE
@@ -388,10 +418,10 @@ def build_overlay(user_key: str, dir_name: str, deps: dict,
     because the next build wipes first.
 
     Holds the overlay's tree from the wipe to the size check, as a pip run
-    into it does (``pip_runner.holding_tree``): another build of it, or its
-    removal, on another thread or in another backend process, waits rather
-    than wiping the tree while pip writes it. An ``OSError`` of taking that
-    lock, as one where the lock's file opens
+    into it does (:func:`holding_the_overlay_to_build`): another build of
+    it, or its removal, on another thread or in another backend process,
+    waits rather than wiping the tree while pip writes it. An ``OSError`` of
+    taking that lock, as one where the lock's file opens
     (``file_locks.interprocess_lock``), fails the build as pip failing does,
     :class:`~.pip_runner.PipInstallError`, which says why: a store install
     then takes back its copy (``test_user_node_envs.py``'s
@@ -414,13 +444,7 @@ def build_overlay(user_key: str, dir_name: str, deps: dict,
     ``test_build_promotion.py``'s
     ``test_after_a_failed_rebuild_the_next_provision_builds_the_prior_versions_overlay_again``
     and ``test_an_apply_over_a_copy_takes_back_its_overlay_and_after_a_rollback_the_next_provision_builds_it``)."""
-    overlay = overlay_dir_for(user_key, dir_name)
-    with contextlib.ExitStack() as held:
-        try:
-            held.enter_context(pip_runner.holding_tree(overlay))
-        except OSError as exc:
-            raise pip_runner.PipInstallError(
-                f"the folder of this package's dependency overlay could not be locked: {exc}") from exc
+    with holding_the_overlay_to_build(user_key, dir_name):
         return _build_overlay(user_key, dir_name, deps, on_line)
 
 
@@ -428,13 +452,18 @@ def _build_overlay(user_key: str, dir_name: str, deps: dict, on_line) -> dict[st
     """:func:`build_overlay`, holding the overlay's tree. An overlay a
     take-back left (``repositories/left_behind.py``) goes with the rest of
     what the folder held, and its entry leaves the record before the folder
-    is made anew: a record that cannot be written fails the build, which
-    says why, since a handler's call would not import from an overlay the
-    record still names (:func:`built_overlay`)."""
+    is made anew: a record that cannot be read, before the folder is
+    emptied, or written fails the build, which says why, since a handler's
+    call would not import from an overlay the record still names
+    (:func:`built_overlay`)."""
     import shutil
 
     overlay = overlay_dir_for(user_key, dir_name)
-    left = left_behind.overlay_left(user_key, dir_name)
+    try:
+        left = left_behind.overlay_left(user_key, dir_name, strict=True)
+    except OSError as exc:
+        raise pip_runner.PipInstallError(
+            f"the record of what take-backs left could not be read: {exc}") from exc
     try:
         if overlay.is_dir():
             shutil.rmtree(overlay)
@@ -536,7 +565,11 @@ def take_back_overlay(user_key: str, dir_name: str) -> bool:
     (:func:`built_overlay`). An overlay it removes, or finds gone, leaves the
     record (``test_user_node_envs.py``'s ``TestAnOverlayAnAddsTakeBackLeft``).
     Where it finds nothing to hold (:func:`_no_overlay_to_hold`), it takes
-    no lock, and the overlay's entry leaves the record."""
+    no lock, and the overlay's entry leaves the record. A record that cannot
+    be read, which is logged, names no entry here: the overlay goes all the
+    same, and an entry the record holds for it stays there until the next
+    build of the overlay (:func:`_build_overlay`) or the next start takes it
+    out (``test_left_behind.py``'s ``TestARecordThatDoesNotRead``)."""
     import shutil
 
     overlay = overlay_dir_for(user_key, dir_name)

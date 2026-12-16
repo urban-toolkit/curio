@@ -40,6 +40,7 @@ from utk_curio.backend.app.packages.repositories.store import (
     _user_key_segment,
     _users_base,
     list_user_packages,
+    package_dir,
 )
 from utk_curio.backend.app.packages.domain.manifest import ManifestError
 from utk_curio.backend.app.packages.infrastructure import (
@@ -88,21 +89,33 @@ def _path(user_key: str) -> Path:
     return _users_base() / _user_key_segment(user_key) / _FILENAME
 
 
-def _load_raw(user_key: str) -> dict:
+def _read_raw(user_key: str) -> dict:
+    """The account's own list, kind-keyed, empty when there is none. Raises
+    ``OSError`` when it is there and does not read, and ``ValueError`` when
+    it does not parse as a list: a take-back cannot decide then, since it
+    may name any library (:func:`not_asked_for`), and a give-way takes
+    nothing out (:func:`give_way_to_the_image`)."""
     p = _path(user_key)
-    if not p.is_file():
-        return {"python": [], "js": []}
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        log.warning("Corrupt %s for %s - treating as empty", _FILENAME, user_key)
+    except FileNotFoundError:
         return {"python": [], "js": []}
     if not isinstance(raw, dict):
-        return {"python": [], "js": []}
+        raise ValueError(f"{p} does not hold a list of libraries")
     return {
         kind: [s for s in (raw.get(kind) or []) if isinstance(s, str) and s.strip()]
         for kind in _KINDS
     }
+
+
+def _load_raw(user_key: str) -> dict:
+    """:func:`_read_raw` as the dialog reads it: a list that does not read
+    or parse reads as empty."""
+    try:
+        return _read_raw(user_key)
+    except (OSError, ValueError):
+        log.warning("Corrupt %s for %s - treating as empty", _FILENAME, user_key)
+        return {"python": [], "js": []}
 
 
 def _save_raw(user_key: str, data: dict) -> None:
@@ -395,11 +408,21 @@ def holding_for_a_take_back(user_key: str, what: str, libraries):
         yield
 
 
+class Undecided(Exception):
+    """A take-back could not tell which libraries nothing asks for: a
+    package of an account's store, or an account's own list, is there and
+    cannot be read (:func:`not_asked_for`), or, without isolation, the record
+    of what Curio's pip installed cannot be read or locked
+    (``pip_runner.installed_here``). It takes nothing back then
+    (:func:`take_back_after_a_removal`)."""
+
+
 def names_to_take_back(user_key: str, names) -> list[str]:
     """The libraries among *names* that may leave where *user_key*'s nodes
     import them from, sorted: those nothing asks for any more, which Curio
     put there. Every removal takes back only these
     (:func:`take_back_after_a_removal`), the dialog's Remove among them.
+    Raises :class:`Undecided` when it cannot tell.
 
     Under fork isolation that is the account's own tree, which no other
     account imports from and only Curio's pip writes, so only the account's
@@ -416,7 +439,12 @@ def names_to_take_back(user_key: str, names) -> list[str]:
     declared or listed it."""
     isolated = packages_backend_runtime.per_user_node_envs()
     kept = not_asked_for([user_key] if isolated else accounts(), names)
-    return kept if isolated else packages_pip_runner.installed_here(kept)
+    if isolated or not kept:
+        return kept
+    try:
+        return packages_pip_runner.installed_here(kept)
+    except OSError as exc:
+        raise Undecided(f"the record of what Curio's pip installed does not read: {exc}") from exc
 
 
 def give_way_to_the_image(user_key: str) -> list[str]:
@@ -427,8 +455,12 @@ def give_way_to_the_image(user_key: str) -> list[str]:
     front of the image's it gave the account another torch than the image's
     CUDA one. A library the account's own list names stays, as the account's
     own choice, and every one stays when a package of the account's cannot be
-    read. Its own requirements stay in the tree, as ``pip uninstall`` leaves
-    them. The names taken out, sorted.
+    read, or when that list cannot, since it may name any library: a warning
+    says so for the list, and the next give-way, a removal's or a start's,
+    decides once it reads (``test_left_behind.py``'s
+    ``TestAGiveWayWhileTheOwnListDoesNotRead``). Its own requirements stay
+    in the tree, as ``pip uninstall`` leaves them. The names taken out,
+    sorted.
 
     A copy whose RECORD does not read stays whole in the tree, in front of
     the image's (``pip_runner.uninstall_python_deps_from_target``): it is not
@@ -438,6 +470,11 @@ def give_way_to_the_image(user_key: str) -> list[str]:
     take-backs left gets no entry, since a package asks for the library, and
     a take-back takes out only what nothing asks for (``test_left_behind.py``'s
     ``test_a_give_way_leaves_a_copy_whose_record_does_not_read_and_says_so``).
+    A copy with no RECORD at all, which ``pip uninstall`` refuses too, loses
+    its metadata alone (``pip_runner._remove_one_distribution``): its files
+    stay in front of the image's, so it is not among the names taken out
+    either, and a warning names it (``test_left_behind.py``'s
+    ``test_a_give_way_names_a_copy_with_no_record_as_not_taken_out``).
 
     A lock owner (memo dev/99): the account's store is walked under its seed
     lock, as :func:`not_asked_for` walks it, and the lock covers the walk
@@ -468,13 +505,25 @@ def give_way_to_the_image(user_key: str) -> list[str]:
                     declared.setdefault(_canonical(name), []).append(spec)
         if not declared:
             return []
-        own = [split_lib_spec(spec)[0] for spec in _load_raw(user_key)["python"]]
+        try:
+            listed = _read_raw(user_key)["python"]
+        except (OSError, ValueError) as exc:
+            log.warning("Left account %s's node libraries as they are: its own list of libraries does not read, "
+                        "and it may name any of them: %s", user_key, exc)
+            return []
+        own = [split_lib_spec(spec)[0] for spec in listed]
         names = packages_pip_runner.copies_this_interpreter_meets(declared, str(overlay), keep=own)
-        unread = packages_pip_runner.uninstall_python_deps_from_target(names, str(overlay)).unread if names else []
-    if unread:
+        if not names:
+            return []
+        report = packages_pip_runner.uninstall_python_deps_from_target(names, str(overlay))
+    if report.unread:
         log.warning("Left %s in account %s's node libraries, in front of the image's copies: the list of their "
-                    "files could not be read, and the next give-way tries again", unread, user_key)
-    names = [name for name in names if name not in unread]
+                    "files could not be read, and the next give-way tries again", report.unread, user_key)
+    files_stay = [name for name in names if name not in report.removed and name not in report.unread]
+    if files_stay:
+        log.warning("Left the files of %s in account %s's node libraries, in front of the image's copies: with no "
+                    "list of their files, only their metadata went", files_stay, user_key)
+    names = [name for name in names if name in report.removed]
     if names:
         log.info("Took %s out of account %s's node libraries: the image's copies meet every range", names, user_key)
     return names
@@ -483,9 +532,9 @@ def give_way_to_the_image(user_key: str) -> list[str]:
 def give_way_after_a_removal(user_key: str) -> list[str]:
     """:func:`give_way_to_the_image` after a removal: of a package, from its
     last dataflow, from the account, or by a start's take-off of a guest
-    package, of the copy an install over it replaced, or of a library in
-    Installed libraries, each after the take-back of its libraries
-    (:func:`take_back_after_a_removal`).
+    package, of the copy an install over it replaced, of a copy a failed add
+    made, or of a library in Installed libraries, each after the take-back
+    of its libraries (:func:`take_back_after_a_removal`).
     A library another package of the account's still asks for stays, and its
     copy in the account's tree, which the removed package or list entry put
     there, goes where the image's copy meets every range left, as the next
@@ -499,17 +548,26 @@ def give_way_after_a_removal(user_key: str) -> list[str]:
         return []
 
 
-def node_libraries_of(user_key: str, dir_name: str) -> set[str]:
+def node_libraries_of(user_key: str, dir_name: str, *, strict: bool = False) -> set[str]:
     """The libraries the install of *dir_name*, in *user_key*'s store, put
     where node code imports from: those its manifest declares, when they go
     there (``backend_runtime.dep_destinations``, ``host`` or ``both``). A
     package whose libraries go to its own overlay alone loses them with its
     backend residue, and none of them is anywhere else. Empty when the store
-    holds no copy of it that reads. Read before the package's files go, for
-    :func:`take_back_after_a_removal`."""
-    manifest = packages_store_reads._read_manifest(user_key, dir_name)
-    if manifest is None:
-        return set()
+    holds no copy of it that reads; with *strict*, only when it holds no
+    copy, and a copy whose manifest does not read raises (``ValueError``,
+    ``OSError``), since its libraries may be any
+    (``prune.prune_unreferenced_packages``). Read before the package's files
+    go, for :func:`take_back_after_a_removal`."""
+    if strict:
+        folder = package_dir(user_key, dir_name)
+        if not folder.is_dir():
+            return set()
+        manifest = load_package_manifest(folder)
+    else:
+        manifest = packages_store_reads._read_manifest(user_key, dir_name)
+        if manifest is None:
+            return set()
     destination, _reason = packages_backend_runtime.dep_destinations(manifest)
     if destination not in ("host", "both"):
         return set()
@@ -542,19 +600,22 @@ def take_back_after_a_removal(user_key: str, libraries) -> list[str]:
     longer roll back (``builder/promotion.confirm_nodes_created``), the
     seeder's refresh of a catalog copy nobody changed
     (``seeding.seed_dev_packages``), a guest package a start takes off
-    (``guest_packages``), and a library's Remove in
+    (``guest_packages``), a failed add's take-back of each copy it made
+    (``store_install._take_back``), and a library's Remove in
     Installed libraries (:func:`remove_standalone_library`). Remove from
     account, the prune, the take-off of a guest package and Installed
     libraries' Remove take this hold before the package or the library
     leaves (:func:`holding_for_a_take_back`), and the take-back holds it on.
-    An install over a copy, an applied build once it can no longer roll back
-    and the seeder's refresh do not.
+    An install over a copy, an applied build once it can no longer roll back,
+    the seeder's refresh and a failed add's take-back do not.
 
     The removal is done already, so a take-back whose lock cannot be taken,
-    or whose uninstall fails, is logged, and its libraries stay, written
+    that cannot tell what nothing asks for (:class:`Undecided`), or whose
+    uninstall fails, is logged, and its libraries stay, written
     into the record of what take-backs left (``repositories/left_behind.py``)
     by where node code imports from: the account's tree, or this
-    interpreter. The next take-back there, a removal's or the next start's
+    interpreter. The entries it read stay in the record too. The next
+    take-back there, a removal's or the next start's
     (:func:`take_back_what_was_left`), decides on them with its own, in its
     hold, and takes what it decided on out of the record: a library
     something asks for by then stays, and its entry goes
@@ -584,7 +645,7 @@ def take_back_after_a_removal(user_key: str, libraries) -> list[str]:
                 names = names_to_take_back(user_key, libraries | {name for _account, name in left})
                 if names:
                     unread = uninstall_user_libraries(user_key, names).unread
-        except (PipInstallError, PipSpecError, OSError) as exc:
+        except (PipInstallError, PipSpecError, OSError, Undecided) as exc:
             log.warning("Account %s's libraries %s could not be taken back after a removal, and stay "
                         "for the next start: %s", user_key, names or sorted(libraries), exc)
             try:
@@ -674,8 +735,9 @@ def accounts() -> list[str]:
 def not_asked_for(user_keys, names) -> list[str]:
     """The names among *names* that none of the accounts *user_keys* asks
     for, sorted: no package in their stores declares one, and none is on
-    their own lists (this dialog's). Empty when a package of theirs cannot be
-    read, since it may declare any of them.
+    their own lists (this dialog's). Raises :class:`Undecided` when a
+    package of theirs, or one of their lists, is there and cannot be read,
+    since it may ask for any of them.
 
     A lock owner (memo dev/99): each account's store is walked under that
     account's seed lock, one account at a time. A package replaced in place is
@@ -690,12 +752,14 @@ def not_asked_for(user_keys, names) -> list[str]:
             for package_path in list_user_packages(user_key):
                 try:
                     m = load_package_manifest(package_path)
-                except (ManifestError, OSError):
-                    return []
+                except (ValueError, OSError) as exc:
+                    raise Undecided(f"a package of account {user_key} does not read: {exc}") from exc
                 asked.update(_canonical(lib) for lib in (m.python_deps or {}))
-        asked.update(
-            _canonical(split_lib_spec(spec)[0]) for spec in _load_raw(user_key)["python"]
-        )
+        try:
+            own = _read_raw(user_key)["python"]
+        except (ValueError, OSError) as exc:
+            raise Undecided(f"account {user_key}'s own list of libraries does not read: {exc}") from exc
+        asked.update(_canonical(split_lib_spec(spec)[0]) for spec in own)
     return sorted({name for name in names if _canonical(name) not in asked})
 
 

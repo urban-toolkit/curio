@@ -946,3 +946,52 @@ class TestUninstallFromTarget:
 
         assert installs == [], "the install put a second version beside the copy it could not take out"
         assert dist_info.is_dir() and (tmp_path / "curio_unread_probe.py").exists()
+
+    def test_an_install_that_cannot_take_out_one_copy_it_replaces_takes_out_none(
+        self, tmp_path, monkeypatch,
+    ):
+        """It replaces two copies: A, whose RECORD reads, and B, whose
+        RECORD does not. Every RECORD is read before any copy goes, so the
+        install fails naming B, and A is still in the tree, where the
+        account's nodes import it."""
+        readable = _dist(tmp_path, "curio_readable_probe", "1.0", {"curio_readable_probe.py": "X = 1\n"})
+        dist_info = _dist(tmp_path, "curio_unread_probe", "1.0", {"curio_unread_probe.py": "X = 1\n"})
+        _record_cannot_be_read(monkeypatch, dist_info)
+        installs: list = []
+        monkeypatch.setattr(pip_runner, "_resolved_in_front", lambda deps, target_dir: [
+            ("curio-readable-probe", "2.0"), ("curio-unread-probe", "2.0")])
+        monkeypatch.setattr(pip_runner, "_install_into",
+                            lambda deps, target_dir, on_line, **kwargs: installs.append(dict(deps)))
+
+        with pytest.raises(PipInstallError, match="^curio-unread-probe could not be taken out of the folder of "
+                                                  "this account's libraries: "):
+            pip_runner.install_python_deps_to_target(
+                {"curio-readable-probe": "==2.0", "curio-unread-probe": "==2.0"}, str(tmp_path), in_front=True,
+            )
+
+        assert installs == []
+        assert readable.is_dir() and (tmp_path / "curio_readable_probe.py").exists(), (
+            "the install took out a copy it replaces, then failed on another, and put nothing in its place")
+        assert dist_info.is_dir() and (tmp_path / "curio_unread_probe.py").exists()
+
+    def test_a_name_with_two_dist_infos_one_whose_record_does_not_read_stays_whole(self, tmp_path, monkeypatch):
+        """Each RECORD of a name is read before any of its files goes: the
+        stale second dist-info, whose RECORD reads, stays too, as the report
+        says, and both go once the other RECORD reads."""
+        stale = _dist(tmp_path, "humanize", "3.0", {"humanize/old.py": "X = 0\n"})
+        dist_info = _dist(tmp_path, "humanize", "4.0", {"humanize/__init__.py": "X = 1\n"})
+        unreadable = _record_cannot_be_read(monkeypatch, dist_info)
+
+        report = pip_runner.uninstall_python_deps_from_target(["humanize"], str(tmp_path))
+
+        assert (report.removed, report.kept, report.unread) == ([], ["humanize"], ["humanize"]), report
+        assert stale.is_dir() and (tmp_path / "humanize" / "old.py").exists(), (
+            "the take-out removed a copy of a name whose other RECORD did not read, and said it stayed as it was")
+        assert dist_info.is_dir() and (tmp_path / "humanize" / "__init__.py").exists()
+        unreadable.clear()
+
+        report = pip_runner.uninstall_python_deps_from_target(["humanize"], str(tmp_path))
+
+        assert (report.removed, report.kept, report.unread) == (["humanize"], [], []), report
+        assert list(tmp_path.glob("humanize-*.dist-info")) == []
+        assert not (tmp_path / "humanize").exists()
