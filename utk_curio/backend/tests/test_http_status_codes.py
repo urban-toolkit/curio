@@ -23,7 +23,10 @@ from __future__ import annotations
 
 import errno
 import os
+import shutil
 import sqlite3
+import tempfile
+from pathlib import Path
 
 import pytest
 from sqlalchemy.exc import OperationalError
@@ -99,24 +102,51 @@ def _sqlite_refusal(words: str) -> OperationalError:
                             sqlite3.OperationalError(words))
 
 
+def _copy_refusal(number: int) -> shutil.Error:
+    """What ``shutil.copytree`` raises when the disk's error *number* stops
+    its copy of a file, made by a real copy of a folder: one
+    ``shutil.Error`` that gathers each file's error in its words alone,
+    with no number of its own."""
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder, "stops@1")
+        source.mkdir()
+        Path(source, "manifest.json").write_text("{}", encoding="utf-8")
+
+        def refused(_source, target):
+            raise OSError(number, os.strerror(number), target)
+
+        try:
+            shutil.copytree(source, Path(folder, "copy"), copy_function=refused)
+        except shutil.Error as error:
+            assert error.errno is None, f"copytree's error has a number of its own: {error.errno}"
+            return error
+    raise AssertionError("the copy was not refused")
+
+
 #: Errors that say Curio could not finish a request now, as the disk and
 #: SQLite raise them, SQLite's as SQLAlchemy wraps them and unwrapped, and
-#: the reason the app's last handler gives for each.
+#: the reason the app's last handler gives for each. A copy of a folder
+#: gathers the disk's error, which it raises with no number of its own.
 NOT_NOW = {
     "ENOSPC": (lambda: _disk_refusal(errno.ENOSPC), os.strerror(errno.ENOSPC)),
     "EDQUOT": (lambda: _disk_refusal(errno.EDQUOT), os.strerror(errno.EDQUOT)),
     "EIO": (lambda: _disk_refusal(errno.EIO), os.strerror(errno.EIO)),
+    "copy-ENOSPC": (lambda: _copy_refusal(errno.ENOSPC), os.strerror(errno.ENOSPC)),
+    "copy-EDQUOT": (lambda: _copy_refusal(errno.EDQUOT), os.strerror(errno.EDQUOT)),
+    "copy-EIO": (lambda: _copy_refusal(errno.EIO), os.strerror(errno.EIO)),
     "sqlite-full": (lambda: _sqlite_refusal("database or disk is full"), "database or disk is full"),
     "sqlite-disk-io": (lambda: _sqlite_refusal("disk I/O error"), "disk I/O error"),
     "sqlite-unwrapped": (lambda: sqlite3.OperationalError("disk I/O error"), "disk I/O error"),
 }
 
 #: Errors of other kinds, which the app's last handler answers 500 with
-#: their text: a file Curio may not open, SQLite's refusal of a write to a
-#: database opened read-only, and an error of another kind whose text says
-#: what SQLite says of a disk that fails.
+#: their text: a file Curio may not open, alone or gathered by a copy of a
+#: folder, SQLite's refusal of a write to a database opened read-only, and
+#: an error of another kind whose text says what SQLite says of a disk that
+#: fails.
 OTHERS = {
     "EACCES": lambda: _disk_refusal(errno.EACCES),
+    "copy-EACCES": lambda: _copy_refusal(errno.EACCES),
     "sqlite-read-only": lambda: _sqlite_refusal("attempt to write a readonly database"),
     "words-alone": lambda: RuntimeError("disk I/O error"),
 }
@@ -138,11 +168,12 @@ class TestWhatCurioCouldNotFinishNowIs503:
     @pytest.mark.parametrize("kind", sorted(NOT_NOW))
     def test_an_error_curio_could_not_finish_now_answers_503_in_words_that_say_why(self, app, kind):
         """No room on Curio's disk or within its quota, or an input or output
-        error, raised by the disk, or by SQLite as SQLAlchemy wraps it or as
-        SQLite raises it, that no route answers in words of its own, answers
-        503 in words that say Curio could not finish this now and why,
-        naming no file and no statement, with the headers that let a page on
-        another origin read it."""
+        error, raised by the disk, alone or gathered by a copy of a folder,
+        or by SQLite as SQLAlchemy wraps it or as SQLite raises it, that no
+        route answers in words of its own, answers 503 in words that say
+        Curio could not finish this now and why, naming no file and no
+        statement, with the headers that let a page on another origin read
+        it."""
         make, reason = NOT_NOW[kind]
 
         resp = _raised_in_a_route(app, make())
@@ -153,8 +184,8 @@ class TestWhatCurioCouldNotFinishNowIs503:
     @pytest.mark.parametrize("kind", sorted(OTHERS))
     def test_any_other_error_answers_500_with_its_text(self, app, kind):
         """An error of any other kind that no route answers in words of its
-        own, of the disk, of SQLite or with SQLite's words alone, answers
-        500 with its text."""
+        own, of the disk, alone or gathered by a copy of a folder, of SQLite
+        or with SQLite's words alone, answers 500 with its text."""
         error = OTHERS[kind]()
 
         resp = _raised_in_a_route(app, error)

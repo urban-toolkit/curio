@@ -3,6 +3,7 @@ import logging
 import os
 import random
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -199,6 +200,29 @@ DISK_NOT_WRITTEN_NOW = frozenset(
 #: (``SQLITE_IOERR``).
 DATABASE_NOT_WRITTEN_NOW = frozenset({"database or disk is full", "disk I/O error"})
 
+#: How the words of an ``OSError`` that ``shutil.copytree`` gathers into its
+#: ``shutil.Error`` begin: ``[Errno <number>] ...``.
+_GATHERED_NUMBER = re.compile(r"^\[Errno (\d+)\]")
+
+
+def os_error_number(exc: BaseException | None) -> int | None:
+    """The number an ``OSError`` *exc* gives, or, for a ``shutil.Error``,
+    which gives none of its own, the number of the first error it gathered
+    that gives one: ``shutil.copytree`` keeps each error's words alone,
+    ``(source, target, words)``, and a folder it could not make reaches it
+    that way, with no copy of a file failing. None for any other error, or
+    one that gives none."""
+    number = exc.errno if isinstance(exc, OSError) else None
+    if number is None and isinstance(exc, shutil.Error):
+        gathered = exc.args[0] if exc.args else None
+        for entry in gathered if isinstance(gathered, list) else []:
+            words = entry[-1] if isinstance(entry, tuple) and entry else None
+            found = _GATHERED_NUMBER.match(words) if isinstance(words, str) else None
+            if found:
+                number = int(found.group(1))
+                break
+    return number if isinstance(number, int) and number > 0 else None
+
 
 def database_not_written_now(exc: BaseException) -> str | None:
     """SQLite's words where *exc* is SQLite refusing a write it could not
@@ -211,13 +235,15 @@ def database_not_written_now(exc: BaseException) -> str | None:
 def not_written_now(exc: BaseException) -> str | None:
     """Why Curio could not finish a request now, where *exc* says so: no
     room on Curio's disk or within its quota, or an input or output error,
-    an ``OSError`` whose number :data:`DISK_NOT_WRITTEN_NOW` holds, in that
-    number's words, or SQLite's own error for no room or an input or output
-    error (:data:`DATABASE_NOT_WRITTEN_NOW`), as SQLite raises it or as
+    an ``OSError`` whose number :data:`DISK_NOT_WRITTEN_NOW` holds, a copy's
+    ``shutil.Error`` by the first number it gathered (:func:`os_error_number`),
+    in that number's words, or SQLite's own error for no room or an input or
+    output error (:data:`DATABASE_NOT_WRITTEN_NOW`), as SQLite raises it or as
     SQLAlchemy wraps it, in SQLite's words. None for any other error, even
     one whose text says the same. The words name no path and no statement."""
     if isinstance(exc, OSError):
-        return os.strerror(exc.errno) if exc.errno in DISK_NOT_WRITTEN_NOW else None
+        number = os_error_number(exc)
+        return os.strerror(number) if number in DISK_NOT_WRITTEN_NOW else None
     refused = exc.orig if isinstance(exc, DBAPIError) else exc
     if isinstance(refused, sqlite3.OperationalError):
         return database_not_written_now(refused)

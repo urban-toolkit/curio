@@ -248,7 +248,8 @@ def create_app(config_class=config_class, *, startup_work=None):
     def handle_unhandled_exception(err):
         """Every error no route answers in words of its own ends here: no
         room on Curio's disk or within its quota, or an input or output
-        error (an ``OSError`` ``ENOSPC``, ``EDQUOT`` or ``EIO``), or SQLite's
+        error (an ``OSError`` ``ENOSPC``, ``EDQUOT`` or ``EIO``, a copy's
+        ``shutil.Error`` by the first number it gathered), or SQLite's
         "database or disk is full" or "disk I/O error", as SQLite raises it
         or as SQLAlchemy wraps it (``extensions.not_written_now``), answers
         503 in words that say Curio could not finish this now and why,
