@@ -1,8 +1,11 @@
 """Uninstall keeps the account-level computed asset; an explicit
 Delete permanently removes it (cascading unpublish + ref removal). An
-uninstall whose dataflow's list or row Curio's disk or database cannot
-write now answers 503 in the words of the app's last handler, and one
-whose list's log fails for any other reason answers 500 in the log's."""
+uninstall whose dataflow's list Curio's disk cannot write now answers 503
+in the words of the app's last handler, one whose row SQLite cannot write
+now, after the list no longer holds the dataset, answers 503 in words that
+say it was removed, its upload deleted as a Remove that lands deletes it,
+and one whose list's log fails for any other reason answers 500 in the
+log's."""
 from __future__ import annotations
 
 import errno
@@ -95,12 +98,12 @@ def test_an_uninstall_whose_dataflows_row_sqlite_refuses_answers_503_where_it_ca
     """Remove from project of a node's output, whose write of the dataflow's
     list takes the output out, and whose write of the dataflow's row, its
     updated date, which follows, SQLite then refuses for no room or an
-    input or output error, answers 503 in the words of the app's last
-    handler, which say Curio could not finish this now, and SQLite's
-    reason, naming no statement. A refusal of any other kind, as of a
-    database opened read-only, answers 500 with SQLite's error, as before.
-    Either way the dataflow no longer lists the output, and the account
-    keeps it."""
+    input or output error, answers 503 in words that say the dataset was
+    removed from this dataflow, that the dataflow's updated date could not
+    be written now, and SQLite's reason, naming no statement. A refusal of
+    any other kind, as of a database opened read-only, answers 500 with
+    SQLite's error, as before. Either way the dataflow no longer lists the
+    output, and the account keeps it."""
     _, bearer = user_and_token
     node_id = "row-node"
     project_id, dataset_id = _an_installed_output(client, bearer, node_id)
@@ -120,12 +123,73 @@ def test_an_uninstall_whose_dataflows_row_sqlite_refuses_answers_503_where_it_ca
     resp = client.delete(f"/api/dataflows/{project_id}/datasets/{dataset_id}", headers=auth_headers(bearer))
 
     assert [at for at, _said in refused_rows] == [project_id], "the uninstall never came to write the dataflow's row"
+    removed_words = (
+        f"The dataset was removed from this dataflow, but the dataflow's updated date could not be written now: {words}."
+    )
     assert (resp.status_code, resp.get_json()) == (
-        status, {"error": f"Curio could not finish this now: {words}." if status == 503 else refused_rows[0][1]},
+        status, {"error": removed_words if status == 503 else refused_rows[0][1]},
     ), resp.get_data(as_text=True)
     monkeypatch.setattr(projects_repositories, "upsert_project", writes)
     assert dataset_id not in _dataflow_dataset_ids(client, bearer, project_id)
     assert _account_dir(node_id, project_id).is_dir(), "the uninstall deleted the account-level dataset"
+
+
+@pytest.mark.parametrize("words", ["database or disk is full", "disk I/O error"], ids=["full", "disk-io"])
+def test_a_remove_whose_dataflows_row_cannot_be_written_now_deletes_the_upload_no_other_dataflow_uses(
+    client, user_and_token, monkeypatch, words,
+):
+    """Remove from project of the account's own upload, which no other
+    dataflow uses, whose write of the dataflow's list takes it out, and
+    whose write of the dataflow's row, its updated date, which follows,
+    SQLite then refuses for no room or an input or output error, answers
+    503 in words that say the dataset was removed from this dataflow, that
+    the dataflow's updated date could not be written now, and SQLite's
+    reason; and the upload is deleted from the store, as a Remove that lands
+    deletes it, so no folder nothing reaches is left. The dataflow no longer
+    lists it, so a second Remove answers 404."""
+    import io
+
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user, bearer = user_and_token
+    project_id = create_project(client, bearer, name="Remove an upload")
+    imported = client.post(
+        "/api/datasets/import",
+        headers={"Authorization": f"Bearer {bearer}"},
+        data={"file": (io.BytesIO(b"a,b\n1,2\n"), "stops.csv")},
+        content_type="multipart/form-data",
+    )
+    assert imported.status_code == 201, imported.get_data(as_text=True)
+    dataset_id = imported.get_json()["id"]
+    folder = dataset_dir(_user_dir_key(user), imported.get_json()["dirName"])
+    _install(client, bearer, project_id, dataset_id)
+    assert (folder.is_dir(), dataset_id in _dataflow_dataset_ids(client, bearer, project_id)) == (True, True)
+    writes = projects_repositories.upsert_project
+    refused_rows: list = []
+
+    def row_refused(*_args, **kwargs):
+        """The write of the dataflow's row, which SQLite refuses with
+        *words*, raised as SQLAlchemy raises SQLite's error at a write."""
+        refused_rows.append(kwargs.get("project_id"))
+        raise OperationalError("UPDATE project SET spec_revision=? WHERE project.id = ?",
+                               (2, kwargs.get("project_id")), sqlite3.OperationalError(words))
+
+    monkeypatch.setattr(projects_repositories, "upsert_project", row_refused)
+
+    resp = client.delete(f"/api/dataflows/{project_id}/datasets/{dataset_id}", headers=auth_headers(bearer))
+
+    assert refused_rows == [project_id], "the Remove never came to write the dataflow's row"
+    assert (resp.status_code, resp.get_json()) == (503, {"error": (
+        f"The dataset was removed from this dataflow, but the dataflow's updated date could not be written now: {words}."
+    )}), resp.get_data(as_text=True)
+    assert not folder.exists(), "the upload no other dataflow uses stayed in the store"
+    monkeypatch.setattr(projects_repositories, "upsert_project", writes)
+    assert dataset_id not in _dataflow_dataset_ids(client, bearer, project_id)
+
+    again = client.delete(f"/api/dataflows/{project_id}/datasets/{dataset_id}", headers=auth_headers(bearer))
+
+    assert (again.status_code, again.get_json()) == (404, {"error": "Dataset is not installed in this dataflow"})
 
 
 @pytest.mark.parametrize("number", [errno.ENOSPC, errno.EDQUOT, errno.EIO], ids=["ENOSPC", "EDQUOT", "EIO"])

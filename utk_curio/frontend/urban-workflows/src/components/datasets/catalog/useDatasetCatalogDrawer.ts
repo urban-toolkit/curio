@@ -278,9 +278,11 @@ export function useDatasetCatalogDrawer(presented: boolean) {
         for (const memberId of memberIds) {
           try {
             await datasetCatalogApi.uninstallFromDataflow(id, memberId);
-          } catch {
+          } catch (err) {
             // A layer that wasn't installed is fine during a group uninstall.
-            if (!isGroup) throw new Error("Could not remove dataset.");
+            // A dataset's own Remove says what the server answered, as its
+            // Add to project does.
+            if (!isGroup) throw err;
           }
         }
         setDataflowDatasets((prev) => {

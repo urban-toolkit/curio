@@ -34,7 +34,7 @@ from utk_curio.backend.app.datasets.domain.constants import (
     account_folder_origin,
     is_layer_group_id,
 )
-from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError, ListedNotDated
+from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError, ListedNotDated, RemovedNotDated
 from utk_curio.backend.app.datasets.infrastructure.data_size import data_size_bytes
 from utk_curio.backend.app.datasets.infrastructure.file_meta import (
     JsonTooLarge,
@@ -1866,6 +1866,14 @@ class CatalogMutations:
         An editor the dataflow's owner invited removes the dataset from her
         dataflow as he deletes a node of it: his own change to the dataflow
         (:meth:`_uninstall_as_an_editor`), which deletes nothing in any store.
+
+        The dataflow's row, its updated date, is written after its list.
+        Where SQLite refuses it for no room or an input or output error, the
+        list no longer holds the dataset, so the removal goes on, its upload
+        deleted as above, and then answers 503 in words that say the dataset,
+        or a layer group's layers, was removed, that the dataflow's updated
+        date could not be written now, and SQLite's reason
+        (:class:`RemovedNotDated`).
         """
         project, store_key = self.installed._dataflow_store(dataflow_id)
         if store_key != self._paths._user_key():
@@ -1874,6 +1882,7 @@ class CatalogMutations:
         if is_layer_group_id(dataset_id):
             member_ids = self._layer_group_member_ids(dataflow_id, dataset_id)
             removed = False
+            layer_not_dated: RemovedNotDated | None = None
             for member_id in member_ids:
                 try:
                     self.uninstall_dataset(
@@ -1882,11 +1891,19 @@ class CatalogMutations:
                         delete_orphaned_import=delete_orphaned_import,
                     )
                     removed = True
+                except RemovedNotDated as exc:
+                    # The layer is out of the list; its dataflow's date is not.
+                    removed, layer_not_dated = True, layer_not_dated or exc
                 except DatasetCatalogError:
                     # A layer that wasn't installed is fine during a group uninstall.
                     continue
             if not removed:
                 raise DatasetCatalogError("Dataset is not installed in this dataflow", 404)
+            if layer_not_dated is not None:
+                raise RemovedNotDated(
+                    "Its layers were removed from this dataflow, but the dataflow's updated date could not be "
+                    f"written now: {layer_not_dated.reason}.", layer_not_dated.reason,
+                ) from layer_not_dated
             return {"id": dataset_id, "installed": False}
         # For computed datasets, uninstall removes ONLY this dataflow's ref — the
         # account-store folder is retained. A computed dataset is an account-level
@@ -1912,7 +1929,18 @@ class CatalogMutations:
                            or next((ref for ref in named if not _ref_folder(ref)), named[0]))
             return [ref for ref in refs if ref not in named and _ref_folder(ref) not in folders]
 
-        spec = self.installed.mutate_refs(dataflow_id, _drop)
+        # The list is written before the dataflow's row, its updated date:
+        # where SQLite refuses the row for no room or an input or output
+        # error, the dataset is out of the list all the same, so the removal
+        # goes on, then answers 503 in words that say so (``RemovedNotDated``).
+        from utk_curio.backend.app.projects.services import RowNotWrittenNow
+        from utk_curio.backend.extensions import database_not_written_now
+
+        not_dated: RowNotWrittenNow | None = None
+        try:
+            spec = self.installed.mutate_refs(dataflow_id, _drop)
+        except RowNotWrittenNow as exc:
+            spec, not_dated = {}, exc
         removed_ref = removed[0] if removed else None
         if removed_ref is None:
             raise DatasetCatalogError("Dataset is not installed in this dataflow", 404)
@@ -1942,6 +1970,12 @@ class CatalogMutations:
             if dir_name and dir_name.startswith("imported."):
                 self._remove_orphaned_imported_store_dir(dataset_id, dir_name)
 
+        if not_dated is not None:
+            reason = database_not_written_now(not_dated)
+            raise RemovedNotDated(
+                f"The dataset was removed from this dataflow, but the dataflow's updated date could not be written "
+                f"now: {reason}.", reason,
+            ) from not_dated
         return {"datasets": next_refs}
 
     def _own_folder_of(self, store_key: str, dataset_id: str):

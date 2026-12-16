@@ -711,6 +711,48 @@ describe("useDatasetCatalogDrawer.onUninstall on a layer group's card", () => {
   });
 });
 
+describe("useDatasetCatalogDrawer.onUninstall when the server answers an error", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockCatalogReload.mockResolvedValue(undefined);
+    mockCatalogItems = [];
+  });
+
+  it("shows the server's words, as an Add to project does", async () => {
+    // A Remove whose dataflow's list no longer holds the dataset, and whose
+    // row SQLite could not write now: the server says it was removed.
+    const words =
+      "The dataset was removed from this dataflow, but the dataflow's updated date could not be written now: " +
+      "disk I/O error.";
+    const uninstallSpy = jest
+      .spyOn(datasetCatalogApi, "uninstallFromDataflow")
+      .mockRejectedValue(new Error(words));
+    const usageSpy = jest.spyOn(datasetCatalogApi, "datasetUsage").mockResolvedValue([] as never);
+    const dataset = {
+      id: "imported.xddd",
+      title: "Stops",
+      origin: "imported" as const,
+      format: "csv" as const,
+      dirName: "imported.xddd@1",
+      consumerNodeIds: [],
+      tags: [],
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+
+    const { result } = renderHook(() => useDatasetCatalogDrawer(true));
+    await act(async () => {
+      await result.current.onUninstall(dataset as never);
+    });
+    await acceptPendingConfirm(result);
+
+    expect(uninstallSpy).toHaveBeenCalledWith("flow-1", dataset.id);
+    expect(mockShowToast.mock.calls).toEqual([[words, "error"]]);
+
+    usageSpy.mockRestore();
+    uninstallSpy.mockRestore();
+  });
+});
+
 describe("useDatasetCatalogDrawer visible items (account-level computed)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
