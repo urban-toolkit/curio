@@ -786,15 +786,17 @@ class ArtifactKeep:
     the same thread joins it: its files and rows are the outermost keep's,
     and when it fails, what it added goes. The rows are written as the
     outermost keep ends, in one transaction. When anything within the keep
-    fails, or the rows' write or their commit does, its files go, each with
-    the folder DuckDB spilled in beside it (``codec.spill_folder_beside``),
-    and no row is kept. A failure out of room, past a quota, for an input or
-    output error or past the largest file the process may write
-    (:data:`NOT_KEPT_NOW`), told by an error's number or by DuckDB's words,
-    is raised as ``codec.TableNotWritten``, in whose words a route answers
-    503 and a run fails; any other is raised as it is. The outermost keep
-    holds the store's connection while it lasts (``db.connection_in_use``),
-    so the store's sweep leaves the folders DuckDB spills in.
+    fails, or the rows' write or their commit fails or is stopped (a
+    ``KeyboardInterrupt`` or ``SystemExit``, raised again as it is), its
+    files go, each with the folder DuckDB spilled in beside it
+    (``codec.spill_folder_beside``), and no row is kept. A failure out of
+    room, past a quota, for an input or output error or past the largest
+    file the process may write (:data:`NOT_KEPT_NOW`), told by an error's
+    number or by DuckDB's words, is raised as ``codec.TableNotWritten``, in
+    whose words a route answers 503 and a run fails; any other is raised as
+    it is. The outermost keep holds the store's connection while it lasts
+    (``db.connection_in_use``), so the store's sweep leaves the folders
+    DuckDB spills in.
     """
 
     #: The one statement that adds a row, its reader tag among its values.
@@ -821,7 +823,9 @@ class ArtifactKeep:
         self._hold.__enter__()
         try:
             init_db()
-        except Exception as error:
+        except BaseException as error:
+            # Whatever stopped the open, the store's connection is held no
+            # longer; a stop that is no error is raised again as it is.
             self._hold.__exit__(None, None, None)
             unkept = _not_kept_now(error)
             if unkept is None or unkept is error:
@@ -838,11 +842,9 @@ class ArtifactKeep:
         else:
             try:
                 if error is None:
-                    try:
-                        self._write_rows()
+                    error = self._rows_failure()
+                    if error is None:
                         return False
-                    except Exception as failed:
-                        error = failed
                 taken = self._take_back()
             finally:
                 _keeping.keep = None
@@ -877,6 +879,20 @@ class ArtifactKeep:
         """Add the row of the artifact *art_id*, of *kind*, with the keep's
         reader tag: written as the outermost keep ends."""
         self._rows.append([art_id, node_id, kind, self._tag, value_int, value_float, value_str, value_json])
+
+    def _rows_failure(self):
+        """The error the keep's rows' write failed with (:meth:`_write_rows`),
+        or None once they are written. A stop that is no error, Ctrl-C's
+        ``KeyboardInterrupt`` or ``SystemExit``, takes the keep's files back
+        too and is raised again as it is."""
+        try:
+            self._write_rows()
+        except Exception as failed:
+            return failed
+        except BaseException:
+            self._take_back()
+            raise
+        return None
 
     def _write_rows(self):
         """Write the keep's rows in one transaction, or none of them."""

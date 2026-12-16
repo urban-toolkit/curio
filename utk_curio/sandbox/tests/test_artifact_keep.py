@@ -23,8 +23,12 @@ a JavaScript run, a route that keeps what a page made, and the move of what a
 run in a process of its own wrote. Each keeps no file and no row, and a
 failure out of room, past a quota, for an input or output error or past the
 largest file the process may write is said in the words of an output not
-written now (``codec.TableNotWritten``). A store that fails after a row's
-statement leaves no row another reader can read. A geo table keeps its own
+written now (``codec.TableNotWritten``), DuckDB's fatal error at the commit
+among them, after which the store opens again. A store that fails after a
+row's statement leaves no row another reader can read. A keep stopped by what
+is no error, Ctrl-C's ``KeyboardInterrupt`` or ``SystemExit``, as it opens
+the store or in its rows' write, keeps no file and no row and holds the
+store's connection no longer, and the stop goes on. A geo table keeps its own
 metadata, its numpy numbers as numbers, and never a column named metadata in
 its place: that column stays a column where the table holds it, in the
 store, from a run in a process of its own and in the shared data folder.
@@ -668,6 +672,64 @@ def test_the_store_keeps_the_next_output_after_a_keep_whose_commit_duckdb_ended_
     art_id = parsers.save_to_duckdb(7, session_id="reader-a")
 
     assert (unkept, parsers.load_from_duckdb(art_id, session_id="reader-a"), _rows()) == ((0, []), 7, 1)
+
+
+#: What stops Python and is no error: Ctrl-C's, raised in the main thread,
+#: and ``sys.exit``'s, which the sandbox's handler of a stop signal falls
+#: back on (``sandbox/server.py``).
+STOPS = [KeyboardInterrupt, SystemExit]
+
+
+@pytest.mark.parametrize("stop", STOPS, ids=lambda stop: stop.__name__)
+def test_a_keep_whose_rows_write_is_stopped_keeps_nothing_and_the_stop_goes_on(workspace, monkeypatch, stop):
+    """A keep whose rows' write is stopped by what is no error, at the
+    statement that adds its row, keeps nothing: its rows are rolled back and
+    the output's file goes at once, not at the store's sweep, and the stop
+    goes on as it was raised."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util import parsers
+
+    def execute(con, sql, *args, **kwargs):
+        if sql.strip().upper().startswith("INSERT INTO ARTIFACTS"):
+            raise stop()
+        return con.execute(sql, *args, **kwargs)
+
+    _on_the_stores_connection(monkeypatch, execute)
+
+    with pytest.raises(stop):
+        parsers.save_to_duckdb(pd.DataFrame({"a": [1, 2]}), session_id="reader-a")
+
+    assert (_rows(), _left(workspace)) == (0, [])
+
+
+@pytest.mark.parametrize("stop", STOPS, ids=lambda stop: stop.__name__)
+def test_a_keep_stopped_as_it_opens_the_store_holds_its_connection_no_longer(workspace, monkeypatch, stop):
+    """A keep stopped by what is no error as it opens the store lets the
+    store's connection go as the stop leaves it, not once nothing holds the
+    stop any more: while the stop is held (here by the test, as a log or a
+    later handler may hold it), another thread finds no one holds the
+    connection (``db.held_by_another_thread``), so the store can close and
+    its sweep remove the folders DuckDB spilled in. The stop goes on as it
+    was raised."""
+    import threading
+
+    from utk_curio.sandbox.util import db, parsers
+
+    def stopped():
+        raise stop()
+
+    monkeypatch.setattr(parsers, "init_db", stopped)
+
+    with pytest.raises(stop) as raised:
+        with parsers.ArtifactKeep("reader-a"):
+            pass
+    held = []
+    other = threading.Thread(target=lambda: held.append(db.held_by_another_thread()))
+    other.start()
+    other.join()
+
+    assert (raised.type, held) == (stop, [False])
 
 
 # ---------------------------------------------------------------------------
