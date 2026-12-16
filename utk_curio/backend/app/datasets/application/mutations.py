@@ -207,6 +207,16 @@ def _row_written_now(listed: str):
         raise ListedNotDated(f"{listed}, but the dataflow's updated date could not be written now: {reason}.") from exc
 
 
+def _refs_not_written_now(error: BaseException) -> str | None:
+    """Why a write of a dataflow's refs that a publish, an unpublish or a
+    delete asked its owner for could not be made now, a full disk among the
+    reasons (``owner_operations.REFS_NOT_WRITTEN_NOW``); None for any other
+    failure."""
+    if isinstance(error, DatasetCatalogError) and error.status == owner_operations.REFS_NOT_WRITTEN_NOW:
+        return str(error)
+    return None
+
+
 def _publish_data(
     dest: Path, file_name: str, local_path: Path, bundle_files: list[tuple[Path, Path]] | None,
     held_json: bytes | None, *, live: bool,
@@ -1101,6 +1111,7 @@ class CatalogMutations:
         # The canonical catalog entry is ``origin="hub"`` under ``datasets/``; the
         # dataflow ref still points at the user-store copy and keeps
         # ``imported`` / ``computed`` provenance (``publishedToHub`` for the badge).
+        not_stamped: str | None = None
         if dataflow_id:
             try:
                 # The stamp runs inside the section writer's lock (dev/82),
@@ -1112,8 +1123,12 @@ class CatalogMutations:
                     dir_name=dir_name, publish_is_computed=publish_is_computed,
                     prior_producer_node_id=prior_producer_node_id,
                 )
-            except Exception:  # noqa: BLE001 – never block publish on a ref update failure
-                pass
+            except Exception as exc:  # noqa: BLE001 - a ref update failure never blocks the publish
+                # The entry is published: a stamp that cannot be written now
+                # is told once the publish is done; any other failure is logged.
+                not_stamped = _refs_not_written_now(exc)
+                if not_stamped is None:
+                    logger.warning("Could not mark %s published in dataflow %s", dataset_id, dataflow_id, exc_info=True)
 
         # ── If the dataset ID was remapped, also install the catalog entry into the
         # user's store so the ref's new dirName can be resolved on next list. ─────────
@@ -1126,8 +1141,14 @@ class CatalogMutations:
                 user_key = self._paths._user_key()
                 install_dataset_from_catalog(user_key, dir_name)
             except Exception:  # noqa: BLE001 – best-effort; don't block the publish response
-                pass
+                logger.warning("Could not add the published %s to the store for dataflow %s", dir_name, dataflow_id,
+                               exc_info=True)
 
+        if not_stamped is not None:
+            raise DatasetCatalogError(
+                f"{publish_title} is published, but this dataflow's list of its datasets could not be updated "
+                f"now: {not_stamped}.", 503,
+            )
         return item
 
     def _declared_dataflow_categories(self, item: dict[str, Any]) -> dict[str, list[str]] | None:
@@ -2247,7 +2268,11 @@ class CatalogMutations:
         whose manifest cannot be read is refused first
         (:meth:`_assert_is_publisher`). A delete whose copy could not be restored,
         which removes that copy next anyway, unpublishes with none
-        (*keep_own_copy* false).
+        (*keep_own_copy* false). The refs of the dataflow *dataflow_id* are
+        cleared before the entry goes: a clear that cannot be written now, as
+        on a full disk, answers 503 in words that say the dataset could not be
+        unpublished now, and why, and leaves the entry for a later unpublish;
+        any other failure of the clear is logged.
         """
         from utk_curio.backend.app.datasets.infrastructure.storage import DATASET_DIR_RE
 
@@ -2266,17 +2291,13 @@ class CatalogMutations:
         if self.user is not None and keep_own_copy and named:
             self._keep_the_publishers_copy(catalog_dir)
 
-        # Remove the catalog directory tree, and what publishing kept for it
-        # beside the accounts' folders; copies already added keep their own.
-        shutil.rmtree(catalog_dir, ignore_errors=True)
-        from utk_curio.backend.app.datasets.install import carry
-
-        if named:
-            carry.unpublish(catalog_dir.name)
-
         # Revert the spec.trill.json ref back to 'imported' origin so the dataset
         # keeps working from the user's store.  Keep dirName so the manifest (and
         # therefore the title) is still readable from the user's local copy.
+        # Before the entry goes: a clear that cannot be written now, as on a
+        # full disk, refuses the unpublish with the entry where it was, so a
+        # later unpublish finds it and clears the refs; any other failure is
+        # logged, and the entry goes.
         if dataflow_id:
             try:
                 # Runs inside the section writer's lock (dev/82), by the
@@ -2286,8 +2307,19 @@ class CatalogMutations:
                     owner_operations.clear_published, self._paths._user_key(), dataflow_id,
                     user_id=getattr(self.user, "id", None), dataset_id=dataset_id,
                 )
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                not_cleared = _refs_not_written_now(exc)
+                if not_cleared is not None:
+                    raise DatasetCatalogError(f"This dataset could not be unpublished now: {not_cleared}.", 503) from exc
+                logger.warning("Could not mark %s unpublished in dataflow %s", dataset_id, dataflow_id, exc_info=True)
+
+        # Remove the catalog directory tree, and what publishing kept for it
+        # beside the accounts' folders; copies already added keep their own.
+        shutil.rmtree(catalog_dir, ignore_errors=True)
+        from utk_curio.backend.app.datasets.install import carry
+
+        if named:
+            carry.unpublish(catalog_dir.name)
 
         return {"id": dataset_id, "unpublished": True}
 
@@ -2408,8 +2440,9 @@ class CatalogMutations:
         """Permanently remove an account-level dataset from the user's catalog.
 
         The single path that deletes the account asset (uninstall keeps it).
-        Cascades: unpublish from the hub if published → remove the dataset's ref
-        from every dataflow that references it → delete the account-store folder.
+        Cascades: remove the dataset's ref from every dataflow that references
+        it, then unpublish from the hub if published, then delete the
+        account-store folder.
         A hosted guest is refused (:meth:`_refuse_hosted_guest`). So is an
         account whose folder the server's start has not handed to its system
         account yet (``media_dirs.handed_over``), with 409, in words that say
@@ -2444,6 +2477,12 @@ class CatalogMutations:
         A layer group's id names no dataset: a delete of it answers 404 in
         words that name each of its layers in the account's own store
         folders, and deletes nothing (:meth:`_refuse_a_layer_group`).
+        The refs go before the entry: a dataflow whose refs to it cannot be
+        stripped now, as on a full disk
+        (``owner_operations.REFS_NOT_WRITTEN_NOW``), stops the delete before
+        its entry and its folder go: it answers 503 in words that say the
+        dataset was not deleted, and why, and a later delete strips what is
+        left; any other failure of a strip is logged, and the delete goes on.
         """
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
@@ -2486,33 +2525,13 @@ class CatalogMutations:
         # The nodes whose saved output it holds, read before its folder goes.
         producers = _computed_producers(user_key, dataset_id)
 
-        # 1. Unpublish from the hub if a committed catalog copy exists. Best-effort:
-        # unpublish restores the manifest into the store, which step 3 then removes.
-        # An entry it removed is what this delete did, when nothing else is.
-        unpublished = False
-        try:
-            self.unpublish_dataset(dataset_id)
-            unpublished = True
-        except DatasetCatalogError as exc:
-            # A 403 (caller is not the publisher) must abort the whole delete —
-            # otherwise a non-owner would fall through to the ref-removal and
-            # store-delete steps below. A 404 (not published / not in the shared
-            # catalog, e.g. a purely computed account asset) is expected: there
-            # is nothing to unpublish, so continue to the account-store delete.
-            if getattr(exc, "status", 400) == 403:
-                raise
-            if getattr(exc, "status", 400) != 404:
-                # The store's copy could not be restored, and step 3 removes it
-                # anyway: the catalog's entry goes without it.
-                with contextlib.suppress(DatasetCatalogError):
-                    self.unpublish_dataset(dataset_id, keep_own_copy=False)
-                    unpublished = True
-
-        # 2. Remove the dataset's references from every dataflow that holds any
+        # 1. Remove the dataset's references from every dataflow that holds any
         #    (#176) — both the ``dataflow.datasets`` ref and node-level
         #    ``metadata.datasetRefs`` bindings — so no project is left pointing
-        #    at a deleted asset.
+        #    at a deleted asset. First: a dataflow whose refs cannot be
+        #    stripped now stops the delete before its entry and its folder go.
         removed_from: list[str] = []
+        not_stripped: str | None = None
         try:
             usages = self._owner.dataset_usage(dataset_id)
         except Exception:  # noqa: BLE001 – best-effort; still delete the asset
@@ -2528,11 +2547,45 @@ class CatalogMutations:
                 if owner_calls.run(owner_operations.remove_references, user_key, df_id,
                                    user_id=self.user.id, dataset_id=dataset_id):
                     removed_from.append(df_id)
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                not_stripped = not_stripped or _refs_not_written_now(exc)
                 logger.warning(
                     "Could not strip references to %s from dataflow %s",
                     dataset_id, df_id, exc_info=True,
                 )
+        # A dataflow whose refs could not be stripped now, as on a full disk,
+        # keeps the dataset: its entry and its folder stay for a later delete,
+        # which strips what is left, so no dataflow is left naming a dataset
+        # that is gone.
+        if not_stripped is not None:
+            raise DatasetCatalogError(
+                f"This dataset was not deleted: a dataflow that lists it could not be changed now: {not_stripped}.",
+                503,
+            )
+
+        # 2. Unpublish from the hub if a committed catalog copy exists. Best-effort:
+        # unpublish restores the manifest into the store, which step 3 then removes.
+        # An entry it removed is what this delete did, when nothing else is.
+        unpublished = False
+        try:
+            self.unpublish_dataset(dataset_id)
+            unpublished = True
+        except DatasetCatalogError as exc:
+            # A 403 (caller is not the publisher), which the check before
+            # anything went refuses already (:meth:`_entry_the_caller_may_remove`),
+            # must abort the whole delete: otherwise a non-owner would fall
+            # through to the store-delete step below. A 404 (not published /
+            # not in the shared catalog, e.g. a purely computed account asset)
+            # is expected: there is nothing to unpublish, so continue to the
+            # account-store delete.
+            if getattr(exc, "status", 400) == 403:
+                raise
+            if getattr(exc, "status", 400) != 404:
+                # The store's copy could not be restored, and step 3 removes it
+                # anyway: the catalog's entry goes without it.
+                with contextlib.suppress(DatasetCatalogError):
+                    self.unpublish_dataset(dataset_id, keep_own_copy=False)
+                    unpublished = True
 
         # 3. Delete the account-store folder(s) for this dataset id — and
         #    VERIFY: ``rmtree(ignore_errors=True)`` can leave a locked/mmapped
