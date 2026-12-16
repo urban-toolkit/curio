@@ -31,6 +31,7 @@ import time
 from utk_curio.common.backend_address import backend_base_url
 from utk_curio.common.exec_pool import js_parallelism
 from utk_curio.common.json_zlib import MAX_JSON_BYTES
+from utk_curio.common.node_code_environment import duckdb_spilling_in
 from utk_curio.common.redaction import redact_lines, redact_text
 from utk_curio.sandbox import run_place
 from utk_curio.sandbox.util.node_runtime import (
@@ -480,6 +481,21 @@ def _stage_package_modules(package_modules):
     return run_dir, (os.path.join(run_dir, staged["root"]), tuple(staged["names"]))
 
 
+def _node_duckdb_folder():
+    """A folder of a run's own, made in the scratch folders by
+    ``exec_folders``, that each DuckDB database the run's code opens spills
+    in a folder of its own in while the run runs
+    (``node_code_environment.duckdb_spilling_in``); the run removes it as it
+    ends. None when it cannot be made: they spill where DuckDB spills."""
+    from utk_curio.sandbox.isolation.supervisor import make_scratch_dir
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+
+    try:
+        return make_scratch_dir(str(_shared_data_dir()))
+    except OSError:
+        return None
+
+
 def _put_back_the_environment(environment):
     """``os.environ`` as *environment* again, once a node's code has run in
     this process: each variable the code added removed, and each it changed
@@ -597,6 +613,8 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
         # returns, named after it (util/output_files.py): made when the code
         # first writes there, removed when the run stores no output.
         art_id = _make_id()
+        # Where each DuckDB database the code opens spills, in a folder of its own.
+        node_duckdb_folder = _node_duckdb_folder()
 
         try:
             # catch_warnings: a node's run keeps the warning filters it changes
@@ -607,7 +625,8 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
             with warnings.catch_warnings(), \
                  contextlib.redirect_stdout(captured_stdout), \
                  contextlib.redirect_stderr(captured_stderr), \
-                 importable(*modules):
+                 importable(*modules), \
+                 duckdb_spilling_in(node_duckdb_folder):
 
                 # Fresh namespace per call, so user *variables* never leak between
                 # executions. Imports are the deliberate exception: this session's
@@ -733,6 +752,8 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
             os.chdir(original_dir)
             if modules_dir:
                 cleanup_scratch(modules_dir)
+            if node_duckdb_folder:
+                cleanup_scratch(node_duckdb_folder)
             if not result['path']:
                 output_files.forget_run_output(art_id)
             # The connection stays open. It used to be dropped here so the

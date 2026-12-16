@@ -84,6 +84,7 @@ import signal
 import socket
 import sys
 
+from utk_curio.common.node_code_environment import ready_node_duckdb
 from utk_curio.sandbox.util.duckdb_threads import (  # noqa: F401  (_describe_threads: tests)
     describe_threads as _describe_threads,
     release_default_connection,
@@ -317,6 +318,10 @@ class Zygote:
         _import_readers()
         _import_pyseccomp()
         _release_import_time_duckdb()
+        # Node code's DuckDB, whose databases each child has spill in its
+        # scratch directory (child.main). It opens no database and starts no
+        # thread.
+        ready_node_duckdb()
 
     def serve_forever(self):
         import selectors

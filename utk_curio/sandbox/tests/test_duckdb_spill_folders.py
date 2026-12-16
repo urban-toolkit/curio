@@ -99,6 +99,12 @@ NO_SPILL_FOLDER = {
         1, "asks for the default connection only to close it, its allocator's threads turned off first: it runs no "
         "query that reads or writes a table, so it does not spill",
     ),
+    ("common/node_code_environment.py", "_NodeDuckDB.__init__"): (
+        3, "holds DuckDB's own connect, default_connection and set_default_connection for node code's DuckDB, which "
+        "calls them in their stead: each connection it opens names a folder of its own in the run's folder as its "
+        "temp_directory unless the code names one, and the default connection is one it opened so "
+        "(node_code_environment.duckdb_spills_in)",
+    ),
 }
 
 #: Each form of a use the scan finds, in a function ``f``, with what it is.
@@ -888,3 +894,155 @@ def test_a_table_the_store_wrote_whole_whose_row_could_not_be_written_keeps_noth
     assert (str(unkept.value), asked, _stored_rows(), sorted(path.name for path in artifacts.iterdir())) == (
         f"This node's output could not be written now: {os.strerror(number)}", [2], 0, [],
     )
+
+
+# ---------------------------------------------------------------------------
+# Where node code's own DuckDB spills (node_code_environment.duckdb_spills_in);
+# under isolation, test_isolation_linux.py
+# ---------------------------------------------------------------------------
+
+#: The rows of a table bigger than the memory a DuckDB database of a node's
+#: code may hold in these tests, 32 MB and one thread, which DuckDB keeps in
+#: spill files while the database is open: 32 MB of them, measured on macOS
+#: (DuckDB 1.5.3 and 2.0.1).
+SPILLED_ROWS = 1_500_000
+
+#: A node's code whose DuckDB databases spill: one it opens and the module's
+#: default connection, each holding such a table. It returns the spill files
+#: of each, as DuckDB lists them, the rows of a sort of the table, which
+#: spills too, the folder a connection of its own names to spill in, the rows
+#: of a frame its query names, and its working folder, then closes what it
+#: opened and drops the default's table.
+SPILLS_IN_TWO_DATABASES = r'''
+    frame = pd.DataFrame({'a': [1, 2, 3]})
+    table = "CREATE OR REPLACE TABLE big AS SELECT i, md5(i::VARCHAR) AS h FROM range(ROWS) t(i)"
+    files = "SELECT path FROM duckdb_temporary_files()"
+    own = duckdb.connect(config={'memory_limit': '32MB', 'threads': 1})
+    own.execute(table)
+    duckdb.execute("SET memory_limit = '32MB'")
+    duckdb.execute("SET threads = 1")
+    duckdb.execute(table)
+    named = duckdb.connect(config={'temp_directory': os.path.join(os.getcwd(), 'its-own-folder')})
+    said = {
+        'own': [path for (path,) in own.execute(files).fetchall()],
+        'default': [path for (path,) in duckdb.sql(files).fetchall()],
+        'sorted': own.execute('SELECT count(*) FROM (SELECT * FROM big ORDER BY h)').fetchall()[0][0],
+        'named': named.execute("SELECT current_setting('temp_directory')").fetchall()[0][0],
+        'by name': duckdb.sql('SELECT count(*) FROM frame').fetchall()[0][0],
+        'cwd': os.getcwd(),
+    }
+    own.close()
+    named.close()
+    duckdb.execute('DROP TABLE big')
+    return said
+'''.replace("ROWS", str(SPILLED_ROWS))
+
+
+def spill_folders(files):
+    """The folders DuckDB's spill files *files* are in, each once."""
+    return sorted({os.path.dirname(path) for path in files})
+
+
+def named_as_node_codes(folder):
+    """Whether *folder* is named as the folder a database of node code's
+    spills in is (``node_code_environment.NODE_SPILL_FOLDER``)."""
+    from utk_curio.common.node_code_environment import NODE_SPILL_FOLDER
+
+    return os.path.basename(folder).startswith(NODE_SPILL_FOLDER)
+
+
+def node_spill_folders(said):
+    """The folder that holds the spill folders of the two databases *said*
+    lists (:data:`SPILLS_IN_TWO_DATABASES`), or None when no one folder holds
+    both, and whether each database spilled in one folder of its own, named
+    as node code's are (:func:`named_as_node_codes`)."""
+    own, default = spill_folders(said["own"]), spill_folders(said["default"])
+    apart = len(own) == len(default) == 1 and own != default and all(map(named_as_node_codes, own + default))
+    holders = {os.path.realpath(os.path.dirname(folder)) for folder in own + default}
+    return (holders.pop() if len(holders) == 1 else None), apart
+
+
+#: A node's code that keeps a table in DuckDB's default connection, which
+#: lives from run to run in the sandbox's process with isolation off.
+KEEPS_A_TABLE = '''
+    duckdb.execute("CREATE TABLE kept AS SELECT 7 AS a")
+    return 1
+'''
+
+#: :data:`SPILLS_IN_TWO_DATABASES`, which also says what the table
+#: :data:`KEEPS_A_TABLE` kept holds.
+SPILLS_AND_READS_THE_KEPT_TABLE = SPILLS_IN_TWO_DATABASES.replace(
+    "    return said\n", "    said['kept'] = duckdb.sql('SELECT a FROM kept').fetchall()[0][0]\n    return said\n",
+)
+
+#: The sandbox's process with isolation off, as a script: it runs the node's
+#: code ``argv[1]``, then ``argv[2]``, in the launch folder ``argv[3]``, as
+#: ``/exec`` does (``worker.execute_code``), and prints what each run said and
+#: what the scratch folders hold once it ended. A process of its own, as a
+#: spill that two databases share crashed DuckDB 1.5.3's.
+RUNS_IN_ITS_PROCESS = """
+import json
+import os
+import sys
+
+from utk_curio.sandbox.app import worker
+from utk_curio.sandbox.isolation import exec_folders
+from utk_curio.sandbox.util.db import init_db
+from utk_curio.sandbox.util.parsers import _shared_data_dir, load_from_duckdb
+
+init_db()
+worker._worker_init()
+scratch = exec_folders.scratch_base(str(_shared_data_dir()))
+runs = []
+for code in sys.argv[1:3]:
+    result = worker.execute_code(code, "", "PYTHON_COMPUTATION", "", launch_dir=sys.argv[3], save_dataset=False)
+    said = load_from_duckdb(result["output"]["path"]) if result["output"]["path"] else None
+    left = sorted(os.listdir(scratch)) if os.path.isdir(scratch) else []
+    runs.append({"stderr": result["stderr"], "said": said, "left": left})
+print(json.dumps(runs))
+"""
+
+
+def test_each_duckdb_database_a_nodes_code_opens_with_isolation_off_spills_in_a_folder_of_its_runs(tmp_path):
+    """With isolation off, a node's code runs in the sandbox's process, and
+    each DuckDB database it opened spilled, by DuckDB's default, in ``.tmp``
+    under the working folder, which every run in the process shares. Each
+    now spills in a folder of its own in a folder of its run's own, made in
+    the scratch folders as the run starts and gone once it ends, the default
+    connection's too. That connection lives on from run to run, its tables
+    with it, as before: the next run's spills in that run's folder. A folder
+    the code names is kept, the working folder is the same, and DuckDB still
+    finds a frame a query names in the code's variables."""
+    import json
+    import subprocess
+    import sys
+
+    from utk_curio.sandbox.isolation import exec_folders
+
+    launch = tmp_path / "launch"
+    launch.mkdir()
+    checkout = str(PACKAGE.parent)
+    environment = dict(
+        os.environ, CURIO_LAUNCH_CWD=str(launch), CURIO_SHARED_DATA=str(tmp_path / "data"),
+        PYTHONPATH=os.pathsep.join(path for path in (checkout, os.environ.get("PYTHONPATH")) if path),
+    )
+
+    ran = subprocess.run(
+        [sys.executable, "-c", RUNS_IN_ITS_PROCESS, KEEPS_A_TABLE, SPILLS_AND_READS_THE_KEPT_TABLE, str(launch)],
+        env=environment, capture_output=True, text=True, timeout=300,
+    )
+
+    assert ran.returncode == 0, ran.stderr[-3000:]
+    kept, spilled = json.loads(ran.stdout.strip().splitlines()[-1])
+    assert (kept["stderr"], kept["said"], kept["left"]) == ("", 1, []), kept
+    said = spilled["said"]
+    assert spilled["stderr"] == "", spilled["stderr"]
+    holder, apart = node_spill_folders(said)
+    assert holder is not None and apart, said
+    assert (os.path.dirname(holder), os.path.basename(holder)[:5]) == (
+        os.path.realpath(exec_folders.scratch_base(str(tmp_path / "data"))), "exec-",
+    ), said
+    assert (said["sorted"], said["named"], said["by name"], said["cwd"], said["kept"]) == (
+        SPILLED_ROWS, os.path.join(os.path.realpath(launch), "its-own-folder"), 3, os.path.realpath(launch), 7,
+    )
+    assert (spilled["left"], (launch / ".tmp").exists()) == ([], False)
