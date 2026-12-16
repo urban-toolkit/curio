@@ -169,9 +169,10 @@ _INLINE = re.compile(
 _ACTIONS_EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.S)
 
 #: What the shell does to a text in double quotes or in a heredoc whose tag
-#: is not quoted: an escape it undoes, or an expansion it puts a value in
-#: place of (a variable, ``${...}``, ``$(...)``, a command in backquotes).
-_SHELL_TEXT = re.compile(r"""\\(?P<escaped>[$`"\\\n])|\$(?:\{[^}]*\}|\([^)]*\)|\w+|[@*#?$!-])|`[^`]*`""")
+#: is not quoted: a backslash it takes off the character after it, or an
+#: expansion it puts a value in place of (a variable, ``${...}``,
+#: ``$(...)``, a command in backquotes).
+_SHELL_TEXT = re.compile(r"""\\(?P<backslashed>[$`"\\\n])|\$(?:\{[^}]*\}|\([^)]*\)|\w+|[@*#?$!-])|`[^`]*`""")
 
 #: The name an expansion is read as: Python is handed the value it stands for.
 _EXPANDED = "_expanded"
@@ -180,19 +181,19 @@ _EXPANDED = "_expanded"
 def _as_handed(text: str, *, expands: bool, quotes: bool = False) -> str:
     """*text* as Python is handed it: each expression of GitHub Actions,
     and, where the shell *expands* it, each expansion, read as one name
-    (:data:`_EXPANDED`), with the shell's escapes undone, ``\\"`` only in
-    double quotes (*quotes*)."""
+    (:data:`_EXPANDED`), and each backslash the shell takes off gone, the
+    one before ``"`` only in double quotes (*quotes*)."""
     text = _ACTIONS_EXPRESSION.sub(_EXPANDED, text)
     if not expands:
         return text
 
     def handed(match: re.Match) -> str:
-        escaped = match.group("escaped")
-        if escaped is None:
+        backslashed = match.group("backslashed")
+        if backslashed is None:
             return _EXPANDED
-        if escaped == '"' and not quotes:
+        if backslashed == '"' and not quotes:
             return match.group(0)
-        return "" if escaped == "\n" else escaped
+        return "" if backslashed == "\n" else backslashed
 
     return _SHELL_TEXT.sub(handed, text)
 

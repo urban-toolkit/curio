@@ -1711,7 +1711,7 @@ def _parses(program: str) -> bool:
 
 #: A workflow whose steps run Python inline, each in a way a step may: a
 #: heredoc after a line of shell, a ``-c`` in single quotes over lines, one
-#: in double quotes with the shell's expansion and escapes, and a step whose
+#: in double quotes with the shell's expansion and backslashes, and a step whose
 #: shell is Python, with an expression of GitHub Actions; beside a step that
 #: runs no Python.
 INLINE_WORKFLOW = '''\
@@ -1746,7 +1746,7 @@ jobs:
 INLINE_SCRIPT = '''\
 #!/usr/bin/env bash
 cores=$("$PYTHON" -c 'import os; print(os.cpu_count())')
-PYTHONPATH="$ROOT" "$PYTHON" - "$@" <<PY
+PYTHONPATH="$REPO" "$PYTHON" - "$@" <<PY
 import os, sys
 print(os.environ.get("CURIO_W", "") == "on", "$HOME", sys.argv)
 PY
@@ -1763,9 +1763,9 @@ def test_the_search_finds_a_reader_in_the_python_a_workflow_or_a_shell_script_ru
     body after ``python3 -`` or ``"$PYTHON" -``, a ``-c``'s program in single
     or double quotes, and the whole of a step whose shell is Python, each
     expression of GitHub Actions, and each expansion of the shell where it
-    expands, read as a name, the shell's escapes undone; not a heredoc a
-    module reads, nor a step that runs no Python. A reader of a flag by a
-    rule of its own in any of them is found."""
+    expands, read as a name, the backslashes the shell takes off gone; not a
+    heredoc a module reads, nor a step that runs no Python. A reader of a
+    flag by a rule of its own in any of them is found."""
     from utk_curio.backend.tests._support import flag_readers
 
     (tmp_path / ".github" / "workflows").mkdir(parents=True)
