@@ -41,9 +41,14 @@ MODES = (
 
 def _deployed(tmp_path, monkeypatch) -> tuple:
     """Where each account runs as a system account of its own, in the
-    test's own folder: ``(uid, gid)`` of the execution account. Fails, never
-    skips, where the start cannot run so: the unit job's image runs it."""
+    test's own folder, each read the backend asks the sandbox for answered
+    by the sandbox's own route in this process
+    (``sandbox_reads.answered_here``): ``(uid, gid)`` of the execution
+    account. Fails, never skips, where the start cannot run so: the unit
+    job's image runs it."""
     import pwd
+
+    from utk_curio.backend.tests._support import sandbox_reads
 
     if not sys.platform.startswith("linux") or os.getuid() != 0:
         pytest.fail("this start needs Linux and the system's first account, as in the CI image")
@@ -51,6 +56,7 @@ def _deployed(tmp_path, monkeypatch) -> tuple:
         execution = pwd.getpwnam(EXEC_USER)
     except KeyError:
         pytest.fail(f"the {EXEC_USER} account is not on this system; the CI image makes it")
+    sandbox_reads.answered_here(monkeypatch)
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
     monkeypatch.setenv("CURIO_EXEC_USER", EXEC_USER)
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))

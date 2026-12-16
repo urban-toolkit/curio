@@ -88,9 +88,12 @@ def named_in_file(data_path, *, account, strict: bool = False) -> Named:
     A read that could not be made now (``reads.not_made_now``), a read that
     ended without a result (``reads.ended_without_a_result``: its process
     stopped past its time or memory budget, or its answer refused, one past
-    ``protocol.MAX_MANIFEST_BYTES`` among them) and a sandbox that could not
-    be asked raise what they raised: the install, copy or publish that
-    asked fails, and the record :func:`write_record` keeps stays as it was
+    ``protocol.MAX_MANIFEST_BYTES`` among them), a read refused with any
+    status but 422, which says nothing of the rows (a file outside the
+    folders the sandbox reads from, a link, a file it does not find, a read
+    it does not make), and a sandbox that could not be asked raise what
+    they raised: the install, copy or publish that asked fails, and the
+    record :func:`write_record` keeps stays as it was
     (``test_saved_rows_in_place.py``, ``test_saved_rows_reads.py``). So does
     an open here that cannot be made now (``reads.cannot_open_now``), but
     with *strict*, as the record's own read asks (:func:`folders_in_file`):
@@ -102,8 +105,8 @@ def named_in_file(data_path, *, account, strict: bool = False) -> Named:
     number (``reads.error_number``), or out of memory here
     (``test_an_install_refused_as_its_rows_cannot_be_read_takes_back_what_it_wrote``,
     ``test_an_install_whose_read_of_its_rows_meets_an_input_or_output_error_refuses_503_and_keeps_nothing``).
-    A file that cannot be read for a reason of its own names none, and the
-    log says so."""
+    A file that cannot be read for a reason of its own, which a read
+    refuses 422, names none, and the log says so."""
     import os
 
     from utk_curio.backend.app import reads
@@ -127,7 +130,10 @@ def named_in_file(data_path, *, account, strict: bool = False) -> Named:
         if path.name.lower().endswith(".json.zlib"):
             return _named(reads.read("media.refs", [path], {"format": "json.zlib"}, account=account))
     except Exception as exc:  # noqa: BLE001 - an output Curio cannot read names no file
-        if isinstance(exc, SandboxTransportError) or reads.not_made_now(exc) or reads.ended_without_a_result(exc):
+        if (
+            isinstance(exc, SandboxTransportError) or reads.not_made_now(exc) or reads.ended_without_a_result(exc)
+            or (isinstance(exc, ReadRefused) and exc.status != 422)
+        ):
             raise
         number = exc.errno if isinstance(exc, OSError) else reads.error_number(exc)
         if strict and (isinstance(exc, MemoryError) or number is not None):

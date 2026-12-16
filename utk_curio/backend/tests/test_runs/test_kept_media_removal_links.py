@@ -33,7 +33,7 @@ import time
 
 import pytest
 
-from utk_curio.backend.tests._support import folder_links
+from utk_curio.backend.tests._support import folder_links, sandbox_reads
 from utk_curio.backend.tests._support.folder_links import ELSEWHERE_BYTES, elsewhere, on_a_thread, snapshot
 
 #: The account whose media folder the tests use.
@@ -52,9 +52,15 @@ HANDS_OVER = hasattr(os, "geteuid") and os.geteuid() == 0
 
 @pytest.fixture()
 def confined(app, tmp_path, monkeypatch):
+    """Node code confined as a hosted deployment runs it
+    (``folder_links.confined``), the shared data folder the test's, and
+    each read the backend asks the sandbox for answered by the sandbox's own
+    route in this process (``sandbox_reads.answered_here``). Yields the
+    execution account's uid."""
     shared = tmp_path / ".curio" / "data"
     shared.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("CURIO_SHARED_DATA", str(shared))
+    sandbox_reads.answered_here(monkeypatch)
     with folder_links.confined(monkeypatch) as uid:
         yield uid
 
