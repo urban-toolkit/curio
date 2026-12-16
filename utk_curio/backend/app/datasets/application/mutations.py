@@ -1429,9 +1429,10 @@ class CatalogMutations:
 
         The counts are made while the install locks are held, by this add
         (the installer's *then*) or by its caller, and written into the
-        copy's manifest and its counts sidecar then, so no action that takes
-        the folder's install lock makes, replaces or removes the folder
-        between the count and the write. A count whose read cannot be made
+        copy's manifest and its counts sidecar then, under that hold
+        (``installer.install_lock_held``), so no action that takes the
+        folder's install lock makes, replaces or removes the folder between
+        the count and the write. A count whose read cannot be made
         now refuses the add in the read's words (:func:`_counted_for`), the
         folder the copy made taken back before the locks are let go: by the
         installer, or by the caller that holds them
@@ -1443,6 +1444,7 @@ class CatalogMutations:
             InstallerError,
             install_dataset_from_catalog,
             install_from_catalog_under_the_lock,
+            install_lock_held,
             resolve_installed_data_path,
         )
 
@@ -1450,25 +1452,30 @@ class CatalogMutations:
         account = self._read_account()
         found: dict[str, Any] = {}
 
-        def counted_in(result) -> None:
-            data_path = resolve_installed_data_path(user_key, result.manifest)
-            found["data_path"] = data_path
-            # The catalog's manifest gives no counts (older entries): they
-            # go into the copy's manifest and its sidecar.
-            if item.get("rowCount") is not None or item.get("featureCount") is not None:
-                return
-            counts = _counted_for(data_path, item.get("format", ""), result.manifest.name or dir_name, account=account)
-            found["counts"] = counts
-            if counts != (None, None):
-                patch_manifest_file(result.dest / "manifest.json", *counts)
-                write_file_meta(data_path, *counts)
+        def counted_in(result, holding: frozenset[Path]) -> None:
+            # Under the install locks the installer or this add's caller
+            # holds, *holding* their folders.
+            with install_lock_held(result.dest, holding):
+                data_path = resolve_installed_data_path(user_key, result.manifest)
+                found["data_path"] = data_path
+                # The catalog's manifest gives no counts (older entries): they
+                # go into the copy's manifest and its sidecar.
+                if item.get("rowCount") is not None or item.get("featureCount") is not None:
+                    return
+                counts = _counted_for(
+                    data_path, item.get("format", ""), result.manifest.name or dir_name, account=account,
+                )
+                found["counts"] = counts
+                if counts != (None, None):
+                    patch_manifest_file(result.dest / "manifest.json", *counts)
+                    write_file_meta(data_path, *counts)
 
         try:
             if under_the_lock:
                 result = install_from_catalog_under_the_lock(user_key, dir_name, held=held)
                 if made is not None and result.made:
                     made.append(result.dest)
-                counted_in(result)
+                counted_in(result, held)
             else:
                 result = install_dataset_from_catalog(user_key, dir_name, then=counted_in)
                 if made is not None and result.made:

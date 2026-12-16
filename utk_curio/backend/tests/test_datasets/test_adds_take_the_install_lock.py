@@ -23,7 +23,9 @@ account's store kept no copy of a dataset its dataflow lists.
 - an add whose count of its copy's rows, made under the lock, cannot be made
   now answers 503 in the read's words, and the store and the dataflow hold
   nothing of the dataset; one whose count is made writes it into the copy's
-  manifest while the lock is still held;
+  manifest while the lock is still held, under the hold of the installer or
+  of the add's caller, which such a write runs under only where that hold
+  names the copy's folder (``installer.install_lock_held``);
 - an add of a dataset whose rows name files of two collections the Data
   Catalog does not hold brings the first into the account's store, and is
   held as it writes the second's index, which then finds no room. An add of
@@ -338,6 +340,37 @@ def test_an_adds_count_is_written_into_its_copys_manifest_while_the_install_lock
     assert added == (200, "")
     assert held == [True]
     assert json.loads((his / "manifest.json").read_text(encoding="utf-8")).get("rowCount") == 1
+
+
+def test_a_write_under_the_install_lock_its_caller_holds_runs_only_where_that_hold_names_the_folder(
+    tmp_path, monkeypatch,
+):
+    """A write beside a dataset file under the install lock its caller
+    holds (``installer.install_lock_held``), as an add's count of its copy,
+    runs where the folders of the locks the caller holds name the folder,
+    however its path is written, and takes no lock of its own, since the
+    lock is not reentrant. Where they do not name it, the write is refused
+    before it runs."""
+    from utk_curio.backend.app.datasets.install import installer
+
+    store = tmp_path / "store"
+    folder = store / "data.curio.streets@1"
+    folder.mkdir(parents=True)
+
+    def taken_again(dest):
+        raise AssertionError(f"the install lock of {dest.name} was taken again")
+
+    monkeypatch.setattr(installer, "output_install_lock", taken_again)
+    held = frozenset({folder.resolve()})
+    ran = []
+
+    with installer.install_lock_held(store / ".." / "store" / folder.name, held):
+        ran.append("held")
+    with pytest.raises(RuntimeError, match="the install lock of data.curio.other@1 is not held"):
+        with installer.install_lock_held(store / "data.curio.other@1", held):
+            ran.append("not held")
+
+    assert ran == ["held"]
 
 
 def _frames_with_their_collections(catalog: Path) -> None:

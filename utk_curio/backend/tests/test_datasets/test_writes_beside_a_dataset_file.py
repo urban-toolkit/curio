@@ -8,9 +8,9 @@ delete of the dataset or a start's drop removes the folder, which hold the
 folder's install lock while they do, makes the folder again, and the folder
 then waits for the next start. So each is made under that lock
 (``installer.output_install_lock``, ``output_install_lock_if_free``,
-``install_locks``), and only where the folder still holds the file, as the
-counts a listing keeps are (``file_meta.keep_counts``;
-``test_delete_takes_the_install_lock.py``).
+``install_locks``, or ``install_lock_held`` where a caller holds it), and
+only where the folder still holds the file, as the counts a listing keeps
+are (``file_meta.keep_counts``; ``test_delete_takes_the_install_lock.py``).
 
 The scan reads every module of the backend (:data:`APP`) and finds each
 write beside a dataset file in it: a reference to a function of
@@ -75,8 +75,10 @@ SUFFIX_NAMES = frozenset({
     "MEDIA_SIDECAR_SUFFIX", "_MEDIA_SIDECAR_SUFFIX",
 })
 
-#: The folder's install lock, held for the body of a ``with`` of it.
-LOCKS = frozenset({"output_install_lock", "install_locks"})
+#: The folder's install lock, held for the body of a ``with`` of it: taken
+#: there, or held by a caller, which ``install_lock_held`` checks before its
+#: body runs.
+LOCKS = frozenset({"output_install_lock", "install_locks", "install_lock_held"})
 #: The lock taken only where it is free, held inside the ``if`` of what it yields.
 LOCK_IF_FREE = "output_install_lock_if_free"
 
@@ -116,12 +118,6 @@ ELSEWHERE = {
     ),
     ("datasets/install/carry.py", "publish"): Elsewhere(
         ("write_record",), "a published entry of the shared catalog: no folder of an account's store",
-    ),
-    ("datasets/application/mutations.py", "CatalogMutations._copy_from_catalog.counted_in"): Elsewhere(
-        ("write_file_meta",),
-        "an add's copy, counted while its install locks are held by the installer that calls it (its then) or by "
-        "the group add that holds them (_members_copied) "
-        "(test_an_adds_count_is_written_into_its_copys_manifest_while_the_install_lock_is_held)",
     ),
 }
 
@@ -403,6 +399,17 @@ def under_the_locks(folder, data_path):
         write_record(data_path, account=None)
 
 
+def under_the_lock_its_caller_holds(folder, data_path, held):
+    with installer.install_lock_held(folder, held):
+        write_file_meta(data_path, 1, None)
+
+
+def found_after_the_lock_its_caller_holds(folder, data_path, held):
+    with installer.install_lock_held(folder, held):
+        pass
+    write_file_meta(data_path, 1, None)
+
+
 def under_the_lock_where_it_is_free(folder, data_path):
     with installer.output_install_lock_if_free(folder) as held:
         if held:
@@ -462,11 +469,12 @@ def write_file_meta(data_path, row_count, feature_count):
 def test_the_scan_finds_each_form():
     """The scan finds, outside the folder's install lock, a call of a writer
     by its name or through its module, a writer handed on as a value, a
-    write beside the ``if`` of a lock taken only where it is free, a write in
-    a function made under the lock, and a sidecar's path written, removed
-    once bound to a name, opened to write, moved over, formatted or written
-    whole; it finds none under the lock, none in a writer, no read and no
-    suffix that names no path."""
+    write beside the ``if`` of a lock taken only where it is free, a write
+    after the ``with`` of a lock its caller holds, a write in a function
+    made under the lock, and a sidecar's path written, removed once bound to
+    a name, opened to write, moved over, formatted or written whole; it
+    finds none under the lock, taken or held by its caller, none in a
+    writer, no read and no suffix that names no path."""
     found, defined = scan(FORMS)
     functions = sorted(where.split(".")[0] for where in found)
 
