@@ -101,8 +101,9 @@ NO_SPILL_FOLDER = {
     ),
     ("common/node_code_environment.py", "_NodeDuckDB.__init__"): (
         3, "holds DuckDB's own connect, default_connection and set_default_connection for node code's DuckDB, which "
-        "calls them in their stead: each connection it opens names a folder of its own in the run's folder as its "
-        "temp_directory unless the code names one, and the default connection is one it opened so "
+        "calls them in their stead: each connection it opens names a folder of its own, named for its database, "
+        "as its temp_directory unless the code names one, and the default connection, which DuckDB opens, is given "
+        "one through a cursor while it spills where DuckDB spills and has not spilled yet "
         "(node_code_environment.duckdb_spills_in)",
     ),
 }
@@ -975,11 +976,151 @@ SPILLS_AND_READS_THE_KEPT_TABLE = SPILLS_IN_TWO_DATABASES.replace(
     "    return said\n", "    said['kept'] = duckdb.sql('SELECT a FROM kept').fetchall()[0][0]\n    return said\n",
 )
 
-#: The sandbox's process with isolation off, as a script: it runs the node's
-#: code ``argv[1]``, then ``argv[2]``, in the launch folder ``argv[3]``, as
-#: ``/exec`` does (``worker.execute_code``), and prints what each run said and
-#: what the scratch folders hold once it ended. A process of its own, as a
-#: spill that two databases share crashed DuckDB 1.5.3's.
+#: A node's code whose default connection spills: a table bigger than its
+#: memory made at a small ``memory_limit``, then dropped. It returns the
+#: folders of its spill files, as DuckDB lists them, and the folder its
+#: ``temp_directory`` names.
+SPILLS_THE_DEFAULT = r'''
+    duckdb.execute("SET memory_limit = '32MB'")
+    duckdb.execute("SET threads = 1")
+    duckdb.execute("CREATE OR REPLACE TABLE big AS SELECT i, md5(i::VARCHAR) AS h FROM range(ROWS) t(i)")
+    files = [path for (path,) in duckdb.sql("SELECT path FROM duckdb_temporary_files()").fetchall()]
+    duckdb.execute("DROP TABLE big")
+    return {
+        'folders': sorted({os.path.dirname(path) for path in files}),
+        'spills in': duckdb.sql("SELECT current_setting('temp_directory')").fetchall()[0][0],
+    }
+'''.replace("ROWS", str(SPILLED_ROWS))
+
+#: :data:`SPILLS_THE_DEFAULT`, which also says what the table
+#: :data:`KEEPS_A_TABLE` kept holds.
+SPILLS_THE_DEFAULT_AND_READS_THE_KEPT_TABLE = SPILLS_THE_DEFAULT.replace(
+    "    return {\n", "    return {\n        'kept': duckdb.sql('SELECT a FROM kept').fetchall()[0][0],\n",
+)
+
+#: A node's code that reads the table an earlier node kept in the default
+#: connection, and says the folder the default's ``temp_directory`` names.
+READS_THE_KEPT_TABLE = '''
+    return {
+        'kept': duckdb.sql("SELECT a FROM kept").fetchall()[0][0],
+        'spills in': duckdb.sql("SELECT current_setting('temp_directory')").fetchall()[0][0],
+    }
+'''
+
+#: A node's code that closes DuckDB's default connection.
+CLOSES_THE_DEFAULT = '''
+    duckdb.close()
+    return 1
+'''
+
+#: A node's code that keeps a table in the default connection, then locks
+#: the connection's configuration, which DuckDB then changes no more.
+KEEPS_A_TABLE_AND_LOCKS_ITS_CONFIGURATION = '''
+    duckdb.execute("CREATE TABLE kept AS SELECT 7 AS a")
+    duckdb.execute("SET lock_configuration = true")
+    return 1
+'''
+
+#: A node's code that imports DuckDB's ``sql`` by name, which the later
+#: nodes of its dataflow find as it imported it, then has the default
+#: connection spill (:data:`SPILLS_THE_DEFAULT`).
+IMPORTS_SQL_AND_SPILLS_THE_DEFAULT = "    from duckdb import sql\n" + SPILLS_THE_DEFAULT
+
+#: A node's code that imports DuckDB's ``sql`` by name, then closes the
+#: default connection.
+IMPORTS_SQL_AND_CLOSES_THE_DEFAULT = '''
+    from duckdb import sql
+    duckdb.close()
+    return 1
+'''
+
+#: A node's code that keeps a table through the ``sql`` an earlier node of
+#: its dataflow imported.
+KEEPS_A_TABLE_THROUGH_THE_IMPORTED_SQL = '''
+    sql("CREATE TABLE kept AS SELECT 8 AS a")
+    return 1
+'''
+
+#: A node's code that opens a DuckDB connection and keeps it in a module of
+#: its own, as a library keeps one for its later calls, from run to run.
+KEEPS_A_CONNECTION = '''
+    import sys
+    import types
+    cache = sys.modules.setdefault('a_librarys_cache', types.ModuleType('a_librarys_cache'))
+    cache.con = duckdb.connect()
+    return 1
+'''
+
+#: :data:`KEEPS_A_CONNECTION`, whose connection spills as it is opened: it
+#: returns the rows of its table and the folders of its spill files, then
+#: drops the table, so DuckDB removes those files and a later spill writes
+#: new ones.
+KEEPS_A_CONNECTION_THAT_SPILLED = r'''
+    import sys
+    import types
+    cache = sys.modules.setdefault('a_librarys_cache', types.ModuleType('a_librarys_cache'))
+    cache.con = duckdb.connect(config={'memory_limit': '32MB', 'threads': 1})
+    cache.con.execute("CREATE TABLE big AS SELECT i, md5(i::VARCHAR) AS h FROM range(ROWS) t(i)")
+    files = [path for (path,) in cache.con.execute("SELECT path FROM duckdb_temporary_files()").fetchall()]
+    rows = cache.con.execute("SELECT count(*) FROM big").fetchall()[0][0]
+    cache.con.execute("DROP TABLE big")
+    return {'rows': rows, 'folders': sorted({os.path.dirname(path) for path in files})}
+'''.replace("ROWS", str(SPILLED_ROWS))
+
+#: A node's code whose query spills in the connection an earlier node kept
+#: (:data:`KEEPS_A_CONNECTION`): it returns the rows of the table it made and
+#: the folders of its spill files.
+SPILLS_IN_THE_KEPT_CONNECTION = r'''
+    import sys
+    con = sys.modules['a_librarys_cache'].con
+    con.execute("SET memory_limit = '32MB'")
+    con.execute("SET threads = 1")
+    con.execute("CREATE TABLE later AS SELECT i, md5(i::VARCHAR) AS h FROM range(ROWS) t(i)")
+    files = [path for (path,) in con.execute("SELECT path FROM duckdb_temporary_files()").fetchall()]
+    return {
+        'rows': con.execute("SELECT count(*) FROM later").fetchall()[0][0],
+        'folders': sorted({os.path.dirname(path) for path in files}),
+    }
+'''.replace("ROWS", str(SPILLED_ROWS))
+
+#: A node's code that keeps the file database ``PATH`` open in a module of
+#: its own, as a library does, and returns what its table holds.
+KEEPS_A_FILE_DATABASE_OPEN = '''
+    import sys
+    import types
+    cache = sys.modules.setdefault('a_librarys_cache', types.ModuleType('a_librarys_cache'))
+    cache.con = duckdb.connect(PATH)
+    return cache.con.execute("SELECT a FROM t").fetchall()[0][0]
+'''
+
+#: A node's code that opens two connections to the file database ``PATH``,
+#: closes them, and returns what its table holds, as each read it.
+OPENS_THE_FILE_DATABASE_TWICE = '''
+    con, other = duckdb.connect(PATH), duckdb.connect(PATH)
+    said = [con.execute("SELECT a FROM t").fetchall()[0][0], other.execute("SELECT a FROM t").fetchall()[0][0]]
+    con.close()
+    other.close()
+    return said
+'''
+
+#: A node's code that closes the connection an earlier node kept, and the
+#: default connection.
+CLOSES_THE_KEPT_CONNECTION = '''
+    import sys
+    sys.modules.pop('a_librarys_cache').con.close()
+    duckdb.close()
+    return 1
+'''
+
+#: The sandbox's process with isolation off, as a script: it runs each
+#: node's code of the JSON list ``argv[1]`` in turn, in the launch folder
+#: ``argv[2]``, as ``/exec`` runs the nodes of one dataflow
+#: (``worker.execute_code``), each run's top-level imports found by the runs
+#: after it, and prints what each run said, what the folder that holds the
+#: runs' scratch folders held once it ended, and whether the launch folder
+#: then held ``.tmp``, where DuckDB spills by default. A process of its own,
+#: so no DuckDB database of a test's is open in the suite's process, nor
+#: another test's in this one.
 RUNS_IN_ITS_PROCESS = """
 import json
 import os
@@ -994,25 +1135,26 @@ init_db()
 worker._worker_init()
 scratch = exec_folders.scratch_base(str(_shared_data_dir()))
 runs = []
-for code in sys.argv[1:3]:
-    result = worker.execute_code(code, "", "PYTHON_COMPUTATION", "", launch_dir=sys.argv[3], save_dataset=False)
+for code in json.loads(sys.argv[1]):
+    result = worker.execute_code(
+        code, "", "PYTHON_COMPUTATION", "", launch_dir=sys.argv[2], save_dataset=False, imports_session="a dataflow",
+    )
     said = load_from_duckdb(result["output"]["path"]) if result["output"]["path"] else None
     left = sorted(os.listdir(scratch)) if os.path.isdir(scratch) else []
-    runs.append({"stderr": result["stderr"], "said": said, "left": left})
+    tmp = os.path.exists(os.path.join(sys.argv[2], ".tmp"))
+    runs.append({"stderr": result["stderr"], "said": said, "left": left, "tmp": tmp})
 print(json.dumps(runs))
 """
 
 
-def test_each_duckdb_database_a_nodes_code_opens_with_isolation_off_spills_in_a_folder_of_its_runs(tmp_path):
-    """With isolation off, a node's code runs in the sandbox's process, and
-    each DuckDB database it opened spilled, by DuckDB's default, in ``.tmp``
-    under the working folder, which every run in the process shares. Each
-    now spills in a folder of its own in a folder of its run's own, made in
-    the scratch folders as the run starts and gone once it ends, the default
-    connection's too. That connection lives on from run to run, its tables
-    with it, as before: the next run's spills in that run's folder. A folder
-    the code names is kept, the working folder is the same, and DuckDB still
-    finds a frame a query names in the code's variables."""
+def runs_in_its_process(tmp_path, *codes):
+    """Each node's code of *codes* run in turn in a sandbox's process with
+    isolation off (:data:`RUNS_IN_ITS_PROCESS`), launched from ``launch`` in
+    *tmp_path*, its shared data folder ``data`` there: a list of what each
+    run wrote to stderr, what it returned, what the folder that holds the
+    runs' scratch folders held once it ended and whether the launch folder
+    then held ``.tmp``; then the launch folder and that folder, each as a
+    real path."""
     import json
     import subprocess
     import sys
@@ -1026,23 +1168,199 @@ def test_each_duckdb_database_a_nodes_code_opens_with_isolation_off_spills_in_a_
         os.environ, CURIO_LAUNCH_CWD=str(launch), CURIO_SHARED_DATA=str(tmp_path / "data"),
         PYTHONPATH=os.pathsep.join(path for path in (checkout, os.environ.get("PYTHONPATH")) if path),
     )
-
     ran = subprocess.run(
-        [sys.executable, "-c", RUNS_IN_ITS_PROCESS, KEEPS_A_TABLE, SPILLS_AND_READS_THE_KEPT_TABLE, str(launch)],
-        env=environment, capture_output=True, text=True, timeout=300,
+        [sys.executable, "-c", RUNS_IN_ITS_PROCESS, json.dumps(codes), str(launch)],
+        env=environment, capture_output=True, text=True, timeout=600,
+    )
+    assert ran.returncode == 0, ran.stderr[-3000:]
+    runs = json.loads(ran.stdout.strip().splitlines()[-1])
+    return runs, os.path.realpath(launch), os.path.realpath(exec_folders.scratch_base(str(tmp_path / "data")))
+
+
+def said_of(run, what):
+    """What *run* returned under *what*, or None when it returned no dict."""
+    return run["said"].get(what) if isinstance(run["said"], dict) else None
+
+
+def a_folder_of_its_own_in(folder, base):
+    """Whether *folder* is named as node code's are and is in *base*."""
+    return (os.path.dirname(os.path.realpath(folder)), named_as_node_codes(folder)) == (base, True)
+
+
+def test_with_isolation_off_each_duckdb_database_a_nodes_code_opens_spills_in_a_folder_of_its_own_while_it_is_open(
+    tmp_path,
+):
+    """With isolation off, a node's code runs in the sandbox's process, and
+    each DuckDB database it opened spilled, by DuckDB's default, in ``.tmp``
+    under the working folder, which every run in the process shares. Each
+    now spills in a folder of its own, named for it, in the folder that holds
+    the runs' scratch folders, which DuckDB makes at its first spill and
+    removes as it closes: a connection the run closed leaves no folder. The
+    default connection lives on from run to run, its tables with it, as
+    before, and spills in the same folder in the next run, until it closes.
+    A folder the code names is kept, the working folder is the same, and
+    DuckDB still finds a frame a query names in the code's variables."""
+    runs, launch, base = runs_in_its_process(
+        tmp_path, KEEPS_A_TABLE, SPILLS_AND_READS_THE_KEPT_TABLE, SPILLS_THE_DEFAULT_AND_READS_THE_KEPT_TABLE,
+        CLOSES_THE_DEFAULT,
     )
 
-    assert ran.returncode == 0, ran.stderr[-3000:]
-    kept, spilled = json.loads(ran.stdout.strip().splitlines()[-1])
-    assert (kept["stderr"], kept["said"], kept["left"]) == ("", 1, []), kept
+    kept, spilled, again, closed = runs
+    assert [run["stderr"] for run in runs] == ["", "", "", ""], [run["stderr"][-2000:] for run in runs]
+    assert (kept["said"], kept["left"]) == (1, []), kept
     said = spilled["said"]
-    assert spilled["stderr"] == "", spilled["stderr"]
-    holder, apart = node_spill_folders(said)
-    assert holder is not None and apart, said
-    assert (os.path.dirname(holder), os.path.basename(holder)[:5]) == (
-        os.path.realpath(exec_folders.scratch_base(str(tmp_path / "data"))), "exec-",
-    ), said
+    assert node_spill_folders(said) == (base, True), said
     assert (said["sorted"], said["named"], said["by name"], said["cwd"], said["kept"]) == (
-        SPILLED_ROWS, os.path.join(os.path.realpath(launch), "its-own-folder"), 3, os.path.realpath(launch), 7,
+        SPILLED_ROWS, os.path.join(launch, "its-own-folder"), 3, launch, 7,
     )
-    assert (spilled["left"], (launch / ".tmp").exists()) == ([], False)
+    default = spill_folders(said["default"])[0]
+    # The connection the run closed left no folder; the default's is there
+    # while the default is open.
+    assert spilled["left"] == [os.path.basename(default)], (spilled["left"], said)
+    # The next run's default is the same, its table still there, and it
+    # spills in the same folder.
+    assert (again["said"], again["left"]) == (
+        {"kept": 7, "folders": [default], "spills in": default}, [os.path.basename(default)],
+    )
+    # Once the default closes its folder is gone, and no run spilled in the
+    # launch folder.
+    assert (closed["said"], closed["left"]) == (1, []), closed
+    assert [run["tmp"] for run in runs] == [False] * 4, runs
+
+
+def test_a_table_the_default_connection_keeps_is_there_for_a_later_node_after_another_spilled_in_it(tmp_path):
+    """With isolation off, DuckDB's default connection lives from run to run
+    in the sandbox's process, and so do its tables, as before: a table one
+    node keeps there is still there for a third node after a second node's
+    query spilled in it. It spilled in a folder of its own, named for it, in
+    the folder that holds the runs' scratch folders, which is there as long
+    as the default is open."""
+    runs, launch, base = runs_in_its_process(
+        tmp_path, KEEPS_A_TABLE, SPILLS_THE_DEFAULT, READS_THE_KEPT_TABLE, CLOSES_THE_DEFAULT,
+    )
+
+    kept, spilled, read, closed = runs
+    assert (read["stderr"][-2000:], said_of(read, "kept")) == ("", 7)
+    assert [run["stderr"] for run in runs] == ["", "", "", ""], [run["stderr"][-2000:] for run in runs]
+    folders = spilled["said"]["folders"]
+    assert [a_folder_of_its_own_in(folder, base) for folder in folders] == [True], folders
+    assert (spilled["said"]["spills in"], read["said"]["spills in"]) == (folders[0], folders[0])
+    assert [run["left"] for run in runs] == [[], [os.path.basename(folders[0])], [os.path.basename(folders[0])], []]
+
+
+def test_a_table_kept_in_a_default_connection_whose_configuration_the_code_locked_is_there_for_the_next_node(
+    tmp_path,
+):
+    """With isolation off, a table a node keeps in DuckDB's default
+    connection is there for the next node, as before, after the node locked
+    the connection's configuration (``lock_configuration``): the connection
+    is the same in the next run, with the folder of its own it was given."""
+    runs, launch, base = runs_in_its_process(
+        tmp_path, KEEPS_A_TABLE_AND_LOCKS_ITS_CONFIGURATION, READS_THE_KEPT_TABLE, CLOSES_THE_DEFAULT,
+    )
+
+    locked, read, closed = runs
+    assert (read["stderr"][-2000:], said_of(read, "kept")) == ("", 7)
+    assert [run["stderr"] for run in runs] == ["", "", ""], [run["stderr"][-2000:] for run in runs]
+    assert a_folder_of_its_own_in(read["said"]["spills in"], base), read["said"]
+    assert [run["left"] for run in runs] == [[], [], []]
+
+
+def test_a_table_kept_through_an_imported_sql_after_the_default_spilled_is_there_for_a_later_node(tmp_path):
+    """With isolation off, the nodes of a dataflow find DuckDB's ``sql`` as
+    an earlier node imported it by name, which reaches the default
+    connection. A table a node keeps through it, after another node had the
+    default spill, is there for a later node's ``duckdb.sql``, as before:
+    the default is the same one throughout, in the same folder of its own."""
+    runs, launch, base = runs_in_its_process(
+        tmp_path, IMPORTS_SQL_AND_SPILLS_THE_DEFAULT, KEEPS_A_TABLE_THROUGH_THE_IMPORTED_SQL, READS_THE_KEPT_TABLE,
+        CLOSES_THE_DEFAULT,
+    )
+
+    spilled, kept, read, closed = runs
+    assert (read["stderr"][-2000:], said_of(read, "kept")) == ("", 8)
+    assert [run["stderr"] for run in runs] == ["", "", "", ""], [run["stderr"][-2000:] for run in runs]
+    folders = spilled["said"]["folders"]
+    assert [a_folder_of_its_own_in(folder, base) for folder in folders] == [True], folders
+    assert read["said"]["spills in"] == folders[0], read["said"]
+    assert [run["left"] for run in runs] == [[os.path.basename(folders[0])]] * 3 + [[]]
+
+
+def test_a_table_kept_through_an_imported_sql_after_the_code_closed_the_default_is_there_for_a_later_node(
+    tmp_path,
+):
+    """With isolation off, a node imports DuckDB's ``sql`` by name and closes
+    the default connection; the next node keeps a table through that
+    ``sql``, which reaches the default DuckDB opens again. The table is
+    there for a later node's ``duckdb.sql``, as before, which finds that
+    default given a folder of its own."""
+    runs, launch, base = runs_in_its_process(
+        tmp_path, IMPORTS_SQL_AND_CLOSES_THE_DEFAULT, KEEPS_A_TABLE_THROUGH_THE_IMPORTED_SQL, READS_THE_KEPT_TABLE,
+        CLOSES_THE_DEFAULT,
+    )
+
+    closed_first, kept, read, closed = runs
+    assert (read["stderr"][-2000:], said_of(read, "kept")) == ("", 8)
+    assert [run["stderr"] for run in runs] == ["", "", "", ""], [run["stderr"][-2000:] for run in runs]
+    assert a_folder_of_its_own_in(read["said"]["spills in"], base), read["said"]
+    assert [run["left"] for run in runs] == [[], [], [], []]
+
+
+def test_a_connection_a_library_keeps_from_an_earlier_run_spills_in_a_later_one(tmp_path):
+    """With isolation off, a connection a node's code opens can outlive its
+    run, kept by a library for its later calls. A later run's query that
+    spills in it returns its rows, as before: it spills in the folder of its
+    own it was given, which outlives the run, and goes as it closes."""
+    runs, launch, base = runs_in_its_process(
+        tmp_path, KEEPS_A_CONNECTION, SPILLS_IN_THE_KEPT_CONNECTION, CLOSES_THE_KEPT_CONNECTION,
+    )
+
+    kept, spilled, closed = runs
+    assert (spilled["stderr"][-2000:], said_of(spilled, "rows")) == ("", SPILLED_ROWS)
+    assert [run["stderr"] for run in runs] == ["", "", ""], [run["stderr"][-2000:] for run in runs]
+    folders = spilled["said"]["folders"]
+    assert [a_folder_of_its_own_in(folder, base) for folder in folders] == [True], folders
+    assert [run["left"] for run in runs] == [[], [os.path.basename(folders[0])], []]
+
+
+def test_a_connection_a_library_keeps_after_it_spilled_spills_again_in_a_later_run(tmp_path):
+    """With isolation off, a connection a library keeps from a run in which
+    it spilled spills again in a later run, and returns its rows, as before:
+    both runs spill in the one folder of its own it was given, which is
+    there while it is open."""
+    runs, launch, base = runs_in_its_process(
+        tmp_path, KEEPS_A_CONNECTION_THAT_SPILLED, SPILLS_IN_THE_KEPT_CONNECTION, CLOSES_THE_KEPT_CONNECTION,
+    )
+
+    first, spilled, closed = runs
+    assert (spilled["stderr"][-2000:], said_of(spilled, "rows")) == ("", SPILLED_ROWS)
+    assert [run["stderr"] for run in runs] == ["", "", ""], [run["stderr"][-2000:] for run in runs]
+    folders = first["said"]["folders"]
+    assert [a_folder_of_its_own_in(folder, base) for folder in folders] == [True], folders
+    assert (first["said"]["rows"], spilled["said"]["folders"]) == (SPILLED_ROWS, folders)
+    assert [run["left"] for run in runs] == [[os.path.basename(folders[0])]] * 2 + [[]]
+
+
+def test_a_file_database_a_library_keeps_open_from_an_earlier_run_opens_again_in_a_later_one(tmp_path):
+    """With isolation off, a library can keep a file database a node's code
+    opened from one run to the next. A later run's code opens the same file,
+    twice at once, and reads it, as before: each connection to it names the
+    same folder to spill in, which DuckDB asks of every connection to one
+    database."""
+    import duckdb
+
+    database = tmp_path / "kept.duckdb"
+    made = duckdb.connect(str(database))
+    made.execute("CREATE TABLE t AS SELECT 5 AS a")
+    made.close()
+    path = repr(str(database))
+
+    runs, launch, base = runs_in_its_process(
+        tmp_path, KEEPS_A_FILE_DATABASE_OPEN.replace("PATH", path), OPENS_THE_FILE_DATABASE_TWICE.replace("PATH", path),
+        CLOSES_THE_KEPT_CONNECTION,
+    )
+
+    kept, opened, closed = runs
+    assert (opened["stderr"][-2000:], opened["said"]) == ("", [5, 5])
+    assert [(run["stderr"], run["said"]) for run in runs] == [("", 5), ("", [5, 5]), ("", 1)], runs
+    assert [run["left"] for run in runs] == [[], [], []]

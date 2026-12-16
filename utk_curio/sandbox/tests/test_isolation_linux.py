@@ -2270,34 +2270,47 @@ def test_each_duckdb_database_a_node_opens_spills_in_its_runs_scratch_directory(
 
 
 #: A node's code that waits until its twin's run is under way, then spills a
-#: table bigger than the memory its DuckDB database may hold, and returns its
-#: spill files and the rows of a sort of it.
+#: table bigger than the memory its DuckDB database may hold, and returns
+#: whether its twin's run was under way, its spill files and the rows of a
+#: sort of the table.
 _SPILLS_WITH_ITS_TWIN = r'''
     open('started-MINE', 'w').close()
     waited = time.time() + 15
     while not os.path.exists('started-THEIRS') and time.time() < waited:
         time.sleep(0.01)
+    saw_its_twin = os.path.exists('started-THEIRS')
     con = duckdb.connect(config={'memory_limit': '32MB', 'threads': 1})
     con.execute("CREATE TABLE big AS SELECT i, md5(i::VARCHAR) AS h FROM range(ROWS) t(i)")
     return {
+        'saw its twin': saw_its_twin,
         'files': [path for (path,) in con.execute('SELECT path FROM duckdb_temporary_files()').fetchall()],
         'sorted': con.execute('SELECT count(*) FROM (SELECT * FROM big ORDER BY h)').fetchall()[0][0],
     }
 '''
 
 
-def test_two_nodes_spilling_at_once_each_spill_in_their_own_runs_folder(isolated, workspace):
+@pytest.fixture
+def isolated_two_at_once(request, workspace, monkeypatch):
+    """``isolated``, whose pool runs two nodes at once whatever the
+    environment sets (``CURIO_EXEC_PARALLELISM``)."""
+    monkeypatch.setenv("CURIO_EXEC_PARALLELISM", "2")
+    with _a_live_zygote(request, workspace, monkeypatch) as config:
+        yield config
+
+
+def test_two_nodes_spilling_at_once_each_spill_in_their_own_runs_folder(isolated_two_at_once, workspace):
     """Two runs at once spilled in the one ``.tmp`` of their launch folder,
     where two spills at once failed or crashed (measured on macOS, DuckDB
     1.5.3). Each now spills in its own run's scratch directory, and both
-    return."""
+    return, each having seen the other's run under way as it spilled."""
     from concurrent.futures import ThreadPoolExecutor
 
     from utk_curio.sandbox.util.parsers import load_from_duckdb
 
     from .test_duckdb_spill_folders import SPILLED_ROWS, spill_folders
 
-    config = _with_room(isolated)
+    config = _with_room(isolated_two_at_once)
+    assert config.parallelism == 2, config.parallelism
     codes = [
         _SPILLS_WITH_ITS_TWIN.replace("MINE", str(k)).replace("THEIRS", str(1 - k)).replace("ROWS", str(SPILLED_ROWS))
         for k in (0, 1)
@@ -2307,6 +2320,7 @@ def test_two_nodes_spilling_at_once_each_spill_in_their_own_runs_folder(isolated
 
     assert [result["stderr"] for result in results] == ["", ""], [result["stderr"][-2000:] for result in results]
     said = [load_from_duckdb(result["output"]["path"]) for result in results]
+    assert [each["saw its twin"] for each in said] == [True, True], said
     folders = [spill_folders(each["files"]) for each in said]
     runs = [os.path.realpath(os.path.dirname(each[0])) if len(each) == 1 else None for each in folders]
     assert [each["sorted"] for each in said] == [SPILLED_ROWS, SPILLED_ROWS]

@@ -481,18 +481,25 @@ def _stage_package_modules(package_modules):
     return run_dir, (os.path.join(run_dir, staged["root"]), tuple(staged["names"]))
 
 
-def _node_duckdb_folder():
-    """A folder of a run's own, made in the scratch folders by
-    ``exec_folders``, that each DuckDB database the run's code opens spills
-    in a folder of its own in while the run runs
-    (``node_code_environment.duckdb_spilling_in``); the run removes it as it
-    ends. None when it cannot be made: they spill where DuckDB spills."""
-    from utk_curio.sandbox.isolation.supervisor import make_scratch_dir
+def _node_duckdb_base():
+    """``exec-scratch``, the folder that holds the runs' scratch folders,
+    made by ``exec_folders`` when it is not there: while a run runs, each
+    DuckDB database its code opens spills in a folder of its own there,
+    named for the database, which DuckDB makes at the database's first spill
+    and removes as the database closes, so one that outlives the run, as the
+    module's default connection does, keeps its folder in the next run
+    (``node_code_environment.duckdb_spilling_in``). No run removes it, as it
+    holds every run's folders. None when it cannot be made: they spill where
+    DuckDB spills."""
+    from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.parsers import _shared_data_dir
 
     try:
-        return make_scratch_dir(str(_shared_data_dir()))
+        with exec_folders.open_base(exec_folders.scratch_base(str(_shared_data_dir())), create=True) as base:
+            return base.path
     except OSError:
+        # Not made, or not a folder (exec_folders.LinkRefused): the run's
+        # databases spill where DuckDB spills.
         return None
 
 
@@ -613,8 +620,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
         # returns, named after it (util/output_files.py): made when the code
         # first writes there, removed when the run stores no output.
         art_id = _make_id()
-        # Where each DuckDB database the code opens spills, in a folder of its own.
-        node_duckdb_folder = _node_duckdb_folder()
+        # Where each DuckDB database the code opens spills, in a folder of its
+        # own named for the database.
+        node_duckdb_base = _node_duckdb_base()
 
         try:
             # catch_warnings: a node's run keeps the warning filters it changes
@@ -626,7 +634,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                  contextlib.redirect_stdout(captured_stdout), \
                  contextlib.redirect_stderr(captured_stderr), \
                  importable(*modules), \
-                 duckdb_spilling_in(node_duckdb_folder):
+                 duckdb_spilling_in(node_duckdb_base):
 
                 # Fresh namespace per call, so user *variables* never leak between
                 # executions. Imports are the deliberate exception: this session's
@@ -752,8 +760,6 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
             os.chdir(original_dir)
             if modules_dir:
                 cleanup_scratch(modules_dir)
-            if node_duckdb_folder:
-                cleanup_scratch(node_duckdb_folder)
             if not result['path']:
                 output_files.forget_run_output(art_id)
             # The connection stays open. It used to be dropped here so the
