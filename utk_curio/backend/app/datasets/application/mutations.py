@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
 import shutil
 import zlib
 from copy import deepcopy
@@ -163,22 +162,29 @@ _KEPT_LAYERS_UNLISTED = "Its layers are in your store but not yet listed in this
 def _written_now(title: str, *, kept: str | None = None):
     """A block of an add that writes into the account's store or into the
     dataflow's list of its datasets: a write that no room or an input or
-    output error stops (``installer.NOT_WRITTEN_NOW``) refuses the add with
-    503, in words that say *title* could not be added now, and why, by the
-    error's number, as a read's write that cannot be made now is refused,
-    then *kept*, where given: what the add keeps. The install of an output
-    keeps nothing (``installer._taken_back_if_it_fails``); the write of the
-    dataflow's list keeps the dataset in the store (:data:`_KEPT_UNLISTED`),
-    or a layer group's layers (:data:`_KEPT_LAYERS_UNLISTED`).
-    Any other error is raised as it is."""
-    from utk_curio.backend.app.datasets.install.installer import NOT_WRITTEN_NOW
+    output error stops (``installer.NOT_WRITTEN_NOW``), or a read or a write
+    of Curio's database that SQLite refuses for them, as the read of the
+    dataflow's row before its list is written, refuses the add with 503, in
+    words that say *title* could not be added now, and why, by the error's
+    number or in SQLite's words (``extensions.not_written_now``), as a
+    read's write that cannot be made now is refused, then *kept*, where
+    given: what the add keeps. The install of an output keeps nothing
+    (``installer._taken_back_if_it_fails``); the write of the dataflow's list
+    keeps the dataset in the store (:data:`_KEPT_UNLISTED`), or a layer
+    group's layers (:data:`_KEPT_LAYERS_UNLISTED`). The dataflow's row,
+    written after its list, is :func:`_row_written_now`'s
+    (``projects.services.RowNotWrittenNow``), and any other error is raised
+    as it is."""
+    from utk_curio.backend.app.projects.services import RowNotWrittenNow
+    from utk_curio.backend.extensions import not_written_now
 
     try:
         yield
-    except OSError as exc:
-        if exc.errno not in NOT_WRITTEN_NOW:
+    except Exception as exc:
+        reason = None if isinstance(exc, RowNotWrittenNow) else not_written_now(exc)
+        if reason is None:
             raise
-        words = f"{title} could not be added now: {os.strerror(exc.errno)}."
+        words = f"{title} could not be added now: {reason}."
         raise DatasetCatalogError(f"{words} {kept}" if kept else words, 503) from exc
 
 

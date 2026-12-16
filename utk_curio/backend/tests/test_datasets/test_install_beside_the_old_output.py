@@ -15,8 +15,9 @@ full disk or an input or output error stops answers 503 in words, and the
 install keeps nothing of the new output. One whose dataflow's row SQLite
 cannot write now, after the dataflow lists the output, answers 503 in words
 that say it is listed; one whose read of that row SQLite cannot make now,
-before the list is written, answers 503 in the words of the app's last
-handler. The Install of a list output that names no node counts its rows.
+before the list is written, answers 503 in words that say it is in the
+store but not yet listed. The Install of a list output that names no node
+counts its rows.
 
 Artifacts are written through the real ``save_to_duckdb``, as node runs write
 them.
@@ -547,8 +548,8 @@ def test_an_install_whose_dataflows_row_sqlite_refuses_answers_503_where_it_cann
 
 #: How SQLite refuses a read, word for word as SQLite says it, and what an
 #: Install that meets it at the dataflow's row answers: a database with no
-#: room left and a disk that fails a read, which Curio could not finish now,
-#: and a database file that cannot be opened.
+#: room left and a disk that fails a read, for which the Install could not
+#: be made now, and a database file that cannot be opened.
 SQLITE_READ_REFUSALS = [
     ("database or disk is full", 503),
     ("disk I/O error", 503),
@@ -563,12 +564,13 @@ def test_an_install_whose_read_of_its_dataflows_row_sqlite_refuses_answers_503_w
     """The Install of a node's output, a list of two rows, whose install is
     made, and whose read of the dataflow's row, as the write of the
     dataflow's list begins, SQLite refuses for no room or an input or output
-    error, answers 503 in the words of the app's last handler, which say
-    Curio could not finish this now, and SQLite's reason, naming no
-    statement. A refusal of any other kind, as of a database file that
-    cannot be opened, answers 500 with SQLite's error, as before. Either way
-    the store holds the output whole, its rows counted, and the dataflow does
-    not list it; the same Install made again lists it."""
+    error, answers 503 in the words of an install that could not be made
+    now, with SQLite's reason, naming no statement, and says the output is
+    in the store but not yet listed in the dataflow, as a write of the list
+    that the disk stops does. A refusal of any other kind, as of a database
+    file that cannot be opened, answers 500 with SQLite's error, as before.
+    Either way the store holds the output whole, its rows counted, and the
+    dataflow does not list it; the same Install made again lists it."""
     import sqlite3
 
     from sqlalchemy.exc import OperationalError
@@ -621,8 +623,9 @@ def test_an_install_whose_read_of_its_dataflows_row_sqlite_refuses_answers_503_w
     refused = client.post(f"/api/dataflows/{project_id}/datasets/install", data=body, headers=auth_headers(bearer))
 
     assert [at for at, _said in refused_reads] == [project_id], "the Install never came to read the dataflow's row"
+    unlisted_words = f"Stops could not be added now: {words}. It is in your store but not yet listed in this dataflow."
     assert (refused.status_code, refused.get_json()) == (
-        status, {"error": f"Curio could not finish this now: {words}." if status == 503 else refused_reads[0][1]},
+        status, {"error": unlisted_words if status == 503 else refused_reads[0][1]},
     ), refused.get_data(as_text=True)
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     assert ((folder / manifest["dataFile"]).is_file(), manifest.get("rowCount"), listed()) == (True, 2, False), manifest
