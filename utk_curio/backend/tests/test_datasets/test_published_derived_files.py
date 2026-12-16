@@ -1688,6 +1688,80 @@ def test_an_add_of_a_layer_group_whose_dataflows_row_cannot_be_written_now_answe
     assert None not in [_whole_layer(dataset_dir(bobs, f"{layer}@1")) for layer in LAYERS]
 
 
+@pytest.mark.parametrize("number", [errno.ENOSPC, errno.EDQUOT, errno.EIO], ids=["ENOSPC", "EDQUOT", "EIO"])
+def test_an_add_of_a_layer_group_lists_a_layer_that_names_no_folder_of_the_store_in_its_one_write(
+    client, people, monkeypatch, number,
+):
+    """bob adds a group of two layers the shared catalog holds to a dataflow
+    of his, the second of which names no folder of his store, so the add
+    makes it as an add of it alone makes it, not among the group's copies.
+    The add lists both layers in its one write of the dataflow's list: where
+    that write finds no room on the disk or within its quota, or meets an
+    input or output error, as the dataflow's log refuses an append so, the
+    add answers 503 in words that name the group as its card does, say it
+    could not be added now, and why, and that its layers are in his store
+    but not yet listed in this dataflow, which lists neither. His add of the
+    group again, once the list can be written, lists both, in one write."""
+    from utk_curio.backend.app.collaboration.dataflow_docs import NotLogged
+    from utk_curio.backend.app.datasets.application.mutations import CatalogMutations
+    from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
+
+    _two_layers(people.catalog)
+    project_id = create_project(client, people.tokens["bob"], name="Bob's layers")
+    bobs = _key(people.bob)
+    card = client.get(f"/api/datasets/{LAYER_GROUP}", headers=auth_headers(people.tokens["bob"]))
+    assert card.status_code == 200, card.get_data(as_text=True)
+    body = json.dumps({"datasetId": LAYER_GROUP})
+    store_folder = CatalogMutations._store_folder
+
+    def no_folder_for_the_second_layer(mutations, item):
+        """The second layer names no folder of the store, as an item with no
+        ``dirName`` names none."""
+        return None if item.get("id") == LAYERS[1] else store_folder(mutations, item)
+
+    monkeypatch.setattr(CatalogMutations, "_store_folder", no_folder_for_the_second_layer)
+    lists = InstalledDatasetRepository.mutate_refs
+    writes: list = []
+    refusing = [True]
+
+    def listing(repository, dataflow_id, mutate, **kwargs):
+        """A write of the dataflow's list: the group's layers it would list,
+        where it would list any, kept in *writes*. While *refusing*, one that
+        would list the second layer is refused, as the dataflow's log
+        refuses its append."""
+
+        def written(current):
+            refs = mutate(current)
+            layers = sorted({ref.get("datasetId") for ref in refs or []} & set(LAYERS))
+            if layers:
+                writes.append(layers)
+            if refusing[0] and LAYERS[1] in layers:
+                raise NotLogged(number, f"dataflow {dataflow_id}: a change could not be added to its update log")
+            return refs
+
+        return lists(repository, dataflow_id, written, **kwargs)
+
+    monkeypatch.setattr(InstalledDatasetRepository, "mutate_refs", listing)
+
+    added = _answer(client.post(f"/api/dataflows/{project_id}/datasets/install", data=body,
+                                headers=auth_headers(people.tokens["bob"])))
+
+    assert (added.status, added.said) == (503, (
+        f"{card.get_json()['title']} could not be added now: {os.strerror(number)}. "
+        "Its layers are in your store but not yet listed in this dataflow."
+    )), added
+    assert writes == [sorted(LAYERS)], "the add did not list its layers in one write"
+    assert _listed_in(bobs, project_id) & set(LAYERS) == set()
+    refusing[0] = False
+    writes.clear()
+
+    again = _answer(client.post(f"/api/dataflows/{project_id}/datasets/install", data=body,
+                                headers=auth_headers(people.tokens["bob"])))
+
+    assert (again.status, _listed_in(bobs, project_id) & set(LAYERS)) == (200, set(LAYERS)), again
+    assert writes == [sorted(LAYERS)], "the add again did not list its layers in one write"
+
+
 def _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind: str) -> SimpleNamespace:
     """What the tests below of a group's add and an add of one of its layers
     at once start from: bob, in the file database, as on a server

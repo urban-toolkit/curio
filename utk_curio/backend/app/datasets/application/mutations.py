@@ -1185,6 +1185,7 @@ class CatalogMutations:
         *,
         source_item: dict[str, Any] | None = None,
         node_title: str | None = None,
+        unlisted: bool = False,
     ) -> dict[str, Any]:
         # "Install all layers": an OSM group id installs every member layer.
         if is_layer_group_id(dataset_id):
@@ -1329,6 +1330,11 @@ class CatalogMutations:
                 installed_item["producerNodeId"] = item.get("producerNodeId")
                 item = installed_item
 
+        # *unlisted*: made as above and returned for a caller that lists it
+        # with others in one write, a layer group's add
+        # (:meth:`_install_layer_group`).
+        if unlisted:
+            return item
         self._keep_its_producer(item)
         ref = self._ref_from_item(item)
         # An install fully REPLACES any existing ref for this dataset id (dev/81
@@ -1745,10 +1751,13 @@ class CatalogMutations:
         next add of the group finds them there and lists them. Where SQLite
         refuses so the write of the dataflow's row, its updated date, which
         follows that list, the add answers 503 in words that say its layers
-        are listed (:func:`_row_written_now`). The collections their rows name are
-        listed after them (:meth:`_list_collections_named`), and a member
-        with no folder in the store is added after them, as an add of it
-        alone adds it."""
+        are listed (:func:`_row_written_now`). A member with no folder in the
+        store is made as an add of it alone makes it, once every copy is
+        done, and listed in that one write with the others (``install_dataset``
+        with *unlisted*), so no layer is listed while another is not: one
+        whose make fails refuses the add in its words before any is listed.
+        The collections their rows name are listed after them
+        (:meth:`_list_collections_named`)."""
         from utk_curio.backend.app.datasets.domain.layer_group import group_base_title, sort_group_members
         from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.datasets.install.installer import TRIES
@@ -1790,9 +1799,14 @@ class CatalogMutations:
             title = next(member.get("title") or member["id"] for member in members if member["id"] in gone)
             raise DatasetCatalogError(f"{title} could not be added: another action was changing it. Try again.", 409)
         copied = [member for member in members if folders[member["id"]] is not None]
-        for item in copied:
+        # A member with no folder in the store is made as an add of it alone
+        # makes it, once the copies are done, and listed with them in the one
+        # write below, so no layer is listed while another is not.
+        added = copied + [self.install_dataset(dataflow_id, member["id"], unlisted=True)
+                          for member in members if folders[member["id"]] is None]
+        for item in added:
             self._keep_its_producer(item)
-        refs = [self._ref_from_item(item) for item in copied]
+        refs = [self._ref_from_item(item) for item in added]
         ids = {ref["datasetId"] for ref in refs}
         if refs:
             # A list the dataflow cannot write now, as on a full disk, refuses
@@ -1806,11 +1820,8 @@ class CatalogMutations:
                 self.installed.mutate_refs(
                     dataflow_id, lambda current: [r for r in current if r.get("datasetId") not in ids] + refs,
                 )
-        for item in copied:
+        for item in added:
             self._list_collections_named(dataflow_id, item["id"])
-        for member in members:
-            if folders[member["id"]] is None:
-                self.install_dataset(dataflow_id, member["id"])
         # Return the group item so the response reflects the "all installed" state.
         return self._owner.get_dataset(group_id, dataflow_id=dataflow_id)
 
