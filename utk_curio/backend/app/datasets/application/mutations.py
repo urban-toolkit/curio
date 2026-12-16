@@ -167,9 +167,11 @@ def _written_now(title: str, *, kept: str | None = None):
     503, in words that say *title* could not be added now, and why, by the
     error's number, as a read's write that cannot be made now is refused,
     then *kept*, where given: what the add keeps. The install of an output
-    keeps nothing (``installer._taken_back_if_it_fails``); the write of the
-    dataflow's list keeps the dataset in the store (:data:`_KEPT_UNLISTED`),
-    or a layer group's layers (:data:`_KEPT_LAYERS_UNLISTED`).
+    keeps nothing (``take_back.taken_back_if_it_fails``, and
+    ``installer._taken_back_if_it_fails`` where the folder holds the output
+    already); the write of the dataflow's list keeps the dataset in the
+    store (:data:`_KEPT_UNLISTED`), or a layer group's layers
+    (:data:`_KEPT_LAYERS_UNLISTED`).
     Any other error is raised as it is."""
     from utk_curio.backend.app.datasets.install.installer import NOT_WRITTEN_NOW
 
