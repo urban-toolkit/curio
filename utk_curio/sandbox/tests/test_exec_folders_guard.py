@@ -214,6 +214,10 @@ ALLOWED = {
         1, "names exec-scratch through the module, which opens it, to read whether the start handed an "
            "account's folder over",
     ),
+    ("sandbox/isolation/account_folders.py", "remove_spill_leftovers"): (
+        1, "names exec-scratch, beside the shared data folder, through the module, which opens it, for the start's "
+           "removal with isolation off of the folders node code's DuckDB spilled in that processes which ended left",
+    ),
     ("sandbox/isolation/runner.py", "execute_isolated"): (
         5, "has a run's scratch folder made and its work folder readied by the module, and names both for the run",
     ),

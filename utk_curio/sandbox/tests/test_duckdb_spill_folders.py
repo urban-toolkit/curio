@@ -1024,8 +1024,10 @@ def test_a_table_the_store_wrote_whole_whose_row_could_not_be_written_keeps_noth
 
 
 # ---------------------------------------------------------------------------
-# Where node code's own DuckDB spills (node_code_environment.duckdb_spills_in);
-# under isolation, test_isolation_linux.py
+# Where node code's own DuckDB spills (node_code_environment.duckdb_spills_in),
+# and, with isolation off, the folders processes that ended left, which the
+# sandbox's start removes (account_folders.remove_spill_leftovers); under
+# isolation, test_isolation_linux.py
 # ---------------------------------------------------------------------------
 
 #: The rows of a table bigger than the memory a DuckDB database of a node's
@@ -1273,14 +1275,14 @@ print(json.dumps(runs))
 """
 
 
-def runs_in_its_process(tmp_path, *codes):
+def runs_in_its_process(tmp_path, *codes, env=None):
     """Each node's code of *codes* run in turn in a sandbox's process with
     isolation off (:data:`RUNS_IN_ITS_PROCESS`), launched from ``launch`` in
-    *tmp_path*, its shared data folder ``data`` there: a list of what each
-    run wrote to stderr, what it returned, what the folder that holds the
-    runs' scratch folders held once it ended and whether the launch folder
-    then held ``.tmp``; then the launch folder and that folder, each as a
-    real path."""
+    *tmp_path*, its shared data folder ``data`` there, the variables *env*
+    holds set in its environment: a list of what each run wrote to stderr,
+    what it returned, what the folder that holds the runs' scratch folders
+    held once it ended and whether the launch folder then held ``.tmp``;
+    then the launch folder and that folder, each as a real path."""
     import json
     import subprocess
     import sys
@@ -1293,6 +1295,7 @@ def runs_in_its_process(tmp_path, *codes):
     environment = dict(
         os.environ, CURIO_LAUNCH_CWD=str(launch), CURIO_SHARED_DATA=str(tmp_path / "data"),
         PYTHONPATH=os.pathsep.join(path for path in (checkout, os.environ.get("PYTHONPATH")) if path),
+        **(env or {}),
     )
     ran = subprocess.run(
         [sys.executable, "-c", RUNS_IN_ITS_PROCESS, json.dumps(codes), str(launch)],
@@ -1490,3 +1493,147 @@ def test_a_file_database_a_library_keeps_open_from_an_earlier_run_opens_again_in
     assert (opened["stderr"][-2000:], opened["said"]) == ("", [5, 5])
     assert [(run["stderr"], run["said"]) for run in runs] == [("", 5), ("", [5, 5]), ("", 1)], runs
     assert [run["left"] for run in runs] == [[], [], []]
+
+
+#: A node's code that opens the file database ``NAME`` of its home folder
+#: twice at once, spelled from the home folder, ``~/NAME``, and in full,
+#: closes both, and returns what its table holds, as each read it.
+OPENS_THE_FILE_DATABASE_FROM_HOME_AND_IN_FULL = '''
+    spelled = duckdb.connect('~/NAME')
+    full = duckdb.connect(os.path.join(os.environ['HOME'], 'NAME'))
+    said = [spelled.execute("SELECT a FROM t").fetchall()[0][0], full.execute("SELECT a FROM t").fetchall()[0][0]]
+    spelled.close()
+    full.close()
+    return said
+'''
+
+
+def test_a_file_database_spelled_from_the_home_folder_and_in_full_opens_twice_at_once(tmp_path):
+    """With isolation off, a node's code opens one file database twice at
+    once, spelled from the home folder, ``~/<name>``, and in full, and reads
+    it through both, as it did before each database had a folder of its own
+    to spill in: DuckDB takes a second connection to an open file only with
+    the first's configuration, and both name the one folder of that file,
+    its path read as DuckDB reads a leading ``~``, from ``HOME``."""
+    import duckdb
+
+    home = tmp_path / "home"
+    home.mkdir()
+    made = duckdb.connect(str(home / "spelled.duckdb"))
+    made.execute("CREATE TABLE t AS SELECT 6 AS a")
+    made.close()
+
+    runs, launch, base = runs_in_its_process(
+        tmp_path, OPENS_THE_FILE_DATABASE_FROM_HOME_AND_IN_FULL.replace("NAME", "spelled.duckdb"),
+        env={"HOME": str(home)},
+    )
+
+    (opened,) = runs
+    assert (opened["stderr"][-2000:], opened["said"], opened["left"]) == ("", [6, 6], [])
+
+
+#: The sandbox's start with isolation off, as a script run in its launch
+#: folder. It makes, in the folder that holds the runs' scratch folders
+#: (``exec-scratch``, beside its shared data folder), a folder of each name
+#: of the JSON list ``argv[1]``, with a file in it: in each name, ``{pid}``
+#: is this process's id, ``{parent}`` the id of the process that started
+#: it, ``{ended}`` the id of a process that ended, ``{own}`` the mark this
+#: process names its databases' folders with, as a database its code opens
+#: names one, and ``{other}`` another mark. Then it starts as ``python -m
+#: utk_curio.sandbox.server`` does, with ``Flask.run`` standing in for
+#: serving, and prints as JSON the names it made and those the folder held
+#: when the sandbox would serve.
+STARTS_BESIDE_SPILL_FOLDERS = """
+import json
+import os
+import runpy
+import subprocess
+import sys
+
+import duckdb
+import flask
+
+from utk_curio.common import node_code_environment
+from utk_curio.sandbox.isolation import exec_folders
+from utk_curio.sandbox.util.parsers import _shared_data_dir
+
+scratch = exec_folders.scratch_base(str(_shared_data_dir()))
+os.makedirs(scratch, exist_ok=True)
+node_code_environment.duckdb_spills_in(scratch)
+opened = duckdb.connect()
+own = os.path.basename(opened.execute("SELECT current_setting('temp_directory')").fetchone()[0]).split("-")[-2]
+node_code_environment.duckdb_spills_in(None)
+ended = subprocess.Popen([sys.executable, "-c", "pass"])
+ended.wait()
+values = {
+    "pid": os.getpid(), "parent": os.getppid(), "ended": ended.pid, "own": own,
+    "other": "00000000" if own != "00000000" else "11111111",
+}
+made = [name.format(**values) for name in json.loads(sys.argv[1])]
+for name in made:
+    os.makedirs(os.path.join(scratch, name))
+    with open(os.path.join(scratch, name, "duckdb_temp_storage_S32K-0.tmp"), "wb") as spilled:
+        spilled.write(b"spilled")
+seen = {}
+
+
+def serve(self, *args, **kwargs):
+    seen["left"] = sorted(os.listdir(scratch))
+
+
+flask.Flask.run = serve
+runpy.run_module("utk_curio.sandbox.server", run_name="__main__", alter_sys=True)
+print("RESULT " + json.dumps({"made": made, "left": seen.get("left")}))
+"""
+
+
+def test_with_isolation_off_the_sandboxs_start_removes_the_spill_folders_processes_that_ended_left(tmp_path):
+    """With isolation off, a stop ends the sandbox on its signal before
+    DuckDB closes, which left the folders its databases spilled in, the
+    default connection's among them, in the folder that holds the runs'
+    scratch folders, and no later start removed them. The sandbox's start
+    now removes, before it serves, each such folder that a process which
+    ended named: one of an id no running process has, and one of its own id
+    with another mark, as a process often has the same id at each start. It
+    keeps its own folders, those of a running process, which may be another
+    sandbox's or a process's that runs node code with the same folder, and
+    anything else there."""
+    import json
+    import subprocess
+    import sys
+
+    from utk_curio.common.node_code_environment import NODE_SPILL_FOLDER
+
+    launch = tmp_path / "launch"
+    launch.mkdir()
+    # Each folder the start finds, and whether it is still there as the
+    # sandbox serves.
+    folders = {
+        f"{NODE_SPILL_FOLDER}{{ended}}-{{other}}-1": False,
+        f"{NODE_SPILL_FOLDER}{{ended}}-{{other}}-0123456789abcdef": False,
+        f"{NODE_SPILL_FOLDER}{{pid}}-{{other}}-1": False,
+        f"{NODE_SPILL_FOLDER}{{pid}}-{{own}}-1": True,
+        f"{NODE_SPILL_FOLDER}{{parent}}-{{other}}-2": True,
+        "exec-0123abcd": True,
+        "users": True,
+    }
+    checkout = str(PACKAGE.parent)
+    environment = {
+        name: value for name, value in os.environ.items() if not name.startswith(("CURIO_", "FLASK_", "WERKZEUG_"))
+    }
+    environment.update(
+        CURIO_ISOLATION="off", CURIO_NO_AUTH="1", FLASK_USE_RELOADER="0", CURIO_LAUNCH_CWD=str(launch),
+        CURIO_SHARED_DATA=str(tmp_path / "data"),
+        PYTHONPATH=os.pathsep.join(path for path in (checkout, os.environ.get("PYTHONPATH")) if path),
+    )
+
+    started = subprocess.run(
+        [sys.executable, "-c", STARTS_BESIDE_SPILL_FOLDERS, json.dumps(list(folders))],
+        cwd=launch, env=environment, capture_output=True, text=True, timeout=300,
+    )
+
+    lines = [line for line in started.stdout.splitlines() if line.startswith("RESULT ")]
+    assert started.returncode == 0 and lines, started.stderr[-3000:]
+    result = json.loads(lines[-1][len("RESULT "):])
+    kept = {template: name in (result["left"] or []) for template, name in zip(folders, result["made"])}
+    assert kept == folders, (result, started.stderr[-2000:])

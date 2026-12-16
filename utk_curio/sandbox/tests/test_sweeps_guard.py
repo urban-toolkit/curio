@@ -17,9 +17,10 @@ the look that lists the accounts' stores, looks whether each account's
 folder is its own and reads those records, the take-back of what an install
 of a node's output that failed wrote in its dataset's folder and the removal
 there of the second names the old output's files kept, the start's removal
-of what past runs left and its listing of the accounts' folders, the storage
-tab's walk, and the module's own walk and listing of statuses. The scan
-reads each and checks four rules:
+of what past runs left and its listing of the accounts' folders, its
+removal with isolation off of the folders node code's DuckDB spilled in that
+processes which ended left, the storage tab's walk, and the module's own
+walk and listing of statuses. The scan reads each and checks four rules:
 
 1. **No filesystem call of its own**: no call of ``os``, ``shutil``,
    ``glob`` or ``tempfile`` that reaches a file or a folder, no pathlib
@@ -131,6 +132,11 @@ REACH = {
         "the start's removal of what past runs left in exec-scratch and at the top of the system's temporary folders"
     ),
     (ACCOUNTS, "_remove_entries_of"): "the removal of what past runs left in one of those folders",
+    (ACCOUNTS, "remove_spill_leftovers"): (
+        "the start's removal, with isolation off, of the folders node code's DuckDB spilled in that processes which "
+        "ended left in exec-scratch"
+    ),
+    (ACCOUNTS, "_spill_leftovers_removed"): "the removal of each of those folders",
     (ACCOUNTS, "_accounts_to_hand_over"): "the start's listing of the accounts' folders, for its hand-over",
     (MEDIA_DIRS, "_accounts"): "the accounts whose media folders the sweep lists",
     (MEDIA_DIRS, "_homes"): "the folders of a media folder that hold runs' folders, the hosted guests' among them",

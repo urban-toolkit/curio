@@ -195,6 +195,15 @@ if __name__ == '__main__':
         _memory_mb = _config.limits.get("memory_mb")
         print(_lifecycle.node_memory_line(*_lifecycle.lay_out_at_start(_memory_mb), _memory_mb),
               file=sys.stderr, flush=True)
+    else:
+        # Node code runs in this process, and each DuckDB database it opens
+        # spills in a folder of its own in exec-scratch, which DuckDB removes
+        # as the database closes. A stop ends a process on its signal with
+        # its databases open, so the folders processes that ended left go
+        # before any run (isolation/account_folders.py).
+        from utk_curio.sandbox.isolation import account_folders as _account_folders
+        from utk_curio.sandbox.util.parsers import _shared_data_dir
+        _account_folders.remove_spill_leftovers(str(_shared_data_dir()))
 
     # The connection DuckDB 1.x's import opens holds a thread per core and
     # serves nothing here (2.0 opens it on first use only): node code that

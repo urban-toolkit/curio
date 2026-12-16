@@ -47,10 +47,12 @@ the accounts' stores, looks whether each account's folder is its own and
 reads those records, the take-back of what an install of a node's output
 that failed wrote in its dataset's folder and the removal there of the
 second names the old output's files kept, the start's removal of what past
-runs left and its listing of the accounts' folders, and the storage tab's
-walk open, list, read the status of, read, change and remove what they go
-through by a :class:`Sweep`, as does each walk by :func:`walk`; the folder a
-request's walk starts from is opened by the request, which answers for it
+runs left and its listing of the accounts' folders, its removal with
+isolation off of the folders node code's DuckDB spilled in that processes
+which ended left, and the storage tab's walk open, list, read the status of,
+read, change and remove what they go through by a :class:`Sweep`, as does
+each walk by :func:`walk`; the folder a request's walk starts from is opened
+by the request, which answers for it
 (``sandbox/tests/test_sweeps_guard.py``). A :class:`Sweep` answers what it
 read, gone or not read, counts what it could not read or remove, and lets
 the pass go on past it.
