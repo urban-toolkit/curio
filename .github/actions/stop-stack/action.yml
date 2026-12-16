@@ -47,16 +47,29 @@ runs:
         docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" | xargs -r docker rm -f
 
     # The containers run as root and write into the bind-mounted checkout,
-    # which the runner user cannot clean otherwise. On an arcade runner the
-    # image's Python packages a job used in place (./.github/actions/image-env)
-    # are let go: their helper container holds its image, which the cleanup
-    # could not remove otherwise. Then every CI image on the daemon goes, this
-    # job's too, whether the job passed, failed or was cancelled, and the build
-    # cache with them, as scripts/ci_image_cleanup.sh describes.
+    # which the runner user cannot clean otherwise, so a throwaway container
+    # of the stack's own image hands those files back as root: <project>-curio,
+    # the name start-stack tags the pulled image with and compose builds the
+    # GPU jobs' under, never pulled (alpine from Docker Hub did this until
+    # 12-16). The line after it says whether any file is still not the runner
+    # user's. On an arcade runner the image's Python packages a job used in
+    # place (./.github/actions/image-env) are let go: their helper container
+    # holds its image, which the cleanup could not remove otherwise. Then every
+    # CI image on the daemon goes, this job's too, whether the job passed,
+    # failed or was cancelled, and the build cache with them, as
+    # scripts/ci_image_cleanup.sh describes.
     - name: 🧹 Hand back root-owned files, remove CI images (self-hosted)
       if: runner.environment == 'self-hosted'
       shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
       run: |
-        docker run --rm -v "$PWD:/w" -w /w alpine chown -R "$(id -u):$(id -g)" /w 2>/dev/null || true
+        docker run --rm --pull=never -v "$PWD:/w" -w /w "$PROJECT-curio" chown -R "$(id -u):$(id -g)" /w 2>/dev/null || true
+        left=$(find . \( ! -user "$(id -u)" -o ! -group "$(id -g)" \) -print -quit 2>/dev/null || true)
+        if [ -n "$left" ]; then
+          echo "::warning::$left is still not the runner user's: $PROJECT-curio did not hand it back"
+        else
+          echo "every file here is the runner user's again"
+        fi
         bash "$GITHUB_WORKSPACE/scripts/ci_image_python.sh" release || true
         bash "$GITHUB_WORKSPACE/scripts/ci_image_cleanup.sh"
