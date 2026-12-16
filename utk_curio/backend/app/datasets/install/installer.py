@@ -913,7 +913,10 @@ def install_computed_file_for_node(
     did not hold goes, the mark that its count is owed among it, and what it
     replaced is put back (``take_back.taken_back_if_it_fails``), and the
     Install answers 503 in words where a write stopped so
-    (:data:`NOT_WRITTEN_NOW`).
+    (:data:`NOT_WRITTEN_NOW`). Over an output of the same file name, whose
+    counts the folder holds, the mark is written over them, and it stays
+    when the install fails: the store's listing then counts that output's
+    file again.
     """
     if not dataflow_id:
         raise InstallerError(
