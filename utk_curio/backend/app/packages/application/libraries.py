@@ -93,7 +93,8 @@ def _read_raw(user_key: str) -> dict:
     """The account's own list, kind-keyed, empty when there is none. Raises
     ``OSError`` when it is there and does not read, and ``ValueError`` when
     it does not parse as a list: a take-back cannot decide then, since it
-    may name any library (:func:`not_asked_for`)."""
+    may name any library (:func:`not_asked_for`), and a give-way takes
+    nothing out (:func:`give_way_to_the_image`)."""
     p = _path(user_key)
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
@@ -454,8 +455,12 @@ def give_way_to_the_image(user_key: str) -> list[str]:
     front of the image's it gave the account another torch than the image's
     CUDA one. A library the account's own list names stays, as the account's
     own choice, and every one stays when a package of the account's cannot be
-    read. Its own requirements stay in the tree, as ``pip uninstall`` leaves
-    them. The names taken out, sorted.
+    read, or when that list cannot, since it may name any library: a warning
+    says so for the list, and the next give-way, a removal's or a start's,
+    decides once it reads (``test_left_behind.py``'s
+    ``TestAGiveWayWhileTheOwnListDoesNotRead``). Its own requirements stay
+    in the tree, as ``pip uninstall`` leaves them. The names taken out,
+    sorted.
 
     A copy whose RECORD does not read stays whole in the tree, in front of
     the image's (``pip_runner.uninstall_python_deps_from_target``): it is not
@@ -500,7 +505,13 @@ def give_way_to_the_image(user_key: str) -> list[str]:
                     declared.setdefault(_canonical(name), []).append(spec)
         if not declared:
             return []
-        own = [split_lib_spec(spec)[0] for spec in _load_raw(user_key)["python"]]
+        try:
+            listed = _read_raw(user_key)["python"]
+        except (OSError, ValueError) as exc:
+            log.warning("Left account %s's node libraries as they are: its own list of libraries does not read, "
+                        "and it may name any of them: %s", user_key, exc)
+            return []
+        own = [split_lib_spec(spec)[0] for spec in listed]
         names = packages_pip_runner.copies_this_interpreter_meets(declared, str(overlay), keep=own)
         if not names:
             return []

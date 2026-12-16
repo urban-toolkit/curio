@@ -863,6 +863,51 @@ class TestACopyWithNoRecord:
         assert f"Left the files of ['{LIBRARY}'] in account {user_key}'s node libraries" in caplog.text, caplog.text
 
 
+class TestAGiveWayWhileTheOwnListDoesNotRead:
+    """A give-way (``libraries.give_way_to_the_image``, which a removal and a
+    start run) keeps a copy the account's own list in Installed libraries
+    names. It read that list as the dialog does: a list that did not parse
+    read as empty, and the give-way took out a copy the list names. While
+    the list does not read, it now takes nothing out, and a warning says
+    so."""
+
+    def test_a_copy_the_list_names_stays_until_the_list_reads(
+        self, isolated, launch_tree, install_package, manifest_dict, monkeypatch, caplog,
+    ):
+        """A package of the account declares the library, the image's copy
+        meets its range, and the account's own list names it too. Once the
+        list reads, the copy stays as the list's; once the list no longer
+        names it, the give-way takes it out, as it did while the list did
+        not read."""
+        user_key = "7"
+        install_package(user_key, manifest_dict(PROBE, python_deps={LIBRARY: ">=1.0"}))
+        dist_info = _a_copy_in_the_tree_of(user_key)
+        tree = rt.user_node_overlay_dir(user_key)
+        _the_image_holds(monkeypatch, LIBRARY, "2.0")
+        libraries.add_library(user_key, "python", LIBRARY)
+        own_list = libraries._path(user_key)
+        listed = own_list.read_bytes()
+        own_list.write_bytes(listed[: len(listed) // 2])
+
+        with caplog.at_level("WARNING"):
+            taken_out = libraries.give_way_to_the_image(user_key)
+
+        assert taken_out == [], (
+            f"the give-way took {taken_out} out of account {user_key}'s tree while its own list, which names "
+            f"{LIBRARY}, did not read")
+        assert dist_info.is_dir() and (tree / "curio_left_probe.py").exists()
+        assert (f"Left account {user_key}'s node libraries as they are: its own list of libraries does not read"
+                in caplog.text), caplog.text
+        own_list.write_bytes(listed)
+
+        assert libraries.give_way_to_the_image(user_key) == []
+        assert dist_info.is_dir(), f"the give-way took out {LIBRARY}, which the account's own list names"
+        libraries.remove_library(user_key, "python", LIBRARY)
+
+        assert libraries.give_way_to_the_image(user_key) == [LIBRARY]
+        assert not dist_info.exists() and not (tree / "curio_left_probe.py").exists()
+
+
 class TestAnOverlayATakeBackLeft:
     """A package's dependency overlay whose removal cannot take its lock
     stays, in the record: the next start takes it back, and until then a

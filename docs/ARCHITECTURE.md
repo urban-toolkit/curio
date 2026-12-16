@@ -2186,8 +2186,10 @@ after the fork. Three things follow, and none of them is a mode bit:
   libraries (`libraries.give_way_after_a_removal`). A copy whose list of
   files (its `RECORD`) does not read stays whole: the give-way names it in a
   warning as left, not as taken out, and the next give-way takes it out once
-  that list reads. An add decides what to
-  put into the tree while it holds the tree, as the give-way and a
+  that list reads. While a package of the account, or its own list, does
+  not read, the give-way takes nothing out, since either may ask for any
+  library, and a warning names a list that does not read. An add decides
+  what to put into the tree while it holds the tree, as the give-way and a
   removal's take-back do: the lock the tree's changes take in one process,
   then the one pip's runs into it take across processes
   (`pip_runner.holding_tree`), so an add that comes while a removal holds
