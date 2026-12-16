@@ -362,7 +362,10 @@ class _NotCut(OSError):
 class NotLogged(OSError):
     """A change to a dataflow's doc could not be added to its log, as on a
     full disk: the doc took it back out (:func:`_put_back`), and no tab, spec
-    or history got any of it. What a writer's :func:`write` raises then."""
+    or history got any of it. What a writer's :func:`write` raises then, with
+    the number of the ``OSError`` its log's write met, and with none for a
+    failure that has none, which is no full disk and no input or output
+    error."""
 
 
 class _NamedPastItsReplay(Exception):
@@ -3197,8 +3200,11 @@ def _logged(entry: _OpenDoc, changes: list[tuple[Optional[str], list[bytes]]]) -
                 raise
             logger.error("dataflow %s: a change could not be added to its update log; the doc took it back "
                          "out", entry.project_id, exc_info=True)
-            raise NotLogged(getattr(exc, "errno", None) or errno.EIO,
-                            f"dataflow {entry.project_id}: a change could not be added to its update log") from exc
+            # The failure's own number, an OSError's: one with none, as any
+            # other failure, is no full disk and no input or output error.
+            number = exc.errno if isinstance(exc, OSError) else None
+            words = f"dataflow {entry.project_id}: a change could not be added to its update log"
+            raise (NotLogged(number, words) if number else NotLogged(words)) from exc
         entry.logged = _clocks(entry.doc)
         entry.logged_end = span[1]
     later, entry.uses_later = entry.uses_later, []

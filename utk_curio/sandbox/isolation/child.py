@@ -647,7 +647,7 @@ def rebuild_input(spec, scratch_dir):
 # Serializing the node's output
 # ---------------------------------------------------------------------------
 
-def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None):
+def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None, numbers=None):
     """Write *value* into the scratch directory and describe it for the parent.
 
     Produces exactly the descriptor shape ``protocol.validate_payload``
@@ -656,19 +656,26 @@ def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None):
     (``codec._write_dataframe_parquet``), which spills in *spill_folder*, by
     default in the folder it writes in, a run's own scratch directory or a
     read's folder (``combine.spill_folder``), and a geo table by Arrow
-    (``codec._write_geo_parquet``). A write of either that fails out of room
-    or for an input or output error raises ``codec.TableNotWritten``.
+    (``codec._write_geo_parquet``). A write of either, or of a list's or a
+    dict's JSON, that fails for an error of *numbers* raises
+    ``codec.TableNotWritten``: out of room or for an input or output error
+    (``combine.WRITE_ERRORS_NOW``), as a read's own write, unless its caller
+    names others, as a node's run names those the store's keep names
+    (``codec.NOT_KEPT_NOW``, :func:`run_node`).
     """
     from utk_curio.sandbox.reads import combine
     from utk_curio.sandbox.util import codec
 
     kind = codec.detect_kind(value)
+    numbers = numbers or combine.WRITE_ERRORS_NOW
+    # How each item of an output of several is written: as the output is.
+    writes = {"spill_folder": spill_folder, "numbers": numbers}
 
     if kind == "outputs":
         return {
             "kind": "outputs",
             "items": [
-                serialize_output(item, scratch_dir, slot=f"{slot}_{index}", spill_folder=spill_folder)
+                serialize_output(item, scratch_dir, slot=f"{slot}_{index}", **writes)
                 for index, item in enumerate(value)
             ],
         }
@@ -691,13 +698,17 @@ def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None):
             # frames: each item is an output of its own, as save_to_duckdb
             # stores it in process (list_of_ids, dict_of_ids).
             os.remove(path)
+        except OSError as unwritten:
+            if unwritten.errno not in numbers:
+                raise
+            raise codec.TableNotWritten(unwritten.errno, os.strerror(unwritten.errno)) from unwritten
         if kind == "list":
             return {"kind": kind, "items": [
-                serialize_output(item, scratch_dir, slot=f"{slot}_{index}", spill_folder=spill_folder)
+                serialize_output(item, scratch_dir, slot=f"{slot}_{index}", **writes)
                 for index, item in enumerate(value)
             ]}
         return {"kind": kind, "items": {
-            _json_key(key): serialize_output(item, scratch_dir, slot=f"{slot}_{index}", spill_folder=spill_folder)
+            _json_key(key): serialize_output(item, scratch_dir, slot=f"{slot}_{index}", **writes)
             for index, (key, item) in enumerate(value.items())
         }}
 
@@ -706,7 +717,7 @@ def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None):
         prepared, encoded = codec._prepare_frame_for_parquet(
             value, geometry_col=codec.active_geometry_name(value)
         )
-        codec._write_geo_parquet(prepared, os.path.join(scratch_dir, name))
+        codec._write_geo_parquet(prepared, os.path.join(scratch_dir, name), numbers=numbers)
         meta = {"encoded_object_columns": encoded}
         # The frame's own metadata, never a column of that name, its numpy
         # numbers JSON's (codec.kept_geo_table_metadata).
@@ -720,6 +731,7 @@ def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None):
         prepared, encoded = codec._prepare_frame_for_parquet(value)
         codec._write_dataframe_parquet(
             prepared, os.path.join(scratch_dir, name), spill_folder=spill_folder or combine.spill_folder(scratch_dir),
+            numbers=numbers,
         )
         meta = {"encoded_object_columns": encoded}
         # A plain table keeps only its bundle part's label (codec.PART_LABEL).
@@ -814,16 +826,18 @@ def run_node(request, namespace_factory):
 
     Never raises: every failure becomes ``ok: false`` plus a traceback in
     ``stderr``, because that is the contract the frontend renders and the
-    in-process path already honours; a table of the output DuckDB or Arrow
-    could not write now, out of room or for an input or output error,
-    DuckDB's spill among it, is said in words instead
-    (``codec.TableNotWritten``).
+    in-process path already honours; an output this run could not write in
+    its own folder now, its table, which DuckDB or Arrow writes, DuckDB's
+    spill among it, or its JSON, for an error the store's keep says in words
+    (``codec.NOT_KEPT_NOW``), out of room, past a quota, for an input or
+    output error or past the largest file the process may write, is said in
+    those words instead (``codec.TableNotWritten``), as in process.
     """
     import io
     import traceback
     import warnings
 
-    from utk_curio.sandbox.util.codec import TableNotWritten
+    from utk_curio.sandbox.util.codec import NOT_KEPT_NOW, TableNotWritten
     from utk_curio.sandbox.util.package_modules import importable
 
     scratch_dir = request["scratch_dir"]
@@ -933,12 +947,12 @@ def run_node(request, namespace_factory):
                 raise RuntimeError(missing)
 
             result = namespace["userCode"](**inputs)
-            output_descriptor = serialize_output(result, scratch_dir)
+            output_descriptor = serialize_output(result, scratch_dir, numbers=NOT_KEPT_NOW)
             ok = True
     except TableNotWritten as unwritten:
-        # DuckDB or Arrow could not write the output's table now, or DuckDB
-        # spill it in this run's own folder, out of room or for an input or
-        # output error: the run fails in words, as in process.
+        # The output's table or JSON could not be written in this run's own
+        # folder now, or DuckDB could not spill there, for an error the
+        # store's keep says in words: the run fails in them, as in process.
         captured_stderr.write(str(unwritten))
     except BaseException:  # noqa: BLE001 - mirrors execute_code's catch-all
         captured_stderr.write(traceback.format_exc())

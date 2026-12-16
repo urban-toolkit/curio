@@ -711,6 +711,81 @@ describe("useDatasetCatalogDrawer.onUninstall on a layer group's card", () => {
   });
 });
 
+describe("useDatasetCatalogDrawer.onUninstall when the server answers an error", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockCatalogReload.mockResolvedValue(undefined);
+    mockCatalogItems = [];
+  });
+
+  it("shows the server's words, as an Add to project does, and reads the listing again", async () => {
+    // A Remove whose dataflow's list no longer holds the dataset, and whose
+    // row SQLite could not write now: the server says it was removed, which
+    // the listing, read again, shows.
+    const words =
+      "The dataset was removed from this dataflow, but the dataflow's updated date could not be written now: " +
+      "disk I/O error.";
+    const uninstallSpy = jest
+      .spyOn(datasetCatalogApi, "uninstallFromDataflow")
+      .mockRejectedValue(new Error(words));
+    const usageSpy = jest.spyOn(datasetCatalogApi, "datasetUsage").mockResolvedValue([] as never);
+    const dataset = {
+      id: "imported.xddd",
+      title: "Stops",
+      origin: "imported" as const,
+      format: "csv" as const,
+      dirName: "imported.xddd@1",
+      consumerNodeIds: [],
+      tags: [],
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+
+    const { result } = renderHook(() => useDatasetCatalogDrawer(true));
+    await act(async () => {
+      await result.current.onUninstall(dataset as never);
+    });
+    await acceptPendingConfirm(result);
+
+    expect(uninstallSpy).toHaveBeenCalledWith("flow-1", dataset.id);
+    expect(mockShowToast.mock.calls).toEqual([[words, "error"]]);
+    expect(mockCatalogReload).toHaveBeenCalledTimes(1);
+
+    usageSpy.mockRestore();
+    uninstallSpy.mockRestore();
+  });
+});
+
+describe("useDatasetCatalogDrawer.onPublish when the server answers an error", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockCatalogReload.mockResolvedValue(undefined);
+    mockCatalogItems = [];
+  });
+
+  it("shows the server's words and reads the listing again, which shows what the publish did", async () => {
+    // A publish whose entry went into the Data Catalog, and whose mark of it
+    // in this dataflow's list could not be written now: the server says it
+    // is published, which the listing, read again, shows. The dataflow's
+    // refs stay as the server left them.
+    const words =
+      "Street Trees is published, but this dataflow's list of its datasets could not be updated now: " +
+      "No space left on device.";
+    const publishSpy = jest.spyOn(datasetCatalogApi, "publishDataset").mockRejectedValue(new Error(words));
+
+    const { result } = renderHook(() => useDatasetCatalogDrawer(true));
+    await act(async () => {
+      await result.current.onPublish("imported.xeee");
+    });
+
+    expect(publishSpy).toHaveBeenCalledWith("imported.xeee", expect.objectContaining({ dataflowId: "flow-1" }));
+    expect(mockShowToast.mock.calls).toEqual([[words, "error"]]);
+    expect(mockCatalogReload).toHaveBeenCalledTimes(1);
+    expect(mockSetDataflowDatasets).not.toHaveBeenCalled();
+
+    publishSpy.mockRestore();
+  });
+});
+
 describe("useDatasetCatalogDrawer visible items (account-level computed)", () => {
   beforeEach(() => {
     jest.clearAllMocks();

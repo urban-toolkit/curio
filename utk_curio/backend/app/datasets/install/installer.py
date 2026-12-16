@@ -170,7 +170,7 @@ def install_dataset_from_catalog(
     dir_name: str,
     *,
     replace: bool = False,
-    then: Callable[[InstallResult], object] | None = None,
+    then: Callable[[InstallResult, frozenset[Path]], object] | None = None,
 ) -> InstallResult:
     """Copy ``<repo_root>/datasets/<dirName>/`` into the user's dataset store.
 
@@ -191,10 +191,12 @@ def install_dataset_from_catalog(
     :func:`install_from_catalog_under_the_lock`.
 
     *then*, when given, is called with the copy's :class:`InstallResult`
-    while the locks are still held, as an add counts its copy's rows
-    (``CatalogMutations._copy_from_catalog``): where it raises, the folder
-    this install made goes, with its index row, before the locks are let go
-    (:func:`_then_or_taken_back`), and what it raised is raised."""
+    and the folders of the locks held (:func:`install_locks`) while the
+    locks are still held, as an add counts its copy's rows under that hold
+    (``CatalogMutations._copy_from_catalog``, :func:`install_lock_held`):
+    where it raises, the folder this install made goes, with its index row,
+    before the locks are let go (:func:`_then_or_taken_back`), and what it
+    raised is raised."""
     src, manifest = _catalog_entry(dir_name)
     dest = dataset_dir(user_key, dir_name)
     from utk_curio.backend.app.datasets.install import carry
@@ -214,22 +216,26 @@ def install_dataset_from_catalog(
                 # are read again, and the install tries again.
                 continue
             if then is not None:
-                _then_or_taken_back(user_key, result, then)
+                _then_or_taken_back(user_key, result, then, held)
             return result
     refused = carry.TryAgain(name)
     raise InstallerError(str(refused), refused.status) from refused
 
 
-def _then_or_taken_back(user_key: str, result: InstallResult, then: Callable[[InstallResult], object]) -> None:
+def _then_or_taken_back(
+    user_key: str, result: InstallResult, then: Callable[[InstallResult, frozenset[Path]], object],
+    held: frozenset[Path],
+) -> None:
     """*then* called with *result*, the copy of a caller that holds the
-    install lock of its folder (:func:`install_dataset_from_catalog`): where
-    it raises, the folder the copy made (``InstallResult.made``) goes, with
-    its index row (``copy.forget_placed``), and what it raised is raised. A
-    folder the copy found whole, or replaced, stays."""
+    install lock of its folder, and *held*, the folders of the locks it
+    holds (:func:`install_dataset_from_catalog`): where it raises, the
+    folder the copy made (``InstallResult.made``) goes, with its index row
+    (``copy.forget_placed``), and what it raised is raised. A folder the
+    copy found whole, or replaced, stays."""
     from utk_curio.backend.app.datasets.install import copy as dataset_copy
 
     try:
-        then(result)
+        then(result, held)
     except Exception:
         if result.made:
             dataset_copy.forget_placed(user_key, [result.dest])
@@ -283,6 +289,19 @@ def install_locks(named: dict[Path, str]) -> Iterator[frozenset[Path]]:
                 logger.warning("The install lock of %s could not be taken", folder.name, exc_info=True)
                 raise carry.FilesNotCopied(name, error) from error
         yield frozenset(folders)
+
+
+@contextmanager
+def install_lock_held(dest: Path, held: frozenset[Path]) -> Iterator[None]:
+    """The install lock of the store's folder *dest*, which the caller
+    holds, *held* the folders of the locks it holds (:func:`install_locks`),
+    for a write beside a file of the folder made under that hold, as an
+    add's count of its copy (``CatalogMutations._copy_from_catalog``). The
+    lock is not reentrant, so it is not taken again: where *held* does not
+    name the folder, ``RuntimeError`` is raised and nothing is written."""
+    if Path(dest).resolve() not in held:
+        raise RuntimeError(f"the install lock of {Path(dest).name} is not held")
+    yield
 
 
 def _catalog_entry(dir_name: str) -> tuple[Path, DatasetManifest]:

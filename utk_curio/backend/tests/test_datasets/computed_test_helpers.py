@@ -25,6 +25,15 @@ def the_dataflows_log_stopped(monkeypatch, number: int) -> list:
     of it reaching the file: the doc takes the change back out and its write
     raises ``dataflow_docs.NotLogged``. Only the doc module's own ``open`` is
     patched, which the log's append alone calls. The logs it stopped."""
+    return the_dataflows_log_failed(monkeypatch, lambda file: OSError(number, os.strerror(number), str(file)))
+
+
+def the_dataflows_log_failed(monkeypatch, failure) -> list:
+    """Have the next append to a dataflow's update log raise *failure(file)*,
+    the error made for the log's file, nothing of it reaching the file: the
+    doc takes the change back out and its write raises
+    ``dataflow_docs.NotLogged``. Only the doc module's own ``open`` is
+    patched, which the log's append alone calls. The logs it stopped."""
     import builtins
 
     from utk_curio.backend.app.collaboration import dataflow_docs
@@ -34,7 +43,7 @@ def the_dataflows_log_stopped(monkeypatch, number: int) -> list:
     def opened(file, mode="r", *args, **kwargs):
         if str(file).endswith(".updates") and "a" in mode and not stopped:
             stopped.append(file)
-            raise OSError(number, os.strerror(number), str(file))
+            raise failure(file)
         return builtins.open(file, mode, *args, **kwargs)
 
     monkeypatch.setattr(dataflow_docs, "open", opened, raising=False)

@@ -278,9 +278,11 @@ export function useDatasetCatalogDrawer(presented: boolean) {
         for (const memberId of memberIds) {
           try {
             await datasetCatalogApi.uninstallFromDataflow(id, memberId);
-          } catch {
+          } catch (err) {
             // A layer that wasn't installed is fine during a group uninstall.
-            if (!isGroup) throw new Error("Could not remove dataset.");
+            // A dataset's own Remove says what the server answered, as its
+            // Add to project does.
+            if (!isGroup) throw err;
           }
         }
         setDataflowDatasets((prev) => {
@@ -298,6 +300,10 @@ export function useDatasetCatalogDrawer(presented: boolean) {
           viewDatasetDetailsToast(openDetails, dataset.id, { fallbackDataset: dataset }),
         );
       } catch (err) {
+        // The listing is read again: a Remove the server answers with an
+        // error may still have taken the dataset out of this dataflow, as
+        // when its updated date could not be written now.
+        notifyDatasetCatalogRefresh();
         showToast((err as Error)?.message || "Could not remove dataset.", "error");
       } finally {
         setBusyId(null);
@@ -474,6 +480,10 @@ The dataset stays in your Data Catalog and in any other dataflow using it.`) +
           viewDatasetDetailsToast(openDetails, published.id),
         );
       } catch (err) {
+        // The listing is read again: a publish the server answers with an
+        // error may still have published the dataset, as when this
+        // dataflow's list of its datasets could not be updated now.
+        notifyDatasetCatalogRefresh();
         showToast((err as Error)?.message || "Could not publish dataset.", "error");
       } finally {
         setPublishingId(null);

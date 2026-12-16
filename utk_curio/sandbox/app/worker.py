@@ -748,7 +748,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
             captured_stderr.write(str(refused))
         except TableNotWritten as unwritten:
             # The store could not keep the output now (parsers.ArtifactKeep,
-            # parsers.NOT_KEPT_NOW), its table's write or spill, its JSON's
+            # codec.NOT_KEPT_NOW), its table's write or spill, its JSON's
             # write, or its rows' write or commit: the run fails in words, as
             # on the isolated path.
             captured_stderr.write(str(unwritten))
@@ -2091,7 +2091,7 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                 out_kind = detect_kind(raw_value)
         except TableNotWritten as unwritten:
             # The store could not keep the value now (parsers.ArtifactKeep,
-            # parsers.NOT_KEPT_NOW): the run fails in its words, as a Python
+            # codec.NOT_KEPT_NOW): the run fails in its words, as a Python
             # node's does, with the lines it logged.
             return {'stdout': run_result.get('logs', []), 'stderr': str(unwritten),
                     'output': {'path': '', 'dataType': 'str'}}

@@ -492,9 +492,9 @@ REACHED = {
     ),
     ("datasets/application/mutations.py", "CatalogMutations._install_layer_group"): Reached(
         "loops", ADDS,
-        "an add of a layer group: its members of the shared catalog copied by _members_copied and listed in one "
-        "write, then the collections their rows name and each member with no folder in the store, a member at a "
-        "time, as an add of it alone adds it; an error goes on to the add's answer, but where the collections "
+        "an add of a layer group: its members of the shared catalog copied by _members_copied, then each member "
+        "with no folder in the store made, a member at a time, as an add of it alone makes it, all listed in one "
+        "write, then the collections their rows name; an error goes on to the add's answer, but where the collections "
         "changed before the locks were taken (carry.NotHeld), which it tries again, installer.TRIES times in all, "
         "then refuses (carry.TryAgain)",
         ("add-layer-group",),

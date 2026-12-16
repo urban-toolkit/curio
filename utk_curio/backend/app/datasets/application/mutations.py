@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
 import shutil
 import zlib
 from copy import deepcopy
@@ -35,7 +34,7 @@ from utk_curio.backend.app.datasets.domain.constants import (
     account_folder_origin,
     is_layer_group_id,
 )
-from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError, ListedNotDated
+from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError, ListedNotDated, RemovedNotDated
 from utk_curio.backend.app.datasets.infrastructure.data_size import data_size_bytes
 from utk_curio.backend.app.datasets.infrastructure.file_meta import (
     JsonTooLarge,
@@ -163,24 +162,31 @@ _KEPT_LAYERS_UNLISTED = "Its layers are in your store but not yet listed in this
 def _written_now(title: str, *, kept: str | None = None):
     """A block of an add that writes into the account's store or into the
     dataflow's list of its datasets: a write that no room or an input or
-    output error stops (``installer.NOT_WRITTEN_NOW``) refuses the add with
-    503, in words that say *title* could not be added now, and why, by the
-    error's number, as a read's write that cannot be made now is refused,
-    then *kept*, where given: what the add keeps. The install of an output
-    keeps nothing (``take_back.taken_back_if_it_fails``, and
+    output error stops (``installer.NOT_WRITTEN_NOW``), or a read or a write
+    of Curio's database that SQLite refuses for them, as the read of the
+    dataflow's row before its list is written, refuses the add with 503, in
+    words that say *title* could not be added now, and why, by the error's
+    number or in SQLite's words (``extensions.not_written_now``), as a
+    read's write that cannot be made now is refused, then *kept*, where
+    given: what the add keeps. The install of an output keeps nothing
+    (``take_back.taken_back_if_it_fails``, and
     ``installer._taken_back_if_it_fails`` where the folder holds the output
     already); the write of the dataflow's list keeps the dataset in the
     store (:data:`_KEPT_UNLISTED`), or a layer group's layers
-    (:data:`_KEPT_LAYERS_UNLISTED`).
-    Any other error is raised as it is."""
-    from utk_curio.backend.app.datasets.install.installer import NOT_WRITTEN_NOW
+    (:data:`_KEPT_LAYERS_UNLISTED`). The dataflow's row, written after its
+    list, is :func:`_row_written_now`'s
+    (``projects.services.RowNotWrittenNow``), and any other error is raised
+    as it is."""
+    from utk_curio.backend.app.projects.services import RowNotWrittenNow
+    from utk_curio.backend.extensions import not_written_now
 
     try:
         yield
-    except OSError as exc:
-        if exc.errno not in NOT_WRITTEN_NOW:
+    except Exception as exc:
+        reason = None if isinstance(exc, RowNotWrittenNow) else not_written_now(exc)
+        if reason is None:
             raise
-        words = f"{title} could not be added now: {os.strerror(exc.errno)}."
+        words = f"{title} could not be added now: {reason}."
         raise DatasetCatalogError(f"{words} {kept}" if kept else words, 503) from exc
 
 
@@ -201,6 +207,16 @@ def _row_written_now(listed: str):
     except RowNotWrittenNow as exc:
         reason = database_not_written_now(exc)
         raise ListedNotDated(f"{listed}, but the dataflow's updated date could not be written now: {reason}.") from exc
+
+
+def _refs_not_written_now(error: BaseException) -> str | None:
+    """Why a write of a dataflow's refs that a publish, an unpublish or a
+    delete asked its owner for could not be made now, a full disk among the
+    reasons (``owner_operations.REFS_NOT_WRITTEN_NOW``); None for any other
+    failure."""
+    if isinstance(error, DatasetCatalogError) and error.status == owner_operations.REFS_NOT_WRITTEN_NOW:
+        return str(error)
+    return None
 
 
 def _publish_data(
@@ -1097,6 +1113,7 @@ class CatalogMutations:
         # The canonical catalog entry is ``origin="hub"`` under ``datasets/``; the
         # dataflow ref still points at the user-store copy and keeps
         # ``imported`` / ``computed`` provenance (``publishedToHub`` for the badge).
+        not_stamped: str | None = None
         if dataflow_id:
             try:
                 # The stamp runs inside the section writer's lock (dev/82),
@@ -1108,8 +1125,12 @@ class CatalogMutations:
                     dir_name=dir_name, publish_is_computed=publish_is_computed,
                     prior_producer_node_id=prior_producer_node_id,
                 )
-            except Exception:  # noqa: BLE001 – never block publish on a ref update failure
-                pass
+            except Exception as exc:  # noqa: BLE001 - a ref update failure never blocks the publish
+                # The entry is published: a stamp that cannot be written now
+                # is told once the publish is done; any other failure is logged.
+                not_stamped = _refs_not_written_now(exc)
+                if not_stamped is None:
+                    logger.warning("Could not mark %s published in dataflow %s", dataset_id, dataflow_id, exc_info=True)
 
         # ── If the dataset ID was remapped, also install the catalog entry into the
         # user's store so the ref's new dirName can be resolved on next list. ─────────
@@ -1122,8 +1143,14 @@ class CatalogMutations:
                 user_key = self._paths._user_key()
                 install_dataset_from_catalog(user_key, dir_name)
             except Exception:  # noqa: BLE001 – best-effort; don't block the publish response
-                pass
+                logger.warning("Could not add the published %s to the store for dataflow %s", dir_name, dataflow_id,
+                               exc_info=True)
 
+        if not_stamped is not None:
+            raise DatasetCatalogError(
+                f"{publish_title} is published, but this dataflow's list of its datasets could not be updated "
+                f"now: {not_stamped}.", 503,
+            )
         return item
 
     def _declared_dataflow_categories(self, item: dict[str, Any]) -> dict[str, list[str]] | None:
@@ -1160,6 +1187,7 @@ class CatalogMutations:
         *,
         source_item: dict[str, Any] | None = None,
         node_title: str | None = None,
+        unlisted: bool = False,
     ) -> dict[str, Any]:
         # "Install all layers": an OSM group id installs every member layer.
         if is_layer_group_id(dataset_id):
@@ -1305,6 +1333,11 @@ class CatalogMutations:
                 installed_item["producerNodeId"] = item.get("producerNodeId")
                 item = installed_item
 
+        # *unlisted*: made as above and returned for a caller that lists it
+        # with others in one write, a layer group's add
+        # (:meth:`_install_layer_group`).
+        if unlisted:
+            return item
         self._keep_its_producer(item)
         ref = self._ref_from_item(item)
         # An install fully REPLACES any existing ref for this dataset id (dev/81
@@ -1399,9 +1432,10 @@ class CatalogMutations:
 
         The counts are made while the install locks are held, by this add
         (the installer's *then*) or by its caller, and written into the
-        copy's manifest and its counts sidecar then, so no action that takes
-        the folder's install lock makes, replaces or removes the folder
-        between the count and the write. A count whose read cannot be made
+        copy's manifest and its counts sidecar then, under that hold
+        (``installer.install_lock_held``), so no action that takes the
+        folder's install lock makes, replaces or removes the folder between
+        the count and the write. A count whose read cannot be made
         now refuses the add in the read's words (:func:`_counted_for`), the
         folder the copy made taken back before the locks are let go: by the
         installer, or by the caller that holds them
@@ -1413,6 +1447,7 @@ class CatalogMutations:
             InstallerError,
             install_dataset_from_catalog,
             install_from_catalog_under_the_lock,
+            install_lock_held,
             resolve_installed_data_path,
         )
 
@@ -1420,25 +1455,30 @@ class CatalogMutations:
         account = self._read_account()
         found: dict[str, Any] = {}
 
-        def counted_in(result) -> None:
-            data_path = resolve_installed_data_path(user_key, result.manifest)
-            found["data_path"] = data_path
-            # The catalog's manifest gives no counts (older entries): they
-            # go into the copy's manifest and its sidecar.
-            if item.get("rowCount") is not None or item.get("featureCount") is not None:
-                return
-            counts = _counted_for(data_path, item.get("format", ""), result.manifest.name or dir_name, account=account)
-            found["counts"] = counts
-            if counts != (None, None):
-                patch_manifest_file(result.dest / "manifest.json", *counts)
-                write_file_meta(data_path, *counts)
+        def counted_in(result, holding: frozenset[Path]) -> None:
+            # Under the install locks the installer or this add's caller
+            # holds, *holding* their folders.
+            with install_lock_held(result.dest, holding):
+                data_path = resolve_installed_data_path(user_key, result.manifest)
+                found["data_path"] = data_path
+                # The catalog's manifest gives no counts (older entries): they
+                # go into the copy's manifest and its sidecar.
+                if item.get("rowCount") is not None or item.get("featureCount") is not None:
+                    return
+                counts = _counted_for(
+                    data_path, item.get("format", ""), result.manifest.name or dir_name, account=account,
+                )
+                found["counts"] = counts
+                if counts != (None, None):
+                    patch_manifest_file(result.dest / "manifest.json", *counts)
+                    write_file_meta(data_path, *counts)
 
         try:
             if under_the_lock:
                 result = install_from_catalog_under_the_lock(user_key, dir_name, held=held)
                 if made is not None and result.made:
                     made.append(result.dest)
-                counted_in(result)
+                counted_in(result, held)
             else:
                 result = install_dataset_from_catalog(user_key, dir_name, then=counted_in)
                 if made is not None and result.made:
@@ -1721,10 +1761,13 @@ class CatalogMutations:
         next add of the group finds them there and lists them. Where SQLite
         refuses so the write of the dataflow's row, its updated date, which
         follows that list, the add answers 503 in words that say its layers
-        are listed (:func:`_row_written_now`). The collections their rows name are
-        listed after them (:meth:`_list_collections_named`), and a member
-        with no folder in the store is added after them, as an add of it
-        alone adds it."""
+        are listed (:func:`_row_written_now`). A member with no folder in the
+        store is made as an add of it alone makes it, once every copy is
+        done, and listed in that one write with the others (``install_dataset``
+        with *unlisted*), so no layer is listed while another is not: one
+        whose make fails refuses the add in its words before any is listed.
+        The collections their rows name are listed after them
+        (:meth:`_list_collections_named`)."""
         from utk_curio.backend.app.datasets.domain.layer_group import group_base_title, sort_group_members
         from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.datasets.install.installer import TRIES
@@ -1766,9 +1809,14 @@ class CatalogMutations:
             title = next(member.get("title") or member["id"] for member in members if member["id"] in gone)
             raise DatasetCatalogError(f"{title} could not be added: another action was changing it. Try again.", 409)
         copied = [member for member in members if folders[member["id"]] is not None]
-        for item in copied:
+        # A member with no folder in the store is made as an add of it alone
+        # makes it, once the copies are done, and listed with them in the one
+        # write below, so no layer is listed while another is not.
+        added = copied + [self.install_dataset(dataflow_id, member["id"], unlisted=True)
+                          for member in members if folders[member["id"]] is None]
+        for item in added:
             self._keep_its_producer(item)
-        refs = [self._ref_from_item(item) for item in copied]
+        refs = [self._ref_from_item(item) for item in added]
         ids = {ref["datasetId"] for ref in refs}
         if refs:
             # A list the dataflow cannot write now, as on a full disk, refuses
@@ -1782,11 +1830,8 @@ class CatalogMutations:
                 self.installed.mutate_refs(
                     dataflow_id, lambda current: [r for r in current if r.get("datasetId") not in ids] + refs,
                 )
-        for item in copied:
+        for item in added:
             self._list_collections_named(dataflow_id, item["id"])
-        for member in members:
-            if folders[member["id"]] is None:
-                self.install_dataset(dataflow_id, member["id"])
         # Return the group item so the response reflects the "all installed" state.
         return self._owner.get_dataset(group_id, dataflow_id=dataflow_id)
 
@@ -1863,6 +1908,14 @@ class CatalogMutations:
         An editor the dataflow's owner invited removes the dataset from her
         dataflow as he deletes a node of it: his own change to the dataflow
         (:meth:`_uninstall_as_an_editor`), which deletes nothing in any store.
+
+        The dataflow's row, its updated date, is written after its list.
+        Where SQLite refuses it for no room or an input or output error, the
+        list no longer holds the dataset, so the removal goes on, its upload
+        deleted as above, and then answers 503 in words that say the dataset,
+        or a layer group's layers, was removed, that the dataflow's updated
+        date could not be written now, and SQLite's reason
+        (:class:`RemovedNotDated`).
         """
         project, store_key = self.installed._dataflow_store(dataflow_id)
         if store_key != self._paths._user_key():
@@ -1871,6 +1924,7 @@ class CatalogMutations:
         if is_layer_group_id(dataset_id):
             member_ids = self._layer_group_member_ids(dataflow_id, dataset_id)
             removed = False
+            layer_not_dated: RemovedNotDated | None = None
             for member_id in member_ids:
                 try:
                     self.uninstall_dataset(
@@ -1879,11 +1933,19 @@ class CatalogMutations:
                         delete_orphaned_import=delete_orphaned_import,
                     )
                     removed = True
+                except RemovedNotDated as exc:
+                    # The layer is out of the list; its dataflow's date is not.
+                    removed, layer_not_dated = True, layer_not_dated or exc
                 except DatasetCatalogError:
                     # A layer that wasn't installed is fine during a group uninstall.
                     continue
             if not removed:
                 raise DatasetCatalogError("Dataset is not installed in this dataflow", 404)
+            if layer_not_dated is not None:
+                raise RemovedNotDated(
+                    "Its layers were removed from this dataflow, but the dataflow's updated date could not be "
+                    f"written now: {layer_not_dated.reason}.", layer_not_dated.reason,
+                ) from layer_not_dated
             return {"id": dataset_id, "installed": False}
         # For computed datasets, uninstall removes ONLY this dataflow's ref — the
         # account-store folder is retained. A computed dataset is an account-level
@@ -1909,7 +1971,18 @@ class CatalogMutations:
                            or next((ref for ref in named if not _ref_folder(ref)), named[0]))
             return [ref for ref in refs if ref not in named and _ref_folder(ref) not in folders]
 
-        spec = self.installed.mutate_refs(dataflow_id, _drop)
+        # The list is written before the dataflow's row, its updated date:
+        # where SQLite refuses the row for no room or an input or output
+        # error, the dataset is out of the list all the same, so the removal
+        # goes on, then answers 503 in words that say so (``RemovedNotDated``).
+        from utk_curio.backend.app.projects.services import RowNotWrittenNow
+        from utk_curio.backend.extensions import database_not_written_now
+
+        not_dated: RowNotWrittenNow | None = None
+        try:
+            spec = self.installed.mutate_refs(dataflow_id, _drop)
+        except RowNotWrittenNow as exc:
+            spec, not_dated = {}, exc
         removed_ref = removed[0] if removed else None
         if removed_ref is None:
             raise DatasetCatalogError("Dataset is not installed in this dataflow", 404)
@@ -1939,6 +2012,12 @@ class CatalogMutations:
             if dir_name and dir_name.startswith("imported."):
                 self._remove_orphaned_imported_store_dir(dataset_id, dir_name)
 
+        if not_dated is not None:
+            reason = database_not_written_now(not_dated)
+            raise RemovedNotDated(
+                f"The dataset was removed from this dataflow, but the dataflow's updated date could not be written "
+                f"now: {reason}.", reason,
+            ) from not_dated
         return {"datasets": next_refs}
 
     def _own_folder_of(self, store_key: str, dataset_id: str):
@@ -2210,7 +2289,11 @@ class CatalogMutations:
         whose manifest cannot be read is refused first
         (:meth:`_assert_is_publisher`). A delete whose copy could not be restored,
         which removes that copy next anyway, unpublishes with none
-        (*keep_own_copy* false).
+        (*keep_own_copy* false). The refs of the dataflow *dataflow_id* are
+        cleared before the entry goes: a clear that cannot be written now, as
+        on a full disk, answers 503 in words that say the dataset could not be
+        unpublished now, and why, and leaves the entry for a later unpublish;
+        any other failure of the clear is logged.
         """
         from utk_curio.backend.app.datasets.infrastructure.storage import DATASET_DIR_RE
 
@@ -2229,17 +2312,13 @@ class CatalogMutations:
         if self.user is not None and keep_own_copy and named:
             self._keep_the_publishers_copy(catalog_dir)
 
-        # Remove the catalog directory tree, and what publishing kept for it
-        # beside the accounts' folders; copies already added keep their own.
-        shutil.rmtree(catalog_dir, ignore_errors=True)
-        from utk_curio.backend.app.datasets.install import carry
-
-        if named:
-            carry.unpublish(catalog_dir.name)
-
         # Revert the spec.trill.json ref back to 'imported' origin so the dataset
         # keeps working from the user's store.  Keep dirName so the manifest (and
         # therefore the title) is still readable from the user's local copy.
+        # Before the entry goes: a clear that cannot be written now, as on a
+        # full disk, refuses the unpublish with the entry where it was, so a
+        # later unpublish finds it and clears the refs; any other failure is
+        # logged, and the entry goes.
         if dataflow_id:
             try:
                 # Runs inside the section writer's lock (dev/82), by the
@@ -2249,8 +2328,19 @@ class CatalogMutations:
                     owner_operations.clear_published, self._paths._user_key(), dataflow_id,
                     user_id=getattr(self.user, "id", None), dataset_id=dataset_id,
                 )
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                not_cleared = _refs_not_written_now(exc)
+                if not_cleared is not None:
+                    raise DatasetCatalogError(f"This dataset could not be unpublished now: {not_cleared}.", 503) from exc
+                logger.warning("Could not mark %s unpublished in dataflow %s", dataset_id, dataflow_id, exc_info=True)
+
+        # Remove the catalog directory tree, and what publishing kept for it
+        # beside the accounts' folders; copies already added keep their own.
+        shutil.rmtree(catalog_dir, ignore_errors=True)
+        from utk_curio.backend.app.datasets.install import carry
+
+        if named:
+            carry.unpublish(catalog_dir.name)
 
         return {"id": dataset_id, "unpublished": True}
 
@@ -2371,8 +2461,9 @@ class CatalogMutations:
         """Permanently remove an account-level dataset from the user's catalog.
 
         The single path that deletes the account asset (uninstall keeps it).
-        Cascades: unpublish from the hub if published → remove the dataset's ref
-        from every dataflow that references it → delete the account-store folder.
+        Cascades: remove the dataset's ref from every dataflow that references
+        it, then unpublish from the hub if published, then delete the
+        account-store folder.
         A hosted guest is refused (:meth:`_refuse_hosted_guest`). So is an
         account whose folder the server's start has not handed to its system
         account yet (``media_dirs.handed_over``), with 409, in words that say
@@ -2407,6 +2498,12 @@ class CatalogMutations:
         A layer group's id names no dataset: a delete of it answers 404 in
         words that name each of its layers in the account's own store
         folders, and deletes nothing (:meth:`_refuse_a_layer_group`).
+        The refs go before the entry: a dataflow whose refs to it cannot be
+        stripped now, as on a full disk
+        (``owner_operations.REFS_NOT_WRITTEN_NOW``), stops the delete before
+        its entry and its folder go: it answers 503 in words that say the
+        dataset was not deleted, and why, and a later delete strips what is
+        left; any other failure of a strip is logged, and the delete goes on.
         """
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
@@ -2449,33 +2546,13 @@ class CatalogMutations:
         # The nodes whose saved output it holds, read before its folder goes.
         producers = _computed_producers(user_key, dataset_id)
 
-        # 1. Unpublish from the hub if a committed catalog copy exists. Best-effort:
-        # unpublish restores the manifest into the store, which step 3 then removes.
-        # An entry it removed is what this delete did, when nothing else is.
-        unpublished = False
-        try:
-            self.unpublish_dataset(dataset_id)
-            unpublished = True
-        except DatasetCatalogError as exc:
-            # A 403 (caller is not the publisher) must abort the whole delete —
-            # otherwise a non-owner would fall through to the ref-removal and
-            # store-delete steps below. A 404 (not published / not in the shared
-            # catalog, e.g. a purely computed account asset) is expected: there
-            # is nothing to unpublish, so continue to the account-store delete.
-            if getattr(exc, "status", 400) == 403:
-                raise
-            if getattr(exc, "status", 400) != 404:
-                # The store's copy could not be restored, and step 3 removes it
-                # anyway: the catalog's entry goes without it.
-                with contextlib.suppress(DatasetCatalogError):
-                    self.unpublish_dataset(dataset_id, keep_own_copy=False)
-                    unpublished = True
-
-        # 2. Remove the dataset's references from every dataflow that holds any
+        # 1. Remove the dataset's references from every dataflow that holds any
         #    (#176) — both the ``dataflow.datasets`` ref and node-level
         #    ``metadata.datasetRefs`` bindings — so no project is left pointing
-        #    at a deleted asset.
+        #    at a deleted asset. First: a dataflow whose refs cannot be
+        #    stripped now stops the delete before its entry and its folder go.
         removed_from: list[str] = []
+        not_stripped: str | None = None
         try:
             usages = self._owner.dataset_usage(dataset_id)
         except Exception:  # noqa: BLE001 – best-effort; still delete the asset
@@ -2491,11 +2568,45 @@ class CatalogMutations:
                 if owner_calls.run(owner_operations.remove_references, user_key, df_id,
                                    user_id=self.user.id, dataset_id=dataset_id):
                     removed_from.append(df_id)
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                not_stripped = not_stripped or _refs_not_written_now(exc)
                 logger.warning(
                     "Could not strip references to %s from dataflow %s",
                     dataset_id, df_id, exc_info=True,
                 )
+        # A dataflow whose refs could not be stripped now, as on a full disk,
+        # keeps the dataset: its entry and its folder stay for a later delete,
+        # which strips what is left, so no dataflow is left naming a dataset
+        # that is gone.
+        if not_stripped is not None:
+            raise DatasetCatalogError(
+                f"This dataset was not deleted: a dataflow that lists it could not be changed now: {not_stripped}.",
+                503,
+            )
+
+        # 2. Unpublish from the hub if a committed catalog copy exists. Best-effort:
+        # unpublish restores the manifest into the store, which step 3 then removes.
+        # An entry it removed is what this delete did, when nothing else is.
+        unpublished = False
+        try:
+            self.unpublish_dataset(dataset_id)
+            unpublished = True
+        except DatasetCatalogError as exc:
+            # A 403 (caller is not the publisher), which the check before
+            # anything went refuses already (:meth:`_entry_the_caller_may_remove`),
+            # must abort the whole delete: otherwise a non-owner would fall
+            # through to the store-delete step below. A 404 (not published /
+            # not in the shared catalog, e.g. a purely computed account asset)
+            # is expected: there is nothing to unpublish, so continue to the
+            # account-store delete.
+            if getattr(exc, "status", 400) == 403:
+                raise
+            if getattr(exc, "status", 400) != 404:
+                # The store's copy could not be restored, and step 3 removes it
+                # anyway: the catalog's entry goes without it.
+                with contextlib.suppress(DatasetCatalogError):
+                    self.unpublish_dataset(dataset_id, keep_own_copy=False)
+                    unpublished = True
 
         # 3. Delete the account-store folder(s) for this dataset id — and
         #    VERIFY: ``rmtree(ignore_errors=True)`` can leave a locked/mmapped

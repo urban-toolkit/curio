@@ -20,6 +20,7 @@ without any access to the artifact store can import this module alone.
 import base64
 import contextlib
 import datetime
+import errno
 import json
 import math
 import os
@@ -1805,26 +1806,38 @@ def spill_folder_beside(path) -> str:
     return f"{path}{SPILL_SUFFIX}"
 
 
+#: The errors that leave an output unkept now, whatever it holds: out of room
+#: (``ENOSPC``), past a quota (``EDQUOT``), an input or output error
+#: (``EIO``), and a file grown past the largest the process may write
+#: (``EFBIG``). A keep that fails for one raises :class:`TableNotWritten`
+#: (``parsers.ArtifactKeep``), and so does a node's own write of its output
+#: in its run's folder, with isolation on (``child.serialize_output``).
+NOT_KEPT_NOW = (errno.ENOSPC, errno.EDQUOT, errno.EIO, errno.EFBIG)
+
+
 class TableNotWritten(OSError):
     """A table :func:`_write_dataframe_parquet` could not write now: DuckDB's
     write of it, its open of it, its sync of it to the disk, its making of
     the folder it spills in, or its open or write of a file there, failed out
-    of room or for an input or output error, that error's number its
-    ``errno`` (``combine.duckdb_write_error``). It says nothing of the frame:
-    a read refuses it 503, as any write of its own that carries a number
+    of room or for an input or output error, or, for a write that names them
+    (*numbers*, :data:`NOT_KEPT_NOW`), past a quota or the largest file the
+    process may write, that error's number its ``errno``
+    (``combine.duckdb_write_error``). It says nothing of the frame: a read
+    refuses it 503, as any write of its own that carries a number
     (``reads.written_now``), and a node's run fails in its words. So is a geo
     table that :func:`_write_geo_parquet` could not write now, its write or
-    open by Arrow failing so, and any output the store could not keep now,
-    its file's write, its row's or their commit failing out of room, past a
-    quota or the largest file the process may write, or for an input or
-    output error (``parsers.ArtifactKeep``): a route that keeps one answers
-    503 in its words."""
+    open by Arrow failing so, a node's list or dict output whose JSON its run
+    could not write in its own folder (``child.serialize_output``), and any
+    output the store could not keep now, its file's write, its row's or their
+    commit failing for an error of :data:`NOT_KEPT_NOW`
+    (``parsers.ArtifactKeep``): a route that keeps one answers 503 in its
+    words."""
 
     def __str__(self):
         return f"This node's output could not be written now: {self.strerror}"
 
 
-def _write_dataframe_parquet(frame, parquet_path, *, spill_folder):
+def _write_dataframe_parquet(frame, parquet_path, *, spill_folder, numbers=None):
     """Write *frame* to *parquet_path* as Parquet with a DuckDB of its own,
     in memory (:func:`_writer_config`), which spills what that memory cannot
     hold in *spill_folder*, a folder its caller names and no other write
@@ -1837,8 +1850,10 @@ def _write_dataframe_parquet(frame, parquet_path, *, spill_folder):
     job's read in the read's folder (``combine.duckdb_for_a_read``), and the
     store's database beside its file (``db._connect_with_retry``). A write that
     names none is refused, ``TypeError`` or ``ValueError``, before DuckDB
-    opens. A write, or a spill, that DuckDB says failed out of room or for an
-    input or output error raises :class:`TableNotWritten`."""
+    opens. A write, or a spill, that DuckDB says failed for an error of
+    *numbers*, out of room or for an input or output error unless its caller
+    names others (``combine.WRITE_ERRORS_NOW``, :data:`NOT_KEPT_NOW`), raises
+    :class:`TableNotWritten`."""
     if not spill_folder:
         raise ValueError("A table's write names the folder DuckDB spills in: spill_folder.")
     frame, key_values = _parquet_key_values(frame)
@@ -1853,9 +1868,9 @@ def _write_dataframe_parquet(frame, parquet_path, *, spill_folder):
         try:
             writer.execute(f"COPY curio_frame TO '{escaped_path}' ({options})")
         except (duckdb.IOException, duckdb.FatalException) as exc:
-            from utk_curio.sandbox.reads.combine import duckdb_write_error
+            from utk_curio.sandbox.reads.combine import WRITE_ERRORS_NOW, duckdb_write_error
 
-            number = duckdb_write_error(exc, (str(parquet_path), str(spill_folder)))
+            number = duckdb_write_error(exc, (str(parquet_path), str(spill_folder)), numbers or WRITE_ERRORS_NOW)
             if number is None:
                 raise
             raise TableNotWritten(number, os.strerror(number)) from exc
@@ -1865,20 +1880,21 @@ def _write_dataframe_parquet(frame, parquet_path, *, spill_folder):
         writer.close()
 
 
-def _write_geo_parquet(frame, parquet_path):
+def _write_geo_parquet(frame, parquet_path, *, numbers=None):
     """Write *frame*, a geo table, to *parquet_path* as GeoParquet with Arrow
     (GeoPandas' ``to_parquet``), which keeps its coordinate system. Arrow's
     errors carry their number: a write, or an open of the file, that failed
-    out of room or for an input or output error (``combine.WRITE_ERRORS_NOW``)
-    raises :class:`TableNotWritten`, as DuckDB's does for a table with no
-    geometry (:func:`_write_dataframe_parquet`), and another error is raised
-    as it is."""
+    for an error of *numbers*, out of room or for an input or output error
+    unless its caller names others (``combine.WRITE_ERRORS_NOW``,
+    :data:`NOT_KEPT_NOW`), raises :class:`TableNotWritten`, as DuckDB's does
+    for a table with no geometry (:func:`_write_dataframe_parquet`), and
+    another error is raised as it is."""
     try:
         frame.to_parquet(parquet_path, row_group_size=PARQUET_ROW_GROUP_ROWS)
     except OSError as exc:
         from utk_curio.sandbox.reads.combine import WRITE_ERRORS_NOW
 
-        if exc.errno not in WRITE_ERRORS_NOW:
+        if exc.errno not in (numbers or WRITE_ERRORS_NOW):
             raise
         raise TableNotWritten(exc.errno, os.strerror(exc.errno)) from exc
 

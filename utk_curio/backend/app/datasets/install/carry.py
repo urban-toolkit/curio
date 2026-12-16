@@ -85,9 +85,6 @@ _FIXED_PART_RE = re.compile(r"^\.fixed\.[0-9a-f]{32}(\.part)?$")
 #: The mode of each file a copy or a publish writes of its own: read by
 #: every account, written by the server's alone, whatever the creation mask.
 _FILE_MODE = 0o644
-#: How the words of an ``OSError`` that ``shutil.copytree`` gathers into its
-#: ``shutil.Error`` begin: ``[Errno <number>] ...``.
-_ERRNO_RE = re.compile(r"^\[Errno (\d+)\]")
 #: Why a copy whose collections changed each time its caller tried could not
 #: be made (:class:`TryAgain`).
 _CHANGING = "another action was changing them. Try again"
@@ -215,12 +212,12 @@ def _status_of(error: BaseException | None) -> int:
 
 def _number_of(error: BaseException | None) -> int | None:
     """The number an ``OSError`` *error* gives, or, for a ``shutil.Error``,
-    the first error it gathered that gives one (:func:`_gathered_number`);
-    None for any other error, or one that gives none."""
-    number = error.errno if isinstance(error, OSError) else None
-    if number is None and isinstance(error, shutil.Error):
-        number = _gathered_number(error)
-    return number if isinstance(number, int) and number > 0 else None
+    the first error it gathered that gives one, as the app's last handler
+    reads it (``extensions.os_error_number``); None for any other error, or
+    one that gives none."""
+    from utk_curio.backend.extensions import os_error_number
+
+    return os_error_number(error)
 
 
 def _reason(error: BaseException | None) -> str | None:
@@ -252,20 +249,6 @@ def _reason(error: BaseException | None) -> str | None:
         return str(error).strip().rstrip(".").rstrip() or None
     number = _number_of(error)
     return os.strerror(number) if number is not None else None
-
-
-def _gathered_number(error: shutil.Error) -> int | None:
-    """The number of the first error *error* gathered that gives one.
-    ``shutil.copytree`` keeps each error's words alone, ``(source, target,
-    words)``, and a folder it could not make reaches it that way, with no
-    copy of a file failing."""
-    gathered = error.args[0] if error.args else None
-    for entry in gathered if isinstance(gathered, list) else []:
-        words = entry[-1] if isinstance(entry, tuple) and entry else None
-        found = _ERRNO_RE.match(words) if isinstance(words, str) else None
-        if found:
-            return int(found.group(1))
-    return None
 
 
 def files_not_copied(name: str, error: BaseException | None = None) -> str:
