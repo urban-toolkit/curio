@@ -1,7 +1,8 @@
 """Uninstall keeps the account-level computed asset; an explicit
 Delete permanently removes it (cascading unpublish + ref removal). An
 uninstall whose dataflow's list or row Curio's disk or database cannot
-write now answers 503 in the words of the app's last handler."""
+write now answers 503 in the words of the app's last handler, and one
+whose list's log fails for any other reason answers 500 in the log's."""
 from __future__ import annotations
 
 import errno
@@ -23,6 +24,7 @@ from utk_curio.backend.tests.test_datasets.computed_test_helpers import (
     create_project,
     save_project_with_output,
     store_sandbox_artifact,
+    the_dataflows_log_failed,
     the_dataflows_log_stopped,
 )
 
@@ -145,6 +147,43 @@ def test_an_uninstall_whose_dataflows_list_cannot_be_written_now_answers_503_and
     assert len(stopped) == 1, "the uninstall never came to write the dataflow's list"
     assert (resp.status_code, resp.get_json()) == (
         503, {"error": f"Curio could not finish this now: {os.strerror(number)}."},
+    ), resp.get_data(as_text=True)
+    assert dataset_id in _dataflow_dataset_ids(client, bearer, project_id)
+
+    again = client.delete(f"/api/dataflows/{project_id}/datasets/{dataset_id}", headers=auth_headers(bearer))
+
+    assert again.status_code == 200, again.get_data(as_text=True)
+    assert dataset_id not in _dataflow_dataset_ids(client, bearer, project_id)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        lambda file: OSError(f"{Path(file).name} could not be opened"),
+        lambda file: ValueError("I/O operation on closed file."),
+    ],
+    ids=["an-error-with-no-number", "not-an-os-error"],
+)
+def test_an_uninstall_whose_dataflows_log_fails_for_another_reason_answers_500_and_keeps_it_listed(
+    client, user_and_token, monkeypatch, failure,
+):
+    """Remove from project of a node's output, whose write of the
+    dataflow's list fails as the dataflow's log refuses its append for a
+    reason that is no full disk and no input or output error, an error that
+    has no number among them, answers 500 in the words of the log's
+    refusal, which say the change could not be added to the dataflow's
+    log, and never that Curio could not finish this now for an input or
+    output error; the dataflow still lists the output. The same Remove
+    made again takes it out."""
+    _, bearer = user_and_token
+    project_id, dataset_id = _an_installed_output(client, bearer, "log-node")
+    stopped = the_dataflows_log_failed(monkeypatch, failure)
+
+    resp = client.delete(f"/api/dataflows/{project_id}/datasets/{dataset_id}", headers=auth_headers(bearer))
+
+    assert len(stopped) == 1, "the uninstall never came to write the dataflow's list"
+    assert (resp.status_code, resp.get_json()) == (
+        500, {"error": f"dataflow {project_id}: a change could not be added to its update log"},
     ), resp.get_data(as_text=True)
     assert dataset_id in _dataflow_dataset_ids(client, bearer, project_id)
 
