@@ -811,9 +811,14 @@ def _written_raster(dataset, scratch_dir, slot, numbers):
     Any other (one whose coordinate system or nodata a file beside it holds,
     a VRT, a raster held in memory, a part of a file) is written whole by
     GDAL as one GeoTIFF, its compression kept when it gives every cell back
-    as it was (:func:`_kept_compression`). A write that fails for an error
-    of *numbers* raises ``codec.TableNotWritten``, as a table's write does,
-    and a write that fails leaves no file.
+    as it was (:func:`_kept_compression`), and named only once that file
+    holds every block whole (:func:`_written_whole`): GDAL writes the last
+    part of a GeoTIFF as it closes the file, and raises nothing when that
+    write fails. A write that fails raises ``codec.TableNotWritten`` for an
+    error of *numbers*, as a table's write does (for GDAL's write, the error
+    :func:`_why_gdal_stopped` finds); else the write's own error, or, for a
+    file GDAL left cut short, an ``OSError`` that says the raster could not
+    be written whole. A write that fails leaves no file.
     """
     import shutil
 
@@ -842,6 +847,12 @@ def _written_raster(dataset, scratch_dir, slot, numbers):
                 if number is None:
                     raise
                 raise codec.TableNotWritten(number, os.strerror(number)) from unwritten
+            if not _written_whole(path, os.fstat(fd).st_size):
+                number = _why_gdal_stopped(fd, numbers)
+                if number is not None:
+                    raise codec.TableNotWritten(number, os.strerror(number))
+                raise OSError("This node's output could not be written whole: GDAL's write of the raster stopped "
+                              "before its end")
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(path)
@@ -907,16 +918,47 @@ def _kept_compression(dataset):
     return "DEFLATE"
 
 
+def _written_whole(path, size):
+    """Whether the GeoTIFF GDAL wrote at *path*, a file of *size* bytes,
+    holds every block whole: each block of each band GDAL stores apart
+    (band 1 alone when the bands are interleaved by pixel) has an offset and
+    a size in GDAL's ``TIFF`` domain (``BLOCK_OFFSET_<x>_<y>``,
+    ``BLOCK_SIZE_<x>_<y>``), neither zero, as GDAL's copy writes every
+    block, and ends within the file. A file that does not open, or one that
+    opens but whose items do not read, is not whole."""
+    from utk_curio.sandbox.reads import geo_open
+
+    try:
+        with geo_open.raster(path) as written:
+            interleave = written.tags(ns="IMAGE_STRUCTURE").get("INTERLEAVE") or ""
+            bands = (1,) if interleave.upper() == "PIXEL" else written.indexes
+            for band in bands:
+                rows, columns = written.block_shapes[band - 1]
+                for row in range((written.height + rows - 1) // rows):
+                    for column in range((written.width + columns - 1) // columns):
+                        offset = int(written.get_tag_item(f"BLOCK_OFFSET_{column}_{row}", "TIFF", bidx=band) or 0)
+                        length = int(written.get_tag_item(f"BLOCK_SIZE_{column}_{row}", "TIFF", bidx=band) or 0)
+                        if not offset or not length or offset + length > size:
+                            return False
+    except Exception:
+        # A directory or an array of offsets cut short can fail the file's
+        # open, or the read of an item after the file opened.
+        return False
+    return True
+
+
 def _why_gdal_stopped(fd, numbers):
     """The error of *numbers* a write by GDAL into the file open as *fd*
     stopped for, or None.
 
     GDAL raises a failed write with a message alone (``CPLE_FileIOError``,
-    "I/O error"), the C library's error number nowhere in it. Its file,
-    which GDAL removes as it fails, is still open here at the size GDAL
-    reached, so a write past its end fails for that same error now when
-    GDAL stopped out of room, past a quota or past the largest file the
-    process may write.
+    "I/O error"), the C library's error number nowhere in it, and a write
+    that fails as it closes the file it raises not at all
+    (:func:`_written_whole` finds that one). Either way its file, which GDAL
+    removes when it raises, is still open here at the size GDAL reached, so
+    a write of :data:`_PROBE_BYTES` past its end fails for that same error
+    now when GDAL stopped out of room, past a quota, or within that many
+    bytes of the largest file the process may write.
     """
     zeros = memoryview(bytes(_PROBE_BYTES))
     try:
