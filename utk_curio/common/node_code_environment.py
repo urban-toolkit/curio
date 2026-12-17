@@ -24,8 +24,12 @@ in the folder that holds the runs' scratch folders, which outlives every run
 (``app/worker.py``), so a database that lives from one run to the next, as
 the module's default connection does with its tables, keeps its folder.
 DuckDB makes the folder at the database's first spill and removes it when
-the database closes. Node code's working folder is unchanged. A JavaScript
-node's DuckDB runs in WebAssembly, which never spills to a folder.
+the database closes. A process that ends with a database open, as the
+sandbox does when it stops, leaves the folder: with isolation off, the
+sandbox's next start removes each folder a process that ended left
+(:func:`spill_folder_left_behind`, ``isolation/account_folders.py``). Node
+code's working folder is unchanged. A JavaScript node's DuckDB runs in
+WebAssembly, which never spills to a folder.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ import functools
 import hashlib
 import itertools
 import os
+import re
 import sys
 import threading
 from typing import Mapping
@@ -86,15 +91,22 @@ def for_node_code(environ: Mapping[str, str]) -> dict:
 #: ``node-duckdb-<pid>-<mark>-<n>`` for one in memory, numbered as they
 #: open, the module's default connection among them, and
 #: ``node-duckdb-<pid>-<mark>-`` and 16 hex digits of the SHA-256 of its
-#: absolute path for a file, or of its name for a named database in memory,
-#: so two connections to one database, in one run or in two, name one
-#: folder. ``<pid>`` is the id of the process that names it and ``<mark>``
-#: 8 random hex digits drawn once in a process, so no two processes name one
-#: folder, though an id comes again after a restart. One folder for each
-#: database, as two databases spilling in one folder at once crashed
-#: (measured on macOS, DuckDB 1.5.3). DuckDB makes it at the database's first
-#: spill and removes it when the database closes.
+#: absolute path for a file, as DuckDB resolves it (:func:`_as_duckdb_resolves`),
+#: or of its name for a named database in memory, so two connections to one
+#: database, in one run or in two, name one folder. ``<pid>`` is the id of
+#: the process that names it and ``<mark>`` 8 random hex digits drawn once in
+#: a process and kept by the processes it forks, so two processes of one id,
+#: as an id comes again after a restart, name two folders; the zygote's
+#: children carry its mark and are told apart by their ids. One folder for
+#: each database, as two databases spilling in one folder at once crashed
+#: (measured on macOS, DuckDB 1.5.3). DuckDB makes it at the database's
+#: first spill and removes it when the database closes.
 NODE_SPILL_FOLDER = "node-duckdb-"
+
+#: The rest of a folder's name :data:`NODE_SPILL_FOLDER` describes, after
+#: that prefix, read back: the id of the process that named it, its mark,
+#: and the part named for the database.
+_SPILL_FOLDER_NAME = re.compile(r"([1-9][0-9]*)-([0-9a-f]{8})-([0-9]+|[0-9a-f]{16})")
 
 #: DuckDB's module functions that build an expression or read no database,
 #: and ``close``, which closes the default connection: looking one up opens
@@ -142,7 +154,8 @@ class _NodeDuckDB:
         #: None: where DuckDB spills.
         self.folder = None
         self.numbers = itertools.count(1)
-        #: Random hex digits drawn once in this process, beside its id in each folder's name (NODE_SPILL_FOLDER).
+        #: Random hex digits drawn once, as this is made, and kept by the processes forked after, beside the id of
+        #: the process in each folder's name (NODE_SPILL_FOLDER).
         self.mark = os.urandom(4).hex()
         #: The module's default connection as this last found it: one it gave a folder, one DuckDB kept, or one the
         #: code set.
@@ -155,12 +168,14 @@ class _NodeDuckDB:
     def folder_of(self, folder, database):
         """The folder in *folder* that the database ``connect`` is given as
         *database* spills in, named for the database and for this process
-        (:data:`NODE_SPILL_FOLDER`)."""
+        (:data:`NODE_SPILL_FOLDER`): a file for its path as DuckDB resolves
+        it (:func:`_as_duckdb_resolves`), so the spellings DuckDB takes for
+        one database name one folder."""
         if database is None or (isinstance(database, str) and database in ("", ":memory:")):
             name = str(next(self.numbers))
         else:
             text = os.fsdecode(os.fspath(database)) if isinstance(database, (str, os.PathLike)) else repr(database)
-            key = text if text.startswith(":memory:") else os.path.abspath(text)
+            key = text if text.startswith(":memory:") else _as_duckdb_resolves(text)
             name = hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()[:16]
         return os.path.join(folder, f"{NODE_SPILL_FOLDER}{os.getpid()}-{self.mark}-{name}")
 
@@ -251,6 +266,37 @@ class _NodeDuckDB:
             cursor.execute("SET temp_directory = '" + folder.replace("'", "''") + "'")
         finally:
             cursor.close()
+
+
+def _as_duckdb_resolves(path):
+    """*path*, a file database's, as DuckDB resolves it when the database
+    opens, which is how it finds a database open already. A leading ``~``
+    is replaced by the value ``HOME`` holds then, ``USERPROFILE`` on
+    Windows, or by nothing when it is unset: DuckDB reads no account's name
+    after it, so ``~other/x`` is that value followed by ``other/x``, where
+    ``os.path.expanduser`` reads another account's home; the
+    ``home_directory`` a connection's configuration names takes no part in
+    it, and a ``~`` anywhere else stays. The path is then made absolute and
+    normal as it is written, so ``.``, ``..`` and runs of slashes go, a
+    leading ``//`` among them, and ``a/b/..`` is ``a`` even where ``b`` is a
+    link; then each link left in it is followed. So ``//a/x``, ``/a//x``,
+    ``/a/./x``, ``/a/b/../x`` and a path through a link to ``/a`` all name
+    ``/a/x``, while a name the file was given with ``os.link`` names another
+    database (measured on macOS, DuckDB 2.0.1). On Windows, where two
+    leading slashes or backslashes name a computer of the network, the path
+    is only made absolute."""
+    if path.startswith("~"):
+        path = os.environ.get("USERPROFILE" if os.name == "nt" else "HOME", "") + path[1:]
+    path = os.path.abspath(path)
+    if os.name == "nt":
+        return path
+    try:
+        # abspath keeps POSIX's leading "//", which realpath reads as "/".
+        return os.path.realpath(path)
+    except (OSError, ValueError):
+        # A link it cannot read, or a name no file can have: the path as it
+        # is written, which DuckDB opens or refuses.
+        return path
 
 
 def _in_its_stead(function, method):
@@ -369,3 +415,47 @@ def duckdb_spilling_in(folder):
         yield
     finally:
         duckdb_spills_in(None)
+
+
+def spill_folder_left_behind(name) -> bool:
+    """Whether *name*, an entry of the folder :func:`duckdb_spills_in`
+    names, is a database's folder (:data:`NODE_SPILL_FOLDER`) that a process
+    which ended named, with the database still open: one of this process's
+    id but another mark, which an earlier process of the same id named, or
+    one of an id no running process has. The process that named it is told
+    by its id and its mark together, as a process often has the same id at
+    each start, under Docker among others. A folder of this process's id
+    and mark is its own, and one of another running process's id may be
+    that process's, in which its database still spills: neither is one, as
+    a folder taken from an open database fails its next spill. Nor is a
+    name of any other shape. The ids are those this process sees: a folder
+    a process of another process namespace named, such as a Docker stack's
+    while this process runs outside it, cannot be told by its id."""
+    if not name.startswith(NODE_SPILL_FOLDER):
+        return False
+    found = _SPILL_FOLDER_NAME.fullmatch(name, len(NODE_SPILL_FOLDER))
+    if found is None:
+        return False
+    pid, mark = int(found.group(1)), found.group(2)
+    if pid == os.getpid():
+        own = _NODE_DUCKDB
+        return not own or own.mark != mark
+    return not _running(pid)
+
+
+def _running(pid) -> bool:
+    """Whether a process of the id *pid* runs, as far as this process can
+    tell: one this process may not signal counts, and so does any process
+    on Windows, where asking would interrupt it, or where the answer says
+    nothing."""
+    if os.name == "nt":
+        # On Windows signal 0 is CTRL_C_EVENT, which os.kill sends to the
+        # process group *pid*: never sent there, each taken as running.
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (OSError, OverflowError):
+        return True  # one this process may not signal, or no answer: taken as running
+    return True

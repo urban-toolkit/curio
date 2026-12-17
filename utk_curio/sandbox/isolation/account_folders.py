@@ -60,6 +60,15 @@ all be listed, read or removed, while the pass goes on past it
 (:func:`_remove_leftovers`), and the accounts' folders when they could not
 all be listed or read, while the pass goes on with those it read
 (:func:`_accounts_to_hand_over`).
+
+With isolation off there is no hand-over, but node code runs in the
+sandbox's process, and each DuckDB database it opens spills in a folder of
+its own at the top of ``exec-scratch``
+(``node_code_environment.NODE_SPILL_FOLDER``), which DuckDB removes as the
+database closes. A stop ends the sandbox on its signal before DuckDB
+closes, so the folders of the databases still open stay. As the sandbox
+starts, before any run, :func:`remove_spill_leftovers` removes those that
+processes which ended left.
 """
 
 from __future__ import annotations
@@ -73,6 +82,7 @@ import sys
 import time
 import uuid
 
+from utk_curio.common.node_code_environment import spill_folder_left_behind
 from utk_curio.sandbox.isolation import accounts, exec_folders
 
 #: In ``exec-scratch``: written by :func:`hand_over_at_start` once every
@@ -397,6 +407,59 @@ def _why_it_stays(folder, name) -> str | None:
                     "folders, and never into another filesystem")
         return error.strerror or str(error)
     return None
+
+
+def remove_spill_leftovers(shared_data_dir, *, say=None) -> None:
+    """With isolation off, as the sandbox starts and before any run, remove
+    from ``exec-scratch``, beside the shared data folder *shared_data_dir*,
+    each folder of this process's account that node code's DuckDB spilled
+    in and a process which ended left
+    (``node_code_environment.spill_folder_left_behind``), by descriptor,
+    following no link, through a sweep of its own (``exec_folders.Sweep``),
+    which goes on past what it cannot read or remove. A folder of a running
+    process stays: another sandbox started beside this one, or a process
+    that runs node code itself, can use the same ``exec-scratch``. How many
+    folders it removed, and how many things it could not read or remove,
+    go to *say*, standard error by default, a line each; the next start
+    tries those again. Nothing where the platform has no
+    descriptor-relative calls (Windows)."""
+    if not exec_folders.BY_DESCRIPTOR:
+        return
+    say = say or _sandbox_says
+    scratch = exec_folders.scratch_base(shared_data_dir)
+    sweep = exec_folders.Sweep()
+    removed = 0
+    base = sweep.opened(exec_folders.open_base, scratch)
+    if base:
+        with base:
+            removed = _spill_leftovers_removed(base, sweep)
+    if removed:
+        say(f"removed {removed} folder(s) node code's DuckDB spilled in, left by processes that ended, from {scratch}")
+    if sweep.unread[0]:
+        say(f"{sweep.unread[0]} thing(s) in {scratch} could not be read or removed while the folders processes "
+            "that ended left were removed; the next start tries again")
+
+
+def _sandbox_says(line) -> None:
+    print(f"[sandbox] {line}", file=sys.stderr, flush=True)
+
+
+def _spill_leftovers_removed(base, sweep) -> int:
+    """How many folders :func:`remove_spill_leftovers` removed from
+    ``exec-scratch``, *base*, through *sweep* (``exec_folders.Sweep``): its
+    names are read whole before any goes, and each folder of this process's
+    account that a process which ended left is removed with everything in
+    it. What the sweep cannot read or remove it counts, and it goes on."""
+    with contextlib.closing(sweep.listed(base)) as listing:
+        names = sorted(entry.name for entry in listing if spill_folder_left_behind(entry.name))
+    removed = 0
+    for name in names:
+        status = sweep.status(base, name)
+        if not status or status.st_uid != os.geteuid() or not stat.S_ISDIR(status.st_mode):
+            continue  # gone since it was listed, not read now (counted), not this account's, or no folder
+        if sweep.removed(base, name):
+            removed += 1
+    return removed
 
 
 def _accounts_to_hand_over(users, execution_uid, done: _Pass) -> list:

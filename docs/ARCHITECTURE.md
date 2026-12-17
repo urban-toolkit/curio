@@ -1652,10 +1652,15 @@ The sandbox runs as a separate Flask process. It:
   which `duckdb.sql`, `duckdb.query` and `duckdb.execute` reach, is one of
   them, and DuckDB still finds a frame a query names in the code's
   variables. DuckDB makes each folder at the database's first spill and
-  removes it as the database closes. With isolation off the default
-  connection lives on from run to run, its tables with it, as does a
-  connection a library keeps, and each spills in the same folder in every
-  run: nothing closes or replaces a connection the code can still reach.
+  removes it as the database closes. A process that ends with a database
+  open leaves its folder, as a stop of the sandbox does: with isolation off,
+  the sandbox's next start removes, before any run, each folder a process
+  that ended left, and keeps those of the processes still running
+  (`isolation/account_folders.py::remove_spill_leftovers`). With isolation
+  off the default connection lives on from run to run, its tables with it,
+  as does a connection a library keeps, and each spills in the same folder
+  in every run: nothing closes or replaces a connection the code can still
+  reach.
   A default connection DuckDB opened again after the code closed it, which
   spilled or whose configuration the code locked before the code looked up
   the module's functions again, spills where DuckDB spills. Node code's
@@ -1814,9 +1819,10 @@ Five design points worth knowing:
   reads those records, the take-back of what an install of a node's output
   that failed wrote in its dataset's folder and the removal there of the
   second names the old output's files kept, the start's removal of what
-  past runs left and its listing of the accounts' folders, and the storage
-  tab's walk open, list, read the status of, read, change and remove what
-  they go through by an
+  past runs left and its listing of the accounts' folders, its removal with
+  isolation off of the folders node code's DuckDB spilled in that processes
+  which ended left, and the storage tab's walk open, list, read the status
+  of, read, change and remove what they go through by an
   `exec_folders.Sweep`, as does each walk by `exec_folders.walk`; the
   folder a request's walk starts from is opened by the request, which
   answers for it. The sweep answers read, gone or not read, counts what it
