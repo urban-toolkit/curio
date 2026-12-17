@@ -338,9 +338,9 @@ jobs:
       # get theirs from build-image's last step. CPU keys in critical-path
       # order: the first ones get the hosted room, and build-image comes first,
       # since most jobs wait for it. One key per job, matching each runs-on
-      # (ciParts.test.ts checks both picks). preview-runner, windows-spill-folders,
-      # copy-images and bucket-mounts always run hosted and start with the run,
-      # so their slots are held back.
+      # (ciParts.test.ts checks both picks). preview-runner, windows-spill-folders
+      # and copy-images always run hosted and start with the run, and so does
+      # bucket-mounts once copy-images ends: a slot is held back for each.
       - name: 🎯 Pick a runner for each job that starts at once
         id: pick
         env:

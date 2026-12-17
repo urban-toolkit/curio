@@ -412,14 +412,15 @@ def _why_it_stays(folder, name) -> str | None:
 def remove_spill_leftovers(shared_data_dir, *, say=None) -> None:
     """With isolation off, as the sandbox starts and before any run, remove
     from ``exec-scratch``, beside the shared data folder *shared_data_dir*,
-    each folder of this process's account that node code's DuckDB spilled
-    in and a process which ended left
-    (``node_code_environment.spill_folder_left_behind``), by descriptor,
-    following no link, through a sweep of its own (``exec_folders.Sweep``),
-    which goes on past what it cannot read or remove. Where the platform has
-    no descriptor-relative calls (Windows), by path instead, following no
-    link and no junction (:func:`_spill_leftovers_removed_by_path`), counted
-    in the same sweep. A folder of a running process stays: another sandbox
+    each folder that node code's DuckDB spilled in and a process which ended
+    left (``node_code_environment.spill_folder_left_behind``): by
+    descriptor, following no link, each that this process's account owns,
+    through a sweep of its own (``exec_folders.Sweep``), which goes on past
+    what it cannot read or remove. Where the platform has no
+    descriptor-relative calls (Windows), by path instead, following no link
+    and no junction, with no owner to compare (which folders are this
+    account's there is :func:`_spill_leftovers_removed_by_path`'s rule),
+    counted in the same sweep. A folder of a running process stays: another sandbox
     started beside this one, or a process that runs node code itself, can
     use the same ``exec-scratch``. How many folders it removed, and how many
     things it could not read or remove, go to *say*, standard error by
