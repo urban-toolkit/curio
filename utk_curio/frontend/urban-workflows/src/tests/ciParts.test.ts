@@ -205,23 +205,26 @@ describe("the parts of the split suites", () => {
             // The jobs that run hosted whatever a pick says, and the pick each one's
             // slot is held back in: the first for those that start with the run, the
             // second for those that wait for the image and so are not in the jobs API yet.
+            // A hosted Windows runner takes a slot of the same limit as an Ubuntu one.
+            const hosted = ["ubuntu-latest", "windows-latest"];
             const hostedOnly = jobNames()
                 .filter((job) => job !== "pick-runners")
                 .flatMap((job) => {
                     const block = jobBlock(job);
                     const runsOn = jobKey(block, "runs-on");
-                    const entry = /matrix\.\w+ == '([^']*)' && 'ubuntu-latest'/.exec(runsOn);
-                    const name = runsOn === "ubuntu-latest" ? job : entry ? `${job} (${entry[1]})` : "";
+                    const entry = /matrix\.\w+ == '([^']*)' && '(?:ubuntu|windows)-latest'/.exec(runsOn);
+                    const name = hosted.includes(runsOn) ? job : entry ? `${job} (${entry[1]})` : "";
                     const pick = /\bbuild-image\b/.test(jobKey(block, "needs")) ? "build-image" : "pick-runners";
                     return name ? [[name, pick]] : [];
                 });
             expect(hostedOnly).toEqual([
                 ["unit (sandbox)", "build-image"],
                 ["preview-runner", "pick-runners"],
+                ["windows-spill-folders", "pick-runners"],
                 ["bucket-mounts", "pick-runners"],
                 ["test-desktop-stress", "build-image"],
             ]);
-            expect(early.options.get("--hosted-reserved")).toEqual(["2"]);
+            expect(early.options.get("--hosted-reserved")).toEqual(["3"]);
             expect(late.options.get("--hosted-reserved")).toEqual(["2"]);
         });
     });

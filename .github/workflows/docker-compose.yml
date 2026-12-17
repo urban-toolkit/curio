@@ -179,7 +179,8 @@ on:
       # or any run of a few tests: they run as on a push, not re-minted, and
       # only the jobs and parts that hold one start (build-image's collection,
       # below; scripts/ci_selected_tests.py). test-isolated, test-exec-user,
-      # preview-runner and the stress jobs do not run, and ci-report checks
+      # preview-runner and the stress jobs do not run, windows-spill-folders
+      # runs its own tests when a sandbox test is named, and ci-report checks
       # that every selected test ran.
       tests:
         description: 'Run only these tests: space-separated pytest node ids or paths under utk_curio/backend/tests or utk_curio/sandbox/tests, and Jest test files under utk_curio/frontend/urban-workflows/src (empty for all)'
@@ -227,6 +228,7 @@ concurrency:
 #   * test-desktop-stress, unit (sandbox), preview-runner and bucket-mounts:
 #     always ubuntu-latest. The first two measure a 4-core, 16 GB laptop;
 #     bucket-mounts loads an AppArmor profile into its runner's kernel.
+#   * windows-spill-folders: always windows-latest, a hosted runner too.
 #   * test-gpu-stress: always utk-gpu.
 #
 # GitHub cannot send a job to one runner, or another when the first is busy, so
@@ -334,8 +336,9 @@ jobs:
       # get theirs from build-image's last step. CPU keys in critical-path
       # order: the first ones get the hosted room, and build-image comes first,
       # since most jobs wait for it. One key per job, matching each runs-on
-      # (ciParts.test.ts checks both picks). preview-runner and bucket-mounts
-      # always run hosted and start at once, so their slots are held back.
+      # (ciParts.test.ts checks both picks). preview-runner, windows-spill-folders
+      # and bucket-mounts always run hosted and start at once, so their slots
+      # are held back.
       - name: 🎯 Pick a runner for each job that starts at once
         id: pick
         env:
@@ -343,7 +346,7 @@ jobs:
           CURIO_CI_POOL: ${{ (inputs.pool && inputs.pool != 'auto') && inputs.pool || vars.CURIO_CI_POOL || 'auto' }}
           CURIO_CI_GPU_POOL: ${{ (inputs.gpu_pool && inputs.gpu_pool != 'auto') && inputs.gpu_pool || vars.CURIO_CI_GPU_POOL || 'auto' }}
         run: |
-          python3 scripts/ci_pick_runners.py --hosted-reserved 2 --gpu test-gpu build-image jest ci-report
+          python3 scripts/ci_pick_runners.py --hosted-reserved 3 --gpu test-gpu build-image jest ci-report
 
   # The image every CPU job below runs, built once per commit and pushed to
   # GHCR under the commit's SHA, unless a run already built the same tree (see
@@ -2143,6 +2146,66 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The sandbox's start with isolation off on Windows, which has no
+  # descriptor-relative calls: it removes the folders node code's DuckDB
+  # spilled in that processes which ended left in exec-scratch by path,
+  # following no link and no junction (isolation/account_folders.py), and
+  # whether a process runs is psutil's answer there as everywhere
+  # (node_code_environment._running). The unit job runs the same tests on
+  # Linux, the removal by path among them; here junctions, a file another
+  # process holds and process ids are Windows' own. Picked by node id: the
+  # rest of the sandbox suite is for Linux.
+  windows-spill-folders:
+    # pick-runners only for its tested_by, as preview-runner.
+    needs: pick-runners
+    if: >-
+      !cancelled() &&
+      needs.pick-runners.outputs.tested_by == '' &&
+      !inputs.remint &&
+      github.event_name != 'schedule' &&
+      github.event.action != 'labeled' &&
+      (!inputs.tests || contains(inputs.tests, 'utk_curio/sandbox/tests'))
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v6
+
+      - name: 🐍 Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 📦 Install the sandbox's dependencies
+        run: python -m pip install --quiet -r requirements.txt
+
+      - name: 🧪 The start's removal of the spill folders processes that ended left, on Windows
+        run: |
+          set -euo pipefail
+          mkdir -p ci-report
+          tests=utk_curio/sandbox/tests
+          python -m pytest -v -ra --junitxml=ci-report/windows-spill-folders.xml \
+            "$tests/test_spill_leftovers.py::test_whether_a_process_runs_is_psutils_answer_on_every_platform" \
+            "$tests/test_spill_leftovers.py::test_by_path_the_start_removes_the_spill_folders_processes_that_ended_left" \
+            "$tests/test_spill_leftovers.py::test_by_path_a_link_or_a_junction_of_a_spill_folders_name_stays_with_what_it_leads_to" \
+            "$tests/test_spill_leftovers.py::test_by_path_a_link_or_a_junction_in_a_spill_folder_goes_as_itself" \
+            "$tests/test_spill_leftovers.py::test_by_path_a_file_something_still_holds_stays_counted_and_the_start_goes_on" \
+            "$tests/test_duckdb_spill_folders.py::test_with_isolation_off_the_sandboxs_start_removes_the_spill_folders_processes_that_ended_left" \
+            "$tests/test_duckdb_spill_folders.py::test_with_isolation_off_the_sandbox_serves_where_its_data_folder_cannot_be_made"
+
+      - name: 📤 Upload the results for the CI report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ci-inputs-windows-spill-folders
+          path: ci-report/
+          if-no-files-found: ignore
+          retention-days: 7
+
   # A real FUSE mount, through the bucket mount service of
   # docker-compose.bucket-mounts.yml (docs/ARCHITECTURE.md, "Bucket mounts"),
   # beside a stand-in for Curio's container (docker-compose.ci-bucket-mounts.yml).
@@ -2768,7 +2831,7 @@ jobs:
   # in a run of one shard, and ci_never_run.py's skip check covers anything
   # left, beside its check that a test some job deselected ran in another.
   ci-report:
-    needs: [pick-runners, test-gpu, unit, jest, e2e-desktop, test-isolated, test-exec-user, preview-runner, bucket-mounts, test-desktop-stress]
+    needs: [pick-runners, test-gpu, unit, jest, e2e-desktop, test-isolated, test-exec-user, preview-runner, windows-spill-folders, bucket-mounts, test-desktop-stress]
     if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' }}
     runs-on: ${{ fromJSON(needs.pick-runners.outputs.runners)['ci-report'] }}
     timeout-minutes: 30
@@ -2960,6 +3023,7 @@ jobs:
             --junit "Execution-user boundary=inputs/ci-inputs-test-exec-user/exec-user.xml"
             --junit "Reference preview runner=inputs/ci-inputs-preview-runner/preview-runner.xml"
             --junit "Packaging checks on the checkout=inputs/ci-inputs-preview-runner/checkout.xml"
+            --junit "Spill folders on Windows=inputs/ci-inputs-windows-spill-folders/windows-spill-folders.xml"
             --jest "Jest frontend unit tests=inputs/ci-inputs-jest/jest.json"
             --tsc "TypeScript typecheck=inputs/ci-inputs-jest/typecheck.txt"
           )

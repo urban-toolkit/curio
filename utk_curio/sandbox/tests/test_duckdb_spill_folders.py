@@ -1744,7 +1744,8 @@ def test_with_isolation_off_the_sandbox_serves_where_its_data_folder_cannot_be_m
     folder for the folders node code's DuckDB spilled in, and it made that
     folder only to name it: a shared data folder that could not be made, a
     regular file where a folder above it belongs, stopped the start before
-    it served (``NotADirectoryError``, whoever runs it). The start now only
+    it served (``NotADirectoryError``, on Windows ``FileExistsError``,
+    whoever runs it). The start now only
     names the folder, finds nothing beside it to remove, and serves."""
     launch = tmp_path / "launch"
     launch.mkdir()
