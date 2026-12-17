@@ -629,11 +629,24 @@ def _make_id():
 
 
 def _shared_data_dir() -> Path:
-    launch_dir = Path(os.environ.get("CURIO_LAUNCH_CWD", os.getcwd())).resolve()
-    shared_data = os.environ.get("CURIO_SHARED_DATA", "./.curio/data/")
-    data_dir = (launch_dir / shared_data).resolve()
+    """The shared data folder (:func:`_shared_data_dir_named`), made first
+    when it is not there."""
+    data_dir = _shared_data_dir_named()
     data_dir.mkdir(parents=True, exist_ok=True)
     return data_dir
+
+
+def _shared_data_dir_named() -> Path:
+    """The shared data folder, named and not made: ``CURIO_SHARED_DATA``,
+    ``./.curio/data/`` when it is unset, read from the launch folder
+    (``CURIO_LAUNCH_CWD``, the working folder when it is unset). The start
+    with isolation off names it only to look beside it, where node code's
+    DuckDB spilled (``account_folders.remove_spill_leftovers``), so a folder
+    that cannot be made there stops no start; the first read or run that
+    needs it makes it, or fails in its own words."""
+    launch_dir = Path(os.environ.get("CURIO_LAUNCH_CWD", os.getcwd())).resolve()
+    shared_data = os.environ.get("CURIO_SHARED_DATA", "./.curio/data/")
+    return (launch_dir / shared_data).resolve()
 
 
 def _stored_artifact_rel_path(art_id, suffix=".parquet"):

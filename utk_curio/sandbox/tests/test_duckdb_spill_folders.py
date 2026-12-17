@@ -1624,6 +1624,9 @@ node_code_environment.duckdb_spills_in(scratch)
 opened = duckdb.connect()
 own = os.path.basename(opened.execute("SELECT current_setting('temp_directory')").fetchone()[0]).split("-")[-2]
 node_code_environment.duckdb_spills_in(None)
+# Held until the script ends, so its id stays free while the start reads it:
+# Windows gives an ended process's id to another soon, but not while a handle
+# of it is open, and psutil reads such a process as ended.
 ended = subprocess.Popen([sys.executable, "-c", "pass"])
 ended.wait()
 values = {
@@ -1660,8 +1663,6 @@ def test_with_isolation_off_the_sandboxs_start_removes_the_spill_folders_process
     sandbox's or a process's that runs node code with the same folder, and
     anything else there."""
     import json
-    import subprocess
-    import sys
 
     from utk_curio.common.node_code_environment import NODE_SPILL_FOLDER
 
@@ -1678,23 +1679,79 @@ def test_with_isolation_off_the_sandboxs_start_removes_the_spill_folders_process
         "exec-0123abcd": True,
         "users": True,
     }
+    started, result = _started_with_isolation_off(
+        launch, tmp_path / "data", STARTS_BESIDE_SPILL_FOLDERS, json.dumps(list(folders)),
+    )
+
+    kept = {template: name in (result["left"] or []) for template, name in zip(folders, result["made"])}
+    assert kept == folders, (result, started.stderr[-2000:])
+
+
+def _started_with_isolation_off(launch, shared_data, script, *arguments):
+    """The sandbox's start with isolation off, *script* run as a process of
+    its own in the launch folder *launch*, with *arguments*, its shared data
+    folder *shared_data*, and no variable of Curio's, Flask's or Werkzeug's
+    from this one's environment: the finished process, which must have exited
+    0 and printed its ``RESULT`` line, and that line's JSON."""
+    import json
+    import subprocess
+    import sys
+
     checkout = str(PACKAGE.parent)
     environment = {
         name: value for name, value in os.environ.items() if not name.startswith(("CURIO_", "FLASK_", "WERKZEUG_"))
     }
     environment.update(
         CURIO_ISOLATION="off", CURIO_NO_AUTH="1", FLASK_USE_RELOADER="0", CURIO_LAUNCH_CWD=str(launch),
-        CURIO_SHARED_DATA=str(tmp_path / "data"),
+        CURIO_SHARED_DATA=str(shared_data),
         PYTHONPATH=os.pathsep.join(path for path in (checkout, os.environ.get("PYTHONPATH")) if path),
     )
 
     started = subprocess.run(
-        [sys.executable, "-c", STARTS_BESIDE_SPILL_FOLDERS, json.dumps(list(folders))],
+        [sys.executable, "-c", script, *arguments],
         cwd=launch, env=environment, capture_output=True, text=True, timeout=300,
     )
 
     lines = [line for line in started.stdout.splitlines() if line.startswith("RESULT ")]
     assert started.returncode == 0 and lines, started.stderr[-3000:]
-    result = json.loads(lines[-1][len("RESULT "):])
-    kept = {template: name in (result["left"] or []) for template, name in zip(folders, result["made"])}
-    assert kept == folders, (result, started.stderr[-2000:])
+    return started, json.loads(lines[-1][len("RESULT "):])
+
+
+#: The sandbox's start with isolation off, as a script run in its launch
+#: folder, with ``Flask.run`` standing in for serving: as the sandbox would
+#: serve, it asks it for ``/health``, and prints as JSON the answer's status.
+STARTS_AND_SERVES = """
+import json
+import runpy
+
+import flask
+
+seen = {}
+
+
+def serve(self, *args, **kwargs):
+    seen["health"] = self.test_client().get("/health").status_code
+
+
+flask.Flask.run = serve
+runpy.run_module("utk_curio.sandbox.server", run_name="__main__", alter_sys=True)
+print("RESULT " + json.dumps(seen))
+"""
+
+
+def test_with_isolation_off_the_sandbox_serves_where_its_data_folder_cannot_be_made(tmp_path):
+    """With isolation off, the sandbox's start looks beside the shared data
+    folder for the folders node code's DuckDB spilled in, and it made that
+    folder only to name it: a shared data folder that could not be made, a
+    regular file where a folder above it belongs, stopped the start before
+    it served (``NotADirectoryError``, whoever runs it). The start now only
+    names the folder, finds nothing beside it to remove, and serves."""
+    launch = tmp_path / "launch"
+    launch.mkdir()
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file where a folder belongs", encoding="utf-8")
+
+    started, result = _started_with_isolation_off(launch, blocker / "data", STARTS_AND_SERVES)
+
+    assert result == {"health": 200}, started.stderr[-2000:]
+    assert blocker.is_file()

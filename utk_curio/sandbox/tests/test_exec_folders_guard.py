@@ -216,7 +216,8 @@ ALLOWED = {
     ),
     ("sandbox/isolation/account_folders.py", "remove_spill_leftovers"): (
         1, "names exec-scratch, beside the shared data folder, through the module, which opens it, for the start's "
-           "removal with isolation off of the folders node code's DuckDB spilled in that processes which ended left",
+           "removal with isolation off of the folders node code's DuckDB spilled in that processes which ended left; "
+           "where the platform has no descriptor-relative calls, for that removal by path",
     ),
     ("sandbox/isolation/runner.py", "execute_isolated"): (
         5, "has a run's scratch folder made and its work folder readied by the module, and names both for the run",

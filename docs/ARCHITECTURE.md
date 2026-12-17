@@ -1655,7 +1655,9 @@ The sandbox runs as a separate Flask process. It:
   removes it as the database closes. A process that ends with a database
   open leaves its folder, as a stop of the sandbox does: with isolation off,
   the sandbox's next start removes, before any run, each folder a process
-  that ended left, and keeps those of the processes still running
+  that ended left, and keeps those of the processes still running, which
+  psutil names on every platform; it removes them by descriptor, and on
+  Windows by path, following no link and no junction
   (`isolation/account_folders.py::remove_spill_leftovers`). With isolation
   off the default connection lives on from run to run, its tables with it,
   as does a connection a library keeps, and each spills in the same folder
