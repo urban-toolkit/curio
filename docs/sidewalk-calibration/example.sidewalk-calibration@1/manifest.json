@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "id": "example.sidewalk-calibration",
+  "name": "Sidewalk Typology Calibration",
+  "publisher": "Curio examples",
+  "description": "Compare blinded driveway pair assessments and prioritize human checks.",
+  "version": "1.0.0",
+  "compatibility": {"major": 1},
+  "createdAt": "2026-12-17T00:00:00Z",
+  "dependencies": {"js": {}, "python": {"pandas": ">=2.0"}, "packages": {}},
+  "permissions": [],
+  "templates": [
+    {
+      "id": "calibrate",
+      "label": "Typology Studio · Pair calibration",
+      "description": "Score a blinded calibration packet. View the human check queue in Tables.",
+      "category": "computation",
+      "behavior": "code",
+      "editor": "code",
+      "engine": "python",
+      "iconRef": "fa-solid:clipboard-check",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": false,
+      "source": "sources/calibrate.py",
+      "inputPorts": [{"cardinality": "1", "types": ["JSON"]}],
+      "outputPorts": [{"cardinality": "1", "types": ["DATAFRAME"]}]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "behaviorScript": "scripts/behaviors.js",
+  "template": {
+    "behavior": "curio.sidewalk-model-studio/recife-studio",
+    "editor": "none",
+    "bidirectional": true
+  }
+}

@@ -209,6 +209,8 @@ Files sit at the **root of the zip**, not inside a `<packageId>@<major>/` folder
 
 The `/catalog/nodes` page has the same **Import package** button in its header.
 
+The [Sidewalk Stewards walkthrough](sidewalk-stewards/README.md) connects local packages to Autark, Map Editor and a prediction gallery. Try it with synthetic streets, then bring your own georeferenced aerial image and model weights. A separate [pair calibration example](sidewalk-calibration/README.md) compares two sets of judgments.
+
 The manifest is validated before the package is installed, and so is each of its skills. An archive whose `<packageId>@<major>` you already have is refused, and so is one that ships a Python module another installed package ships ([Modules beside your template](AUTHORING-NODES.md#modules-beside-your-template)) or a skill that breaks the [Agent Skills format](https://agentskills.io/specification); the message names the file and what is wrong with it. **Publish** checks the same.
 
 ### Publishing

@@ -1,0 +1,24 @@
+{
+  "schema": "sidewalk-pairs-v1",
+  "human": {
+    "Example 1": {"items": "YYYYY", "shadow_B": "?"},
+    "Example 2": {"items": "YNYYY", "shadow_B": "?"},
+    "Example 3": {"items": "YYYYY", "shadow_B": "Y"}
+  },
+  "reviewers": {
+    "Synthetic reviewer": {
+      "Example 1": {
+        "first": {"items": "YYYYY", "shadow_B": "N"},
+        "repeat": {"items": "YYYYY", "shadow_B": "N"}
+      },
+      "Example 2": {
+        "first": {"items": "YYYYY", "shadow_B": "N"},
+        "repeat": {"items": "Y?YYY", "shadow_B": "N"}
+      },
+      "Example 3": {
+        "first": {"items": "YYY??", "shadow_B": "Y"},
+        "repeat": {"items": "YYY??", "shadow_B": "Y"}
+      }
+    }
+  }
+}

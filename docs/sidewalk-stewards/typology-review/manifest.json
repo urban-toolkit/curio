@@ -1,0 +1,56 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "id": "curio.tile2net-typology-review",
+  "name": "Tile2Net Typology Studio",
+  "publisher": "Curio",
+  "description": "Inspect frozen Tile2Net evidence on Autark, record feature judgments and compare provisional candidate types.",
+  "version": "1.4.23",
+  "compatibility": {
+    "major": 1
+  },
+  "createdAt": "2026-12-14T00:00:00Z",
+  "dependencies": {
+    "js": {},
+    "python": {},
+    "packages": {}
+  },
+  "permissions": [],
+  "behaviorScript": "scripts/behaviors.js",
+  "templates": [
+    {
+      "id": "review",
+      "label": "Typology Studio",
+      "description": "Review local sidewalk mapping cases and record one feature judgment for each.",
+      "category": "vis_simple",
+      "engine": "python",
+      "editor": "none",
+      "behavior": "curio.tile2net-typology-review/review",
+      "iconRef": "fa-solid:map-location-dot",
+      "hasCode": false,
+      "hasWidgets": false,
+      "hasGrammar": false,
+      "hasProvenance": false,
+      "bidirectional": true,
+      "inputPorts": [
+        {
+          "cardinality": "[0,1]",
+          "types": [
+            "JSON",
+            "GEODATAFRAME"
+          ]
+        }
+      ],
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME"]
+        }
+      ],
+      "containerStyle": {
+        "disablePlay": true,
+        "nodeWidth": 460,
+        "nodeHeight": 450
+      }
+    }
+  ]
+}

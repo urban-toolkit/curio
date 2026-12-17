@@ -1,0 +1,73 @@
+{
+  "dataflow": {
+    "name": "Tile2Net from aerial imagery",
+    "description": "Load a small georeferenced RGB orthophoto, extract sidewalk and crossing polygons and a pedestrian network with Tile2Net, then inspect the results in Autark.",
+    "task": "Choose a local RGB GeoTIFF in Data Loading and run the workflow.",
+    "timestamp": 0,
+    "provenance_id": "tile2net-from-aerial-imagery",
+    "packages": [
+      "model.vida.tile2net-reference@1"
+    ],
+    "nodes": [
+      {
+        "id": "load-orthophoto",
+        "type": "curio.builtin/data-loading",
+        "x": 0,
+        "y": 0,
+        "content": "data = curio_load_data([!! data !!], bounds=None)\nreturn data\n",
+        "goal": "Choose a local GeoTIFF with georeferenced red, green and blue bands in the Data widget.",
+        "in": "DEFAULT",
+        "out": "DEFAULT",
+        "metadata": {
+          "widgets": [
+            {
+              "name": "data",
+              "type": "dataset",
+              "label": "Data",
+              "default": ""
+            }
+          ]
+        }
+      },
+      {
+        "id": "tile2net-extraction",
+        "type": "model.vida.tile2net-reference/extract-sidewalks",
+        "x": 425,
+        "y": 0,
+        "content": "from curio_tile2net_reference import run_tile2net\n\nmodel = curio_load_model(\"model.vida.tile2net-reference@1\")\nreturn run_tile2net(input_0, model, curio_output_file)\n",
+        "goal": "Create Tile2Net masks, confidence, polygons, and pedestrian network lines from the input orthophoto.",
+        "in": "DEFAULT",
+        "out": "DEFAULT",
+        "saveOutputDataset": true
+      },
+      {
+        "id": "inspect-network",
+        "type": "curio.builtin/autk-grammar",
+        "x": 850,
+        "y": 0,
+        "width": 540,
+        "height": 470,
+        "content": "{\n  \"map\": {\n    \"style\": \"light\",\n    \"layerRefs\": [\n      {\"dataRef\": \"coverage\", \"title\": \"Tile coverage\", \"color\": \"#e2e8f0\", \"stroke\": \"#a1afbd\"},\n      {\"dataRef\": \"sidewalk_polygons\", \"title\": \"Sidewalk polygons\", \"color\": \"#2b927e\", \"stroke\": false},\n      {\"dataRef\": \"crossing_polygons\", \"title\": \"Crossing polygons\", \"color\": \"#e8a25c\", \"stroke\": false},\n      {\"dataRef\": \"pedestrian_network_map\", \"title\": \"Pedestrian network\", \"color\": \"#1e3a52\", \"width\": 2}\n    ]\n  }\n}\n",
+        "goal": "Inspect coverage, sidewalk and crossing polygons, and the pedestrian network in Autark.",
+        "in": "DEFAULT",
+        "out": "DEFAULT"
+      }
+    ],
+    "edges": [
+      {
+        "id": "orthophoto-to-tile2net",
+        "source": "load-orthophoto",
+        "target": "tile2net-extraction",
+        "sourceHandle": "out",
+        "targetHandle": "in"
+      },
+      {
+        "id": "tile2net-to-autark",
+        "source": "tile2net-extraction",
+        "target": "inspect-network",
+        "sourceHandle": "out",
+        "targetHandle": "in"
+      }
+    ]
+  }
+}

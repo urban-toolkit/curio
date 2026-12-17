@@ -1,0 +1,25 @@
+{
+  "flowId": "synthetic-demo",
+  "workspace": "synthetic-workspace",
+  "sourceId": "synthetic-source",
+  "datasetVersion": "synthetic-version",
+  "imageryPath": "local-orthophoto",
+  "tiles": {
+    "W01": "262144_262143",
+    "W02": "262145_262143",
+    "W03": "262144_262144",
+    "W04": "262145_262144"
+  },
+  "coveredTiles": [
+    "262144_262143",
+    "262145_262143",
+    "262144_262144",
+    "262145_262144"
+  ],
+  "trainingTiles": [
+    "262144_262143",
+    "262145_262143",
+    "262144_262144",
+    "262145_262144"
+  ]
+}

@@ -1,0 +1,11 @@
+You are an independent aerial reviewer. These are two views of exactly the same location. In the first view two short purple guides with lettered dots mark the centers of two 10 m stretches X and Y. In the second view the guides are removed so you can inspect what is underneath. X and Y are arbitrary labels. Assess each at its own position. The guides locate places to check and supply no information about whether anything is present.
+
+Look for the edge of the public street and the pedestrian surface along it. For each location briefly describe the visible ground at the central point and what meets the street there. Use at most 12 words per observation. Then assess each of these properties independently at X and at Y.
+
+sidewalk: Is there an identifiable sidewalk at this location?
+access: Is there visible vehicle access across the sidewalk at the marked location? Look for a driveway connecting the street to off-street space. A nearby access that misses the marked location does not count. Both locations could have access, neither could, or just one could. Vehicles alone are insufficient evidence.
+continues: Does the pedestrian path run through the marked location and continue on both sides? Judge the pedestrian route even where no vehicle access is visible.
+shadow: Does a building shadow visibly cover a portion of this sidewalk stretch? Distinguish it from tree cover.
+comparable: Are the two sidewalk stretches reasonably comparable in width, paving and visibility? Flag shadow separately.
+
+Use yes or no only for visually supported judgments. Use unclear if obscured, ambiguous, or you cannot locate a feature reliably. Give the requested JSON only.

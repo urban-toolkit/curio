@@ -1,0 +1,44 @@
+{
+  "schema": "sidewalk-learning.model/v1",
+  "modelId": "stewards-dorchester-2e5dade10703",
+  "architecture": "stewards-residualfixnet/v1",
+  "runtime": "pytorch",
+  "channels": [
+    "R/255",
+    "G/255",
+    "B/255",
+    "prepared-mask",
+    "confidence"
+  ],
+  "classes": {
+    "0": "background",
+    "1": "sidewalk",
+    "255": "ignore"
+  },
+  "mode": "imported-checkpoint",
+  "configuration": {
+    "enableRemove": false,
+    "warmStart": false
+  },
+  "head": "fix",
+  "threshold": 0.5,
+  "weights": "weights.pt",
+  "weightsSha256": "2e5dade1070363de942add1cf39f2b1b7513901a5606d4050f004da76561eab6",
+  "startingModelId": null,
+  "encoderInitialization": "Preserved from original trained checkpoint",
+  "encoderWeightsSha256": null,
+  "preprocessing": {
+    "rgb": "divide by 255; no ImageNet mean/std normalization",
+    "mask": "binary 0/1",
+    "confidence": "0..1"
+  },
+  "origin": {
+    "kind": "original-stewards-checkpoint",
+    "checkpointFile": "suggestion_model.pt",
+    "checkpointSha256": "2e5dade1070363de942add1cf39f2b1b7513901a5606d4050f004da76561eab6",
+    "helperSha256": "3a1ae6529b11cc3f8a6bfba3622654c6ca3d1569a782877533d5ec76edaea0d9",
+    "architectureDefinitionMatches": true,
+    "trainingRunMetadataAvailable": false
+  },
+  "evaluation": "Imported existing weights; original training metrics and split are unavailable. Runtime parity is verified separately; this is not an accuracy evaluation."
+}
