@@ -1525,8 +1525,69 @@ def test_a_file_database_spelled_from_the_home_folder_and_in_full_opens_twice_at
 
     runs, launch, base = runs_in_its_process(
         tmp_path, OPENS_THE_FILE_DATABASE_FROM_HOME_AND_IN_FULL.replace("NAME", "spelled.duckdb"),
-        env={"HOME": str(home)},
+        # USERPROFILE too, which DuckDB reads in HOME's stead on Windows, so
+        # the run opens nothing in a real home folder there either.
+        env={"HOME": str(home), "USERPROFILE": str(home)},
     )
+
+    (opened,) = runs
+    assert (opened["stderr"][-2000:], opened["said"], opened["left"]) == ("", [6, 6], [])
+
+
+#: A node's code that opens the file database ``PATH`` twice at once,
+#: spelled ``SPELLED`` and plainly, closes both, and returns what its table
+#: holds, as each read it.
+OPENS_THE_FILE_DATABASE_SPELLED_AND_PLAINLY = '''
+    spelled = duckdb.connect(SPELLED)
+    plain = duckdb.connect(PATH)
+    said = [spelled.execute("SELECT a FROM t").fetchall()[0][0], plain.execute("SELECT a FROM t").fetchall()[0][0]]
+    spelled.close()
+    plain.close()
+    return said
+'''
+
+
+def test_a_file_database_spelled_with_two_leading_slashes_and_plainly_opens_twice_at_once(tmp_path):
+    """With isolation off, a node's code opens one file database twice at
+    once, spelled with two leading slashes, ``//<path>``, and plainly, and
+    reads it through both, as it did before each database had a folder of
+    its own to spill in: DuckDB reads the two slashes as one and takes the
+    second connection for the first's database, which it takes only with
+    the first's configuration, and both name the one folder of that file."""
+    import duckdb
+
+    database = tmp_path / "slashes.duckdb"
+    made = duckdb.connect(str(database))
+    made.execute("CREATE TABLE t AS SELECT 6 AS a")
+    made.close()
+    code = OPENS_THE_FILE_DATABASE_SPELLED_AND_PLAINLY.replace("SPELLED", repr("/" + str(database)))
+
+    runs, launch, base = runs_in_its_process(tmp_path, code.replace("PATH", repr(str(database))))
+
+    (opened,) = runs
+    assert (opened["stderr"][-2000:], opened["said"], opened["left"]) == ("", [6, 6], [])
+
+
+def test_a_file_database_spelled_through_a_link_and_plainly_opens_twice_at_once(tmp_path):
+    """With isolation off, a node's code opens one file database twice at
+    once, spelled through a link to its folder and plainly, and reads it
+    through both, as it did before each database had a folder of its own to
+    spill in: DuckDB follows the link and takes the second connection for
+    the first's database, which it takes only with the first's
+    configuration, and both name the one folder of that file."""
+    import duckdb
+
+    files = tmp_path / "files"
+    files.mkdir()
+    (tmp_path / "link").symlink_to(files, target_is_directory=True)
+    database = files / "linked.duckdb"
+    made = duckdb.connect(str(database))
+    made.execute("CREATE TABLE t AS SELECT 6 AS a")
+    made.close()
+    spelled = tmp_path / "link" / "linked.duckdb"
+    code = OPENS_THE_FILE_DATABASE_SPELLED_AND_PLAINLY.replace("SPELLED", repr(str(spelled)))
+
+    runs, launch, base = runs_in_its_process(tmp_path, code.replace("PATH", repr(str(database))))
 
     (opened,) = runs
     assert (opened["stderr"][-2000:], opened["said"], opened["left"]) == ("", [6, 6], [])
