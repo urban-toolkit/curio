@@ -6,7 +6,10 @@ raster as GeoTIFF, and ``bundle.json``, which records the container and each
 part's index, key, label and kind, and its file or its value. A node's output
 of several parts exports the same way, saved and live, a live one only for a
 caller who may read it, as a single live file. A layer group exports as the
-dict of its layers by name that ``curio_load_data`` gives for it.
+dict of its layers by name that ``curio_load_data`` gives for it. A part whose
+value nests deeper than Python writes ``bundle.json`` indented, about 1,000
+levels, is refused, 400, in words that name it, and leaves nothing; an import
+keeps such a value compact, which Python writes about 10,000 levels deep.
 
 Importing such a zip gives a bundle of the same parts, labels and container. A
 zip whose ``bundle.json`` does not describe what it holds, is nested
@@ -254,6 +257,73 @@ def test_a_layer_group_exports_as_a_zip_of_its_layers_by_name(client, user_and_t
     }
     assert _member(resp, "lookup.csv").decode("utf-8") == "code,label\na,Alpha\nb,Beta\n"
     assert _features(resp, "stops.geojson") == 2
+
+
+#: How deep the deep part of :func:`_a_saved_bundle` nests: well past what
+#: Python writes indented, well within what its parser reads.
+DEEP = 5_000
+
+#: What the Export of a bundle whose part 'Deep' nests too deep answers.
+NESTED_TOO_DEEP = (
+    "This dataset cannot be exported as a zip: the part 'Deep' is nested too deep to write in the zip's bundle.json."
+)
+
+
+def _a_saved_bundle(folder: Path, depth: int) -> Path:
+    """A saved bundle in *folder* as an import keeps one: the list parts
+    'Plain' and 'Deep', the second nested *depth* levels deep, built by a
+    loop, each in a compact JSON file of its own. Its bundle.json's path."""
+    deep: list = []
+    for _ in range(depth - 1):
+        deep = [deep]
+    parts = folder / "data" / "parts"
+    parts.mkdir(parents=True)
+    (parts / "00_list.json").write_text(json.dumps([1, 2]), encoding="utf-8")
+    (parts / "01_list.json").write_text(json.dumps(deep, separators=(",", ":")), encoding="utf-8")
+    bundle = folder / "data" / "bundle.json"
+    bundle.write_text(_bundle_json(
+        {"index": 0, "label": "Plain", "kind": "list", "format": "json", "file": "data/parts/00_list.json"},
+        {"index": 1, "label": "Deep", "kind": "list", "format": "json", "file": "data/parts/01_list.json"},
+    ), encoding="utf-8")
+    return bundle
+
+
+def test_a_bundle_whose_part_nests_too_deep_for_its_zip_is_refused_in_words_and_leaves_nothing(
+    tmp_path, monkeypatch,
+):
+    """The Export of a saved bundle (``saved_bundle_zip``, which the Data
+    Catalog's Export of one makes) whose part nests too deep for the zip's
+    bundle.json is refused, 400, in words that name the part, and leaves no
+    folder. From half the recursion limit to past it, each part nested
+    shallower exports, and each other one is refused so."""
+    import shutil
+    import sys
+    import tempfile
+
+    from utk_curio.backend.app.datasets.application.bundle_export import saved_bundle_zip
+    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    limit = sys.getrecursionlimit()
+    exported, refused = [], []
+    for depth in (DEEP, *range(limit // 2, limit + 10)):
+        bundle = _a_saved_bundle(tmp_path / f"deep-{depth}", depth)
+        try:
+            made = saved_bundle_zip("Deep", str(bundle))
+        except DatasetCatalogError as error:
+            assert (error.status, str(error)) == (400, NESTED_TOO_DEEP), f"a part {depth} deep"
+            assert sorted(path.name for path in temp.iterdir()) == [], f"a part {depth} deep"
+            refused.append(depth)
+        else:
+            shutil.rmtree(made["cleanup"])
+            exported.append(depth)
+
+    assert refused[:1] == [DEEP]
+    assert exported and refused[1:], (len(exported), len(refused))
+    assert sorted(path.name for path in temp.iterdir()) == []
 
 
 # -- import ------------------------------------------------------------------

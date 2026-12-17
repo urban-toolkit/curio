@@ -794,7 +794,9 @@ def keep_tab_result(project_id: str, run_id: str, node_id: str, token: Optional[
     not keep is refused: 503 in the store's words when it could not keep the
     result now, out of room, past a quota, for an input or output error or
     past the largest file the process may write (its 503, the sandbox's
-    ``api._not_written_now``), else 502. A result too big for
+    ``api._not_written_now``), 422 with the store's words when the store
+    refused the result itself, nested deeper than it writes (its 400), as a
+    result of another shape is refused, else 502. A result too big for
     the dashboard to keep (``kept.keep``) is refused, its session forgotten."""
     known = _known_run(project_id, run_id, token)
     if node_id not in known.get("browserSteps", ()):
@@ -826,6 +828,10 @@ def keep_tab_result(project_id: str, run_id: str, node_id: str, token: Optional[
             # The store could not write the result's table now: its status,
             # in its words.
             raise RunError(said, 503)
+        if response.status_code == 400 and isinstance(said, str) and said:
+            # The store refused the result itself: what the page sent cannot
+            # be kept, whenever it is sent.
+            raise RunError(f"The page's result could not be kept: {said}.", 422)
         raise RunError("The page's result could not be kept; change the control to run again.", 502)
     private_to = digest(str(token))
     key = hashlib.sha256(canonical({

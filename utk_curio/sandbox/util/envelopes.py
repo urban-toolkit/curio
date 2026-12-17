@@ -47,16 +47,76 @@ def finite_envelope(value):
     A table that pandas wrote to Parquet keeps a column label of ``NaN`` as
     a float, and ``json.dumps`` writes it as the key ``"NaN"``, which is
     valid JSON. ``allow_nan=False`` refuses that key too, so this pass keeps
-    the key that the route sent before."""
+    the key that the route sent before.
+
+    The copy is made by recursion (:func:`_finite_copy`), in about the
+    memory of the copy itself, for a value as deep as Python's recursion
+    limit lets it go, about 1,000 levels. A value nested deeper is copied by
+    a walk with no recursion instead (:func:`_finite_walk`), which takes one
+    as deep as the first dump does, Python's compact writer, about 10,000
+    levels: a value that holds such a number is served as deep as one that
+    holds none. One that holds itself raises ``ValueError``, as that dump
+    does."""
+    try:
+        return _finite_copy(value)
+    except RecursionError:
+        return _finite_walk(value)
+
+
+def _finite_copy(value):
+    """*value* as :func:`finite_envelope` copies it, by recursion:
+    ``RecursionError`` for a value nested past Python's recursion limit."""
     if isinstance(value, dict):
         return {
             (json.dumps(key) if isinstance(key, float) and not math.isfinite(key) else key):
-            finite_envelope(sub)
+            _finite_copy(sub)
             for key, sub in value.items()
         }
     if isinstance(value, (list, tuple)):
-        return [finite_envelope(sub) for sub in value]
+        return [_finite_copy(sub) for sub in value]
     return _json_safe_value(value)
+
+
+def _finite_walk(value):
+    """*value* as :func:`finite_envelope` copies it, with no recursion, for a
+    value nested deeper than :func:`_finite_copy` goes. It holds an entry
+    for each item of a list or dict it copies, many times the memory of the
+    copy on a wide value, so it runs only where the recursion cannot."""
+    made = [None]
+    # Each (item, where its copy goes, at which key or index); a list's or a
+    # dict's own entry, (its id, None, None), comes back once all it holds
+    # is copied, and ends the way down to it.
+    pending = [(value, made, 0)]
+    on_the_way = set()
+    while pending:
+        item, into, at = pending.pop()
+        if into is None:
+            on_the_way.discard(item)
+            continue
+        if not isinstance(item, (dict, list, tuple)):
+            into[at] = _json_safe_value(item)
+            continue
+        if id(item) in on_the_way:
+            raise ValueError("Circular reference detected")
+        on_the_way.add(id(item))
+        pending.append((id(item), None, None))
+        if isinstance(item, dict):
+            copied = into[at] = {}
+            entries = []
+            for key, sub in item.items():
+                if isinstance(key, float) and not math.isfinite(key):
+                    key = json.dumps(key)
+                # Its place in the copy, as the dict's own order gives it.
+                copied[key] = None
+                entries.append((key, sub))
+        else:
+            copied = into[at] = [None] * len(item)
+            entries = list(enumerate(item))
+        # The last pushed first, so each is copied in its order, and of two
+        # keys this pass writes alike the later one's value stays, as a dict
+        # built key by key keeps it.
+        pending.extend((sub, copied, key) for key, sub in reversed(entries))
+    return made[0]
 
 
 def stored_name(path, names, folder):

@@ -688,16 +688,23 @@ def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None, numbe
     if kind in ("list", "dict"):
         name = f"{slot}.json"
         path = os.path.join(scratch_dir, name)
+        # Walked before its file is made: a value the walk refuses leaves none.
+        safe = codec._json_safe_value(value)
         try:
             with open(path, "w", encoding="utf-8") as handle:
-                json.dump(codec._json_safe_value(value), handle, ensure_ascii=False,
-                          allow_nan=False)
+                json.dump(safe, handle, ensure_ascii=False, allow_nan=False)
             return {"kind": kind, "file": name}
         except TypeError:
             # It holds values JSON cannot carry, such as a layer group's
             # frames: each item is an output of its own, as save_to_duckdb
             # stores it in process (list_of_ids, dict_of_ids).
             os.remove(path)
+        except RecursionError:
+            # Python's writer of a file (json.dump) stops a level or two
+            # before the walk does: refused in the walk's words, as in
+            # process, its file gone.
+            os.remove(path)
+            raise ValueError(codec.NESTED_TOO_DEEP_TO_WRITE) from None
         except OSError as unwritten:
             if unwritten.errno not in numbers:
                 raise
@@ -1008,7 +1015,16 @@ def write_result(manifest, scratch_dir):
     path = os.path.join(scratch_dir, RESULT_FILENAME)
     temporary = path + ".partial"
     with open(temporary, "w", encoding="utf-8") as handle:
-        json.dump(manifest, handle, ensure_ascii=False, allow_nan=False)
+        try:
+            json.dump(manifest, handle, ensure_ascii=False, allow_nan=False)
+        except RecursionError:
+            # A geo table's metadata as its walk keeps it
+            # (codec.kept_geo_table_metadata) can nest a level or two past
+            # what Python's writer of a file takes: written again whole by
+            # its compact writer, which goes deeper, as in process.
+            handle.seek(0)
+            handle.truncate()
+            handle.write(json.dumps(manifest, ensure_ascii=False, allow_nan=False))
     # Atomic rename, so the parent never observes a truncated manifest.
     os.replace(temporary, path)
 

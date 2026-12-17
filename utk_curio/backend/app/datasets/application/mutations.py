@@ -2439,10 +2439,11 @@ class CatalogMutations:
                                  else carry.files_not_copied(name, past_its_cap))
                         logger.warning("The publisher's copy of %s could not be made whole", dir_name,
                                        exc_info=True)
-                        # 400 where a manifest.json is past its cap, as the
-                        # copy refused it; 409 where her folder is not hers
-                        # yet: asked again once the server's start hands it
-                        # over, the copy is made; 503 where a read of the rows
+                        # 400 where a manifest.json is past its cap or nested
+                        # too deep, as the copy refused it; 409 where her
+                        # folder is not hers yet: asked again once the
+                        # server's start hands it over, the copy is made;
+                        # 503 where a read of the rows
                         # could not be made now, or the copy found no room.
                         # Any other 400 of the copy's stays a 500, as it was.
                         status = getattr(exc, "status", None)
@@ -2994,17 +2995,19 @@ def _gives_a_copy(catalog_dir: Path):
 
 def _past_the_manifest_cap(error: BaseException) -> BaseException | None:
     """The refusal of a manifest.json past
-    ``manifest.MAX_DATASET_MANIFEST_BYTES`` (``manifest.ManifestTooLarge``)
-    that stopped a copy: *error* itself, or an error it was raised from, as
-    the installer raises its refusal from carry's, and carry's from the
-    cap's (``installer._install_from_catalog``, ``carry.into_account``);
-    None where none did."""
-    from utk_curio.backend.app.datasets.domain.manifest import ManifestTooLarge
+    ``manifest.MAX_DATASET_MANIFEST_BYTES`` (``manifest.ManifestTooLarge``),
+    or nested deeper than Curio reads or writes it
+    (``manifest.ManifestTooDeep``), that stopped a copy: *error* itself, or
+    an error it was raised from, as the installer raises its refusal from
+    carry's, and carry's from the manifest's
+    (``installer._install_from_catalog``, ``carry.into_account``); None
+    where none did."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestTooDeep, ManifestTooLarge
 
     seen: set[int] = set()
     cause: BaseException | None = error
     while cause is not None and id(cause) not in seen:
-        if isinstance(cause, ManifestTooLarge):
+        if isinstance(cause, (ManifestTooLarge, ManifestTooDeep)):
             return cause
         seen.add(id(cause))
         cause = cause.__cause__

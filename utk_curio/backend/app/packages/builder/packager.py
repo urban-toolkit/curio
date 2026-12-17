@@ -118,9 +118,13 @@ def assemble_archive(
         )
     manifest = _final_manifest(request, dependencies, has_bundle=bundle is not None)
     entries: dict[str, bytes] = dict(files)
-    entries["manifest.json"] = json.dumps(
-        manifest, indent=2, sort_keys=True, ensure_ascii=False
-    ).encode("utf-8")
+    try:
+        text = json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False)
+    except RecursionError as exc:
+        # A value nested deeper than Python's indented writer goes, about
+        # 1,000 levels, which its parser reads to about 10,000.
+        raise PackagerError("manifest.json would be nested too deep to write") from exc
+    entries["manifest.json"] = text.encode("utf-8")
     if bundle is not None:
         entries[BUNDLE_ARCHIVE_PATH] = bundle
 

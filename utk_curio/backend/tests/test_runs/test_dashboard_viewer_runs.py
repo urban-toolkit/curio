@@ -1201,6 +1201,28 @@ class TestTheStepsLeftToThePage:
         assert KeptStepOutput.query.filter_by(project_id=gpu, node_id="gpu").count() == 0
         assert sandbox.stored and sandbox.stored[0]["sessionId"] in sandbox.forgotten
 
+    def test_a_result_the_store_refuses_as_nested_too_deep_is_refused_422_in_the_stores_words(
+        self, client, gpu, sandbox,
+    ):
+        """The store answers 400 in its own words when it refuses the result
+        itself, nested deeper than it writes (the sandbox's
+        ``/artifact-sessions/store``): the page is told so under 422, as a
+        result of another shape is, in those words, which say the result
+        could not be kept, no output is kept for its step, and what the
+        store made of it is forgotten."""
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+
+        said = "the value is nested too deep to write as JSON"
+        sandbox.store_answer = Reply({"error": said}, 400)
+        started = _month(client, gpu)
+        sent = _keep_step(client, gpu, started["runId"], started["token"])
+
+        assert (sent.status_code, sent.get_json()) == (
+            422, {"error": f"The page's result could not be kept: {said}."},
+        )
+        assert KeptStepOutput.query.filter_by(project_id=gpu, node_id="gpu").count() == 0
+        assert sandbox.stored and sandbox.stored[0]["sessionId"] in sandbox.forgotten
+
     @pytest.mark.parametrize("answer", [
         pytest.param(Reply({"error": "the rows could not be stored"}, 500), id="500-in-words"),
         pytest.param(PageReply(500), id="500-a-page"),

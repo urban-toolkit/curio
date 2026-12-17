@@ -366,19 +366,35 @@ def kept_geo_table_metadata(frame):
     metadata = getattr(frame, "__dict__", {}).get("metadata")
     return _json_numbers(metadata) if metadata else None
 
+#: Why a geo table whose ``metadata`` nests deeper than :func:`_json_numbers`
+#: walks is not kept.
+METADATA_NESTED_TOO_DEEP = "the geo table's metadata is nested too deep to write as JSON"
+
 def _json_numbers(value):
     """*value*, a frame's ``metadata``, with each numpy number in it, at any
     depth and as a key, the Python number JSON writes as a number, and each
-    number that is not finite None (:func:`_json_safe_value`)."""
+    number that is not finite None (:func:`_json_safe_value`).
+
+    A ``metadata`` nested deeper than this walk goes, about 1,000 levels, or
+    one that holds itself, is refused in words
+    (:data:`METADATA_NESTED_TOO_DEEP`, ``ValueError``), as
+    :func:`_json_safe_value` refuses a value: a node's run fails in them, and
+    the store keeps nothing of the table. The refusal adds no frame to the
+    walk, so it takes every value it took before."""
     if isinstance(value, (np.integer, np.floating, np.bool_)):
         value = value.item()
-    if isinstance(value, dict):
-        return {
-            key.item() if isinstance(key, (np.integer, np.floating, np.bool_)) else key: _json_numbers(item)
-            for key, item in value.items()
-        }
-    if isinstance(value, (list, tuple)):
-        return [_json_numbers(item) for item in value]
+    try:
+        if isinstance(value, dict):
+            return {
+                key.item() if isinstance(key, (np.integer, np.floating, np.bool_)) else key: _json_numbers(item)
+                for key, item in value.items()
+            }
+        if isinstance(value, (list, tuple)):
+            return [_json_numbers(item) for item in value]
+    except RecursionError:
+        # From None: a node's run shows its traceback, whose last line says
+        # these words, not Python's own error.
+        raise ValueError(METADATA_NESTED_TOO_DEEP) from None
     return _json_safe_value(value)
 
 def restore_table_metadata(frame, frame_metadata):
@@ -462,6 +478,10 @@ def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None
 # same data file and must not clobber each other.
 PARQUET_DECODE_SIDECAR_SUFFIX = ".decode.json"
 
+#: Why a list or dict nested deeper than :func:`_json_safe_value` walks is
+#: not written as JSON.
+NESTED_TOO_DEEP_TO_WRITE = "the value is nested too deep to write as JSON"
+
 def _json_safe_value(value):
     """Recursively replace JSON-invalid floats (NaN, +Inf, -Inf) with ``None``.
 
@@ -472,15 +492,26 @@ def _json_safe_value(value):
     value here so artifacts are always valid JSON at rest. ``np.float64`` is a
     ``float`` subclass so it is covered; ``np.float32`` and friends are caught via
     the explicit ``np.floating`` check.
+
+    A list or dict nested deeper than this walk goes, about 1,000 levels
+    (Python's recursion limit), or one that holds itself, is refused in
+    words (:data:`NESTED_TOO_DEEP_TO_WRITE`, ``ValueError``), though
+    Python's parser reads JSON about 10,000 levels deep. The refusal adds
+    no frame to the walk, so it takes every value it took before.
     """
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     if isinstance(value, np.floating):
         return float(value) if np.isfinite(value) else None
-    if isinstance(value, dict):
-        return {key: _json_safe_value(sub) for key, sub in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe_value(sub) for sub in value]
+    try:
+        if isinstance(value, dict):
+            return {key: _json_safe_value(sub) for key, sub in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [_json_safe_value(sub) for sub in value]
+    except RecursionError:
+        # From None: a node's run shows its traceback, whose last line says
+        # these words, not Python's own error.
+        raise ValueError(NESTED_TOO_DEEP_TO_WRITE) from None
     return value
 
 def _object_column_needs_json_encoding(series):

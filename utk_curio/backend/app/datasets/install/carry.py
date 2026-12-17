@@ -100,7 +100,9 @@ class FilesNotCopied(DatasetCatalogError):
     as an import or a publish past it is refused, where a manifest.json it
     reads or writes is past ``manifest.MAX_DATASET_MANIFEST_BYTES``
     (``manifest.ManifestTooLarge``), in the cap's words
-    (``test_a_folder_copy_whose_manifest_would_pass_32_mib_is_refused_in_the_caps_words``);
+    (``test_a_folder_copy_whose_manifest_would_pass_32_mib_is_refused_in_the_caps_words``),
+    or nested deeper than Curio reads or writes it
+    (``manifest.ManifestTooDeep``), in words that say so;
     with 409 where the folder of an account it copies from or into is not that
     account's own yet (``exec_folders.NotHandedOver``), whose words say an
     account's files are not ready yet and that the server hands each account
@@ -164,6 +166,14 @@ def _manifest_too_large(error: BaseException | None) -> bool:
     return isinstance(error, ManifestTooLarge)
 
 
+def _manifest_too_deep(error: BaseException | None) -> bool:
+    """Whether *error* is a manifest.json nested deeper than Curio reads or
+    writes it (``manifest.ManifestTooDeep``)."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestTooDeep
+
+    return isinstance(error, ManifestTooDeep)
+
+
 def _not_made_now(error: BaseException | None) -> bool:
     """Whether *error* is a read of the rows refused as one that cannot be
     made now, 503 ``runner-unavailable`` (``reads.not_made_now``), as the
@@ -197,13 +207,14 @@ def _not_written_now(error: BaseException | None) -> bool:
 def _status_of(error: BaseException | None) -> int:
     """The status of a copy that *error* stopped (:class:`FilesNotCopied`):
     409 for an account's folder that is not its own yet, 400 for a
-    manifest.json past ``manifest.MAX_DATASET_MANIFEST_BYTES``, 503 for a
+    manifest.json past ``manifest.MAX_DATASET_MANIFEST_BYTES`` or nested
+    deeper than Curio reads or writes it, 503 for a
     read of the rows that cannot be made now or that the sandbox could not
     be asked for, and for no room or an input or output error
     (:func:`_not_written_now`), else 500."""
     if _not_handed_over(error):
         return 409
-    if _manifest_too_large(error):
+    if _manifest_too_large(error) or _manifest_too_deep(error):
         return 400
     if _not_made_now(error) or _sandbox_not_asked(error) or _not_written_now(error):
         return 503
@@ -225,7 +236,9 @@ def _reason(error: BaseException | None) -> str | None:
     ``shutil.Error``, the first error it gathered that gives one; for a
     :class:`NotHeld`, that another action was changing the files, and to try
     again; for a manifest.json past ``manifest.MAX_DATASET_MANIFEST_BYTES``
-    (``manifest.ManifestTooLarge``), the cap's words, which name no path;
+    (``manifest.ManifestTooLarge``), the cap's words, and for one nested
+    deeper than Curio reads or writes it (``manifest.ManifestTooDeep``),
+    words that say so, which name no path;
     for an account's folder that is not its own yet, that an
     account's files are not ready yet and that the server hands each account
     its files as it starts (``media_dirs.HANDING_OVER``); for a read of the
@@ -241,7 +254,7 @@ def _reason(error: BaseException | None) -> str | None:
 
     if isinstance(error, NotHeld):
         return _CHANGING
-    if _manifest_too_large(error):
+    if _manifest_too_large(error) or _manifest_too_deep(error):
         return str(error)
     if _not_handed_over(error):
         return media_dirs.HANDING_OVER
@@ -278,12 +291,17 @@ def not_copied_words(error: BaseException) -> str | None:
     not its own yet), as the installer raises for any other failure of its
     copy and as another backend process's answer comes back
     (``owner_calls``), or 400 where they give the words of a manifest.json
-    past ``manifest.MAX_DATASET_MANIFEST_BYTES``, as such an answer comes
+    past ``manifest.MAX_DATASET_MANIFEST_BYTES``, or of one nested deeper
+    than Curio reads or writes it, as such an answer comes
     back
     (``test_a_copy_another_backend_process_refused_past_32_mib_keeps_its_words``).
     None for any other error, such as a dataset the shared catalog no longer
     holds."""
-    from utk_curio.backend.app.datasets.domain.manifest import _past_the_cap
+    from utk_curio.backend.app.datasets.domain.manifest import (
+        _NESTED_TOO_DEEP,
+        _NESTED_TOO_DEEP_TO_WRITE,
+        _past_the_cap,
+    )
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
     cause: BaseException | None = error
@@ -294,8 +312,11 @@ def not_copied_words(error: BaseException) -> str | None:
     words = str(error)
     status = getattr(error, "status", None)
     again = words.endswith((f": {_CHANGING}.", f": {media_dirs.HANDING_OVER}."))
-    too_large = words.endswith(tuple(f": {_past_the_cap(verb)}." for verb in ("takes", "would take")))
-    said = status in (500, 503) or (status == 409 and again) or (status == 400 and too_large)
+    manifest_refused = words.endswith(tuple(
+        f": {why}." for why in (_past_the_cap("takes"), _past_the_cap("would take"),
+                                _NESTED_TOO_DEEP, _NESTED_TOO_DEEP_TO_WRITE)
+    ))
+    said = status in (500, 503) or (status == 409 and again) or (status == 400 and manifest_refused)
     if said and _NOT_COPIED_RE.fullmatch(words):
         return words
     return None
@@ -316,7 +337,9 @@ def copy_folder(source, target, name: str, *, copy_function=None, ignore=None, m
     which gives none, so a file's is taken as it fails, and a folder's that
     it could not make from the words it gathered. A *manifest* whose text
     would take more than ``manifest.MAX_DATASET_MANIFEST_BYTES`` is refused
-    so, with 400 and the cap's words (``manifest.ManifestTooLarge``)."""
+    so, with 400 and the cap's words (``manifest.ManifestTooLarge``), and so
+    is one nested deeper than Curio writes it, in words that say so
+    (``manifest.ManifestTooDeep``)."""
     from utk_curio.backend.app.datasets.domain.manifest import write_manifest
     from utk_curio.backend.app.datasets.install.take_back import working_file
 
@@ -638,8 +661,9 @@ def _write_carried_manifest(source: Path, target: Path) -> None:
     (``user_store.find_by_discovery_resource``). It is read as a dataset's
     manifest is, one past ``manifest.MAX_DATASET_MANIFEST_BYTES`` refused
     unparsed (``manifest._read_manifest_json``), and its text is
-    ``manifest.manifest_json``'s, which refuses one past that cap before
-    *target* is made."""
+    ``manifest.manifest_json``'s, which refuses one past that cap, or nested
+    deeper than it writes (``manifest.ManifestTooDeep``), before *target*
+    is made."""
     from utk_curio.backend.app.datasets.domain.manifest import _read_manifest_json, manifest_json
 
     manifest = _read_manifest_json(source.parent)
