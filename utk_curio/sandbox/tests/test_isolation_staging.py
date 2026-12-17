@@ -1096,6 +1096,23 @@ def test_a_catalog_raster_a_node_returns_and_its_own_out_tif_are_kept_apart(work
         assert (mine.width, mine.height, mine.read().tolist()) == (1, 1, [[[7]]])
 
 
+def test_a_raster_whose_file_is_directly_in_its_runs_folder_is_named_as_it_is(workspace, scratch):
+    """A raster a node returns whose file is directly in its run's folder,
+    as the raster it got as its input is, staged there as ``in_0.tif``, is
+    named as it is: the output names that file, left as it was, and no copy
+    of it is written."""
+    dem = _raster(workspace, "dem.tif", 4)
+    spec = staging.stage_input(_stored_with_rasters(dem, "mine", dem), scratch, session_id="mine", slot="in_0")
+    staged = scratch / "in_0.tif"
+    before = (os.lstat(staged).st_ino, staged.read_bytes())
+
+    manifest = _node_run("    return input_0\n", scratch, input_spec=spec)
+
+    assert (manifest["ok"], manifest["output"]) == (True, {"kind": "raster", "file": "in_0.tif"}), manifest["stderr"]
+    assert sorted(path.name for path in scratch.glob("out*")) == [], "the raster was copied"
+    assert (os.lstat(staged).st_ino, staged.read_bytes()) == before
+
+
 def _raster_copies_cut_short(monkeypatch, number):
     """Each file the child opens to write while it runs a node, opened
     through ``open`` as ``child`` names it, writes half of the first bytes
@@ -1226,6 +1243,113 @@ def test_a_raster_gdal_writes_past_the_largest_file_fails_the_node_in_words(tmp_
         "raised": "TableNotWritten", "errno": errno.EFBIG,
         "words": f"This node's output could not be written now: {os.strerror(errno.EFBIG)}", "left": [],
     }, finished.stderr[-4000:]
+
+
+#: A process of its own that returns a raster GDAL writes whole into the
+#: run's folder it is handed (its first argument): a Data Catalog GeoTIFF
+#: whose nodata the ``.aux.xml`` beside it holds, LZW-compressed, or a
+#: raster held in memory, its second argument says which. It writes the
+#: raster once with no limit, in a folder of its own in the work folder (its
+#: third argument), to measure the whole file, then into the run's folder
+#: under a file size limit that stops the write at a fraction of the whole
+#: file (its fourth argument) less a count of bytes (its fifth): what
+#: ``serialize_output`` returned or raised, its number and words, the files
+#: left in the run's folder, and the two sizes, as JSON.
+_GDAL_WRITE_CUT_AS_IT_CLOSES = """
+import json
+import os
+import resource
+import sys
+
+import numpy as np
+import rasterio
+from rasterio.io import MemoryFile
+from rasterio.transform import from_origin
+
+from utk_curio.sandbox.isolation import child
+from utk_curio.sandbox.util import codec
+
+run_folder, shape, work = sys.argv[1], sys.argv[2], sys.argv[3]
+fraction, short = float(sys.argv[4]), int(sys.argv[5])
+placed = {"crs": "EPSG:32632", "transform": from_origin(514000, 5035000, 30, 30)}
+if shape == "catalog":
+    path = os.path.join(work, "classes.tif")
+    with rasterio.open(path, "w", driver="GTiff", width=512, height=512, count=1, dtype="uint8",
+                       compress="lzw", **placed) as target:
+        target.write(np.random.default_rng(4).integers(1, 3, (1, 512, 512), dtype="uint8"))
+    with open(path + ".aux.xml", "w", encoding="utf-8") as handle:
+        handle.write('<PAMDataset><PAMRasterBand band="1"><NoDataValue>0</NoDataValue></PAMRasterBand></PAMDataset>')
+    raster = rasterio.open(path)
+else:
+    memory = MemoryFile()
+    with memory.open(driver="GTiff", width=512, height=512, count=1, dtype="float32", **placed) as target:
+        target.write(np.random.default_rng(0).random((1, 512, 512), dtype="float32"))
+    raster = memory.open()
+measured = os.path.join(work, "measured")
+os.mkdir(measured)
+whole = os.path.getsize(os.path.join(measured, child.serialize_output(raster, measured)["file"]))
+outcome = {"whole": whole, "cut": int(whole * fraction) - short}
+resource.setrlimit(resource.RLIMIT_FSIZE, (outcome["cut"], resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+try:
+    outcome["output"] = child.serialize_output(raster, run_folder, numbers=codec.NOT_KEPT_NOW)
+except codec.TableNotWritten as unwritten:
+    outcome.update(raised="TableNotWritten", errno=unwritten.errno, words=str(unwritten))
+except Exception as error:
+    outcome.update(raised=type(error).__name__, words=str(error))
+outcome["left"] = sorted(os.listdir(run_folder))
+print(json.dumps(outcome))
+"""
+
+
+@pytest.mark.parametrize("shape,fraction,short", [
+    pytest.param("catalog", 0.05, 0, id="catalog-a-twentieth-in"),
+    pytest.param("catalog", 0.5, 0, id="catalog-halfway"),
+    pytest.param("catalog", 0.9, 0, id="catalog-nine-tenths-in"),
+    pytest.param("catalog", 1, 1, id="catalog-a-byte-short"),
+    pytest.param("in-memory", 1, 64, id="in-memory-64-bytes-short"),
+    pytest.param("in-memory", 1, 4096, id="in-memory-4096-bytes-short"),
+    pytest.param("in-memory", 1, 32768, id="in-memory-32768-bytes-short"),
+])
+def test_a_raster_gdal_writes_cut_short_as_it_closes_the_file_fails_the_node_in_words(
+    tmp_path, shape, fraction, short,
+):
+    """A raster GDAL writes whole into the run's folder, whose write stops
+    past the largest file the process may write (``EFBIG``, which stops a
+    write as a full disk does) in what GDAL writes as it closes the file,
+    where GDAL raises nothing: a Data Catalog GeoTIFF whose nodata sits in
+    its ``.aux.xml``, at cuts across its file, and a raster held in memory,
+    cut just short of its whole size. Each fails the node in
+    ``codec.TableNotWritten``'s words and leaves no part of the file behind.
+    Run in a process of its own, which lowers its own file size limit."""
+    import errno
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    run_folder = tmp_path / "run"
+    run_folder.mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    repo = Path(__file__).resolve().parents[3]
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = os.pathsep.join(
+        part for part in (str(repo), os.environ.get("PYTHONPATH", "")) if part
+    )
+
+    finished = subprocess.run(
+        [sys.executable, "-c", _GDAL_WRITE_CUT_AS_IT_CLOSES, str(run_folder), shape, str(work), str(fraction),
+         str(short)],
+        capture_output=True, text=True, env=environment, timeout=300,
+    )
+
+    assert finished.returncode == 0, finished.stderr[-4000:]
+    outcome = json.loads(finished.stdout.strip().splitlines()[-1])
+    sizes = {key: outcome.pop(key) for key in ("whole", "cut")}
+    assert 0 < sizes["cut"] < sizes["whole"], sizes
+    assert outcome == {
+        "raised": "TableNotWritten", "errno": errno.EFBIG,
+        "words": f"This node's output could not be written now: {os.strerror(errno.EFBIG)}", "left": [],
+    }, (sizes, finished.stderr[-4000:])
 
 
 def test_persist_moves_the_childs_file_and_copies_nothing(workspace, scratch):
