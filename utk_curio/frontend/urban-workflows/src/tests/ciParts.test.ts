@@ -221,10 +221,11 @@ describe("the parts of the split suites", () => {
                 ["unit (sandbox)", "build-image"],
                 ["preview-runner", "pick-runners"],
                 ["windows-spill-folders", "pick-runners"],
+                ["copy-images", "pick-runners"],
                 ["bucket-mounts", "pick-runners"],
                 ["test-desktop-stress", "build-image"],
             ]);
-            expect(early.options.get("--hosted-reserved")).toEqual(["3"]);
+            expect(early.options.get("--hosted-reserved")).toEqual(["4"]);
             expect(late.options.get("--hosted-reserved")).toEqual(["2"]);
         });
     });

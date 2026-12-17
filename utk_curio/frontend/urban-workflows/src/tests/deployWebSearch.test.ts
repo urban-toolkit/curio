@@ -265,13 +265,27 @@ describe("The deploy's web search", () => {
     test("the Full stack build asks the same URL through the same check, from a container on the service's network", () => {
         const build = read(BUILD);
         const job = build.slice(build.search(/^ {2}bucket-mounts:$/m), build.search(/^ {2}test-desktop-stress:$/m));
-        expect(job).toMatch(/^ {10}COMPOSE_FILE: docker\/docker-compose\.searxng\.yml$/m);
+        // The deploy's file, then the CI overlay that puts the image's GHCR copy in its place.
+        expect(job).toMatch(/^ {10}COMPOSE_FILE: docker\/docker-compose\.searxng\.yml:docker\/docker-compose\.ci-searxng\.yml$/m);
         expect(job).toMatch(/^ {10}COMPOSE_PROJECT_NAME: curio-ci-searxng$/m);
-        expect(job).toContain("docker compose up -d --wait --wait-timeout 120");
+        expect(job).toContain("docker compose up -d --wait --wait-timeout 120 --pull never");
         expect(job).toContain(
-            `docker run --rm --network curio-ci-searxng_default -v "$PWD/scripts/searxng:/check:ro" python:3.12-alpine`,
+            `docker run --rm --pull=never --network curio-ci-searxng_default -v "$PWD/scripts/searxng:/check:ro" "$CURIO_CI_PYTHON_IMAGE"`,
         );
         expect(job).toContain(`python /check/check.py '${SEARCH_URL}'`);
         expect(job).toContain(`docker compose -p curio-ci-searxng -f ${OVERLAY} down -v --remove-orphans || true`);
+    });
+
+    test("the Full stack build's overlay changes nothing of the deploy's service but its image, to the image's GHCR copy", () => {
+        // scripts/ci_ghcr_copies.py names the copy at the digest the deploy's file pins
+        // (test_ci_ghcr_copies.py).
+        const lines = read("docker/docker-compose.ci-searxng.yml")
+            .split("\n")
+            .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"));
+        expect(lines).toEqual([
+            "services:",
+            "  searxng:",
+            "    image: ${CURIO_CI_SEARXNG_IMAGE:?the GHCR copy of the web search's SearXNG (scripts/ci_ghcr_copies.py env)}",
+        ]);
     });
 });

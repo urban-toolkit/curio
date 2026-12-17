@@ -1,8 +1,13 @@
 # Compose file of the CI job bucket-mounts (.github/workflows/docker-compose.yml):
 # a stand-in for Curio's container, beside the bucket-mounts service of
-# docker-compose.bucket-mounts.yml, which is merged after this file
-# (COMPOSE_FILE=docker/docker-compose.ci-bucket-mounts.yml:docker/docker-compose.bucket-mounts.yml)
+# docker-compose.bucket-mounts.yml, which is merged before this file
+# (COMPOSE_FILE=docker/docker-compose.bucket-mounts.yml:docker/docker-compose.ci-bucket-mounts.yml)
 # and binds the mounts folder and the control volume into it as into Curio's.
+#
+# Both images are GHCR copies, so the job pulls nothing from Docker Hub
+# (scripts/ci_ghcr_copies.py, whose env names them): the service's rclone at
+# the digest docker-compose.bucket-mounts.yml pins, which this file puts in
+# its place, and python:3.12-alpine for the stand-in.
 #
 # The job runs the backend's own self-test in it, from the checkout it mounts
 # read-only (scripts/bucket-mounts/ci_check.py), and reads the test mount as
@@ -12,8 +17,11 @@
 # proxy in it too, at the port the service's HTTPS_PROXY names; no other check
 # does. Its healthcheck waits for that account.
 services:
+  bucket-mounts:
+    image: ${CURIO_CI_RCLONE_IMAGE:?the GHCR copy of the service's rclone (scripts/ci_ghcr_copies.py env)}
+
   curio:
-    image: python:3.12-alpine
+    image: ${CURIO_CI_PYTHON_IMAGE:?the GHCR copy of python:3.12-alpine (scripts/ci_ghcr_copies.py env)}
     init: true
     command: ["sh", "-c", "adduser -D -H -s /sbin/nologin curio-exec && exec sleep 86400"]
     volumes:
