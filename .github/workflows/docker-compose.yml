@@ -389,13 +389,17 @@ jobs:
       # leaves its stack running, writing into this workspace as root, and
       # compose would reuse it under a later job of the same project. So every
       # curio-ci* compose stack still on the daemon goes first, found by label,
-      # which needs no compose file and leaves every other stack alone, and so
-      # do the CI images such a job left, which its stop-stack would have
-      # removed (scripts/ci_image_cleanup.sh: the same names, never with -f, so
-      # an image a container uses stays). Then a throwaway root container hands
-      # the files containers wrote as root back to the runner user, which
-      # actions/checkout's clean needs. Last it forgets
-      # a sparse checkout an earlier job made here: actions/checkout's
+      # which needs no compose file and leaves every other stack alone. Then
+      # the files containers wrote as root go back to the runner user, which
+      # actions/checkout's clean needs. Only a job ended before its stop-stack
+      # leaves any, and it leaves its CI image too, since stop-stack removes
+      # that only after handing them back: a throwaway container of that
+      # image, never pulled, hands them back as root, and with no such file no
+      # container runs, so nothing comes from a registry here (alpine from
+      # Docker Hub did this until 12-16). Then the CI images such a job left
+      # go, which its stop-stack would have removed (scripts/ci_image_cleanup.sh:
+      # the same names, never with -f, so an image a container uses stays). Last
+      # it forgets a sparse checkout an earlier job made here: actions/checkout's
       # `sparse-checkout-cone-mode: false` sets core.sparseCheckout in this
       # workspace's .git/config, and a later checkout with no sparse list turns
       # sparse off only in config.worktree, which it then stops reading, so the
@@ -417,13 +421,26 @@ jobs:
             docker volume ls -q --filter "$label" | xargs -r docker volume rm
             docker network ls -q --filter "$label" | xargs -r docker network rm
           done
+          echo "handing root-owned files back to the runner user"
+          foreign() { find . \( ! -user "$(id -u)" -o ! -group "$(id -g)" \) -print -quit 2>/dev/null || true; }
+          image=$(docker image ls --format '{{.Repository}}:{{.Tag}}' \
+            | grep -E "^(curio-ci(-[a-z-]+)?-curio|ghcr\.io/${GITHUB_REPOSITORY,,}-ci):" | head -n 1 || true)
+          left=$(foreign)
+          if [ -n "$left" ] && [ -n "$image" ]; then
+            echo "with $image, which the job that left them left too"
+            docker run --rm --pull=never -v "$PWD:/w" -w /w "$image" chown -R "$(id -u):$(id -g)" /w 2>/dev/null || true
+            left=$(foreign)
+          fi
+          if [ -n "$left" ]; then
+            echo "::warning::$left is not the runner user's, and no CI image here handed it back"
+          else
+            echo "every file here is the runner user's"
+          fi
           echo "removing CI images an earlier job left"
           docker image ls --format '{{.Repository}}:{{.Tag}}' \
             | grep -E "^(curio-ci(-[a-z-]+)?-curio|ghcr\.io/${GITHUB_REPOSITORY,,}-ci):" \
             | xargs -r docker image rm > /dev/null 2>&1 || true
           docker image prune -f > /dev/null 2>&1 || true
-          echo "handing root-owned files back to the runner user"
-          docker run --rm -v "$PWD:/w" -w /w alpine chown -R "$(id -u):$(id -g)" /w 2>/dev/null || true
           if [ -d .git ]; then
             echo "forgetting a sparse checkout an earlier job left"
             git config --local --unset-all core.sparseCheckout || true
@@ -1080,9 +1097,13 @@ jobs:
         run: |
           # Docker creates .curio/ as root; the host runner needs write access
           # to create .curio/playwright/expected/. The runner user (deploy) has
-          # no sudo, so fix perms via a throwaway container (deploy.yml pattern).
-          docker run --rm -v "$PWD/.curio:/c" alpine chmod -R a+rwx /c \
+          # no sudo, so a throwaway container of the stack's own image fixes the
+          # modes as root, never pulled. alpine came from Docker Hub, which
+          # refused its pull at this step of e2e-desktop and test-isolated on
+          # 12-16 and so failed both jobs before any test ran.
+          docker run --rm --pull=never -v "$PWD/.curio:/c" curio-ci-curio chmod -R a+rwx /c \
             || mkdir -p .curio/playwright/expected
+          echo ".curio/ for the host-side tests: $(stat -c '%A, owned by %U' .curio)"
 
       - name: 📦 Stage the built bundle for the host-side SPA test
         if: env.CURIO_CI_HOLDS != 'false'
@@ -1311,8 +1332,9 @@ jobs:
           docker compose -p curio-ci logs --no-color --tail=8000 > "$GITHUB_WORKSPACE/container-logs.txt" 2>&1 || true
           # The real autk-db worker stderr ([execJs] ...) goes to
           # .curio/messages.log (root-owned, on the mounted workspace); read it
-          # out via a root container so the runner user can upload it.
-          docker run --rm -v "$PWD:/w" -w /w alpine sh -c \
+          # out via a root container of the stack's own image, never pulled, so
+          # the runner user can upload it.
+          docker run --rm --pull=never -v "$PWD:/w" -w /w curio-ci-curio sh -c \
             'echo "=== .curio/messages.log ==="; cat .curio/messages.log 2>/dev/null; echo; echo "=== per-session messages.log ==="; find .curio -name messages.log -exec sh -c "echo \"--- {} ---\"; cat {}" \; 2>/dev/null' \
             > "$GITHUB_WORKSPACE/curio-messages.txt" 2>&1 || true
           # Shards 1..N-1 start backend and sandbox separately, so they log to
@@ -1320,9 +1342,10 @@ jobs:
           # (utk_curio/cli/logs.py names the file after the server), which the messages.log
           # search above never matches; launch-*.out is only the launcher banner.
           # Without these, a failure on any worker but gw0 has no server log.
-          docker run --rm -v "$PWD:/w" -w /w alpine sh -c \
+          docker run --rm --pull=never -v "$PWD:/w" -w /w curio-ci-curio sh -c \
             'for f in .curio/shards/*/messages-*.log .curio/shards/*/launch-*.out; do [ -f "$f" ] && { echo "=== $f ==="; cat "$f"; echo; }; done' \
             > "$GITHUB_WORKSPACE/shard-logs.txt" 2>&1 || true
+          echo "curio-messages.txt: $(wc -l < "$GITHUB_WORKSPACE/curio-messages.txt") lines, shard-logs.txt: $(wc -l < "$GITHUB_WORKSPACE/shard-logs.txt")"
 
       # The peaks go to the job's summary, the samples to the CI report inputs.
       - name: 📈 Memory this job used
@@ -1626,11 +1649,13 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           runner-env: "true"
 
+      # As in test-gpu, which says why: the stack's own image, never pulled.
       - name: 🔧 Give .curio/ permissions for host-side tests
         if: env.CURIO_CI_HOLDS == 'true'
         run: |
-          docker run --rm -v "$PWD/.curio:/c" alpine chmod -R a+rwx /c \
+          docker run --rm --pull=never -v "$PWD/.curio:/c" curio-ci-curio chmod -R a+rwx /c \
             || mkdir -p .curio/playwright/expected
+          echo ".curio/ for the host-side tests: $(stat -c '%A, owned by %U' .curio)"
 
       # Same as test-gpu: test_spa_deep_link_e2e.py serves the bundle the image
       # ships, and dist/ is not in the checkout.
@@ -1696,8 +1721,9 @@ jobs:
         if: always() && env.CURIO_CI_HOLDS == 'true'
         run: |
           docker compose -p curio-ci logs --no-color --tail=8000 > ci-report/container-logs.txt 2>&1 || true
-          docker run --rm -v "$PWD:/w" -w /w alpine sh -c \
+          docker run --rm --pull=never -v "$PWD:/w" -w /w curio-ci-curio sh -c \
             'cat .curio/messages.log 2>/dev/null' > ci-report/curio-messages.txt 2>&1 || true
+          echo "curio-messages.txt: $(wc -l < ci-report/curio-messages.txt) lines"
 
       - name: 📤 Upload the results for the CI report
         if: always() && env.CURIO_CI_HOLDS == 'true'
@@ -1811,10 +1837,12 @@ jobs:
           fi
           echo "OK: the sandbox reports each node's memory limit = cgroup"
 
+      # As in test-gpu, which says why: the stack's own image, never pulled.
       - name: 🔧 Give .curio/ permissions for host-side tests
         run: |
-          docker run --rm -v "$PWD/.curio:/c" alpine chmod -R a+rwx /c \
+          docker run --rm --pull=never -v "$PWD/.curio:/c" curio-ci-iso-curio chmod -R a+rwx /c \
             || mkdir -p .curio/playwright/expected
+          echo ".curio/ for the host-side tests: $(stat -c '%A, owned by %U' .curio)"
 
       # See the same step in test-gpu: without --testing every e2e test errors
       # in its autouse fixture on a bare 404.
@@ -1873,8 +1901,9 @@ jobs:
         if: always()
         run: |
           docker compose -p curio-ci-iso logs --no-color --tail=8000 > ci-report/container-logs.txt 2>&1 || true
-          docker run --rm -v "$PWD:/w" -w /w alpine sh -c \
+          docker run --rm --pull=never -v "$PWD:/w" -w /w curio-ci-iso-curio sh -c \
             'cat .curio/messages.log 2>/dev/null' > ci-report/curio-messages.txt 2>&1 || true
+          echo "curio-messages.txt: $(wc -l < ci-report/curio-messages.txt) lines"
 
       - name: 📤 Upload the results for the CI report
         if: always()
@@ -1941,12 +1970,14 @@ jobs:
           # The planted .env is root-owned and world-readable, as a careless copy
           # leaves one, for the boot's hardening to close; the compose overlay
           # mounts it at /app/.env. It is not ./.env because compose reads that
-          # file itself, and could not once it is hardened.
+          # file itself, and could not once it is hardened. The seed runs after
+          # the pull, so the stack's own image, never pulled, makes it root's.
           seed: |
             mkdir -p .curio/data .curio/users/some-other-user .curio/discovery instance datasets
             echo "another user's private dataset" > .curio/users/some-other-user/canary.txt
             echo "SECRET_KEY=ci-planted-not-a-secret" > ci-planted.env
-            docker run --rm -v "$PWD:/w" alpine sh -c 'chown 0:0 /w/ci-planted.env && chmod 0644 /w/ci-planted.env'
+            docker run --rm --pull=never -v "$PWD:/w" curio-ci-exec-user-curio sh -c 'chown 0:0 /w/ci-planted.env && chmod 0644 /w/ci-planted.env'
+            stat -c 'ci-planted.env: %A, owned by %U:%G' ci-planted.env
             # What a pip install keeps after downloading the files its package
             # leaves out (left_out_files.py): one release's folder under
             # .curio/fetched, which the boot's hardening closes as it closes
@@ -2000,8 +2031,9 @@ jobs:
         run: |
           mkdir -p ci-report
           docker compose -p curio-ci-exec-user logs --no-color --tail=8000 > ci-report/container-logs.txt 2>&1 || true
-          docker run --rm -v "$PWD:/w" -w /w alpine sh -c \
+          docker run --rm --pull=never -v "$PWD:/w" -w /w curio-ci-exec-user-curio sh -c \
             'cat .curio/messages.log 2>/dev/null' > ci-report/curio-messages.txt 2>&1 || true
+          echo "curio-messages.txt: $(wc -l < ci-report/curio-messages.txt) lines"
 
       - name: 📤 Upload the results for the CI report
         if: always()
@@ -2156,6 +2188,14 @@ jobs:
           test -c /dev/fuse || sudo modprobe fuse
           sudo apparmor_parser -r -W scripts/bucket-mounts/curio-bucket-mounts.apparmor
           sudo grep -x 'curio-bucket-mounts (enforce)' /sys/kernel/security/apparmor/profiles
+
+      # The stand-in's image, which the web search's check below runs too, is
+      # python:3.12-alpine from Docker Hub, and this job has no CI image to run
+      # instead. Docker Hub refused alpine's pulls in two jobs on 12-16, so it
+      # is pulled the way the CI image is, tried again when the registry fails
+      # it (scripts/ci_image_slots.py), and compose finds it on the daemon.
+      - name: 📥 Pull the stand-in's image, tried again when the registry fails it
+        run: python3 scripts/ci_image_slots.py pull python:3.12-alpine
 
       - name: 🚀 Start the service beside a stand-in for Curio
         run: docker compose up -d --wait --wait-timeout 180

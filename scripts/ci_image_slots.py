@@ -15,7 +15,8 @@ or waits for one.
     python3 scripts/ci_image_slots.py run <command> [<argument>...]
 
 pull is the CI image's pull, start-stack's, test-desktop-stress's and that of
-build-image's collection on a filtered run: `docker pull --quiet <image>` in a
+build-image's collection on a filtered run, and the bucket-mounts job's pull
+of its stand-in's image from Docker Hub: `docker pull --quiet <image>` in a
 slot, tried up to PULL_ATTEMPTS times. On 11-17 GitHub's registry reset two
 pulls of one run 5 s apart (run 44017255256), and each lost its job before any
 test ran. A failed attempt says why as a warning, with the last line docker
