@@ -129,6 +129,44 @@ CHART = "park-shade-chart"
 #: (adapters/node/autkDbClose.ts).
 MOST_DUCKDB_WORKERS = 4
 
+# Before the page's own scripts: each worker the page makes and each it ends
+# (terminate()), by the URL of its script, in the page's own order. autk-db
+# ends a database's DuckDB worker so before the page makes the next database;
+# the browser's reports of a worker's start and close come from each worker's
+# own thread, and need not keep that order.
+_COUNT_WORKERS_INIT = """(() => {
+    const Native = window.Worker;
+    if (!Native || window.__curioWorkers) return;
+    const events = window.__curioWorkers = [];
+    const urls = new WeakMap();
+    const ended = new WeakSet();
+    window.Worker = new Proxy(Native, {
+        construct(target, args, newTarget) {
+            const worker = Reflect.construct(target, args, newTarget);
+            let url = String(args[0]);
+            try {
+                url = new URL(url, location.href).href;
+            } catch (error) {
+                // Kept as the page wrote it.
+            }
+            urls.set(worker, url);
+            events.push([url, 1]);
+            return worker;
+        },
+    });
+    const terminate = Native.prototype.terminate;
+    Native.prototype.terminate = function (...rest) {
+        if (urls.has(this) && !ended.has(this)) {
+            ended.add(this);
+            events.push([urls.get(this), -1]);
+        }
+        return terminate.apply(this, rest);
+    };
+})();"""
+
+# The starts and ends _COUNT_WORKERS_INIT keeps, of the page now open.
+_WORKER_EVENTS_JS = "() => window.__curioWorkers || null"
+
 # Inside a worker: whether DuckDB-Wasm runs there, asked until it has had
 # *wait* ms to start. DuckDB sets these as it instantiates its module.
 _RUNS_DUCKDB_JS = """async (wait) => {
@@ -142,63 +180,74 @@ _RUNS_DUCKDB_JS = """async (wait) => {
 
 
 class _DuckdbWorkers:
-    """The page's DuckDB-Wasm workers, as Playwright sees each start and close.
+    """The DuckDB-Wasm workers of the page now open, each start and end in the
+    page's own order (_COUNT_WORKERS_INIT).
 
     autk-db starts each database's DuckDB in a worker of its own, made from a
     blob URL. Each worker the page starts is asked, inside it, whether DuckDB
     runs there, so the page's other workers (Monaco's) are not counted; a blob
-    worker that closed before it could say is counted, so the bound misses
-    none.
+    worker that could not say is counted, so the bound misses none.
     """
 
     def __init__(self, page) -> None:
-        # Each start and close in the order Playwright told them.
-        self.events: list[tuple[int, object]] = []
-        # Whether each worker runs DuckDB, by its id(); None until it says.
-        self.duckdb: dict[int, bool | None] = {}
+        # Whether each worker runs DuckDB, by the URL of its script; None until it says.
+        self.duckdb: dict[str, bool | None] = {}
+        page.add_init_script(_COUNT_WORKERS_INIT)
         page.on("worker", self._started)
 
     def _started(self, worker) -> None:
-        self.events.append((1, worker))
-        self.duckdb[id(worker)] = None
-        worker.on("close", lambda _closed: self.events.append((-1, worker)))
-        blob = worker.url.startswith("blob:")
+        url = worker.url
+        self.duckdb[url] = None
+        blob = url.startswith("blob:")
         try:
             # Only a blob worker can be autk-db's: another is asked once.
-            self.duckdb[id(worker)] = bool(worker.evaluate(_RUNS_DUCKDB_JS, 30000 if blob else 0))
+            self.duckdb[url] = bool(worker.evaluate(_RUNS_DUCKDB_JS, 30000 if blob else 0))
         except Exception:
-            # It closed before it could say.
-            self.duckdb[id(worker)] = blob
+            # It ended before it could say.
+            self.duckdb[url] = blob
 
-    def mark(self) -> int:
-        """Where the starts and closes stand now, to count from."""
-        return len(self.events)
+    def _counted(self, url: str) -> bool:
+        verdict = self.duckdb.get(url)
+        return url.startswith("blob:") if verdict is None else verdict
 
-    def counts(self, page, since: int = 0) -> tuple[int, int]:
-        """The most DuckDB workers alive at once since *since*, and how many are alive now."""
+    def counts(self, page) -> tuple[int, int, list[str]]:
+        """The most DuckDB workers alive at once on the page now open, how
+        many are alive now, and each start (+n) and end (-n) of one, in order."""
+        events = page.evaluate(_WORKER_EVENTS_JS)
+        assert events is not None, "the page kept no record of its workers: _COUNT_WORKERS_INIT did not run"
         deadline = time.time() + 40
-        while None in self.duckdb.values() and time.time() < deadline:
+        while any(self.duckdb.get(url, False) is None for url, _step in events) and time.time() < deadline:
             page.wait_for_timeout(250)
-        # alive[k]: the DuckDB workers alive after the first k starts and closes.
-        alive = [0]
-        for step, worker in list(self.events):
-            alive.append(alive[-1] + (step if self.duckdb.get(id(worker)) is not False else 0))
-        return max(alive[since:]), alive[-1]
+            events = page.evaluate(_WORKER_EVENTS_JS)
+        numbers: dict[str, int] = {}
+        alive = most = 0
+        timeline: list[str] = []
+        for url, step in events:
+            if not self._counted(url):
+                continue
+            number = numbers.setdefault(url, len(numbers) + 1)
+            alive += step
+            most = max(most, alive)
+            timeline.append(f"{'+' if step > 0 else '-'}{number}")
+        return most, alive, timeline
 
 
-def _assert_duckdb_workers(page, workers: _DuckdbWorkers, since: int, record_property, when: str) -> None:
-    """At most MOST_DUCKDB_WORKERS DuckDB workers were alive at once since
-    *since*, and none is once every map has drawn: each draw ends its own."""
-    most, left = workers.counts(page, since)
+def _assert_duckdb_workers(page, workers: _DuckdbWorkers, record_property, when: str) -> None:
+    """At most MOST_DUCKDB_WORKERS DuckDB workers were alive at once on the
+    page now open, and none is once every map has drawn: each draw ends its own."""
+    most, left, timeline = workers.counts(page)
     deadline = time.time() + 60
     while left and time.time() < deadline:
         page.wait_for_timeout(500)
-        most, left = workers.counts(page, since)
-    record_property(f"DuckDB workers, {when}",
-                    json.dumps({"most alive at once": most, "alive once every map drew": left}))
+        most, left, timeline = workers.counts(page)
+    record_property(f"DuckDB workers, {when}", json.dumps({
+        "most alive at once": most, "alive once every map drew": left,
+        "starts (+) and ends (-), in order": " ".join(timeline),
+    }))
     assert most <= MOST_DUCKDB_WORKERS and left == 0, (
         f"{when}: {most} DuckDB workers were alive at once (at most {MOST_DUCKDB_WORKERS}), "
-        f"and {left} still are once every map has drawn (none)"
+        f"and {left} still are once every map has drawn (none); "
+        f"their starts (+) and ends (-), in order: {' '.join(timeline)}"
     )
 
 
@@ -343,7 +392,7 @@ def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(
             f"{node['type']} {node_id} ended {status}: {read_node_error_text(node_locator(page, node_id))}"
         )
     # 5. Each map's draw ended its DuckDB worker, at most four alive at once.
-    _assert_duckdb_workers(page, workers, 0, record_property, "Run All")
+    _assert_duckdb_workers(page, workers, record_property, "Run All")
 
     # 1. The parks, the marked parts and the levers.
     assert len(_rows(page, "park-shade-parks")) == PARKS
@@ -492,7 +541,6 @@ def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(
     # 5. Opened again, the ten maps draw from the outputs the run kept, each
     # on a DuckDB worker of its own while it draws, under the same bound.
     save_dataflow(page)
-    since = workers.mark()
     page.reload()
     require_owner_view(page)
     for node_id in nodes:
@@ -500,4 +548,4 @@ def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(
     for map_id in maps:
         frame_nodes(page, [map_id])
         assert_autark_map_drawn(page, map_id, timeout=180000)
-    _assert_duckdb_workers(page, workers, since, record_property, "opened again")
+    _assert_duckdb_workers(page, workers, record_property, "opened again")
