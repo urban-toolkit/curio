@@ -73,3 +73,34 @@ describe("withExtensionRetry", () => {
     expect(make).toHaveBeenCalledTimes(1);
   });
 });
+
+// What a map node of the Lower Manhattan park shade dataflow said on dev, in
+// Firefox, with nine other maps' DuckDB workers alive: the extension was there,
+// and compiling it ran out of memory. Another instance compiles it once more.
+const OUT_OF_MEMORY = new Error(
+  'IO Error: Extension "https://extensions.duckdb.org/v1.5.4/wasm_eh/spatial.duckdb_extension.wasm" '
+  + "could not be loaded: Could not load dynamic lib: spatial InternalError: out of memory",
+);
+
+describe("an extension load that ran out of memory", () => {
+  it("is tried once, and fails with DuckDB's own message", async () => {
+    const make = jest.fn().mockRejectedValue(OUT_OF_MEMORY);
+
+    await expect(withExtensionRetry(make, { delaysMs: [0, 0] })).rejects.toBe(OUT_OF_MEMORY);
+    expect(make).toHaveBeenCalledTimes(1);
+  });
+
+  it("guard: a download of the same extension that failed is still tried again", async () => {
+    const download = new Error(
+      "Failed to execute 'send' on 'XMLHttpRequest': Failed to load "
+      + "'https://extensions.duckdb.org/v1.5.4/wasm_eh/spatial.duckdb_extension.wasm'.",
+    );
+    const make = jest.fn()
+      .mockRejectedValueOnce(download)
+      .mockRejectedValueOnce(download)
+      .mockResolvedValueOnce("third instance");
+
+    await expect(withExtensionRetry(make, { delaysMs: [0, 0] })).resolves.toBe("third instance");
+    expect(make).toHaveBeenCalledTimes(3);
+  });
+});
