@@ -1106,6 +1106,39 @@ def test_a_copy_stopped_by_an_index_it_cannot_read_takes_back_what_it_put(confin
     assert refused == ("FilesNotCopied", 500, "The files of Rows could not be copied."), refused
 
 
+@pytest.mark.parametrize("block, words", [
+    pytest.param("schema", "manifest.json would be nested too deep to write", id="kept-whole-then-written"),
+    pytest.param("collection", "manifest.json is nested too deep to read", id="walked-as-it-is-read"),
+])
+def test_a_copy_of_a_collection_whose_manifest_nests_too_deep_is_refused_400_in_words_and_puts_nothing(
+    confined, tmp_path, block, words,
+):
+    """Save a copy into another account whose rows name a collection whose
+    manifest.json holds a list nested 5,000 levels deep, which Python's
+    parser reads but Curio neither walks nor writes that deep, in the block
+    its read keeps whole (written again in the copy) or in the one its read
+    walks, is refused as a manifest past its cap is: 400, in words that say
+    so, taking back the runs' folders it put and making no collection."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
+
+    _run(FROM, confined)
+    folder = _collection(FROM)
+    deep: list = []
+    for _ in range(5_000 - 1):
+        deep = [deep]
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    manifest[block] = {**manifest.get(block, {}), "deep": deep}
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    rows = _rows(tmp_path / "datasets" / "copy")
+
+    refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
+
+    assert not dataset_dir(TO, f"{COLLECTION}@1").exists(), "a copy that was refused made the collection"
+    assert _runs_held(TO) == [], f"a copy that was refused left runs' folders: {_runs_held(TO)}"
+    assert refused == ("FilesNotCopied", 400, f"The files of Rows could not be copied: {words}."), refused
+
+
 def test_a_copy_whose_store_cannot_be_locked_says_why(confined, tmp_path, monkeypatch):
     """A copy into another account that finds no room for its store's lock,
     before it puts anything, says so, naming the dataset."""

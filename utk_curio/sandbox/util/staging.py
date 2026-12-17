@@ -393,11 +393,20 @@ def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_
 
 def _write_json(path, value, *, ensure_ascii=False):
     """Write *value* at *path* as valid JSON (``codec._json_safe_value``),
-    every character that is not ASCII escaped when *ensure_ascii*."""
-    path.write_text(
-        json.dumps(codec._json_safe_value(value), ensure_ascii=ensure_ascii, allow_nan=False),
-        encoding="utf-8",
-    )
+    every character that is not ASCII escaped when *ensure_ascii*.
+
+    A value nested deeper than that walk goes, about 1,000 levels, is written
+    as it came by Python's compact writer, which goes about 10,000 levels, as
+    deep as the request's own parse: the child reads it back whole
+    (``child.rebuild_input``) and hands it to the node's code, as the
+    in-process path hands on the value the request holds."""
+    try:
+        text = json.dumps(codec._json_safe_value(value), ensure_ascii=ensure_ascii, allow_nan=False)
+    except ValueError as refused:
+        if str(refused) != codec.NESTED_TOO_DEEP_TO_WRITE:
+            raise
+        text = json.dumps(value, ensure_ascii=ensure_ascii)
+    path.write_text(text, encoding="utf-8")
 
 
 def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *, session_id, slot, names=None):

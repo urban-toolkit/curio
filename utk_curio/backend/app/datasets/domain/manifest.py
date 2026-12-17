@@ -34,6 +34,13 @@ class ManifestTooLarge(ManifestError):
     (:func:`manifest_json`), refused in words that name no path."""
 
 
+class ManifestTooDeep(ManifestError):
+    """A manifest.json nested deeper than Curio reads it
+    (:func:`_read_manifest_json`, :func:`_read_manifest`) or writes it
+    (:func:`manifest_json`), refused in words that name no path
+    (:data:`_NESTED_TOO_DEEP`, :data:`_NESTED_TOO_DEEP_TO_WRITE`)."""
+
+
 @dataclass(frozen=True)
 class DatasetManifest:
     id: str
@@ -347,17 +354,22 @@ def _past_the_cap(verb: str) -> str:
     return f"manifest.json {verb} more than {limit_in_words(MAX_DATASET_MANIFEST_BYTES)}, more than Curio reads"
 
 
+#: Why a manifest.json that would nest deeper than :func:`manifest_json`
+#: writes is not written.
+_NESTED_TOO_DEEP_TO_WRITE = "manifest.json would be nested too deep to write"
+
+
 def manifest_json(raw: dict[str, Any]) -> str:
     """The text of a manifest.json that holds *raw*: indented by two spaces,
     its characters as they are. One that would take more than
     :data:`MAX_DATASET_MANIFEST_BYTES`, which :func:`_read_manifest_json`
     refuses, raises :class:`ManifestTooLarge` in its place, and one that
     holds a value nested deeper than Python's indented writer goes, about
-    1,000 levels, :class:`ManifestError`."""
+    1,000 levels, :class:`ManifestTooDeep`."""
     try:
         text = json.dumps(raw, indent=2, ensure_ascii=False)
     except RecursionError as exc:
-        raise ManifestError("manifest.json would be nested too deep to write") from exc
+        raise ManifestTooDeep(_NESTED_TOO_DEEP_TO_WRITE) from exc
     if len(text.encode("utf-8")) > MAX_DATASET_MANIFEST_BYTES:
         raise ManifestTooLarge(_past_the_cap("would take"))
     return text
@@ -415,7 +427,7 @@ def _read_manifest_json(dataset_root: Path) -> dict[str, Any]:
         # Not UTF-8, not JSON, or a number longer than Python reads.
         raise ManifestError(f"manifest.json is not valid JSON: {exc}") from exc
     except RecursionError as exc:
-        raise ManifestError(_NESTED_TOO_DEEP) from exc
+        raise ManifestTooDeep(_NESTED_TOO_DEEP) from exc
     if not isinstance(raw, dict):
         raise ManifestError("manifest.json must be a JSON object")
     return raw
@@ -429,7 +441,7 @@ def _read_manifest(dataset_root: Path) -> DatasetManifest:
     except RecursionError as exc:
         # A list the JSON reader took, nested deeper than the parser's walk of
         # a collection block or a download's parameters goes.
-        raise ManifestError(_NESTED_TOO_DEEP) from exc
+        raise ManifestTooDeep(_NESTED_TOO_DEEP) from exc
 
 
 def load_dataset_manifest(dataset_root: Path) -> DatasetManifest:

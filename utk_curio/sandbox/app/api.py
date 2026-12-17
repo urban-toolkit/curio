@@ -1054,9 +1054,15 @@ def artifact_sessions_store():
     runs, as an artifact of the kept session ``sessionId``: the one store
     the value is written to as it came, never run as code. Answers the
     ``output`` a step's run answers, ``{path, dataType}``, or 503 when its
-    table could not be written now (:func:`_not_written_now`)."""
+    table could not be written now (:func:`_not_written_now`). A value nested
+    deeper than the store writes it, a list or dict past its walk or a geo
+    table's ``metadata`` (``codec.NESTED_TOO_DEEP_TO_WRITE``,
+    ``codec.METADATA_NESTED_TOO_DEEP``), is refused with 400, in JSON that
+    says so, and nothing of it is kept."""
     from utk_curio.common.kept_sessions import is_kept_session
-    from utk_curio.sandbox.util.codec import TableNotWritten, detect_kind
+    from utk_curio.sandbox.util.codec import (
+        METADATA_NESTED_TOO_DEEP, NESTED_TOO_DEEP_TO_WRITE, TableNotWritten, detect_kind,
+    )
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
     body = request.get_json(silent=True) or {}
@@ -1067,24 +1073,25 @@ def artifact_sessions_store():
     if not isinstance(value, dict):
         abort(400, "value must be an object")
     node_type = body.get('nodeType') if isinstance(body.get('nodeType'), str) else None
+    kept, kind = value, None
     if value.get('dataType') in STORABLE_KINDS and 'layerName' not in value:
         # Rows a node made in the browser: kept as a frame, as /artifacts/store
         # keeps them, so a Python node after it reads a frame, not their envelope.
         # An Autark layer keeps its envelope, which names the layer.
         try:
-            frame = stored_frame(value)
+            kept, kind = stored_frame(value), value['dataType']
         except Exception as e:  # noqa: BLE001 - what the rows lack is the page's to fix
             abort(400, f"value's data is not a {value['dataType']}: {type(e).__name__}: {e}")
-        try:
-            path = save_to_duckdb(frame, node_id=node_type, session_id=session_id)
-        except TableNotWritten as unwritten:
-            return _not_written_now(unwritten)
-        return jsonify({'output': {'path': path, 'dataType': value['dataType']}})
     try:
-        path = save_to_duckdb(value, node_id=node_type, session_id=session_id)
+        path = save_to_duckdb(kept, node_id=node_type, session_id=session_id)
     except TableNotWritten as unwritten:
         return _not_written_now(unwritten)
-    return jsonify({'output': {'path': path, 'dataType': detect_kind(value)}})
+    except ValueError as refused:
+        if str(refused) not in (NESTED_TOO_DEEP_TO_WRITE, METADATA_NESTED_TOO_DEEP):
+            raise
+        # JSON, so the backend can hand the page these words.
+        return jsonify({'error': str(refused)}), 400
+    return jsonify({'output': {'path': path, 'dataType': kind or detect_kind(value)}})
 
 
 #: The kinds of rows a node made in the browser that ``/artifacts/store`` keeps.
