@@ -49,10 +49,39 @@ def finite_envelope(value):
     valid JSON. ``allow_nan=False`` refuses that key too, so this pass keeps
     the key that the route sent before.
 
-    The pass walks with no recursion, so it takes a value as deep as the
-    first dump does, Python's compact writer, about 10,000 levels: a value
-    that holds such a number is served as deep as one that holds none. One
-    that holds itself raises ``ValueError``, as that dump does."""
+    The copy is made by recursion (:func:`_finite_copy`), in about the
+    memory of the copy itself, for a value as deep as Python's recursion
+    limit lets it go, about 1,000 levels. A value nested deeper is copied by
+    a walk with no recursion instead (:func:`_finite_walk`), which takes one
+    as deep as the first dump does, Python's compact writer, about 10,000
+    levels: a value that holds such a number is served as deep as one that
+    holds none. One that holds itself raises ``ValueError``, as that dump
+    does."""
+    try:
+        return _finite_copy(value)
+    except RecursionError:
+        return _finite_walk(value)
+
+
+def _finite_copy(value):
+    """*value* as :func:`finite_envelope` copies it, by recursion:
+    ``RecursionError`` for a value nested past Python's recursion limit."""
+    if isinstance(value, dict):
+        return {
+            (json.dumps(key) if isinstance(key, float) and not math.isfinite(key) else key):
+            _finite_copy(sub)
+            for key, sub in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_finite_copy(sub) for sub in value]
+    return _json_safe_value(value)
+
+
+def _finite_walk(value):
+    """*value* as :func:`finite_envelope` copies it, with no recursion, for a
+    value nested deeper than :func:`_finite_copy` goes. It holds an entry
+    for each item of a list or dict it copies, many times the memory of the
+    copy on a wide value, so it runs only where the recursion cannot."""
     made = [None]
     # Each (item, where its copy goes, at which key or index); a list's or a
     # dict's own entry, (its id, None, None), comes back once all it holds

@@ -27,15 +27,19 @@ Where Python's compact writer and its parser take a value, about 10,000
 levels deep, it is taken as deep: an isolated run's input that the request
 holds itself reaches the node's code whole, as it does in process, and
 ``/get`` serves a stored value that holds NaN as deep as one that holds
-none.
+none. A wide one ``/get`` copies, each NaN as null, in a few times the
+memory of the copy at most, so it serves it within the sandbox's memory
+cap.
 
 Every test imports what it needs itself, so the module imports on a
 checkout without the walk's refusal and each test fails on its own.
 """
 from __future__ import annotations
 
+import gc
 import json
 import sys
+import tracemalloc
 
 import pytest
 
@@ -357,6 +361,38 @@ def test_get_serves_a_stored_value_that_holds_nan_as_deep_as_one_that_holds_none
         served[inner] = (status, _depth_and_innermost(values) if isinstance(values, list) else None)
 
     assert served == {"NaN": (200, (DEEP, [None])), "1": (200, (DEEP, [1]))}
+
+
+def test_get_copies_a_wide_value_that_holds_nan_in_a_few_times_the_memory_of_its_copy():
+    """``/get`` copies a stored value whose JSON holds NaN once more, each
+    NaN as null (``envelopes.finite_envelope``), in a few times the memory
+    of the copy at most: a list of 200,000 numbers that holds one NaN peaks
+    below five times its copy's list, so a wide value is served within the
+    sandbox's memory cap as one that holds no NaN is."""
+    from utk_curio.sandbox.util.envelopes import finite_envelope
+
+    wide = 200_000
+    values = [float(number) for number in range(wide)]
+    values[wide // 2] = float("nan")
+    value = {"data": {"values": values}}
+    gc.collect()
+    started = not tracemalloc.is_tracing()
+    if started:
+        tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before = tracemalloc.get_traced_memory()[0]
+        copied = finite_envelope(value)
+        peak = tracemalloc.get_traced_memory()[1] - before
+    finally:
+        if started:
+            tracemalloc.stop()
+
+    copy = copied["data"]["values"]
+    assert (len(copy), copy[wide // 2], copy[-1]) == (wide, None, float(wide - 1))
+    size = sys.getsizeof(copy)
+    ratio = peak / size
+    assert ratio < 5, f"the copy peaked at {peak:,} bytes, {ratio:.1f} times its list's {size:,}"
 
 
 @pytest.mark.parametrize("isolated", [
