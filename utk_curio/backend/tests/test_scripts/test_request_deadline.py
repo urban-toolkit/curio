@@ -26,6 +26,9 @@ from werkzeug.serving import WSGIRequestHandler, make_server
 
 DEADLINE_S = 0.5
 SILENT = 20
+#: How long ``late_backend``'s accept loop holds the last two silent
+#: connections before it takes them.
+HELD_S = 3.0
 
 
 def _open_files():
@@ -76,8 +79,36 @@ def backend():
     httpd.server_close()
 
 
-def test_the_backend_closes_connections_that_send_no_request(backend):
-    port = backend.server_port
+@pytest.fixture
+def late_backend():
+    """The backend on its own request handler, its accept loop held HELD_S
+    seconds before it takes the last two silent connections, as a loaded
+    runner held it (run 50153727530). ``taken`` holds when it took each
+    connection."""
+    from utk_curio.backend import server as backend_server
+
+    httpd = _serve(backend_server.app, _backend_handler())
+    accept = httpd.get_request
+    httpd.taken = []
+
+    def take():
+        if len(httpd.taken) == SILENT - 2:
+            time.sleep(HELD_S)
+        connection = accept()
+        httpd.taken.append(time.monotonic())
+        return connection
+
+    # No connection comes before the test's, so none is taken before this.
+    httpd.get_request = take
+    yield httpd
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def _silent_connections_are_closed(httpd):
+    """SILENT connections to *httpd* that send nothing are closed by its
+    server, and their files go; then it still answers."""
+    port = httpd.server_port
     before = _open_files()
     silent = [socket.create_connection(("127.0.0.1", port)) for _ in range(SILENT)]
     try:
@@ -96,6 +127,25 @@ def test_the_backend_closes_connections_that_send_no_request(backend):
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=10) as response:
         assert response.status == 200
         assert response.read() == b"OK"
+
+
+def test_the_backend_closes_connections_that_send_no_request(backend):
+    _silent_connections_are_closed(backend)
+
+
+def test_the_backend_closes_connections_it_takes_late_at_their_deadline(late_backend):
+    """The server takes one connection at a time and waits for each one's
+    thread to start, so a loaded runner can take the last of many connections
+    late: in run 50153727530 (unit backend-2, 12-17) 2 of 20 silent
+    connections were still open 2.0 s after connecting. A connection's
+    deadline starts when the server starts waiting for its request
+    (``request_deadline.py``). Here the accept loop holds the last two
+    connections HELD_S seconds, and each is still closed at its deadline."""
+    _silent_connections_are_closed(late_backend)
+    # The hold took effect: the server took the last two connections HELD_S
+    # after the one before them.
+    assert len(late_backend.taken) > SILENT
+    assert late_backend.taken[SILENT - 2] - late_backend.taken[SILENT - 3] >= HELD_S
 
 
 def test_a_request_whose_body_comes_after_the_deadline_is_answered():
