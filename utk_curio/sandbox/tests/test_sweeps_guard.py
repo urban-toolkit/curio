@@ -242,6 +242,15 @@ OUTSIDE = {
     (MEDIA_DIRS, "media_file_status"): "looks up one file by its names for a request",
     (MEDIA_DIRS, "media_folder"): "opens an account's media folder, or a folder in it, by its names: an opener",
     (MEDIA_DIRS, "open_media_file"): "opens one file by its names for a request",
+    (ACCOUNTS, "_spill_leftovers_removed_by_path"): (
+        "the start's removal, with isolation off, of the folders node code's DuckDB spilled in that processes which "
+        "ended left, where the platform has no descriptor-relative calls (Windows): by path, each a real folder by "
+        "its own status, following no link and no junction, counted in the start's sweep"
+    ),
+    (ACCOUNTS, "_empty_by_path"): (
+        "the removal by path of what one of those folders holds, every level down, following no link and no "
+        "junction, where the platform has no descriptor-relative calls"
+    ),
     (KEPT, "_file_identity"): "reads a dataset's files to tell whether they changed: none of them a folder node code writes",
     (KEPT, "packages_fingerprint"): "lists an account's package store to tell whether its packages changed",
 }

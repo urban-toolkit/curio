@@ -200,10 +200,12 @@ if __name__ == '__main__':
         # spills in a folder of its own in exec-scratch, which DuckDB removes
         # as the database closes. A stop ends a process on its signal with
         # its databases open, so the folders processes that ended left go
-        # before any run (isolation/account_folders.py).
+        # before any run (isolation/account_folders.py). The shared data
+        # folder is only named for it, never made: one that cannot be made
+        # stops no start.
         from utk_curio.sandbox.isolation import account_folders as _account_folders
-        from utk_curio.sandbox.util.parsers import _shared_data_dir
-        _account_folders.remove_spill_leftovers(str(_shared_data_dir()))
+        from utk_curio.sandbox.util.parsers import _shared_data_dir_named
+        _account_folders.remove_spill_leftovers(str(_shared_data_dir_named()))
 
     # The connection DuckDB 1.x's import opens holds a thread per core and
     # serves nothing here (2.0 opens it on first use only): node code that

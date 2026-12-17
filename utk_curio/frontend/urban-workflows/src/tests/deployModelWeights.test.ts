@@ -39,13 +39,19 @@ describe("The deploy's fetched model weights", () => {
 
     test("each stack gives the folder to root, readable by every account and writable by no other", () => {
         const owned =
-            "docker run --rm -v /srv/curio-model-weights:/weights alpine sh -c " +
+            'docker run --rm --pull=never -v /srv/curio-model-weights:/weights "$curio_image" sh -c ' +
             "'chown -R 0:0 /weights && chmod -R u+rwX,go+rX,go-w /weights' < /dev/null";
         expect(workflow.split(owned)).toHaveLength(3);
-        // Before the stack starts with the folder mounted.
+        // In the image the stack's build just made, never pulled
+        // (rootStepsNeverPull.test.ts), for a release that reads the folder,
+        // and before the stack starts with the folder mounted.
         for (const job of workflow.split(/^ {2}deploy-(?:dev|stable):$/m).slice(1)) {
-            expect(job.indexOf(owned)).toBeGreaterThan(-1);
-            expect(job.indexOf(owned)).toBeLessThan(job.indexOf("volumes: ["));
+            const at = job.indexOf(owned);
+            const built = job.indexOf(" build --no-cache\n");
+            expect([at > -1, built > -1]).toEqual([true, true]);
+            expect(at).toBeGreaterThan(built);
+            expect(at).toBeLessThan(job.indexOf(" up -d --force-recreate --remove-orphans\n"));
+            expect(job.slice(0, at)).toMatch(/\n( +)if \[ -n "\$weights_args" \]; then\n\1 {2}$/);
         }
     });
 

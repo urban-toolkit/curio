@@ -23,6 +23,7 @@ const READ_FROM_THE_CHECKOUT: Array<[string, string]> = [
     ["docker/docker-compose.deploy.yml", "test-gpu's check of the production deploy configuration"],
     ["docker/docker-compose.bucket-mounts.yml", "the bucket-mounts job and bucketMountsOverlay.test.ts"],
     ["docker/docker-compose.ci-bucket-mounts.yml", "the bucket-mounts job"],
+    ["docker/docker-compose.ci-searxng.yml", "the bucket-mounts job and deployWebSearch.test.ts"],
     ["docker/docker-compose.searxng.yml", "the bucket-mounts job, searxngOverlay.test.ts and deployWebSearch.test.ts"],
 ];
 
