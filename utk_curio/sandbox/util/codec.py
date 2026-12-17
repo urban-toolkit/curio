@@ -1857,8 +1857,9 @@ class TableNotWritten(OSError):
     refuses it 503, as any write of its own that carries a number
     (``reads.written_now``), and a node's run fails in its words. So is a geo
     table that :func:`_write_geo_parquet` could not write now, its write or
-    open by Arrow failing so, a node's list or dict output whose JSON its run
-    could not write in its own folder (``child.serialize_output``), and any
+    open by Arrow failing so, a node's list or dict output whose JSON, or a
+    raster it returned from outside its run's own folder, its run could not
+    write in that folder (``child.serialize_output``), and any
     output the store could not keep now, its file's write, its row's or their
     commit failing for an error of :data:`NOT_KEPT_NOW`
     (``parsers.ArtifactKeep``): a route that keeps one answers 503 in its
