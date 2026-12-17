@@ -1,42 +1,152 @@
 /**
- * End an autk-db database with its `destroy()`: its connection, the worker
- * DuckDB-Wasm runs it in, and with it the WebAssembly that worker compiled,
- * and its raster store.
+ * The autk-db databases of a page: each made by `newAutkDb`, the one place in
+ * the browser's code that makes one, and ended with `closeAutkDb`.
  *
- * Every run of an Autark map goes on a database of its own, so a database
- * left open keeps a worker for each draw. The Crown Heights dashboard draws
- * three maps a day: in Firefox, which caps the WebAssembly code a page may
- * compile, the second day picked ran out of it ("failed to allocate
- * executable memory for module", then "out of memory") and its maps never
- * drew. Other browsers only kept growing.
- *
- * A database with no `destroy()` is left as it is. Never throws.
+ * Every run of an Autark map goes on a database of its own, which DuckDB-Wasm
+ * runs in a worker that compiles its own WebAssembly. Firefox caps the
+ * WebAssembly code a page may compile: the Crown Heights dashboard drew with
+ * 5 workers alive and ran out of it with 9 ("failed to allocate executable
+ * memory for module", then "out of memory"), and the Lower Manhattan park
+ * shade dataflow's 10 maps ran out of memory loading DuckDB's spatial
+ * extension. So a run ends its database as soon as its draw has read what it
+ * needs, and the page keeps at most `MOST_AUTK_DBS` alive at once: an ask for
+ * another waits until one of them has ended.
  */
-export function closeAutkDb(autkDb: unknown): void {
-    const database = autkDb as { destroy?: () => unknown } | null | undefined;
-    if (typeof database?.destroy !== 'function') return;
-    try {
-        void Promise.resolve(database.destroy()).catch(() => undefined);
-    } catch {
-        // A worker that cannot be ended must not fail the run that drops it.
+
+/** The most autk-db databases, and so DuckDB-Wasm workers, a page keeps alive at once. */
+export const MOST_AUTK_DBS = 4;
+
+/**
+ * What an ask for a database ends with when its run is gone before it has
+ * one: its node deleted, its dataflow switched or closed, or the node run
+ * again. Nothing went wrong, so nothing is told.
+ */
+export class RunCancelled extends Error {
+    constructor() {
+        super('The run ended before it had a database: its node left the page or ran again.');
+        this.name = 'RunCancelled';
     }
 }
 
+/** Whether *err* is a run's database ask that its run gave up (`RunCancelled`). */
+export function isRunCancelled(err: unknown): boolean {
+    return err instanceof RunCancelled || (err instanceof Error && err.name === 'RunCancelled');
+}
+
+// The databases alive now, each holding a place, and the asks that wait for
+// one, first come first served.
+let alive = 0;
+const waiting: Array<() => void> = [];
+// The databases that hold a place, each giving it back once, and those
+// already ended, each ended once.
+const placed = new WeakSet<object>();
+const ended = new WeakSet<object>();
+
+/** A place for one more database, once one is free; refused at once when *signal* aborts first. */
+function takePlace(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.reject(new RunCancelled());
+    if (alive < MOST_AUTK_DBS) {
+        alive += 1;
+        return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+        const granted = () => {
+            signal?.removeEventListener('abort', gone);
+            resolve();
+        };
+        // An ask whose run is gone leaves the line, and never takes a place.
+        const gone = () => {
+            const at = waiting.indexOf(granted);
+            if (at >= 0) waiting.splice(at, 1);
+            reject(new RunCancelled());
+        };
+        waiting.push(granted);
+        signal?.addEventListener('abort', gone, { once: true });
+    });
+}
+
+/** A place given back: the next ask in line takes it, else it is free. */
+function givePlaceBack(): void {
+    const next = waiting.shift();
+    if (next) next();
+    else alive = Math.max(0, alive - 1);
+}
+
 /**
- * A fresh autk-db database, as autk-grammar's data adapter makes its own. One
- * whose `init()` fails, as when its worker cannot fetch the spatial
- * extension, is ended before the failure is passed on.
+ * End an autk-db database with its `destroy()`: its connection, the worker
+ * DuckDB-Wasm runs it in, and with it the WebAssembly that worker compiled,
+ * and its raster store. A database `newAutkDb` made gives its place back once
+ * its `destroy()` has settled. Settles once it has; never rejects. A database
+ * is ended once: a second call does nothing.
  */
-export async function newAutkDb(): Promise<any> {
+export function endAutkDb(autkDb: unknown): Promise<void> {
+    const database = autkDb as { destroy?: () => unknown } | null | undefined;
+    if (database == null || (typeof database !== 'object' && typeof database !== 'function')) return Promise.resolve();
+    if (ended.has(database)) return Promise.resolve();
+    ended.add(database);
+    const giveBack = placed.delete(database) ? givePlaceBack : () => undefined;
+    if (typeof database.destroy !== 'function') {
+        giveBack();
+        return Promise.resolve();
+    }
+    let destroyed: Promise<unknown>;
+    try {
+        destroyed = Promise.resolve(database.destroy());
+    } catch {
+        // A worker that cannot be ended must not fail the run that drops it.
+        destroyed = Promise.resolve();
+    }
+    return destroyed.then(giveBack, giveBack);
+}
+
+/**
+ * End an autk-db database (`endAutkDb`) without waiting for it. A database
+ * with no `destroy()` is left as it is. Never throws.
+ */
+export function closeAutkDb(autkDb: unknown): void {
+    void endAutkDb(autkDb);
+}
+
+/**
+ * A fresh autk-db database, as autk-grammar's data adapter makes its own,
+ * once the page has a place for it (`MOST_AUTK_DBS`). One whose `init()`
+ * fails, as when its worker cannot fetch the spatial extension, is ended and
+ * gives its place back before the failure is passed on. When *signal*, its
+ * run's, aborts first, the ask leaves the line, or the database it was given
+ * is ended at once, and it fails with `RunCancelled`.
+ */
+export async function newAutkDb(signal?: AbortSignal): Promise<any> {
     const { AutkDb } = await import('@urban-toolkit/autk-db');
-    const db: any = new AutkDb();
+    await takePlace(signal);
+    if (signal?.aborted) {
+        givePlaceBack();
+        throw new RunCancelled();
+    }
+    let db: any;
+    try {
+        db = new AutkDb();
+    } catch (err) {
+        givePlaceBack();
+        throw err;
+    }
+    placed.add(db);
     try {
         await db.init();
     } catch (err) {
-        closeAutkDb(db);
+        await endAutkDb(db);
         throw err;
     }
+    if (signal?.aborted) {
+        closeAutkDb(db);
+        throw new RunCancelled();
+    }
     return db;
+}
+
+/** For tests: every place free and no ask waiting, as on a page just opened. */
+export function __resetAutkDbPlaces(): void {
+    alive = 0;
+    waiting.length = 0;
 }
 
 /**
@@ -65,20 +175,32 @@ export type RunDatabase = {
     handedTo<A extends DataAdapter>(adapter: A): A;
     /** The database, made by the first call that needed one; undefined before. */
     readonly db: any;
-    /** End the database, if a call made one. */
+    /** End the database, if a call made one, and one made later at once. A second call does nothing. */
     close(): void;
 };
 
 /**
  * A run's database (`RunDatabase`), made by *make* when the run's workspaces
  * or its first source first need one, as the grammar's data adapter makes its
- * own: a run with no source makes none.
+ * own: a run with no source makes none. *signal* is the run's, which *make*
+ * is handed (`newAutkDb`).
  */
-export function runDatabase(make: () => Promise<any> = newAutkDb): RunDatabase {
+export function runDatabase(
+    make: (signal?: AbortSignal) => Promise<any> = newAutkDb,
+    signal?: AbortSignal,
+): RunDatabase {
     let db: any;
     let making: Promise<any> | null = null;
+    let closed = false;
     const made = (): Promise<any> => {
-        making ??= make().then((database) => (db = database));
+        making ??= make(signal).then((database) => {
+            // A run that ended while its database was made ends it at once.
+            if (closed) {
+                closeAutkDb(database);
+                throw new RunCancelled();
+            }
+            return (db = database);
+        });
         return making;
     };
     return {
@@ -99,6 +221,8 @@ export function runDatabase(make: () => Promise<any> = newAutkDb): RunDatabase {
             return db;
         },
         close() {
+            if (closed) return;
+            closed = true;
             closeAutkDb(db);
         },
     };

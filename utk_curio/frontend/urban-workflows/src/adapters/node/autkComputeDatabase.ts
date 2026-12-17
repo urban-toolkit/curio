@@ -64,7 +64,7 @@ import {
 } from './autkDataCompile';
 import { RASTER_TABLE, grammarRaster } from './autkLayerMaterialize';
 import { checkedPasses } from './autkComputeScopes';
-import { closeAutkDb } from './autkDbClose';
+import { closeAutkDb, newAutkDb } from './autkDbClose';
 import { withExtensionRetry } from './duckdbExtensionRetry';
 import { hasFeatures } from './autkRunDescriptions';
 import { computeFailure, handOnTables, readBackTable, workspaceCrs } from './autkHandOn';
@@ -145,14 +145,20 @@ function passSource(pass: any): unknown {
     return pass?.type === 'render' ? pass?.viewpoints?.dataRef : pass?.dataRef;
 }
 
+/**
+ * The compute step (see the module's description) on a database the page
+ * gives (autkDbClose `newAutkDb`), asked for on behalf of the run *signal*
+ * is, and ended once the step has read what it hands on.
+ */
 export async function computeOnADatabase(
     layers: Layer[],
     passes: any[],
     after: any[],
     spec: { workspaces?: unknown; [key: string]: unknown },
     failures: string[],
+    signal?: AbortSignal,
 ): Promise<Layer[]> {
-    const [grammar, { AutkDb, DEFAULT_WORKSPACE_CRS }] = await Promise.all([
+    const [grammar, { DEFAULT_WORKSPACE_CRS }] = await Promise.all([
         import('@urban-toolkit/autk-grammar'),
         import('@urban-toolkit/autk-db'),
     ]);
@@ -168,17 +174,9 @@ export async function computeOnADatabase(
     const workspaces = Array.isArray(spec.workspaces) && spec.workspaces.length > 0 ? spec.workspaces : null;
     const crsOf = workspaceCrsOf(workspaces);
     // `init()` downloads the DuckDB spatial extension; a flaky fetch is worth
-    // another instance rather than a failed node (#318).
-    const db: any = await withExtensionRetry(async () => {
-        const instance: any = new AutkDb();
-        try {
-            await instance.init();
-        } catch (err) {
-            closeAutkDb(instance);
-            throw err;
-        }
-        return instance;
-    });
+    // another instance rather than a failed node (#318). A failed attempt
+    // ends its own database.
+    const db: any = await withExtensionRetry(() => newAutkDb(signal));
     const failed = (what: string, e: unknown): Layer[] => {
         failures.push(computeFailure(what, e));
         return layers;

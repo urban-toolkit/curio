@@ -15,7 +15,7 @@ import { NodeType } from '../../constants';
 import type { JavaScriptInterpreter } from '../../JavaScriptInterpreter';
 import { detectCoordinateFormat } from '../../utils/geoCrs';
 import { withExtensionRetry } from './duckdbExtensionRetry';
-import { closeAutkDb } from './autkDbClose';
+import { closeAutkDb, newAutkDb } from './autkDbClose';
 import { autkKeyProblem } from '../../contracts/autkGrammar';
 import { autkTableName } from '../../utils/autkInput';
 import { framesFromPayload } from '../../utils/grammarInput';
@@ -306,13 +306,15 @@ const CHANGING_SOURCES = ['join', 'update', 'drop'];
 // (*options.elements*, by key) is read as one feature per OpenStreetMap element.
 // The sources load in the order autk-grammar runs them (inPhaseOrder), those
 // after compute after the others, once the grammar's own `dataPhases` took the
-// section, as the sandbox's loader does.
+// section, as the sandbox's loader does. The database is the page's to give
+// (autkDbClose `newAutkDb`), asked for on behalf of the run *options.signal*
+// is, and ends once every table is read, whether the load succeeds or fails.
 export async function loadSpecLayers(
     spec: any,
     input: ReadonlyArray<{
         outputTableName: string; workspace?: string; geojsonObject: any; coordinateFormat?: string; layerType?: string;
     }> = [],
-    options: { elements?: string[] } = {},
+    options: { elements?: string[]; signal?: AbortSignal } = {},
 ): Promise<Array<{ name: string; type: string; geojson: FeatureCollection; workspace?: string }>> {
     const keyProblem = autkKeyProblem({ data: spec?.data });
     if (keyProblem) throw new Error(keyProblem);
@@ -348,7 +350,7 @@ export async function loadSpecLayers(
     // section names (autkUsesWorkspaces). A section that names no workspace
     // has its tables in the default one, where the adapter leaves the database.
     const usesWorkspaces = autkUsesWorkspaces({ data: sources });
-    const [{ AutkDb, DEFAULT_WORKSPACE_CRS }, grammarData] = await Promise.all([
+    const [{ DEFAULT_WORKSPACE_CRS }, grammarData] = await Promise.all([
         import('@urban-toolkit/autk-db'),
         import('@urban-toolkit/autk-grammar/data'),
     ]);
@@ -360,27 +362,9 @@ export async function loadSpecLayers(
         : async (_db: unknown, _workspace?: string) => undefined;
     const adapter = grammarData.createDataAdapter();
     // `init()` downloads the DuckDB spatial extension; a flaky fetch is worth
-    // another instance rather than a failed node (#318).
-    const db: any = await withExtensionRetry(async () => {
-        const instance: any = new AutkDb();
-        try {
-            await instance.init();
-        } catch (err) {
-            // A failed attempt ends its own database (autkDbClose).
-            closeAutkDb(instance);
-            throw err;
-        }
-        return instance;
-    });
-    // A workspace autk-db refuses fails the load before any source loads.
-    if (workspaces) {
-        try {
-            await adapter.resolveWorkspaces(db, workspaces);
-        } catch (err) {
-            closeAutkDb(db);
-            throw err;
-        }
-    }
+    // another instance rather than a failed node (#318). A failed attempt
+    // ends its own database (autkDbClose).
+    const db: any = await withExtensionRetry(() => newAutkDb(options.signal));
     // Reasons individual sources / reads failed, surfaced below when the load
     // produced no usable layer at all — so a total failure reports WHY instead
     // of crashing later with an opaque "Cannot read properties of null".
@@ -389,88 +373,95 @@ export async function loadSpecLayers(
     const changeErrors: string[] = [];
     // The raster tables the data section made, read as they were made.
     const rasters: Array<{ name: string; type: string; geojson: any; workspace?: string }> = [];
-    for (const source of sources) {
-        const { type } = source ?? {};
-        try {
-            if (GRAMMAR_RASTER_SOURCES.includes(type)) rasters.push(await grammarRaster(db, source, adapter));
-            else await adapter.resolveSource(db, source);
-        } catch (e) {
-            // Record + skip a source that fails to load; others may still
-            // produce layers. The recorded reason is surfaced below if the load
-            // produced nothing at all, or left a table it asked for missing; a
-            // source that changes a table fails the load.
-            const reason = (e as any)?.message || String(e);
-            loadErrors.push(`${type}: ${reason}`);
-            if (type === 'join') joinErrors.push(reason);
-            else if (CHANGING_SOURCES.includes(type)) changeErrors.push(reason);
-            console.warn(`[autk-grammar] data-only load failed for source type "${type}"`, e);
-        }
-    }
-    // Tag each layer with the CRS its coordinates are ACTUALLY in (layerEpsg),
-    // so a downstream grammar node injects it with the right coordinateFormat:
-    // a wrong tag makes the renderer read degree values as meters near the
-    // origin, a silently blank map. autk-db lists and reads the tables of the
-    // current workspace only, so each workspace the sources load into is
-    // entered in turn, in their order, and its tables are read before the next
-    // is entered.
-    const workspacesOfSources = [...new Set(sources.map((source) => source?.workspace as string | undefined))];
     const layers: Array<{ name: string; type: string; geojson: FeatureCollection; workspace?: string } | null> = [];
-    for (const workspace of workspacesOfSources) {
-        let tables: Array<{ name: string; type?: string; source?: string }> = [];
-        try {
-            await enterWorkspace(db, workspace);
-            tables = (db.getLayersMetadata() as Array<{ name: string; type?: string; source?: string }>)
-                .filter((t) => handedOn(autkTableKey(workspace, t.name), inputKeys, changed));
-        } catch (e) {
-            // A partially-loaded DB can throw here (rather than return []). Treat it
-            // as "no usable tables" and let the empty-result guard below report it,
-            // instead of letting an opaque TypeError escape the loader.
-            loadErrors.push(`getLayersMetadata: ${(e as any)?.message ?? String(e)}`);
+    let plain: AutkLayer[] = [];
+    try {
+        // A workspace autk-db refuses fails the load before any source loads.
+        if (workspaces) await adapter.resolveWorkspaces(db, workspaces);
+        for (const source of sources) {
+            const { type } = source ?? {};
+            try {
+                if (GRAMMAR_RASTER_SOURCES.includes(type)) rasters.push(await grammarRaster(db, source, adapter));
+                else await adapter.resolveSource(db, source);
+            } catch (e) {
+                // Record + skip a source that fails to load; others may still
+                // produce layers. The recorded reason is surfaced below if the load
+                // produced nothing at all, or left a table it asked for missing; a
+                // source that changes a table fails the load.
+                const reason = (e as any)?.message || String(e);
+                loadErrors.push(`${type}: ${reason}`);
+                if (type === 'join') joinErrors.push(reason);
+                else if (CHANGING_SOURCES.includes(type)) changeErrors.push(reason);
+                console.warn(`[autk-grammar] data-only load failed for source type "${type}"`, e);
+            }
         }
-        layers.push(...await Promise.all(
-            tables.map(async (t) => {
-                try {
-                    // An OpenStreetMap table a view reads as elements: one feature per element.
-                    const geojson = (elements.includes(autkTableKey(workspace, t.name))
-                        ? await db.getLayer(t.name, { osmElements: true })
-                        : await db.getLayer(t.name)) as any;
-                    // Keep the autk-db layer type ('roads', 'surface', 'water', 'parks',
-                    // 'buildings', …) so a downstream grammar node re-loads it with the
-                    // right rendering.
-                    const type = (t.type as string) ?? 'polygons';
-                    // Each OpenStreetMap feature's OSM id in `osm_id`, a building
-                    // part's in that part, and its numeric tags as numbers,
-                    // as the sandbox's loader hands them on.
-                    if (Array.isArray(geojson?.features)) geojson.features = withOsmNumbers(t, withOsmIds(t, geojson.features));
-                    // Buildings: explode the grouped GeometryCollection into one footprint
-                    // feature per part (each with its own tags) and KEEP type 'buildings',
-                    // so autk-map extrudes each part by its own height. See
-                    // explodeBuildingParts.
-                    if (type === 'buildings' && Array.isArray(geojson?.features)) {
-                        geojson.features = explodeBuildingParts(geojson.features);
+        // Tag each layer with the CRS its coordinates are ACTUALLY in (layerEpsg),
+        // so a downstream grammar node injects it with the right coordinateFormat:
+        // a wrong tag makes the renderer read degree values as meters near the
+        // origin, a silently blank map. autk-db lists and reads the tables of the
+        // current workspace only, so each workspace the sources load into is
+        // entered in turn, in their order, and its tables are read before the next
+        // is entered.
+        const workspacesOfSources = [...new Set(sources.map((source) => source?.workspace as string | undefined))];
+        for (const workspace of workspacesOfSources) {
+            let tables: Array<{ name: string; type?: string; source?: string }> = [];
+            try {
+                await enterWorkspace(db, workspace);
+                tables = (db.getLayersMetadata() as Array<{ name: string; type?: string; source?: string }>)
+                    .filter((t) => handedOn(autkTableKey(workspace, t.name), inputKeys, changed));
+            } catch (e) {
+                // A partially-loaded DB can throw here (rather than return []). Treat it
+                // as "no usable tables" and let the empty-result guard below report it,
+                // instead of letting an opaque TypeError escape the loader.
+                loadErrors.push(`getLayersMetadata: ${(e as any)?.message ?? String(e)}`);
+            }
+            layers.push(...await Promise.all(
+                tables.map(async (t) => {
+                    try {
+                        // An OpenStreetMap table a view reads as elements: one feature per element.
+                        const geojson = (elements.includes(autkTableKey(workspace, t.name))
+                            ? await db.getLayer(t.name, { osmElements: true })
+                            : await db.getLayer(t.name)) as any;
+                        // Keep the autk-db layer type ('roads', 'surface', 'water', 'parks',
+                        // 'buildings', …) so a downstream grammar node re-loads it with the
+                        // right rendering.
+                        const type = (t.type as string) ?? 'polygons';
+                        // Each OpenStreetMap feature's OSM id in `osm_id`, a building
+                        // part's in that part, and its numeric tags as numbers,
+                        // as the sandbox's loader hands them on.
+                        if (Array.isArray(geojson?.features)) geojson.features = withOsmNumbers(t, withOsmIds(t, geojson.features));
+                        // Buildings: explode the grouped GeometryCollection into one footprint
+                        // feature per part (each with its own tags) and KEEP type 'buildings',
+                        // so autk-map extrudes each part by its own height. See
+                        // explodeBuildingParts.
+                        if (type === 'buildings' && Array.isArray(geojson?.features)) {
+                            geojson.features = explodeBuildingParts(geojson.features);
+                        }
+                        if (geojson && typeof geojson === 'object') {
+                            const epsg = layerEpsg(geojson, workspace, crsOf, DEFAULT_WORKSPACE_CRS);
+                            geojson.crs = { type: 'name', properties: { name: `urn:ogc:def:crs:EPSG::${epsg}` } };
+                        }
+                        return {
+                            name: t.name, type, geojson: geojson as FeatureCollection,
+                            ...(workspace === undefined ? {} : { workspace }),
+                        };
+                    } catch (e) {
+                        loadErrors.push(`getLayer(${t.name}): ${(e as any)?.message ?? String(e)}`);
+                        return null;
                     }
-                    if (geojson && typeof geojson === 'object') {
-                        const epsg = layerEpsg(geojson, workspace, crsOf, DEFAULT_WORKSPACE_CRS);
-                        geojson.crs = { type: 'name', properties: { name: `urn:ogc:def:crs:EPSG::${epsg}` } };
-                    }
-                    return {
-                        name: t.name, type, geojson: geojson as FeatureCollection,
-                        ...(workspace === undefined ? {} : { workspace }),
-                    };
-                } catch (e) {
-                    loadErrors.push(`getLayer(${t.name}): ${(e as any)?.message ?? String(e)}`);
-                    return null;
-                }
-            }),
-        ));
+                }),
+            ));
+        }
+        // The section's own CSV, JSON and SQL tables that autk-db made with no
+        // geometry, which the loop above passes over: each as its rows, with no
+        // layer type.
+        const read = new Set(layers.flatMap((l) => (l ? [autkTableKey(l.workspace, l.name)] : [])));
+        plain = await plainTables(db, authored, read, enterWorkspace, loadErrors);
+    } finally {
+        // Every layer is read, or the load failed: nothing below asks the
+        // database again (autkDbClose).
+        closeAutkDb(db);
     }
-    // The section's own CSV, JSON and SQL tables that autk-db made with no
-    // geometry, which the loop above passes over: each as its rows, with no
-    // layer type.
-    const read = new Set(layers.flatMap((l) => (l ? [autkTableKey(l.workspace, l.name)] : [])));
-    const plain = await plainTables(db, authored, read, enterWorkspace, loadErrors);
-    // Every layer is read: nothing below asks the database again (autkDbClose).
-    closeAutkDb(db);
     const usable = [
         ...layers.filter(
             (l): l is { name: string; type: string; geojson: FeatureCollection; workspace?: string } => l != null,

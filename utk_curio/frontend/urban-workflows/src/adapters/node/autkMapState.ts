@@ -11,8 +11,9 @@
  * document's: never kept, hidden or picked on.
  */
 import { grammarMaps } from './autkMapDrawing';
-import { mapEntries, mapIndexOf, pickLayerOf, type ViewPanes } from './autkViews';
-import { INPUT_ROW, tablePositions } from '../../utils/autkInput';
+import { autkTableKey, autkWorkspaceOf } from './autkDataCompile';
+import { mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, type ViewPanes } from './autkViews';
+import { INPUT_ROW, drawnFeatures, tablePositions } from '../../utils/autkInput';
 import { TOP_KEYS } from '../../utils/buildingHeight';
 import { idKey } from '../../utils/editFeatures/applyEdits';
 import { isMapEditToolLayer } from '../../utils/editFeatures/mapEditLayers';
@@ -540,6 +541,40 @@ export function handedFeaturesOf(grammar: unknown, table: string, mapIndex: numb
             tops: Object.fromEntries(TOP_KEYS.filter((top) => top in properties).map((top) => [top, properties[top]])),
         };
     });
+}
+
+/**
+ * The features the maps of *grammar*'s last run, which drew *spec*, were
+ * handed for each table they draw, by key (autkDataCompile `autkTableKey`, in
+ * the workspace of the map that draws it): the collection the run handed
+ * autk-map for the table's layer (autk-grammar's `mapLayers`, whose
+ * `collection` 5.7.0 gives), each feature with a geometry, in the order
+ * autk-db exported them (utils/autkInput `drawnFeatures`). Read as the run
+ * ends, so that a pick or a highlight reads them once the run's database has
+ * ended. A table no layer drew, and a raster, have none.
+ */
+export function drawnTablesOf(grammar: unknown, spec: any): Map<string, any[]> {
+    type Drawn = { collection?: { features?: unknown } };
+    const tables = new Map<string, any[]>();
+    const lookup = (grammar as { mapLayers?: (dataRef: string, mapId?: number) => Drawn[] } | null | undefined)?.mapLayers;
+    if (typeof lookup !== 'function') return tables;
+    for (const { index, entry, ref } of mapLayerRefs(spec)) {
+        if (typeof ref?.dataRef !== 'string') continue;
+        const key = autkTableKey(autkWorkspaceOf(entry), ref.dataRef);
+        if (tables.has(key)) continue;
+        let layers: unknown;
+        try {
+            layers = lookup.call(grammar, ref.dataRef, index);
+        } catch {
+            // A layer the grammar cannot find has no features to keep.
+            continue;
+        }
+        const handed = (Array.isArray(layers) ? layers as Drawn[] : [])
+            .map((layer) => layer?.collection)
+            .find((collection) => Array.isArray(collection?.features));
+        if (handed) tables.set(key, drawnFeatures(handed as { features: any[] }));
+    }
+    return tables;
 }
 
 /** What a Map Editor node feeding a map asks of it: the layer shown alone, and the layer an action works on. */
