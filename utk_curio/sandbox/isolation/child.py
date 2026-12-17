@@ -698,6 +698,12 @@ def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None, numbe
             # frames: each item is an output of its own, as save_to_duckdb
             # stores it in process (list_of_ids, dict_of_ids).
             os.remove(path)
+        except RecursionError:
+            # Python's writer of a file (json.dump) stops a level or two
+            # before the walk does: refused in the walk's words, as in
+            # process, its file gone.
+            os.remove(path)
+            raise ValueError(codec.NESTED_TOO_DEEP_TO_WRITE) from None
         except OSError as unwritten:
             if unwritten.errno not in numbers:
                 raise

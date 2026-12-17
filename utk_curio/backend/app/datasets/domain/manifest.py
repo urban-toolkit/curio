@@ -351,8 +351,13 @@ def manifest_json(raw: dict[str, Any]) -> str:
     """The text of a manifest.json that holds *raw*: indented by two spaces,
     its characters as they are. One that would take more than
     :data:`MAX_DATASET_MANIFEST_BYTES`, which :func:`_read_manifest_json`
-    refuses, raises :class:`ManifestTooLarge` in its place."""
-    text = json.dumps(raw, indent=2, ensure_ascii=False)
+    refuses, raises :class:`ManifestTooLarge` in its place, and one that
+    holds a value nested deeper than Python's indented writer goes, about
+    1,000 levels, :class:`ManifestError`."""
+    try:
+        text = json.dumps(raw, indent=2, ensure_ascii=False)
+    except RecursionError as exc:
+        raise ManifestError("manifest.json would be nested too deep to write") from exc
     if len(text.encode("utf-8")) > MAX_DATASET_MANIFEST_BYTES:
         raise ManifestTooLarge(_past_the_cap("would take"))
     return text

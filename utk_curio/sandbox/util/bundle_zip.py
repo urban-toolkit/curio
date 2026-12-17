@@ -12,7 +12,8 @@ or a raster (GeoTIFF), each written as ``curio_export`` writes one
 ``container`` its parts were in (``tuple``, ``list`` or ``dict``), and each
 part's ``index``, its ``key`` in a dict, its ``label``, its ``kind``, and its
 ``file`` or, for a JSON value, the ``value`` itself. Anything else is refused,
-naming the part. Every member carries one date.
+naming the part, and so is a JSON value nested too deep to write there. Every
+member carries one date.
 
 A part's label is, in order (:func:`part_label`): the label of the bundle part
 it was read from, which a frame carries in ``metadata["partLabel"]``
@@ -212,11 +213,18 @@ def file_stems(labels: list[str]) -> list[str]:
     return stems
 
 
+def _nested_too_deep(label: str) -> str:
+    """Why the zip cannot hold the part labelled *label*: a JSON value nested
+    deeper than Curio writes it in ``bundle.json``."""
+    return f"the part {label!r} is nested too deep to write in the zip's {BUNDLE_FILE}."
+
+
 def json_value(value, *, part: str | None = None):
     """*value* as JSON holds it: numpy's numbers as numbers, NaN as null.
     Anything JSON cannot hold is refused, naming what it is
     (``exports._json_default``); in the part labelled *part*, a
-    :class:`PartRefused` that names the part."""
+    :class:`PartRefused` that names the part, as is a value nested deeper
+    than the walk that makes it so goes (``codec._json_safe_value``)."""
     from utk_curio.sandbox.util.codec import _json_safe_value, detect_kind
     from utk_curio.sandbox.util.exports import _json_default
 
@@ -230,7 +238,14 @@ def json_value(value, *, part: str | None = None):
             raise
 
     try:
-        return json.loads(json.dumps(_json_safe_value(value), ensure_ascii=False, default=default))
+        safe = _json_safe_value(value)
+    except ValueError:
+        # The walk's one refusal, a value nested deeper than it goes.
+        if part is None:
+            raise
+        raise PartRefused(_nested_too_deep(part)) from None
+    try:
+        return json.loads(json.dumps(safe, ensure_ascii=False, default=default))
     except TypeError:
         if part is None or not refused:
             raise
@@ -290,10 +305,29 @@ def _write_part(archive: zipfile.ZipFile, work: str, part: Part, stem: str) -> d
             value.close()
 
 
+def _deepest(entries: list[dict]) -> str:
+    """The label of the part in *entries* whose JSON value nests deepest,
+    its levels counted one at a time, with no recursion."""
+
+    def levels(value) -> int:
+        deepest, pending = 0, [(value, 1)]
+        while pending:
+            item, level = pending.pop()
+            if isinstance(item, (dict, list)):
+                deepest = max(deepest, level)
+                pending.extend((sub, level + 1) for sub in (item.values() if isinstance(item, dict) else item))
+        return deepest
+
+    return max(entries, key=lambda entry: levels(entry.get("value")))["label"]
+
+
 def write_zip(path: str, container: str, parts: list[Part]) -> None:
     """Write the zip of *parts*, which were in *container*, to *path*. The
     part files are written one at a time in a folder beside it, which goes
-    once the zip is whole, and the zip takes *path* only then."""
+    once the zip is whole, and the zip takes *path* only then. A part whose
+    JSON value nests too deep for ``bundle.json``'s indented text, which
+    holds it a few levels deeper, is refused naming it, and no zip is
+    left."""
     if container not in CONTAINERS:
         raise ValueError(f"a bundle's parts are in a tuple, a list or a dict, not a {container}.")
     stems = file_stems([part.label for part in parts])
@@ -303,7 +337,11 @@ def write_zip(path: str, container: str, parts: list[Part]) -> None:
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as archive:
             entries = [_write_part(archive, work, part, stem) for part, stem in zip(parts, stems)]
             spec = {"version": VERSION, "container": container, "parts": entries}
-            archive.writestr(_member(BUNDLE_FILE), json.dumps(spec, indent=2, ensure_ascii=False) + "\n")
+            try:
+                text = json.dumps(spec, indent=2, ensure_ascii=False)
+            except RecursionError:
+                raise PartRefused(_nested_too_deep(_deepest(entries))) from None
+            archive.writestr(_member(BUNDLE_FILE), text + "\n")
         os.replace(partial, path)
 
 
