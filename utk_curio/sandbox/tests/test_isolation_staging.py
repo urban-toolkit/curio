@@ -371,15 +371,17 @@ def test_a_value_held_inline_with_a_lone_surrogate_reaches_the_child_as_it_came(
 # scratch -> store
 # ---------------------------------------------------------------------------
 
-def _run_and_persist(code, scratch, *, session_id=None, input_spec=None):
-    """Run node code in-process and file its output away, as the parent would."""
+def _node_run(code, scratch, *, input_spec=None, dataset_paths=None):
+    """Run node code in-process, as the child runs it: its manifest. The
+    Data Catalog files *dataset_paths* names, by their ids, are staged into
+    *scratch* first, as the parent stages them (``stage_dataset_paths``)."""
     request = {
         "code": code,
         "node_type": "curio.builtin/python-computation",
         "data_type": "",
         "scratch_dir": str(scratch),
         "input": input_spec or {"kind": "none"},
-        "dataset_paths": {},
+        "dataset_paths": staging.stage_dataset_paths(dataset_paths or {}, scratch),
         "session_imports": [],
         "limits": {},
     }
@@ -388,7 +390,12 @@ def _run_and_persist(code, scratch, *, session_id=None, input_spec=None):
         import numpy as np
         return {"__builtins__": __builtins__, "pd": pd, "gpd": gpd, "np": np}
 
-    manifest = child.run_node(request, namespace_factory)
+    return child.run_node(request, namespace_factory)
+
+
+def _run_and_persist(code, scratch, *, session_id=None, input_spec=None, dataset_paths=None):
+    """Run node code in-process and file its output away, as the parent would."""
+    manifest = _node_run(code, scratch, input_spec=input_spec, dataset_paths=dataset_paths)
     assert manifest["ok"], manifest["stderr"]
 
     child.write_result(manifest, scratch)
@@ -873,6 +880,352 @@ def test_a_raster_a_node_hands_on_that_the_store_does_not_keep_yet_is_stored_as_
     after = os.lstat(kept)
     assert (after.st_ino, stat.S_IMODE(after.st_mode), after.st_uid) == (before.st_ino, 0o600, before.st_uid)
     assert taken == []
+
+
+# ---------------------------------------------------------------------------
+# A raster a node returns from anywhere but its run's folder
+# ---------------------------------------------------------------------------
+
+#: The Data Catalog raster the tests below stage, by its id.
+_DEM = "data.test.dem"
+
+
+def _body(code):
+    """*code*, written as an ordinary snippet, as a node's code: the body
+    the child puts under its ``def userCode(...)`` header."""
+    import textwrap
+
+    return textwrap.indent(textwrap.dedent(code).strip("\n"), "    ") + "\n"
+
+
+def _catalog_raster(workspace, *, nodata_beside=False):
+    """The Data Catalog raster :data:`_DEM`, ``dem.tif`` in its dataset's
+    folder: a GeoTIFF of one band, 3 cells by 2, LZW-compressed, one cell
+    nodata, in Milan's UTM zone. Its nodata is in the file, or with
+    *nodata_beside* only in the ``dem.tif.aux.xml`` beside it. Its path."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    folder = workspace / "datasets" / f"{_DEM}@1" / "data"
+    folder.mkdir(parents=True)
+    path = folder / "dem.tif"
+    profile = {
+        "driver": "GTiff", "width": 3, "height": 2, "count": 1, "dtype": "float32",
+        "crs": "EPSG:32632", "transform": from_origin(514000, 5035000, 30, 30), "compress": "lzw",
+    }
+    if not nodata_beside:
+        profile["nodata"] = -9999.0
+    with rasterio.open(path, "w", **profile) as target:
+        target.write(np.array([[[1.5, 2.5, -9999.0], [4.0, 5.0, 6.0]]], dtype="float32"))
+    if nodata_beside:
+        (folder / "dem.tif.aux.xml").write_text(
+            '<PAMDataset>\n  <PAMRasterBand band="1">\n    <NoDataValue>-9999</NoDataValue>\n'
+            "  </PAMRasterBand>\n</PAMDataset>\n",
+            encoding="utf-8",
+        )
+    return path
+
+
+def _assert_stored_as(art_id, source, *, byte_for_byte=False):
+    """The raster the store keeps as *art_id*, read as a later node reads it
+    (``load_from_duckdb``), holds what the raster at *source* holds: its
+    cells, coordinate system, transform and nodata, and with
+    *byte_for_byte* its very bytes."""
+    import numpy as np
+    import rasterio
+
+    stored = load_from_duckdb(art_id)
+    try:
+        with rasterio.open(source) as kept:
+            assert (stored.crs, stored.transform, stored.nodata) == (kept.crs, kept.transform, kept.nodata)
+            assert (stored.count, stored.dtypes, stored.shape) == (kept.count, kept.dtypes, kept.shape)
+            np.testing.assert_array_equal(stored.read(), kept.read())
+        if byte_for_byte:
+            with open(stored.name, "rb") as handle:
+                assert handle.read() == source.read_bytes(), "the stored file is not the raster's own bytes"
+    finally:
+        stored.close()
+
+
+#: Node code that returns :data:`_DEM` from a file that is not directly in
+#: its run's folder, in each way a node can, by its test id, and whether the
+#: store then keeps the raster's own bytes: a GeoTIFF GDAL reads from its one
+#: file on disk is copied as it is, any other is written whole by GDAL.
+_RETURNED_RASTERS = {
+    "curio_load_data": (f'return curio_load_data("{_DEM}")', True),
+    "rasterio-open-of-curio_data_path": (f"""
+        import rasterio
+
+        return rasterio.open(curio_data_path("{_DEM}"))
+    """, True),
+    "closed-after-a-with-block": (f"""
+        import rasterio
+
+        with rasterio.open(curio_data_path("{_DEM}")) as dem:
+            pass
+        return dem
+    """, True),
+    "a-vrt-over-the-staged-raster": (f"""
+        import os
+        import rasterio
+        import rasterio.shutil
+
+        staged = curio_data_path("{_DEM}")
+        view = os.path.join(os.path.dirname(staged), "dem.vrt")
+        with rasterio.open(staged) as dem:
+            rasterio.shutil.copy(dem, view, driver="VRT")
+        return rasterio.open(view)
+    """, False),
+    "a-file-in-a-subfolder": (f"""
+        import os
+        import shutil
+        import rasterio
+
+        os.makedirs("rasters")
+        shutil.copyfile(curio_data_path("{_DEM}"), os.path.join("rasters", "dem.tif"))
+        return rasterio.open(os.path.join("rasters", "dem.tif"))
+    """, True),
+    "in-memory": (f"""
+        from rasterio.io import MemoryFile
+
+        with open(curio_data_path("{_DEM}"), "rb") as handle:
+            memory = MemoryFile(handle.read())
+        return memory.open()
+    """, False),
+}
+
+
+@pytest.mark.parametrize("returned", list(_RETURNED_RASTERS))
+def test_a_raster_a_node_returns_from_outside_its_runs_folder_is_stored_whole(
+    workspace, scratch, monkeypatch, returned,
+):
+    """A raster a node returns whose file is not directly in its run's
+    folder, a Data Catalog file staged in a folder of its own among them, is
+    stored as one the node wrote there is: a later node reads the same
+    cells, coordinate system, transform and nodata."""
+    code, byte_for_byte = _RETURNED_RASTERS[returned]
+    source = _catalog_raster(workspace)
+    # The folder node code runs in, as its account's work folder is, where a
+    # relative path lands.
+    (workspace / "work").mkdir()
+    monkeypatch.chdir(workspace / "work")
+
+    art_id = _run_and_persist(_body(code), scratch, dataset_paths={_DEM: str(source)})
+
+    _assert_stored_as(art_id, source, byte_for_byte=byte_for_byte)
+
+
+def test_a_raster_whose_nodata_sits_in_its_aux_xml_is_stored_with_it(workspace, scratch):
+    """A Data Catalog GeoTIFF whose nodata only the ``.aux.xml`` beside it
+    holds, staged with it, is stored as one file that holds that nodata
+    itself, with its cells, coordinate system, transform and compression."""
+    import rasterio
+
+    source = _catalog_raster(workspace, nodata_beside=True)
+
+    art_id = _run_and_persist(_body(f'return curio_load_data("{_DEM}")'), scratch, dataset_paths={_DEM: str(source)})
+
+    _assert_stored_as(art_id, source)
+    [stored] = _stored_files(workspace)
+    assert stored.name == f"{art_id}.tif"
+    with rasterio.open(stored) as kept:
+        assert (kept.nodata, kept.tags(ns="IMAGE_STRUCTURE").get("COMPRESSION")) == (-9999.0, "LZW")
+
+
+def test_a_catalog_raster_a_node_returns_leaves_its_staged_file_as_it_was(workspace, scratch, monkeypatch):
+    """With an execution account, a Data Catalog raster a node returns is
+    stored as a file of the run's own, which the store takes over as it
+    takes any file a node writes, holding the dataset's bytes; the file the
+    run staged stays where it was, as it was, and so does the dataset's."""
+    import stat
+
+    source = _catalog_raster(workspace)
+    before = os.lstat(source)
+    manifest = _node_run(_body(f'return curio_load_data("{_DEM}")'), scratch, dataset_paths={_DEM: str(source)})
+    assert manifest["ok"], manifest["stderr"]
+    staged = scratch / "ds_0" / "dem.tif"
+    linked = os.lstat(staged)
+    taken = []
+    monkeypatch.setattr(staging.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(staging.os, "fchown",
+                        lambda fd, uid, gid: taken.append((os.fstat(fd).st_ino, uid, gid)))
+
+    stored = _persisted_raster(scratch, manifest["output"])
+
+    assert isinstance(stored, str), f"the raster was not stored: {stored}"
+    status = os.lstat(stored)
+    assert status.st_ino not in (before.st_ino, linked.st_ino), "the store took the dataset's own file"
+    assert taken == [(status.st_ino, 0, os.getegid())]
+    assert stat.S_IMODE(status.st_mode) == staging.STORED_FILE_MODE, oct(status.st_mode)
+    with open(stored, "rb") as handle:
+        assert handle.read() == source.read_bytes()
+    after = os.lstat(staged)
+    assert (after.st_ino, after.st_size, stat.S_IMODE(after.st_mode)) == (
+        linked.st_ino, linked.st_size, stat.S_IMODE(linked.st_mode),
+    )
+    assert staged.read_bytes() == source.read_bytes()
+    now = os.lstat(source)
+    assert (now.st_ino, now.st_size, stat.S_IMODE(now.st_mode)) == (
+        before.st_ino, before.st_size, stat.S_IMODE(before.st_mode),
+    )
+
+
+def test_a_catalog_raster_a_node_returns_and_its_own_out_tif_are_kept_apart(workspace, scratch):
+    """A node that wrote ``out.tif`` in its run's folder itself and returns
+    a Data Catalog raster: the raster is stored whole, and the node's own
+    file is left as the node wrote it."""
+    import rasterio
+
+    source = _catalog_raster(workspace)
+
+    art_id = _run_and_persist(_body(f"""
+        import rasterio
+        from rasterio.transform import from_origin
+
+        with rasterio.open(
+            curio_output_file("out.tif"), "w", driver="GTiff", width=1, height=1, count=1, dtype="uint8",
+            crs="EPSG:32632", transform=from_origin(514000, 5035000, 30, 30),
+        ) as mine:
+            mine.write(np.full((1, 1, 1), 7, dtype="uint8"))
+        return curio_load_data("{_DEM}")
+    """), scratch, dataset_paths={_DEM: str(source)})
+
+    _assert_stored_as(art_id, source, byte_for_byte=True)
+    with rasterio.open(scratch / "out.tif") as mine:
+        assert (mine.width, mine.height, mine.read().tolist()) == (1, 1, [[[7]]])
+
+
+def _raster_copies_cut_short(monkeypatch, number):
+    """Each file the child opens to write while it runs a node, opened
+    through ``open`` as ``child`` names it, writes half of the first bytes
+    it is handed, then fails for the error *number*, as a write out of room
+    does. Returns the list of the files it cut short."""
+    import builtins
+
+    real = builtins.open
+    cut = []
+
+    class CutShort:
+        def __init__(self, handle):
+            self._handle = handle
+
+        def write(self, data):
+            if not data:
+                return 0
+            self._handle.write(data[: max(1, len(data) // 2)])
+            self._handle.flush()
+            raise OSError(number, os.strerror(number))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_raised):
+            self._handle.close()
+            return False
+
+    def opened(file, mode="r", *args, **kwargs):
+        handle = real(file, mode, *args, **kwargs)
+        if "w" in mode:
+            cut.append(file)
+            return CutShort(handle)
+        return handle
+
+    monkeypatch.setattr(child, "open", opened, raising=False)
+    return cut
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EDQUOT", "EIO", "EFBIG"])
+def test_a_catalog_raster_whose_copy_runs_out_of_room_fails_the_node_in_words(workspace, scratch, monkeypatch, error):
+    """A Data Catalog raster a node returns, whose copy into its run's folder
+    stops partway, its write out of room, past a quota, for an input or
+    output error or past the largest file the process may write, fails the
+    node in the words a table's or a JSON output's write fails it in
+    (``codec.TableNotWritten``), not with a traceback, and leaves no part of
+    the copy behind."""
+    import errno
+
+    number = getattr(errno, error)
+    source = _catalog_raster(workspace)
+    cut = _raster_copies_cut_short(monkeypatch, number)
+
+    manifest = _node_run(_body(f'return curio_load_data("{_DEM}")'), scratch, dataset_paths={_DEM: str(source)})
+
+    assert (manifest["ok"], manifest["stderr"], manifest["output"]) == (
+        False, f"This node's output could not be written now: {os.strerror(number)}", None,
+    )
+    assert len(cut) == 1, cut
+    assert sorted(path.name for path in scratch.iterdir()) == ["ds_0"], "the copy left a file behind"
+    assert (scratch / "ds_0" / "dem.tif").read_bytes() == source.read_bytes()
+
+
+#: A process of its own that returns a raster held in memory, which GDAL
+#: writes into the run's folder it is handed, under a file size limit it sets
+#: after its imports and the raster: what ``serialize_output`` raised, its
+#: number and words, and the files left in that folder, as JSON.
+_GDAL_WRITE_PAST_THE_LIMIT = """
+import json
+import os
+import resource
+import sys
+
+import numpy as np
+from rasterio.io import MemoryFile
+from rasterio.transform import from_origin
+
+from utk_curio.sandbox.isolation import child
+from utk_curio.sandbox.util import codec
+
+memory = MemoryFile()
+with memory.open(driver="GTiff", width=512, height=512, count=1, dtype="float32",
+                 crs="EPSG:32632", transform=from_origin(514000, 5035000, 30, 30)) as target:
+    target.write(np.random.default_rng(0).random((1, 512, 512), dtype="float32"))
+raster = memory.open()
+resource.setrlimit(resource.RLIMIT_FSIZE, (100_000, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+try:
+    child.serialize_output(raster, sys.argv[1], numbers=codec.NOT_KEPT_NOW)
+except codec.TableNotWritten as unwritten:
+    outcome = {"raised": "TableNotWritten", "errno": unwritten.errno, "words": str(unwritten)}
+except Exception as error:
+    outcome = {"raised": type(error).__name__, "words": str(error)}
+else:
+    outcome = {"raised": None}
+outcome["left"] = sorted(os.listdir(sys.argv[1]))
+print(json.dumps(outcome))
+"""
+
+
+def test_a_raster_gdal_writes_past_the_largest_file_fails_the_node_in_words(tmp_path):
+    """A raster held in memory, which GDAL writes whole into the run's
+    folder, whose write stops past the largest file the process may write
+    (``EFBIG``, which stops a write as a full disk does), fails the node in
+    ``codec.TableNotWritten``'s words, though GDAL's own error names no
+    number, and leaves no part of the file behind. Run in a process of its
+    own, which lowers its own file size limit."""
+    import errno
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    run_folder = tmp_path / "run"
+    run_folder.mkdir()
+    repo = Path(__file__).resolve().parents[3]
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = os.pathsep.join(
+        part for part in (str(repo), os.environ.get("PYTHONPATH", "")) if part
+    )
+
+    finished = subprocess.run(
+        [sys.executable, "-c", _GDAL_WRITE_PAST_THE_LIMIT, str(run_folder)],
+        capture_output=True, text=True, env=environment, timeout=300,
+    )
+
+    assert finished.returncode == 0, finished.stderr[-4000:]
+    outcome = json.loads(finished.stdout.strip().splitlines()[-1])
+    assert outcome == {
+        "raised": "TableNotWritten", "errno": errno.EFBIG,
+        "words": f"This node's output could not be written now: {os.strerror(errno.EFBIG)}", "left": [],
+    }, finished.stderr[-4000:]
 
 
 def test_persist_moves_the_childs_file_and_copies_nothing(workspace, scratch):
