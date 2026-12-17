@@ -2179,9 +2179,15 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            scripts/ci-requirements.txt
 
-      - name: 📦 Install the sandbox's dependencies
-        run: python -m pip install --quiet -r requirements.txt
+      # The framework's libraries, and those of the packages Curio ships, as
+      # CI's image holds them (scripts/ci-requirements.txt): the sandbox's
+      # start imports DuckDB, which a package's manifest names.
+      - name: 📦 Install Curio's libraries and its packages'
+        run: python -m pip install --quiet -r requirements.txt -r scripts/ci-requirements.txt
 
       - name: 🧪 The start's removal of the spill folders processes that ended left, on Windows
         run: |
