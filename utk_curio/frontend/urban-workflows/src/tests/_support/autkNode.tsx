@@ -19,6 +19,11 @@ import { nodeInput } from './autkNodeMocks';
 export type MountedAutkNode = {
   /** Run *spec* and wait for the run to end. */
   run: (spec: object) => Promise<void>;
+  /**
+   * Run *spec* and wait only for the run to start: *ended* settles once the
+   * run, and the run queued behind it, if any, have ended.
+   */
+  start: (spec: object) => Promise<{ ended: Promise<void> }>;
   lastOutput: () => any;
   /** What the node tells the nodes it is linked to. */
   interactions: jest.Mock;
@@ -83,6 +88,11 @@ export function mountAutkNode(
   return {
     run: async (spec) => {
       await act(async () => { await apply(JSON.stringify(spec)); });
+    },
+    start: async (spec) => {
+      let ended: Promise<void> = Promise.resolve();
+      await act(async () => { ended = apply(JSON.stringify(spec)); });
+      return { ended };
     },
     lastOutput: () => setOutput.mock.calls[setOutput.mock.calls.length - 1]?.[0],
     interactions,

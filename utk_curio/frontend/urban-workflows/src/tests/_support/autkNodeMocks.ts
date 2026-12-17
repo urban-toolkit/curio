@@ -67,9 +67,13 @@ export const heldDraws: { until: Promise<void> | null } = { until: null };
  * What autk-db exports of each table the node hands a run, from the features
  * handed, as `grammar.data` holds it: a test that sets it makes autk-db leave
  * rows out or keep them in an order of its own. None unless a test sets it.
- * As autk-grammar's, `grammar.data` lists the tables of the default workspace
- * alone; the database the run went on exports a table of any workspace, in
- * the workspace it works in.
+ * As autk-grammar 5.7.3's, `grammar.data` lists the tables of the default
+ * workspace alone, each read from the run's database each time it is read,
+ * unless a pass wrote it; the database the run went on exports a table of any
+ * workspace, in the workspace it works in, and none once it has ended
+ * (`dbDestroy`). The grammar's `mapLayers` lists each layer its maps drew with
+ * the collection it handed autk-map: the table's export, each feature with a
+ * geometry, as the run read it.
  */
 export const drawnExports: { of: null | ((table: string, handed: any[]) => any[]) } = { of: null };
 
@@ -229,25 +233,20 @@ export const AutkGrammar = jest.fn().mockImplementation((targets: Record<string,
       throw failedDraws.error;
     }
     const exportOf = drawnExports.of;
+    const keyOf = (workspace: string, name: string) => (workspace === 'autk' ? name : `${workspace}/${name}`);
+    // The run's sources, what its database exports of each, and what each of
+    // its passes wrote, as autk-grammar's compute cache keeps it, by key (the
+    // name in the default workspace, `<workspace>/<name>` in another).
+    const sources: any[] = (Array.isArray(spec?.data) ? spec.data : [])
+      .filter((source: any) => Array.isArray(source?.geojsonObject?.features));
+    const exported = (source: any) =>
+      Promise.resolve({ type: 'FeatureCollection', features: exportOf!(source.outputTableName, source.geojsonObject.features) });
+    const written = new Map<string, Promise<any>>();
+    // A table of the run's data that a read lists under its key, as
+    // autk-grammar's `data` does: a value, or read anew each time.
+    const listed = (key: string, read: { value: Promise<any> } | { get: () => Promise<any> }) =>
+      Object.defineProperty(grammar.data, key, { ...read, enumerable: true, configurable: true });
     if (exportOf) {
-      const sources: any[] = (Array.isArray(spec?.data) ? spec.data : [])
-        .filter((source: any) => Array.isArray(source?.geojsonObject?.features));
-      const exported = (source: any) =>
-        Promise.resolve({ type: 'FeatureCollection', features: exportOf(source.outputTableName, source.geojsonObject.features) });
-      grammar.data = Object.fromEntries(sources
-        .filter((source) => workspaceOf(source) === 'autk')
-        .map((source) => [source.outputTableName, exported(source)]));
-      // A table a pass writes, under its outputTableName or in place, is what
-      // the pass computed over the table it read, as autk-grammar's compute
-      // cache keeps it: every feature of that table's export, listed under its
-      // key (the name in the default workspace, `<workspace>/<name>` in another).
-      const keyOf = (workspace: string, name: string) => (workspace === 'autk' ? name : `${workspace}/${name}`);
-      for (const pass of Array.isArray(spec?.compute) ? spec.compute : []) {
-        const workspace = workspaceOf(pass);
-        const source = sources.find((s) => s.outputTableName === pass?.dataRef && workspaceOf(s) === workspace);
-        const read = grammar.data[keyOf(workspace, pass?.dataRef)] ?? (source ? exported(source) : undefined);
-        if (read) grammar.data[keyOf(workspace, pass.outputTableName ?? pass.dataRef)] = read;
-      }
       // The run's database, left in the default workspace, as autk-grammar leaves it.
       const database = context;
       database.workspace = 'autk';
@@ -256,11 +255,32 @@ export const AutkGrammar = jest.fn().mockImplementation((targets: Record<string,
       // autk-db's CRS, and a load whose table the export above stands for.
       database.getWorkspaceConfiguration = () => ({ crs: 'EPSG:3395', precisionGrid: 0.01 });
       database.loadGeojson = async () => undefined;
+      // A read once the database has ended fails, as one of a destroyed AutkDb does.
       database.getLayer = async (name: string) => {
+        if ((dbDestroy as any)?.mock?.calls?.length > 0) throw new Error('the database was destroyed');
         const source = sources.find((s) => s.outputTableName === name && workspaceOf(s) === database.workspace);
         if (!source) throw new Error(`Table ${name} not found.`);
         return exported(source);
       };
+      // A table a pass writes, under its outputTableName or in place, is what
+      // the pass computed over the table it read: every feature of that
+      // table's export.
+      for (const pass of Array.isArray(spec?.compute) ? spec.compute : []) {
+        const workspace = workspaceOf(pass);
+        const source = sources.find((s) => s.outputTableName === pass?.dataRef && workspaceOf(s) === workspace);
+        const read = written.get(keyOf(workspace, pass?.dataRef)) ?? (source ? exported(source) : undefined);
+        if (read) written.set(keyOf(workspace, pass.outputTableName ?? pass.dataRef), read);
+      }
+      // `data` as autk-grammar 5.7.3 makes it as its run ends: each table of
+      // the database's default workspace, read from the database each time it
+      // is read, unless a pass wrote it, and each table a pass wrote, as the
+      // pass left it.
+      grammar.data = {};
+      for (const source of sources.filter((s) => workspaceOf(s) === 'autk')) {
+        const name = source.outputTableName;
+        listed(name, { get: () => written.get(name) ?? database.getLayer(name) });
+      }
+      for (const [key, read] of written) if (!(key in grammar.data)) listed(key, { value: read });
     }
     if (grammarComputes.on) {
       if (exportOf) await handedToTheDataAdapter(grammarSources, spec, context);
@@ -269,9 +289,9 @@ export const AutkGrammar = jest.fn().mockImplementation((targets: Record<string,
       }
       // Each table a pass wrote, as autk-grammar 5.7.0's `data` lists it: the
       // pass's collection itself, under its key, in place of the export.
-      if (computeCache.size > 0) {
-        grammar.data = { ...grammar.data };
-        for (const [key, collection] of computeCache) grammar.data[key] = Promise.resolve(collection);
+      for (const [key, collection] of computeCache) {
+        written.set(key, Promise.resolve(collection));
+        listed(key, { value: Promise.resolve(collection) });
       }
       if (context && typeof context.setWorkspace === 'function') await context.setWorkspace('autk');
     }
@@ -283,6 +303,33 @@ export const AutkGrammar = jest.fn().mockImplementation((targets: Record<string,
       ? mapsOfSpec.map((_entry, index) => makeEach(index))
       : drawnMaps.make && spec?.map ? [drawnMaps.make()] : [];
     if (maps.length > 0) grammar.maps = maps;
+    // Each layer the run's maps drew, with the collection the run handed
+    // autk-map for it, as autk-grammar 5.7.0 keeps them (`mapLayers`): what a
+    // pass wrote of its table, else what the run's database exported of it
+    // (`drawnExports`), in the workspace of the map, each feature with a
+    // geometry. A layer of a table the run's database exports nothing of is
+    // not listed.
+    const drawnLayers: Array<{ mapIndex: number; mapId: string | number; layerId: string; dataRef: string; collection: any }> = [];
+    for (const [mapIndex, entry] of mapsOfSpec.entries()) {
+      const workspace = workspaceOf(entry);
+      for (const ref of Array.isArray(entry?.layerRefs) ? entry.layerRefs : []) {
+        const source = sources.find((s) => s.outputTableName === ref?.dataRef && workspaceOf(s) === workspace);
+        const read = written.get(keyOf(workspace, ref?.dataRef)) ?? (exportOf && source ? exported(source) : undefined);
+        if (!read) continue;
+        const table = await read;
+        drawnLayers.push({
+          mapIndex,
+          mapId: entry?.id ?? mapIndex,
+          layerId: typeof ref.title === 'string' && ref.title !== '' ? ref.title : ref.dataRef,
+          dataRef: ref.dataRef,
+          collection: { ...table, features: (table?.features ?? []).filter((f: any) => f?.geometry != null) },
+        });
+      }
+    }
+    grammar.mapLayers = (dataRef: string, mapId?: string | number) => drawnLayers
+      .filter((layer) => layer.dataRef === dataRef
+        && (mapId === undefined || (typeof mapId === 'number' ? layer.mapIndex === mapId : layer.mapId === mapId)))
+      .map(({ mapIndex, layerId, collection }) => ({ map: maps[mapIndex], layerId, collection }));
     grammarRuns.push({
       targets,
       spec,

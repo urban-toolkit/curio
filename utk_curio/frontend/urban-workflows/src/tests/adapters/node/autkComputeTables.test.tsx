@@ -351,6 +351,35 @@ describe('a plot of a table a pass of its document writes', () => {
 
     await waitFor(() => expect(mockRuns[0].plotSelections).toContainEqual(['tall', [drawnAt(UNIT_ROW[103])]]));
   });
+
+  // A brush names rows read back from what the pass wrote, a read that can
+  // end once the plot was drawn again: the plot drawn again shows none of it.
+  test('guard: a brush read back once the plot was drawn again is not sent', async () => {
+    const node = mountAutkNode(NODE, unitsCollection());
+    const spec = { compute: [pass('input_0', 'twice', { outputTableName: 'tall' })], plot: PLOT('tall') };
+    await node.run(spec);
+    // The first draw's table is read back only once released.
+    const { AutkGrammar } = jest.requireMock('@urban-toolkit/autk-grammar') as { AutkGrammar: jest.Mock };
+    const grammar = AutkGrammar.mock.results[AutkGrammar.mock.results.length - 1].value;
+    const written = grammar.data.tall;
+    let release = () => {};
+    grammar.data = { tall: new Promise((resolve) => { release = () => resolve(written); }) };
+
+    act(() => mockRuns[0].brush([drawnAt(UNIT_ROW[103])]));
+    await node.run(spec);
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const brushes = node.interactions.mock.calls.filter(([sent]) => sent?.autk_selection?.data?.length > 0);
+    expect(brushes).toEqual([]);
+
+    // The plot drawn again sends a brush of its own.
+    act(() => mockRuns[1].brush([drawnAt(UNIT_ROW[103])]));
+    await waitFor(() => expect(lastSelection(node)).toEqual(
+      expect.objectContaining({ data: [UNIT_ROW[103]], layerRef: 'input_0' }),
+    ));
+  });
 });
 
 /** A node whose run hands on what it made, as a node of the canvas does. */
