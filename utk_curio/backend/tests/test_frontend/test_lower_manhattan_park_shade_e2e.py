@@ -41,6 +41,11 @@ Run All in the browser runs the whole dataflow:
    after each change draws it.
 4. Each scenario's buildings and shadow draw, and each what-if's Map Editor
    node edits on the map of its buildings.
+5. The page keeps at most four DuckDB-Wasm workers alive at once while the
+   dataflow runs, and none once every map has drawn, each map's draw ending
+   its own: in Firefox, ten maps that each kept theirs ran out of memory
+   loading DuckDB's spatial extension. Opened again, the ten maps draw from
+   the outputs the run kept, under the same bound.
 
 Every map shows its layer menu and its legend. The legend is titled as its
 layer is, and labels the color range it shares with the maps of its kind: 0
@@ -81,6 +86,7 @@ from .utils import (
     read_node_error_text,
     require_owner_view,
     run_all_and_wait,
+    save_dataflow,
     save_node_closeup,
     stub_login_and_enter_workflow,
     wait_for_node_settled,
@@ -118,6 +124,82 @@ MAP_EDITS_TYPE = "curio.builtin/edit-features"
 #: The chart, which keeps the id of the Compare Scenarios node it replaced, as
 #: each change does.
 CHART = "park-shade-chart"
+#: The most DuckDB-Wasm workers the page keeps alive at once: one for each
+#: autk-db database, which the page makes four at a time
+#: (adapters/node/autkDbClose.ts).
+MOST_DUCKDB_WORKERS = 4
+
+# Inside a worker: whether DuckDB-Wasm runs there, asked until it has had
+# *wait* ms to start. DuckDB sets these as it instantiates its module.
+_RUNS_DUCKDB_JS = """async (wait) => {
+    const deadline = Date.now() + wait;
+    for (;;) {
+        if (globalThis.DUCKDB_RUNTIME !== undefined || globalThis.DUCKDB_BINDINGS !== undefined) return true;
+        if (Date.now() >= deadline) return false;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+}"""
+
+
+class _DuckdbWorkers:
+    """The page's DuckDB-Wasm workers, as Playwright sees each start and close.
+
+    autk-db starts each database's DuckDB in a worker of its own, made from a
+    blob URL. Each worker the page starts is asked, inside it, whether DuckDB
+    runs there, so the page's other workers (Monaco's) are not counted; a blob
+    worker that closed before it could say is counted, so the bound misses
+    none.
+    """
+
+    def __init__(self, page) -> None:
+        # Each start and close in the order Playwright told them.
+        self.events: list[tuple[int, object]] = []
+        # Whether each worker runs DuckDB, by its id(); None until it says.
+        self.duckdb: dict[int, bool | None] = {}
+        page.on("worker", self._started)
+
+    def _started(self, worker) -> None:
+        self.events.append((1, worker))
+        self.duckdb[id(worker)] = None
+        worker.on("close", lambda _closed: self.events.append((-1, worker)))
+        blob = worker.url.startswith("blob:")
+        try:
+            # Only a blob worker can be autk-db's: another is asked once.
+            self.duckdb[id(worker)] = bool(worker.evaluate(_RUNS_DUCKDB_JS, 30000 if blob else 0))
+        except Exception:
+            # It closed before it could say.
+            self.duckdb[id(worker)] = blob
+
+    def mark(self) -> int:
+        """Where the starts and closes stand now, to count from."""
+        return len(self.events)
+
+    def counts(self, page, since: int = 0) -> tuple[int, int]:
+        """The most DuckDB workers alive at once since *since*, and how many are alive now."""
+        deadline = time.time() + 40
+        while None in self.duckdb.values() and time.time() < deadline:
+            page.wait_for_timeout(250)
+        # alive[k]: the DuckDB workers alive after the first k starts and closes.
+        alive = [0]
+        for step, worker in list(self.events):
+            alive.append(alive[-1] + (step if self.duckdb.get(id(worker)) is not False else 0))
+        return max(alive[since:]), alive[-1]
+
+
+def _assert_duckdb_workers(page, workers: _DuckdbWorkers, since: int, record_property, when: str) -> None:
+    """At most MOST_DUCKDB_WORKERS DuckDB workers were alive at once since
+    *since*, and none is once every map has drawn: each draw ends its own."""
+    most, left = workers.counts(page, since)
+    deadline = time.time() + 60
+    while left and time.time() < deadline:
+        page.wait_for_timeout(500)
+        most, left = workers.counts(page, since)
+    record_property(f"DuckDB workers, {when}",
+                    json.dumps({"most alive at once": most, "alive once every map drew": left}))
+    assert most <= MOST_DUCKDB_WORKERS and left == 0, (
+        f"{when}: {most} DuckDB workers were alive at once (at most {MOST_DUCKDB_WORKERS}), "
+        f"and {left} still are once every map has drawn (none)"
+    )
 
 
 # Before the page's own scripts: keep every Vega view by the element it draws
@@ -221,6 +303,8 @@ def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(
 ):
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
+    # Every worker the page starts, from its first load on (step 5).
+    workers = _DuckdbWorkers(page)
     spec = json.loads(DATAFLOW.read_text(encoding="utf-8"))
     dataflow = spec["dataflow"]
     nodes = {node["id"]: node for node in dataflow["nodes"]}
@@ -258,6 +342,8 @@ def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(
         assert status == "done", (
             f"{node['type']} {node_id} ended {status}: {read_node_error_text(node_locator(page, node_id))}"
         )
+    # 5. Each map's draw ended its DuckDB worker, at most four alive at once.
+    _assert_duckdb_workers(page, workers, 0, record_property, "Run All")
 
     # 1. The parks, the marked parts and the levers.
     assert len(_rows(page, "park-shade-parks")) == PARKS
@@ -402,3 +488,16 @@ def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(
     assert sorted(n for n, node in nodes.items() if node["type"] == MAP_EDITS_TYPE) == [
         "park-shade-capped-lever", "park-shade-removed-lever",
     ], "the what-ifs' levers are not the dataflow's Map Editor nodes"
+
+    # 5. Opened again, the ten maps draw from the outputs the run kept, each
+    # on a DuckDB worker of its own while it draws, under the same bound.
+    save_dataflow(page)
+    since = workers.mark()
+    page.reload()
+    require_owner_view(page)
+    for node_id in nodes:
+        node_locator(page, node_id).wait_for(state="attached", timeout=45000)
+    for map_id in maps:
+        frame_nodes(page, [map_id])
+        assert_autark_map_drawn(page, map_id, timeout=180000)
+    _assert_duckdb_workers(page, workers, since, record_property, "opened again")
