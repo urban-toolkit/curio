@@ -74,10 +74,10 @@ function givePlaceBack(): void {
 
 /**
  * How long a database's end may take before its place is given back all the
- * same, in milliseconds. autk-db's `destroy()` waits for its connection to
- * close, and DuckDB-Wasm drops what it was asked with no answer once its
- * worker failed, so such an end never settles: at this limit its DuckDB-Wasm
- * worker is ended directly.
+ * same, in milliseconds. autk-db's `destroy()` waits for a start under way and
+ * for its connection to close, and a DuckDB-Wasm worker that hangs or failed
+ * may answer neither, so such an end never settles: at this limit its
+ * DuckDB-Wasm worker, once autk-db holds one, is ended directly.
  */
 export const AUTK_DB_END_LIMIT_MS = 10_000;
 
@@ -135,8 +135,8 @@ function wordsOf(event: Event): string {
 /**
  * Listen for the `error` event of the worker *database*'s DuckDB-Wasm runs in,
  * read once its `init()` has ended: autk-db holds its DuckDB-Wasm database
- * only from then on. DuckDB-Wasm drops what it was asked with no answer once
- * its worker failed, so an await on the database would never settle. The
+ * only from then on. A DuckDB-Wasm worker that failed may answer nothing it
+ * is asked from then on, so an await on the database might never settle. The
  * database then ends as an end that is stuck ends, its worker ended directly
  * and its place given back at once, and each await raced with it
  * (`whileItsWorkerLives`) fails in the event's words.
@@ -166,12 +166,67 @@ function failureOf(database: unknown): Promise<never> | undefined {
 /**
  * *work*, an await on *database*, a database `newAutkDb` made, which fails as
  * soon as the database's DuckDB-Wasm worker fails, in the words of its
- * `error` event, rather than wait for ever: DuckDB-Wasm drops what it was
- * asked once its worker failed.
+ * `error` event, rather than wait for ever: a DuckDB-Wasm worker that failed
+ * may answer nothing it is asked from then on.
  */
 export function whileItsWorkerLives<T>(database: unknown, work: Promise<T>): Promise<T> {
     const failure = failureOf(database);
     return failure ? Promise.race([work, failure]) : work;
+}
+
+// The mark DuckDB-Wasm's `AsyncDuckDB` carries once its `onError` fails what
+// its worker owed (`failOwedRequestsOnError`), which makes it so once.
+const FAILS_OWED_REQUESTS = Symbol.for('curio.autkDb.failsOwedRequestsOnError');
+// DuckDB-Wasm loaded to make it so, once, as the page makes its first
+// database (`failWhatFailedWorkersOwe`).
+let failingOwedRequests: Promise<void> | null = null;
+
+/**
+ * *AsyncDuckDB*, DuckDB-Wasm's database class, made to fail each request its
+ * worker still owes, in the words of the worker's `error` event, before its
+ * own `onError` drops them unanswered. It reads two fields DuckDB-Wasm does
+ * not publish: the requests waiting (`_pendingRequests`) and how each fails
+ * (`promiseRejecter`). While either is not as it reads them, DuckDB-Wasm's
+ * own `onError` alone runs, as it did before, and a guard of
+ * autkDuckdbWorkers.test.tsx fails.
+ */
+function failOwedRequestsOnError(AsyncDuckDB: unknown): void {
+    const prototype = (AsyncDuckDB as { prototype?: Record<PropertyKey, unknown> } | null | undefined)?.prototype;
+    const dropsThem = prototype?.onError;
+    if (prototype == null || typeof dropsThem !== 'function' || prototype[FAILS_OWED_REQUESTS]) return;
+    prototype.onError = function onError(this: { _pendingRequests?: unknown }, event: Event): unknown {
+        const owed = this._pendingRequests;
+        const requests: Array<{ promiseRejecter?: unknown } | null> = owed instanceof Map ? [...owed.values()] : [];
+        if (requests.every((request) => typeof request?.promiseRejecter === 'function')) {
+            for (const request of requests) {
+                (request as { promiseRejecter: (err: Error) => void }).promiseRejecter(new Error(wordsOf(event)));
+            }
+        }
+        return dropsThem.call(this, event);
+    };
+    Object.defineProperty(prototype, FAILS_OWED_REQUESTS, { value: true });
+}
+
+/**
+ * Make DuckDB-Wasm's databases fail what their worker owed once it fails
+ * (`failOwedRequestsOnError`), before the page makes its first: DuckDB-Wasm
+ * binds its `onError` as each is made. A database whose worker fails while it
+ * starts, before autk-db holds the DuckDB-Wasm database (`heedItsWorker`),
+ * then fails its `init()` in the worker's words, and `newAutkDb` ends it and
+ * gives its place back. Never rejects.
+ */
+function failWhatFailedWorkersOwe(): Promise<void> {
+    // DuckDB-Wasm's browser build reads the page's `Worker` as it loads: a
+    // page with none, as jsdom's, starts no DuckDB-Wasm worker to fail.
+    if (typeof Worker !== 'function') return Promise.resolve();
+    failingOwedRequests ??= import('@duckdb/duckdb-wasm')
+        .then(({ AsyncDuckDB }) => failOwedRequestsOnError(AsyncDuckDB))
+        .catch(() => {
+            // DuckDB-Wasm did not load, or would not be made so: the next
+            // database asks again.
+            failingOwedRequests = null;
+        });
+    return failingOwedRequests;
 }
 
 /**
@@ -234,19 +289,37 @@ export function closeAutkDb(autkDb: unknown): void {
 }
 
 /**
+ * *work*, which fails with `RunCancelled` as soon as *signal*, its run's,
+ * aborts, rather than wait for it: *work* goes on, and how it ends then is
+ * let go.
+ */
+function whileItsRunLasts<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return work;
+    return new Promise<T>((resolve, reject) => {
+        const gone = () => reject(new RunCancelled());
+        signal.addEventListener('abort', gone, { once: true });
+        work.then(resolve, reject).finally(() => signal.removeEventListener('abort', gone));
+        if (signal.aborted) gone();
+    });
+}
+
+/**
  * A fresh autk-db database, as autk-grammar's data adapter makes its own,
  * once the page has a place for it (`MOST_AUTK_DBS`), or in the place its
  * run already holds, with *held* (`RunDatabase.waitForPlace`). One whose
- * `init()` fails, as when its worker cannot fetch the spatial extension, is
+ * `init()` fails, as when its worker cannot fetch the spatial extension, or
+ * its DuckDB-Wasm worker fails as it starts (`failWhatFailedWorkersOwe`), is
  * ended and gives its place back before the failure is passed on. When
  * *signal*, its run's, aborts first, the ask leaves the line, or the database
- * it was given is ended at once, and it fails with `RunCancelled`. With
- * *held*, the place its run holds is given back when *signal* aborts before
- * the database is made, and when autk-db fails to import. Once its `init()`
- * has ended, a failure of its DuckDB-Wasm worker ends it and gives its place
- * back at once (`heedItsWorker`).
+ * it was given is ended at once, while it starts too, and it fails with
+ * `RunCancelled`: a start that hangs gives its place back at the end's limit
+ * (`AUTK_DB_END_LIMIT_MS`). With *held*, the place its run holds is given
+ * back when *signal* aborts before the database is made, and when autk-db
+ * fails to import. Once its `init()` has ended, a failure of its DuckDB-Wasm
+ * worker ends it and gives its place back at once (`heedItsWorker`).
  */
 export async function newAutkDb(signal?: AbortSignal, held = false): Promise<any> {
+    await failWhatFailedWorkersOwe();
     const { AutkDb } = await import('@urban-toolkit/autk-db').catch((err: unknown) => {
         // The place held for the database is free again.
         if (held) givePlaceBack();
@@ -266,8 +339,15 @@ export async function newAutkDb(signal?: AbortSignal, held = false): Promise<any
     }
     placed.add(db);
     try {
-        await db.init();
+        await whileItsRunLasts(db.init(), signal);
     } catch (err) {
+        // A run gone while its database starts ends that database at once.
+        // autk-db's `destroy()` waits for the start, so its place comes back
+        // as the start settles, or at the end's limit when it hangs.
+        if (signal?.aborted) {
+            closeAutkDb(db);
+            throw new RunCancelled();
+        }
         await endAutkDb(db);
         throw err;
     }
