@@ -1847,7 +1847,6 @@ export const useAutkGrammarBehavior = (
                         }
                         void drawn.then((order) => {
                             // A view drawn again since shows none of this selection.
-                            if (grammarRef.current !== grammar) return;
                             sendInteraction(selection, layerRef, view, order ?? loaded);
                         });
                     };
