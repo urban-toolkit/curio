@@ -2203,7 +2203,12 @@ jobs:
             "$tests/test_spill_leftovers.py::test_by_path_a_link_or_a_junction_in_a_spill_folder_goes_as_itself" \
             "$tests/test_spill_leftovers.py::test_by_path_a_file_something_still_holds_stays_counted_and_the_start_goes_on" \
             "$tests/test_duckdb_spill_folders.py::test_with_isolation_off_the_sandboxs_start_removes_the_spill_folders_processes_that_ended_left" \
-            "$tests/test_duckdb_spill_folders.py::test_with_isolation_off_the_sandbox_serves_where_its_data_folder_cannot_be_made"
+            "$tests/test_duckdb_spill_folders.py::test_with_isolation_off_the_sandbox_serves_where_its_data_folder_cannot_be_made" \
+            "$tests/test_rasters.py::test_as_on_windows_a_whole_geotiff_a_node_returns_passes_the_stores_check" \
+            "$tests/test_rasters.py::test_as_on_windows_copy_raster_writes_a_geotiff_whole" \
+            "$tests/test_rasters.py::test_as_on_windows_new_geotiff_writes_a_geotiff_whole" \
+            "$tests/test_rasters.py::test_as_on_windows_a_geotiff_cut_so_its_block_ends_past_the_file_is_refused" \
+            "$tests/test_rasters.py::test_as_on_windows_a_write_left_cut_short_fails_in_words_and_leaves_no_file"
 
       - name: 📤 Upload the results for the CI report
         if: always()
