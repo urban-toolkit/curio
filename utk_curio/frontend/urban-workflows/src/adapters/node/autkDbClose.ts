@@ -75,9 +75,9 @@ function givePlaceBack(): void {
 /**
  * How long a database's end may take before its place is given back all the
  * same, in milliseconds. autk-db's `destroy()` waits for a start under way and
- * for its connection to close, and a DuckDB-Wasm worker that hangs or failed
- * may answer neither, so such an end never settles: at this limit its
- * DuckDB-Wasm worker, once autk-db holds one, is ended directly.
+ * for its connection to close, and a DuckDB-Wasm worker that hangs may answer
+ * neither, so such an end never settles: at this limit its DuckDB-Wasm
+ * worker, once autk-db holds one, is ended directly.
  */
 export const AUTK_DB_END_LIMIT_MS = 10_000;
 
@@ -135,8 +135,9 @@ function wordsOf(event: Event): string {
 /**
  * Listen for the `error` event of the worker *database*'s DuckDB-Wasm runs in,
  * read once its `init()` has ended: autk-db holds its DuckDB-Wasm database
- * only from then on. A DuckDB-Wasm worker that failed may answer nothing it
- * is asked from then on, so an await on the database might never settle. The
+ * only from then on. A DuckDB-Wasm worker that failed answers nothing it is
+ * asked from then on, so an await on the database might go on with nothing,
+ * once that worker is ended (`failOwedRequestsOnError`), or never settle. The
  * database then ends as an end that is stuck ends, its worker ended directly
  * and its place given back at once, and each await raced with it
  * (`whileItsWorkerLives`) fails in the event's words.
@@ -166,8 +167,8 @@ function failureOf(database: unknown): Promise<never> | undefined {
 /**
  * *work*, an await on *database*, a database `newAutkDb` made, which fails as
  * soon as the database's DuckDB-Wasm worker fails, in the words of its
- * `error` event, rather than wait for ever: a DuckDB-Wasm worker that failed
- * may answer nothing it is asked from then on.
+ * `error` event, rather than go on with nothing or wait for ever: a
+ * DuckDB-Wasm worker that failed answers nothing it is asked from then on.
  */
 export function whileItsWorkerLives<T>(database: unknown, work: Promise<T>): Promise<T> {
     const failure = failureOf(database);
@@ -184,40 +185,52 @@ let failingOwedRequests: Promise<void> | null = null;
 /**
  * *AsyncDuckDB*, DuckDB-Wasm's database class, made to fail each request its
  * worker still owes, in the words of the worker's `error` event, before its
- * own `onError` drops them unanswered. It reads two fields DuckDB-Wasm does
- * not publish: the requests waiting (`_pendingRequests`) and how each fails
- * (`promiseRejecter`). While either is not as it reads them, DuckDB-Wasm's
- * own `onError` alone runs, as it did before, and a guard of
- * autkDuckdbWorkers.test.tsx fails.
+ * own `onError` drops them unanswered, then to end that worker, with the
+ * database's own `terminate()`. What the database is asked from then on is
+ * answered at once, with nothing: a start of autk-db's that fails asks it to
+ * close its connection first, which a failed worker would never answer. It
+ * reads two fields DuckDB-Wasm does not publish: the requests waiting
+ * (`_pendingRequests`) and how each fails (`promiseRejecter`). While either
+ * is not as it reads them, DuckDB-Wasm's own `onError` alone runs, as it did
+ * before, and a guard of autkDuckdbWorkers.test.tsx fails.
  */
 function failOwedRequestsOnError(AsyncDuckDB: unknown): void {
     const prototype = (AsyncDuckDB as { prototype?: Record<PropertyKey, unknown> } | null | undefined)?.prototype;
     const dropsThem = prototype?.onError;
     if (prototype == null || typeof dropsThem !== 'function' || prototype[FAILS_OWED_REQUESTS]) return;
-    prototype.onError = function onError(this: { _pendingRequests?: unknown }, event: Event): unknown {
+    prototype.onError = function onError(
+        this: { _pendingRequests?: unknown; terminate?: () => unknown },
+        event: Event,
+    ): unknown {
         const owed = this._pendingRequests;
         const requests: Array<{ promiseRejecter?: unknown } | null> = owed instanceof Map ? [...owed.values()] : [];
-        if (requests.every((request) => typeof request?.promiseRejecter === 'function')) {
+        const asItReadsThem = owed instanceof Map
+            && requests.every((request) => typeof request?.promiseRejecter === 'function');
+        if (asItReadsThem) {
             for (const request of requests) {
                 (request as { promiseRejecter: (err: Error) => void }).promiseRejecter(new Error(wordsOf(event)));
             }
         }
-        return dropsThem.call(this, event);
+        const dropped = dropsThem.call(this, event);
+        if (asItReadsThem) terminateWorker(this);
+        return dropped;
     };
     Object.defineProperty(prototype, FAILS_OWED_REQUESTS, { value: true });
 }
 
 /**
- * Make DuckDB-Wasm's databases fail what their worker owed once it fails
- * (`failOwedRequestsOnError`), before the page makes its first: DuckDB-Wasm
- * binds its `onError` as each is made. A database whose worker fails while it
- * starts, before autk-db holds the DuckDB-Wasm database (`heedItsWorker`),
- * then fails its `init()` in the worker's words, and `newAutkDb` ends it and
- * gives its place back. Never rejects.
+ * Make DuckDB-Wasm's databases fail what their worker owed once it fails, and
+ * end that worker (`failOwedRequestsOnError`), before the page makes its
+ * first: DuckDB-Wasm binds its `onError` as each is made. A database whose
+ * worker fails while it starts, before autk-db holds the DuckDB-Wasm database
+ * (`heedItsWorker`), then fails its `init()` in the worker's words, once it
+ * has connected too, and `newAutkDb` ends it and gives its place back. Never
+ * rejects.
  */
 function failWhatFailedWorkersOwe(): Promise<void> {
     // DuckDB-Wasm's browser build reads the page's `Worker` as it loads: a
     // page with none, as jsdom's, starts no DuckDB-Wasm worker to fail.
+    // It is autk-db's dependency, not Curio's: the one copy both import (autkDbDuckdbCopy.test.ts).
     if (typeof Worker !== 'function') return Promise.resolve();
     failingOwedRequests ??= import('@duckdb/duckdb-wasm')
         .then(({ AsyncDuckDB }) => failOwedRequestsOnError(AsyncDuckDB))
