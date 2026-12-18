@@ -11,7 +11,7 @@ import type {SidewalkBehaviorData} from './recife/runtimeTypes';
 import {Button, ui} from './recife/learning/ui';
 import binding from './binding.json';
 import {connectMap, hasMapLink} from './mapLink';
-import {defaultScore, minimumScore, preparePredictionCode, readSettings, validScore, writeSettings} from './settings';
+import {defaultScore, minimumScore, preparePredictionCode, readSettings, studioBehavior, validScore, writeSettings} from './settings';
 import {applyBuildings, connectedOrthophoto, previewBuildings} from './geoai';
 import {appearances, proposalPreview, sidewalkChanges, useMapPredictionPreview, type PreviewLayer} from './mapPreview';
 import {useMapEditContinuity} from './mapEditContinuity';
@@ -598,5 +598,5 @@ function useWestLoopStudio(data: NodeBehaviorData, state: UseNodeStateReturn): N
 
 type Host = {registerBehavior: (name: string, hook: typeof useWestLoopStudio) => void};
 (window as Window & {curio?: Host}).curio?.registerBehavior(
-  'curio.sidewalk-model-studio/recife-studio', useWestLoopStudio,
+  studioBehavior, useWestLoopStudio,
 );

@@ -7,8 +7,8 @@ import numpy as np
 from rasterio.features import shapes
 from rasterio.transform import Affine
 from rasterio.windows import Window
-from shapely import make_valid
-from shapely.geometry import shape
+from shapely import make_valid, minimum_clearance
+from shapely.geometry import MultiPolygon, shape
 
 from .geoai import (
     BUILDING_LAYER,
@@ -150,6 +150,41 @@ def _editable_layer(name, frame):
     return {"name": name, "geojson": geojson}
 
 
+def _display_polygons(frame):
+    """Repair only the editable copies that fail on the map's centimetre grid."""
+    if frame.empty:
+        return frame
+    projected = frame.geometry.to_crs("EPSG:3395")
+    rounded = projected.set_precision(0.01, mode="pointwise")
+    # A nearly touching ring can cross itself when GeoJSON coordinates are
+    # rounded in transit, even if rounding directly in metres happened to work.
+    repair = (
+        ~frame.geometry.is_valid
+        | ~projected.is_valid
+        | ~rounded.is_valid
+        | (minimum_clearance(projected.array) < 0.04)
+    )
+    if not repair.any():
+        return frame
+
+    def polygonal(geometry):
+        parts = list(_polygon_parts(geometry))
+        return parts[0] if len(parts) == 1 else MultiPolygon(parts)
+
+    repaired = projected[repair].make_valid().set_precision(0.01)
+    fixed = gpd.GeoSeries(
+        [polygonal(geometry) for geometry in repaired],
+        index=repaired.index,
+        crs=projected.crs,
+    )
+    result = frame.copy()
+    result.loc[repair, result.geometry.name] = fixed.to_crs(frame.crs)
+    collapsed = result.geometry.is_empty
+    if collapsed.any():
+        print(f"Map display omits {collapsed.sum()} polygon(s) with no remaining area on the centimetre grid.")
+    return result.loc[~collapsed]
+
+
 def _baseline_edit_layers(baseline):
     if not isinstance(baseline, dict):
         raise ValueError("Connect the Tile2Net output to Model Studio.")
@@ -169,9 +204,10 @@ def _baseline_edit_layers(baseline):
             raise ValueError(
                 f"The saved {source} layer has duplicate feature geometry and needs unique IDs."
             )
-        layers.append(
-            _editable_layer(name, frame.assign(feature_id=ids).to_crs("EPSG:4326"))
-        )
+        editable = frame.assign(feature_id=ids).to_crs("EPSG:4326")
+        if source in ("sidewalk_polygons", "crossing_polygons"):
+            editable = _display_polygons(editable)
+        layers.append(_editable_layer(name, editable))
     return layers
 
 
@@ -250,7 +286,7 @@ def _gallery_frame(layer):
         )
         return name, layer
     if not isinstance(layer, dict):
-        raise ValueError("Prediction rows needs the five Model Studio layers.")
+        raise ValueError("Prediction previews needs the five Model Studio layers.")
     name = layer.get("name") or layer.get("layerName")
     if name not in (BUILDING_LAYER, SIDEWALK_LAYER):
         return name, None

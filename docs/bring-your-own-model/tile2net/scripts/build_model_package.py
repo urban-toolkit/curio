@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import zipfile
 
@@ -26,6 +27,22 @@ def _write_model(archive, path):
             destination.write(block)
     if digest.hexdigest() != ONNX_SHA256:
         raise ValueError(f"The ONNX file does not match the validated SHA-256 ({ONNX_SHA256}).")
+
+
+def _write_prepared(archive, directories):
+    """Include only verified outputs in a private, machine-local archive."""
+    sys.path.insert(0, str(PACKAGE_ROOT / "sources"))
+    from curio_tile2net_reference.city_cache import OUTPUTS, verify
+
+    seen = set()
+    for directory in directories:
+        identifier = verify(directory)["recipe"]["imagery"]["sha256"]
+        if (len(identifier) != 64 or any(c not in "0123456789abcdef" for c in identifier)
+                or identifier in seen):
+            raise ValueError("Provide distinct prepared imagery digests.")
+        seen.add(identifier)
+        for name in ("baseline.json", "receipt.json", *OUTPUTS):
+            archive.write(directory / name, f"models/prepared/{identifier}/{name}")
 
 
 def _manifest(weights_terms):
@@ -96,6 +113,8 @@ def main():
     parser.add_argument("onnx", type=Path, help="Path to the validated Tile2Net ONNX file")
     parser.add_argument("archive", type=Path, help="Destination .curio.zip")
     parser.add_argument("--weights-terms", required=True, help="License or usage terms supplied with the weights")
+    parser.add_argument("--private-baseline", action="append", type=Path,
+                        help="Include this local extraction for offline reuse. Never share the resulting package.")
     args = parser.parse_args()
     if not args.archive.name.endswith(".curio.zip"):
         parser.error("the destination must end in .curio.zip")
@@ -103,6 +122,8 @@ def main():
         parser.error("supply the terms that apply to your copy of the weights")
     if args.archive.exists():
         parser.error("choose a new archive destination")
+    if args.private_baseline and args.archive.resolve().is_relative_to(PACKAGE_ROOT.parents[2]):
+        parser.error("Keep the model and its private baselines outside this checkout.")
 
     try:
         if args.onnx.stat().st_size != ONNX_BYTES:
@@ -118,6 +139,8 @@ def main():
                     if path.is_file() and "__pycache__" not in path.parts:
                         archive.write(path, path.relative_to(PACKAGE_ROOT).as_posix())
                 _write_model(archive, args.onnx)
+                if args.private_baseline:
+                    _write_prepared(archive, args.private_baseline)
             os.link(staged, args.archive)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")

@@ -2,9 +2,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createRequire} = require('node:module');
 const {createHash} = require('node:crypto');
+const {classification} = require('./classification.cjs');
 
 const source = __dirname;
-if (!process.argv[2] || !process.argv[3]) throw Error('Usage: node build.cjs NEW_OUTPUT_DIRECTORY EVIDENCE_DIRECTORY [CURIO_FRONTEND]');
+if (!process.argv[2] || !process.argv[3]) throw Error('Usage: node build.cjs NEW_OUTPUT_DIRECTORY EVIDENCE_DIRECTORY [CURIO_FRONTEND] [CITY]');
 const output = path.resolve(process.argv[2]);
 if (fs.existsSync(output) && fs.readdirSync(output).length) throw Error('Use a new or empty output directory.');
 const frontend = path.resolve(process.argv[4] || path.join(source, '../../../utk_curio/frontend/urban-workflows'));
@@ -36,12 +37,14 @@ for (const [id, row] of Object.entries(manifest.cases)) {
 const subset = ids => Array.isArray(ids) && new Set(ids).size === ids.length && ids.every(id => caseIds.includes(id));
 const text = field => typeof field === 'string' && field.trim().length > 0;
 const raw = fs.existsSync(path.join(evidence,'agent-report.json')) ? read('agent-report.json') : null;
+const projection = fs.existsSync(path.join(evidence,'tile-classification.json'))
+  ? classification(read('tile-classification.json'), manifest, morphology, raw, validId) : undefined;
 let report = null;
 if (raw) {
   if (raw.runId !== manifest.baselineRunId || !text(raw.status) || !subset(raw.auditIds) || !raw.auditIds.length ||
       !Array.isArray(raw.candidates) || new Set(raw.candidates.map(c => c.id)).size !== raw.candidates.length ||
       raw.candidates.some(c => !validId(c.id) || !text(c.title) || !text(c.condition) || !text(c.discrepancy)
-        || !subset(c.caseIds) || !c.caseIds.length || !Number.isInteger(c.blocks) || c.blocks < 1 || c.blocks > c.caseIds.length)) {
+        || (!projection && !subset(c.caseIds)) || !c.caseIds.length || !Number.isInteger(c.blocks) || c.blocks < 1 || c.blocks > c.caseIds.length)) {
     throw Error('Agent report requires a matching baseline, a nonempty audit subset and valid candidate support.');
   }
   for (const {comparison} of raw.candidates) {
@@ -51,9 +54,9 @@ if (raw) {
       throw Error('Invalid matched comparison counts.');
     }
   }
-  report = {runId: raw.runId, status: raw.status, auditIds: raw.auditIds,
+  report = {runId: raw.runId, status: raw.status, auditIds: raw.auditIds, tiles: projection?.rows,
     candidates: raw.candidates.map(({id,title,condition,discrepancy,caseIds,blocks,comparison}) =>
-      ({id,title,condition,discrepancy,caseIds,blocks,comparison: comparison &&
+      ({id,title,condition,discrepancy,caseIds,blocks,flaggedCaseIds: projection?.flaggedIds(id),comparison: comparison &&
         {with:comparison.with, without:comparison.without, pairs:comparison.pairs}}))};
   report.digest = createHash('sha256').update(JSON.stringify(report)).digest('hex');
 }
@@ -82,8 +85,16 @@ for (const [id, entry] of Object.entries(manifest.cases)) {
     verified.push(file);
   }
 }
+const city = process.argv[5];
+const packageManifest = require('./manifest.json');
+if (city) {
+  if (!/^[a-z][a-z0-9-]{0,61}[a-z0-9]$/.test(city)) throw Error('Invalid city ID.');
+  packageManifest.id += '.' + city;
+  packageManifest.name += ' · ' + city;
+  packageManifest.templates[0].behavior = packageManifest.id + '/review';
+}
 fs.mkdirSync(output, {recursive: true});
-fs.copyFileSync(path.join(source, 'manifest.json'), path.join(output, 'manifest.json'));
+fs.writeFileSync(path.join(output, 'manifest.json'), JSON.stringify(packageManifest, null, 2));
 const files = path.join(output, 'sources');
 fs.mkdirSync(path.join(files, 'evidence'), {recursive:true});
 for (const file of fs.readdirSync(path.join(source, 'sources'))) {

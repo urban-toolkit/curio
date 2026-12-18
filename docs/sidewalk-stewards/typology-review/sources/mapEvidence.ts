@@ -121,6 +121,16 @@ export function useReviewTileHighlights(mapId: string, tileIds: readonly string[
   useLayoutEffect(() => {
     if (tileIds.length === 0) return;
     const crops = tileIds.map(cropOf).filter((crop): crop is ReviewCrop => crop !== undefined);
+    if (!crops.length) return;
+    // Keep thousands of tile outlines in local metres. A north-up or rotated
+    // plan view can pan and zoom by updating a single SVG transform.
+    const {left, top} = crops[0];
+    const footprints = crops.map(crop => {
+      const x = crop.left - left + reviewInset * crop.pixelWidth;
+      const y = crop.top - top - reviewInset * crop.pixelHeight;
+      const span = tilePixels * crop.pixelWidth;
+      return `M${x},${y}h${span}v${-tilePixels * crop.pixelHeight}h${-span}Z`;
+    }).join('');
     const overlay = document.createElementNS(svgNamespace, 'svg');
     overlay.setAttribute('aria-hidden', 'true');
     overlay.setAttribute('data-typology-pcp-matches', tileIds.join(' '));
@@ -130,7 +140,7 @@ export function useReviewTileHighlights(mapId: string, tileIds: readonly string[
     outline.setAttribute('fill-opacity', '.15');
     outline.setAttribute('stroke', '#22d3ee');
     outline.setAttribute('vector-effect', 'non-scaling-stroke');
-    outline.style.filter = 'drop-shadow(0 0 1px #111827)';
+    if (crops.length < 100) outline.style.filter = 'drop-shadow(0 0 1px #111827)';
     overlay.append(outline);
     let frame = 0;
     let previous = '';
@@ -145,13 +155,24 @@ export function useReviewTileHighlights(mapId: string, tileIds: readonly string[
       const scale = canvas.getBoundingClientRect().width / width;
       if (!(width > 0 && height > 0 && scale > 0)) return;
       if (overlay.parentElement !== host) host.append(overlay);
-      const boundaries = crops.map(crop => imageTransform(map, crop, width, height, [0, 0])?.boundary ?? '').join('');
-      const key = `${width}:${height}:${scale}:${boundaries}`;
+      const [ox, oy] = map.layerManager.origin;
+      const m = map.camera.getViewProjectionMatrix();
+      const key = `${width}:${height}:${scale}:${ox}:${oy}:${Array.from(m)}`;
       if (key === previous) return;
       previous = key;
       overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
-      outline.setAttribute('d', boundaries);
-      outline.setAttribute('stroke-width', String(2 / scale));
+      if (m[3] === 0 && m[7] === 0 && m[15] > 0) {
+        const sx = width / (2 * m[15]), sy = -height / (2 * m[15]);
+        const dx = width / 2 + sx * (m[0] * (left - ox) + m[4] * (top - oy) + m[12]);
+        const dy = height / 2 + sy * (m[1] * (left - ox) + m[5] * (top - oy) + m[13]);
+        if (!outline.hasAttribute('transform')) outline.setAttribute('d', footprints);
+        outline.setAttribute('transform', `matrix(${m[0]*sx} ${m[1]*sy} ${m[4]*sx} ${m[5]*sy} ${dx} ${dy})`);
+      } else {
+        // In a tilted view perspective division varies with each corner.
+        outline.removeAttribute('transform');
+        outline.setAttribute('d', crops.map(crop => imageTransform(map, crop, width, height, [0, 0])?.boundary ?? '').join(''));
+      }
+      outline.setAttribute('stroke-width', String((crops.length < 100 ? 2 : 1) / scale));
     }
 
     frame = window.requestAnimationFrame(draw);

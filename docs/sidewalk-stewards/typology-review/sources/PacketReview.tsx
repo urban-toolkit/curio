@@ -22,6 +22,8 @@ type EvidenceCase = {
   networkFeaturesInCrop: number;
 };
 const report = frozenReport as AgentReport | null;
+export const projectedTiles = report?.tiles;
+const tileById = new Map(projectedTiles?.map(row => [row.id, row.tileId]));
 const memberships = report?.candidates.map(({title,caseIds}) => ({title, supportCaseIds: caseIds}));
 const evidence: Record<string,EvidenceCase> = provenance.cases;
 const coordinate = (pair: number[]): [number,number] => [pair[0],pair[1]];
@@ -64,7 +66,8 @@ export function PacketReview({config,data}: {config:ReviewConfig; data:NodeData}
   const [paused] = useState(() => readPause(modeKey));
   const usingEditor = useMapEditorHandoff(config.mapNodeId);
   const [candidates, setCandidates] = useState<readonly ReviewCandidate[] | null>();
-  const {tiles: pcpTiles, warning: pcpWarning} = useReviewPcp(config, data, memberships ?? candidates);
+  const {tiles: pcpTiles, warning: pcpWarning, candidateMap} =
+    useReviewPcp(config, data, memberships ?? candidates, projectedTiles);
   const [auditing,setAuditing] = useState(false);
   const visibleTiles = useMemo(() => auditing ? [] : pcpTiles, [auditing,pcpTiles]);
   // The linked graph can give away proposed membership while a case is judged.
@@ -123,7 +126,16 @@ export function PacketReview({config,data}: {config:ReviewConfig; data:NodeData}
       editorMode={usingEditor} suspended={preparedCaseSelected}
       onReturn={() => setOpen(false)} onCandidates={setCandidates} mapPick={mapPick}
       report={report} caseCount={config.packet.cases.length} onAudit={setAuditing}
+      candidateMap={candidateMap && {...candidateMap, select(index, flags) {setOpen(false); candidateMap.select(index, flags);}}}
       onSupport={id => {
+        if (!caseInfo[id]) {
+          // Only the separate audit has frozen crops. Other matches use the
+          // current map's native imagery and layers, without requesting files.
+          setOpen(false);
+          const tile = tileById.get(id);
+          if (tile) centerReviewCase(config.mapNodeId, tile);
+          return;
+        }
         centerReviewCase(config.mapNodeId,caseInfo[id].tileId);
         setOpen(true);
         setCandidateId(id);

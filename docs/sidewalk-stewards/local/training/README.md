@@ -38,4 +38,4 @@ Every route below is relative to `/api/sidewalk-learning` on the same authentica
 | `GET /jobs/<run_id>` | Poll for `running`, `done` or `error`, with result or failure details |
 | `POST /models/register` | Register a completed run in the owner's local Model Catalog |
 
-When the companion is unavailable, use the stock Model Studio and Prediction rows packages. They can apply the supported Dorchester ONNX checkpoint to the supplied raster and Tile2Net baseline and create local comparison cards without the training host.
+When the companion is unavailable, use the stock Model Studio and Prediction previews nodes. They can apply the supported Dorchester ONNX checkpoint to the supplied raster and Tile2Net baseline and create local comparison cards without the training host.

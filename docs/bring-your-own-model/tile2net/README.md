@@ -90,7 +90,16 @@ bilinear interpolation and its validity mask. It starts at the northwest
 tile of the input and runs the model on consecutive 4 × 4 blocks of
 256-pixel tiles. Imagery gaps and padding to the east and south enter
 inference as black. The output rasters mark those pixels as nodata.
-A run can use up to 48 stitched windows.
+The standalone `run_tile2net` example allows up to 48 stitched windows.
+
+The [two city workflows](../../sidewalk-stewards/examples/CITIES.md) use
+`run_city_tile2net` for up to 16 batches of 48 windows. The batches share
+one grid and a single network construction step. Only cells with imagery
+appear in their coverage tables. For long runs, prepare the baseline locally
+and pass `--private-baseline` to the archive builder once per extraction.
+An archive containing prepared results checks the model digest, raster
+pixels, mask, spatial metadata and output checksums before reuse. A mismatch
+stops the node. Keep these archives and their checkpoints private.
 
 A window with more than 25% black pixels keeps its valid mask predictions
 and is skipped for vectorization, following Tile2Net's geometry filter.

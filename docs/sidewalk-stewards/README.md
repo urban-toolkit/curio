@@ -15,6 +15,8 @@ python -B docs/sidewalk-stewards/build_demo.py "$work/demo"
 
 Open the [walkthrough](examples/README.md) and import the four archives and [example dataflow](examples/synthetic.trill.json) from the resulting directory. The drawing and example baseline replace the two input nodes in the production flow. The remaining eight nodes have the same responsibilities. The example contains two fabricated proposals and a frozen four-case review packet. It exercises the interface without downloading models. Completed user reviews and city imagery are excluded.
 
+For the interactive integration, open one of the [two city workflows](examples/CITIES.md) in its own project. [Chicago West Loop](examples/cities/chicago-west-loop.trill.json) and [Dorchester](examples/cities/dorchester.trill.json) share the same layout, ten nodes and sixteen connections. Each uses its own local imagery and Studio packages. Full-area extraction and condition matching cover the available imagery. Typology Studio draws a smaller discovery sample and presents six human spot checks per area.
+
 ## How the nodes work together
 
 Use **Built-in** for Map Editor, Autark and Simple View. Open **Node Catalog** for Model Studio, Typology Studio and Street View Panorama. **Model Catalog** holds the trained models, including GeoAI buildings in the interactive setup.

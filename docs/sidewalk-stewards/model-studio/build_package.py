@@ -87,9 +87,16 @@ def write_geoai(archive, weights):
             raise ValueError("Wrong GeoAI export digest.")
 
 
-def interactive(stage, manifest, options):
+def interactive(stage, manifest, options, module):
     binding = binding_for(options.binding)
     extra = json.loads((ROOT / "interactive.json").read_text())
+    city = getattr(options, "city", None)
+    if city:
+        if options.tile not in binding["coveredTiles"]:
+            raise ValueError("The initial city tile must be covered by this binding.")
+        manifest["id"] += "." + city
+        manifest["name"] += " · " + city
+        extra["template"]["behavior"] = manifest["id"] + "/recife-studio"
     # Live previews use the built-in computation and Simple View. The stock
     # two-input rows template would add an unrelated item to this palette.
     manifest["templates"] = [
@@ -104,7 +111,10 @@ def interactive(stage, manifest, options):
         dst = stage / file.relative_to(ROOT)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(file, dst)
-    (studio / "binding.json").write_text(json.dumps(binding, indent=2))
+    (studio / "binding.json").write_text(
+        json.dumps(dict(binding, moduleName=module.name), indent=2)
+    )
+    (stage / "manifest.json").write_text(json.dumps(manifest, indent=2))
     subprocess.run(
         [
             "node",
@@ -133,6 +143,13 @@ def build(options):
             raise ValueError(f"Choose a new .curio.zip path for {path}.")
     if options.geoai and options.stewards:
         raise ValueError("Choose --stewards or the optional interactive build.")
+    city = getattr(options, "city", None)
+    module = MODULE
+    if city:
+        if not options.geoai or not re.fullmatch(r"[a-z][a-z0-9-]{0,61}[a-z0-9]", city):
+            raise ValueError("Use a valid city ID with the interactive Studio build.")
+        # Curio checks for duplicate Python module names across the whole catalog.
+        module = MODULE.with_name("sidewalk_studio_" + city.replace("-", "_"))
     if not bool(options.geoai) == bool(options.binding) == bool(options.curio):
         raise ValueError(
             "The interactive build needs --geoai, --binding and --curio together."
@@ -141,9 +158,9 @@ def build(options):
         raise ValueError("Invalid z19 tile. Use x_y.")
     with TemporaryDirectory(prefix="studio-", dir=output.parent) as temp:
         stage = Path(temp) / "package"
-        (stage / MODULE).mkdir(parents=True)
+        (stage / module).mkdir(parents=True)
         manifest = json.loads((ROOT / "manifest.json").read_text())
-        aliases = interactive(stage, manifest, options) if options.geoai else {}
+        aliases = interactive(stage, manifest, options, module) if options.geoai else {}
         if options.stewards or options.geoai:
             manifest["dependencies"]["python"]["onnxruntime"] = ">=1.17"
         suffix = (
@@ -151,17 +168,20 @@ def build(options):
         )
         source = (ROOT / f"sources/model-studio{suffix}.py").read_text()
         (stage / "sources/model-studio.py").write_text(
-            source.replace('"262144_262143"', json.dumps(options.tile))
+            source.replace('"262144_262143"', json.dumps(options.tile)).replace(
+                MODULE.name, module.name
+            )
         )
-        shutil.copyfile(ROOT / MODULE / "__init__.py", stage / MODULE / "__init__.py")
-        (stage / MODULE / "geoai.py").write_text(
+        shutil.copyfile(ROOT / MODULE / "__init__.py", stage / module / "__init__.py")
+        (stage / module / "geoai.py").write_text(
             (ROOT / MODULE / "geoai.py")
             .read_text()
             .replace("PILOT_TILES = {}", f"PILOT_TILES = {aliases!r}")
         )
         if not options.geoai:
             shutil.copyfile(
-                ROOT / "sources/prediction-rows.py", stage / "sources/prediction-rows.py"
+                ROOT / "sources/prediction-rows.py",
+                stage / "sources/prediction-rows.py",
             )
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2))
         archive = Path(temp) / "studio.zip"
@@ -187,6 +207,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--stewards", action="store_true")
+    parser.add_argument("--city", help="Scope this private Studio to a city example.")
     parser.add_argument("--tile", default="262144_262143")
     parser.add_argument(
         "--geoai-output",

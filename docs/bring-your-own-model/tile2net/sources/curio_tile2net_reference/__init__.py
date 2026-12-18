@@ -9,19 +9,41 @@ from importlib.metadata import version
 from .segmentation import segment
 from .topology import MIN_EDGE_LENGTH_M, TOPOLOGY_COMMIT, build_geometry
 
-__all__ = ["run_tile2net"]
+__all__ = ["run_tile2net", "run_city_tile2net"]
 
 
 def run_tile2net(orthophoto, model, output_file):
     """Return Tile2Net masks, confidence, sidewalk and crossing polygons, pedestrian lines and run provenance from an RGB GeoTIFF."""
+    return _assemble(segment(orthophoto, model, output_file))
+
+
+def run_city_tile2net(orthophoto, model, output_file, *, checkpoints=None):
+    """Process a city in batches, or restore its verified local baseline from the installed model package.
+
+    Only the local preparation script sets a private directory for resumable checkpoints.
+    """
+    from pathlib import Path
+    from .city_cache import restore
+
+    path = Path(getattr(model, "path", model))
+    if checkpoints is None:
+        prepared = path.parent / "prepared"
+        if prepared.is_dir():
+            return restore(prepared, orthophoto, path, output_file)
+    else:
+        checkpoints = Path(checkpoints)
+        checkpoints.mkdir(parents=True, exist_ok=True)
+    return _assemble(segment(orthophoto, model, output_file, city=True, checkpoints=checkpoints))
+
+
+def _assemble(result):
     import pandas as pd
     import rasterio
     import shapely
 
-    result = segment(orthophoto, model, output_file)
     with rasterio.open(result.classes_path) as classes:
         geometry = build_geometry(
-            classes.read(1), classes.transform, classes.crs, skipped_contexts=result.skipped_contexts,
+            classes, classes.transform, classes.crs, skipped_contexts=result.skipped_contexts,
         )
 
     # Match Autark's default workspace grid before loading the display layer.

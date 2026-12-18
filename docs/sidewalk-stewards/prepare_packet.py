@@ -16,7 +16,7 @@ from rasterio.windows import Window
 from rasterio.warp import transform_bounds
 from shapely.geometry import box
 
-from workflow import ROOT
+from workflow import ROOT, baseline_plot
 
 sys.path.insert(0, str(ROOT.parent / "bring-your-own-model/tile2net/sources"))
 from curio_tile2net_reference import run_tile2net
@@ -44,7 +44,7 @@ def cases_from(plan):
         ):
             raise ValueError("Use interior z19 x_y tile IDs.")
         if len(row["anchorPixel"]) != 2 or not all(
-            type(p) == int and 128 <= p < 384 for p in row["anchorPixel"]
+            type(p) is int and 128 <= p < 384 for p in row["anchorPixel"]
         ):
             raise ValueError(
                 "Lock a point in the central 256 pixels of the 512-pixel crop."
@@ -138,80 +138,85 @@ def prepare(image, model, plan, out):
         row = result["provenance"].iloc[0]
         recipe = json.loads(row.recipe)
         baseline = {"run_id": row.run_id, "recipe": recipe}
-        save(out / "baseline.json", baseline)
-        grid = recipe["grid"]["tile_bounds"]
-        lines = result["pedestrian_network_map"].to_crs(aerial.crs)
-        archived = {}
-        measurements = []
-        for case in cases:
-            archived[case["id"]] = draw_case(
-                out,
-                case,
-                aerial,
-                classes,
-                lines,
-                grid[:2],
-                recipe["imagery"]["rgb_bands"],
-            )
-            x, y = map(int, case["tileId"].split("_"))
-            window = Window((x - grid[0]) * 256, (y - grid[1]) * 256, 256, 256)
-            pixels = confidence.read(1, window=window, masked=True).compressed()
-            if pixels.size != 65536:
-                raise ValueError("Confidence must cover the whole focal tile.")
-            measurements.append(
-                {
-                    "caseId": case["id"],
-                    "tileId": case["tileId"],
-                    "contextId": f"19/{x}/{y}",
-                    "confidenceValidPixels": 65536,
-                    "uncertainPixels": int(np.count_nonzero(pixels < 200)),
-                    "sidewalkPixels": int(
-                        np.count_nonzero(classes.read(1, window=window) == 0)
-                    ),
-                }
-            )
-        save(
-            out / "baseline-metrics.json",
+        write_evidence(
+            out,
+            plan,
+            cases,
+            aerial,
+            classes,
+            confidence,
+            result["pedestrian_network_map"],
+            baseline,
+        )
+
+
+def write_evidence(out, plan, cases, aerial, classes, confidence, network, baseline):
+    """Draw the sampled review cases from one verified baseline."""
+    recipe = baseline["recipe"]
+    save(out / "baseline.json", baseline)
+    grid = recipe["grid"]["tile_bounds"]
+    lines = network.to_crs(aerial.crs)
+    archived = {}
+    measurements = []
+    for case in cases:
+        archived[case["id"]] = draw_case(
+            out,
+            case,
+            aerial,
+            classes,
+            lines,
+            grid[:2],
+            recipe["imagery"]["rgb_bands"],
+        )
+        x, y = map(int, case["tileId"].split("_"))
+        window = Window((x - grid[0]) * 256, (y - grid[1]) * 256, 256, 256)
+        pixels = confidence.read(1, window=window, masked=True).compressed()
+        if pixels.size != 65536:
+            raise ValueError("Confidence must cover the whole focal tile.")
+        measurements.append(
             {
+                "caseId": case["id"],
+                "tileId": case["tileId"],
+                "contextId": f"19/{x}/{y}",
+                "confidenceValidPixels": 65536,
+                "uncertainPixels": int(np.count_nonzero(pixels < 200)),
+                "sidewalkPixels": int(
+                    np.count_nonzero(classes.read(1, window=window) == 0)
+                ),
+            }
+        )
+    save(
+        out / "baseline-metrics.json",
+        {
+            "packet": plan["packet"],
+            "baselineRunId": baseline["run_id"],
+            "method": {"confidenceMaximumByteExclusive": 200, "baselineOnly": True},
+            "cases": measurements,
+        },
+    )
+    save(
+        out / "candidate-provenance.json",
+        {
+            "packet": plan["packet"],
+            "baselineRunId": baseline["run_id"],
+            "cases": archived,
+        },
+    )
+    save(
+        out / "review-config.json",
+        {
+            "mapNodeId": "inspect-network",
+            "pcpNodeId": "west-loop-typology-pcp",
+            "mapLayer": "coverage",
+            "selectionField": "tile_id",
+            "expectedRunId": baseline["run_id"],
+            "packet": {
                 "packet": plan["packet"],
-                "baselineRunId": row.run_id,
-                "method": {"confidenceMaximumByteExclusive": 200, "baselineOnly": True},
-                "cases": measurements,
+                "cases": [{"id": c["id"], "tileId": c["tileId"]} for c in cases],
             },
-        )
-        save(
-            out / "candidate-provenance.json",
-            {"packet": plan["packet"], "baselineRunId": row.run_id, "cases": archived},
-        )
-        save(
-            out / "review-config.json",
-            {
-                "mapNodeId": "inspect-network",
-                "pcpNodeId": "west-loop-typology-pcp",
-                "mapLayer": "coverage",
-                "selectionField": "tile_id",
-                "expectedRunId": row.run_id,
-                "packet": {
-                    "packet": plan["packet"],
-                    "cases": [{"id": c["id"], "tileId": c["tileId"]} for c in cases],
-                },
-            },
-        )
-        save(
-            out / "pcp.json",
-            {
-                "plot": {
-                    "dataRef": "west_loop_typology_metrics",
-                    "mark": "parallel-coordinates",
-                    "axis": ["Sidewalk pixels", "Uncertain pixels"],
-                    "title": "Tile2Net counts · Candidate membership (0/1)",
-                    "width": 800,
-                    "events": ["brushY"],
-                    "selectFields": ["case_id"],
-                    "margins": {"left": 96, "right": 96, "top": 75, "bottom": 36},
-                }
-            },
-        )
+        },
+    )
+    save(out / "pcp.json", {"plot": baseline_plot()})
 
 
 if __name__ == "__main__":

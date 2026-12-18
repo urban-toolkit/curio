@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
 import json
+from itertools import batched, product
 import math
 from pathlib import Path
 
@@ -34,6 +35,7 @@ WORLD_HALF_WIDTH = math.pi * 6378137.0
 TILE_SPAN = 2 * WORLD_HALF_WIDTH / 2**ZOOM
 PIXEL_SPAN = TILE_SPAN / TILE_PIXELS
 MAX_CONTEXTS = 48
+MAX_CITY_BATCHES = 16
 MAX_SOURCE_WINDOW_PIXELS = 16_000_000
 MAX_BLACK_FRACTION = 0.25
 
@@ -47,16 +49,20 @@ class _Segmentation:
     skipped_contexts: tuple[tuple[int, int], ...]
 
 
-def _cpu_session(model_path):
-    import onnxruntime as ort
-
+def _verified_model(model_path):
     path = Path(model_path)
     if not path.is_file() or path.stat().st_size != MODEL_BYTES:
         raise ValueError("Install the pinned Tile2Net ONNX model before running this node.")
     with path.open("rb") as stream:
         if file_digest(stream, "sha256").hexdigest() != MODEL_SHA256:
             raise ValueError("The installed Tile2Net ONNX model does not match the pinned checksum.")
+    return path
 
+
+def _cpu_session(model_path):
+    import onnxruntime as ort
+
+    path = _verified_model(model_path)
     ort.disable_telemetry_events()
     options = ort.SessionOptions()
     options.intra_op_num_threads = 4
@@ -89,7 +95,7 @@ def _rgb_bands(src):
     return bands
 
 
-def _tile_plan(src):
+def _tile_plan(src, *, city=False):
     try:
         west, south, east, north = transform_bounds(src.crs, GRID_CRS, *src.bounds, densify_pts=21)
     except RasterioError as error:
@@ -111,7 +117,9 @@ def _tile_plan(src):
     if x1 <= x0 or y1 <= y0:
         raise ValueError("The selected area contains no Tile2Net tiles.")
     contexts = math.ceil((x1 - x0) / STITCH_STEP) * math.ceil((y1 - y0) / STITCH_STEP)
-    if contexts > MAX_CONTEXTS:
+    if city and contexts > MAX_CITY_BATCHES * MAX_CONTEXTS:
+        raise ValueError(f"The city workflow supports up to {MAX_CITY_BATCHES} batches of {MAX_CONTEXTS} windows.")
+    if not city and contexts > MAX_CONTEXTS:
         raise ValueError(f"The selected area needs {contexts:,} Tile2Net inference windows. "
                          f"Load an orthophoto covering up to {MAX_CONTEXTS} windows for this run.")
     return x0, y0, x1, y1
@@ -221,7 +229,7 @@ def _source_provenance(src, bands):
     return metadata
 
 
-def segment(orthophoto, model_path, output_file):
+def segment(orthophoto, model_path, output_file, *, city=False, checkpoints=None):
     """Write stitched Tile2Net class and confidence rasters and return their tile index.
 
     Accepts an open 8-bit RGB GeoTIFF from Curio's Data Loading node and the
@@ -229,7 +237,7 @@ def segment(orthophoto, model_path, output_file):
     Requests output paths through the provided Curio output-file function.
     """
     bands = _rgb_bands(orthophoto)
-    x0, y0, x1, y1 = _tile_plan(orthophoto)
+    x0, y0, x1, y1 = _tile_plan(orthophoto, city=city)
     padded_x1 = x0 + math.ceil((x1 - x0) / STITCH_STEP) * STITCH_STEP
     padded_y1 = y0 + math.ceil((y1 - y0) / STITCH_STEP) * STITCH_STEP
     transform = from_origin(
@@ -252,8 +260,11 @@ def segment(orthophoto, model_path, output_file):
           rasterio.open(confidence_path, "w", **profile, nodata=CONFIDENCE_NODATA) as confidence_raster):
         class_raster.update_tags(class_names=json.dumps(dict(enumerate(CLASSES))))
         confidence_raster.update_tags(confidence="floor(255 * maximum class softmax probability)", scale="1/255")
-        for x in range(x0, x1, STITCH_STEP):
-            for y in range(y0, y1, STITCH_STEP):
+        contexts = product(range(x0, x1, STITCH_STEP), range(y0, y1, STITCH_STEP))
+        for batch_number, batch in enumerate(batched(contexts, MAX_CONTEXTS), start=1):
+            if city:
+                print(f"Tile2Net batch {batch_number} ({len(batch)} windows)", flush=True)
+            for x, y in batch:
                 left, top = (x - x0) * TILE_PIXELS, (y - y0) * TILE_PIXELS
                 window = Window(left, top, CONTEXT_PIXELS, CONTEXT_PIXELS)
                 columns, rows = min(STITCH_STEP, x1 - x), min(STITCH_STEP, y1 - y)
@@ -267,7 +278,12 @@ def segment(orthophoto, model_path, output_file):
                 if valid.any():
                     if session is None:
                         session = _cpu_session(getattr(model_path, "path", model_path))
-                    classes, confidence = _predict(session, rgb, valid)
+                    if checkpoints is None:
+                        classes, confidence = _predict(session, rgb, valid)
+                    else:
+                        classes, confidence = _checkpoint(
+                            checkpoints / f"{left}-{top}.npz", session, rgb, valid
+                        )
                 else:
                     classes = np.full(valid.shape, CLASS_NODATA, dtype=np.uint8)
                     confidence = np.full(valid.shape, CONFIDENCE_NODATA, dtype=np.uint8)
@@ -280,6 +296,8 @@ def segment(orthophoto, model_path, output_file):
                         tile_window = Window(left + local_left, top + local_top, TILE_PIXELS, TILE_PIXELS)
                         pixels = np.s_[local_top:local_top + TILE_PIXELS, local_left:local_left + TILE_PIXELS]
                         tile_x, tile_y = x + column, y + row
+                        if city and not valid[pixels].any():
+                            continue
                         records.append({
                             "tile_id": f"{ZOOM}/{tile_x}/{tile_y}", "tile_x": tile_x, "tile_y": tile_y,
                             "zoom": ZOOM, "coverage_fraction": float(valid[pixels].mean()),
@@ -324,3 +342,28 @@ def segment(orthophoto, model_path, output_file):
         classes_path, confidence_path, gpd.GeoDataFrame(records, crs=GRID_CRS), provenance,
         tuple(skipped_contexts),
     )
+
+
+def _checkpoint(path, session, rgb, valid):
+    """Reuse a completed local window only for identical model, input and output bytes."""
+    key = sha256(MODEL_SHA256.encode())
+    key.update(rgb.tobytes())
+    key.update(valid.tobytes())
+
+    def digest(labels, scores):
+        h = key.copy()
+        h.update(labels.tobytes())
+        h.update(scores.tobytes())
+        return h.hexdigest()
+
+    if path.is_file():
+        with np.load(path, allow_pickle=False) as data:
+            labels, scores = data["classes"], data["confidence"]
+            if (all(arr.shape == valid.shape and arr.dtype == np.uint8 for arr in (labels, scores))
+                    and data["checksum"].item() == digest(labels, scores)):
+                return labels, scores
+    labels, scores = _predict(session, rgb, valid)
+    staging = path.with_suffix(".tmp.npz")
+    np.savez(staging, classes=labels, confidence=scores, checksum=digest(labels, scores))
+    staging.replace(path)
+    return labels, scores

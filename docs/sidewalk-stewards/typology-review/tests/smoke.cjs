@@ -83,6 +83,31 @@ async function test() {
   for (const element of [plot, axis, canvas]) {
     assert.notEqual(win.getComputedStyle(element).visibility, 'hidden');
   }
+  // City templates must only resolve against their own local area and run.
+  const {packet: ignored, expectedRunId: ignoredRun, ...reference} = config;
+  data.input = json('baseline.json');
+  for (const bad of [
+    {...reference, localTileBounds: [158633, 194017, 158663, 194037]},
+    {...config, localTileBounds: [262142, 262141, 262149, 262148]},
+  ]) {
+    state.code = JSON.stringify(bad);
+    root.render(win.React.createElement(App, {key:state.code}));
+    await wait();
+    assert.match(main.textContent, /matching this workflow and area/);
+  }
+  state.code = JSON.stringify({...reference, localTileBounds: [262142, 262141, 262149, 262148]});
+  data.input = {provenance:{run_id:'b'.repeat(64)}};
+  root.render(win.React.createElement(App,{key:'local-wrong-run'}));
+  await wait();
+  assert.match(main.textContent, /different Tile2Net run/);
+  output = undefined;
+  data.input = json('baseline.json');
+  root.render(win.React.createElement(App,{key:'local'}));
+  for (let n=0; n<30 && !output; n++) await wait();
+  assert.equal(output?.data.features.length, 4);
+  assert.ok(saved.plot.axis.includes('Driveway gap'));
+  assert.ok(saved.plot.axis.includes('Plaza'));
+  assert.ok(!saved.plot.axis.includes('Sidewalk pixels'));
   console.log('Typology Studio smoke passed. Four measured cases, linked PCP click and keyboard, two-case audit.');
 }
 test().catch(e=>{console.error(e); process.exitCode=1;}).finally(()=>{root.unmount(); win.close();});

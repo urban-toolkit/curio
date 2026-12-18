@@ -20,11 +20,12 @@ def build_geometry(classes, transform, crs, *, skipped_contexts=()):
     import pandas as pd
     from pyproj import Geod
     from rasterio.crs import CRS
+    from rasterio.windows import Window
 
     from .pednet.network import PedNet
     from .pednet.raster import empty_polygons, map_features, save_ntw_polygons
 
-    if classes.ndim != 2 or not classes.size or any(size % CONTEXT_PIXELS for size in classes.shape):
+    if len(classes.shape) != 2 or any(size <= 0 or size % CONTEXT_PIXELS for size in classes.shape):
         raise ValueError("Tile2Net geometry requires a nonempty class raster of whole stitched contexts.")
     if crs is None or CRS.from_user_input(crs) != CRS.from_string(GRID_CRS):
         raise ValueError("Tile2Net geometry requires the EPSG:3857 inference grid.")
@@ -45,7 +46,10 @@ def build_geometry(classes, transform, crs, *, skipped_contexts=()):
         for row, pixel_y in enumerate(range(0, height, CONTEXT_PIXELS)):
             if (pixel_x, pixel_y) in skipped:
                 continue
-            context = classes[pixel_y:pixel_y + CONTEXT_PIXELS, pixel_x:pixel_x + CONTEXT_PIXELS]
+            if hasattr(classes, "read"):
+                context = classes.read(1, window=Window(pixel_x, pixel_y, CONTEXT_PIXELS, CONTEXT_PIXELS))
+            else:
+                context = classes[pixel_y:pixel_y + CONTEXT_PIXELS, pixel_x:pixel_x + CONTEXT_PIXELS]
             polygons = map_features(context, x0 + col * STITCH_STEP, y0 + row * STITCH_STEP, ZOOM, STITCH_STEP)
             if not polygons.empty:
                 layers.append(polygons)

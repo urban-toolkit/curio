@@ -1,4 +1,4 @@
-import {AgentCandidates, type AgentReport} from './AgentCandidates';
+import {AgentCandidates, type AgentReport, type CandidateMap} from './AgentCandidates';
 import React, {useLayoutEffect, useEffect, useRef, useState} from 'react';
 import {centerReviewCase, useMapEvidence} from './mapEvidence';
 import {ReviewCaseGrid} from './ReviewCaseGrid';
@@ -35,7 +35,7 @@ function sameLockedReview(before: ReviewCase, after?: ReviewCase) {
 }
 
 export function CombinedReview({packet,mapId,nodeId,mapPick,suspended = false,
-  editorMode = false,onReturn,onCandidates,preparedCandidates,report,caseCount,onAudit,onSupport,supportStatus}: {
+  editorMode = false,onReturn,onCandidates,preparedCandidates,report,caseCount,onAudit,onSupport,supportStatus,candidateMap}: {
   packet: DevelopmentPacket; mapId: string;
   nodeId: string;
   mapPick?: {id:string};
@@ -48,6 +48,7 @@ export function CombinedReview({packet,mapId,nodeId,mapPick,suspended = false,
   onAudit?: (active:boolean) => void;
   onSupport?: (id:string) => void;
   supportStatus?: string;
+  candidateMap?: CandidateMap;
 }) {
   const key = `curio-tile2net-feature-review-v2:${packet.packet}:${packet.baselineRunId}:${nodeId}`;
   const oldKey = `curio-tile2net-typology-review:${packet.packet}:${nodeId}`;
@@ -434,7 +435,7 @@ export function CombinedReview({packet,mapId,nodeId,mapPick,suspended = false,
     <div className="review-body" hidden={studioView !== 'candidates'} aria-label="Candidate types">
       {report ? (studioView === 'candidates' && <AgentCandidates report={report}
         caseCount={caseCount ?? packet.cases.length} session={state} onAudit={() => changeStudioView('review')}
-        onSupport={onSupport} supportStatus={supportStatus}/>) : <>
+        onSupport={onSupport} supportStatus={supportStatus} candidateMap={candidateMap}/>) : <>
       {count !== packet.cases.length && <p className="quiet">Finish reviewing the development cases to run the local agent.</p>}
       <ReviewDiscovery session={state} packet={packet} storageKey={key} onCandidates={onCandidates} activeCaseId={suspended ? undefined : row.id}
         onCase={editorMode ? undefined : id => {onReturn?.(); inspectCase(id,true);}}/>

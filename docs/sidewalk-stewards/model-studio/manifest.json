@@ -74,7 +74,7 @@
     },
     {
       "id": "prediction-rows",
-      "label": "Prediction rows",
+      "label": "Prediction previews",
       "description": "Turn Model Studio proposal layers and the source raster into local gallery rows.",
       "category": "computation",
       "engine": "python",

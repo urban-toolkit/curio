@@ -3,10 +3,11 @@ import {baselineRunId, parseConfig} from './reviewModel';
 import {localBackendUrl} from './resourceResolver';
 import {WindowReview} from './WindowReview';
 import type {NodeData} from './WindowReview';
-import {PacketReview, checkReviewPacket} from './PacketReview';
+import {PacketReview, checkReviewPacket, projectedTiles} from './PacketReview';
 import bundled from './evidence/candidate-provenance.json';
+import manifest from '../manifest.json';
 
-const behaviorName = 'curio.tile2net-typology-review/review';
+const behaviorName = manifest.id + '/review';
 const hint = {margin: 8, color: 'var(--curio-text-secondary)'};
 // Match Curio's sandboxArtifactId, including restored and legacy outputs.
 function inputReference(input: NodeData['input']): string | undefined {
@@ -24,7 +25,7 @@ interface ReviewNodeState {
 }
 
 function useReview(data: NodeData, state: ReviewNodeState) {
-  const config = useMemo(() => parseConfig(state.code), [state.code]);
+  const config = useMemo(() => parseConfig(state.code, bundled, projectedTiles), [state.code]);
   const isBundled = config?.packet.packet === bundled.packet;
   const expected = isBundled ? bundled.baselineRunId : config?.expectedRunId;
   const reference = inputReference(data.input);
@@ -49,7 +50,7 @@ function useReview(data: NodeData, state: ReviewNodeState) {
   let status = '';
   let settled = true;
   if (!backend) status = 'Open the review with a local Curio page and backend.';
-  else if (!config) status = 'Load a frozen Tile2Net review packet to get started.';
+  else if (!config) status = 'Install a frozen Tile2Net review packet matching this workflow and area.';
   else if (isBundled && checkReviewPacket(config)) status = 'This packet does not match the packaged cases or baseline.';
   else if (expected) {
     if (!reference && !inline) {

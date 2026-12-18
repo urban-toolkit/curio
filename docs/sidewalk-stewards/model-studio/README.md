@@ -13,7 +13,7 @@ python build_package.py /tmp/studio.curio.zip
 1. Connect the source georeferenced RGB raster to **Model Studio** input 0 and the Tile2Net bundle to input 1. This is the same image used for extraction.
 2. Run Model Studio. The default build copies the three baseline layers and picks up either proposal layer if already present. With no predictions, both proposal layers are empty. This is a wiring check.
 3. Connect the result to **Map Editor**. On each baseline layer use `feature_id` as the key. On each proposal layer use `proposal_id`. Display the edited result in the native Autark map. Keep the upstream Tile2Net output for comparison.
-4. In parallel connect Model Studio to **Prediction rows** input 0 and the same raster to input 1. Feed its table to the native **Simple View** gallery. Use `id` for the proposal key, `image_url` and `overlay_url` for the image pair, and `proposal`, `kind`, `tile` and `model` as descriptors. The `interacted` field starts at `"0"`. This branch previews the proposals. Editing takes place on the Map Editor branch.
+4. In parallel connect Model Studio to **Prediction previews** input 0 and the same raster to input 1. Feed its table to the native **Simple View** gallery. Use `id` for the proposal key, `image_url` and `overlay_url` for the image pair, and `proposal`, `kind`, `tile` and `model` as descriptors. The `interacted` field starts at `"0"`. This branch previews the proposals. Editing takes place on the Map Editor branch.
 
 | Upstream bundle key | Editor layer | Behaviour |
 | --- | --- | --- |
@@ -24,6 +24,8 @@ python build_package.py /tmp/studio.curio.zip
 | `sidewalk_stewards_proposals` | Same name | Optional proposals or local inference |
 
 Each input vector layer must be a GeoDataFrame with a declared CRS. Model Studio returns named GeoJSON layers in WGS84. Repeated baseline geometry in a layer is rejected to prevent ambiguous edit IDs. For imported proposals, supply a unique `proposal_id`, `pilot_window` (a zoom-19 `x_y` tile) and `model`. Regenerating predictions or changing the source geometry may invalidate saved edits. Keep the original baseline and review a new run in a copy.
+
+Model Studio assigns IDs from the original shapes before preparing the map. It repairs polygon copies that are invalid or would intersect themselves on Autark's centimetre grid. A polygon that collapses to a line or a point on that grid is omitted from the editable display and counted in the run log. The Tile2Net polygons remain available in the original output.
 
 ## Run Sidewalk Stewards locally
 

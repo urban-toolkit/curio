@@ -11,6 +11,7 @@ MAP = "inspect-network"
 TYPES = "typology-review"
 MODEL = "model-studio"
 STUDIO_PACKAGE = "curio.sidewalk-model-studio"
+REVIEW_PACKAGE = "curio.tile2net-typology-review"
 PCP = "west-loop-typology-pcp"
 EDITOR = "building-proposal-map-editor"
 STREET = "west-loop-street-vision"
@@ -19,6 +20,20 @@ GALLERY = "west-loop-prediction-review"
 IMAGE = "load-orthophoto"
 BASE = "tile2net-extraction"
 DEMO = "0123456789abcdef" * 4
+
+
+def baseline_plot():
+    """PCP before optional morphology measurements and candidate columns."""
+    return {
+        "dataRef": "west_loop_typology_metrics",
+        "mark": "parallel-coordinates",
+        "axis": ["Sidewalk pixels", "Uncertain pixels"],
+        "title": "Tile2Net counts · Candidate membership (0/1)",
+        "width": 800,
+        "events": ["brushY"],
+        "selectFields": ["case_id"],
+        "margins": {"left": 96, "right": 96, "top": 75, "bottom": 36},
+    }
 
 
 def layer(name, title, color, key, **style):
@@ -153,13 +168,21 @@ def build(packet, *, demo=False, mode="baseline", tile=None):
         plot.get("width", 0),
         len(plot["axis"]) * (max(map(len, plot["axis"])) * 11 + 20),
     )
+    return assemble(config, plot, tile, mode=mode, demo=demo)
+
+
+def assemble(config, plot, tile, *, mode, demo=False, city=None):
+    """Use one node graph for frozen packets and input-free city examples."""
     base = json.loads((TILE2NET / "examples/tile2net.trill.json").read_text())[
         "dataflow"
     ]
     nodes, edges = [], []
+    scope = f".{city}" if city else ""
+    studio_package = STUDIO_PACKAGE + scope
+    review_package = REVIEW_PACKAGE + scope
     packages = [
-        f"{STUDIO_PACKAGE}@1",
-        "curio.tile2net-typology-review@1",
+        f"{studio_package}@1",
+        f"{review_package}@1",
         "curio.streetvision@1",
     ]
 
@@ -215,9 +238,13 @@ def build(packet, *, demo=False, mode="baseline", tile=None):
     if mode == "interactive":
         packages.append("model.local.geoai-buildings@1")
     source = (ROOT / f"model-studio/sources/model-studio{suffix}.py").read_text()
+    if city:
+        source = source.replace(
+            "chicago_model_studio", "sidewalk_studio_" + city.replace("-", "_")
+        )
     add(
         MODEL,
-        f"{STUDIO_PACKAGE}/model-studio",
+        f"{studio_package}/model-studio",
         "Model Studio",
         535,
         0,
@@ -254,7 +281,7 @@ def build(packet, *, demo=False, mode="baseline", tile=None):
     )
     add(
         TYPES,
-        "curio.tile2net-typology-review/review",
+        f"{review_package}/review",
         "Typology Studio",
         2150,
         0,
@@ -285,7 +312,7 @@ def build(packet, *, demo=False, mode="baseline", tile=None):
         {"mapNodeId": MAP, "mapMarkerStyle": "stewards"},
         "Optional street-level context. Leave unconfigured for local-only work.",
     )
-    adapter_type = f"{STUDIO_PACKAGE}/prediction-rows"
+    adapter_type = f"{studio_package}/prediction-rows"
     adapter_code = (ROOT / "model-studio/sources/prediction-rows.py").read_text()
     if mode == "interactive":
         # The companion verifies the exact adapter code before accepting gallery events.

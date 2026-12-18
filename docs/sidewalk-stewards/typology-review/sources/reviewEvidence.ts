@@ -1,7 +1,8 @@
 import {useEffect, useState} from 'react';
 import {authHeaders, backendUrl} from './resourceResolver';
 import type {EvidenceLayer} from './typologySwipeRecords';
-const evidencePackage = 'curio.tile2net-typology-review@1';
+import manifest from '../manifest.json';
+const evidencePackage = manifest.id + '@1';
 export const program = 'chicago-typology-swipe';
 export const styles = `
 section.${program} {

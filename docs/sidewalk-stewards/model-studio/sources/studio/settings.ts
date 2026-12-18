@@ -1,4 +1,8 @@
 import binding from './binding.json';
+import manifest from '../../manifest.json';
+
+export const studioType = manifest.id + '/model-studio';
+export const studioBehavior = manifest.id + '/recife-studio';
 
 const marker = '# west-loop-studio ';
 const stateLine = /^# west-loop-studio (.*)$/m;

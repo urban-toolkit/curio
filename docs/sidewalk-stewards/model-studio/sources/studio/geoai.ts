@@ -2,7 +2,8 @@ import {studioId, request, type Artifact} from './editor';
 import {authHeaders, backend} from './recife/learning/api';
 import {fetchData} from './recife/resourceResolver';
 import type {CoeditingFeature} from './recife/coeditingGeometry';
-import {validScore} from './settings';
+import {studioType, validScore} from './settings';
+import binding from './binding.json';
 
 const baselineId = 'tile2net-extraction';
 
@@ -70,7 +71,7 @@ export async function previewBuildings(flowId: string, tile: string, score: numb
   }
   const dataset = await connectedOrthophoto(flowId, signal);
   const code = [
-    'from chicago_model_studio import predict_buildings',
+    `from ${binding.moduleName} import predict_buildings`,
     'model = curio_load_model("model.local.geoai-buildings@1")',
     `with curio_load_data(${JSON.stringify(dataset)}, bounds=None) as aerial:`,
     `    frames = predict_buildings(aerial, model, model_name="GeoAI building footprints", pilot_window=${JSON.stringify(tile)}, minimum_score=${score})`,
@@ -79,7 +80,7 @@ export async function previewBuildings(flowId: string, tile: string, score: numb
   const response = await fetch(backend() + '/processPythonCode', {
     method: 'POST', headers: authHeaders(), signal,
     body: JSON.stringify({
-      code, nodeType: 'curio.sidewalk-model-studio/model-studio', dataflowId: flowId,
+      code, nodeType: studioType, dataflowId: flowId,
       nodeName: 'Model Studio · GeoAI preview', saveOutputDataset: false,
     }),
   });

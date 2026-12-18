@@ -3,11 +3,13 @@ import {cropOf, tilePixels} from './reviewCrop';
 import {useReviewPcpHeadings} from './reviewPcpHeadings';
 import {candidateFields, layerName, legacyTypeAxis, measurementAxes, syncReviewPcpGrammar} from './reviewPcpGrammar';
 import type {ReviewCandidate} from './ReviewDiscovery';
-import type {ReviewCase, ReviewConfig} from './reviewModel';
+import type {ClassifiedTile, ReviewCase, ReviewConfig} from './reviewModel';
 import type {NodeData} from './WindowReview';
 import measurements from './evidence/morphology-metrics.json';
 
-const metricsByCase = new Map(measurements.cases.map(row => [row.caseId, row]));
+type Measurement = {caseId: string; tileId: string; contextId: string; uncertainPixels: number} &
+  ({sidewalkPixels: number} | Record<'plaza' | 'walkway' | 'meander' | 'fragmented' | 'roadway' | 'vegetation' | 'roadMark', number>);
+const metricsByCase = new Map<string, Measurement>(measurements.cases.map(row => [row.caseId, row]));
 const noTiles: readonly string[] = [];
 const percent = (share: number) => Math.round(share * 10_000) / 100;
 type CasePoint = {case_id: string};
@@ -16,7 +18,15 @@ function headingSelection(points: CasePoint[], axis?: string) {
   return {autk_selection: {type: points.length ? 'POINT' : 'UNDETERMINED', data: points, priority: 1, layerRef: layerName, axis}};
 }
 
-function measurementRow(item: ReviewCase) {
+function isClassified(item: ReviewCase): item is ClassifiedTile {
+  return 'assessable' in item;
+}
+
+function measurementRow(item: ReviewCase): {contextId: string; values: Record<string, number>} | undefined {
+  if (isClassified(item)) return {contextId: item.tileId, values: {
+    'Sidewalk pixels': item.sidewalkPixels, 'Uncertain pixels': item.uncertainPixels,
+    'Unresolved': Number(!item.assessable),
+  }};
   const metrics = metricsByCase.get(item.id);
   if (!metrics || item.tileId !== `19/${metrics.tileId.replace('_', '/')}`) return;
   if ('sidewalkPixels' in metrics) return {contextId: metrics.contextId, values: {
@@ -36,7 +46,7 @@ function measurementRow(item: ReviewCase) {
 
 function measuredMatch(item: ReviewCase, heading: string) {
   const values = measurementRow(item)?.values;
-  return values && Object.hasOwn(values, heading) && values[heading as keyof typeof values] > 0;
+  return values && Object.hasOwn(values, heading) && values[heading] > 0;
 }
 
 function candidateMemberships(candidates: readonly Pick<ReviewCandidate,'title'|'supportCaseIds'>[] | null | undefined) {
@@ -50,9 +60,9 @@ function candidateMemberships(candidates: readonly Pick<ReviewCandidate,'title'|
   return memberships;
 }
 
-function chartOutput(config: ReviewConfig, memberships: ReadonlyMap<string, ReadonlySet<string>>, linkedAxes: readonly string[]) {
+function chartOutput(items: readonly ReviewCase[], memberships: ReadonlyMap<string, ReadonlySet<string>>, linkedAxes: readonly string[]) {
   const columns = [...new Set([...candidateFields(linkedAxes), ...memberships.keys()])];
-  const features = config.packet.cases.flatMap(item => {
+  const features = items.flatMap(item => {
     const metrics = measurementRow(item);
     const crop = cropOf(item.tileId);
     if (!metrics || !crop) return [];
@@ -60,6 +70,8 @@ function chartOutput(config: ReviewConfig, memberships: ReadonlyMap<string, Read
     const top = crop.top - tilePixels * crop.pixelHeight / 2;
     const right = left + tilePixels * crop.pixelWidth;
     const bottom = top - tilePixels * crop.pixelHeight;
+    // Native numeric axes need a distinct value for unresolved conditions.
+    const unresolved = isClassified(item) && !item.assessable;
     return [{
       type: 'Feature',
       properties: {
@@ -67,7 +79,7 @@ function chartOutput(config: ReviewConfig, memberships: ReadonlyMap<string, Read
         context_id: metrics.contextId,
         ...metrics.values,
         ...Object.fromEntries(columns.map(name => [name,
-          name === legacyTypeAxis ? 'No candidate' : Number(memberships.get(name)?.has(item.id) ?? false)])),
+          name === legacyTypeAxis ? 'No candidate' : unresolved ? -1 : Number(memberships.get(name)?.has(item.id) ?? false)])),
       },
       geometry: {type: 'Polygon', coordinates: [[[left, bottom], [right, bottom], [right, top], [left, top], [left, bottom]]]},
     }];
@@ -78,15 +90,17 @@ function chartOutput(config: ReviewConfig, memberships: ReadonlyMap<string, Read
 }
 
 /** Feed the native PCP and keep its latest brush independent of map picks and review navigation. */
-export function useReviewPcp(config: ReviewConfig, data: NodeData, candidates: readonly Pick<ReviewCandidate,'title'|'supportCaseIds'>[] | null | undefined) {
+export function useReviewPcp(config: ReviewConfig, data: NodeData,
+  candidates: readonly Pick<ReviewCandidate,'title'|'supportCaseIds'>[] | null | undefined, projection?: readonly ClassifiedTile[]) {
   const {pcpNodeId} = config;
+  const items = projection ?? config.packet.cases;
   const current = useRef(data);
   current.current = data;
   const sentClick = useRef(false);
   const lastAxes = useRef<readonly string[]>([legacyTypeAxis]);
   const memberships = useMemo(() => candidateMemberships(candidates), [candidates]);
   const headings = useMemo(() => new Set([...measurementAxes, ...memberships.keys()]), [memberships]);
-  const [selection, setSelection] = useState<{nodeId: string; tiles: readonly string[]; heading?: string}>();
+  const [selection, setSelection] = useState<{nodeId: string; tiles: readonly string[]; heading?: string; flagsOnly?: boolean}>();
   const [warning, setWarning] = useState('');
   const active = selection?.nodeId === pcpNodeId ? selection : undefined;
   useEffect(() => {
@@ -103,36 +117,47 @@ export function useReviewPcp(config: ReviewConfig, data: NodeData, candidates: r
       if (signal.aborted) return;
       lastAxes.current = axis;
       setWarning(message);
-      current.current.outputCallback?.(data.nodeId, chartOutput(config, memberships, axis));
+      current.current.outputCallback?.(data.nodeId, chartOutput(items, memberships, axis));
     };
-    void syncReviewPcpGrammar(data.nodeId, pcpNodeId, candidates === null ? null : [...memberships.keys()], signal).then(
+    const measures = config.useLocalMeasurements || projection
+      ? Object.keys(measurementRow(items[0])?.values ?? {}).filter(name =>
+          name !== 'Unresolved' || projection?.some(tile => !tile.assessable)) : undefined;
+    void syncReviewPcpGrammar(data.nodeId, pcpNodeId, candidates === null ? null : [...memberships.keys()], signal, measures).then(
       result => publish(result.axis, result.warning),
       error => publish(lastAxes.current, error instanceof Error ? error.message : 'Curio could not update the graph columns.'),
     );
     return () => controller.abort();
-  }, [candidates, config, data.nodeId, memberships, pcpNodeId]);
+  }, [candidates, config, data.nodeId, items, memberships, pcpNodeId, projection]);
 
   const detail = pcpNodeId ? data.interactions?.find(event => event.nodeId === pcpNodeId)?.details.autk_selection : undefined;
   useEffect(() => {
     if (!pcpNodeId || detail?.layerRef !== layerName || !Array.isArray(detail.data)) return;
     if (detail.type !== 'POINT' && detail.type !== 'UNDETERMINED') return;
     const caseIds = new Set(detail.type === 'POINT' ? detail.data.map(row => row?.case_id) : []);
-    const tiles = config.packet.cases.filter(item => caseIds.has(item.id)).map(item => item.tileId);
+    const tiles = items.filter(item => caseIds.has(item.id)).map(item => item.tileId);
     setSelection(previous => !previous?.heading && previous?.nodeId === pcpNodeId && previous.tiles.length === tiles.length &&
       previous.tiles.every((tile, index) => tile === tiles[index]) ? previous : {nodeId: pcpNodeId, tiles});
-  }, [config.packet, detail, pcpNodeId]);
+  }, [items, detail, pcpNodeId]);
 
-  useReviewPcpHeadings(pcpNodeId, headings, active?.heading, title => {
+  function selectHeading(title: string, flags?: readonly string[]) {
     if (!pcpNodeId || !headings.has(title)) return;
-    const heading = active?.heading === title ? undefined : title;
-    const members = memberships.get(title);
-    const matches = heading ? config.packet.cases.filter(item => members ? members.has(item.id) : measuredMatch(item, title)) : [];
+    const flagsOnly = Boolean(flags);
+    const heading = active?.heading === title && active.flagsOnly === flagsOnly ? undefined : title;
+    const members = flags ? new Set(flags) : memberships.get(title);
+    const matches = heading ? items.filter(item => members ? members.has(item.id) : measuredMatch(item, title)) : [];
     const tiles = matches.map(item => item.tileId);
     const points = matches.map(item => ({case_id: item.id}));
-    setSelection({nodeId: pcpNodeId, tiles, heading});
+    setSelection({nodeId: pcpNodeId, tiles, heading, flagsOnly});
     sentClick.current = points.length > 0;
     data.interactionsCallback?.(headingSelection(points, heading), data.nodeId);
-  });
+  }
+  useReviewPcpHeadings(pcpNodeId, headings, active?.heading, selectHeading);
 
-  return {tiles: active?.tiles ?? noTiles, warning};
+  const labels = [...memberships.keys()];
+  const candidateMap = pcpNodeId && projection ? {
+    active: labels.findIndex(label => label === active?.heading),
+    flagsOnly: Boolean(active?.flagsOnly),
+    select: (index: number, flags?: readonly string[]) => selectHeading(labels[index], flags),
+  } : undefined;
+  return {tiles: active?.tiles ?? noTiles, warning, candidateMap};
 }

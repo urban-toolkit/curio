@@ -137,3 +137,92 @@ def test_missing_weights_have_a_setup_error(tile2net, tmp_path):
     )
     with rasterio.open(imagery) as orthophoto, pytest.raises(ValueError, match="Install the pinned"):
         segment(orthophoto, tmp_path / "missing.onnx", tmp_path.joinpath)
+
+
+def test_city_batches_preserve_seam_and_restore_local_outputs(tile2net, tmp_path, monkeypatch):
+    """Splitting inference must not split topology or reinterpret uncovered cells."""
+    import shutil
+    import geopandas as gpd
+    from curio_tile2net_reference import city_cache, segmentation as s
+
+    class Counter(_FixtureModel):
+        calls = 0
+
+        def run(self, outputs, inputs):
+            self.calls += 1
+            return super().run(outputs, inputs)
+
+    model = Counter()
+    monkeypatch.setattr(s, "_cpu_session", lambda _: model)
+    x, y = 158647, 194026
+    transform = from_origin(x * s.TILE_SPAN - s.WORLD_HALF_WIDTH, s.WORLD_HALF_WIDTH - y * s.TILE_SPAN,
+                            s.PIXEL_SPAN, s.PIXEL_SPAN)
+    rgb = np.full((3, 1024, 2048), 50, dtype=np.uint8)
+    rgb[0, 110:126, 64:1984] = 255
+    valid = np.full(rgb.shape[1:], 255, dtype=np.uint8)
+    valid[-256:, -256:] = 0
+    image = tmp_path / "source.tif"
+    _write_imagery(image, transform, rgb, valid)
+    output, cache, weights = tmp_path / "run", tmp_path / "cache", tmp_path / "model.onnx"
+    output.mkdir()
+    with rasterio.open(image) as source:
+        reference = tile2net.run_tile2net(source, weights, tmp_path.joinpath)
+        monkeypatch.setattr(s, "MAX_CONTEXTS", 1)
+        with pytest.raises(ValueError, match="up to 1 windows"):
+            tile2net.run_tile2net(source, weights, tmp_path.joinpath)
+        result = tile2net.run_city_tile2net(source, weights, output.joinpath, checkpoints=cache)
+        assert model.calls == 4
+        assert len(result["coverage"]) == 31
+        assert result["coverage"].coverage_fraction.min() == 1
+        assert result["provenance"].equals(reference["provenance"])
+        for name in city_cache.RASTERS:
+            with result[name] as actual, reference[name] as expected:
+                np.testing.assert_array_equal(actual.read(1), expected.read(1))
+        for name in city_cache.TABLES:
+            if name != "coverage":
+                assert result[name].equals(reference[name])
+            result[name].to_parquet(output / f"{name}.parquet", index=False)
+        # Both verified checkpoints are reused, including across a new session.
+        second = tile2net.run_city_tile2net(source, weights, tmp_path.joinpath, checkpoints=cache)
+        with second["classes"], second["confidence"]:
+            assert model.calls == 4
+        row = result["provenance"].iloc[0]
+        recipe = json.loads(row.recipe)
+        (output / "baseline.json").write_text(json.dumps({"run_id": row.run_id, "recipe": recipe}))
+        city_cache.write_receipt(output)
+        folder = tmp_path / "prepared" / recipe["imagery"]["sha256"]
+        shutil.copytree(output, folder)
+        monkeypatch.setattr(city_cache, "_verified_model", lambda _: weights)
+        restored = tile2net.run_city_tile2net(source, weights, tmp_path.joinpath)
+        with restored["classes"], restored["confidence"]:
+            assert model.calls == 4
+            assert restored["provenance"].equals(result["provenance"])
+            assert isinstance(restored["coverage"], gpd.GeoDataFrame)
+            assert restored["coverage"].tile_id.tolist() == result["coverage"].tile_id.tolist()
+        (folder / "tile2net-confidence.tif").write_bytes(b"wrong")
+        with pytest.raises(ValueError, match="changed"):
+            tile2net.run_city_tile2net(source, weights, tmp_path.joinpath)
+
+    # Same extent but different imagery must not silently restore another run.
+    rgb[:, 0, 0] = 0
+    _write_imagery(image, transform, rgb, valid)
+    with rasterio.open(image) as source, pytest.raises(ValueError, match="No prepared baseline"):
+        tile2net.run_city_tile2net(source, weights, tmp_path.joinpath)
+    with rasterio.open(image) as source:
+        result = tile2net.run_city_tile2net(source, weights, output.joinpath, checkpoints=cache)
+        with result["classes"], result["confidence"]:
+            assert model.calls == 5
+
+
+def test_large_city_is_bounded_and_standard_extraction_remains_capped(tile2net, monkeypatch):
+    from curio_tile2net_reference import segmentation as s
+    from types import SimpleNamespace
+    monkeypatch.setattr(s, "MAX_CONTEXTS", 2)
+    monkeypatch.setattr(s, "MAX_CITY_BATCHES", 2)
+    raster = SimpleNamespace(crs=s.GRID_CRS, bounds=(0, 0, 16 * s.TILE_SPAN, 4 * s.TILE_SPAN))
+    assert s._tile_plan(raster, city=True) == (262144, 262140, 262160, 262144)
+    with pytest.raises(ValueError, match="up to 2 windows"):
+        s._tile_plan(raster)
+    raster.bounds = (0, 0, 17 * s.TILE_SPAN, 4 * s.TILE_SPAN)
+    with pytest.raises(ValueError, match="up to 2 batches"):
+        s._tile_plan(raster, city=True)

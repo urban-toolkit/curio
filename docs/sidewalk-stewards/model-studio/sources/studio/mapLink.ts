@@ -1,6 +1,6 @@
 import {authHeaders, backend} from './recife/learning/api';
 import {editorId, polygonLayer, studioId, request} from './editor';
-import {defaultScore, preparePredictionCode, readSettings, validScore, writeSettings} from './settings';
+import {defaultScore, preparePredictionCode, readSettings, studioType, validScore, writeSettings} from './settings';
 import binding from './binding.json';
 
 const mapId = 'inspect-network';
@@ -15,7 +15,7 @@ function connection(spec: Spec) {
   const {nodes, edges} = spec.dataflow;
   const map = nodes.find(node => node.id === mapId && node.type === 'curio.builtin/autk-grammar');
   const editor = nodes.find(node => node.id === editorId && node.type === 'curio.builtin/edit-features');
-  const studio = nodes.find(node => node.id === studioId && node.type === 'curio.sidewalk-model-studio/model-studio');
+  const studio = nodes.find(node => node.id === studioId && node.type === studioType);
   if (!map || !editor || !studio || !edges.some(edge => edge.source === studio.id && edge.target === editor.id && edge.type !== 'Interaction')
       || !edges.some(edge => edge.source === editor.id && edge.target === map.id && edge.type !== 'Interaction')) {
     throw Error('The map or Map Editor connection changed.');

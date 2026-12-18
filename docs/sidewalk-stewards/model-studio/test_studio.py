@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image
 import pytest
 import rasterio
-from shapely.geometry import box, LineString
+from shapely.geometry import box, LineString, Polygon
 
 
 def _load(name, file):
@@ -31,6 +31,24 @@ def _load(name, file):
 studio = _load("studio_contract", "sources/chicago_model_studio/__init__.py")
 builder = _load("studio_build", "build_package.py")
 TILE = "262144_262143"
+
+
+def test_polygon_display_repairs_only_conflicts_and_preserves_baseline_ids():
+    good = box(1.001, 1.001, 2.004, 2.004)
+    bow = Polygon([(3, 0), (4, 1), (3, 1), (4, 0), (3, 0)])
+    sliver = box(5, 0, 5.001, 1)
+    raw = gpd.GeoDataFrame(
+        {"feature_id": ["good", "bow", "sliver"]},
+        geometry=[good, bow, sliver],
+        crs=3395,
+    ).to_crs(4326)
+    original = raw.geometry.to_wkb().tolist()
+    edited = studio._display_polygons(raw)
+    assert edited.feature_id.tolist() == ["good", "bow"]
+    assert edited.geometry.iloc[0].wkb == original[0]
+    assert edited.to_crs(3395).geometry.set_precision(0.01, mode="pointwise").is_valid.all()
+    assert edited.to_crs(3395).geometry.iloc[1].area == pytest.approx(0.5)
+    assert raw.geometry.to_wkb().tolist() == original
 
 
 @pytest.fixture
@@ -133,6 +151,51 @@ def test_bad_input(sample):
         studio.editable_layers(image, base)
 
 
+def test_full_grid_chip_reads_a_small_window(tmp_path):
+    from rasterio.windows import Window
+
+    # Sparse city-sized GeoTIFF with one populated 512-pixel context.
+    file = tmp_path / "area.tif"
+    chip = studio._pilot_grid(TILE)
+    transform = rasterio.transform.from_origin(
+        chip.c - 12800 * chip.a, chip.f - 11264 * chip.e, chip.a, -chip.e
+    )
+    with rasterio.open(
+        file,
+        "w",
+        driver="GTiff",
+        count=3,
+        width=25600,
+        height=23552,
+        dtype="uint8",
+        crs="EPSG:3857",
+        transform=transform,
+        tiled=True,
+        sparse_ok=True,
+        compress="deflate",
+    ) as target:
+        cells = np.full((3, 512, 512), 64, dtype=np.uint8)
+        target.write(cells, window=Window(12800, 11264, 512, 512))
+
+    class LocalRead:
+        def __getattr__(self, name):
+            return getattr(raster, name)
+
+        def read(self, bands, *, window, masked):
+            assert bands == (1, 2, 3)
+            assert window.width <= 518 and window.height <= 518
+            return raster.read(bands, window=window, masked=masked)
+
+        def dataset_mask(self, *, window):
+            assert window.width <= 518 and window.height <= 518
+            return raster.dataset_mask(window=window)
+
+    with rasterio.open(file) as raster:
+        rgb, valid = studio._read_chip(LocalRead(), chip)
+    assert rgb.shape == (1, 3, 512, 512) and valid.all()
+    assert np.allclose(rgb, 64 / 255)
+
+
 def test_geoai_model_and_studio_return_the_same_footprints(sample, monkeypatch):
     pytest.importorskip("onnxruntime")
     image, _ = sample
@@ -233,6 +296,34 @@ def test_interactive_catalog_split(interactive):
         assert model_zip.read(model["model"]["licenseFile"])
         assert "sources/geoai_buildings.py" in model_zip.namelist()
         assert not any("studio" in p or "binding" in p for p in model_zip.namelist())
+
+
+@pytest.mark.parametrize("city", ["chicago-west-loop", "dorchester", "recife"])
+def test_interactive_city_install(interactive, city):
+    interactive.city = city
+    builder.build(interactive)
+    with ZipFile(interactive.output) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest["id"] == "curio.sidewalk-model-studio." + city
+        node = manifest["templates"][0]
+        assert node["behavior"] == manifest["id"] + "/recife-studio"
+        module = "sidewalk_studio_" + city.replace("-", "_")
+        assert f"sources/{module}/__init__.py" in archive.namelist()
+        assert (
+            json.loads(archive.read("sources/studio/binding.json"))["moduleName"]
+            == module
+        )
+        assert (
+            archive.read(node["source"]).decode().startswith(f"from {module} import ")
+        )
+
+
+def test_city_binding_outside_coverage(interactive):
+    interactive.city = "recife"
+    interactive.tile = "211298_273902"
+    with pytest.raises(ValueError, match="must be covered"):
+        builder.build(interactive)
+    assert not interactive.output.exists()
 
 
 def test_wrong_digest_or_existing_model_leaves_outputs_intact(interactive):

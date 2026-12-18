@@ -78,7 +78,7 @@ def parse(data, measurements):
         ):
             raise ValueError("Use each measured, fully covered tile exactly once.")
         count = m["uncertainPixels"]
-        if type(count) != int or not 0 <= count <= 65536:
+        if type(count) is not int or not 0 <= count <= 65536:
             raise ValueError("Invalid confidence count.")
         for key in ["relations", "signals"]:
             terms = item[key]
@@ -107,24 +107,8 @@ def parse(data, measurements):
     return rows
 
 
-def screen(data, measurements, *, seed, audit, explore, min_blocks=3):
-    """Use disjoint blocks for a small usability audit and a matched discovery screen."""
-    rows = parse(data, measurements)
-    if min_blocks < 2 or min(audit, explore) < 1:
-        raise ValueError("Set positive budgets and require recurrence across blocks.")
-    rng = random.Random(seed)
-    representatives = {}
-    for row in balanced(rows, rng):
-        representatives.setdefault(row["block"], row)
-    units = list(representatives.values())
-    if len(units) <= audit:
-        raise ValueError("Too few disjoint blocks to reserve this audit.")
-    checks = list(balanced(units, rng))[:audit]
-    held = {r["block"] for r in checks}
-    discovery = list(balanced([r for r in units if r["block"] not in held], rng))[
-        :explore
-    ]
-    assessed = [r for r in discovery if r["signals"] is not None]
+def mine(assessed, min_blocks):
+    """Pair exposed and unexposed observations in their supplied order."""
     # Enumerate single relations and their intersections. Use one representative
     # per independent block, and pair within each stratum without replacement.
     strata = defaultdict(list)
@@ -166,6 +150,28 @@ def screen(data, measurements, *, seed, audit, explore, min_blocks=3):
                     "signalsWithout": len(comparison),
                 }
             )
+    return patterns
+
+
+def screen(data, measurements, *, seed, audit, explore, min_blocks=3):
+    """Use disjoint blocks for a small usability audit and a matched discovery screen."""
+    rows = parse(data, measurements)
+    if min_blocks < 2 or min(audit, explore) < 1:
+        raise ValueError("Set positive budgets and require recurrence across blocks.")
+    rng = random.Random(seed)
+    representatives = {}
+    for row in balanced(rows, rng):
+        representatives.setdefault(row["block"], row)
+    units = list(representatives.values())
+    if len(units) <= audit:
+        raise ValueError("Too few disjoint blocks to reserve this audit.")
+    checks = list(balanced(units, rng))[:audit]
+    held = {r["block"] for r in checks}
+    discovery = list(balanced([r for r in units if r["block"] not in held], rng))[
+        :explore
+    ]
+    assessed = [r for r in discovery if r["signals"] is not None]
+    patterns = mine(assessed, min_blocks)
     # Freeze identities before matching the full packet. Neither held-out
     # detector signals nor later judgments can influence the definitions.
     snapshot = {
