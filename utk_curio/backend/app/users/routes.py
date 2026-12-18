@@ -74,7 +74,7 @@ def signin_route():
     if CURIO_NO_AUTH:
         return _auth_disabled_response()
     body = request.get_json(silent=True) or {}
-    identifier = body.get("identifier", "")
+    identifier = str(body.get("identifier", "")).strip()
     password = body.get("password", "")
 
     if not rate_limit.can_attempt(_ip(), identifier):

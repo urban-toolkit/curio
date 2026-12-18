@@ -243,11 +243,10 @@ const UserProvider = ({ children }: { children: React.ReactNode }) => {
     }
     try {
       await authApi.signout();
-    } catch {
-      return;
+    } finally {
+      clearToken();
+      setUser(null);
     }
-    clearToken();
-    setUser(null);
   }, [enableUserAuth]);
 
   const updateProfile = useCallback(

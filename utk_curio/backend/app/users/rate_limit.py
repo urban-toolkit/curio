@@ -26,8 +26,13 @@ def can_attempt(ip: str, identifier: str) -> bool:
 
 def record_attempt(ip: str, identifier: str, success: bool) -> None:
     def _apply() -> None:
-        attempt = AuthAttempt(ip=ip, identifier=identifier, success=success)
-        db.session.add(attempt)
+        if success:
+            AuthAttempt.query.filter(
+                AuthAttempt.ip == ip,
+                AuthAttempt.identifier == identifier,
+                AuthAttempt.success == False,  # noqa: E712
+            ).delete(synchronize_session=False)
+        db.session.add(AuthAttempt(ip=ip, identifier=identifier, success=success))
 
     # Reads the recent attempts, then writes one: the shape that loses the
     # race under concurrent sign-ins (see extensions.commit_with_retry).
