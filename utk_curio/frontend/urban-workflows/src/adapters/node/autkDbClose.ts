@@ -162,15 +162,20 @@ export function closeAutkDb(autkDb: unknown): void {
 
 /**
  * A fresh autk-db database, as autk-grammar's data adapter makes its own,
- * once the page has a place for it (`MOST_AUTK_DBS`). One whose `init()`
- * fails, as when its worker cannot fetch the spatial extension, is ended and
- * gives its place back before the failure is passed on. When *signal*, its
- * run's, aborts first, the ask leaves the line, or the database it was given
- * is ended at once, and it fails with `RunCancelled`.
+ * once the page has a place for it (`MOST_AUTK_DBS`), or in the place its
+ * run already holds, with *held* (`RunDatabase.waitForPlace`). One whose
+ * `init()` fails, as when its worker cannot fetch the spatial extension, is
+ * ended and gives its place back before the failure is passed on. When
+ * *signal*, its run's, aborts first, the ask leaves the line, or the database
+ * it was given is ended at once, and it fails with `RunCancelled`.
  */
-export async function newAutkDb(signal?: AbortSignal): Promise<any> {
-    const { AutkDb } = await import('@urban-toolkit/autk-db');
-    await takePlace(signal);
+export async function newAutkDb(signal?: AbortSignal, held = false): Promise<any> {
+    const { AutkDb } = await import('@urban-toolkit/autk-db').catch((err: unknown) => {
+        // The place held for the database is free again.
+        if (held) givePlaceBack();
+        throw err;
+    });
+    if (!held) await takePlace(signal);
     if (signal?.aborted) {
         givePlaceBack();
         throw new RunCancelled();
@@ -222,6 +227,14 @@ type DataAdapter = {
  */
 export type RunDatabase = {
     /**
+     * A place for the run's database, taken before anything needs the
+     * database (`MOST_AUTK_DBS`): the database, made when the run first needs
+     * one, is made in it, and a place no database took is given back as the
+     * run closes it. Fails with `RunCancelled` when the run's signal aborts
+     * first, as `newAutkDb`'s ask does.
+     */
+    waitForPlace(): Promise<void>;
+    /**
      * *adapter*, the grammar's data adapter, handed this database wherever
      * the run gives it none: the document's workspaces and its first source.
      * The node hands it to the grammar through autk-grammar's
@@ -230,7 +243,11 @@ export type RunDatabase = {
     handedTo<A extends DataAdapter>(adapter: A): A;
     /** The database, made by the first call that needed one; undefined before. */
     readonly db: any;
-    /** End the database, if a call made one, and one made later at once. A second call does nothing. */
+    /**
+     * End the database, if a call made one, and one made later at once, and
+     * give back a place it holds that no database took. A second call does
+     * nothing.
+     */
     close(): void;
 };
 
@@ -238,17 +255,27 @@ export type RunDatabase = {
  * A run's database (`RunDatabase`), made by *make* when the run's workspaces
  * or its first source first need one, as the grammar's data adapter makes its
  * own: a run with no source makes none. *signal* is the run's, which *make*
- * is handed (`newAutkDb`).
+ * is handed (`newAutkDb`), with whether the run holds the database's place
+ * already (`waitForPlace`).
  */
 export function runDatabase(
-    make: (signal?: AbortSignal) => Promise<any> = newAutkDb,
+    make: (signal?: AbortSignal, held?: boolean) => Promise<any> = newAutkDb,
     signal?: AbortSignal,
 ): RunDatabase {
     let db: any;
     let making: Promise<any> | null = null;
+    let taking: Promise<void> | null = null;
+    // Whether the run holds a place no database took yet.
+    let holding = false;
     let closed = false;
+    // The database made in the place the run holds, if it holds one.
+    const makeIt = (): Promise<any> => {
+        const held = holding;
+        holding = false;
+        return make(signal, held);
+    };
     const made = (): Promise<any> => {
-        making ??= make(signal).then((database) => {
+        making ??= (taking ? taking.then(makeIt) : makeIt()).then((database) => {
             // A run that ended while its database was made ends it at once.
             if (closed) {
                 closeAutkDb(database);
@@ -259,6 +286,17 @@ export function runDatabase(
         return making;
     };
     return {
+        waitForPlace(): Promise<void> {
+            taking ??= takePlace(signal).then(() => {
+                // A run gone by the time its place came gives it back.
+                if (closed || signal?.aborted) {
+                    givePlaceBack();
+                    throw new RunCancelled();
+                }
+                holding = true;
+            });
+            return taking;
+        },
         handedTo<A extends DataAdapter>(adapter: A): A {
             const resolveWorkspaces = adapter.resolveWorkspaces;
             return {
@@ -278,6 +316,10 @@ export function runDatabase(
         close() {
             if (closed) return;
             closed = true;
+            if (holding) {
+                holding = false;
+                givePlaceBack();
+            }
             closeAutkDb(db);
         },
     };
