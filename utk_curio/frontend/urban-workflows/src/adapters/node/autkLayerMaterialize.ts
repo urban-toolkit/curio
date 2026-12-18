@@ -15,7 +15,7 @@ import { NodeType } from '../../constants';
 import type { JavaScriptInterpreter } from '../../JavaScriptInterpreter';
 import { detectCoordinateFormat } from '../../utils/geoCrs';
 import { withExtensionRetry } from './duckdbExtensionRetry';
-import { closeAutkDb, newAutkDb } from './autkDbClose';
+import { closeAutkDb, newAutkDb, whileItsWorkerLives } from './autkDbClose';
 import { autkKeyProblem } from '../../contracts/autkGrammar';
 import { autkTableName } from '../../utils/autkInput';
 import { framesFromPayload } from '../../utils/grammarInput';
@@ -309,6 +309,7 @@ const CHANGING_SOURCES = ['join', 'update', 'drop'];
 // section, as the sandbox's loader does. The database is the page's to give
 // (autkDbClose `newAutkDb`), asked for on behalf of the run *options.signal*
 // is, and ends once every table is read, whether the load succeeds or fails.
+// A load whose database's DuckDB-Wasm worker fails fails in the worker's words.
 export async function loadSpecLayers(
     spec: any,
     input: ReadonlyArray<{
@@ -375,7 +376,10 @@ export async function loadSpecLayers(
     const rasters: Array<{ name: string; type: string; geojson: any; workspace?: string }> = [];
     const layers: Array<{ name: string; type: string; geojson: FeatureCollection; workspace?: string } | null> = [];
     let plain: AutkLayer[] = [];
-    try {
+    // The sources loaded and the tables read on the database, which fail the
+    // load as soon as its DuckDB-Wasm worker fails, in the worker's words,
+    // rather than wait for ever (autkDbClose `whileItsWorkerLives`).
+    const loadAndRead = async (): Promise<void> => {
         // A workspace autk-db refuses fails the load before any source loads.
         if (workspaces) await adapter.resolveWorkspaces(db, workspaces);
         for (const source of sources) {
@@ -457,6 +461,9 @@ export async function loadSpecLayers(
         // layer type.
         const read = new Set(layers.flatMap((l) => (l ? [autkTableKey(l.workspace, l.name)] : [])));
         plain = await plainTables(db, authored, read, enterWorkspace, loadErrors);
+    };
+    try {
+        await whileItsWorkerLives(db, loadAndRead());
     } finally {
         // Every layer is read, or the load failed: nothing below asks the
         // database again (autkDbClose).

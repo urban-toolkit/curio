@@ -64,7 +64,7 @@ import {
 } from './autkDataCompile';
 import { RASTER_TABLE, grammarRaster } from './autkLayerMaterialize';
 import { checkedPasses } from './autkComputeScopes';
-import { closeAutkDb, newAutkDb } from './autkDbClose';
+import { closeAutkDb, newAutkDb, whileItsWorkerLives } from './autkDbClose';
 import { withExtensionRetry } from './duckdbExtensionRetry';
 import { hasFeatures } from './autkRunDescriptions';
 import { computeFailure, handOnTables, readBackTable, workspaceCrs } from './autkHandOn';
@@ -148,7 +148,8 @@ function passSource(pass: any): unknown {
 /**
  * The compute step (see the module's description) on a database the page
  * gives (autkDbClose `newAutkDb`), asked for on behalf of the run *signal*
- * is, and ended once the step has read what it hands on.
+ * is, and ended once the step has read what it hands on. A step whose
+ * database's DuckDB-Wasm worker fails fails in the worker's words.
  */
 export async function computeOnADatabase(
     layers: Layer[],
@@ -181,7 +182,10 @@ export async function computeOnADatabase(
         failures.push(computeFailure(what, e));
         return layers;
     };
-    try {
+    // The step on the database, which fails as soon as its DuckDB-Wasm worker
+    // fails, in the worker's words, rather than wait for ever (autkDbClose
+    // `whileItsWorkerLives`).
+    const computeAndRead = async (): Promise<Layer[]> => {
         if (workspaces) {
             try {
                 await steps.resolveWorkspaces(db, workspaces as any);
@@ -271,6 +275,9 @@ export async function computeOnADatabase(
             crs: (collection, workspace) => workspaceCrs(collection, workspace, crsOf, DEFAULT_WORKSPACE_CRS),
             heights: (table, rows, how) => unmarked(table, how === 'read back' || rows !== undefined),
         });
+    };
+    try {
+        return await whileItsWorkerLives(db, computeAndRead());
     } catch (e) {
         return failed('compute', e);
     } finally {

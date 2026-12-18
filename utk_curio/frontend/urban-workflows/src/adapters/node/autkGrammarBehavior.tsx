@@ -916,35 +916,20 @@ export const useAutkGrammarBehavior = (
             setViewRows(Math.max(arrangement.rows, 1));
         }
 
-        // Each run draws on canvases of its own. The previous run's maps are
-        // destroyed with theirs, their view taken first where the next draw
-        // keeps it, each by its map's key in the document it was drawn from,
-        // and its grammar is let go, so its plots stop following their
-        // elements before this run draws. Its picks and brushes stop being
-        // listened to, and read the rows of this run's input from then on.
+        // A run lets its node's last drawing go as it starts, before it loads
+        // or waits for the page's WebGPU device or its database's place
+        // (autkDbClose `MOST_AUTK_DBS`). Each run draws on canvases of its
+        // own. The previous run's maps are destroyed with theirs, their view
+        // taken first where the next draw keeps it, each by its map's key in
+        // the document it was drawn from, and its grammar is let go, so its
+        // plots stop following their elements before this run draws.
         const keepView = keepsView || editFedRef.current;
+        if (keepView && grammarRef.current) keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
+        destroyLastMaps();
+        const wrapper = wrapperRef.current;
         // The element each view draws in, in its pane (autkViews layOutPanes).
         let laidOut: LaidOutViews | null = null;
-        // The order each table of the input loads and draws in, and its
-        // features, as this run read them (loadOrdersRef, inputFeaturesRef).
-        let readInputRows: { orders: Record<string, LoadOrder>; features: Record<string, readonly any[]> } | null = null;
-        const takeInputRows = () => {
-            if (!readInputRows) return;
-            loadOrdersRef.current = readInputRows.orders;
-            inputFeaturesRef.current = readInputRows.features;
-        };
-        // Whether the last run's drawing is gone, and this run's panes laid out.
-        let leftLast: boolean = false as boolean;
-        const leaveLastDrawing = () => {
-            if (leftLast) return;
-            leftLast = true;
-            if (keepView && grammarRef.current) keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
-            destroyLastMaps();
-            interactionOffRef.current.forEach(f => f());
-            interactionOffRef.current = [];
-            takeInputRows();
-            const wrapper = wrapperRef.current;
-            if (!wrapper) return;
+        if (wrapper) {
             // Dispose the previous run's canvas pointer listeners (they live on
             // window, so they'd leak and fire for the now-stale canvas otherwise).
             pickFixCleanupRef.current?.();
@@ -958,12 +943,7 @@ export const useAutkGrammarBehavior = (
                 const disposers = laidOut.canvases.map((canvas) => attachMapPressGuard(canvas));
                 if (disposers.length > 0) pickFixCleanupRef.current = () => disposers.forEach((dispose) => dispose());
             }
-        };
-        // A node that shows a drawing keeps it on screen from the start of a
-        // run that draws: the run lets it go once it has its database's place
-        // (autkDbClose `MOST_AUTK_DBS`) and starts to draw, or as it fails.
-        // Any other run lets it go now.
-        if (!(hasMaps || hasPlot) || !destroyMapsRef.current) leaveLastDrawing();
+        }
 
         // The authored data sources (osm / pbf / csv / json / geojson-from-URL)
         // are the heavy "data component": they run in the backend sandbox via
@@ -1078,20 +1058,24 @@ export const useAutkGrammarBehavior = (
                     features[name] = features[root];
                     taggedTables.push(name);
                 }
-                readInputRows = { orders, features };
-                if (leftLast) takeInputRows();
+                loadOrdersRef.current = orders;
+                inputFeaturesRef.current = features;
             } catch (e) {
                 // What the render then cannot find is what gets reported.
                 console.warn('[autk-grammar] reading the input failed:', e);
             }
         }
 
+        // Tear down any listeners from the previous run before creating a new
+        // grammar instance, so we never hold stale references.
+        interactionOffRef.current.forEach(f => f());
+        interactionOffRef.current = [];
+
         // Key columns a pick or a brush cannot read (utils/autkInput
         // selectFieldsProblem) fail the run before anything is loaded or
         // drawn, as a document with more than one view does.
         const keyProblem = selectFieldsProblem(spec, preparedInput?.sources ?? []);
         if (keyProblem) {
-            leaveLastDrawing();
             grammarRef.current = null;
             specRef.current = null;
             emit({ code: 'error', content: keyProblem });
@@ -1108,7 +1092,6 @@ export const useAutkGrammarBehavior = (
             (preparedInput?.rasters ?? []).map((raster) => ({ name: raster.outputTableName, workspace: raster.workspace })),
         );
         if (rasterPass) {
-            leaveLastDrawing();
             grammarRef.current = null;
             specRef.current = null;
             emit({ code: 'error', content: rasterPass });
@@ -1131,7 +1114,6 @@ export const useAutkGrammarBehavior = (
                 ? renderOutcome({ rowsIn: 0, ...(preparedInput?.inputProblem ? { inputProblem: preparedInput.inputProblem } : {}) })
                 : null;
             if (refusal || absent) {
-                leaveLastDrawing();
                 grammarRef.current = null;
                 specRef.current = null;
                 if (refusal) showInputProblem(classifyAutkSpec(spec));
@@ -1568,7 +1550,6 @@ export const useAutkGrammarBehavior = (
                 };
                 const outcome = renderOutcome(renderCounts);
                 if (outcome.empty) {
-                    leaveLastDrawing();
                     grammarRef.current = null;
                     specRef.current = null;
                     showInputProblem('render');
@@ -1581,8 +1562,8 @@ export const useAutkGrammarBehavior = (
                 // Each plot the document did not size fills its own pane (see
                 // utils/autkPlotSizing): at the pane's width, which autk-plot
                 // follows (width 'auto'), and at the pane's height, measured
-                // as the run starts to draw, in the pane laid out then,
-                // because the node can be resized while its data loads.
+                // as the run starts to draw, once it has its place, because
+                // the node can be resized while its data loads and it waits.
                 let plotPanes: Array<HTMLElement | null> = [];
                 let plotsFitted = false;
                 const fitPlots = () => {
@@ -1665,13 +1646,14 @@ export const useAutkGrammarBehavior = (
                     // runDatabase): the grammar's data adapter is handed it
                     // wherever the run gives it none. The page gives it a
                     // place once it has one (autkDbClose `MOST_AUTK_DBS`), and
-                    // the run starts to draw then: the node's last drawing
-                    // goes, and this run's panes are laid out.
+                    // the run starts to draw then. Its awaits on the database
+                    // fail as soon as the database's DuckDB-Wasm worker fails,
+                    // in the worker's words, rather than wait for ever
+                    // (autkDbClose `whileItsWorkerLives`).
                     const database = runDatabase(newAutkDb, signal);
                     let g: InstanceType<typeof AutkGrammar> | null = null;
                     try {
                         await database.waitForPlace();
-                        leaveLastDrawing();
                         fitPlots();
                         g = new AutkGrammar(targets, {
                             // A raster loads into it too (autkRasters), entering its
@@ -1693,8 +1675,10 @@ export const useAutkGrammarBehavior = (
                         // mark a failed attempt's maps got does not carry over.
                         attempt = g;
                         resizedWhileLoading = false;
-                        await g.run(spec);
-                        if (handsOnWhatItMakes && afterPasses.length > 0) await readAfterCompute(database.db);
+                        await database.whileItsWorkerLives(g.run(spec));
+                        if (handsOnWhatItMakes && afterPasses.length > 0) {
+                            await database.whileItsWorkerLives(readAfterCompute(database.db));
+                        }
                     } catch (err) {
                         // A failed attempt ends its database, or gives back
                         // the place it waited for, then the maps it made,
@@ -2121,23 +2105,16 @@ export const useAutkGrammarBehavior = (
             setRunSummary(summary);
             emit({ code: 'success', content: summary ?? '' });
         } catch (err: any) {
-            // A drawing no longer wanted ended before it had a database
-            // (supersede): it says nothing, and the node's outcome is the
-            // next drawing's, or none for a node that left the page. One that
-            // had not started to draw leaves the node's last drawing on
-            // screen, as it was, for the next drawing to let go.
-            if (isRunCancelled(err) && drawing && !leftLast) {
-                drawing.cancelled = true;
-                return;
-            }
             // A run that failed before it held its grammar leaves the node no
             // map to light or to read, as the failures above leave it: the last
-            // run's drawing goes, if this run had not let it go yet.
-            leaveLastDrawing();
+            // run's maps were destroyed when this one began.
             if (!wired) {
                 grammarRef.current = null;
                 specRef.current = null;
             }
+            // A drawing no longer wanted ended before it had a database
+            // (supersede): it says nothing, and the node's outcome is the
+            // next drawing's, or none for a node that left the page.
             if (isRunCancelled(err) && drawing) {
                 drawing.cancelled = true;
                 return;

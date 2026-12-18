@@ -83,6 +83,13 @@ export const AUTK_DB_END_LIMIT_MS = 10_000;
 
 // The limits of the ends under way, each cleared as its end settles.
 const endLimits = new Set<ReturnType<typeof setTimeout>>();
+// What ends each database whose end is under way at once, as its limit does:
+// its DuckDB-Wasm worker ended directly, and its place given back.
+const stuckEnds = new WeakMap<object, () => void>();
+// The DuckDB-Wasm worker of each database `newAutkDb` made, as it is heard
+// (`heedItsWorker`): what rejects in its words once it fails, and what stops
+// listening to it once the database has ended.
+const heardWorkers = new WeakMap<object, { failure: Promise<never>; deafen: () => void }>();
 
 /**
  * The DuckDB-Wasm database an autk-db database runs on (its `db`), read
@@ -107,13 +114,74 @@ function terminateWorker(duckDb: { terminate?: () => unknown } | null): void {
     }
 }
 
+/** The worker DuckDB-Wasm runs *duckDb* in (its `_worker`), or null. */
+function workerOf(duckDb: object | null): EventTarget | null {
+    try {
+        const worker = (duckDb as { _worker?: unknown } | null)?._worker;
+        return worker != null && typeof (worker as EventTarget).addEventListener === 'function'
+            ? worker as EventTarget
+            : null;
+    } catch {
+        return null;
+    }
+}
+
+/** What the `error` event of a failed worker says, else that the worker failed. */
+function wordsOf(event: Event): string {
+    const message = (event as ErrorEvent).message;
+    return typeof message === 'string' && message.trim() !== '' ? message : 'The DuckDB worker failed.';
+}
+
+/**
+ * Listen for the `error` event of the worker *database*'s DuckDB-Wasm runs in,
+ * read once its `init()` has ended: autk-db holds its DuckDB-Wasm database
+ * only from then on. DuckDB-Wasm drops what it was asked with no answer once
+ * its worker failed, so an await on the database would never settle. The
+ * database then ends as an end that is stuck ends, its worker ended directly
+ * and its place given back at once, and each await raced with it
+ * (`whileItsWorkerLives`) fails in the event's words.
+ */
+function heedItsWorker(database: object): void {
+    const worker = workerOf(duckDbOf(database));
+    if (!worker) return;
+    let fail: (err: Error) => void = () => undefined;
+    const failure = new Promise<never>((_resolve, reject) => { fail = reject; });
+    // A failure no await raced is no unhandled rejection.
+    failure.catch(() => undefined);
+    const failed = (event: Event) => {
+        worker.removeEventListener('error', failed);
+        fail(new Error(wordsOf(event)));
+        void endAutkDb(database);
+        stuckEnds.get(database)?.();
+    };
+    worker.addEventListener('error', failed);
+    heardWorkers.set(database, { failure, deafen: () => worker.removeEventListener('error', failed) });
+}
+
+/** What rejects in its worker's words once *database*'s DuckDB-Wasm worker fails (`heedItsWorker`), if it is heard. */
+function failureOf(database: unknown): Promise<never> | undefined {
+    return database != null && typeof database === 'object' ? heardWorkers.get(database)?.failure : undefined;
+}
+
+/**
+ * *work*, an await on *database*, a database `newAutkDb` made, which fails as
+ * soon as the database's DuckDB-Wasm worker fails, in the words of its
+ * `error` event, rather than wait for ever: DuckDB-Wasm drops what it was
+ * asked once its worker failed.
+ */
+export function whileItsWorkerLives<T>(database: unknown, work: Promise<T>): Promise<T> {
+    const failure = failureOf(database);
+    return failure ? Promise.race([work, failure]) : work;
+}
+
 /**
  * End an autk-db database with its `destroy()`: its connection, the worker
  * DuckDB-Wasm runs it in, and with it the WebAssembly that worker compiled,
  * and its raster store. A database `newAutkDb` made gives its place back once
- * its `destroy()` has settled, or once `AUTK_DB_END_LIMIT_MS` has passed, when
- * its DuckDB-Wasm worker is ended directly. Settles once its place is given
- * back; never rejects. A database is ended once: a second call does nothing.
+ * its `destroy()` has settled, or once `AUTK_DB_END_LIMIT_MS` has passed, or
+ * its DuckDB-Wasm worker failed (`heedItsWorker`), when that worker is ended
+ * directly. Settles once its place is given back; never rejects. A database
+ * is ended once: a second call does nothing.
  */
 export function endAutkDb(autkDb: unknown): Promise<void> {
     const database = autkDb as { destroy?: () => unknown } | null | undefined;
@@ -140,14 +208,19 @@ export function endAutkDb(autkDb: unknown): Promise<void> {
             over = true;
             clearTimeout(limit);
             endLimits.delete(limit);
+            stuckEnds.delete(database);
+            heardWorkers.get(database)?.deafen();
             giveBack();
             resolve();
         };
-        const limit = setTimeout(() => {
+        // An end that is stuck: its worker ended directly, and the place given back.
+        const stuck = () => {
             terminateWorker(duckDb);
             end();
-        }, AUTK_DB_END_LIMIT_MS);
+        };
+        const limit = setTimeout(stuck, AUTK_DB_END_LIMIT_MS);
         endLimits.add(limit);
+        stuckEnds.set(database, stuck);
         destroyed.then(end, end);
     });
 }
@@ -169,7 +242,9 @@ export function closeAutkDb(autkDb: unknown): void {
  * *signal*, its run's, aborts first, the ask leaves the line, or the database
  * it was given is ended at once, and it fails with `RunCancelled`. With
  * *held*, the place its run holds is given back when *signal* aborts before
- * the database is made, and when autk-db fails to import.
+ * the database is made, and when autk-db fails to import. Once its `init()`
+ * has ended, a failure of its DuckDB-Wasm worker ends it and gives its place
+ * back at once (`heedItsWorker`).
  */
 export async function newAutkDb(signal?: AbortSignal, held = false): Promise<any> {
     const { AutkDb } = await import('@urban-toolkit/autk-db').catch((err: unknown) => {
@@ -196,6 +271,7 @@ export async function newAutkDb(signal?: AbortSignal, held = false): Promise<any
         await endAutkDb(db);
         throw err;
     }
+    heedItsWorker(db);
     if (signal?.aborted) {
         closeAutkDb(db);
         throw new RunCancelled();
@@ -248,6 +324,13 @@ export type RunDatabase = {
      * `wrapDataAdapter` (5.7.0).
      */
     handedTo<A extends DataAdapter>(adapter: A): A;
+    /**
+     * *work*, an await of the run on its database, which fails as soon as the
+     * DuckDB-Wasm worker of the database the run made fails, in the words of
+     * its `error` event (`whileItsWorkerLives`): of a database made while
+     * *work* runs too.
+     */
+    whileItsWorkerLives<T>(work: Promise<T>): Promise<T>;
     /** The database, made by the first call that needed one; undefined before. */
     readonly db: any;
     /**
@@ -275,6 +358,11 @@ export function runDatabase(
     // Whether the run holds a place no database took yet.
     let holding = false;
     let closed = false;
+    // What rejects once the worker of the database the run made fails.
+    let failWith: (err: unknown) => void = () => undefined;
+    const failed = new Promise<never>((_resolve, reject) => { failWith = reject; });
+    // A failure no await raced is no unhandled rejection.
+    failed.catch(() => undefined);
     // The database made in the place the run holds, if it holds one.
     const makeIt = (): Promise<any> => {
         const held = holding;
@@ -288,6 +376,7 @@ export function runDatabase(
                 closeAutkDb(database);
                 throw new RunCancelled();
             }
+            failureOf(database)?.catch(failWith);
             return (db = database);
         });
         return making;
@@ -316,6 +405,9 @@ export function runDatabase(
                     }
                     : {}),
             };
+        },
+        whileItsWorkerLives<T>(work: Promise<T>): Promise<T> {
+            return Promise.race([work, failed]);
         },
         get db() {
             return db;
