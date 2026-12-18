@@ -24,6 +24,7 @@ import { fitPlotToPane } from '../../utils/autkPlotSizing';
 import { UNREPORTED_MESSAGE, describeError, runAndAlwaysSettle } from './autkRunSettlement';
 import { withExtensionRetry } from './duckdbExtensionRetry';
 import { isRunCancelled, newAutkDb, runDatabase } from './autkDbClose';
+import { awaitMapDevice } from './autkMapDevice';
 import { AutkSpecKind, autkOnlyDrawsItsInput, classifyAutkSpec, classifyAutkSpecString } from '../../utils/autkSpecKind';
 import { autkKeyProblem, autkRasterPassProblem, autkViewProblem } from '../../contracts/autkGrammar';
 import {
@@ -661,8 +662,9 @@ export const useAutkGrammarBehavior = (
     };
     const drawingRef = useRef<Drawing | null>(null);
     // A drawing no longer wanted: its node left the page, or a run of the node
-    // came after it. A drawing waiting for a database leaves the line, and one
-    // given a database before it starts ends it at once (autkDbClose); one
+    // came after it. A drawing waiting for the page's WebGPU device ends
+    // there (autkMapDevice), one waiting for a database leaves the line, and
+    // one given a database before it starts ends it at once (autkDbClose); one
     // already drawing goes on, as autk-grammar's run cannot be stopped.
     const supersede = (drawing: Drawing | null) => drawing?.cancel.abort();
     // When the run that overtook the drawing under way reached the node. The
@@ -1579,6 +1581,11 @@ export const useAutkGrammarBehavior = (
                 spec = withLayersOverRasters(withOpaqueRasters(spec));
 
                 const { AutkGrammar, applyCamera, arrangeViews, enterWorkspace, playCameraMotion } = grammarModule!;
+                // A run that draws a map has the page's WebGPU device, or the
+                // browser's refusal of it, before it asks for its database's
+                // place: while it waits for the device it holds no place
+                // (autkMapDevice).
+                if (maps.length > 0) await awaitMapDevice(signal);
                 // A node that left the page while its data loaded has no
                 // canvas to draw on: its run ends here (see mountedRef).
                 if (leftPage()) return;
