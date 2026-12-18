@@ -209,6 +209,11 @@ export function __resetAutkDbPlaces(): void {
     endLimits.clear();
 }
 
+/** For tests: how many asks wait in line for a place now. */
+export function __autkDbAsksWaiting(): number {
+    return waiting.length;
+}
+
 /**
  * A data adapter of autk-grammar's: it sets up a document's workspaces and
  * loads each of its sources on the database it is handed, and returns the

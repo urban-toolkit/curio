@@ -105,7 +105,7 @@ import {
 } from '../../_support/autkNodeMocks';
 import { lastSelection, mountAutkNode, stubWebGpu, unstubWebGpu, type MountedAutkNode } from '../../_support/autkNode';
 import * as pageDatabases from '../../../adapters/node/autkDbClose';
-import { closeAutkDb, newAutkDb } from '../../../adapters/node/autkDbClose';
+import { __autkDbAsksWaiting, closeAutkDb, newAutkDb } from '../../../adapters/node/autkDbClose';
 import { loadSpecLayers } from '../../../adapters/node/autkLayerMaterialize';
 import { viewElementId } from '../../../adapters/node/autkViews';
 
@@ -242,11 +242,11 @@ describe("a map's draw that waits for a database", () => {
   const takeEveryPlace = () => Promise.all([0, 1, 2, 3].map(() => newAutkDb()));
   /**
    * Once *node*'s draw has asked the page for its database: it shows it
-   * runs, and every step of its run before the ask, none of which waits for
-   * anything but another promise, has been taken.
+   * runs, and its ask waits in the page's line, the only ask there.
    */
   const asked = async (node: MountedAutkNode) => {
     await waitFor(() => expect(node.lastOutput()?.code).toBe('exec'));
+    await waitFor(() => expect(__autkDbAsksWaiting()).toBe(1));
     await act(async () => { await settle(); });
   };
 
@@ -277,6 +277,8 @@ describe("a map's draw that waits for a database", () => {
     expect(mockDatabases).toHaveLength(4);
 
     node.unmount();
+    // Its ask left the line as it left the page.
+    expect(__autkDbAsksWaiting()).toBe(0);
     closeAutkDb(four[0]);
     await act(async () => { await settle(); });
 
@@ -335,6 +337,36 @@ describe("a map's draw that waits for a database", () => {
     expect(document.getElementById(viewElementId('map-1', 'map', 0))).not.toBeNull();
     expect(node.lastOutput()?.code).toBe('success');
     expect(ended()).toEqual([1, 1]);
+  });
+
+  // In the notebook view the node's cell is a map's height for each row of
+  // panes its views are arranged in (utils/notebookLayout
+  // `notebookOutputBox`, from the behavior's `viewRows`). A run gives the
+  // cell its new rows as it starts, so the cell can take its new height
+  // while the run waits, before the run's plots are fitted to their panes.
+  test('of a map drawn before gives its notebook cell the rows of its new document as it starts, while it waits', async () => {
+    const node = mountAutkNode('map-1');
+    await node.run({ map: MAP });
+    expect(node.viewRows()).toBe(1);
+    const drawnFirst = document.getElementById(viewElementId('map-1', 'map', 0));
+    expect(drawnFirst).not.toBeNull();
+    const four = await takeEveryPlace();
+
+    // Two maps, stacked: two rows of panes.
+    const { ended: drawn } = await node.start({ map: [MAP, MAP] });
+    try {
+      await asked(node);
+      expect(grammarRuns).toHaveLength(1);
+      // The node still shows the map it drew last.
+      expect(drawnFirst!.isConnected).toBe(true);
+      expect(node.viewRows()).toBe(2);
+    } finally {
+      closeAutkDb(four[0]);
+      await act(async () => { await drawn; });
+    }
+    expect(grammarRuns).toHaveLength(2);
+    expect(node.lastOutput()?.code).toBe('success');
+    expect(node.viewRows()).toBe(2);
   });
 
   test('a database made for a map that left the page meanwhile ends at once, and draws nothing', async () => {
