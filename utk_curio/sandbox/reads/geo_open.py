@@ -448,7 +448,14 @@ def refuse_cut_geotiff(dataset) -> None:
     a sparse file's blocks never written left as whole (:func:`whole_geotiff`
     with ``sparse_ok``). Any other raster (a VRT, one in GDAL's virtual
     files, one of another driver), and a file this process cannot open or
-    read, passes as it is. The file is only read."""
+    read, passes as it is. The file is only read.
+
+    A server whose isolation is on (:func:`in_a_child_only`) returns at
+    once, the file unread: it stores no raster a node returned in its own
+    process, and the child that ran the node judged it before naming it
+    (``child._raster_output``)."""
+    if in_a_child_only("raster"):
+        return
     name = getattr(dataset, "name", "") or ""
     if getattr(dataset, "driver", None) != "GTiff" or not name or name.startswith("/vsi"):
         return
