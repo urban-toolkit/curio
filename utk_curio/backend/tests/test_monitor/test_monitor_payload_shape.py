@@ -453,6 +453,18 @@ class TestTimeWindows:
         assert sign_in["success"] == 1
         assert sign_in["distinctSources"] == 2
 
+    def test_a_sign_in_leaves_the_failures_before_it_counted(self, client, db):
+        # A sign-in starts the rate limit's count of failures over; the
+        # failures stay on record, and this page counts them.
+        from utk_curio.backend.app.users.rate_limit import record_attempt
+
+        record_attempt("10.0.0.1", "a", success=False)
+        record_attempt("10.0.0.1", "a", success=False)
+        record_attempt("10.0.0.1", "a", success=True)
+
+        sign_in = client.get("/api/monitor").get_json()["accounts"]["signIn"]
+        assert (sign_in["failure"], sign_in["success"]) == (2, 1)
+
     def test_guest_and_registered_accounts_split(self, client, db):
         from utk_curio.backend.app.users.models import User
 

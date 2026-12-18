@@ -34,3 +34,11 @@ class TestRateLimit:
             for _ in range(MAX_FAILURES - 1):
                 record_attempt("127.0.0.1", "alice", success=False)
             assert can_attempt("127.0.0.1", "alice") is True
+
+    def test_failures_after_a_sign_in_still_lock_it(self, app):
+        with app.app_context():
+            record_attempt("127.0.0.1", "alice", success=False)
+            record_attempt("127.0.0.1", "alice", success=True)
+            for _ in range(MAX_FAILURES):
+                record_attempt("127.0.0.1", "alice", success=False)
+            assert can_attempt("127.0.0.1", "alice") is False
