@@ -22,6 +22,8 @@ import unittest.mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[3]
 CASES_FILE = REPO / "utk_curio" / "frontend" / "urban-workflows" / "src" / "utils" / "raster" / "rasterWire.cases.json"
 FIXTURE = REPO / "utk_curio" / "backend" / "tests" / "test_frontend" / "data" / "autark_raster_utm16n.tif"
@@ -1042,6 +1044,166 @@ def test_the_pages_raster_cut_short_as_gdal_closes_it_is_refused_in_words_and_le
         }},
         "left": [],
     }, outcome
+
+
+# ---------------------------------------------------------------------------
+# A GeoTIFF checked whole where Python has no positioned read or write, as on
+# Windows, where the windows-spill-folders job runs these tests too
+# ---------------------------------------------------------------------------
+
+#: What a node's run says when a GeoTIFF it returns, or one written for it,
+#: was left cut short with no error that says why (``codec.RasterNotWhole``).
+_NOT_WHOLE_WORDS = "This node's output could not be written whole: GDAL's write of the raster stopped before its end"
+
+
+def _as_on_windows(monkeypatch):
+    """Take ``os.pread`` and ``os.pwrite`` out of this process for the test,
+    as Python offers them on Unix alone: on Windows, where neither is there,
+    nothing is taken out."""
+    monkeypatch.delattr(os, "pread", raising=False)
+    monkeypatch.delattr(os, "pwrite", raising=False)
+
+
+def _profile_of_26_cells():
+    """The size, number type, coordinate system and transform of a GeoTIFF
+    of one band, 26 by 26 float32 cells in Milan's UTM zone: 26 wide, its
+    directory holds a byte 26, which a read in text mode takes for the
+    file's end, as Windows reads a file opened without ``O_BINARY``."""
+    from rasterio.transform import from_origin
+
+    return {"width": 26, "height": 26, "count": 1, "dtype": "float32", "crs": "EPSG:32632",
+            "transform": from_origin(514000, 5035000, 30, 30)}
+
+
+def _a_geotiff_of_26_cells(path):
+    """A GeoTIFF at *path* of random cells (:func:`_profile_of_26_cells`),
+    with no description and no tags, so GDAL writes its directory first and
+    its one block last. Its cells."""
+    import numpy as np
+    import rasterio
+
+    cells = np.random.default_rng(26).random((1, 26, 26), dtype="float32")
+    with rasterio.open(path, "w", driver="GTiff", **_profile_of_26_cells()) as target:
+        target.write(cells)
+    return cells
+
+
+def _blocks_past_the_end(path):
+    """How many blocks of the GeoTIFF at *path* end past its file's end, as
+    GDAL's ``TIFF`` items place them."""
+    import rasterio
+
+    size = os.path.getsize(path)
+    with rasterio.open(path) as written:
+        return sum(
+            1 for (row, column), _window in written.block_windows(1)
+            if int(written.get_tag_item(f"BLOCK_OFFSET_{column}_{row}", "TIFF", bidx=1) or 0)
+            + int(written.get_tag_item(f"BLOCK_SIZE_{column}_{row}", "TIFF", bidx=1) or 0) > size
+        )
+
+
+def test_as_on_windows_a_whole_geotiff_a_node_returns_passes_the_stores_check(tmp_path, monkeypatch):
+    """Where Python has no ``os.pread``, as on Windows, a whole GeoTIFF a
+    node returns passes the store's check (``geo_open.refuse_cut_geotiff``),
+    and is whole as Curio's own writes are judged."""
+    import rasterio
+
+    from utk_curio.sandbox.reads import geo_open
+
+    path = tmp_path / "whole.tif"
+    _a_geotiff_of_26_cells(path)
+    _as_on_windows(monkeypatch)
+
+    with rasterio.open(path) as returned:
+        geo_open.refuse_cut_geotiff(returned)
+    assert geo_open.whole_geotiff(str(path)) is True
+
+
+def test_as_on_windows_copy_raster_writes_a_geotiff_whole(tmp_path, monkeypatch):
+    """Where Python has no ``os.pread`` and no ``os.pwrite``, as on Windows,
+    ``geo_open.copy_raster`` writes a raster as a GeoTIFF GDAL compresses,
+    as the page's raster and an export are written, checked whole as the
+    write ends: the file holds the raster's cells."""
+    import numpy as np
+    import rasterio
+
+    from utk_curio.sandbox.reads import geo_open
+
+    source, copied = tmp_path / "source.tif", tmp_path / "copied.tif"
+    cells = _a_geotiff_of_26_cells(source)
+    _as_on_windows(monkeypatch)
+
+    with rasterio.open(source) as dataset:
+        geo_open.copy_raster(dataset, str(copied), driver="GTiff", COMPRESS="DEFLATE")
+
+    with rasterio.open(copied) as written:
+        np.testing.assert_array_equal(written.read(), cells)
+
+
+def test_as_on_windows_new_geotiff_writes_a_geotiff_whole(tmp_path, monkeypatch):
+    """Where Python has no ``os.pread`` and no ``os.pwrite``, as on Windows,
+    ``geo_open.new_geotiff`` writes cells as a new GeoTIFF, its band
+    described, as an Autark raster and a ``bounds=`` read's window are
+    written, checked whole as the write ends: the file holds the cells and
+    the description."""
+    import numpy as np
+    import rasterio
+
+    from utk_curio.sandbox.reads import geo_open
+
+    made = tmp_path / "made.tif"
+    cells = np.random.default_rng(62).random((1, 26, 26), dtype="float32")
+    _as_on_windows(monkeypatch)
+
+    geo_open.new_geotiff(str(made), cells, descriptions=["height_m"], **_profile_of_26_cells())
+
+    with rasterio.open(made) as written:
+        np.testing.assert_array_equal(written.read(), cells)
+        assert written.descriptions == ("height_m",)
+
+
+def test_as_on_windows_a_geotiff_cut_so_its_block_ends_past_the_file_is_refused(tmp_path, monkeypatch):
+    """Where Python has no ``os.pread``, as on Windows, a GeoTIFF a node
+    returns whose file was cut short, its block left ending past the file's
+    end, is refused by the store's check (``geo_open.refuse_cut_geotiff``)
+    in ``codec.RasterNotWhole``'s words."""
+    import rasterio
+
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util import codec
+
+    path = tmp_path / "cut.tif"
+    _a_geotiff_of_26_cells(path)
+    os.truncate(path, os.path.getsize(path) - 1)
+    assert _blocks_past_the_end(path) == 1, "the cut left no block past the file's end"
+    _as_on_windows(monkeypatch)
+
+    with rasterio.open(path) as returned, pytest.raises(codec.RasterNotWhole) as refused:
+        geo_open.refuse_cut_geotiff(returned)
+    assert str(refused.value) == _NOT_WHOLE_WORDS
+
+
+def test_as_on_windows_a_write_left_cut_short_fails_in_words_and_leaves_no_file(tmp_path, monkeypatch):
+    """Where Python has no ``os.pread`` and no ``os.pwrite``, as on Windows,
+    a write Curio checks whole (``geo_open._written_whole``, as
+    ``copy_raster`` and ``new_geotiff`` call it) that leaves its GeoTIFF cut
+    short, its block past the file's end, with no error raised: it fails in
+    ``codec.RasterNotWhole``'s words and leaves no file, which Windows
+    removes only once no descriptor holds it."""
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util import codec
+
+    whole, cut, path = tmp_path / "whole.tif", tmp_path / "cut.tif", tmp_path / "written.tif"
+    _a_geotiff_of_26_cells(whole)
+    left = whole.read_bytes()[:-1]
+    cut.write_bytes(left)
+    assert _blocks_past_the_end(cut) == 1, "the cut left no block past the file's end"
+    _as_on_windows(monkeypatch)
+
+    with pytest.raises(codec.RasterNotWhole) as refused:
+        geo_open._written_whole(str(path), lambda: path.write_bytes(left), made=None, numbers=None)
+
+    assert (str(refused.value), path.exists()) == (_NOT_WHOLE_WORDS, False)
 
 
 if __name__ == "__main__":

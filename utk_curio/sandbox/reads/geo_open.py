@@ -186,7 +186,7 @@ def _written_whole(path, write, *, made, numbers) -> None:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(path)
         try:
-            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o666)
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666)
         except OSError as unmade:
             if unmade.errno not in numbers:
                 raise
@@ -195,29 +195,32 @@ def _written_whole(path, write, *, made, numbers) -> None:
         fd = made
     try:
         try:
-            write()
-        except Exception as unwritten:
-            number = _why_gdal_stopped(fd, numbers)
-            if number is None:
-                raise
-            raise codec.TableNotWritten(number, os.strerror(number)) from unwritten
-        try:
-            whole = whole_geotiff(path)
-        except OSError:
-            # A file whose read back fails is not whole either.
-            whole = False
-        if not whole:
-            number = _why_gdal_stopped(fd, numbers)
-            if number is not None:
-                raise codec.TableNotWritten(number, os.strerror(number))
-            raise codec.RasterNotWhole()
+            try:
+                write()
+            except Exception as unwritten:
+                number = _why_gdal_stopped(fd, numbers)
+                if number is None:
+                    raise
+                raise codec.TableNotWritten(number, os.strerror(number)) from unwritten
+            try:
+                whole = whole_geotiff(path)
+            except OSError:
+                # A file whose read back fails is not whole either.
+                whole = False
+            if not whole:
+                number = _why_gdal_stopped(fd, numbers)
+                if number is not None:
+                    raise codec.TableNotWritten(number, os.strerror(number))
+                raise codec.RasterNotWhole()
+        finally:
+            # Closed before a failed write's file is removed: Windows removes
+            # no file a descriptor holds open.
+            if made is None:
+                os.close(fd)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(path)
         raise
-    finally:
-        if made is None:
-            os.close(fd)
 
 
 def _why_gdal_stopped(fd, numbers):
@@ -239,7 +242,7 @@ def _why_gdal_stopped(fd, numbers):
         end = os.fstat(fd).st_size
         written = 0
         while written < len(zeros):
-            count = os.pwrite(fd, zeros[written:], end + written)
+            count = _write_at(fd, zeros[written:], end + written)
             if not count:
                 return None
             written += count
@@ -301,11 +304,13 @@ def whole_geotiff(path, *, sparse_ok=False) -> bool:
     the values of the offsets and sizes are looked for in the file; a block
     with one of an offset and a size alone is cut short. A file whose
     header, a directory or an array of offsets or sizes is not within it,
-    or does not read, is not whole. A file is judged up to its first
-    :data:`_MOST_ENTRIES` directory entries and :data:`_MOST_BLOCKS` blocks
-    in all. An error of the file's open or read is raised."""
+    or does not read, is not whole. A file's directories are judged in
+    order until one would take the blocks judged past :data:`_MOST_BLOCKS`,
+    or the entries read past :data:`_MOST_ENTRIES`; it and the rest are not
+    judged, so an image of more blocks than that is not judged at all. An
+    error of the file's open or read is raised."""
     require("raster")
-    fd = os.open(path, os.O_RDONLY)
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         size = os.fstat(fd).st_size
         judged = 0
@@ -326,10 +331,33 @@ def _read(fd, size, at, count):
     """*count* bytes of the file open as *fd*, of *size* bytes, at *at*."""
     if at < 0 or count < 0 or at + count > size:
         raise _Unreadable(f"{count} bytes at {at} of a file of {size}")
-    data = os.pread(fd, count, at)
+    data = _read_at(fd, count, at)
     if len(data) != count:
         raise _Unreadable(f"{count} bytes at {at} read short")
     return data
+
+
+def _read_at(fd, count, at):
+    """Up to *count* bytes of the descriptor *fd* from *at*, read as
+    ``media._read_at`` reads them: by a positioned read where the system has
+    one, else by a seek and a read, as on Windows, whose Python has no
+    ``os.pread``. The descriptor is one call's own, so nothing moves it
+    between the two."""
+    if hasattr(os, "pread"):
+        return os.pread(fd, count, at)
+    os.lseek(fd, at, os.SEEK_SET)
+    return os.read(fd, count)
+
+
+def _write_at(fd, data, at):
+    """How many bytes of *data* a write to the descriptor *fd* at *at*
+    wrote: by a positioned write where the system has one, else by a seek
+    and a write, as on Windows, whose Python has no ``os.pwrite``. The
+    descriptor is one call's own, so nothing moves it between the two."""
+    if hasattr(os, "pwrite"):
+        return os.pwrite(fd, data, at)
+    os.lseek(fd, at, os.SEEK_SET)
+    return os.write(fd, data)
 
 
 def _image_directories(fd, size, sparse_ok):

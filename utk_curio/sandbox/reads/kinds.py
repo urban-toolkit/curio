@@ -19,7 +19,9 @@ The raster ``artifact.raster`` writes is GDAL's copy of the raster it reads,
 checked whole as the write ends (``geo_open.copy_raster``): a write GDAL
 stopped out of room, past a quota, for an input or output error or past the
 largest file the process may write carries that number, so it refuses the
-read 503 too; any other error of GDAL's keeps the answer its words give.
+read 503 too, else, cut short with no number found, a 500 in
+``codec.RasterNotWhole``'s words; any other error of GDAL's keeps the
+answer its words give.
 """
 from __future__ import annotations
 
@@ -34,8 +36,9 @@ def artifact_raster(values, options, folder):
     what the route's header says of it (``rasters.raster_meta``). A raster
     larger than ``maxCells`` or ``maxSide`` is refused with that description
     before any of it is written. A write that fails for want of room, or
-    another error with its number, is refused 503 (``reads.written_now``)
-    and leaves no file."""
+    another error with its number, is refused 503 (``reads.written_now``),
+    else, cut short with no number found, a 500 in
+    ``codec.RasterNotWhole``'s words, and leaves no file."""
     from utk_curio.sandbox.reads import RASTER_FILE, written_now
     from utk_curio.sandbox.util import rasters
 
