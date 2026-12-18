@@ -2182,6 +2182,11 @@ export const useAutkGrammarBehavior = (
         const reached = preview ? null : runReachedRef.current;
         if (!preview) runReachedRef.current = null;
         const run = { startedAt: reached ?? new Date(), code: writtenRef.current, listed: false };
+        const listRun = (outcome: string) => {
+            if (run.listed || leftPage() || preview || drawing.overtaken) return;
+            run.listed = true;
+            recordRun(run, outcome);
+        };
         const emit = (o: { code: string; content: string }) => {
             // A dropped run says nothing (see mountedRef), nor does a drawing
             // that ended before it had a database (supersede).
@@ -2198,10 +2203,7 @@ export const useAutkGrammarBehavior = (
             if (drawing.overtaken) return;
             if (o.code === 'error' && marksNodeErrored) markNodeErrored?.(data.nodeId);
             nodeState.setOutput(o);
-            if (settled && !run.listed) {
-                run.listed = true;
-                recordRun(run, o.code);
-            }
+            if (settled) listRun(o.code);
         };
         // The net itself lives in autkRunSettlement so it can be tested; see the
         // note there for why it is unreachable through this hook.
@@ -2217,6 +2219,11 @@ export const useAutkGrammarBehavior = (
                     emit({ code: 'error', content: UNREPORTED_MESSAGE });
                 },
             });
+            // A drawing a newer run of the node replaced before it had its
+            // database says nothing, and is listed as a drawing a newer run
+            // replaced once it drew is: with what it read, and that as what
+            // it returned (recordRun).
+            if (drawing.cancelled) listRun('replaced');
         } finally {
             runningRef.current = false;
             if (drawingRef.current === drawing) drawingRef.current = null;
