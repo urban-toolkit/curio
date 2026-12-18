@@ -72,6 +72,24 @@ jest.mock(
   }),
   { virtual: true },
 );
+// The page's WebGPU device, which autk-map's maps share: each asks for it
+// with `Renderer.initWebGPU`, and every ask waits for *until*, when a test
+// sets it.
+const mockDevice: { asked: number; until: Promise<void> | null } = { asked: 0, until: null };
+jest.mock(
+  '@urban-toolkit/autk-map',
+  () => ({
+    MapStyle: class { },
+    Renderer: class {
+      async initWebGPU() {
+        mockDevice.asked += 1;
+        if (mockDevice.until) await mockDevice.until;
+        return true;
+      }
+    },
+  }),
+  { virtual: true },
+);
 
 import { act, waitFor } from '@testing-library/react';
 import {
@@ -81,18 +99,26 @@ import {
   grammarLoads,
   grammarRuns,
   inputsByPath,
+  mapDevices,
   resetAutkNodeMocks,
   showToast,
 } from '../../_support/autkNodeMocks';
-import { lastSelection, mountAutkNode, stubWebGpu, unstubWebGpu } from '../../_support/autkNode';
+import { lastSelection, mountAutkNode, stubWebGpu, unstubWebGpu, type MountedAutkNode } from '../../_support/autkNode';
 import * as pageDatabases from '../../../adapters/node/autkDbClose';
 import { closeAutkDb, newAutkDb } from '../../../adapters/node/autkDbClose';
 import { loadSpecLayers } from '../../../adapters/node/autkLayerMaterialize';
+import { viewElementId } from '../../../adapters/node/autkViews';
 
 const MAP = { layerRefs: [{ dataRef: 'input_0', getFnv: 'pop' }] };
 const ended = () => grammarRuns.map((run) => run.dbDestroy.mock.calls.length);
 /** Let every promise settle that can. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** Let every promise callback that is due run, under fake timers too. */
+const flushed = async () => {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+};
+/** One feature, for a data step's table. */
+const ONE_POINT = [{ type: 'Feature', geometry: { type: 'Point', coordinates: [0, 0] }, properties: { pop: 1 } }];
 
 beforeEach(() => {
   resetAutkNodeMocks();
@@ -100,6 +126,8 @@ beforeEach(() => {
   mockDatabases.length = 0;
   mockInits.until = null;
   mockInits.failing = 0;
+  mockDevice.asked = 0;
+  mockDevice.until = null;
   // Every place free, as on a page just opened.
   (pageDatabases as unknown as { __resetAutkDbPlaces?: () => void }).__resetAutkDbPlaces?.();
   stubWebGpu();
@@ -212,9 +240,13 @@ describe("a map's draws", () => {
 describe("a map's draw that waits for a database", () => {
   /** The page's four places, each taken by a database. */
   const takeEveryPlace = () => Promise.all([0, 1, 2, 3].map(() => newAutkDb()));
-  /** Once the node's draw has asked the page for its database. */
-  const asked = async () => {
-    await waitFor(() => expect(AutkGrammar.mock.results.some((made: any) => made.value?.run?.mock.calls.length > 0)).toBe(true));
+  /**
+   * Once *node*'s draw has asked the page for its database: it shows it
+   * runs, and every step of its run before the ask, none of which waits for
+   * anything but another promise, has been taken.
+   */
+  const asked = async (node: MountedAutkNode) => {
+    await waitFor(() => expect(node.lastOutput()?.code).toBe('exec'));
     await act(async () => { await settle(); });
   };
 
@@ -223,8 +255,9 @@ describe("a map's draw that waits for a database", () => {
     const node = mountAutkNode('map-1');
 
     const { ended: drawn } = await node.start({ map: MAP });
-    await asked();
+    await asked(node);
     expect(mockDatabases).toHaveLength(4);
+    expect(grammarRuns).toHaveLength(0);
     expect(node.lastOutput()?.code).toBe('exec');
 
     closeAutkDb(four[0]);
@@ -240,7 +273,7 @@ describe("a map's draw that waits for a database", () => {
     const four = await takeEveryPlace();
     const node = mountAutkNode('map-1');
     await node.start({ map: MAP });
-    await asked();
+    await asked(node);
     expect(mockDatabases).toHaveLength(4);
 
     node.unmount();
@@ -259,7 +292,7 @@ describe("a map's draw that waits for a database", () => {
     const four = await takeEveryPlace();
     const node = mountAutkNode('map-1');
     const first = await node.start({ map: MAP });
-    await asked();
+    await asked(node);
     expect(mockDatabases).toHaveLength(4);
 
     await node.start({ map: { layerRefs: [{ dataRef: 'input_0', getFnv: 'pop', isPick: true }] } });
@@ -272,6 +305,36 @@ describe("a map's draw that waits for a database", () => {
     expect(node.lastOutput()?.code).toBe('success');
     expect(showToast).not.toHaveBeenCalled();
     expect(ended()).toEqual([1]);
+  });
+
+  // The node shows the map it drew last while its new draw waits, and lets
+  // that map go only once the new draw has its place and starts to draw.
+  test('of a map drawn before keeps that drawing on screen until it has its place', async () => {
+    const node = mountAutkNode('map-1');
+    await node.run({ map: MAP });
+    const drawnFirst = document.getElementById(viewElementId('map-1', 'map', 0));
+    expect(drawnFirst).not.toBeNull();
+    const four = await takeEveryPlace();
+
+    const { ended: drawn } = await node.start({ map: MAP });
+    try {
+      await asked(node);
+      expect(mockDatabases).toHaveLength(5);
+      expect(grammarRuns).toHaveLength(1);
+      expect(drawnFirst!.isConnected).toBe(true);
+      expect(grammarRuns[0].destroy).not.toHaveBeenCalled();
+    } finally {
+      closeAutkDb(four[0]);
+      await act(async () => { await drawn; });
+    }
+    expect(grammarRuns).toHaveLength(2);
+    expect(grammarRuns[0].destroy).toHaveBeenCalledTimes(1);
+    // Let go before the new draw's grammar was made.
+    expect(grammarRuns[0].destroy.mock.invocationCallOrder[0]).toBeLessThan(AutkGrammar.mock.invocationCallOrder[1]);
+    expect(drawnFirst!.isConnected).toBe(false);
+    expect(document.getElementById(viewElementId('map-1', 'map', 0))).not.toBeNull();
+    expect(node.lastOutput()?.code).toBe('success');
+    expect(ended()).toEqual([1, 1]);
   });
 
   test('a database made for a map that left the page meanwhile ends at once, and draws nothing', async () => {
@@ -327,6 +390,82 @@ describe("the page's databases", () => {
     closeAutkDb(four[0]);
     await asked;
     expect(fifth).toBe(mockDatabases[8].db);
+  });
+
+  // autk-db's destroy() waits for its connection to close, and DuckDB-Wasm
+  // drops what it was asked without an answer once its worker fails: such a
+  // database's end never settles.
+  test('one whose end never settles gives its place back after 10 s, its worker ended', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
+    let finish = () => {};
+    try {
+      const four = await Promise.all([0, 1, 2, 3].map(() => newAutkDb()));
+      // The DuckDB-Wasm database autk-db keeps (`db`), which its destroy()
+      // lets go of before it waits.
+      const terminate = jest.fn(async () => undefined);
+      four[0].db = { terminate };
+      four[0].destroy.mockImplementation(() => {
+        four[0].db = undefined;
+        return new Promise<void>((resolve) => { finish = resolve; });
+      });
+      let fifth: unknown = null;
+      void newAutkDb().then((db) => { fifth = db; });
+
+      closeAutkDb(four[0]);
+      await flushed();
+      jest.advanceTimersByTime(9_999);
+      await flushed();
+      expect(mockDatabases).toHaveLength(4);
+      expect(fifth).toBeNull();
+      expect(terminate).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(1);
+      await flushed();
+      expect(mockDatabases).toHaveLength(5);
+      expect(fifth).toBe(mockDatabases[4].db);
+      expect(terminate).toHaveBeenCalledTimes(1);
+
+      // Its end settling late gives no second place back: a sixth waits.
+      finish();
+      await flushed();
+      let sixth: unknown = null;
+      void newAutkDb().then((db) => { sixth = db; });
+      await flushed();
+      expect(sixth).toBeNull();
+      expect(mockDatabases).toHaveLength(5);
+    } finally {
+      finish();
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe("a map's draw that waits for the page's WebGPU device", () => {
+  // autk-map asks the browser for the device as the grammar makes a map. A
+  // map that held a database place meanwhile kept it from every other ask.
+  test('holds no database place meanwhile: a data step loads at once, and every map draws', async () => {
+    let release = () => {};
+    mockDevice.until = new Promise<void>((resolve) => { release = resolve; });
+    mapDevices.on = true;
+    const nodes = [1, 2, 3, 4].map((k) => mountAutkNode(`map-${k}`));
+    const drawn: Array<Promise<void>> = [];
+    try {
+      for (const node of nodes) drawn.push((await node.start({ map: MAP })).ended);
+      await waitFor(() => expect(mockDevice.asked).toBe(4));
+
+      let loaded: any[] | null = null;
+      void loadSpecLayers({
+        data: [{ type: 'geojson', outputTableName: 'parks', geojsonObject: { type: 'FeatureCollection', features: ONE_POINT } }],
+      }).then((layers) => { loaded = layers; });
+      await waitFor(() => expect(loaded).not.toBeNull());
+      expect(mockDatabases).toHaveLength(1);
+    } finally {
+      release();
+      await act(async () => { await Promise.all(drawn); });
+    }
+    expect(nodes.map((node) => node.lastOutput()?.code)).toEqual(['success', 'success', 'success', 'success']);
+    expect(mockDatabases).toHaveLength(5);
+    expect(ended()).toEqual([1, 1, 1, 1]);
   });
 });
 
