@@ -139,6 +139,22 @@ export const grammarComputes: {
 export const flowDashboard: { on: boolean } = { on: false };
 
 /**
+ * A table of a run's `data` whose reads a test holds, for the first run made
+ * once a test sets it: the first read of the run's `data` once the run has
+ * ended gets every table as the run left it, and each later read gets the
+ * held table only once *until* settles. None unless a test sets it.
+ */
+export const heldReads: { table: string | null; until: Promise<void> | null } = { table: null, until: null };
+
+/**
+ * Whether a run that draws a map waits for the page's WebGPU device once its
+ * sources and passes are done, as autk-grammar's run asks for it when it
+ * makes its maps (autk-map's `Renderer.initWebGPU`, through the suite's own
+ * autk-map): not unless a test sets it.
+ */
+export const mapDevices: { on: boolean } = { on: false };
+
+/**
  * Put each GeoJSON source of *spec* in *sources*, the cache of the grammar's
  * data adapter, through the grammar's own `createDataAdapter`, on *context*,
  * a database that exports its tables (`drawnExports`); nothing when the
@@ -295,6 +311,33 @@ export const AutkGrammar = jest.fn().mockImplementation((targets: Record<string,
       }
       if (context && typeof context.setWorkspace === 'function') await context.setWorkspace('autk');
     }
+    // A run that draws a map waits for the page's device as it makes its maps (`mapDevices`).
+    if (mapDevices.on && spec?.map != null) {
+      const { MapStyle, Renderer } = jest.requireMock('@urban-toolkit/autk-map') as { MapStyle: any; Renderer: any };
+      await new Renderer(document.createElement('canvas'), new MapStyle()).initWebGPU();
+    }
+    // A table a test holds (`heldReads`): the first read of `data` from now
+    // on gets the run's tables, each later read waits for the test.
+    if (heldReads.table !== null && heldReads.until !== null) {
+      const held = { table: heldReads.table, until: heldReads.until };
+      heldReads.table = null;
+      heldReads.until = null;
+      const left = grammar.data;
+      const later: any = {};
+      for (const key of Object.keys(left)) {
+        Object.defineProperty(later, key, {
+          enumerable: true,
+          configurable: true,
+          get: () => (key === held.table ? held.until.then(() => left[key]) : left[key]),
+        });
+      }
+      let reads = 0;
+      Object.defineProperty(grammar, 'data', {
+        enumerable: true,
+        configurable: true,
+        get: () => (reads++ === 0 ? left : later),
+      });
+    }
     // The run has ended: the engine keeps the database it went on.
     grammar.grammarEngine = { context };
     const mapsOfSpec: any[] = spec?.map === undefined || spec?.map === null ? [] : Array.isArray(spec.map) ? spec.map : [spec.map];
@@ -403,6 +446,9 @@ export function resetAutkNodeMocks(): void {
   grammarComputes.on = false;
   grammarComputes.adapter = null;
   flowDashboard.on = false;
+  heldReads.table = null;
+  heldReads.until = null;
+  mapDevices.on = false;
   AutkGrammar.mockClear();
   markNodeErrored.mockClear();
   showToast.mockClear();
