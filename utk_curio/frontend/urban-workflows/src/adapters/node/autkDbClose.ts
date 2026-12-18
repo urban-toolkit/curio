@@ -167,7 +167,9 @@ export function closeAutkDb(autkDb: unknown): void {
  * `init()` fails, as when its worker cannot fetch the spatial extension, is
  * ended and gives its place back before the failure is passed on. When
  * *signal*, its run's, aborts first, the ask leaves the line, or the database
- * it was given is ended at once, and it fails with `RunCancelled`.
+ * it was given is ended at once, and it fails with `RunCancelled`. With
+ * *held*, the place its run holds is given back when *signal* aborts before
+ * the database is made, and when autk-db fails to import.
  */
 export async function newAutkDb(signal?: AbortSignal, held = false): Promise<any> {
     const { AutkDb } = await import('@urban-toolkit/autk-db').catch((err: unknown) => {
@@ -207,6 +209,11 @@ export function __resetAutkDbPlaces(): void {
     waiting.length = 0;
     endLimits.forEach((limit) => clearTimeout(limit));
     endLimits.clear();
+}
+
+/** For tests: how many asks wait in line for a place now. */
+export function __autkDbAsksWaiting(): number {
+    return waiting.length;
 }
 
 /**

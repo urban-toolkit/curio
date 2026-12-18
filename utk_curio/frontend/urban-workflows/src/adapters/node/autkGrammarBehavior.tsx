@@ -909,6 +909,11 @@ export const useAutkGrammarBehavior = (
                 showToast(message, 'error');
                 return;
             }
+            // The rows of panes the notebook sizes the node's cell by
+            // (notebookOutputBox), set as the run starts: the cell can take
+            // its new height while the run loads and waits, before its plots
+            // are fitted to their panes as it starts to draw.
+            setViewRows(Math.max(arrangement.rows, 1));
         }
 
         // Each run draws on canvases of its own. The previous run's maps are
@@ -933,7 +938,6 @@ export const useAutkGrammarBehavior = (
         const leaveLastDrawing = () => {
             if (leftLast) return;
             leftLast = true;
-            if (arrangement) setViewRows(Math.max(arrangement.rows, 1));
             if (keepView && grammarRef.current) keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
             destroyLastMaps();
             interactionOffRef.current.forEach(f => f());
@@ -955,10 +959,10 @@ export const useAutkGrammarBehavior = (
                 if (disposers.length > 0) pickFixCleanupRef.current = () => disposers.forEach((dispose) => dispose());
             }
         };
-        // A node that shows a drawing keeps it on screen while a run that
-        // draws waits for its database's place (autkDbClose `MOST_AUTK_DBS`):
-        // the run lets it go once it has its place and starts to draw, or as
-        // it fails. Any other run lets it go now.
+        // A node that shows a drawing keeps it on screen from the start of a
+        // run that draws: the run lets it go once it has its database's place
+        // (autkDbClose `MOST_AUTK_DBS`) and starts to draw, or as it fails.
+        // Any other run lets it go now.
         if (!(hasMaps || hasPlot) || !destroyMapsRef.current) leaveLastDrawing();
 
         // The authored data sources (osm / pbf / csv / json / geojson-from-URL)

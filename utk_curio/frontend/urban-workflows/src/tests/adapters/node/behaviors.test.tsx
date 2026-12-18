@@ -1647,13 +1647,26 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         const result = await callBehavior(useAutkGrammarBehavior, base as any);
         const latest = JSON.stringify({ map: { layerRefs: [{ dataRef: 'input_0', opacity: 0.5 }] } });
         const before = grammarMock().AutkGrammar.mock.results.length;
+        // The first run draws until the test has asked again.
+        let release = () => {};
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        const firstDraw = jest.fn(() => held);
+        grammarMock().AutkGrammar.mockImplementationOnce(() => ({ run: firstDraw, data: {} }));
 
-        await act(async () => {
-          const first = result.current.applyGrammar!(MAP);
-          await result.current.applyGrammar!(MAP);
-          await result.current.applyGrammar!(latest);
-          await first;
-        });
+        let first: Promise<void> = Promise.resolve();
+        try {
+          await act(async () => { first = result.current.applyGrammar!(MAP); });
+          // Asked again only once the first run has made its grammar and
+          // draws: a run asked for before then replaces it (supersede).
+          await waitFor(() => expect(firstDraw).toHaveBeenCalled());
+          await act(async () => {
+            await result.current.applyGrammar!(MAP);
+            await result.current.applyGrammar!(latest);
+          });
+        } finally {
+          release();
+          await act(async () => { await first; });
+        }
 
         const runs = grammarMock().AutkGrammar.mock.results.slice(before).map((r: any) => r.value.run.mock.calls[0]?.[0]);
         // Two runs, one after the other: the one under way, then the latest ask.
