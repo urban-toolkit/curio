@@ -24,6 +24,7 @@ def can_attempt(ip: str, identifier: str) -> bool:
             AuthAttempt.ip == ip,
             AuthAttempt.identifier == identifier,
             AuthAttempt.success == True,  # noqa: E712
+            AuthAttempt.created_at >= cutoff,
         )
         .scalar()
     ) or 0

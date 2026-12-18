@@ -7,6 +7,7 @@ import pytest
 
 from utk_curio.backend.app.projects import tasks
 from utk_curio.backend.app.users import routes
+from utk_curio.backend.app.users.rate_limit import MAX_FAILURES
 from utk_curio.backend.tests._unit_fixtures import tmp_curio  # noqa: F401 - a fixture
 
 #: The Discovery Catalog's shipped sources, which declare the keys an account saves.
@@ -82,6 +83,23 @@ class TestSigninRoute:
         )
         assert resp.status_code == 200
         assert resp.get_json()["token"]
+
+    def test_a_locked_name_is_refused_even_with_its_password(self, client):
+        # Failures typed with spaces around the name count against the name.
+        _signup(client)
+        for i in range(MAX_FAILURES):
+            _post(
+                client,
+                "/api/auth/signin",
+                {"identifier": ["alice", " alice", "alice "][i % 3], "password": "wrong"},
+            )
+        resp = _post(
+            client,
+            "/api/auth/signin",
+            {"identifier": "alice", "password": "password123"},
+        )
+        assert resp.status_code == 429
+        assert "token" not in resp.get_json()
 
     @pytest.mark.parametrize("identifier, username", [(None, "None"), (123, "123")])
     def test_an_identifier_that_is_not_text_names_no_account(self, client, identifier, username):
