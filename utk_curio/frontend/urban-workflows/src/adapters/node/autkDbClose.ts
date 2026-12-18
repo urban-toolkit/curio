@@ -73,11 +73,47 @@ function givePlaceBack(): void {
 }
 
 /**
+ * How long a database's end may take before its place is given back all the
+ * same, in milliseconds. autk-db's `destroy()` waits for its connection to
+ * close, and DuckDB-Wasm drops what it was asked with no answer once its
+ * worker failed, so such an end never settles: at this limit its DuckDB-Wasm
+ * worker is ended directly.
+ */
+export const AUTK_DB_END_LIMIT_MS = 10_000;
+
+// The limits of the ends under way, each cleared as its end settles.
+const endLimits = new Set<ReturnType<typeof setTimeout>>();
+
+/**
+ * The DuckDB-Wasm database an autk-db database runs on (its `db`), read
+ * before its `destroy()`, which lets go of it before it waits.
+ */
+function duckDbOf(database: object): { terminate?: () => unknown } | null {
+    try {
+        const duckDb = (database as { db?: unknown }).db;
+        return duckDb != null && typeof duckDb === 'object' ? duckDb as { terminate?: () => unknown } : null;
+    } catch {
+        return null;
+    }
+}
+
+/** End the worker DuckDB-Wasm runs *duckDb* in, without waiting. Never throws. */
+function terminateWorker(duckDb: { terminate?: () => unknown } | null): void {
+    if (typeof duckDb?.terminate !== 'function') return;
+    try {
+        Promise.resolve(duckDb.terminate()).catch(() => undefined);
+    } catch {
+        // A worker that cannot be ended must not fail the run that drops it.
+    }
+}
+
+/**
  * End an autk-db database with its `destroy()`: its connection, the worker
  * DuckDB-Wasm runs it in, and with it the WebAssembly that worker compiled,
  * and its raster store. A database `newAutkDb` made gives its place back once
- * its `destroy()` has settled. Settles once it has; never rejects. A database
- * is ended once: a second call does nothing.
+ * its `destroy()` has settled, or once `AUTK_DB_END_LIMIT_MS` has passed, when
+ * its DuckDB-Wasm worker is ended directly. Settles once its place is given
+ * back; never rejects. A database is ended once: a second call does nothing.
  */
 export function endAutkDb(autkDb: unknown): Promise<void> {
     const database = autkDb as { destroy?: () => unknown } | null | undefined;
@@ -89,6 +125,7 @@ export function endAutkDb(autkDb: unknown): Promise<void> {
         giveBack();
         return Promise.resolve();
     }
+    const duckDb = duckDbOf(database);
     let destroyed: Promise<unknown>;
     try {
         destroyed = Promise.resolve(database.destroy());
@@ -96,7 +133,23 @@ export function endAutkDb(autkDb: unknown): Promise<void> {
         // A worker that cannot be ended must not fail the run that drops it.
         destroyed = Promise.resolve();
     }
-    return destroyed.then(giveBack, giveBack);
+    return new Promise<void>((resolve) => {
+        let over = false;
+        const end = () => {
+            if (over) return;
+            over = true;
+            clearTimeout(limit);
+            endLimits.delete(limit);
+            giveBack();
+            resolve();
+        };
+        const limit = setTimeout(() => {
+            terminateWorker(duckDb);
+            end();
+        }, AUTK_DB_END_LIMIT_MS);
+        endLimits.add(limit);
+        destroyed.then(end, end);
+    });
 }
 
 /**
@@ -143,10 +196,12 @@ export async function newAutkDb(signal?: AbortSignal): Promise<any> {
     return db;
 }
 
-/** For tests: every place free and no ask waiting, as on a page just opened. */
+/** For tests: every place free, no ask waiting and no end under way, as on a page just opened. */
 export function __resetAutkDbPlaces(): void {
     alive = 0;
     waiting.length = 0;
+    endLimits.forEach((limit) => clearTimeout(limit));
+    endLimits.clear();
 }
 
 /**
