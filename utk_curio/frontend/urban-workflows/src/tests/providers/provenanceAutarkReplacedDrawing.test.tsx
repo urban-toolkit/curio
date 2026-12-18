@@ -74,11 +74,15 @@ function mountMap(written: string) {
   };
   render(<ProvenanceProvider><Probe /></ProvenanceProvider>);
   return {
-    /** Run the node, and wait only for its run to start: the promise settles once it, and any run queued behind it, ended. */
-    start: async (): Promise<Promise<void>> => {
+    /**
+     * Run the node, and wait only for its run to start: *ended* settles once
+     * it, and any run queued behind it, ended. Handed back in an object, since
+     * an async function that returned it would wait for it.
+     */
+    start: async (): Promise<{ ended: Promise<void> }> => {
       let ended: Promise<void> = Promise.resolve();
       await act(async () => { ended = seen.apply!(written); });
-      return ended;
+      return { ended };
     },
     runs: (): NodeExecRecord[] => seen.provenance!.provenanceGraphNodes[MAP_ID] ?? [],
     lastOutput: () => setOutput.mock.calls[setOutput.mock.calls.length - 1]?.[0],
@@ -107,7 +111,7 @@ test('a drawing a newer run replaced while it waited for its database is listed,
   const four = await Promise.all([0, 1, 2, 3].map(() => newAutkDb()));
   const node = mountMap(MAP);
 
-  const ended = await node.start();
+  const { ended } = await node.start();
   await waitFor(() => expect(node.lastOutput()?.code).toBe('exec'));
   await act(async () => { await settle(); });
   // The node runs again while its drawing waits: that drawing is replaced.
