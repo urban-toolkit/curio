@@ -36,6 +36,7 @@ const FILES = [
   "dashboardRuns",
   "catalogCode",
   "interactionEdges",
+  "agentPictures",
 ];
 
 /** A shared file, read when a test runs, so a checkout without it fails each test on its own. */
@@ -181,6 +182,21 @@ describe("the tools whose work lands as the agent's change", () => {
     for (const tool of [...shared("agentInstalls").tools, "project.install"]) {
       expect(landsAsAChange(tool)).toBe(false);
     }
+  });
+});
+
+describe("an agent's picture of a view", () => {
+  test("a tab draws within the file's bounds, and says why it drew none in the file's words", () => {
+    // Read here, so a checkout without the file or the module fails this test alone.
+    const { PICTURE_DECLINES, PICTURE_MAX_BYTES, PICTURE_MAX_SIDE, scaleWithin, sizeAt } = require("../../utils/viewPictures");
+    const { maxSide, maxBytes, declines } = shared("agentPictures");
+    expect([PICTURE_MAX_SIDE, PICTURE_MAX_BYTES]).toEqual([maxSide, maxBytes]);
+    expect([...PICTURE_DECLINES].sort()).toEqual([...declines].sort());
+    // A view larger than the bounds is drawn at the scale that brings its
+    // longer side to them.
+    const wide = { width: maxSide * 2 + 1, height: maxSide };
+    const size = sizeAt(wide.width, wide.height, scaleWithin(wide.width, wide.height));
+    expect(Math.max(size.width, size.height)).toBe(maxSide);
   });
 });
 

@@ -410,3 +410,85 @@ describe("renderMapsForReading", () => {
         expect((window as any).__curio_renderMapsForReading).toBe(renderMapsForReading);
     });
 });
+
+describe("mapPicture", () => {
+    // Loaded in each test, so a page that lacks the module fails the test, not the file.
+    let trackMaps: (grammar: unknown) => () => void;
+    let mapPicture: (map: unknown) => Promise<unknown>;
+    let frames: ReturnType<typeof framesByHand>;
+    beforeEach(() => {
+        jest.isolateModules(() => {
+            ({ trackMaps, mapPicture } = require("../../../adapters/node/autkMapDrawing"));
+        });
+        frames = framesByHand();
+    });
+    afterEach(() => frames.restore());
+
+    /** The page's 2D canvases draw on a stand-in, which jsdom lacks: *log*
+     * gets each copy, which reads back *alpha* in every pixel, and a PNG
+     * takes a few bytes. */
+    function standIn2d(log: string[], alpha = 255) {
+        jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+            const canvas = this;
+            return {
+                drawImage: (_source: unknown, _x: number, _y: number, width: number, height: number) => {
+                    log.push(`copied ${width}x${height}`);
+                },
+                getImageData: () => ({ data: new Uint8ClampedArray(canvas.width * canvas.height * 4).fill(alpha) }),
+            } as unknown as CanvasRenderingContext2D;
+        } as never);
+        jest.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => {
+            done(new Blob(["png"], { type: "image/png" }));
+        });
+    }
+
+    /** A map its node keeps, its first frame drawn, on a canvas *width* by
+     * *height*; *log* gets its renders from now on. */
+    async function keptMap(log: string[], width = 300, height = 150): Promise<Started> {
+        const started = startedMap();
+        trackMaps(grammarOf(started.map));
+        await frames.run();
+        started.canvas.width = width;
+        started.canvas.height = height;
+        started.renders.mockImplementation(() => {
+            log.push("map rendered");
+        });
+        return started;
+    }
+
+    test("an agent's picture of a map is copied in the frame that renders it, before that frame ends", async () => {
+        const log: string[] = [];
+        const started = await keptMap(log);
+        standIn2d(log);
+        const picture = mapPicture(started.map);
+        await frames.run(log);
+        await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        expect(log).toEqual(["map rendered", "copied 300x150", "frame end"]);
+    });
+
+    test("a map larger than the picture's bounds is copied at the scale that brings it within them", async () => {
+        const log: string[] = [];
+        const started = await keptMap(log, 3200, 1000);
+        standIn2d(log);
+        const picture = mapPicture(started.map);
+        await frames.run(log);
+        await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 1600, height: 500 });
+        expect(log).toEqual(["map rendered", "copied 1600x500", "frame end"]);
+    });
+
+    test("a map whose canvas has no size, or a map with no canvas, has drawn nothing", async () => {
+        const started = await keptMap([], 0, 0);
+        await expect(mapPicture(started.map)).resolves.toEqual({ declined: "not-drawn" });
+        await expect(mapPicture({})).resolves.toEqual({ declined: "not-drawn" });
+        await expect(mapPicture(undefined)).resolves.toEqual({ declined: "not-drawn" });
+    });
+
+    test("a map that reads back blank, as a canvas no frame rendered reads, could not be drawn", async () => {
+        const log: string[] = [];
+        const started = await keptMap(log);
+        standIn2d(log, 0);
+        const picture = mapPicture(started.map);
+        await frames.run(log);
+        await expect(picture).resolves.toEqual({ declined: "draw-failed" });
+    });
+});
