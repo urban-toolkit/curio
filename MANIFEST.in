@@ -61,13 +61,22 @@ prune docs/bring-your-own-model
 
 recursive-include utk_curio/backend *
 recursive-include utk_curio/sandbox *
-recursive-include utk_curio/frontend *
 
-prune utk_curio/frontend/urban-workflows/node_modules
+# The test suites, which neither archive carries: a pip install runs none, and
+# `curio test` needs a git checkout.
+prune utk_curio/backend/tests
+prune utk_curio/sandbox/tests
 
-# The recorded corpus's copies of files of the SAGE-IDOT bucket, which the
-# tests read in its place: test data, which neither archive carries.
-prune utk_curio/backend/tests/test_discovery/fixtures/download/storage/idot
+# Of the frontend, what a pip install reads: the built page the frontend server
+# serves, with the Autark data compiler the backend runs
+# (utk_curio/common/autk_data_compiler.py), the constants the frontend shares
+# with the backend (utk_curio/common/shared_constants.py), and the autk-db
+# tarball the repository's package.json installs the sandbox's Node.js packages
+# from (vendor/autark/README.md). Not its source: a pip install never builds
+# the page.
+recursive-include utk_curio/frontend/urban-workflows/dist *
+recursive-include utk_curio/frontend/urban-workflows/src/contracts *
+recursive-include utk_curio/frontend/urban-workflows/vendor/autark *.tgz
 
 # The built frontend's source maps.
 recursive-exclude utk_curio/frontend *.map

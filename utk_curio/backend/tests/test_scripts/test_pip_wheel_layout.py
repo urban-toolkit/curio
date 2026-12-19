@@ -19,14 +19,16 @@ agent evaluation's prompt fixtures and their schema; and the Trill schema the
 agents' prompt fields project. A pip install needs those files and none of the
 guides, images, walkthroughs or screenshot baselines.
 
-The release builds the sdist, then the wheel from the sdist
-(``publish-pip-to-pypi.yml``). The tests run those two steps through
+The release builds the frontend, then the sdist, then the wheel from the
+sdist (``publish-pip-to-pypi.yml``). The tests run the last two steps through
 setuptools' build backend on a project made of Curio's build files, its code
-(without the test suites, and without the frontend but for the files it shares
-with the backend and the files the sandbox's Node.js packages install from),
-every folder it ships beside the
+with its test suites and the frontend's source, a stand-in for the built page
+with the stamp the build writes after it, every folder it ships beside the
 code, ``docs/``, and the record of the files the package leaves out, which
-``scripts/record_left_out_files.py`` writes before the build. They unpack the
+``scripts/record_left_out_files.py`` writes before the build. Neither archive
+carries the test suites, nor of the frontend more than the built page, the
+files it shares with the backend and the files the sandbox's Node.js packages
+install from. They unpack the
 wheel as pip installs it, into a site-packages that already holds Hugging
 Face's ``datasets`` (a stand-in), and ask the installed copy what it reads
 (``_support/pip_install_probe.py``), started from an empty folder.
@@ -73,9 +75,22 @@ BUILD_FILES = ("pyproject.toml", "setup.py", "MANIFEST.in", "package.json", "pac
 RECORD = PurePosixPath("utk_curio", "backend", "app", "datasets", "infrastructure", "left_out_files.record.json")
 #: Hugging Face's datasets package, as a site-packages holds it before Curio is installed.
 HUGGING_FACE = '"""A stand-in for Hugging Face\'s datasets package."""\n\nHUGGING_FACE = True\n'
+#: The frontend, under ``utk_curio/``.
+FRONTEND = PurePosixPath("frontend", "urban-workflows")
 #: The files the frontend shares with the backend, under ``utk_curio/``, which
 #: the backend reads (``utk_curio/common/shared_constants.py``).
-SHARED_WITH_THE_FRONTEND = PurePosixPath("frontend", "urban-workflows", "src", "contracts")
+SHARED_WITH_THE_FRONTEND = FRONTEND / "src" / "contracts"
+#: The test suites, under ``utk_curio/``.
+TEST_SUITES = (PurePosixPath("backend", "tests"), PurePosixPath("sandbox", "tests"))
+#: A built page in ``dist/``, as the release's ``npm run build`` writes one:
+#: the page, its bundle with the source map beside it, and the Autark data
+#: compiler the backend runs (``common/autk_data_compiler.COMPILER_NAME``).
+BUILT_PAGE = {
+    "index.html": "<!doctype html><title>Curio</title>\n",
+    "main.js": "console.log('Curio');\n",
+    "main.js.map": '{"version": 3}\n',
+    "autk-data-compile.cjs": "module.exports = {};\n",
+}
 
 
 def _sha256(data: bytes) -> str:
@@ -142,38 +157,38 @@ def _read(pip_install, reader: str):
     return found
 
 
-def _frontend_kept() -> list[tuple[str, ...]]:
-    """What the project keeps of the frontend, by path under ``utk_curio/``:
-    the files it shares with the backend, and each file the repository's
-    package.json installs the sandbox's Node.js packages from (the vendored
-    autk-db's tarball)."""
-    from utk_curio.sandbox.util.node_runtime import local_package_files
-
-    local = [PurePosixPath(rel).relative_to("utk_curio").parts for rel in local_package_files(REPO / "package.json")]
-    return [SHARED_WITH_THE_FRONTEND.parts, *local]
-
-
 def _code_only(directory: str, names: list[str]) -> set[str]:
-    """What the project leaves out of the checkout's ``utk_curio/``: the
-    frontend but for the files it shares with the backend and the files the
-    sandbox's Node.js packages install from, and the test suites, which the
-    probe never runs, compiled files, hidden folders such as a run's
-    ``.curio``, and a record of a local release build (the project records
-    its own)."""
+    """What the project leaves out of the checkout's ``utk_curio/``: compiled
+    files, the frontend's ``node_modules``, hidden folders such as a run's
+    ``.curio``, a record of a local release build (the project records its
+    own), and a page the checkout built, for which the project has its
+    stand-in. The test suites and the frontend's source stay, for the build
+    to leave out."""
     here = Path(directory)
     ignored = {
         name for name in names
         if name in ("__pycache__", "node_modules") or name.endswith(".pyc") or name.startswith(".")
     }
-    inside = here.relative_to(REPO / "utk_curio").parts if here.is_relative_to(REPO / "utk_curio") else ()
-    kept = _frontend_kept()
-    if inside[:1] == SHARED_WITH_THE_FRONTEND.parts[:1] and not any(inside[:len(path)] == path for path in kept):
-        # Of the frontend, only the way down to the kept files.
-        ignored |= set(names) - {path[len(inside)] for path in kept
-                                 if len(path) > len(inside) and path[:len(inside)] == inside}
-    if here.parent == REPO / "utk_curio" and here.name in ("backend", "sandbox"):
-        ignored |= {"tests"} & set(names)
+    if here == REPO / "utk_curio" / FRONTEND:
+        ignored |= {"dist"} & set(names)
     return ignored | ({RECORD.name} & set(names))
+
+
+def _build_the_page(frontend: Path) -> None:
+    """The release's ``npm run build`` in the project's *frontend*, webpack
+    stood in for: ``BUILT_PAGE`` in its ``dist/``, then the step npm runs
+    after every build (package.json's ``postbuild``), which writes the
+    stamp a start reads before it reuses the page."""
+    from utk_curio.cli.frontend_build import BUILD_STAMP
+
+    (frontend / "dist").mkdir()
+    for name, text in BUILT_PAGE.items():
+        (frontend / "dist" / name).write_text(text, encoding="utf-8")
+    postbuild = json.loads((frontend / "package.json").read_text(encoding="utf-8"))["scripts"]["postbuild"]
+    # npm runs a package's scripts from the package's folder.
+    run = subprocess.run(postbuild.split(), cwd=frontend, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-3000:]
+    assert (frontend / "dist" / BUILD_STAMP).is_file(), f"{postbuild!r} wrote no {BUILD_STAMP}"
 
 
 def _build(hook: str, project: Path, out: Path) -> Path:
@@ -190,8 +205,9 @@ def _build(hook: str, project: Path, out: Path) -> Path:
 @pytest.fixture(scope="module")
 def release(tmp_path_factory):
     """The sdist, and the wheel built from the unpacked sdist, of Curio's
-    code, every folder it ships beside it and ``docs/``, with the record of
-    the files the package leaves out."""
+    code with its built page, every folder it ships beside it and ``docs/``,
+    with the record of the files the package leaves out, and the project
+    they were built from."""
     root = tmp_path_factory.mktemp("release")
     project = root / "project"
     project.mkdir()
@@ -200,6 +216,7 @@ def release(tmp_path_factory):
     (project / "README.md").write_text("Curio\n", encoding="utf-8")
     (project / "LICENSE").write_text("MIT License\n", encoding="utf-8")
     shutil.copytree(REPO / "utk_curio", project / "utk_curio", ignore=_code_only)
+    _build_the_page(project / "utk_curio" / FRONTEND)
     for folder in FOLDERS:
         shutil.copytree(REPO / folder, project / folder, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     recorded = subprocess.run(
@@ -228,7 +245,7 @@ def release(tmp_path_factory):
         names = [name for name in archive.namelist() if not name.endswith("/")]
         (top_level,) = [name for name in names if name.endswith(".dist-info/top_level.txt")]
         top_level_names = archive.read(top_level).decode("utf-8").split()
-    return SimpleNamespace(wheel=wheel, sdist=in_sdist, wheel_names=names, top_level=top_level_names)
+    return SimpleNamespace(wheel=wheel, sdist=in_sdist, wheel_names=names, top_level=top_level_names, project=project)
 
 
 def _in_sdist(release, folder: str) -> dict[str, str]:
@@ -306,6 +323,57 @@ def test_the_sdist_keeps_the_folders_where_the_repository_has_them(release):
         assert not held, f"the wheel holds {held}, which the package leaves out"
 
 
+def test_neither_archive_carries_a_test_suite(release):
+    """The project holds Curio's test suites, and neither archive carries a
+    file of them: a pip install runs none."""
+    for suite in TEST_SUITES:
+        folder = PurePosixPath("utk_curio") / suite
+        assert any((release.project / folder).rglob("test_*.py")), f"the project holds no {folder}/ to leave out"
+        prefix = f"{folder}/"
+        carried = sorted({
+            *(name for name in release.sdist if name.startswith(prefix)),
+            *(name for name in release.wheel_names if name.startswith(prefix)),
+        })
+        assert not carried, f"the pip package carries {len(carried)} files of {folder}/, such as {carried[:3]}"
+
+
+def test_the_archives_carry_of_the_frontend_its_built_page_and_what_the_backend_reads(release):
+    """Of the frontend, both archives carry the built page, its source maps
+    left out and the stamp its build wrote kept, the constants the frontend
+    shares with the backend (``src/contracts/``) and each file the sandbox's
+    Node.js packages install from (the vendored autk-db's tarball), byte for
+    byte as the project holds them, and none of its source."""
+    from utk_curio.cli.frontend_build import BUILD_STAMP
+    from utk_curio.sandbox.util.node_runtime import local_package_files
+
+    project = release.project
+    frontend = PurePosixPath("utk_curio") / FRONTEND
+    assert (project / frontend / "package.json").is_file() and any((project / frontend / "src").rglob("*.tsx")), (
+        f"the project holds no source of {frontend}/ to leave out"
+    )
+    kept = [
+        path
+        for folder in (frontend / "dist", PurePosixPath("utk_curio") / SHARED_WITH_THE_FRONTEND)
+        for path in (project / folder).rglob("*")
+        if path.is_file() and path.suffix != ".map"
+    ]
+    kept += [project / rel for rel in local_package_files(project / "package.json")]
+    expected = {path.relative_to(project).as_posix(): _sha256(path.read_bytes()) for path in kept}
+    assert {f"{frontend}/dist/index.html", f"{frontend}/dist/{BUILD_STAMP}"} <= set(expected), sorted(expected)
+    prefix = f"{frontend}/"
+    in_sdist = {name: digest for name, digest in release.sdist.items() if name.startswith(prefix)}
+    assert in_sdist == expected, (
+        f"of {frontend}/, the sdist carries {sorted(set(in_sdist) - set(expected))[:5]} that a pip install does "
+        f"not read, lacks {sorted(set(expected) - set(in_sdist))[:5]}, and differs from the project at "
+        f"{sorted(name for name in set(in_sdist) & set(expected) if in_sdist[name] != expected[name])[:5]}"
+    )
+    in_wheel = sorted(name for name in release.wheel_names if name.startswith(prefix))
+    assert in_wheel == sorted(expected), (
+        f"of {frontend}/, the wheel carries {sorted(set(in_wheel) - set(expected))[:5]} that a pip install does "
+        f"not read, and lacks {sorted(set(expected) - set(in_wheel))[:5]}"
+    )
+
+
 def test_a_pip_install_leaves_hugging_faces_datasets_package_alone(pip_install):
     """Hugging Face's datasets package, installed before Curio, holds nothing
     of Curio's afterwards, and ``import datasets`` still finds it."""
@@ -346,9 +414,10 @@ def test_a_pip_install_reads_every_shipped_folder_from_inside_utk_curio(pip_inst
 
 def test_a_pip_install_reads_the_constants_it_shares_with_the_browser_from_the_frontends_source(pip_install):
     """The constants the browser and the server share are JSON files in the
-    frontend's source, which the pip package carries with the rest of the
-    frontend. A pip install's backend reads them there, inside ``utk_curio/``,
-    byte for byte as a clone holds them, and its modules hold their values."""
+    frontend's source, whose folder the pip package carries, though not the
+    rest of the source. A pip install's backend reads them there, inside
+    ``utk_curio/``, byte for byte as a clone holds them, and its modules hold
+    their values."""
     from utk_curio.backend.app.agents.domain import contracts, manifest
     from utk_curio.backend.app.packages.application.note_palette import NOTE_PALETTE
 
@@ -361,6 +430,18 @@ def test_a_pip_install_reads_the_constants_it_shares_with_the_browser_from_the_f
     assert found["view_rules"] == contracts.AUTK_VIEW_RULES
     assert found["categories"] == list(manifest.AGENT_CATEGORIES)
     assert found["palette"] == dict(NOTE_PALETTE.colors)
+
+
+def test_a_pip_install_serves_the_built_page_it_carries_and_never_builds_it(pip_install):
+    """A pip install's frontend server serves the built page inside
+    ``utk_curio/``, and its backend runs the Autark data compiler beside it.
+    The package carries no frontend source, so a plain start never builds the
+    page: it runs no npm for it."""
+    package = (pip_install.site / "utk_curio").resolve()
+    found = _read(pip_install, "frontend")
+    assert Path(found["folder"]).resolve() == package / FRONTEND, found
+    assert Path(found["compiler"]).resolve().is_relative_to(package / FRONTEND / "dist"), found
+    assert (found["built"], found["compiler_built"], found["source"], found["builds"]) == (True, True, False, False), found
 
 
 def test_a_pip_install_lists_every_shipped_dataset_model_source_and_package(pip_install):

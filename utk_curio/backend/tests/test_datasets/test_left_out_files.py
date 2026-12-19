@@ -8,7 +8,7 @@ needs it: from the commit its package was built from, checked against the
 size and sha256 the release build recorded, through the egress policy, into
 Curio's state directory.
 
-- The packaging: the manifests name exactly the twelve files ``EXPECTED``
+- The packaging: the manifests name exactly the fourteen files ``EXPECTED``
   lists; ``MANIFEST.in`` and ``setup.py``, applied as setuptools applies
   them, leave out exactly those and the frontend's source maps; the release
   script records each. A new dataset's manifest is all it takes to leave its
@@ -43,7 +43,7 @@ import sys
 import textwrap
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 import pytest
@@ -168,9 +168,11 @@ def _only_locks(root: Path) -> bool:
 
 def test_the_list_names_catalog_files_the_repository_holds():
     """Each listed file is in the repository, and is the data file of a Data
-    Catalog dataset or the weights a model package's ``model`` block names:
-    the one big file of its folder, whose small files (manifest, sidecars,
-    code) still ship. Deep Umbra's weights are its model package's."""
+    Catalog dataset, or the weights a model package's ``model`` block names,
+    or the external data beside them that their graph names: the big files of
+    its folder, whose small files (manifest, sidecars, code) still ship. Deep
+    Umbra's weights are its model package's, and DDRNet23-Slim's graph and
+    external data are its own."""
     files = listed()
     assert files and len(files) == len(set(files)), files
     for repo_path in files:
@@ -183,8 +185,16 @@ def test_the_list_names_catalog_files_the_repository_holds():
         else:
             assert manifest.get("kind") == "model", repo_path
             named = manifest["model"]["entry"]
+            beside = PurePosixPath(*rest)
+            if beside != PurePosixPath(named):
+                # The external data an ONNX graph names, in the entry's folder.
+                assert beside.parent == PurePosixPath(named).parent, (repo_path, named)
+                assert beside.name.encode("utf-8") in (REPO / kind / folder / named).read_bytes(), (repo_path, named)
+                continue
         assert "/".join(rest) == named, (repo_path, named)
     assert "packages/model.scout.deep-umbra@1/models/deep_umbra.onnx" in files
+    assert "packages/model.curio.ddrnet23-slim@1/models/ddrnet23_slim.onnx" in files
+    assert "packages/model.curio.ddrnet23-slim@1/models/ddrnet23_slim.data" in files
 
 
 def test_manifest_in_and_setup_py_leave_out_exactly_the_listed_files_and_the_frontends_source_maps(monkeypatch):
@@ -269,10 +279,10 @@ def test_the_record_names_a_commit(tmp_path):
 
 
 def test_the_manifests_name_exactly_the_files_the_pip_package_leaves_out(monkeypatch):
-    """Each of the twelve files (``EXPECTED``) is named in
+    """Each of the fourteen files (``EXPECTED``) is named in
     ``downloadOnFirstUse`` by the manifest of its dataset or model package, by
     its path in that folder, and no manifest names another. A running Curio
-    reads the same twelve from the manifests."""
+    reads the same fourteen from the manifests."""
     named = set()
     for catalog in ("datasets", "packages"):
         for manifest in sorted((REPO / catalog).glob("*/manifest.json")):

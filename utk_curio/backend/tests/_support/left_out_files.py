@@ -23,7 +23,8 @@ from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[4]
 #: The files the pip package leaves out, the one place a test writes them:
-#: the data files of eleven datasets and Deep Umbra's weights.
+#: the data files of eleven datasets, Deep Umbra's weights, and DDRNet23-Slim's
+#: graph with the external data beside it.
 #: ``test_left_out_files.py`` checks that the manifests name exactly these.
 EXPECTED = (
     "datasets/data.cityofchicago.red-light-violations@1/data/red-light-violations.parquet",
@@ -37,6 +38,8 @@ EXPECTED = (
     "datasets/data.scout.flood-depth-2080-2100-no-nbs@1/data/flood-depth-2080-2100-no-nbs.tif",
     "datasets/data.scout.flood-nbs-classes@1/data/flood-nbs-classes.tif",
     "datasets/data.utk.milan-mrt@1/data/milan-mrt.tif",
+    "packages/model.curio.ddrnet23-slim@1/models/ddrnet23_slim.data",
+    "packages/model.curio.ddrnet23-slim@1/models/ddrnet23_slim.onnx",
     "packages/model.scout.deep-umbra@1/models/deep_umbra.onnx",
 )
 #: The commit a test's release is built from.

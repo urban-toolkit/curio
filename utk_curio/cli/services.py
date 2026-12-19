@@ -14,6 +14,7 @@ from utk_curio.cli.dependencies import _ensure_root_node_modules, _skip_dep_inst
 from utk_curio.cli.environment import _is_testing
 from utk_curio.cli.frontend_build import (
     _frontend_dir,
+    _frontend_has_source,
     _frontend_is_built,
     _frontend_must_build,
     check_install_build,
@@ -51,6 +52,17 @@ def start_frontend(host="localhost", port=8080, force_rebuild=False, no_server=F
 
     original_dir = os.getcwd()
     if _frontend_must_build(force_rebuild):
+        if not _frontend_has_source():
+            # Only --dev and --force-rebuild get here without the source
+            # (_frontend_must_build), and the rebuild would delete the built
+            # page before npm found nothing to build.
+            log_error(
+                "[Frontend] --dev and --force-rebuild build the frontend from its source, "
+                f"which a pip install does not carry ({_frontend_dir()} holds the built "
+                "page only). Start Curio without them, or install Curio from git to build it."
+            )
+            clean_shutdown(1)
+            return None
         check_install_build("frontend/urban-workflows/", force_rebuild=force_rebuild)
         os.chdir(original_dir)
 
