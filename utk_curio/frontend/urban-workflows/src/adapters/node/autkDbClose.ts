@@ -132,11 +132,13 @@ function givePlaceOf(database: object): void {
 
 /**
  * How long a database's end may take before its place is given back all the
- * same, in milliseconds. autk-db's `destroy()` waits for a start under way and
- * for its connection to close, and a DuckDB-Wasm worker that hangs may answer
- * neither, so such an end never settles: at this limit its DuckDB-Wasm
- * worker, once autk-db holds one, is ended directly, and what that worker
- * still owes fails. A start that hangs keeps its worker until it settles.
+ * same, in milliseconds. The autk-db Curio installs, from the tarball in the
+ * frontend's `vendor/autark/`, ends a database at once: its `destroy()` ends
+ * the DuckDB-Wasm worker of a start under way, and asks a started database's
+ * connection to close without waiting for the answer. This limit stands in
+ * only for a `destroy()` that does not settle, until Curio takes autk-db from
+ * npm again: at it, the DuckDB-Wasm worker of a database that has started
+ * (autk-db's `db`) is ended directly, and what that worker still owes fails.
  */
 export const AUTK_DB_END_LIMIT_MS = 10_000;
 
@@ -449,13 +451,14 @@ function failWhatFailedWorkersOwe(): Promise<void> {
 }
 
 /**
- * End an autk-db database with its `destroy()`: its connection, the worker
- * DuckDB-Wasm runs it in, and with it the WebAssembly that worker compiled,
- * and its raster store. A database `newAutkDb` made gives its place back once
- * its `destroy()` has settled, or once `AUTK_DB_END_LIMIT_MS` has passed, or
- * its DuckDB-Wasm worker failed where DuckDB-Wasm could not be made to fail
- * what it owed (`heedItsWorker`): then its DuckDB-Wasm worker, once autk-db
- * holds one, is ended directly. What that worker still owes fails as the end
+ * End an autk-db database with its `destroy()`, at once, while it starts
+ * too: its connection, the worker DuckDB-Wasm runs it in, and with it the
+ * WebAssembly that worker compiled, and its raster store. A database
+ * `newAutkDb` made gives its place back once its `destroy()` has settled, or,
+ * should it not, once `AUTK_DB_END_LIMIT_MS` has passed, or once its
+ * DuckDB-Wasm worker failed where DuckDB-Wasm could not be made to fail what
+ * it owed (`heedItsWorker`): then the DuckDB-Wasm worker of a database that
+ * has started is ended directly. What that worker still owes fails as the end
  * settles, so an await of a run on it settles too. Settles once its place is
  * given back; never rejects. A database is ended once: a second call does
  * nothing.
@@ -534,11 +537,11 @@ function whileItsRunLasts<T>(work: Promise<T>, signal?: AbortSignal): Promise<T>
  * ended and gives its place back before the failure is passed on. When
  * *signal*, its run's, aborts first, the ask leaves the line, or the database
  * it was given is ended at once, while it starts too, and it fails with
- * `RunCancelled`: a start that hangs gives its place back at the end's limit
- * (`AUTK_DB_END_LIMIT_MS`). With *held*, that place is given back when
- * *signal* aborts before the database is made, and when autk-db fails to
- * import. Once its `init()` has ended, a failure of its DuckDB-Wasm worker
- * gives its place back at once (`heedItsWorker`).
+ * `RunCancelled`: autk-db's `destroy()` ends a start that hangs, and its
+ * worker, at once, so its place comes back then. With *held*, that place is
+ * given back when *signal* aborts before the database is made, and when
+ * autk-db fails to import. Once its `init()` has ended, a failure of its
+ * DuckDB-Wasm worker gives its place back at once (`heedItsWorker`).
  */
 export async function newAutkDb(signal?: AbortSignal, held?: AutkDbPlace): Promise<any> {
     await failWhatFailedWorkersOwe();
@@ -564,8 +567,8 @@ export async function newAutkDb(signal?: AbortSignal, held?: AutkDbPlace): Promi
         await whileItsRunLasts(db.init(), signal);
     } catch (err) {
         // A run gone while its database starts ends that database at once.
-        // autk-db's `destroy()` waits for the start, so its place comes back
-        // as the start settles, or at the end's limit when it hangs.
+        // autk-db's `destroy()` ends the start and its worker, a start that
+        // hangs too, so its place comes back at once.
         if (signal?.aborted) {
             closeAutkDb(db);
             throw new RunCancelled();
