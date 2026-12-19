@@ -236,6 +236,10 @@ Propose ONE built node package as a reviewed draft, from the typed build request
 - nodes.content: The node's content.
 - justification: The closest existing templates, and why each is inadequate. Needed when the draft adds a template.
 
+## dashboard.read
+
+Read the dataflow's dashboard as it is now: the page anyone with its link opens, where each pinned node is a tile. Params: none. Returns the tiles in the dataflow's order, each with its nodeId, title and kind; its controls, the widgets the tile shows, each with its value and viewersChange, whether a visitor may change it on the page; its place (x, y) and size (width, height), each "automatic" where the page lays the tile out; drawsFrom, the nodes whose outputs it draws, each "saved" with the dataflow, "computed on the server" or "computed in the browser" as the page opens; and cannotCarry, why the page is refused while the tile is pinned, when it is. No tiles means no node is pinned. Never guess what a tile shows beyond what this returns.
+
 ## node.output.read
 
 Read what one node made, as the canvas of the person you work for shows it: their own last result, else the dataflow's saved output. A chart's or a map's output is the data it was given; read its spec with node.read. Params: {"nodeId": "..."} (defaults to the node this agent is attached to). Returns source ("own" for their own last run, "saved" for the dataflow's saved output) and output: its kind, its columns and their types (at most 60), its row count, its coordinate system and its first rows, with saved keys taken out. A node only a browser runs, such as a map that loads its own data, reports status "browser-only"; a node with no output yet, "no-output"; an output whose first rows are too large to read, "too-large". Never guess what an output holds beyond what this returns.

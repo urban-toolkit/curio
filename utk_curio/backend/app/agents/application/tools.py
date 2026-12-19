@@ -40,6 +40,7 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import Iterable
 
+from utk_curio.backend.app.agents.application import dashboard_reads
 from utk_curio.backend.app.agents.application import node_outputs
 from utk_curio.backend.app.agents.application.turns import examples as worked_examples
 from utk_curio.backend.app.agents.domain import (
@@ -453,6 +454,15 @@ REGISTRY: dict[str, ToolContract] = {
             "nodeId": _node_id(say),
             "entryId": {"type": "integer", "description": say("entryId")},
         }),
+    ),
+    # Consumer: the View Analyst. The dataflow's dashboard as its page shows
+    # it: each tile with its controls, place and data (``dashboard_reads.py``).
+    "dashboard.read": ToolContract(
+        id="dashboard.read",
+        contract_version="1",
+        effect="read",
+        label="Read the dashboard",
+        parameter_schema=_no_parameters,
     ),
     # Consumer: the View Analyst. What a node made, as the canvas of the
     # person the run asks for shows it (``node_outputs.py``).
@@ -1709,6 +1719,13 @@ def discovery_sources_contacted(params: dict) -> int:
     )
 
 
+def _execute_dashboard_read(spec: dict, user_key: str, project_id: str, reader) -> tuple[str, str]:
+    """``dashboard.read``: the dashboard's tiles, as its page shows them
+    (``dashboard_reads.read``)."""
+    status, text = dashboard_reads.read(spec, user_key=user_key, project_id=project_id, reader=reader)
+    return status, _truncate(text)
+
+
 def _execute_node_output_read(spec: dict, target: dict | None, params: dict, user_key: str,
                               project_id: str, reader) -> tuple[str, str]:
     """``node.output.read``: its node's id checked against the dataflow, then
@@ -1834,6 +1851,8 @@ def execute_read_tool(
             return "ok", _truncate(json.dumps(record, ensure_ascii=False))
         if tool_id == "node.history.read":
             return _execute_node_history_read(spec, target, params, user_key, project_id)
+        if tool_id == "dashboard.read":
+            return _execute_dashboard_read(spec, user_key, project_id, reader)
         if tool_id == "node.output.read":
             return _execute_node_output_read(spec, target, params, user_key, project_id, reader)
         if tool_id == "catalog.search":

@@ -1901,6 +1901,10 @@ Give each area an outline that encloses some area and does not cross or touch it
 
 This node is pinned to the dashboard, which carries only saved outputs, so its spec cannot load its own data. Move the "data" section into a node of its own upstream, and draw that node's output here.
 
+## dashboard-read.loads-own-data
+
+Its spec has data sources of its own, which it would fetch as the page draws, and the dashboard carries only saved outputs, so the page is refused while this tile is pinned. Move the "data" section into a node of its own upstream and draw that node's output here, or unpin the node.
+
 ## solve.attempt-code-truncated
 
 … [truncated: the attempt's code exceeded the trail's bound]
