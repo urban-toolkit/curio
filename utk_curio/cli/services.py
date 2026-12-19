@@ -13,6 +13,7 @@ import uuid
 from utk_curio.cli.dependencies import _ensure_root_node_modules, _skip_dep_install
 from utk_curio.cli.environment import _is_testing
 from utk_curio.cli.frontend_build import (
+    NO_SOURCE_TO_BUILD,
     _frontend_dir,
     _frontend_has_source,
     _frontend_is_built,
@@ -53,13 +54,11 @@ def start_frontend(host="localhost", port=8080, force_rebuild=False, no_server=F
     original_dir = os.getcwd()
     if _frontend_must_build(force_rebuild):
         if not _frontend_has_source():
-            # Only --dev and --force-rebuild get here without the source
+            # main() refuses this before anything starts; this guards any other
+            # caller. Only --dev and --force-rebuild get here without the source
             # (_frontend_must_build), and the rebuild would delete the built
             # page before npm found nothing to build.
-            log_error(
-                "[Frontend] A pip install carries the built page without its source, so --dev and "
-                "--force-rebuild cannot build it. Start Curio without them, or start it from a clone of its repository."
-            )
+            log_error(f"[Frontend] {NO_SOURCE_TO_BUILD}")
             clean_shutdown(1)
             return None
         check_install_build("frontend/urban-workflows/", force_rebuild=force_rebuild)
@@ -111,12 +110,13 @@ def start_frontend(host="localhost", port=8080, force_rebuild=False, no_server=F
         else:
             if not _frontend_is_built():
                 # Without this the static server answers 404 to every request
-                # and the browser shows a blank page with no explanation.
+                # and the browser shows a blank page with no explanation. With
+                # the source here the build above runs first, so only a package
+                # built without its page gets here.
                 log_error(
                     "[Frontend] Nothing built to serve at "
-                    f"{os.path.join(_frontend_dir(), 'dist')}. Build it with "
-                    "'python curio.py --force-rebuild', or run with --dev to "
-                    "compile through the webpack dev server."
+                    f"{os.path.join(_frontend_dir(), 'dist')}, and no source here to build it "
+                    "from. Install Curio from PyPI, or start it from a clone of its repository."
                 )
                 clean_shutdown(1)
                 return None

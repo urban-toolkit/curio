@@ -91,7 +91,7 @@ The Data Catalog ships Chicago's [Boundaries, Neighborhoods](https://data.cityof
 import geopandas as gpd
 
 # Chicago official neighborhoods boundary (98 polygons, `pri_neigh` names),
-# vendored in the Data Catalog so this example runs offline. Any polygon
+# vendored in the Data Catalog so this node runs offline. Any polygon
 # FeatureCollection with a string name property works here.
 gdf = curio_load_data("data.cityofchicago.neighborhoods")
 

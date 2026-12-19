@@ -50,6 +50,7 @@ from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 import pytest
+from packaging.requirements import Requirement
 
 from utk_curio.backend.tests._support.left_out_files import COMMIT, listed
 from utk_curio.backend.tests._support.pip_install_probe import (
@@ -82,6 +83,9 @@ FRONTEND = PurePosixPath("frontend", "urban-workflows")
 SHARED_WITH_THE_FRONTEND = FRONTEND / "src" / "contracts"
 #: The test suites, under ``utk_curio/``.
 TEST_SUITES = (PurePosixPath("backend", "tests"), PurePosixPath("sandbox", "tests"))
+#: The tools the test suites run with, which a checkout installs from
+#: requirements.txt.
+TEST_TOOLS = {"pytest", "pytest-cov", "pytest-playwright", "pytest-xdist", "pytest-flask", "allure-pytest"}
 #: A built page in ``dist/``, as the release's ``npm run build`` writes one:
 #: the page, its bundle with the source map beside it, and the Autark data
 #: compiler the backend runs (``common/autk_data_compiler.COMPILER_NAME``).
@@ -344,6 +348,23 @@ def test_neither_archive_carries_a_test_suite(release):
             *(name for name in release.wheel_names if name.startswith(prefix)),
         })
         assert not carried, f"the pip package carries {len(carried)} files of {folder}/, such as {carried[:3]}"
+
+
+def test_a_pip_install_brings_no_test_tool(release):
+    """The pip package carries no test suite, so the tools the suites run with
+    are its ``test`` extra, and a plain pip install brings none of them."""
+    with zipfile.ZipFile(release.wheel) as archive:
+        (metadata,) = [name for name in archive.namelist() if name.endswith(".dist-info/METADATA")]
+        required = [
+            Requirement(line.split(":", 1)[1].strip())
+            for line in archive.read(metadata).decode("utf-8").splitlines()
+            if line.startswith("Requires-Dist:")
+        ]
+    tools = {req.name.lower(): req for req in required if req.name.lower() in TEST_TOOLS}
+    assert set(tools) == TEST_TOOLS, f"the wheel names {sorted(tools)} of the test tools {sorted(TEST_TOOLS)}"
+    plain = sorted(name for name, req in tools.items() if req.marker is None or req.marker.evaluate({"extra": ""}))
+    assert not plain, f"a plain pip install of the wheel brings {plain}"
+    assert all(req.marker.evaluate({"extra": "test"}) for req in tools.values())
 
 
 def test_the_archives_carry_of_the_frontend_its_built_page_and_what_the_backend_reads(release):

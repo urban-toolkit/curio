@@ -230,6 +230,13 @@ def _frontend_has_source() -> bool:
     return os.path.isfile(os.path.join(_frontend_dir(), "package.json"))
 
 
+#: Why a start that would build the page stops where its source is not here.
+NO_SOURCE_TO_BUILD = (
+    "A pip install carries the built page without its source, so --dev and "
+    "--force-rebuild cannot build it. Start Curio without them, or start it from a clone of its repository."
+)
+
+
 def _frontend_build_mode(root: str = "") -> str:
     """The webpack mode ``npm run build`` uses, read from package.json.
 

@@ -20,7 +20,12 @@ from utk_curio.cli.dependencies import (
     seed_duckdb_extensions,
 )
 from utk_curio.cli.environment import set_environment_variables
-from utk_curio.cli.frontend_build import _frontend_must_build, _require_supported_node
+from utk_curio.cli.frontend_build import (
+    NO_SOURCE_TO_BUILD,
+    _frontend_has_source,
+    _frontend_must_build,
+    _require_supported_node,
+)
 from utk_curio.cli.lifecycle import clean_shutdown, signal_handler
 from utk_curio.cli.logs import COLOR_BACKEND, COLOR_FRONTEND, log_always, log_info, print_output_queue, setup_logging
 from utk_curio.cli.services import start_backend, start_frontend, start_sandbox
@@ -555,6 +560,17 @@ def main():
         os.environ.setdefault("CURIO_DEV", "0")
     if args.base_path and os.environ["CURIO_DEV"] == "1":
         parser.error("--base-path applies to the built frontend, not to the --dev server")
+    # A pip install carries the built page without its source, so a build of
+    # the page stops here, before anything starts. A start builds the page only
+    # when it serves it, and with no command only --force-rebuild builds it.
+    serves_the_page = args.command == "start" and args.server in ("all", "frontend")
+    rebuilds_the_page = not args.command and args.force_rebuild
+    if (
+        (serves_the_page or rebuilds_the_page)
+        and not _frontend_has_source()
+        and _frontend_must_build(args.force_rebuild)
+    ):
+        parser.error(NO_SOURCE_TO_BUILD)
 
     setup_logging(args.server)
     logs.verbosity = int(args.verbose)
