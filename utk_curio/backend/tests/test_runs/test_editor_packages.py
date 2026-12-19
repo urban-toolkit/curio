@@ -896,7 +896,8 @@ def test_a_package_and_a_model_his_change_names_in_her_lockfile_are_listed_as_hi
     owner_uses.recorded(flow.key, flow.pid)  # her record, kept before his change
     spec = dataflow_docs.live(flow.key, flow.pid)
     spec["dataflow"]["packages"] = [*spec["dataflow"]["packages"], NOTES_DIR, f"{PRIVATE_MODEL}@1"]
-    assert dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.people.bob.id, "save")).wrote
+    written = dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.people.bob.id, "save"))
+    assert written.wrote
     record = owner_uses.recorded(flow.key, flow.pid)
     assert record.package(TOOLS_DIR) and not record.package(NOTES_DIR) and not record.package(f"{PRIVATE_MODEL}@1")
 
