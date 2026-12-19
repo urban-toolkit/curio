@@ -1,0 +1,55 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "compatibility": {
+    "curioRuntime": ">=0.5.0",
+    "major": 1
+  },
+  "createdAt": "2026-05-25T00:00:00Z",
+  "dependencies": {
+    "js": {},
+    "packages": {},
+    "python": {}
+  },
+  "description": "Optional Google Street View inspection for a selected location. Requires a browser key for live imagery.",
+  "id": "curio.streetvision",
+  "license": "MIT",
+  "behaviorScript": "scripts/behaviors.js",
+  "name": "Street Vision · Panorama",
+  "permissions": [
+    "network.google-maps"
+  ],
+  "publisher": "Curio",
+  "templates": [
+    {
+      "category": "computation",
+      "description": "Inspect a live Street View panorama from WGS84 coordinates, a point input, or an explicit map selection. Configuring the node permits requests to Google.",
+      "editor": "none",
+      "engine": "python",
+      "hasCode": false,
+      "hasGrammar": false,
+      "hasWidgets": false,
+      "iconRef": "fa-solid:street-view",
+      "id": "street-view-panorama",
+      "inputPorts": [
+        {
+          "cardinality": "[0,1]",
+          "types": [
+            "GEODATAFRAME",
+            "JSON"
+          ]
+        }
+      ],
+      "label": "Street View Panorama",
+      "behavior": "curio.streetvision/street-view-panorama",
+      "bidirectional": true,
+      "outputPorts": [],
+      "paletteOrder": 1,
+      "containerStyle": {
+        "disablePlay": true,
+        "nodeWidth": 560,
+        "nodeHeight": 600
+      }
+    }
+  ],
+  "version": "1.3.0"
+}

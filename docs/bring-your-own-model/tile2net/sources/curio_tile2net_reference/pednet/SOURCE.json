@@ -1,0 +1,21 @@
+{
+  "upstream": "https://github.com/VIDA-NYU/tile2net",
+  "commit": "beeda45ce2b9697e46c63b510dc5306d0ad0f662",
+  "license": "BSD-3-Clause",
+  "files": {
+    "src/tile2net/raster/pednet.py": "ca1c33c0abb5c399b5a43fbbdc307fd2611165d4516380915bea90ee2930516c",
+    "src/tile2net/raster/tile.py": "82e41d5391c9b6e77e778f22d6d2839eb46f0c3dee4a3e7ef3363fee9dba5e0c",
+    "src/tile2net/raster/grid.py": "309cf6cbe7eba41820b06963fe5dd92d431174fe740089944960a0f4d4ea76d2",
+    "src/tile2net/raster/tile_utils/geodata_utils.py": "bca6392e0517d8b2d6a2df31053dc9304f5c8560a47a658361f04211c82041ca",
+    "src/tile2net/raster/tile_utils/topology.py": "5b79f6351c626103e56af13b46fdbcee0c196192049a8972fe417fa416824bdd",
+    "src/tile2net/raster/tile_utils/momepy_shapes.py": "30b76507b571ec7ad76724420f7416ac0cbc786903228a4ecb1ab8e88b63e62a",
+    "src/tile2net/raster/tile_utils/genutils.py": "523af9560c1c6dee9b52dd7d42551d6ae39c5bf30dfa5082eb08d39f411c03e8"
+  },
+  "adaptations": [
+    "Keep the geometry routines needed for Tile.map_features, Grid.save_ntw_polygons and PedNet.convert_whole_poly2line. Preserve the Tile2Net and momepy licenses.",
+    "Feed color-class channels directly from the stitched train IDs. Use Tile2Net's geographic XYZ bounds for each stitched context and the native EPSG:3857 topology operations. Exclude raster nodata from input class polygons.",
+    "Pass polygons and network in memory instead of using Tile2Net project directories and shapefiles. Preserve native crosswalk, connection and sidewalk order. Add geodesic lengths to the Curio output.",
+    "Use GeoPandas SpatialIndex.query in place of query_bulk and assign validity repairs with DataFrame.loc for pandas copy-on-write. Handle empty geometry and single-part dissolves.",
+    "Preserve the native degree-two segment grouping and its unsnapped-sidewalk fallback when only one segment was found. On TooFewRidgesError or QhullError only, retry centerline interpolation at half, quarter and sixth spacing before falling back to the polygon rectangle. Successful native centerlines retain their original parameters."
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "id": "agent.local.sidewalk-typology-reviewer",
+  "version": "1.2.0",
+  "name": "Sidewalk Typology Reviewer",
+  "category": "node",
+  "purpose": "Discover local sidewalk error patterns first, then review them with a scoped typology registry and a small human sample.",
+  "roles": [
+    "review",
+    "explanation"
+  ],
+  "capabilities": [
+    {
+      "id": "sidewalk.typology.discover",
+      "contractVersion": "2"
+    },
+    {
+      "id": "sidewalk.typology.registryreview",
+      "contractVersion": "1"
+    },
+    {
+      "id": "sidewalk.typology.confirm",
+      "contractVersion": "1"
+    }
+  ],
+  "prompts": {
+    "system": {
+      "path": "curio:default_preamble.md",
+      "variables": []
+    },
+    "instruction": {
+      "path": "prompts/discovery.md",
+      "sha256": "6d62d3797d4a6592cef17c98a11ef8cedd2d5f749b08d727035ca3a38defa8d7",
+      "variables": []
+    }
+  },
+  "compatibleTargets": [
+    {
+      "kind": "node"
+    }
+  ],
+  "runtime": {
+    "execution": "foreground",
+    "reviewPolicy": "report-only"
+  },
+  "tools": [],
+  "skills": [],
+  "provenance": {
+    "publisher": "local",
+    "trust": "imported"
+  }
+}

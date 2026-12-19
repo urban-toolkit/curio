@@ -1,0 +1,385 @@
+"""Screen a private city baseline, freeze exploratory rules, then project every tile."""
+
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import random
+import re
+
+import geopandas as gpd
+import rasterio
+
+if __package__:
+    from . import city_signals as signals
+    from .protocol.sidewalk_stats import attempt_boundary
+    from .screen import balanced, digest, mine
+else:
+    import city_signals as signals
+    from protocol.sidewalk_stats import attempt_boundary
+    from screen import balanced, digest, mine
+
+
+BANDS = ("easy", "medium", "hard")
+EXPLORATION = 108
+BUDGET = 360
+MIN_BLOCKS = 3
+
+
+def stratify(units, seed):
+    """Interleave bands and sectors with equal values kept in the same band."""
+    counts = sorted(r["uncertainPixels"] for r in units)
+    if len(counts) < 7:
+        raise ValueError(
+            "Need six fresh check blocks and at least one discovery block."
+        )
+    low, high = (counts[(len(counts) * i - 1) // 3] for i in (1, 2))
+    for row in units:
+        n = row["uncertainPixels"]
+        row["band"] = BANDS[int(n > low) + int(n > high)]
+    rng = random.Random(seed)
+    groups = [
+        list(balanced([r for r in units if r["band"] == band], rng)) for band in BANDS
+    ]
+    order = []
+    for i in range(max(map(len, groups))):
+        order.extend(group[i] for group in groups if i < len(group))
+    return [low, high], order
+
+
+def partition(rows, origin, excluded, seed):
+    """Lock disjoint 3×3 footprints before any discrepancy signal is read."""
+    if not isinstance(excluded, list) or any(
+        not isinstance(t, str) or not re.fullmatch(r"[0-9]+_[0-9]+", t)
+        for t in excluded
+    ):
+        raise ValueError("Use a JSON array of excluded z19 x_y strings.")
+    avoid = set(excluded)
+    # Each prospective center belongs to exactly one lattice. Rank the nine
+    # alternatives by frame capacity alone, without any network measurements.
+    offsets = [(i, j) for i in range(3) for j in range(3)]
+    eligible = {key: [] for key in offsets}
+    exclusions = {key: Counter() for key in offsets}
+    for (x, y), row in sorted(rows.items()):
+        key = (x - origin[0] - 1) % 3, (y - origin[1] - 1) % 3
+        neighbors = [
+            rows.get((x + dx, y + dy)) for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+        ]
+        if any(not r or r["uncertainPixels"] < 0 for r in neighbors):
+            exclusions[key]["missing context"] += 1
+        elif any(r["tileId"] in avoid for r in neighbors):
+            exclusions[key]["prior use or reservation"] += 1
+        elif row["reason"]:
+            exclusions[key][row["reason"]] += 1
+        else:
+            eligible[key].append(row.copy())
+    offset = max(offsets, key=lambda k: len(eligible[k]))
+    units = eligible[offset]
+    cuts, order = stratify(units, seed)
+    # This is a small usability check, disjoint even from any formal reserves.
+    checks, available = order[:6], order[6:]
+    for i, r in enumerate(checks, 1):
+        r["id"] = f"A{i:02}"
+    # Seal extra partitions only if there is room for the full protocol. A
+    # smaller frame still runs the pilot and records the capacity shortfall.
+    large = len(available) >= BUDGET + 36 + 96 + 36
+    development = available[:36] if large else []
+    available = available[len(development) :]
+    explore = available[:EXPLORATION]
+    remaining = available[len(explore) :]
+    random.Random(f"{seed}:formal").shuffle(remaining)
+    audit = remaining[:96] if large else []
+    confirm = remaining[96:132] if large else []
+    stream = remaining[len(audit) + len(confirm) :]
+    plan = {
+        "seed": seed,
+        "bandCuts": cuts,
+        "frameBlocks": len(units),
+        "excludedTiles": sorted(avoid),
+        "excludedBlocks": dict(exclusions[offset]),
+        "lattice": {
+            "offset": list(offset),
+            "origin": [origin[i] + offset[i] for i in range(2)],
+            "capacity": {f"{i},{j}": len(eligible[i, j]) for i, j in offsets},
+        },
+        "formalCapacity": large,
+        "explorationTarget": EXPLORATION,
+        "screeningCap": BUDGET,
+        "minBlocks": MIN_BLOCKS,
+        "explorationBands": dict(Counter(r["band"] for r in explore)),
+        "order": {
+            k: [r["tileId"] for r in values]
+            for k, values in (
+                ("checks", checks),
+                ("development", development),
+                ("exploration", explore),
+                ("discovery", stream),
+                ("audit", audit),
+                ("confirmation", confirm),
+            )
+        },
+    }
+    return plan, checks, explore, stream
+
+
+def proposals(assessed):
+    """Require replication under reversed pairing and prefer simpler definitions."""
+    # Both pairing orders are locked and independent of signal values. This is
+    # a stability check only. It is not a human verification of a new type.
+    replay = {p["id"] for p in mine(assessed[::-1], MIN_BLOCKS)}
+    accepted = {}
+    for p in mine(assessed, MIN_BLOCKS):
+        if p["id"] not in replay:
+            continue
+        if any(
+            set(other["relations"]) < set(p["relations"]) for other in accepted.values()
+        ):
+            continue
+        accepted[p["id"]] = p
+    return accepted
+
+
+def discover(explore, stream, measure):
+    """Replay the stopping boundaries with an automated, provisional novelty call."""
+    seen = [measure(row) for row in explore]
+    assessed = [row for row in seen if row["signals"] is not None]
+    known = proposals(assessed)
+    attempts = []
+    reason = "frame exhausted"
+    if len(explore) == EXPLORATION:
+        zeros = 0
+        boundary = attempt_boundary(1)
+        for row in stream:
+            if len(seen) >= BUDGET:
+                break
+            if not attempts or attempts[-1]["new"]:
+                zeros = 0
+                boundary = attempt_boundary(len(attempts) + 1)
+                attempts.append(
+                    {
+                        "attempt": len(attempts) + 1,
+                        "boundary": boundary,
+                        "catalogue": sorted(known),
+                        "unresolved": 0,
+                        "zeros": 0,
+                        "new": [],
+                    }
+                )
+            attempt = attempts[-1]
+            current = measure(row)
+            seen.append(current)
+            if current["signals"] is None:
+                attempt["unresolved"] += 1
+                continue
+            assessed.append(current)
+            candidates = proposals(assessed)
+            new = sorted(candidates.keys() - known.keys())
+            if new:
+                attempt["new"] = new
+                known.update((key, candidates[key]) for key in new)
+            else:
+                zeros += 1
+                attempt["zeros"] = zeros
+                if zeros >= boundary:
+                    reason = "screening boundary reached"
+                    break
+        if len(seen) >= BUDGET and reason == "frame exhausted":
+            reason = "budget exhausted"
+    else:
+        reason = "insufficient exploration blocks"
+    # Keep all nominations for replay. Display only definitions that still
+    # pass both orders at close, with their current matched denominators.
+    survivors = proposals(assessed)
+    return {
+        "discovery": seen,
+        "assessed": len(assessed),
+        "attempts": attempts,
+        "nominationsAtFirstSupport": list(known.values()),
+        "coverage": {
+            key: dict(Counter(r[key] for r in seen)) for key in ("sector", "band")
+        },
+        "unresolved": {
+            key: dict(Counter(r[key] for r in seen if r["signals"] is None))
+            for key in ("sector", "band", "reason")
+        },
+        "patterns": list(survivors.values()),
+        "stopReason": reason,
+        "saturation": "unestablished",
+        "limitations": [
+            "geometric screen only",
+            "spatial cells are not verified independent corridors",
+            "no calibrated novelty adjudication",
+            "no formal human audit",
+        ],
+    }
+
+
+def project(run_id, packet, snapshot, rows, checks, measure):
+    """Apply frozen conditions to all available tiles, keeping unknowns explicit."""
+    frozen = digest(snapshot)
+    candidates = {}
+    for p in snapshot["patterns"]:
+        terms = p["relations"]
+        candidates[p["id"]] = {
+            "id": p["id"],
+            "title": " + ".join(terms),
+            "condition": " + ".join(signals.DESCRIPTORS[t] for t in terms),
+            "discrepancy": p["discrepancy"],
+            "blocks": p["blocks"],
+            "caseIds": [],
+            "comparison": {
+                "with": p["signalsWith"],
+                "without": p["signalsWithout"],
+                "pairs": len(p["matchedPairs"]),
+            },
+        }
+    tiles = []
+    reasons = Counter()
+    audit_ids = {r["tileId"]: r["id"] for r in checks}
+    for row in rows:
+        obs = measure(row)
+        case_id = audit_ids.get(obs["tileId"], obs["id"])
+        matches, flags = [], []
+        if obs["signals"] is None:
+            reasons[obs["reason"]] += 1
+        else:
+            for p in snapshot["patterns"]:
+                if set(p["relations"]).issubset(obs["relations"]):
+                    candidates[p["id"]]["caseIds"].append(case_id)
+                    matches.append(p["id"])
+                    if p["discrepancy"] in obs["signals"]:
+                        flags.append(p["id"])
+        tiles.append(
+            {
+                "caseId": case_id,
+                "tileId": obs["tileId"],
+                "sidewalkPixels": obs["sidewalkPixels"],
+                "uncertainPixels": obs["uncertainPixels"],
+                "assessable": obs["signals"] is not None,
+                "candidateIds": matches,
+                "flaggedCandidateIds": flags,
+                "unresolved": obs["reason"],
+                "anchorPixel": [v + 128 for v in obs["point"]]
+                if obs["point"]
+                else None,
+                "stripPixels": obs.get("stripPixels"),
+                "unsupportedPixels": obs.get("unsupportedPixels"),
+                "relations": obs["relations"],
+            }
+        )
+    plan = {
+        "packet": packet,
+        "cases": [
+            {
+                "id": r["id"],
+                "tileId": r["tileId"],
+                "anchorPixel": [n + 128 for n in r["point"]],
+            }
+            for r in checks
+        ],
+    }
+    report = {
+        "runId": run_id,
+        "snapshot": frozen,
+        "auditIds": [r["id"] for r in checks],
+        "candidates": list(candidates.values()),
+        "status": f"Pilot · {snapshot['assessed']} assessed blocks · {len(checks)} spot checks · "
+        f"{snapshot['stopReason']} · saturation unestablished",
+    }
+    table = {
+        "packet": packet,
+        "runId": run_id,
+        "snapshot": frozen,
+        "tiles": tiles,
+        "unresolved": dict(reasons),
+    }
+    return report, table, plan
+
+
+def run(photo, extraction, out, excluded, seed=709):
+    """Write discovery and all-tile results before preparing the six audit crops."""
+    if out.resolve().is_relative_to(Path(__file__).resolve().parents[3]):
+        raise ValueError("Keep the private study directory outside the checkout.")
+    if out.exists():
+        raise FileExistsError(out)
+    with (
+        rasterio.open(photo) as image,
+        rasterio.open(extraction / "tile2net-classes.tif") as classes,
+        rasterio.open(extraction / "tile2net-confidence.tif") as confidence,
+    ):
+        baseline = signals.verify(image, classes, confidence, extraction)
+        run_id, recipe = baseline["run_id"], baseline["recipe"]
+        bounds = recipe["grid"]["tile_bounds"]
+        coverage = gpd.read_parquet(extraction / "coverage.parquet")
+        rows = signals.inventory(classes, confidence, coverage, bounds, seed)
+        plan, checks, explore, stream = partition(rows, bounds[:2], excluded, seed)
+        lines = signals.signal_index(extraction / "pedestrian_network_map.parquet")
+        cache = {}
+
+        def measure(row):
+            if row["id"] not in cache:
+                cache[row["id"]] = signals.observe(
+                    row,
+                    image,
+                    classes,
+                    recipe["imagery"]["rgb_bands"],
+                    lines,
+                    bounds[:2],
+                )
+            return cache[row["id"]]
+
+        snapshot = discover(explore, stream, measure)
+        snapshot.update(
+            runId=run_id,
+            plan=plan,
+            detector="local-mask-line-v1",
+            code=digest(
+                [
+                    (Path(__file__).parent / file).read_text()
+                    for file in (
+                        "city_discovery.py",
+                        "city_signals.py",
+                        "screen.py",
+                        "protocol/sidewalk_stats.py",
+                    )
+                ]
+            ),
+        )
+        packet = f"city-{run_id[:12]}-{digest(snapshot)[:12]}"
+        report, table, checks_plan = project(
+            run_id, packet, snapshot, rows.values(), checks, measure
+        )
+        out.mkdir(mode=0o700, parents=True)
+        for name, value in (
+            ("screen-snapshot", snapshot),
+            ("agent-report", report),
+            ("tile-classification", table),
+            ("plan", checks_plan),
+        ):
+            with (out / (name + ".json")).open("x") as dest:
+                json.dump(value, dest, allow_nan=False, ensure_ascii=False, indent=2)
+                dest.write("\n")
+        print(report["status"])
+        print(
+            len(table["tiles"]),
+            "covered tiles,",
+            len(report["candidates"]),
+            "provisional candidates",
+        )
+        print("Unresolved", table["unresolved"])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ("image", "extraction", "output"):
+        parser.add_argument(arg, type=Path)
+    parser.add_argument("--exclude", type=Path)
+    parser.add_argument("--seed", type=int, default=709)
+    args = parser.parse_args()
+    run(
+        args.image,
+        args.extraction,
+        args.output,
+        json.loads(args.exclude.read_text()) if args.exclude else [],
+        args.seed,
+    )

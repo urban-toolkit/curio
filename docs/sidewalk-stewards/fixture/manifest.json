@@ -1,0 +1,102 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "id": "example.sidewalk-fixture",
+  "name": "Example streets",
+  "description": "Synthetic inputs for a Sidewalk Stewards walkthrough. No imagery or models required.",
+  "version": "1.0.0",
+  "publisher": "Local installation",
+  "createdAt": "2026-12-14T00:00:00Z",
+  "license": "MIT",
+  "compatibility": {
+    "major": 1,
+    "curioRuntime": ">=0.17.554"
+  },
+  "permissions": [],
+  "dependencies": {
+    "packages": {},
+    "js": {},
+    "python": {
+      "geopandas": ">=1.1.3",
+      "rasterio": ">=1.4",
+      "shapely": ">=2.0",
+      "pandas": ">=2",
+      "Pillow": ">=10",
+      "numpy": ""
+    }
+  },
+  "templates": [
+    {
+      "id": "streets",
+      "label": "Example streets",
+      "description": "Generate a georeferenced drawing.",
+      "category": "computation",
+      "engine": "python",
+      "hasCode": true,
+      "hasWidgets": false,
+      "hasGrammar": false,
+      "starterIsContent": true,
+      "iconRef": "fa-solid:city",
+      "source": "sources/streets.py",
+      "dataflowCategories": {
+        "tags": [
+          "Sidewalks"
+        ],
+        "dataTypes": [
+          "Imagery",
+          "Geometries"
+        ]
+      },
+      "inputPorts": [],
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "RASTER"
+          ]
+        }
+      ],
+      "editor": "code",
+      "behavior": "code"
+    },
+    {
+      "id": "baseline",
+      "label": "Example baseline",
+      "description": "Create test geometry without inference.",
+      "category": "computation",
+      "engine": "python",
+      "hasCode": true,
+      "hasWidgets": false,
+      "hasGrammar": false,
+      "starterIsContent": true,
+      "iconRef": "fa-solid:city",
+      "source": "sources/baseline.py",
+      "dataflowCategories": {
+        "tags": [
+          "Sidewalks"
+        ],
+        "dataTypes": [
+          "Imagery",
+          "Geometries"
+        ]
+      },
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "RASTER"
+          ]
+        }
+      ],
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "JSON"
+          ]
+        }
+      ],
+      "editor": "code",
+      "behavior": "code"
+    }
+  ]
+}

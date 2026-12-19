@@ -59,6 +59,10 @@ recursive-include docs/examples/data/ImageTest *
 # setuptools would otherwise add the script as a module of docs/.
 prune docs/bring-your-own-model
 
+# Keep the opt-in Sidewalk Stewards recipes and calibration examples in the source checkout.
+prune docs/sidewalk-stewards
+prune docs/sidewalk-calibration
+
 recursive-include utk_curio/backend *
 recursive-include utk_curio/sandbox *
 recursive-include utk_curio/frontend *

@@ -1,0 +1,10 @@
+*.zip
+*.png
+*.jpg
+*.jpeg
+*.safetensors
+packet/
+results/
+responses/
+frozen.json
+key.json

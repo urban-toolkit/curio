@@ -1,0 +1,79 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "id": "model.local.geoai-buildings",
+  "kind": "model",
+  "name": "GeoAI building footprints",
+  "description": "Predict building footprints from georeferenced RGB aerial imagery with GeoAI Mask R-CNN.",
+  "version": "1.0.0",
+  "publisher": "Local installation",
+  "createdAt": "2026-12-14T00:00:00Z",
+  "license": "MIT",
+  "compatibility": {
+    "major": 1,
+    "curioRuntime": ">=0.17.554"
+  },
+  "permissions": [],
+  "dependencies": {
+    "packages": {},
+    "js": {},
+    "python": {
+      "geopandas": ">=1.1.3",
+      "numpy": "",
+      "rasterio": ">=1.4",
+      "shapely": ">=2.0",
+      "onnxruntime": ">=1.17"
+    }
+  },
+  "model": {
+    "entry": "models/buildings.onnx",
+    "homepage": "https://huggingface.co/giswqs/geoai",
+    "input": {
+      "dtype": "float32",
+      "height": 512,
+      "width": 512,
+      "layout": "NCHW",
+      "scale": 0.00392156862745098
+    },
+    "labels": [
+      "building"
+    ],
+    "license": "MIT",
+    "licenseFile": "sources/WEIGHTS-LICENSE.txt",
+    "publisher": "Qiusheng Wu / GeoAI",
+    "runtime": "onnx",
+    "sizeBytes": 176165041,
+    "type": "image-to-image"
+  },
+  "templates": [
+    {
+      "id": "building-footprints",
+      "label": "GeoAI building footprints",
+      "description": "Connect an 8-bit RGB orthophoto and choose the z19 tile and minimum score in the code.",
+      "category": "computation",
+      "engine": "python",
+      "editor": "code",
+      "behavior": "code",
+      "hasCode": true,
+      "hasWidgets": false,
+      "hasGrammar": false,
+      "iconRef": "fa-solid:city",
+      "source": "sources/geoai-buildings.py",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "RASTER"
+          ]
+        }
+      ],
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME"
+          ]
+        }
+      ]
+    }
+  ]
+}

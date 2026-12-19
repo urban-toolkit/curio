@@ -1,0 +1,5 @@
+GeoAI RGB building checkpoint, published under MIT by Qiusheng Wu / giswqs.
+Source: https://huggingface.co/giswqs/geoai/blob/9abdfa35eccf0615ec9272881d1c678666344d94/building_footprints_usa.pth
+Original checkpoint SHA-256: 3aea5d0da7803be31ff4e2e1e5ac747f15cab2a13d6bb1a9319b6a6ba8bc7bca
+Curio GeoAI ONNX export SHA-256: f2d8e2234f16b800274322405b528391378d9e08bf4a07b852c6a2ee2a3cf6f6
+This inference archive preserves the original model's upstream MIT license.
