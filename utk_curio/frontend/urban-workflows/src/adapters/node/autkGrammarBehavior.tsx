@@ -2313,7 +2313,7 @@ export const useAutkGrammarBehavior = (
             const underWay = drawingRef.current;
             if (underWay && (!pending.preview || underWay.preview)) {
                 void checkDocument(pending.spec).then((checked) => {
-                    if (!checked.refusal && !checked.failed && pendingSpecRef.current === pending) supersede(underWay);
+                    if (!checked.refusal && !checked.failed) supersede(underWay);
                 });
             }
             return;
