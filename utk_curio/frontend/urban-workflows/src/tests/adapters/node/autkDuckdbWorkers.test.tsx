@@ -206,7 +206,8 @@ async function mockStartOnAsyncDuckDb(entry: MockDatabase): Promise<void> {
  * the worker to load DuckDB's spatial extension and waits for the answer,
  * which the stand-in worker never gives. A start that fails closes its
  * connection and waits for that, then ends its DuckDB-Wasm database and fails
- * with what failed it, as autk-db's does (its `closeResources`).
+ * with what failed it, as autk-db 5.0.0 from npm does (its `closeResources`).
+ * The autk-db Curio installs sends the close and ends the database at once.
  */
 async function mockConnectedStartOnAsyncDuckDb(entry: MockDatabase): Promise<void> {
   const worker = mockWorker();
@@ -243,8 +244,11 @@ jest.mock(
       private starting: Promise<void> | null = null;
       db: any = undefined;
       // One that runs on DuckDB-Wasm's own database closes its connection,
-      // and waits for that, then ends that database, as autk-db 5's
-      // `closeResources` does: a worker that answers nothing holds it there.
+      // and waits for that, then ends that database, as autk-db 5.0.0 from
+      // npm does (its `closeResources`): a worker that answers nothing holds
+      // it there. That is the destroy() that does not settle, which
+      // `AUTK_DB_END_LIMIT_MS` stands in for; the autk-db Curio installs ends
+      // the database at once.
       destroy = jest.fn(async () => {
         const duckDb = this.db;
         this.db = undefined;
@@ -650,10 +654,11 @@ describe("a map's draw that waits for a database", () => {
     expect(showToast).not.toHaveBeenCalled();
   });
 
-  // A start whose DuckDB-Wasm worker hangs never ends, and autk-db's
-  // destroy() waits for the start under way: the database of a map run again
-  // meanwhile ends at once all the same, and its place comes back at the
-  // end's limit, for the run asked for last.
+  // A start whose DuckDB-Wasm worker hangs never ends, and the stand-in's
+  // destroy() waits for the start under way, as autk-db 5.0.0 from npm does
+  // (the autk-db Curio installs ends that start at once): the database of a
+  // map run again meanwhile ends at once all the same, and its place comes
+  // back at the end's limit, for the run asked for last.
   test('of a map run again while its database starts and hangs gives its place back within the end limit, draws nothing, and the next run draws', async () => {
     // Three places taken: the run asked for last waits for the place of the
     // database that starts.
@@ -851,9 +856,10 @@ describe('a run its node no longer wants once it has its database', () => {
     expect(failures).toEqual([]);
   });
 
-  // autk-db's destroy() closes the database's connection first, and waits for
-  // that: a worker that answers nothing holds the end there, and the run's
-  // drawing waits on what it asked, which that worker never answers either.
+  // The stand-in's destroy() closes the database's connection first, and
+  // waits for that, as autk-db 5.0.0 from npm does: a worker that answers
+  // nothing holds the end there, and the run's drawing waits on what it
+  // asked, which that worker never answers either.
   test("of a map whose drawing waits on its database gives its place back within the end limit, says nothing, and the run asked for last draws", async () => {
     const three = await Promise.all([0, 1, 2].map(() => newAutkDb()));
     mockInits.runOnAsyncDuckDb = 1;
@@ -1120,8 +1126,10 @@ describe("the page's databases", () => {
     expect(fifth).toBe(mockDatabases[8].db);
   });
 
-  // autk-db's destroy() waits for its connection to close, which a DuckDB-Wasm
-  // worker that hangs never answers: such a database's end never settles.
+  // A database's end that never settles, as one of autk-db 5.0.0 from npm
+  // whose DuckDB-Wasm worker hangs: its destroy() waits for its connection to
+  // close, which that worker never answers. The autk-db Curio installs does
+  // not wait; the 10 s limit stands in for an end that still hangs.
   test('one whose end never settles gives its place back after 10 s, its worker ended', async () => {
     jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
     let finish = () => {};
@@ -1411,8 +1419,9 @@ describe('a database whose DuckDB-Wasm worker fails', () => {
 
   // A start that fails once it has connected, as at the spatial extension's
   // load, closes its connection, and waits for that, before it ends its
-  // DuckDB-Wasm database, as autk-db's does. A failed worker answers nothing,
-  // so that close waited for ever, and the start held its place.
+  // DuckDB-Wasm database, as autk-db 5.0.0 from npm does. A failed worker
+  // answers nothing, so that close waited for ever, and the start held its
+  // place.
   test("once connected, while it starts, gives its place back at once, and the drawing that held it fails in the worker's words", async () => {
     await Promise.all([0, 1, 2].map(() => newAutkDb()));
     mockInits.connectedOnAsyncDuckDb = 1;
