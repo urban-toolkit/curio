@@ -882,6 +882,11 @@ describe('a run its node no longer wants once it has its database', () => {
       await fakeSettledUntil(() => fifth !== null);
       expect(fifth).toBe(mockDatabases[4]?.db);
       expect(worker.terminate).toHaveBeenCalledTimes(1);
+      // The end failed what the worker owed the drawing, so the drawing has
+      // ended, before its ask is let go below: the run asked for last has
+      // started, and waits in line for a place.
+      await fakeSettledUntil(() => __autkDbAsksWaiting() === 1);
+      expect(__autkDbAsksWaiting()).toBe(1);
     } finally {
       jest.useRealTimers();
       three.forEach((db) => closeAutkDb(db));
