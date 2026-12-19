@@ -454,6 +454,15 @@ REGISTRY: dict[str, ToolContract] = {
             "entryId": {"type": "integer", "description": say("entryId")},
         }),
     ),
+    # Consumer: the View Analyst. What a node made, as the canvas of the
+    # person the run asks for shows it (``node_outputs.py``).
+    "node.output.read": ToolContract(
+        id="node.output.read",
+        contract_version="1",
+        effect="read",
+        label="Read a node's output",
+        parameter_schema=lambda say: _object({"nodeId": _node_id(say)}),
+    ),
     "node.content.write": ToolContract(
         id="node.content.write",
         contract_version="1",
@@ -770,15 +779,6 @@ REGISTRY: dict[str, ToolContract] = {
             },
             "mode", "manifest",
         ),
-    ),
-    # Consumer: the View Analyst. What a node made, as the canvas of the
-    # person the run asks for shows it (``node_outputs.py``).
-    "node.output.read": ToolContract(
-        id="node.output.read",
-        contract_version="1",
-        effect="read",
-        label="Read a node's output",
-        parameter_schema=lambda say: _object({"nodeId": _node_id(say)}),
     ),
 }
 

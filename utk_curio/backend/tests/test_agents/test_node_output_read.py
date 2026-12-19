@@ -259,8 +259,8 @@ def test_each_asker_reads_their_own_result_else_the_saved_output_and_never_a_vie
 
 def test_every_read_names_a_session_and_one_of_a_saved_output_reads_its_file(app, client, db, people, sandbox):
     """A read of the asker's own result goes under the kept session that made
-    it; one of a saved output under a session no run made, which reads no
-    stored row of any run, with the saved output's file beside it."""
+    it; one of a saved output under a session of its own, and reads the
+    saved output's file."""
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.backend.app.runs.models import KeptStepOutput
     from utk_curio.common.kept_sessions import is_kept_session, new_session_id
