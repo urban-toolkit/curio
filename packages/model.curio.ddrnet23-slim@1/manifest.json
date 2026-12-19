@@ -16,7 +16,8 @@
       "onnxruntime": ">=1.17"
     }
   },
-  "description": "Labels every pixel of a street photo with one of the 19 Cityscapes classes: road, sidewalk, building, vegetation, terrain, sky, cars, people and more. Small and fast: it runs on a CPU with onnxruntime, a fraction of a second per image, and needs no download.",
+  "description": "Labels every pixel of a street photo with one of the 19 Cityscapes classes: road, sidewalk, building, vegetation, terrain, sky, cars, people and more. Small and fast: it runs on a CPU with onnxruntime, a fraction of a second per image. Its weights ship in the Curio repository but not in the pip package.",
+  "downloadOnFirstUse": ["models/ddrnet23_slim.onnx", "models/ddrnet23_slim.data"],
   "id": "model.curio.ddrnet23-slim",
   "kind": "model",
   "license": "MIT",

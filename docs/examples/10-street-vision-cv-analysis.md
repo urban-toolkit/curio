@@ -2,7 +2,7 @@
 
 This example labels every pixel of 40 Mapillary street photos taken around Lincoln Park in Chicago, pairs each photo with the neighborhood it was taken in, and draws what dominates each neighborhood's streets as a map of the photos and a bar chart. The use case is *urban greenery audits*, showing which streets are leafy and which are paved, but the same pipeline works for any class a segmentation model labels: sidewalks, traffic signs, building facades, and so on.
 
-It runs two routes over the same photos. Route 1 uses **DDRNet23-Slim**, the model that ships with Curio, and needs no network. Route 2 uses a model you add from Hugging Face.
+It runs two routes over the same photos. Route 1 uses **DDRNet23-Slim**, the model that ships with Curio. Route 2 uses a model you add from Hugging Face.
 
 > [!NOTE]
 > **Setup required**
@@ -91,7 +91,7 @@ The Data Catalog ships Chicago's [Boundaries, Neighborhoods](https://data.cityof
 import geopandas as gpd
 
 # Chicago official neighborhoods boundary (98 polygons, `pri_neigh` names),
-# vendored in the Data Catalog so this example runs offline. Any polygon
+# vendored in the Data Catalog so this node runs offline. Any polygon
 # FeatureCollection with a string name property works here.
 gdf = curio_load_data("data.cityofchicago.neighborhoods")
 
@@ -261,3 +261,4 @@ On the sample, route 1 finds road the dominant class in the most photos, then sk
 ## Limitations
 
 - **Models run on the CPU.** DDRNet23-Slim takes a fraction of a second per photo; a large Hugging Face model can take several seconds.
+- **Downloaded on a pip install.** A pip install downloads DDRNet23-Slim from GitHub the first time Image Segmentation runs ([Installation from pip](../USAGE.md#installation-from-pip)).

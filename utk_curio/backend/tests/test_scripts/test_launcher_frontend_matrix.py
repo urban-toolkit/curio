@@ -1,8 +1,9 @@
 """Every combination of Node, dist/ and node_modules that a start can meet.
 
 The rule these pin: on a supported Node anything stale is refreshed, and only
-an out-of-date Node refuses to start. The three states interact, so the cases
-that matter are the products, not the axes:
+an out-of-date Node refuses to start, but for --dev and --force-rebuild where
+there is no source to build from (a pip install). The three states interact,
+so the cases that matter are the products, not the axes:
 
 * ``dist/`` is missing, current, or stale (built in the wrong webpack mode).
 * ``node_modules/`` is absent, installed by this Node major, or by another.
@@ -113,7 +114,7 @@ def test_gate_matrix(frontend, monkeypatch, dist, tree, mode):
 @pytest.mark.parametrize("dist", DIST_STATES)
 @pytest.mark.parametrize("tree", TREE_STATES)
 def test_no_source_never_runs_npm_on_a_plain_start(frontend, monkeypatch, dist, tree):
-    """The container ships dist/ and no sources; npm must never be reached.
+    """A pip install ships dist/ and no sources; npm must never be reached.
 
     Nothing to reinstall from means nothing to report as stale, so even a tree
     stamped by another major leaves a plain start alone.
@@ -123,6 +124,48 @@ def test_no_source_never_runs_npm_on_a_plain_start(frontend, monkeypatch, dist, 
     calls = _gate(monkeypatch, frontend, "default")
 
     assert calls == []
+
+
+def _real_clean_shutdown(monkeypatch):
+    """The real clean_shutdown stops the launcher: what it changes is put back."""
+    monkeypatch.setattr(lifecycle, "processes", [])
+    monkeypatch.setattr(lifecycle, "shutdown_flag", threading.Event())
+    monkeypatch.setattr(lifecycle, "servers_stopped", threading.Event())
+    monkeypatch.setattr(lifecycle, "exit_status", 0)
+
+
+@pytest.mark.parametrize("dist", DIST_STATES)
+@pytest.mark.parametrize("tree", TREE_STATES)
+@pytest.mark.parametrize("mode", ["--dev", "--force-rebuild"])
+def test_no_source_refuses_dev_and_force_rebuild_and_keeps_the_page(frontend, monkeypatch, dist, tree, mode):
+    """A pip install ships dist/ and no sources: --dev and --force-rebuild,
+    which build from the sources, stop the start with an error that names
+    them, before the builder, whose rebuild deletes dist/ first, runs npm or
+    touches a file. The builder is the real one, on this tree, with npm stood
+    in for. Every file stays as it was."""
+    _make(frontend, dist, tree, source=False)
+    before = {path: path.read_bytes() for path in frontend.rglob("*") if path.is_file()}
+    _real_clean_shutdown(monkeypatch)
+    errors, ran = [], []
+    monkeypatch.setattr(services, "log_error", errors.append)
+    monkeypatch.setattr(frontend_build, "log_error", errors.append)
+    monkeypatch.setattr(frontend_build.subprocess, "run", lambda cmd, **kw: ran.append(cmd))
+    monkeypatch.setattr(services, "_kill_port", lambda port: None)
+    # The builder start_frontend calls, on this tree instead of the checkout's.
+    monkeypatch.setattr(
+        services, "check_install_build",
+        lambda d, force_rebuild=False: frontend_build.check_install_build(str(frontend), force_rebuild=force_rebuild),
+    )
+    if mode == "--dev":
+        monkeypatch.setenv("CURIO_DEV", "1")
+
+    with pytest.raises(SystemExit) as exit_info:
+        services.start_frontend(port=0, force_rebuild=(mode == "--force-rebuild"), no_server=True)
+
+    assert exit_info.value.code == 1
+    assert ran == []
+    assert len(errors) == 1 and "--dev" in errors[0] and "--force-rebuild" in errors[0], errors
+    assert {path: path.read_bytes() for path in frontend.rglob("*") if path.is_file()} == before
 
 
 # --------------------------------------------------------------------------
@@ -226,11 +269,7 @@ def test_check_install_build_also_refuses_an_old_node(frontend, monkeypatch):
     )
     ran = []
     monkeypatch.setattr(frontend_build.subprocess, "run", lambda cmd, **kw: ran.append(cmd))
-    # The real clean_shutdown stops the launcher: what it changes is put back.
-    monkeypatch.setattr(lifecycle, "processes", [])
-    monkeypatch.setattr(lifecycle, "shutdown_flag", threading.Event())
-    monkeypatch.setattr(lifecycle, "servers_stopped", threading.Event())
-    monkeypatch.setattr(lifecycle, "exit_status", 0)
+    _real_clean_shutdown(monkeypatch)
 
     with pytest.raises(SystemExit) as exit_info:
         frontend_build.check_install_build(str(frontend))

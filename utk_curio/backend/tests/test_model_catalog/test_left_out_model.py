@@ -8,7 +8,8 @@ and a node that runs it, once its
 package is in the user's store (seeded for the examples, or added), gets a
 folder holding the package's manifest and the weights, fetched from GitHub on
 that first run, as ``curio_load_model`` and the isolated sandbox's staging
-read a model folder.
+read a model folder. DDRNet23-Slim's are left out too: its graph and the
+external data beside it, both fetched into that folder.
 
 No test opens a socket (``FakeGitHub``); the code under test is imported
 inside each test.
@@ -17,7 +18,7 @@ inside each test.
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -34,6 +35,10 @@ MODEL_ID = "model.scout.deep-umbra"
 FOLDER = "packages/model.scout.deep-umbra@1"
 WEIGHTS = f"{FOLDER}/models/deep_umbra.onnx"
 CLONE = "https://github.com/urban-toolkit/curio"
+DDRNET_ID = "model.curio.ddrnet23-slim"
+DDRNET = "packages/model.curio.ddrnet23-slim@1"
+#: DDRNet23-Slim's graph and the external data beside it, which the graph names.
+DDRNET_FILES = [f"{DDRNET}/models/ddrnet23_slim.onnx", f"{DDRNET}/models/ddrnet23_slim.data"]
 
 
 @pytest.fixture()
@@ -56,6 +61,21 @@ def pip_packages(tmp_path, monkeypatch):
     return root
 
 
+@pytest.fixture()
+def pip_ddrnet(tmp_path, monkeypatch):
+    """DDRNet23-Slim's package as a pip install has it: without its graph and
+    the external data beside it, and the release's record of both."""
+    from utk_curio.backend.app.datasets.infrastructure import left_out_files
+
+    root = tmp_path / "site-packages"
+    catalog_copy(DDRNET, root)
+    monkeypatch.setenv("CURIO_PACKAGES_ROOT", str(root / "packages"))
+    monkeypatch.setattr(left_out_files, "RECORD_PATH", write_record(tmp_path / "record.json", DDRNET_FILES))
+    assert (root / DDRNET / "manifest.json").is_file()
+    assert not any((root / repo_path).exists() for repo_path in DDRNET_FILES)
+    return root
+
+
 def _capture_sandbox(monkeypatch):
     from utk_curio.backend.app.execution import node_exec
 
@@ -73,29 +93,30 @@ def _capture_sandbox(monkeypatch):
     return sent
 
 
-def _add(user, pip_packages) -> None:
-    """Deep Umbra's package in *user*'s store, as the examples' seeding puts it
-    there on a pip install: a copy without the weights."""
+def _add(user, pip_packages, folder: str = FOLDER) -> None:
+    """Deep Umbra's package, or the package in *folder*, in *user*'s store, as
+    the examples' seeding puts it there on a pip install: a copy without the
+    weights."""
     from utk_curio.backend.app.packages.application.store_install import install_package_from_directory
     from utk_curio.backend.app.projects.services import _user_dir_key
 
-    install_package_from_directory(_user_dir_key(user), pip_packages / FOLDER)
+    install_package_from_directory(_user_dir_key(user), pip_packages / folder)
 
 
-def _run(client, auth):
+def _run(client, auth, model_id: str = MODEL_ID):
     return client.post("/processPythonCode", headers=auth, json={
-        "code": f'model = curio_load_model("{MODEL_ID}")\nreturn 1',
+        "code": f'model = curio_load_model("{model_id}")\nreturn 1',
         "nodeType": "PYTHON_COMPUTATION",
         "input": "",
     })
 
 
-def _listed(client, auth, route: str) -> dict:
+def _listed(client, auth, route: str, model_id: str = MODEL_ID) -> dict:
     resp = client.get(route, headers=auth)
     assert resp.status_code == 200, resp.get_data(as_text=True)
     rows = {row["packageId"]: row for row in resp.get_json()["packages"]}
-    assert MODEL_ID in rows, sorted(rows)
-    return rows[MODEL_ID]
+    assert model_id in rows, sorted(rows)
+    return rows[model_id]
 
 
 def test_the_model_catalog_lists_a_left_out_model_before_fetching_it(client, auth, pip_packages, monkeypatch):
@@ -151,6 +172,44 @@ def test_a_node_fetches_a_left_out_model_into_a_folder_it_loads(
     assert (manifest.package_id, manifest.model.entry) == (MODEL_ID, "models/deep_umbra.onnx")
     # Fetched on the first run only.
     assert github.urls == [url_of(WEIGHTS)]
+
+
+def test_a_node_fetches_an_onnx_graph_and_its_external_data_into_a_folder_onnxruntime_opens(
+    client, auth, user_and_token, pip_ddrnet, monkeypatch,
+):
+    """DDRNet23-Slim's graph keeps its weights in an external-data file beside
+    it. The Model Catalog lists both files' size and says the model downloads
+    on first use; a node's first run fetches both into one folder, from which
+    onnxruntime opens the model, its external data found beside the graph;
+    the next run fetches nothing, and the catalog no longer says so."""
+    import onnxruntime as ort
+
+    from utk_curio.backend.app.datasets.infrastructure import left_out_files
+
+    github = FakeGitHub().serve(monkeypatch)
+    sent = _capture_sandbox(monkeypatch)
+    _add(user_and_token[0], pip_ddrnet, DDRNET)
+    row = _listed(client, auth, "/api/packages/catalog?kind=model", DDRNET_ID)
+    assert row["model"]["sizeBytes"] == sum((REPO / repo_path).stat().st_size for repo_path in DDRNET_FILES)
+    assert row["model"]["downloadsOnFirstUse"] is True
+
+    for _ in range(2):
+        resp = _run(client, auth, DDRNET_ID)
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+
+    assert len(sent) == 2
+    folder = Path(sent[0]["models"][DDRNET_ID])
+    assert sent[1]["models"][DDRNET_ID] == str(folder)
+    assert folder == left_out_files.fetched_root(COMMIT) / DDRNET
+    for repo_path in DDRNET_FILES:
+        fetched = folder / "models" / PurePosixPath(repo_path).name
+        assert fetched.read_bytes() == (REPO / repo_path).read_bytes(), repo_path
+    # Fetched on the first run only.
+    assert sorted(github.urls) == sorted(url_of(repo_path) for repo_path in DDRNET_FILES)
+    assert _listed(client, auth, "/api/packages/catalog?kind=model", DDRNET_ID)["model"]["downloadsOnFirstUse"] is False
+
+    session = ort.InferenceSession(str(folder / "models" / "ddrnet23_slim.onnx"), providers=["CPUExecutionProvider"])
+    assert session.get_inputs() and session.get_outputs()
 
 
 def test_a_failed_model_download_fails_the_node_with_what_failed(

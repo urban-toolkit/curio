@@ -161,6 +161,58 @@ def test_no_source_means_no_build(monkeypatch, tmp_path):
     assert frontend_build._frontend_needs_build() is False
 
 
+class _PastTheArguments(Exception):
+    """main() went on past its checks of the arguments, to set up its log."""
+
+
+def _until_the_log(monkeypatch, tmp_path, *argv):
+    """main() on *argv* where a pip install has its frontend, the built page
+    without its source, stopped where it sets up its log, after every check
+    of its arguments."""
+    _keep_main_to_itself(monkeypatch)
+    monkeypatch.setattr(frontend_build, "_frontend_dir", lambda: str(tmp_path))
+    _build(tmp_path, "production\n")
+
+    def past(server):
+        raise _PastTheArguments
+
+    monkeypatch.setattr(main, "setup_logging", past)
+    monkeypatch.setattr("sys.argv", ["curio.py", *argv])
+    main.main()
+
+
+@pytest.mark.parametrize("argv", [
+    ("--force-rebuild",),
+    ("start", "--dev"),
+    ("start", "--force-rebuild"),
+    ("start", "frontend", "--dev"),
+])
+def test_a_pip_install_refuses_to_build_its_page_before_anything_starts(argv, monkeypatch, tmp_path, capsys):
+    """With no source to build from, a start or a rebuild that would build the
+    page stops at its arguments, before it sets anything up or starts a server."""
+    with pytest.raises(SystemExit) as exited:
+        _until_the_log(monkeypatch, tmp_path, *argv)
+
+    assert exited.value.code == 2
+    error = capsys.readouterr().err
+    assert frontend_build.NO_SOURCE_TO_BUILD in error, error
+
+
+@pytest.mark.parametrize("argv", [
+    ("start",),
+    ("start", "backend", "--dev"),
+    ("start", "sandbox", "--force-rebuild"),
+    ("setup", "--force-rebuild"),
+    ("--force-db-init",),
+])
+def test_a_pip_install_starts_what_builds_no_page(argv, monkeypatch, tmp_path):
+    """A start serves the page the package carries as built, and a server
+    other than the frontend's, setup and --force-db-init build no page, so
+    none of them stops."""
+    with pytest.raises(_PastTheArguments):
+        _until_the_log(monkeypatch, tmp_path, *argv)
+
+
 def test_fresh_checkout_builds(checkout):
     assert frontend_build._frontend_needs_build() is True
     assert "not found" in frontend_build._build_stamp_reason()

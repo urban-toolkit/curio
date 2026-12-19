@@ -382,6 +382,25 @@ def _shared_constants():
     }
 
 
+def _frontend():
+    """The built page a start serves (``cli/frontend_build.py``): its
+    folder, whether the page is there, where the Autark data compiler the
+    backend runs is and whether it is there, whether the frontend's source
+    is there, and whether a plain start would build the page."""
+    from utk_curio.cli import frontend_build
+    from utk_curio.common import autk_data_compiler
+
+    compiler = autk_data_compiler.compiler_path()
+    return {
+        "folder": frontend_build._frontend_dir(),
+        "built": frontend_build._frontend_is_built(),
+        "compiler": str(compiler),
+        "compiler_built": compiler.is_file(),
+        "source": frontend_build._frontend_has_source(),
+        "builds": frontend_build._frontend_must_build(False),
+    }
+
+
 def _agent_eval_out():
     """Where ``agent_eval run`` writes its reports when no ``--out`` is given."""
     from utk_curio.tools import agent_eval
@@ -441,6 +460,7 @@ def main():
     report["builtin_manifest"] = contracts._Sources().manifest
 
     report["shared_constants"] = _guarded(_shared_constants)
+    report["frontend"] = _guarded(_frontend)
     report["dataflows"] = _guarded(_shipped_dataflows)
     report["worked_examples"] = _guarded(_worked_examples)
     report["trill_schema"] = _guarded(lambda: contracts._Sources().trill)
