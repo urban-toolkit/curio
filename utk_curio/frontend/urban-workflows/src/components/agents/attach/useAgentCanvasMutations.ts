@@ -18,6 +18,7 @@ import {
 import { EdgeType } from "../../../constants";
 import { interactionHandleOr } from "../../../contracts/interactionEdges";
 import { normalizeWidgets } from "../../../utils/widgets/widgetModel";
+import { settingsChangeOutput } from "../../../utils/nodeSettingsWriters";
 import { dataPoolFromSpec } from "../../../utils/dataPoolSpec";
 import { lineageFromSpec } from "../../../utils/scenarios/duplicateSelection";
 import { joinScenarios } from "../../../utils/scenarios/scenarioEdits";
@@ -89,7 +90,7 @@ export function useAgentCanvasMutations(): void {
   const { createCodeNode } = useCode();
   const {
     applyNodeContent, applyNodeSettings, onNodesChange, onEdgesChange, handOverAlongEdges, applyReviewedRemovals,
-    scenarios, setScenarios, workflowGoal, workflowGoalRef, setWorkflowGoal, dataflowDoc,
+    scenarios, setScenarios, workflowGoal, workflowGoalRef, setWorkflowGoal, dataflowDoc, requestAutoRun,
   } = useFlowContext();
   const { agentEditProv } = useProvenanceContext();
   const { reveal } = useNotebookViewContext();
@@ -195,11 +196,17 @@ export function useAgentCanvasMutations(): void {
   // on a canvas the doc binds: the doc brings it, under the agent's name, so
   // writing it here too would write it again, as this tab's person. Only what
   // the doc does not carry is this tab's: the entry of a node's code in its
-  // history (`applyNodeContent` files only that when bound), and the view.
+  // history (`applyNodeContent` files only that when bound), the view, and,
+  // in the tab that asked for it (`byThisTab`), the automatic run new widget
+  // values ask for, as a value set in this tab asks for it. The doc leaves
+  // the node out of date in every tab; only the asking tab runs it, once.
   const landedThroughTheDoc = (mutation: AgentCanvasMutation) => {
     if (mutation.kind === "node-content-applied") {
       if (mutation.agent) applyNodeContent(mutation.nodeId, mutation.content, mutation.agent);
       else applyNodeContent(mutation.nodeId, mutation.content);
+    } else if (mutation.kind === "node-settings-applied" && mutation.byThisTab) {
+      const node = getNodes().find((n) => n.id === mutation.nodeId);
+      if (node && settingsChangeOutput(node.data?.nodeType, mutation.settings)) requestAutoRun([mutation.nodeId]);
     } else if (mutation.kind === "graph-created" && !processedRef.current.has(mutation.planId)) {
       processedRef.current.add(mutation.planId);
       window.setTimeout(() => fitViewWithMenuOffset(reactFlow, { duration: 400 }), 50);

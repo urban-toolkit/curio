@@ -11,14 +11,15 @@
  * waiting its turn. Every tab of the dataflow's owner and editors follows each
  * ask through the room (`agent_turn`), the tab that asked among them: its
  * message, then its reply as the model writes it, its tool lines, the changes
- * it lands and its end. A tab no room holds (a hosted guest's) asks and follows
- * the answer itself, and follows the ask by its id when that answer breaks. A
- * chat opened while a turn runs or asks wait reads them as they stand, then
- * the events after them (`seq`). What the server writes into a chat outside
- * its asks' own events (a pick's Source recorded turn, a Solve's turns, a
- * task another agent handed over, an Undo, a clear) comes as a word that
- * names the chats (`agent_chat_changed`): the open chat is read again at
- * once, and one this tab read before when it opens again.
+ * it lands and its end. A tab no room holds (one whose join has not come yet,
+ * or was refused) asks and follows the answer itself, and follows the ask by
+ * its id when that answer breaks. A chat opened while a turn runs or asks
+ * wait reads them as they stand, then the events after them (`seq`). What the
+ * server writes into a chat outside its asks' own events (a pick's Source
+ * recorded turn, a Solve's turns, a task another agent handed over, an Undo,
+ * a clear) comes as a word that names the chats (`agent_chat_changed`): the
+ * open chat is read again at once, and one this tab read before when it
+ * opens again.
  *
  * A read is the chat whole, with what only this tab holds kept where it
  * stood: an ask of its own whose request has no answer yet, and the turns of
@@ -448,9 +449,12 @@ export function useAgentSession(
         return;
       }
       // A change the agent made landed on the server: a canvas no doc binds
-      // takes it now, before the reply ends.
+      // takes it now, before the reply ends. The tab that sent the ask runs
+      // what its new widget values change, as a value set there runs it; any
+      // other tab, the asker's own others among them, shows the node out of
+      // date (`useAgentCanvasMutations`).
       if (name === "change") {
-        if (!quiet) bridgeLandedChangeEvent("change", data);
+        if (!quiet) bridgeLandedChangeEvent("change", data, ask.mine === true);
         ask.sawProposal = true;
         return;
       }
