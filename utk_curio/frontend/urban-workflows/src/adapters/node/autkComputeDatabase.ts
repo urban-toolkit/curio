@@ -64,7 +64,7 @@ import {
 } from './autkDataCompile';
 import { RASTER_TABLE, grammarRaster } from './autkLayerMaterialize';
 import { checkedPasses } from './autkComputeScopes';
-import { closeAutkDb } from './autkDbClose';
+import { RunCancelled, closeAutkDb, isRunCancelled, newAutkDb, whileItsWorkerLives } from './autkDbClose';
 import { withExtensionRetry } from './duckdbExtensionRetry';
 import { hasFeatures } from './autkRunDescriptions';
 import { computeFailure, handOnTables, readBackTable, workspaceCrs } from './autkHandOn';
@@ -145,14 +145,24 @@ function passSource(pass: any): unknown {
     return pass?.type === 'render' ? pass?.viewpoints?.dataRef : pass?.dataRef;
 }
 
+/**
+ * The compute step (see the module's description) on a database the page
+ * gives (autkDbClose `newAutkDb`), asked for on behalf of the run *signal*
+ * is, and ended once the step has read what it hands on. A step whose
+ * database's DuckDB-Wasm worker fails fails in the words of the worker's
+ * `error` event. A step whose run is gone ends its database at once, records
+ * no failure, and ends as a run given up (`RunCancelled`) once what it had
+ * under way has settled.
+ */
 export async function computeOnADatabase(
     layers: Layer[],
     passes: any[],
     after: any[],
     spec: { workspaces?: unknown; [key: string]: unknown },
     failures: string[],
+    signal?: AbortSignal,
 ): Promise<Layer[]> {
-    const [grammar, { AutkDb, DEFAULT_WORKSPACE_CRS }] = await Promise.all([
+    const [grammar, { DEFAULT_WORKSPACE_CRS }] = await Promise.all([
         import('@urban-toolkit/autk-grammar'),
         import('@urban-toolkit/autk-db'),
     ]);
@@ -168,22 +178,22 @@ export async function computeOnADatabase(
     const workspaces = Array.isArray(spec.workspaces) && spec.workspaces.length > 0 ? spec.workspaces : null;
     const crsOf = workspaceCrsOf(workspaces);
     // `init()` downloads the DuckDB spatial extension; a flaky fetch is worth
-    // another instance rather than a failed node (#318).
-    const db: any = await withExtensionRetry(async () => {
-        const instance: any = new AutkDb();
-        try {
-            await instance.init();
-        } catch (err) {
-            closeAutkDb(instance);
-            throw err;
-        }
-        return instance;
-    });
+    // another instance rather than a failed node (#318). A failed attempt
+    // ends its own database.
+    const db: any = await withExtensionRetry(() => newAutkDb(signal));
+    // A failure the step records, handing on the layers it holds; once the
+    // step's run is gone, it records none.
     const failed = (what: string, e: unknown): Layer[] => {
+        if (signal?.aborted || isRunCancelled(e)) throw new RunCancelled();
         failures.push(computeFailure(what, e));
         return layers;
     };
-    try {
+    // The step on the database, which fails once its DuckDB-Wasm worker
+    // fails, in the words of its `error` event, at once when the worker owed
+    // it an answer, else at its next request, rather than wait for ever, and
+    // ends the database at once when the step's run is gone (autkDbClose
+    // `whileItsWorkerLives`).
+    const computeAndRead = async (): Promise<Layer[]> => {
         if (workspaces) {
             try {
                 await steps.resolveWorkspaces(db, workspaces as any);
@@ -227,6 +237,7 @@ export async function computeOnADatabase(
             try {
                 await checked.resolveCompute(db, pass);
             } catch (e) {
+                if (signal?.aborted || isRunCancelled(e)) throw new RunCancelled();
                 console.warn('[autk-grammar] compute pass failed', e);
                 failures.push((e as Error)?.message ?? 'compute failed');
                 return layers;
@@ -273,6 +284,9 @@ export async function computeOnADatabase(
             crs: (collection, workspace) => workspaceCrs(collection, workspace, crsOf, DEFAULT_WORKSPACE_CRS),
             heights: (table, rows, how) => unmarked(table, how === 'read back' || rows !== undefined),
         });
+    };
+    try {
+        return await whileItsWorkerLives(db, computeAndRead(), signal);
     } catch (e) {
         return failed('compute', e);
     } finally {
