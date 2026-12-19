@@ -20,6 +20,8 @@ const mockScenarios = {
 };
 // Whether the dataflow's doc binds the canvas.
 const mockBound = { current: false };
+// The automatic run a widget value set in this tab asks for (useAutoRun).
+const mockRequestAutoRun = jest.fn();
 jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => ({
     applyNodeContent: mockApplyNodeContent,
@@ -31,6 +33,7 @@ jest.mock("../../providers/FlowProvider", () => ({
     scenarios: mockScenarios.current,
     setScenarios: mockSetScenarios,
     dataflowDoc: { bound: () => mockBound.current },
+    requestAutoRun: mockRequestAutoRun,
   }),
 }));
 
@@ -39,7 +42,7 @@ jest.mock("../../utils/fitViewWithMenuOffset", () => ({
   fitViewWithMenuOffset: (...a: unknown[]) => mockFitViewWithMenuOffset(...a),
 }));
 
-const mockGetNodes = jest.fn(() => [] as Array<{ id: string }>);
+const mockGetNodes = jest.fn(() => [] as Array<{ id: string; data?: Record<string, unknown> }>);
 const mockGetEdges = jest.fn(() => [] as Array<{ id: string }>);
 const mockSetCenter = jest.fn();
 const mockGetZoom = jest.fn(() => 0.8);
@@ -171,6 +174,30 @@ describe("a landed change: the doc brings it to a canvas it binds; a canvas no d
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it("on a canvas the doc binds, the tab whose chat asked runs what the agent's widget values change, as a value set here runs it; another tab runs nothing", () => {
+    mockBound.current = true;
+    mockGetNodes.mockReturnValue([{ id: "chart", data: { nodeType: "curio.builtin/python-computation" } }]);
+    render(<Host />);
+    const values = { kind: "node-settings-applied" as const, nodeId: "chart", settings: { widgets: { factor: 7 } } };
+    act(() => {
+      // Another tab's: the doc brings the values and leaves the node out of date.
+      notifyAgentChangesLanded(values);
+      // The asking tab's, of a setting that is no widget's value: nothing to run.
+      notifyAgentChangesLanded(
+        { kind: "node-settings-applied", nodeId: "chart", settings: { dataPool: { insideChart: "and" } } },
+        true,
+      );
+    });
+    expect(mockRequestAutoRun).not.toHaveBeenCalled();
+    act(() => {
+      notifyAgentChangesLanded(values, true);
+    });
+    expect(mockRequestAutoRun).toHaveBeenCalledTimes(1);
+    expect(mockRequestAutoRun).toHaveBeenCalledWith(["chart"]);
+    // The values came through the doc: nothing is written again here.
+    expect(mockApplyNodeSettings).not.toHaveBeenCalled();
   });
 
   it("on a canvas no doc binds (a hosted guest's), a landed change is taken as any bridge event is", () => {
