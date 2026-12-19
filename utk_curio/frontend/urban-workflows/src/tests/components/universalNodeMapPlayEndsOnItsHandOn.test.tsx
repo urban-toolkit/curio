@@ -11,11 +11,16 @@
  * draws them on its own. A Play of the map is a second run, which can reach
  * the map while that drawing is under way: the Play's own drawing then waits
  * behind it, or starts once it has ended. The drawing under way gives the node
- * no outcome (#1662), and hands nothing on: the Play no longer wants it, so
- * it ends its database at once and draws nothing more (adapters/node/autkDbClose),
- * and the run, and what the server keeps of the map's step, wait for the
- * Play's own drawing to hand on. A Play with no drawing under way ends on its
- * own hand-on, as it always did.
+ * no outcome (#1662), and its hand-on ends nothing: the run, and what the
+ * server keeps of the map's step, wait for the Play's own drawing to hand on.
+ * A Play whose document reaches the map while that drawing is under way, a
+ * document that will draw in its place, no longer wants it: the drawing ends
+ * its database at once, draws nothing more and hands nothing on
+ * (adapters/node/autkDbClose). A Play that ends before its document reaches
+ * the map, refused by the widgets pass or stopped while its document waits
+ * there, leaves the drawing under way to draw to its end, as one that ends no
+ * run: its maps stay, and it hands on its rows as rows that end no run. A Play
+ * with no drawing under way ends on its own hand-on, as it always did.
  *
  * Dev 0.17.448 showed the run ending on the hand-on of the drawing it
  * overtook, about 2 s before the Play's own drawing ended
@@ -26,15 +31,17 @@
  * The node is UniversalNode with the Autark node's behavior as the canvas
  * registers it, drawing with the stand-in grammar of _support/autkNodeMocks,
  * which holds the map's own drawing under way, as in #1662's repro; the reads
- * of the rows a run hands the map are held until a test lets them answer, and
- * the editor stands in for NodeEditor's part in a play. Around the node, the
+ * of the rows a run hands the map, and the sandbox's keep of the rows a map
+ * that computes hands on, are held until a test lets them answer, and the
+ * editor stands in for NodeEditor's part in a play. Around the node, the
  * canvas's part, as FlowProvider wires it: the real usePlayAll and
  * useApplyOutput over the canvas's nodes, and the node's `outputCallback`
  * built as useDataflowDoc's `runtime` builds it. The Play's browser part
  * starts with usePlayAll's `playNodes`, as `finishInBrowser` starts it, with
  * the hook that reports each node to the run on the server, which builds the
  * report as `finishInBrowser` does. The rows the map hands on are recorded
- * where `propagateDownstreamInputs` takes them to the nodes it feeds.
+ * where `propagateDownstreamInputs` takes them to the nodes it feeds, and as
+ * the canvas is handed them, with whether they end no run.
  */
 import React from "react";
 import { act, render, waitFor } from "@testing-library/react";
@@ -184,6 +191,7 @@ import { useApplyOutput } from "../../providers/flow/useApplyOutput";
 import type { IOutput, NodeExecOutcome } from "../../providers/flow/flowTypes";
 import { grammarRuns, heldDraws, inputsByPath, ONE_ROW, resetAutkNodeMocks, showToast } from "../_support/autkNodeMocks";
 import { stubWebGpu, unstubWebGpu } from "../_support/autkNode";
+import { viewElementId } from "../../adapters/node/autkViews";
 
 const { MockFlowContext } = jest.requireMock("../../providers/FlowProvider") as {
   MockFlowContext: React.Context<unknown>;
@@ -203,6 +211,28 @@ const PLAYED_REFUSAL = "input_0 has no geometry column";
 const REDRAWN = { path: "art-redrawn", dataType: "geodataframe" };
 /** What the widgets pass says when it refuses a Play's document. */
 const WIDGETS_REFUSAL = "input_0 has no column named stables";
+/**
+ * The map's document when it computes a column of its input's rows too: once
+ * it drew its maps, it hands on what it computed, which the sandbox keeps
+ * first (adapters/node/autkHandOn `handOnOutput`).
+ */
+const COMPUTED_MAP = JSON.stringify({
+  compute: [{ dataRef: "input_0", attributes: { v: "pop" }, wgslFunction: "return v * 2.0;", outputColumnName: "twice" }],
+  map: { layerRefs: [{ dataRef: "input_0" }] },
+});
+/** The rows the sandbox keeps what that map computed as. */
+const KEPT = { path: "art-kept", dataType: "outputs" };
+
+/** Each hand-on of the map as the canvas is handed it: the rows, and whether they end no run (`endsNoRun`). */
+const handOns: Array<{ rows: string; endsNoRun: boolean }> = [];
+/** The sandbox's answers to the map's keeps of what it computed, each held until a test gives it. */
+let keeps: Array<() => void> = [];
+/** The sandbox the map keeps what it computed in (the node's `jsInterpreter`), which holds each answer. */
+const keepInSandbox = jest.fn(
+  (_unresolved: string, _code: string, _input: string, _types: unknown[], answer: (json: unknown) => void) => {
+    keeps.push(() => answer({ stdout: [], stderr: "", output: KEPT }));
+  },
+);
 
 /** The flow's edges and run states, the same objects on every read, as the canvas keeps them. */
 const EDGES = [{ id: "loader-map", source: "loader", target: "map" }];
@@ -357,6 +387,9 @@ beforeEach(() => {
   mockHeldReads.clear();
   releasesOfReads = [];
   reports.length = 0;
+  handOns.length = 0;
+  keeps = [];
+  keepInSandbox.mockClear();
   mockWidgetsPass.held = false;
   mockWidgetsPass.waiting = [];
   mockWidgetsPass.refuses = null;
@@ -375,22 +408,30 @@ afterEach(async () => {
   });
   releaseOwnDrawing();
   releasesOfReads.forEach((release) => release());
+  keeps.splice(0).forEach((keep) => keep());
   unstubWebGpu();
 });
 
-/** The map as the canvas holds it, fed the loader's rows, which it has not drawn yet. */
-async function openTheMap() {
+/**
+ * The map as the canvas holds it, fed the loader's rows, which it has not
+ * drawn yet: its document is *code* (MAP when none is given), and
+ * *jsInterpreter* is the sandbox it keeps what it computes in.
+ */
+async function openTheMap({ code = MAP, jsInterpreter }: { code?: string; jsInterpreter?: unknown } = {}) {
   const data = {
     nodeId: "map",
     nodeType: "curio.builtin/autk-grammar",
-    code: MAP,
-    defaultCode: MAP,
+    code,
+    defaultCode: code,
     input: LOADED,
     triggerExec: 0,
+    ...(jsInterpreter ? { jsInterpreter } : {}),
     // As the canvas builds it (useDataflowDoc's `runtime`): what the node
     // hands on goes to applyNewOutput.
-    outputCallback: (nodeId: string, output: unknown, options?: object) =>
-      canvas.applyNewOutput({ nodeId, output, ...options } as IOutput),
+    outputCallback: (nodeId: string, output: unknown, options?: { endsNoRun?: boolean }) => {
+      handOns.push({ rows: (output as { path: string }).path, endsNoRun: options?.endsNoRun === true });
+      canvas.applyNewOutput({ nodeId, output, ...options } as IOutput);
+    },
     interactionsCallback: jest.fn(),
   };
   await act(async () => {
@@ -462,6 +503,42 @@ async function playedRowsArrive(release: () => void) {
   });
 }
 
+/**
+ * The map draws the loader's rows on its own with a document that computes
+ * too, and that drawing is under way past its maps: it drew them, the node
+ * holds them, and it waits for the sandbox to keep what it computed.
+ */
+async function drawingOnItsOwnPastItsMaps() {
+  heldDraws.until = null;
+  await openTheMap({ code: COMPUTED_MAP, jsInterpreter: { interpretCode: keepInSandbox } });
+  await waitFor(() => expect(keepInSandbox).toHaveBeenCalledTimes(1));
+  expect(grammarRuns).toHaveLength(1);
+  expect(mockEvents).toEqual(["document to the grammar"]);
+  expect(mapData().output?.code).toBe("exec");
+}
+
+/** The sandbox keeps what the map's own drawing computed: that drawing hands it on, and ends. */
+async function sandboxKeepsIt() {
+  await act(async () => {
+    keeps.splice(0).forEach((keep) => keep());
+  });
+}
+
+/**
+ * The Play is stopped while its document waits in the widgets pass: the node
+ * is given back what it showed before, from outside (useServerRun's
+ * `showOnNode`), and the run ends.
+ */
+async function stopsThePlay() {
+  await act(async () => {
+    handTheMap({ serverOutput: { seq: 2, output: { code: "", content: "" } } });
+  });
+  expect(mapData().output?.code).toBe("");
+  await act(async () => {
+    canvas.cancelRun();
+  });
+}
+
 test("repro: a Play whose drawing waits behind the map's own drawing ends once its own drawing hands on, not on the one under way", async () => {
   const releasePlayedPoints = holdRead("art-played-points");
   await drawingOnItsOwn();
@@ -507,13 +584,21 @@ test("repro: a Play whose document is still in the widgets pass when the map's o
   });
   await playedRowsArrive(releasePlayedPoints);
 
+  // The map's own drawing ended before the Play's document reached the map:
+  // nothing replaced it, so it drew to its end and handed on its rows, which
+  // end no run. The run's guard stays up until the Play's own drawing hands on.
   expect(mockEvents).toEqual([
     "document to the grammar",
+    handsOn(LOADED),
     "document to the grammar",
     handsOn(PLAYED_POINTS),
     "reported ok",
     RUN_ENDS,
     "the map shows success",
+  ]);
+  expect(handOns).toEqual([
+    { rows: LOADED.path, endsNoRun: true },
+    { rows: PLAYED_POINTS.path, endsNoRun: false },
   ]);
   expect(grammarRuns).toHaveLength(2);
   expect(reports).toEqual([{ status: "ok" }]);
@@ -765,4 +850,105 @@ test("guard: a drawing that ends during the run's part on the server keeps its o
     "the map shows success",
   ]);
   expect(reports).toEqual([{ status: "ok" }]);
+});
+
+/**
+ * A Play that reaches the map while it draws on its own, and ends before its
+ * document reaches the map: the widgets pass refuses that document, or the
+ * Play is stopped while the document waits there. No document replaced the
+ * drawing under way, before it drew its maps or once it had: it draws to its
+ * end, its maps stay, and it hands on what it drew as rows that end no run,
+ * which the node gives the run nothing for. The node keeps what the Play left
+ * on it.
+ */
+describe("a Play that ends before its document reaches the map leaves the drawing under way to draw to its end", () => {
+  test("repro: refused by the widgets pass before the drawing under way drew its maps", async () => {
+    await drawingOnItsOwn();
+    await playsServerPart(PLAYED_POINTS);
+    mockWidgetsPass.refuses = WIDGETS_REFUSAL;
+    await playsBrowserPart();
+    expect(reports).toEqual([{ status: "error", message: expect.stringContaining(WIDGETS_REFUSAL) }]);
+
+    await ownDrawingEnds();
+
+    expect(handOns).toEqual([{ rows: LOADED.path, endsNoRun: true }]);
+    expect(mockEvents).toContain(handsOn(LOADED));
+    // Its maps stay: its grammar was not let go.
+    expect(grammarRuns).toHaveLength(1);
+    expect(grammarRuns[0].destroy).not.toHaveBeenCalled();
+    expect(document.getElementById(viewElementId("map", "map", 0))).not.toBeNull();
+    expect(mapData().output?.code).toBe("error");
+    expect(mapData().output?.content).toBe(WIDGETS_REFUSAL);
+    expect(reports).toHaveLength(1);
+  });
+
+  test("repro: stopped while its document waits in the widgets pass, before the drawing under way drew its maps", async () => {
+    await drawingOnItsOwn();
+    await playsServerPart(PLAYED_POINTS);
+    mockWidgetsPass.held = true;
+    await playsBrowserPart();
+    expect(mockWidgetsPass.waiting).toHaveLength(1);
+    await stopsThePlay();
+
+    await ownDrawingEnds();
+    // The document that waited finds the node no longer running, and draws nothing.
+    mockWidgetsPass.held = false;
+    await act(async () => {
+      mockWidgetsPass.waiting.splice(0).forEach((pass) => pass());
+    });
+
+    expect(handOns).toEqual([{ rows: LOADED.path, endsNoRun: true }]);
+    expect(mockEvents).toContain(handsOn(LOADED));
+    expect(grammarRuns).toHaveLength(1);
+    expect(grammarRuns[0].destroy).not.toHaveBeenCalled();
+    expect(document.getElementById(viewElementId("map", "map", 0))).not.toBeNull();
+    expect(mapData().output?.code).toBe("");
+    expect(mockEvents.filter((event) => event === "document to the grammar")).toHaveLength(1);
+  });
+
+  test("repro: refused by the widgets pass once the drawing under way drew its maps", async () => {
+    await drawingOnItsOwnPastItsMaps();
+    const drawn = document.getElementById(viewElementId("map", "map", 0));
+    expect(drawn).not.toBeNull();
+    await playsServerPart(PLAYED_POINTS);
+    mockWidgetsPass.refuses = WIDGETS_REFUSAL;
+    await playsBrowserPart();
+    expect(reports).toEqual([{ status: "error", message: expect.stringContaining(WIDGETS_REFUSAL) }]);
+
+    await sandboxKeepsIt();
+
+    expect(handOns).toEqual([{ rows: KEPT.path, endsNoRun: true }]);
+    expect(mockEvents).toContain(handsOn(KEPT));
+    expect(grammarRuns).toHaveLength(1);
+    expect(grammarRuns[0].destroy).not.toHaveBeenCalled();
+    expect(drawn!.isConnected).toBe(true);
+    expect(mapData().output?.code).toBe("error");
+    expect(mapData().output?.content).toBe(WIDGETS_REFUSAL);
+    expect(reports).toHaveLength(1);
+  });
+
+  test("repro: stopped while its document waits in the widgets pass, once the drawing under way drew its maps", async () => {
+    await drawingOnItsOwnPastItsMaps();
+    const drawn = document.getElementById(viewElementId("map", "map", 0));
+    expect(drawn).not.toBeNull();
+    await playsServerPart(PLAYED_POINTS);
+    mockWidgetsPass.held = true;
+    await playsBrowserPart();
+    expect(mockWidgetsPass.waiting).toHaveLength(1);
+    await stopsThePlay();
+
+    await sandboxKeepsIt();
+    mockWidgetsPass.held = false;
+    await act(async () => {
+      mockWidgetsPass.waiting.splice(0).forEach((pass) => pass());
+    });
+
+    expect(handOns).toEqual([{ rows: KEPT.path, endsNoRun: true }]);
+    expect(mockEvents).toContain(handsOn(KEPT));
+    expect(grammarRuns).toHaveLength(1);
+    expect(grammarRuns[0].destroy).not.toHaveBeenCalled();
+    expect(drawn!.isConnected).toBe(true);
+    expect(mapData().output?.code).toBe("");
+    expect(mockEvents.filter((event) => event === "document to the grammar")).toHaveLength(1);
+  });
 });

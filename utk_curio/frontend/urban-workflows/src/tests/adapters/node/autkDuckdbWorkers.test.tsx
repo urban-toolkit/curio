@@ -356,6 +356,7 @@ import {
 import { computeOnADatabase } from '../../../adapters/node/autkComputeDatabase';
 import { loadSpecLayers } from '../../../adapters/node/autkLayerMaterialize';
 import { viewElementId } from '../../../adapters/node/autkViews';
+import { autkViewProblem } from '../../../contracts/autkGrammar';
 
 const MAP = { layerRefs: [{ dataRef: 'input_0', getFnv: 'pop' }] };
 const ended = () => grammarRuns.map((run) => run.dbDestroy.mock.calls.length);
@@ -927,6 +928,119 @@ describe('a run its node no longer wants once it has its database', () => {
     expect(codes.filter((code) => code === 'success')).toHaveLength(1);
     expect(codes).not.toContain('error');
     expect(node.lastOutput()?.code).toBe('success');
+    expect(showToast).not.toHaveBeenCalled();
+  });
+});
+
+// A document queued behind a drawing under way ends that drawing only when it
+// will draw in its place: it passes the checks a run makes before it lets the
+// node's last maps go, and it is still the one waiting once they have. One
+// they refuse waits its turn, and the drawing under way draws to its end, as
+// it did before a run could end it, with its refusal shown beside its maps.
+describe('a document queued behind a drawing under way', () => {
+  /** A document no JSON parser reads. */
+  const NOT_JSON = '{"map": ';
+  /** Two maps one id names, which autk-grammar refuses. */
+  const TWINS = { map: [{ id: 'twin', layerRefs: [{ dataRef: 'input_0' }] }, { id: 'twin', layerRefs: [{ dataRef: 'input_0' }] }] };
+
+  test('repro: one that is no JSON lets the drawing under way draw to its end, and its maps stay beside the refusal', async () => {
+    let release = () => {};
+    heldDraws.until = new Promise<void>((resolve) => { release = resolve; });
+    const node = mountAutkNode('map-1');
+    const first = await node.start({ map: MAP });
+    try {
+      await waitFor(() => expect(grammarRuns).toHaveLength(1));
+      await node.start(NOT_JSON);
+      await act(async () => { await settle(); });
+      // The drawing under way still has its database.
+      expect(ended()).toEqual([0]);
+    } finally {
+      release();
+      await act(async () => { await first.ended; });
+    }
+    expect(AutkGrammar).toHaveBeenCalledTimes(1);
+    expect(ended()).toEqual([1]);
+    // It drew to its end: its grammar, and with it its maps, stayed, and so did their pane.
+    expect(grammarRuns[0].destroy).not.toHaveBeenCalled();
+    expect(document.getElementById(viewElementId('map-1', 'map', 0))).not.toBeNull();
+    const codes = node.outputs().map((output) => output?.code);
+    expect(codes.filter((code) => code === 'success')).toHaveLength(1);
+    expect(node.lastOutput()).toEqual({ code: 'error', content: 'Invalid JSON grammar spec.' });
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  test("repro: one whose views autk-grammar refuses lets the drawing under way draw to its end, and its maps stay beside the refusal", async () => {
+    const problem = autkViewProblem(TWINS);
+    expect(problem).not.toBeNull();
+    let release = () => {};
+    heldDraws.until = new Promise<void>((resolve) => { release = resolve; });
+    const node = mountAutkNode('map-1');
+    const first = await node.start({ map: MAP });
+    try {
+      await waitFor(() => expect(grammarRuns).toHaveLength(1));
+      await node.start(TWINS);
+      await act(async () => { await settle(); });
+      // The drawing under way still has its database.
+      expect(ended()).toEqual([0]);
+    } finally {
+      release();
+      await act(async () => { await first.ended; });
+    }
+    expect(AutkGrammar).toHaveBeenCalledTimes(1);
+    expect(ended()).toEqual([1]);
+    expect(grammarRuns[0].destroy).not.toHaveBeenCalled();
+    expect(document.getElementById(viewElementId('map-1', 'map', 0))).not.toBeNull();
+    const codes = node.outputs().map((output) => output?.code);
+    expect(codes.filter((code) => code === 'success')).toHaveLength(1);
+    expect(node.lastOutput()).toEqual({ code: 'error', content: problem });
+    expect(showToast).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith(problem, 'error');
+  });
+
+  // A drawing replaced once it drew its maps lets them go as it ends, as the
+  // next run lets them go as it starts. Here the document that replaced it is
+  // itself replaced, by one the checks refuse, before it ends: three documents
+  // within one drawing, the one case where the node shows a refusal on no map
+  // where the drawing under way's maps showed before a run could end it.
+  test('repro: a drawing a document replaced once it drew its maps leaves none of them, though a document the checks refuse took that one\'s place', async () => {
+    // The sandbox's answer to the drawing's keep of what it computed, held.
+    const keeps: Array<() => void> = [];
+    const interpretCode = jest.fn(
+      (_unresolved: string, _code: string, _input: string, _types: unknown[], answer: (json: unknown) => void) => {
+        keeps.push(() => answer({ stdout: [], stderr: '', output: { path: 'art-kept', dataType: 'outputs' } }));
+      },
+    );
+    const outputCallback = jest.fn();
+    const node = mountAutkNode('map-1', undefined, { data: { jsInterpreter: { interpretCode }, outputCallback } });
+    const first = await node.start({
+      compute: [{ dataRef: 'input_0', attributes: { v: 'pop' }, wgslFunction: 'return v * 2.0;', outputColumnName: 'twice' }],
+      map: MAP,
+    });
+    let drawnFirst: HTMLElement | null = null;
+    try {
+      // It drew its maps, which the node holds, and waits for the sandbox to
+      // keep what it computed.
+      await waitFor(() => expect(interpretCode).toHaveBeenCalledTimes(1));
+      drawnFirst = document.getElementById(viewElementId('map-1', 'map', 0));
+      expect(drawnFirst).not.toBeNull();
+      // A document the checks pass replaces it, once they have.
+      await node.start({ map: MAP });
+      await act(async () => { await settle(); });
+      // One they refuse takes that document's place.
+      await node.start(NOT_JSON);
+      await act(async () => { await settle(); });
+    } finally {
+      keeps.splice(0).forEach((keep) => keep());
+      await act(async () => { await first.ended; });
+    }
+    // Its maps went with its grammar as it ended, and their pane with them.
+    expect(grammarRuns[0].destroy).toHaveBeenCalledTimes(1);
+    expect(drawnFirst!.isConnected).toBe(false);
+    // It handed nothing on and gave the node no outcome: the refusal shows.
+    expect(AutkGrammar).toHaveBeenCalledTimes(1);
+    expect(outputCallback).not.toHaveBeenCalled();
+    expect(node.outputs().map((output) => output?.code)).not.toContain('success');
+    expect(node.lastOutput()).toEqual({ code: 'error', content: 'Invalid JSON grammar spec.' });
     expect(showToast).not.toHaveBeenCalled();
   });
 });
