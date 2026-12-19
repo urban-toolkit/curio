@@ -27,8 +27,8 @@ with the stamp the build writes after it, every folder it ships beside the
 code, ``docs/``, and the record of the files the package leaves out, which
 ``scripts/record_left_out_files.py`` writes before the build. Neither archive
 carries the test suites, nor of the frontend more than the built page, the
-files it shares with the backend and the files the sandbox's Node.js packages
-install from. They unpack the
+licenses of its fonts, the files it shares with the backend and the files the
+sandbox's Node.js packages install from. They unpack the
 wheel as pip installs it, into a site-packages that already holds Hugging
 Face's ``datasets`` (a stand-in), and ask the installed copy what it reads
 (``_support/pip_install_probe.py``), started from an empty folder.
@@ -91,6 +91,12 @@ BUILT_PAGE = {
     "main.js.map": '{"version": 3}\n',
     "autk-data-compile.cjs": "module.exports = {};\n",
 }
+#: A Python file an npm package holds, under the frontend, which the release's
+#: ``npm install`` puts there before the build: setuptools lists a folder of
+#: ``node_modules`` as code.
+NPM_PYTHON_FILE = PurePosixPath("node_modules", "flatted", "python", "flatted.py")
+#: The licenses of the fonts the built page carries, under the frontend.
+FONT_LICENSES = PurePosixPath("src", "assets", "fonts")
 
 
 def _sha256(data: bytes) -> str:
@@ -175,12 +181,15 @@ def _code_only(directory: str, names: list[str]) -> set[str]:
 
 
 def _build_the_page(frontend: Path) -> None:
-    """The release's ``npm run build`` in the project's *frontend*, webpack
-    stood in for: ``BUILT_PAGE`` in its ``dist/``, then the step npm runs
-    after every build (package.json's ``postbuild``), which writes the
-    stamp a start reads before it reuses the page."""
+    """The release's ``npm install`` and ``npm run build`` in the project's
+    *frontend*, npm and webpack stood in for: a package in ``node_modules``
+    that holds a Python file, as flatted does, ``BUILT_PAGE`` in ``dist/``,
+    then the step npm runs after every build (package.json's ``postbuild``),
+    which writes the stamp a start reads before it reuses the page."""
     from utk_curio.cli.frontend_build import BUILD_STAMP
 
+    (frontend / NPM_PYTHON_FILE).parent.mkdir(parents=True)
+    (frontend / NPM_PYTHON_FILE).write_text("# A Python file an npm package ships.\n", encoding="utf-8")
     (frontend / "dist").mkdir()
     for name, text in BUILT_PAGE.items():
         (frontend / "dist" / name).write_text(text, encoding="utf-8")
@@ -339,10 +348,11 @@ def test_neither_archive_carries_a_test_suite(release):
 
 def test_the_archives_carry_of_the_frontend_its_built_page_and_what_the_backend_reads(release):
     """Of the frontend, both archives carry the built page, its source maps
-    left out and the stamp its build wrote kept, the constants the frontend
-    shares with the backend (``src/contracts/``) and each file the sandbox's
-    Node.js packages install from (the vendored autk-db's tarball), byte for
-    byte as the project holds them, and none of its source."""
+    left out and the stamp its build wrote kept, the licenses of the fonts
+    the page carries, the constants the frontend shares with the backend
+    (``src/contracts/``) and each file the sandbox's Node.js packages install
+    from (the vendored autk-db's tarball), byte for byte as the project holds
+    them, and none of its source or of ``node_modules``."""
     from utk_curio.cli.frontend_build import BUILD_STAMP
     from utk_curio.sandbox.util.node_runtime import local_package_files
 
@@ -351,12 +361,16 @@ def test_the_archives_carry_of_the_frontend_its_built_page_and_what_the_backend_
     assert (project / frontend / "package.json").is_file() and any((project / frontend / "src").rglob("*.tsx")), (
         f"the project holds no source of {frontend}/ to leave out"
     )
+    assert (project / frontend / NPM_PYTHON_FILE).is_file(), f"the project holds no {NPM_PYTHON_FILE} to leave out"
+    licenses = sorted((project / frontend / FONT_LICENSES).glob("*-OFL.txt"))
+    assert licenses, f"the project holds no font license in {frontend / FONT_LICENSES}/"
     kept = [
         path
         for folder in (frontend / "dist", PurePosixPath("utk_curio") / SHARED_WITH_THE_FRONTEND)
         for path in (project / folder).rglob("*")
         if path.is_file() and path.suffix != ".map"
     ]
+    kept += licenses
     kept += [project / rel for rel in local_package_files(project / "package.json")]
     expected = {path.relative_to(project).as_posix(): _sha256(path.read_bytes()) for path in kept}
     assert {f"{frontend}/dist/index.html", f"{frontend}/dist/{BUILD_STAMP}"} <= set(expected), sorted(expected)

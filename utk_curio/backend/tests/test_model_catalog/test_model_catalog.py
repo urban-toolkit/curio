@@ -528,9 +528,10 @@ class TestItShips:
     @pytest.mark.checkout
     def test_models_ship_as_model_packages_and_no_models_folder_does(self):
         """The models Curio ships are model packages, in ``packages/``: the
-        image and the wheel carry ``packages/`` with DDRNet23-Slim's weights,
-        and no ``models/`` folder any more (nor a launcher flag that moved
-        one)."""
+        image carries ``packages/`` with DDRNet23-Slim's weights, the wheel
+        ``packages/`` without the weights a manifest names in
+        ``downloadOnFirstUse``, and neither a ``models/`` folder any more (nor
+        a launcher flag that moved one)."""
         # Read as the shipped sources' packaging checks read theirs: a built
         # image does not carry its own Dockerfile.
         from utk_curio import shipped
@@ -539,7 +540,7 @@ class TestItShips:
         dockerfile, manifest_in = _packaging_file("docker/Dockerfile"), _packaging_file("MANIFEST.in")
         assert "COPY packages/ packages/" in dockerfile and "COPY models/" not in dockerfile
         assert "recursive-include packages *" in manifest_in and "recursive-include models" not in manifest_in
-        assert "ddrnet23_slim" not in manifest_in  # its weights are not left out of the wheel
+        assert "ddrnet23_slim" not in manifest_in  # what the wheel leaves out, its manifest names
         assert "models" not in shipped.FOLDERS and "packages" in shipped.FOLDERS
         assert not (REPO / "models").exists()
         assert (PACKAGES / f"{DDRNET}@1" / "models" / "ddrnet23_slim.onnx").is_file()

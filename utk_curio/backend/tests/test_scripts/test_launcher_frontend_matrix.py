@@ -73,11 +73,9 @@ def frontend(tmp_path, monkeypatch):
 # Layer 1: does start_frontend consult check_install_build, and how?
 # --------------------------------------------------------------------------
 
-def _gate(monkeypatch, root, mode, calls=None):
-    """Run start_frontend far enough to see the gate, and report what it did:
-    each call of check_install_build, kept in *calls* when given, so a start
-    that stops still reports them."""
-    calls = [] if calls is None else calls
+def _gate(monkeypatch, root, mode):
+    """Run start_frontend far enough to see the gate, and report what it did."""
+    calls = []
     monkeypatch.setattr(services, "_kill_port", lambda port: None)
     monkeypatch.setattr(
         services, "check_install_build",
@@ -116,7 +114,7 @@ def test_gate_matrix(frontend, monkeypatch, dist, tree, mode):
 @pytest.mark.parametrize("dist", DIST_STATES)
 @pytest.mark.parametrize("tree", TREE_STATES)
 def test_no_source_never_runs_npm_on_a_plain_start(frontend, monkeypatch, dist, tree):
-    """The container ships dist/ and no sources; npm must never be reached.
+    """A pip install ships dist/ and no sources; npm must never be reached.
 
     Nothing to reinstall from means nothing to report as stale, so even a tree
     stamped by another major leaves a plain start alone.
@@ -142,20 +140,30 @@ def _real_clean_shutdown(monkeypatch):
 def test_no_source_refuses_dev_and_force_rebuild_and_keeps_the_page(frontend, monkeypatch, dist, tree, mode):
     """A pip install ships dist/ and no sources: --dev and --force-rebuild,
     which build from the sources, stop the start with an error that names
-    them, and check_install_build, whose rebuild deletes dist/ first, is
-    never reached. Every file stays as it was."""
+    them, before the builder, whose rebuild deletes dist/ first, runs npm or
+    touches a file. The builder is the real one, on this tree, with npm stood
+    in for. Every file stays as it was."""
     _make(frontend, dist, tree, source=False)
     before = {path: path.read_bytes() for path in frontend.rglob("*") if path.is_file()}
     _real_clean_shutdown(monkeypatch)
-    errors = []
+    errors, ran = [], []
     monkeypatch.setattr(services, "log_error", errors.append)
-    calls = []
+    monkeypatch.setattr(frontend_build, "log_error", errors.append)
+    monkeypatch.setattr(frontend_build.subprocess, "run", lambda cmd, **kw: ran.append(cmd))
+    monkeypatch.setattr(services, "_kill_port", lambda port: None)
+    # The builder start_frontend calls, on this tree instead of the checkout's.
+    monkeypatch.setattr(
+        services, "check_install_build",
+        lambda d, force_rebuild=False: frontend_build.check_install_build(str(frontend), force_rebuild=force_rebuild),
+    )
+    if mode == "--dev":
+        monkeypatch.setenv("CURIO_DEV", "1")
 
     with pytest.raises(SystemExit) as exit_info:
-        _gate(monkeypatch, frontend, mode, calls)
+        services.start_frontend(port=0, force_rebuild=(mode == "--force-rebuild"), no_server=True)
 
     assert exit_info.value.code == 1
-    assert calls == []
+    assert ran == []
     assert len(errors) == 1 and "--dev" in errors[0] and "--force-rebuild" in errors[0], errors
     assert {path: path.read_bytes() for path in frontend.rglob("*") if path.is_file()} == before
 
