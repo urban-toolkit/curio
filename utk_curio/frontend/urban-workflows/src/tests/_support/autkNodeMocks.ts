@@ -64,6 +64,14 @@ export const drawnMaps: { make: null | (() => any); makeEach: null | ((index: nu
 export const heldDraws: { until: Promise<void> | null } = { until: null };
 
 /**
+ * What the next run asks the database it went on once it made its maps, and
+ * once a draw a test holds (`heldDraws`) goes on, as autk-grammar's run asks
+ * autk-db for each layer it draws: the run ends once that ends, and fails
+ * with what it throws. The next run only, and none unless a test sets it.
+ */
+export const drawAsks: { of: null | ((database: any) => Promise<unknown>) } = { of: null };
+
+/**
  * What autk-db exports of each table the node hands a run, from the features
  * handed, as `grammar.data` holds it: a test that sets it makes autk-db leave
  * rows out or keep them in an order of its own. None unless a test sets it.
@@ -389,6 +397,9 @@ export const AutkGrammar = jest.fn().mockImplementation((targets: Record<string,
       destroy,
     });
     if (heldDraws.until) await heldDraws.until;
+    const asks = drawAsks.of;
+    drawAsks.of = null;
+    if (asks) await asks(context);
   });
   return grammar;
 });
@@ -440,6 +451,7 @@ export function resetAutkNodeMocks(): void {
   drawnMaps.make = null;
   drawnMaps.makeEach = null;
   heldDraws.until = null;
+  drawAsks.of = null;
   drawnExports.of = null;
   failedDraws.error = null;
   grammarLoads.on = false;

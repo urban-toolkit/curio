@@ -11,10 +11,11 @@
  * draws them on its own. A Play of the map is a second run, which can reach
  * the map while that drawing is under way: the Play's own drawing then waits
  * behind it, or starts once it has ended. The drawing under way gives the node
- * no outcome (#1662), and its hand-on ends nothing either: the rows it drew
- * still go on to the nodes the map feeds, but the run, and what the server
- * keeps of the map's step, wait for the Play's own drawing to hand on. A Play
- * with no drawing under way ends on its own hand-on, as it always did.
+ * no outcome (#1662), and hands nothing on: the Play no longer wants it, so
+ * it ends its database at once and draws nothing more (adapters/node/autkDbClose),
+ * and the run, and what the server keeps of the map's step, wait for the
+ * Play's own drawing to hand on. A Play with no drawing under way ends on its
+ * own hand-on, as it always did.
  *
  * Dev 0.17.448 showed the run ending on the hand-on of the drawing it
  * overtook, about 2 s before the Play's own drawing ended
@@ -474,12 +475,11 @@ test("repro: a Play whose drawing waits behind the map's own drawing ends once i
   await ownDrawingEnds();
   await playedRowsArrive(releasePlayedPoints);
 
-  // The drawing under way still hands on what it drew, and that ends nothing:
+  // The drawing under way hands nothing on, as the Play no longer wants it:
   // the run's guard stays up until the Play's own drawing hands on.
   expect(mockEvents).toEqual([
     "document to the grammar",
     "document to the grammar",
-    handsOn(LOADED),
     handsOn(PLAYED_POINTS),
     "reported ok",
     RUN_ENDS,
@@ -509,7 +509,6 @@ test("repro: a Play whose document is still in the widgets pass when the map's o
 
   expect(mockEvents).toEqual([
     "document to the grammar",
-    handsOn(LOADED),
     "document to the grammar",
     handsOn(PLAYED_POINTS),
     "reported ok",
@@ -533,7 +532,6 @@ test("repro: a Play whose own drawing refuses its rows reports that refusal to t
   expect(mockEvents).toEqual([
     "document to the grammar",
     "document to the grammar",
-    handsOn(LOADED),
     "the map shows an error",
     "reported error",
     RUN_ENDS,
@@ -639,7 +637,7 @@ describe("the map's history lists a Play once, from when it reached the map", ()
     expect(times()).toEqual([[stamp(1), stamp(5)]]);
   });
 
-  test("guard: the drawing a Play overtook files no entry, and the Play's entry is its own drawing's", async () => {
+  test("the drawing a Play overtook hands nothing on and files no entry, and the Play's entry is its own drawing's", async () => {
     const releasePlayedPoints = holdRead("art-played-points");
     await drawingOnItsOwn();
     at(1);
@@ -650,7 +648,7 @@ describe("the map's history lists a Play once, from when it reached the map", ()
     at(5);
     await playedRowsArrive(releasePlayedPoints);
 
-    // One entry: the overtaken drawing's rows went on, and filed none. It
+    // One entry: the overtaken drawing handed nothing on, and filed none. It
     // ends when the Play's own drawing ended, after its own hand-on, and
     // holds the kinds the Play handed the map and the document it drew.
     const [entry, ...more] = history.entries();
@@ -661,7 +659,8 @@ describe("the map's history lists a Play once, from when it reached the map", ()
       outputs: mapTypes([PLAYED_POINTS.dataType]),
       code: MAP,
     });
-    expect(mockEvents.indexOf(handsOn(LOADED))).toBeLessThan(mockEvents.indexOf(handsOn(PLAYED_POINTS)));
+    expect(mockEvents).not.toContain(handsOn(LOADED));
+    expect(mockEvents).toContain(handsOn(PLAYED_POINTS));
   });
 
   test("guard: a Play with no drawing under way is listed from when it reached the map, after the drawing before it", async () => {

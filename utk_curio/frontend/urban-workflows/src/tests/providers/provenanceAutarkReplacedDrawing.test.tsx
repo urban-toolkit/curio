@@ -1,10 +1,11 @@
 /**
  * An Autark map's drawing that a newer run of its node replaced while the
- * drawing waited for its database is listed among the node's runs, as a
- * drawing a newer run replaced while it drew is listed: with what it read and
- * what it returned (adapters/node/autkGrammarBehavior, `recordRun`). The page
- * keeps at most four databases alive at once (adapters/node/autkDbClose), so a
- * map's drawing can wait for one.
+ * drawing waited for its database, or once it had it, is listed among the
+ * node's runs, as a drawing a newer run replaced while it drew is listed: with
+ * what it read and what it returned (adapters/node/autkGrammarBehavior,
+ * `recordRun`). The page keeps at most four databases alive at once
+ * (adapters/node/autkDbClose), so a map's drawing can wait for one, and a
+ * drawing replaced once it had one ends it at once.
  *
  * The test runs the real node behavior into the real provider, as
  * provenanceAutarkRunKinds.test.tsx does, with a stand-in grammar that loads
@@ -48,7 +49,7 @@ import ProvenanceProvider, { useProvenanceContext, NodeExecRecord } from '../../
 import { useAutkGrammarBehavior } from '../../adapters/node/autkGrammarBehavior';
 import * as pageDatabases from '../../adapters/node/autkDbClose';
 import { closeAutkDb, newAutkDb } from '../../adapters/node/autkDbClose';
-import { grammarLoads, grammarRuns, resetAutkNodeMocks, showToast } from '../_support/autkNodeMocks';
+import { grammarLoads, grammarRuns, heldDraws, resetAutkNodeMocks, showToast } from '../_support/autkNodeMocks';
 import { stubWebGpu, unstubWebGpu } from '../_support/autkNode';
 
 const MAP_ID = '8c1d5e2a-4b7f-4c3e-9a6d-1f0b2e7c5a93';
@@ -125,6 +126,37 @@ test('a drawing a newer run replaced while it waited for its database is listed,
   // Both runs are listed, the replaced one first, each with what it read and
   // returned, as a drawing a newer run replaced while it drew is listed.
   expect(node.runs()).toHaveLength(2);
+  expect(node.runs().map((run) => [run.code, run.inputs, run.outputs])).toEqual([
+    [MAP, ['GEODATAFRAME'], ['GEODATAFRAME']],
+    [MAP, ['GEODATAFRAME'], ['GEODATAFRAME']],
+  ]);
+});
+
+// A drawing a newer run replaces once it has its database ends that database
+// at once (adapters/node/autkDbClose), and draws nothing more.
+test('a drawing a newer run replaced once it had its database ends that database at once, and is listed, as one that drew is', async () => {
+  let release = () => {};
+  heldDraws.until = new Promise<void>((resolve) => { release = resolve; });
+  const node = mountMap(MAP);
+
+  const { ended } = await node.start();
+  try {
+    // The drawing holds its database, which has started.
+    await waitFor(() => expect(grammarRuns).toHaveLength(1));
+    // The node runs again while it draws: that drawing is replaced.
+    await node.start();
+    await act(async () => { await settle(); });
+    expect(mockDatabases[0].destroy).toHaveBeenCalledTimes(1);
+  } finally {
+    release();
+    await act(async () => { await ended; });
+  }
+
+  expect(grammarRuns).toHaveLength(2);
+  expect(node.lastOutput()).toMatchObject({ code: 'success' });
+  expect(showToast).not.toHaveBeenCalled();
+  // Both runs are listed, the replaced one first, each with what it read and
+  // returned, as a drawing a newer run replaced while it drew is listed.
   expect(node.runs().map((run) => [run.code, run.inputs, run.outputs])).toEqual([
     [MAP, ['GEODATAFRAME'], ['GEODATAFRAME']],
     [MAP, ['GEODATAFRAME'], ['GEODATAFRAME']],

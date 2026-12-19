@@ -54,12 +54,17 @@ const mockInits: {
   until: null, failing: 0, onAsyncDuckDb: 0, connectedOnAsyncDuckDb: 0, runOnAsyncDuckDb: 0,
 };
 /**
- * The DuckDB-Wasm database autk-db 5's AutkDb runs on (its `db`), which it
- * holds once its `init()` has ended and lets go of as its `destroy()` starts,
- * and the worker it runs in, as AsyncDuckDB keeps it (`_worker`). Once that
- * worker fires `error`, DuckDB-Wasm drops each request it was asked with no
- * answer (AsyncDuckDB's onError, which listens first); one asked once the
- * worker was ended is answered at once, with nothing.
+ * A stand-in for the DuckDB-Wasm database autk-db 5's AutkDb runs on (its
+ * `db`), which it holds once its `init()` has ended and lets go of as its
+ * `destroy()` starts, and the worker it runs in, as AsyncDuckDB keeps it
+ * (`_worker`). Once that worker fires `error`, it drops each request it was
+ * asked with no answer, as DuckDB-Wasm's own onError, which listens first,
+ * does where the page could not change it (autkDbClose
+ * `failOwedRequestsOnError`); one asked once the worker was ended is answered
+ * at once, with nothing. The page's database class is not this one, so the
+ * tests on this stand-in take the way the page takes only where DuckDB-Wasm
+ * could not be changed; those on DuckDB-Wasm's own database (`runsOn`,
+ * `mockAsyncDuckDb`) take the page's own.
  */
 type MockDuckDb = { _worker: EventTarget | null; terminate: jest.Mock; requests: Set<() => void> };
 function mockDuckDb(): MockDuckDb {
@@ -93,14 +98,23 @@ function mockRequest(duckDb: MockDuckDb | undefined, until: Promise<void>): Prom
  * A stand-in for the worker DuckDB-Wasm's own database runs in, which it
  * posts each request to and listens to: it answers none. What a listener of
  * it throws as it hears an event is kept (`thrown`), which jsdom's
- * EventTarget would swallow.
+ * EventTarget would swallow. It lists the listeners of each event it has
+ * now, each as it calls it, in the order they were added (`listening`).
  */
-type MockWorker = EventTarget & { postMessage: jest.Mock; terminate: jest.Mock; thrown: unknown[] };
+type MockWorker = EventTarget & {
+  postMessage: jest.Mock;
+  terminate: jest.Mock;
+  thrown: unknown[];
+  listening: (type: string) => EventListener[];
+};
 function mockWorker(): MockWorker {
+  // The listeners of each event, in the order they were added.
+  const added: Array<{ type: string; heard: EventListener }> = [];
   const worker: MockWorker = Object.assign(new EventTarget(), {
     postMessage: jest.fn(),
     terminate: jest.fn(),
     thrown: [] as unknown[],
+    listening: (type: string) => added.filter((entry) => entry.type === type).map((entry) => entry.heard),
   });
   // Each listener as the worker calls it, which keeps what it throws.
   const heard = new Map<EventListenerOrEventListenerObject, EventListener>();
@@ -118,12 +132,32 @@ function mockWorker(): MockWorker {
         }
       });
     }
-    listen(type, heard.get(listener)!, options);
+    const called = heard.get(listener)!;
+    if (!added.some((entry) => entry.type === type && entry.heard === called)) added.push({ type, heard: called });
+    listen(type, called, options);
   };
   worker.removeEventListener = (type, listener, options) => {
-    unlisten(type, (listener && heard.get(listener)) ?? listener, options);
+    const called = listener ? heard.get(listener) : undefined;
+    const at = added.findIndex((entry) => entry.type === type && entry.heard === called);
+    if (at >= 0) added.splice(at, 1);
+    unlisten(type, called ?? listener, options);
   };
   return worker;
+}
+/**
+ * Fire *event* at *worker* as a browser fires an event of a worker's: each
+ * listener in the order it was added, and every promise callback that is due
+ * run once each listener returns, as the browser's microtask checkpoint after
+ * each listener runs them. jsdom's `dispatchEvent`, which a script's dispatch
+ * is, runs them only once every listener has run. A listener removed by one
+ * before it is not called.
+ */
+async function fireAsTheBrowserDoes(worker: MockWorker, event: Event): Promise<void> {
+  for (const listener of worker.listening(event.type)) {
+    if (!worker.listening(event.type).includes(listener)) continue;
+    listener(event);
+    await settle();
+  }
 }
 /** DuckDB-Wasm's own database (`AsyncDuckDB`), as autk-db 5 makes one, on *worker*. */
 function mockAsyncDuckDb(worker: MockWorker): any {
@@ -207,9 +241,25 @@ jest.mock(
       // Its `init()` under way, which its `destroy()` waits for, as autk-db 5's does.
       private starting: Promise<void> | null = null;
       db: any = undefined;
+      // One that runs on DuckDB-Wasm's own database closes its connection,
+      // and waits for that, then ends that database, as autk-db 5's
+      // `closeResources` does: a worker that answers nothing holds it there.
       destroy = jest.fn(async () => {
+        const duckDb = this.db;
         this.db = undefined;
         await this.starting?.catch(() => undefined);
+        const runsOn = mockDatabases.find((database) => database.db === this)?.runsOn;
+        if (!runsOn || runsOn.duckDb !== duckDb) return;
+        try {
+          await duckDb.disconnect(0);
+        } catch {
+          // As autk-db's: a connection that cannot close fails nothing more.
+        }
+        try {
+          await duckDb.terminate();
+        } catch {
+          // As autk-db's: a database that cannot end fails nothing more.
+        }
       });
       constructor() {
         mockDatabases.push({
@@ -286,6 +336,7 @@ jest.mock(
 import { act, waitFor } from '@testing-library/react';
 import {
   AutkGrammar,
+  drawAsks,
   drawnExports,
   failedDraws,
   grammarLoads,
@@ -298,7 +349,9 @@ import {
 } from '../../_support/autkNodeMocks';
 import { lastSelection, mountAutkNode, stubWebGpu, unstubWebGpu, type MountedAutkNode } from '../../_support/autkNode';
 import * as pageDatabases from '../../../adapters/node/autkDbClose';
-import { AUTK_DB_END_LIMIT_MS, __autkDbAsksWaiting, closeAutkDb, newAutkDb } from '../../../adapters/node/autkDbClose';
+import {
+  AUTK_DB_END_LIMIT_MS, __autkDbAsksWaiting, closeAutkDb, isRunCancelled, newAutkDb,
+} from '../../../adapters/node/autkDbClose';
 import { computeOnADatabase } from '../../../adapters/node/autkComputeDatabase';
 import { loadSpecLayers } from '../../../adapters/node/autkLayerMaterialize';
 import { viewElementId } from '../../../adapters/node/autkViews';
@@ -310,6 +363,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 /** Let every promise callback that is due run, under fake timers too. */
 const flushed = async () => {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
+};
+/** Let every promise settle that can, again and again, until *done* holds, 50 rounds at most. */
+const settledUntil = async (done: () => boolean) => {
+  for (let round = 0; round < 50 && !done(); round += 1) await act(async () => { await settle(); });
 };
 /** Under fake timers: let promise callbacks, and the timers due now, run until *done* holds, 20 rounds at most. */
 const fakeSettledUntil = async (done: () => boolean) => {
@@ -635,6 +692,244 @@ describe("a map's draw that waits for a database", () => {
   });
 });
 
+// A run its node runs again, or that leaves the page with its node, ends its
+// database at once, whatever it waits for: the database's place comes back
+// for the next ask. The run itself ends only once what it was doing has
+// settled, and its node runs the next run after that, one run at a time.
+// Nothing went wrong, so it says nothing.
+describe('a run its node no longer wants once it has its database', () => {
+  /** The document the node is run with again: a pick on its one layer. */
+  const PICK = { layerRefs: [{ dataRef: 'input_0', getFnv: 'pop', isPick: true }] };
+
+  test("of a map run again gives its database's place back at once, and the run asked for last draws once that run has ended", async () => {
+    let release = () => {};
+    heldDraws.until = new Promise<void>((resolve) => { release = resolve; });
+    // Three places taken: the map's database takes the fourth.
+    const three = await Promise.all([0, 1, 2].map(() => newAutkDb()));
+    const node = mountAutkNode('map-1');
+    const first = await node.start({ map: MAP });
+    let fifth: unknown = null;
+    try {
+      // The map's database has started, and its drawing holds it.
+      await waitFor(() => expect(grammarRuns).toHaveLength(1));
+      void newAutkDb().then((db) => { fifth = db; });
+      await act(async () => { await settle(); });
+      expect(fifth).toBeNull();
+
+      await node.start({ map: PICK });
+      await settledUntil(() => fifth !== null);
+
+      // Its database has ended, and the ask that waited has its place, while
+      // its drawing has not ended: the run asked for last has not started.
+      expect(mockDatabases[3].destroy).toHaveBeenCalledTimes(1);
+      expect(fifth).toBe(mockDatabases[4]?.db);
+      expect(AutkGrammar).toHaveBeenCalledTimes(1);
+    } finally {
+      three.forEach((db) => closeAutkDb(db));
+      release();
+      await act(async () => { await first.ended; });
+    }
+    expect(grammarRuns).toHaveLength(2);
+    expect(grammarRuns[1].spec.map.layerRefs[0].isPick).toBe(true);
+    expect(node.lastOutput()?.code).toBe('success');
+    expect(showToast).not.toHaveBeenCalled();
+    // The maps the drawing it replaced made went with its grammar.
+    expect(grammarRuns[0].destroy).toHaveBeenCalledTimes(1);
+  });
+
+  // A deleted node leaves the page, and so does every node of a dataflow
+  // switched or closed.
+  test("of a map that leaves the page gives its database's place back at once, and says nothing", async () => {
+    let release = () => {};
+    heldDraws.until = new Promise<void>((resolve) => { release = resolve; });
+    const three = await Promise.all([0, 1, 2].map(() => newAutkDb()));
+    const node = mountAutkNode('map-1');
+    const { ended: drawn } = await node.start({ map: MAP });
+    let fifth: unknown = null;
+    try {
+      await waitFor(() => expect(grammarRuns).toHaveLength(1));
+      void newAutkDb().then((db) => { fifth = db; });
+      await act(async () => { await settle(); });
+      expect(fifth).toBeNull();
+
+      node.unmount();
+      await settledUntil(() => fifth !== null);
+
+      expect(mockDatabases[3].destroy).toHaveBeenCalledTimes(1);
+      expect(fifth).toBe(mockDatabases[4]?.db);
+    } finally {
+      three.forEach((db) => closeAutkDb(db));
+      release();
+      await act(async () => { await drawn; });
+    }
+    expect(grammarRuns[0].destroy).toHaveBeenCalledTimes(1);
+    expect(node.lastOutput()?.code).toBe('exec');
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  test('of a data step gives its place back at once, and the step fails as a run given up, not for the layers it could not read', async () => {
+    let release = () => {};
+    mockRequests.until = new Promise<void>((resolve) => { release = resolve; });
+    const three = await Promise.all([0, 1, 2].map(() => newAutkDb()));
+    const cancel = new AbortController();
+    let loaded: unknown = null;
+    let failure: unknown = null;
+    let fifth: unknown = null;
+    let step: Promise<void> = Promise.resolve();
+    try {
+      step = loadSpecLayers(
+        { data: [{ type: 'geojson', outputTableName: 'parks', geojsonObject: { type: 'FeatureCollection', features: ONE_POINT } }] },
+        [],
+        { signal: cancel.signal },
+      ).then((layers) => { loaded = layers; }, (err) => { failure = err; });
+      // The step's load of its source waits for the worker's answer.
+      await waitFor(() => expect(mockDatabases[3]?.duckDb?.requests.size).toBe(1));
+      void newAutkDb().then((db) => { fifth = db; });
+      await settle();
+      expect(fifth).toBeNull();
+
+      cancel.abort();
+      await settledUntil(() => fifth !== null);
+
+      expect(mockDatabases[3].destroy).toHaveBeenCalledTimes(1);
+      expect(fifth).toBe(mockDatabases[4]?.db);
+    } finally {
+      three.forEach((db) => closeAutkDb(db));
+      release();
+      await step;
+    }
+    expect(loaded).toBeNull();
+    expect(isRunCancelled(failure)).toBe(true);
+  });
+
+  test('of a compute step gives its place back at once, and the step fails as a run given up, recording no failure', async () => {
+    // autk-grammar's steps of a run, which load each table the step holds
+    // into its database, as the grammar's data adapter does.
+    mockComputeSteps.make = () => ({
+      resolveWorkspaces: async (db: any) => db,
+      resolveSource: async (db: any, source: any) => {
+        await db.loadGeojson(source);
+        return db;
+      },
+      resolveCompute: async (db: any) => db,
+      computed: () => undefined,
+    });
+    let release = () => {};
+    mockRequests.until = new Promise<void>((resolve) => { release = resolve; });
+    const three = await Promise.all([0, 1, 2].map(() => newAutkDb()));
+    const parks = { name: 'parks', type: 'parks', geojson: { type: 'FeatureCollection', features: ONE_POINT } };
+    const pass = { dataRef: 'parks', outputTableName: 'twice', wgslFunction: 'fn compute() {}', writeBack: true };
+    const cancel = new AbortController();
+    const failures: string[] = [];
+    let handed: unknown = null;
+    let failure: unknown = null;
+    let fifth: unknown = null;
+    let step: Promise<void> = Promise.resolve();
+    try {
+      step = computeOnADatabase([parks], [pass], [], { compute: [pass] }, failures, cancel.signal)
+        .then((layers) => { handed = layers; }, (err) => { failure = err; });
+      // The step's load of the table it holds waits for the worker's answer.
+      await waitFor(() => expect(mockDatabases[3]?.duckDb?.requests.size).toBe(1));
+      void newAutkDb().then((db) => { fifth = db; });
+      await settle();
+      expect(fifth).toBeNull();
+
+      cancel.abort();
+      await settledUntil(() => fifth !== null);
+
+      expect(mockDatabases[3].destroy).toHaveBeenCalledTimes(1);
+      expect(fifth).toBe(mockDatabases[4]?.db);
+    } finally {
+      three.forEach((db) => closeAutkDb(db));
+      release();
+      await step;
+    }
+    expect(handed).toBeNull();
+    expect(isRunCancelled(failure)).toBe(true);
+    expect(failures).toEqual([]);
+  });
+
+  // autk-db's destroy() closes the database's connection first, and waits for
+  // that: a worker that answers nothing holds the end there, and the run's
+  // drawing waits on what it asked, which that worker never answers either.
+  test("of a map whose drawing waits on its database gives its place back within the end limit, says nothing, and the run asked for last draws", async () => {
+    const three = await Promise.all([0, 1, 2].map(() => newAutkDb()));
+    mockInits.runOnAsyncDuckDb = 1;
+    let releaseAsk = () => {};
+    const askReleased = new Promise<void>((resolve) => { releaseAsk = resolve; });
+    // The drawing asks its database something its worker never answers.
+    drawAsks.of = (database) => Promise.race([database.db.getVersion(), askReleased]);
+    const node = mountAutkNode('map-1');
+    const first = await node.start({ map: MAP });
+    let fifth: unknown = null;
+    try {
+      await waitFor(() => expect(mockDatabases[3]?.runsOn?.worker.postMessage).toHaveBeenCalledTimes(1));
+      const { worker } = mockDatabases[3].runsOn!;
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
+      void newAutkDb().then((db) => { fifth = db; });
+      await node.start({ map: PICK });
+      await fakeSettledUntil(() => mockDatabases[3].destroy.mock.calls.length > 0);
+      // Its database's end has started at once, and waits for its worker.
+      expect(mockDatabases[3].destroy).toHaveBeenCalledTimes(1);
+
+      await jest.advanceTimersByTimeAsync(AUTK_DB_END_LIMIT_MS - 1);
+      expect(fifth).toBeNull();
+      expect(worker.terminate).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(1);
+      await fakeSettledUntil(() => fifth !== null);
+      expect(fifth).toBe(mockDatabases[4]?.db);
+      expect(worker.terminate).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+      three.forEach((db) => closeAutkDb(db));
+      releaseAsk();
+      await act(async () => { await first.ended; });
+    }
+    expect(grammarRuns).toHaveLength(2);
+    expect(grammarRuns[1].spec.map.layerRefs[0].isPick).toBe(true);
+    expect(node.lastOutput()?.code).toBe('success');
+    expect(node.outputs().map((output) => output?.code)).not.toContain('error');
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  test('of a map run again leaves no map, outcome or word of its own, and the run asked for last starts once it has ended', async () => {
+    let release = () => {};
+    heldDraws.until = new Promise<void>((resolve) => { release = resolve; });
+    const node = mountAutkNode('map-1');
+    const first = await node.start({ map: MAP });
+    let drawnFirst: HTMLElement | null = null;
+    try {
+      await waitFor(() => expect(grammarRuns).toHaveLength(1));
+      drawnFirst = document.getElementById(viewElementId('map-1', 'map', 0));
+      expect(drawnFirst).not.toBeNull();
+
+      await node.start({ map: PICK });
+      await settledUntil(() => mockDatabases[0].destroy.mock.calls.length > 0);
+
+      // Its database has ended, and its drawing still holds the node: the run
+      // asked for last waits for it.
+      expect(mockDatabases[0].destroy).toHaveBeenCalledTimes(1);
+      expect(AutkGrammar).toHaveBeenCalledTimes(1);
+    } finally {
+      release();
+      await act(async () => { await first.ended; });
+    }
+    expect(AutkGrammar).toHaveBeenCalledTimes(2);
+    // Its maps went with its grammar before the run asked for last made its own.
+    expect(grammarRuns[0].destroy.mock.invocationCallOrder[0]).toBeLessThan(AutkGrammar.mock.invocationCallOrder[1]);
+    expect(grammarRuns[1].destroy).not.toHaveBeenCalled();
+    expect(drawnFirst!.isConnected).toBe(false);
+    expect(document.getElementById(viewElementId('map-1', 'map', 0))).not.toBeNull();
+    // One outcome, the run asked for last's.
+    const codes = node.outputs().map((output) => output?.code);
+    expect(codes.filter((code) => code === 'success')).toHaveLength(1);
+    expect(codes).not.toContain('error');
+    expect(node.lastOutput()?.code).toBe('success');
+    expect(showToast).not.toHaveBeenCalled();
+  });
+});
+
 describe("the page's databases", () => {
   test('at most four are alive at once: a fifth waits until one of them ends', async () => {
     const four = await Promise.all([0, 1, 2, 3].map(() => newAutkDb()));
@@ -715,6 +1010,73 @@ describe("the page's databases", () => {
       finish();
       jest.useRealTimers();
     }
+  });
+
+  // A database held for five minutes, longer than a run of the Lower
+  // Manhattan park shade dataflow holds one, counts against the four no
+  // more: one more can be made, and never more than five are alive at once.
+  describe('held for five minutes', () => {
+    const HELD_FOR_MS = 300_000;
+
+    test('four let a fifth be made, and never a sixth until one of them ends', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
+      try {
+        const four = await Promise.all([0, 1, 2, 3].map(() => newAutkDb()));
+        let fifth: unknown = null;
+        void newAutkDb().then((db) => { fifth = db; });
+        await flushed();
+        await jest.advanceTimersByTimeAsync(HELD_FOR_MS - 1);
+        await flushed();
+        expect(fifth).toBeNull();
+        expect(__autkDbAsksWaiting()).toBe(1);
+
+        await jest.advanceTimersByTimeAsync(1);
+        await fakeSettledUntil(() => fifth !== null);
+        expect(fifth).toBe(mockDatabases[4]?.db);
+
+        // Five alive: a sixth waits, even once every one of them has been held for five minutes.
+        let sixth: unknown = null;
+        void newAutkDb().then((db) => { sixth = db; });
+        await jest.advanceTimersByTimeAsync(HELD_FOR_MS);
+        await flushed();
+        expect(sixth).toBeNull();
+        expect(mockDatabases).toHaveLength(5);
+
+        closeAutkDb(four[0]);
+        await fakeSettledUntil(() => sixth !== null);
+        expect(sixth).toBe(mockDatabases[5]?.db);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test('one of them that ends gives its place back once', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
+      try {
+        const four = await Promise.all([0, 1, 2, 3].map(() => newAutkDb()));
+        await jest.advanceTimersByTimeAsync(HELD_FOR_MS);
+        let fifth: unknown = null;
+        void newAutkDb().then((db) => { fifth = db; });
+        await fakeSettledUntil(() => fifth !== null);
+        expect(fifth).toBe(mockDatabases[4]?.db);
+        let sixth: unknown = null;
+        let seventh: unknown = null;
+        void newAutkDb().then((db) => { sixth = db; });
+        void newAutkDb().then((db) => { seventh = db; });
+        await flushed();
+        expect(__autkDbAsksWaiting()).toBe(2);
+
+        // Its place goes to the next ask in line, and to no other.
+        closeAutkDb(four[0]);
+        await fakeSettledUntil(() => sixth !== null);
+        expect(sixth).toBe(mockDatabases[5]?.db);
+        await flushed();
+        expect(seventh).toBeNull();
+        expect(__autkDbAsksWaiting()).toBe(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 });
 
@@ -925,21 +1287,25 @@ describe('a database whose DuckDB-Wasm worker fails', () => {
   });
 
   // Once a database has started, the page hears its worker itself (autkDbClose
-  // `heedItsWorker`), after DuckDB-Wasm's own database, which ends that worker
-  // first: the database ends once, and its place comes back once.
-  test("guard: once it started on DuckDB-Wasm's own database, gives its place back once, and the drawing that held it fails in the worker's words", async () => {
+  // `heedItsWorker`), after DuckDB-Wasm's own database, which fails what the
+  // worker owed and ends that worker first. A worker may fail with nothing
+  // owed, and a drawing that asks its database nothing more draws, as it
+  // would have with the worker alive: the database's place comes back once,
+  // at once, and the database ends once, as the drawing ends.
+  test("once it started on DuckDB-Wasm's own database, with nothing owed, gives its place back once, at once, and the drawing that holds it draws", async () => {
     let release = () => {};
     heldDraws.until = new Promise<void>((resolve) => { release = resolve; });
     await Promise.all([0, 1, 2].map(() => newAutkDb()));
     mockInits.runOnAsyncDuckDb = 1;
     const node = mountAutkNode('map-1');
     const { ended: drawn } = await node.start({ map: MAP });
+    let sixth: unknown = null;
     try {
-      // The map's database has started, on DuckDB-Wasm's own, and its drawing holds it.
+      // The map's database has started, on DuckDB-Wasm's own, and its drawing
+      // holds it, owing nothing.
       await waitFor(() => expect(grammarRuns).toHaveLength(1));
       const { worker } = mockDatabases[3].runsOn!;
       let fifth: unknown = null;
-      let sixth: unknown = null;
       void newAutkDb().then((db) => { fifth = db; });
       void newAutkDb().then((db) => { sixth = db; });
       await act(async () => { await settle(); });
@@ -951,27 +1317,92 @@ describe('a database whose DuckDB-Wasm worker fails', () => {
       });
       await act(async () => { await settle(); });
 
-      // One place came back: the fifth ask has it, and the sixth waits.
+      // One place came back: the fifth ask has it, and the sixth waits. The
+      // worker was ended, and the drawing goes on.
       expect(mockDatabases).toHaveLength(5);
       expect(fifth).toBe(mockDatabases[4].db);
       expect(sixth).toBeNull();
       expect(__autkDbAsksWaiting()).toBe(1);
-      expect(mockDatabases[3].destroy).toHaveBeenCalledTimes(1);
       expect(worker.terminate).toHaveBeenCalledTimes(1);
-      expect(node.lastOutput()).toEqual({ code: 'error', content: WORKER_FAILED });
+      expect(node.lastOutput()?.code).toBe('exec');
       expect(worker.thrown).toEqual([]);
     } finally {
       release();
       await act(async () => { await drawn; });
     }
+    expect(node.lastOutput()?.code).toBe('success');
+    // Its database ended once, as the drawing ended, and gave no place back a second time.
+    expect(mockDatabases[3].destroy).toHaveBeenCalledTimes(1);
+    expect(sixth).toBeNull();
+    expect(__autkDbAsksWaiting()).toBe(1);
   });
 
-  // The page's code reads two fields DuckDB-Wasm's own database
-  // (`AsyncDuckDB`) does not publish: the worker it runs in, which the page
-  // listens to once a database has started (autkDbClose `heedItsWorker`),
-  // and the requests that worker owes, which the page fails in the worker's
-  // words once it fires `error`, before it ends that worker. These read the
-  // class itself, so a DuckDB-Wasm that renames either fails one of them.
+  test("of a drawing that asks its database once its worker failed, with nothing owed, fails at that ask, in the event's words, whatever its code does with the failure", async () => {
+    let release = () => {};
+    heldDraws.until = new Promise<void>((resolve) => { release = resolve; });
+    mockInits.runOnAsyncDuckDb = 1;
+    // Once it goes on, the drawing asks its database, and lets that ask's failure go.
+    drawAsks.of = (database) => database.db.getVersion().catch(() => undefined);
+    const node = mountAutkNode('map-1');
+    const { ended: drawn } = await node.start({ map: MAP });
+    try {
+      await waitFor(() => expect(grammarRuns).toHaveLength(1));
+      act(() => {
+        mockDatabases[0].runsOn!.worker.dispatchEvent(new ErrorEvent('error', { message: WORKER_FAILED }));
+      });
+      await act(async () => { await settle(); });
+      // Nothing was owed: the drawing goes on.
+      expect(node.lastOutput()?.code).toBe('exec');
+    } finally {
+      release();
+      await act(async () => { await drawn; });
+    }
+    expect(node.lastOutput()).toEqual({ code: 'error', content: WORKER_FAILED });
+    // The ask never reached the worker.
+    expect(mockDatabases[0].runsOn!.worker.postMessage).not.toHaveBeenCalled();
+  });
+
+  // A browser runs every promise callback that is due once each listener of
+  // an event returns, so the drawing's own code goes on between DuckDB-Wasm's
+  // listener, which fails what the worker owed, and the page's own. Code that
+  // catches that failure and asks again got nothing from the ended worker,
+  // and failed with what that nothing made it throw.
+  test("of a drawing whose code asks again once what it was owed failed fails in the event's words, fired as a browser fires it", async () => {
+    mockInits.runOnAsyncDuckDb = 1;
+    // The drawing asks its database, goes on once that ask failed, and reads what it asks next.
+    drawAsks.of = async (database) => {
+      const duckDb = database.db;
+      try {
+        await duckDb.getVersion();
+      } catch {
+        const version = await duckDb.getVersion();
+        return version.toString();
+      }
+      return undefined;
+    };
+    const node = mountAutkNode('map-1');
+    const { ended: drawn } = await node.start({ map: MAP });
+    // The drawing asked its database, whose worker has not answered.
+    await waitFor(() => expect(mockDatabases[0]?.runsOn?.worker.postMessage).toHaveBeenCalledTimes(1));
+    const { worker } = mockDatabases[0].runsOn!;
+
+    await act(async () => {
+      await fireAsTheBrowserDoes(worker, new ErrorEvent('error', { message: WORKER_FAILED }));
+    });
+    await act(async () => { await drawn; });
+
+    expect(node.lastOutput()).toEqual({ code: 'error', content: WORKER_FAILED });
+    expect(worker.thrown).toEqual([]);
+  });
+
+  // The page's code reads what DuckDB-Wasm's own database (`AsyncDuckDB`)
+  // does not publish: the worker it runs in, which the page listens to once a
+  // database has started (autkDbClose `heedItsWorker`), the requests that
+  // worker owes, which the page fails in the worker's words once it fires
+  // `error`, before it ends that worker, and the way it sends each request
+  // (`postTask`), which then fails each one asked after that in those words.
+  // These read the class itself, so a DuckDB-Wasm that renames any of them
+  // fails one of them.
   describe("DuckDB-Wasm's own database, as the page reads it", () => {
     test('guard: keeps the worker it runs in as its `_worker`', () => {
       const worker = mockWorker();
@@ -996,7 +1427,7 @@ describe('a database whose DuckDB-Wasm worker fails', () => {
       expect(duckDb._pendingRequests.size).toBe(0);
     });
 
-    test('once the page made a database, a worker that fired `error` is ended, and what it is asked after that is answered at once, with nothing', async () => {
+    test("once the page made a database, a worker that fired `error` is ended, and what it is asked after that fails at once, in the event's words", async () => {
       closeAutkDb(await newAutkDb());
       const worker = mockWorker();
       const duckDb = mockAsyncDuckDb(worker);
@@ -1006,8 +1437,27 @@ describe('a database whose DuckDB-Wasm worker fails', () => {
       void duckDb.getVersion().then((value: unknown) => { answer = value; }, (err: unknown) => { answer = err; });
       await flushed();
 
-      expect(answer).toBeUndefined();
+      expect((answer as Error | null)?.message).toBe(WORKER_FAILED);
       expect(worker.terminate).toHaveBeenCalledTimes(1);
+    });
+
+    // DuckDB-Wasm answers what it is asked once its worker was ended at once,
+    // with nothing: a file it was asked to write would read as written.
+    test("once the page made a database, a write a worker that fired `error` is asked for after that fails at once, in the event's words, and never reaches it", async () => {
+      closeAutkDb(await newAutkDb());
+      const worker = mockWorker();
+      const duckDb = mockAsyncDuckDb(worker);
+
+      worker.dispatchEvent(new ErrorEvent('error', { message: WORKER_FAILED }));
+      let written: unknown = 'no answer yet';
+      void duckDb.registerFileBuffer('parks.json', new Uint8Array([91, 93])).then(
+        () => { written = 'written'; },
+        (err: unknown) => { written = err; },
+      );
+      await flushed();
+
+      expect((written as Error | null)?.message).toBe(WORKER_FAILED);
+      expect(worker.postMessage).not.toHaveBeenCalled();
     });
   });
 });

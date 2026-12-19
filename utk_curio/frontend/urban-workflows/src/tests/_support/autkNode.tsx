@@ -25,6 +25,8 @@ export type MountedAutkNode = {
    */
   start: (spec: object) => Promise<{ ended: Promise<void> }>;
   lastOutput: () => any;
+  /** Every output the node was given, in order. */
+  outputs: () => any[];
   /** What the node tells the nodes it is linked to. */
   interactions: jest.Mock;
   /** Render the node again, as a change in the flow it reads does. */
@@ -95,6 +97,7 @@ export function mountAutkNode(
       return { ended };
     },
     lastOutput: () => setOutput.mock.calls[setOutput.mock.calls.length - 1]?.[0],
+    outputs: () => setOutput.mock.calls.map(([output]) => output),
     interactions,
     rerender: () => act(() => { mounted.rerender(<Probe />); }),
     unmount: () => act(() => { mounted.unmount(); }),
