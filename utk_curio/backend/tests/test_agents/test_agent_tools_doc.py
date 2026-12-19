@@ -34,6 +34,7 @@ AGENT_TOOLS = (
     ("node.read", "Read a node", "Reads", "Researcher, Node Builder, Dataflow Builder, View Analyst"),
     ("node.runtime.read", "Read a node's last run", "Reads", "Researcher, Node Builder, Dataflow Builder, View Analyst"),
     ("node.history.read", "Read a node's history", "Reads", "Node Builder, Dataflow Builder"),
+    ("node.output.read", "Read a node's output", "Reads", "View Analyst"),
     ("catalog.search", "Search the Data Catalog", "Reads", "Node Builder, Dataset Finder"),
     ("models.search", "Search the Model Catalog", "Reads", "Node Builder"),
     ("scenarios.search", "Search the Scenario Catalog", "Reads", "Dataflow Builder"),

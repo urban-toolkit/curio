@@ -40,6 +40,7 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import Iterable
 
+from utk_curio.backend.app.agents.application import node_outputs
 from utk_curio.backend.app.agents.application.turns import examples as worked_examples
 from utk_curio.backend.app.agents.domain import (
     agent_text,
@@ -769,6 +770,15 @@ REGISTRY: dict[str, ToolContract] = {
             },
             "mode", "manifest",
         ),
+    ),
+    # Consumer: the View Analyst. What a node made, as the canvas of the
+    # person the run asks for shows it (``node_outputs.py``).
+    "node.output.read": ToolContract(
+        id="node.output.read",
+        contract_version="1",
+        effect="read",
+        label="Read a node's output",
+        parameter_schema=lambda say: _object({"nodeId": _node_id(say)}),
     ),
 }
 
@@ -1699,6 +1709,20 @@ def discovery_sources_contacted(params: dict) -> int:
     )
 
 
+def _execute_node_output_read(spec: dict, target: dict | None, params: dict, user_key: str,
+                              project_id: str, reader) -> tuple[str, str]:
+    """``node.output.read``: its node's id checked against the dataflow, then
+    what the node made, as its asker's canvas shows it (``node_outputs.read``)."""
+    node_id = _resolve_node_id(target, params)
+    if not node_id:
+        return "error", agent_text.message("tools.no-node-id")
+    nodes = (spec.get("dataflow") or {}).get("nodes") or []
+    if not any(isinstance(n, dict) and n.get("id") == node_id for n in nodes):
+        return "error", agent_text.message("tools.node-not-in-spec", node_id=repr(node_id))
+    status, text = node_outputs.read(spec, node_id, user_key=user_key, project_id=project_id, reader=reader)
+    return status, _truncate(text)
+
+
 def execute_read_tool(
     tool_id: str, *, user_key: str, project_id: str, target: dict | None, params: dict, reader=None,
 ) -> tuple[str, str]:
@@ -1810,6 +1834,8 @@ def execute_read_tool(
             return "ok", _truncate(json.dumps(record, ensure_ascii=False))
         if tool_id == "node.history.read":
             return _execute_node_history_read(spec, target, params, user_key, project_id)
+        if tool_id == "node.output.read":
+            return _execute_node_output_read(spec, target, params, user_key, project_id, reader)
         if tool_id == "catalog.search":
             rows = _catalog_listing_rows(user_key, project_id, params)
             return "ok", _truncate(json.dumps(_cut("datasets", rows, _CATALOG_SEARCH_MAX_ROWS), ensure_ascii=False))

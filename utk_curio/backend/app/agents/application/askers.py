@@ -71,6 +71,17 @@ def keys_account(user_key: str, user=None) -> str:
     return _storage_key(asker) if asker is not None else user_key
 
 
+def saved_key_values(keys_of: str) -> dict:
+    """The values of every saved Node code key of the account *keys_of*
+    (:func:`keys_account`), by name, looked up marking none used: what a
+    text made of what a run read is kept without. Raises when the store
+    cannot be listed, so its caller keeps nothing of such a text."""
+    from utk_curio.backend.app.users.connection_keys import default_store
+
+    store = default_store()
+    return store.resolve(keys_of, [ref.name for ref in store.list(keys_of)], touch=False)
+
+
 def account(user_key: str, user=None) -> str:
     """Who a change made for the request to the dataflow *user_key* stores
     is by, as a change's :class:`~utk_curio.backend.app.collaboration.dataflow_docs.Actor`

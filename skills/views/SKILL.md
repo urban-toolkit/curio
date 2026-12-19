@@ -16,7 +16,7 @@ metadata:
 
 ### Reading what a node made
 
-node.output.read gives a node's output as the asker's canvas shows it: its kind (a table, a geo table, a raster, a list or dict, a collection), its columns and their types, its row count, its coordinate system and its first rows, with saved keys taken out. It reads the asker's own last result of the node, and the dataflow's saved output when the asker has none: one person's agent never reads another's results. A chart's or a map's output is the data it was given, so read a view's data with node.output.read and its spec with node.read. A node only the browser runs, such as an {{template.label:curio.builtin/autk-grammar}} node that loads its own data, has no output on the server, and the tool says so.
+node.output.read gives a node's output as the asker's canvas shows it: its kind (a table, a geo table, a raster, a list or dict, a collection), its columns and their types, its row count, its coordinate system and its first rows, with saved keys taken out. It reads the asker's own last result of the node, and the dataflow's saved output when the asker has none, and its source says which: one person's agent never reads another's results. Say which one your answer reads when it matters, as in a shared dataflow, where each person's results can differ. A chart's or a map's output is the data it was given, so read a view's data with node.output.read and its spec with node.read. A node only the browser runs, such as an {{template.label:curio.builtin/autk-grammar}} node that loads its own data, has no output on the server, and the tool says so.
 
 ### The asker's selections
 

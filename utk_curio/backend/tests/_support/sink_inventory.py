@@ -74,8 +74,12 @@ CHOKES = {
 #: saved key or which choke feeds it.
 REASONS = {
     # agents/
+    ('agents/application/askers.py', 'saved_key_values', 'store.resolve(keys_of, [ref.name for ref in store.list(keys_of)], touch=False)'):
+        "values used only to take saved keys out of summaries of what runs read",
     ('agents/application/delegation.py', '_ask_child._ask', 'providers.run_chat_turn( child.config, [system_message, *turns], usage_out=usage_sink, **extra, )'):
         "sent through providers.run_chat_turn, a choke",
+    ('agents/application/node_outputs.py', 'read', 'askers.saved_key_values(askers.keys_account(user_key, reader))'):
+        "values used only to take saved keys out of a node output's summary",
     ('agents/application/skill_lifecycle.py', '_zip_members', 'safe_archive.copy_member(archive, info, dest, budget)'):
         "unpacks a skill zip a person uploads, to read it; no agent or model text",
     ('agents/application/skill_lifecycle.py', '_staged', 'target.write_bytes(data)'):
@@ -100,7 +104,7 @@ REASONS = {
         "values go only to keyed probes by egress.fetch, a choke; outcomes redacted",
     ('agents/application/turns/grounding.py', '_exec_secrets_resolver._resolve', 'default_store().resolve(user_key, names, touch=touch)'):
         "values go to runner.run_through_node or egress.fetch, chokes, or redact a kept text",
-    ('agents/application/turns/grounding.py', '_saved_key_values', 'store.resolve(user_key, [ref.name for ref in store.list(user_key)], touch=False)'):
+    ('agents/application/turns/grounding.py', '_saved_key_values', 'agents_askers.saved_key_values(user_key)'):
         "values used only to take saved keys out of summaries of what runs read",
     ('agents/application/turns/titles.py', '_turn_text', 'agents_providers.run_chat_turn(config, messages, **kwargs)'):
         "sent through providers.run_chat_turn, a choke",

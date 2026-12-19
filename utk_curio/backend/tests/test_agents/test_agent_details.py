@@ -50,6 +50,9 @@ _TOOLS = {
         "Search the Data Catalog", "List the data portals", "Search the data portals",
         "Read the dataflow", "Propose a download", "Propose adding a dataset",
     ],
+    "agent.curio.view-analyst": [
+        "Read the dataflow", "Read a node", "Read a node's last run", "Read a node's output",
+    ],
 }
 
 #: Each card's modes as the docs' four-agent table words them: the label, its

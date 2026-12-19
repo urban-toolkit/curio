@@ -2205,11 +2205,8 @@ def _saved_key_values(user_key: str) -> dict:
     whoever asked for the run (:func:`_keys_of`), by name, looked up marking
     none used: what a text made of what its runs read is kept without.
     Raises when the store cannot be listed, so its caller keeps nothing of
-    such a text."""
-    from utk_curio.backend.app.users.connection_keys import default_store
-
-    store = default_store()
-    return store.resolve(user_key, [ref.name for ref in store.list(user_key)], touch=False)
+    such a text (``askers.saved_key_values``)."""
+    return agents_askers.saved_key_values(user_key)
 
 
 def _solve_grounding_base(
