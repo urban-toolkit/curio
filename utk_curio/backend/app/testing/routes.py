@@ -58,8 +58,10 @@ from utk_curio.backend.app.common import record_clock
 from utk_curio.backend import config
 from utk_curio.backend.config import _is_dev, _is_testing
 from utk_curio.backend.app.agents import service as agents_service
+from utk_curio.backend.app.agents.domain import pictures as agent_pictures
 from utk_curio.backend.app.agents.infrastructure import agent_jobs
 from utk_curio.backend.app.agents.infrastructure import testing_provider
+from utk_curio.backend.app.agents.infrastructure.providers import Picture
 from utk_curio.backend.extensions import db
 from utk_curio.backend.app.testing import every_process
 from utk_curio.backend.app.testing.in_flight import REFUSAL, RESET_WAIT_SECONDS, InFlightRequests
@@ -1278,13 +1280,10 @@ def _captured_as_json(messages: list) -> list:
     width, height}}``, its size and its bytes' digest, never the bytes."""
     import hashlib
 
-    from utk_curio.backend.app.agents.domain import pictures as picture_bounds
-    from utk_curio.backend.app.agents.infrastructure.providers import Picture
-
     def shown(picture):
         if not isinstance(picture, Picture):
             return picture
-        width, height = picture_bounds.png_size(picture.data) or (0, 0)
+        width, height = agent_pictures.png_size(picture.data) or (0, 0)
         return {"picture": {"mediaType": picture.media_type, "bytes": len(picture.data),
                             "sha256": hashlib.sha256(picture.data).hexdigest(), "width": width, "height": height}}
 
