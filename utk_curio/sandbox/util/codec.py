@@ -1869,6 +1869,19 @@ class TableNotWritten(OSError):
         return f"This node's output could not be written now: {self.strerror}"
 
 
+class RasterNotWhole(OSError):
+    """A GeoTIFF GDAL left cut short, with no error that names why: one
+    Curio's own code wrote (``geo_open.copy_raster``, ``geo_open.new_geotiff``)
+    or one a node returns (``geo_open.refuse_cut_geotiff``). A node's run
+    fails in its words, as in :class:`TableNotWritten`'s, and nothing of it
+    is stored."""
+
+    def __init__(self):
+        super().__init__(
+            "This node's output could not be written whole: GDAL's write of the raster stopped before its end"
+        )
+
+
 def _write_dataframe_parquet(frame, parquet_path, *, spill_folder, numbers=None):
     """Write *frame* to *parquet_path* as Parquet with a DuckDB of its own,
     in memory (:func:`_writer_config`), which spills what that memory cannot

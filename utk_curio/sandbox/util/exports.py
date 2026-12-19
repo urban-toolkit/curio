@@ -169,7 +169,9 @@ def write(data, path: str, *, opened=None) -> None:
         return
     if kind == "raster":
         # A GeoTIFF already is the file; any other raster (a VRT, a window)
-        # is written out as one.
+        # is written out as one, checked whole as GDAL's write ends: a write
+        # that fails, or that GDAL left cut short, raises and leaves no file
+        # (geo_open.copy_raster).
         if getattr(data, "driver", None) == "GTiff" and os.path.isfile(str(data.name)):
             if opened is None:
                 shutil.copyfile(data.name, path)

@@ -750,11 +750,12 @@ def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None, numbe
 
     if kind == "raster":
         # A raster is stored from one file in the scratch directory, which the
-        # parent moves into the store by its flat name. A raster whose file is
-        # directly there (staged in, or written there) is named as it is. Any
-        # other (a Data Catalog file staged in a folder of its own, a file
-        # elsewhere, a VRT, a raster held in memory) is written there whole
-        # first, under a name of the output's own (_raster_output).
+        # parent moves into the store by its flat name, once a GeoTIFF on
+        # disk is found whole. A raster whose file is directly there (staged
+        # in, or written there) is named as it is. Any other (a Data Catalog
+        # file staged in a folder of its own, a file elsewhere, a VRT, a
+        # raster held in memory) is written there whole first, under a name
+        # of the output's own (_raster_output).
         return {"kind": "raster", "file": _raster_output(value, scratch_dir, slot, numbers)}
 
     raise codec.cannot_hand_on(value)
@@ -765,30 +766,32 @@ def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None, numbe
 #: (:func:`_kept_compression`).
 LOSSLESS_COMPRESSION = frozenset({"DEFLATE", "LZW", "ZSTD", "LZMA", "PACKBITS"})
 
-#: How many bytes :func:`_why_gdal_stopped` writes past the end of a file
-#: GDAL's write stopped in.
-_PROBE_BYTES = 64 * 1024
-
 
 def _raster_output(dataset, scratch_dir, slot, numbers):
     """The flat name in *scratch_dir* of the file the raster *dataset* a
     node returns is stored from (``staging._persist`` moves it into the
     store).
 
-    A raster whose file is directly in *scratch_dir*, staged in or written
-    there, is that file, named as it is: told from its name alone, with
-    nothing read or written, so a raster the node closed is named too. Any
-    other is written into *scratch_dir* first (:func:`_written_raster`), a
-    closed one opened again by its name for it.
+    A GeoTIFF read from a file on disk is first found whole, its file only
+    read, a sparse file's blocks never written taken as whole
+    (``geo_open.refuse_cut_geotiff``): one cut short raises
+    ``codec.RasterNotWhole``, and nothing of it is stored. A raster whose
+    file is directly in *scratch_dir*, staged in or written there, is then
+    that file, named as it is, with nothing written, so a raster the node
+    closed is named too. Any other is written into *scratch_dir* first
+    (:func:`_written_raster`), a closed one opened again by its name for
+    it.
     """
+    from utk_curio.sandbox.reads import geo_open
+
     name = getattr(dataset, "name", "") or ""
     if not name:
         raise ValueError("raster output has no backing file")
+    geo_open.refuse_cut_geotiff(dataset)
     if os.path.realpath(os.path.dirname(name)) == os.path.realpath(scratch_dir):
         return os.path.basename(name)
     if not dataset.closed:
         return _written_raster(dataset, scratch_dir, slot, numbers)
-    from utk_curio.sandbox.reads import geo_open
 
     try:
         reopened = geo_open.raster(name)
@@ -810,15 +813,16 @@ def _written_raster(dataset, scratch_dir, slot, numbers):
     A GeoTIFF GDAL reads from its one file on disk is copied byte for byte.
     Any other (one whose coordinate system or nodata a file beside it holds,
     a VRT, a raster held in memory, a part of a file) is written whole by
-    GDAL as one GeoTIFF, its compression kept when it gives every cell back
-    as it was (:func:`_kept_compression`), and named only once that file
-    holds every block whole (:func:`_written_whole`): GDAL writes the last
-    part of a GeoTIFF as it closes the file, and raises nothing when that
-    write fails. A write that fails raises ``codec.TableNotWritten`` for an
-    error of *numbers*, as a table's write does (for GDAL's write, the error
-    :func:`_why_gdal_stopped` finds); else the write's own error, or, for a
-    file GDAL left cut short, an ``OSError`` that says the raster could not
-    be written whole. A write that fails leaves no file.
+    GDAL as one GeoTIFF into the file reserved for it
+    (``geo_open.copy_raster``), its compression kept when it gives every
+    cell back as it was (:func:`_kept_compression`), and named only once
+    that file holds every block whole: GDAL writes the last part of a
+    GeoTIFF as it closes the file, and raises nothing when that write
+    fails. A write that fails raises ``codec.TableNotWritten`` for an error
+    of *numbers*, as a table's write does (for GDAL's write, the error
+    ``geo_open.copy_raster`` finds); else the write's own error, or, for a
+    file GDAL left cut short, ``codec.RasterNotWhole``. A write that fails
+    leaves no file.
     """
     import shutil
 
@@ -838,21 +842,10 @@ def _written_raster(dataset, scratch_dir, slot, numbers):
                     raise
                 raise codec.TableNotWritten(unwritten.errno, os.strerror(unwritten.errno)) from unwritten
         else:
-            try:
-                geo_open.copy_raster(
-                    dataset, path, driver="GTiff", COMPRESS=_kept_compression(dataset), BIGTIFF="IF_SAFER",
-                )
-            except Exception as unwritten:
-                number = _why_gdal_stopped(fd, numbers)
-                if number is None:
-                    raise
-                raise codec.TableNotWritten(number, os.strerror(number)) from unwritten
-            if not _written_whole(path, os.fstat(fd).st_size):
-                number = _why_gdal_stopped(fd, numbers)
-                if number is not None:
-                    raise codec.TableNotWritten(number, os.strerror(number))
-                raise OSError("This node's output could not be written whole: GDAL's write of the raster stopped "
-                              "before its end")
+            geo_open.copy_raster(
+                dataset, path, made=fd, numbers=numbers,
+                driver="GTiff", COMPRESS=_kept_compression(dataset), BIGTIFF="IF_SAFER",
+            )
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(path)
@@ -916,62 +909,6 @@ def _kept_compression(dataset):
     if not compression and dataset.driver == "GTiff":
         return "NONE"
     return "DEFLATE"
-
-
-def _written_whole(path, size):
-    """Whether the GeoTIFF GDAL wrote at *path*, a file of *size* bytes,
-    holds every block whole: each block of each band GDAL stores apart
-    (band 1 alone when the bands are interleaved by pixel) has an offset and
-    a size in GDAL's ``TIFF`` domain (``BLOCK_OFFSET_<x>_<y>``,
-    ``BLOCK_SIZE_<x>_<y>``), neither zero, as GDAL's copy writes every
-    block, and ends within the file. A file that does not open, or one that
-    opens but whose items do not read, is not whole."""
-    from utk_curio.sandbox.reads import geo_open
-
-    try:
-        with geo_open.raster(path) as written:
-            interleave = written.tags(ns="IMAGE_STRUCTURE").get("INTERLEAVE") or ""
-            bands = (1,) if interleave.upper() == "PIXEL" else written.indexes
-            for band in bands:
-                rows, columns = written.block_shapes[band - 1]
-                for row in range((written.height + rows - 1) // rows):
-                    for column in range((written.width + columns - 1) // columns):
-                        offset = int(written.get_tag_item(f"BLOCK_OFFSET_{column}_{row}", "TIFF", bidx=band) or 0)
-                        length = int(written.get_tag_item(f"BLOCK_SIZE_{column}_{row}", "TIFF", bidx=band) or 0)
-                        if not offset or not length or offset + length > size:
-                            return False
-    except Exception:
-        # A directory or an array of offsets cut short can fail the file's
-        # open, or the read of an item after the file opened.
-        return False
-    return True
-
-
-def _why_gdal_stopped(fd, numbers):
-    """The error of *numbers* a write by GDAL into the file open as *fd*
-    stopped for, or None.
-
-    GDAL raises a failed write with a message alone (``CPLE_FileIOError``,
-    "I/O error"), the C library's error number nowhere in it, and a write
-    that fails as it closes the file it raises not at all
-    (:func:`_written_whole` finds that one). Either way its file, which GDAL
-    removes when it raises, is still open here at the size GDAL reached, so
-    a write of :data:`_PROBE_BYTES` past its end fails for that same error
-    now when GDAL stopped out of room, past a quota, or within that many
-    bytes of the largest file the process may write.
-    """
-    zeros = memoryview(bytes(_PROBE_BYTES))
-    try:
-        end = os.fstat(fd).st_size
-        written = 0
-        while written < len(zeros):
-            count = os.pwrite(fd, zeros[written:], end + written)
-            if not count:
-                return None
-            written += count
-    except OSError as stopped:
-        return stopped.errno if stopped.errno in numbers else None
-    return None
 
 
 def _json_key(key):
@@ -1051,16 +988,19 @@ def run_node(request, namespace_factory):
     in-process path already honours; an output this run could not write in
     its own folder now, its table, which DuckDB or Arrow writes, DuckDB's
     spill among it, its JSON, or a raster it returned from outside that
-    folder, for an error the store's keep says in words
+    folder, or one written for it (an Autark raster it got, a ``bounds=``
+    read, an export), for an error the store's keep says in words
     (``codec.NOT_KEPT_NOW``), out of room, past a quota, for an input or
     output error or past the largest file the process may write, is said in
-    those words instead (``codec.TableNotWritten``), as in process.
+    those words instead (``codec.TableNotWritten``), as in process; and so
+    is a GeoTIFF it returns, or one written for it, that GDAL left cut
+    short with no error that says why (``codec.RasterNotWhole``).
     """
     import io
     import traceback
     import warnings
 
-    from utk_curio.sandbox.util.codec import NOT_KEPT_NOW, TableNotWritten
+    from utk_curio.sandbox.util.codec import NOT_KEPT_NOW, RasterNotWhole, TableNotWritten
     from utk_curio.sandbox.util.package_modules import importable
 
     scratch_dir = request["scratch_dir"]
@@ -1172,11 +1112,11 @@ def run_node(request, namespace_factory):
             result = namespace["userCode"](**inputs)
             output_descriptor = serialize_output(result, scratch_dir, numbers=NOT_KEPT_NOW)
             ok = True
-    except TableNotWritten as unwritten:
+    except (TableNotWritten, RasterNotWhole) as unwritten:
         # The output's table, JSON or raster could not be written in this
         # run's own folder now, or DuckDB could not spill there, for an
-        # error the store's keep says in words: the run fails in them, as in
-        # process.
+        # error the store's keep says in words, or a GeoTIFF of the run was
+        # left cut short: the run fails in those words, as in process.
         captured_stderr.write(str(unwritten))
     except BaseException:  # noqa: BLE001 - mirrors execute_code's catch-all
         captured_stderr.write(traceback.format_exc())

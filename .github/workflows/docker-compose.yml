@@ -2155,8 +2155,12 @@ jobs:
   # whether a process runs is psutil's answer there as everywhere
   # (node_code_environment._running). The unit job runs the same tests on
   # Linux, the removal by path among them; here junctions, a file another
-  # process holds and process ids are Windows' own. Picked by node id: the
-  # rest of the sandbox suite is for Linux.
+  # process holds and process ids are Windows' own. And the checks that a
+  # GeoTIFF Curio writes, or a node returns, is whole (reads/geo_open.py),
+  # where Python has no pread or pwrite: the unit job runs those tests with
+  # both taken out; here a read in text mode and a file that cannot be
+  # removed while a descriptor holds it are Windows' own. Picked by node id:
+  # the rest of the sandbox suite is for Linux.
   windows-spill-folders:
     # pick-runners only for its tested_by, as preview-runner.
     needs: pick-runners
@@ -2191,7 +2195,7 @@ jobs:
       - name: 📦 Install the libraries CI's image holds
         run: python -m pip install --quiet -r requirements.txt -r scripts/ci-requirements.txt
 
-      - name: 🧪 The start's removal of the spill folders processes that ended left, on Windows
+      - name: 🧪 The start's removal of the spill folders processes that ended left, and the checks that a GeoTIFF is whole, on Windows
         run: |
           set -euo pipefail
           mkdir -p ci-report
@@ -2203,7 +2207,12 @@ jobs:
             "$tests/test_spill_leftovers.py::test_by_path_a_link_or_a_junction_in_a_spill_folder_goes_as_itself" \
             "$tests/test_spill_leftovers.py::test_by_path_a_file_something_still_holds_stays_counted_and_the_start_goes_on" \
             "$tests/test_duckdb_spill_folders.py::test_with_isolation_off_the_sandboxs_start_removes_the_spill_folders_processes_that_ended_left" \
-            "$tests/test_duckdb_spill_folders.py::test_with_isolation_off_the_sandbox_serves_where_its_data_folder_cannot_be_made"
+            "$tests/test_duckdb_spill_folders.py::test_with_isolation_off_the_sandbox_serves_where_its_data_folder_cannot_be_made" \
+            "$tests/test_rasters.py::test_as_on_windows_a_whole_geotiff_a_node_returns_passes_the_stores_check" \
+            "$tests/test_rasters.py::test_as_on_windows_copy_raster_writes_a_geotiff_whole" \
+            "$tests/test_rasters.py::test_as_on_windows_new_geotiff_writes_a_geotiff_whole" \
+            "$tests/test_rasters.py::test_as_on_windows_a_geotiff_cut_so_its_block_ends_past_the_file_is_refused" \
+            "$tests/test_rasters.py::test_as_on_windows_a_write_left_cut_short_fails_in_words_and_leaves_no_file"
 
       - name: 📤 Upload the results for the CI report
         if: always()
@@ -3173,7 +3182,7 @@ jobs:
             --junit "Execution-user boundary=inputs/ci-inputs-test-exec-user/exec-user.xml"
             --junit "Reference preview runner=inputs/ci-inputs-preview-runner/preview-runner.xml"
             --junit "Packaging checks on the checkout=inputs/ci-inputs-preview-runner/checkout.xml"
-            --junit "Spill folders on Windows=inputs/ci-inputs-windows-spill-folders/windows-spill-folders.xml"
+            --junit "Spill folders and GeoTIFF checks on Windows=inputs/ci-inputs-windows-spill-folders/windows-spill-folders.xml"
             --jest "Jest frontend unit tests=inputs/ci-inputs-jest/jest.json"
             --tsc "TypeScript typecheck=inputs/ci-inputs-jest/typecheck.txt"
           )

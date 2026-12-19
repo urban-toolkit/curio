@@ -19,6 +19,14 @@ layer's value names its own, and the transform between two of Curio's own
 (:func:`autark_workspace_to_wgs84`) read no file, and are built in any
 process.
 
+Curio's own code writes a raster through :func:`copy_raster` and
+:func:`new_geotiff` alone (:func:`raster` opens one to read only): each
+writes a GeoTIFF into a file of its own making and checks it whole as the
+write ends (:func:`whole_geotiff`), since GDAL writes the last part of a
+GeoTIFF as it closes the file and raises nothing when that write fails. A
+raster a node returns is checked before it is stored, by reading it alone
+(:func:`refuse_cut_geotiff`).
+
 The JSON of a node's list or dict output is parsed by ``util/parsers.py``
 and by the JSON reads of ``reads/kinds.py``, a saved output's rows the read
 ``media.refs`` reads among them (``util/saved_rows.py``), each after
@@ -31,6 +39,9 @@ read's process (:data:`SANDBOX_ONLY`).
 """
 from __future__ import annotations
 
+import contextlib
+import os
+import struct
 import threading
 
 #: The kinds of read a server whose isolation is on makes in a child only:
@@ -95,20 +106,397 @@ def require(kind: str) -> None:
 
 
 def raster(path, **options):
-    """The raster at *path*, opened with rasterio."""
+    """The raster at *path*, opened with rasterio to read: a mode other than
+    ``"r"`` is refused, since a raster is written by :func:`copy_raster` or
+    :func:`new_geotiff` alone."""
+    if options.get("mode", "r") != "r":
+        raise ValueError("geo_open.raster opens a raster to read; copy_raster or new_geotiff writes one")
     require("raster")
     import rasterio
 
     return rasterio.open(path, **options)
 
 
-def copy_raster(dataset, path, **options) -> None:
-    """Write the open raster *dataset* to *path* with GDAL, its driver and
-    creation options as *options* name them."""
+def copy_raster(dataset, path, *, made=None, numbers=None, **options) -> None:
+    """Write the open raster *dataset* to *path* as a GeoTIFF with GDAL, its
+    creation options as *options* name them, checked whole as the write
+    ends (:func:`_written_whole`). *made*, when given, is a descriptor open
+    on the empty file at *path* its caller made to be written; else that
+    file is made here."""
+    if options.setdefault("driver", "GTiff") != "GTiff":
+        raise ValueError("copy_raster writes a GeoTIFF")
     require("raster")
     import rasterio.shutil
 
-    rasterio.shutil.copy(dataset, path, **options)
+    _written_whole(path, lambda: rasterio.shutil.copy(dataset, path, **options), made=made, numbers=numbers)
+
+
+def new_geotiff(path, cells, *, descriptions=(), tags=None, numbers=None, **profile) -> None:
+    """Write *cells*, an array of bands, rows and columns, to *path* as a new
+    GeoTIFF with rasterio, its size, number type, coordinate system,
+    transform, nodata and creation options as *profile* names them, each
+    band described by its entry of *descriptions* that is not None, and the
+    dataset's *tags* set when given: checked whole as the write ends
+    (:func:`_written_whole`)."""
+    require("raster")
+    import rasterio
+
+    _written_whole(
+        path, lambda: _filled(rasterio.open(path, "w", driver="GTiff", **profile), cells, descriptions, tags),
+        made=None, numbers=numbers,
+    )
+
+
+def _filled(target, cells, descriptions, tags) -> None:
+    """Write *cells* into *target*, a new raster open to write, each band
+    described by its entry of *descriptions* that is not None and the
+    dataset's *tags* set when given, then close it (:func:`new_geotiff`)."""
+    with target:
+        target.write(cells)
+        for index, description in enumerate(descriptions, start=1):
+            if description is not None:
+                target.set_band_description(index, description)
+        if tags is not None:
+            target.update_tags(**tags)
+
+
+#: How many bytes :func:`_why_gdal_stopped` writes past the end of a file
+#: GDAL's write stopped in.
+_PROBE_BYTES = 64 * 1024
+
+
+def _written_whole(path, write, *, made, numbers) -> None:
+    """Have *write* write the GeoTIFF at *path* with GDAL, into the file
+    open as *made*, or into one made here (a file already at *path*
+    removed first, as GDAL's own write replaces it), and leave it there only
+    once it holds every block whole (:func:`whole_geotiff`): GDAL writes the
+    last part of a GeoTIFF as it closes the file, and raises nothing when
+    that write fails.
+
+    A write that fails raises ``codec.TableNotWritten`` for an error of
+    *numbers* (``codec.NOT_KEPT_NOW`` when None), the error
+    :func:`_why_gdal_stopped` finds, as a table's write does; else the
+    write's own error, or, for a file GDAL left cut short or one that does
+    not read back, ``codec.RasterNotWhole``. A write that fails leaves no
+    file."""
+    from utk_curio.sandbox.util import codec
+
+    numbers = codec.NOT_KEPT_NOW if numbers is None else numbers
+    if made is None:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666)
+        except OSError as unmade:
+            if unmade.errno not in numbers:
+                raise
+            raise codec.TableNotWritten(unmade.errno, os.strerror(unmade.errno)) from unmade
+    else:
+        fd = made
+    try:
+        try:
+            try:
+                write()
+            except Exception as unwritten:
+                number = _why_gdal_stopped(fd, numbers)
+                if number is None:
+                    raise
+                raise codec.TableNotWritten(number, os.strerror(number)) from unwritten
+            try:
+                whole = whole_geotiff(path)
+            except OSError:
+                # A file whose read back fails is not whole either.
+                whole = False
+            if not whole:
+                number = _why_gdal_stopped(fd, numbers)
+                if number is not None:
+                    raise codec.TableNotWritten(number, os.strerror(number))
+                raise codec.RasterNotWhole()
+        finally:
+            # Closed before a failed write's file is removed: Windows removes
+            # no file a descriptor holds open.
+            if made is None:
+                os.close(fd)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
+        raise
+
+
+def _why_gdal_stopped(fd, numbers):
+    """The error of *numbers* a write by GDAL into the file open as *fd*
+    stopped for, or None.
+
+    GDAL raises a failed write with a message alone (``CPLE_FileIOError``,
+    "I/O error"), the C library's error number nowhere in it, and a write
+    that fails as it closes the file it raises not at all
+    (:func:`whole_geotiff` finds that one). Either way its file, which GDAL
+    removes when it raises, is still open here at the size GDAL reached, so
+    a write of :data:`_PROBE_BYTES` past its end fails for that same error
+    now when GDAL stopped out of room, past a quota, or within that many
+    bytes of the largest file the process may write. The file is one its
+    write made (:func:`_written_whole`): no other file is written to.
+    """
+    zeros = memoryview(bytes(_PROBE_BYTES))
+    try:
+        end = os.fstat(fd).st_size
+        written = 0
+        while written < len(zeros):
+            count = _write_at(fd, zeros[written:], end + written)
+            if not count:
+                return None
+            written += count
+    except OSError as stopped:
+        return stopped.errno if stopped.errno in numbers else None
+    return None
+
+
+#: The tags of a TIFF directory that say where each block of its image
+#: starts in the file (StripOffsets, TileOffsets), and how many bytes each
+#: holds (StripByteCounts, TileByteCounts).
+_BLOCK_OFFSETS = (273, 324)
+_BLOCK_SIZES = (279, 325)
+
+#: The number types those tags are written in, by their TIFF type, as
+#: libtiff reads them: BYTE, SHORT, LONG, SBYTE, SSHORT, SLONG, LONG8 and
+#: SLONG8.
+_COUNT_TYPES = {1: "u1", 3: "u2", 4: "u4", 6: "i1", 8: "i2", 9: "i4", 16: "u8", 17: "i8"}
+
+#: The bytes a value of each TIFF type takes, by its type: what places a
+#: tag's values in the file once they do not fit its entry.
+_TYPE_BYTES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4, 16: 8, 17: 8, 18: 8}
+
+#: The most entries a TIFF directory holds, as libtiff reads one, and the
+#: most directories :func:`whole_geotiff` reads of a file.
+_MAX_ENTRIES = 4096
+_MAX_DIRECTORIES = 65536
+
+#: How many blocks :func:`whole_geotiff` reads the places of at a time.
+_BLOCKS_AT_A_TIME = 65536
+
+#: The most directory entries, and the most blocks, :func:`whole_geotiff`
+#: reads of one file in all: past either it judges no more of the file, so
+#: a file of many directories, or of directories that name the same bytes
+#: again, takes no longer to judge than one of a few million blocks.
+_MOST_ENTRIES = 1 << 20
+_MOST_BLOCKS = 1 << 24
+
+
+class _Unreadable(Exception):
+    """A part of a TIFF file :func:`whole_geotiff` reads that is not there,
+    or not what a TIFF holds."""
+
+
+def whole_geotiff(path, *, sparse_ok=False) -> bool:
+    """Whether the GeoTIFF at *path* holds each block its image directories
+    name: read from the file's own bytes, its directories followed from its
+    header, each one's block offsets and sizes read, a few at a time, and
+    nothing written.
+
+    The file must have a directory that names its blocks, each directory's
+    entries and the values they place in the file must lie within it, and
+    each block must end within the file and have an offset and a size,
+    neither zero, as GDAL writes every block of a file it writes without
+    ``SPARSE_OK``. With *sparse_ok*, a block with neither an offset nor a
+    size is one never written, as a sparse GeoTIFF leaves it (GDAL's
+    ``SPARSE_OK=TRUE``, a COG writer, another tool), a directory that names
+    its blocks' offsets alone has each of them within the file, and only
+    the values of the offsets and sizes are looked for in the file; a block
+    with one of an offset and a size alone is cut short. A file whose
+    header, a directory or an array of offsets or sizes is not within it,
+    or does not read, is not whole. A file's directories are judged in
+    order until one would take the blocks judged past :data:`_MOST_BLOCKS`,
+    or the entries read past :data:`_MOST_ENTRIES`; it and the rest are not
+    judged, so an image of more blocks than that is not judged at all. An
+    error of the file's open or read is raised."""
+    require("raster")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    try:
+        size = os.fstat(fd).st_size
+        judged = 0
+        for offsets, sizes in _image_directories(fd, size, sparse_ok):
+            judged += offsets[3]
+            if judged > _MOST_BLOCKS:
+                break
+            if not _blocks_within(fd, size, offsets, sizes, sparse_ok):
+                return False
+        return True
+    except _Unreadable:
+        return False
+    finally:
+        os.close(fd)
+
+
+def _read(fd, size, at, count):
+    """*count* bytes of the file open as *fd*, of *size* bytes, at *at*."""
+    if at < 0 or count < 0 or at + count > size:
+        raise _Unreadable(f"{count} bytes at {at} of a file of {size}")
+    data = _read_at(fd, count, at)
+    if len(data) != count:
+        raise _Unreadable(f"{count} bytes at {at} read short")
+    return data
+
+
+def _read_at(fd, count, at):
+    """Up to *count* bytes of the descriptor *fd* from *at*, read as
+    ``media._read_at`` reads them: by a positioned read where the system has
+    one, else by a seek and a read, as on Windows, whose Python has no
+    ``os.pread``. The descriptor is one call's own, so nothing moves it
+    between the two."""
+    if hasattr(os, "pread"):
+        return os.pread(fd, count, at)
+    os.lseek(fd, at, os.SEEK_SET)
+    return os.read(fd, count)
+
+
+def _write_at(fd, data, at):
+    """How many bytes of *data* a write to the descriptor *fd* at *at*
+    wrote: by a positioned write where the system has one, else by a seek
+    and a write, as on Windows, whose Python has no ``os.pwrite``. The
+    descriptor is one call's own, so nothing moves it between the two."""
+    if hasattr(os, "pwrite"):
+        return os.pwrite(fd, data, at)
+    os.lseek(fd, at, os.SEEK_SET)
+    return os.write(fd, data)
+
+
+def _image_directories(fd, size, sparse_ok):
+    """Each image directory's ``(offsets, sizes)`` of the TIFF open as *fd*,
+    of *size* bytes, each ``(byte order, BigTIFF, type, count, value field)``
+    as its entry holds it. A directory that names neither is skipped. One
+    that names its sizes alone is not whole; one that names its offsets
+    alone is not whole either, but with *sparse_ok*, where its sizes are
+    None. Raises :class:`_Unreadable` for a header or a directory that does
+    not read, an entry's values past the file's end (but with
+    *sparse_ok*), or a file with no directory that names its blocks. Reads
+    no directory past its first
+    :data:`_MOST_ENTRIES` entries in all."""
+    head = _read(fd, size, 0, 8)
+    order = {b"II": "<", b"MM": ">"}.get(head[:2])
+    if order is None:
+        raise _Unreadable("no TIFF byte order")
+    magic = struct.unpack(order + "H", head[2:4])[0]
+    if magic == 42:
+        big, at = False, struct.unpack(order + "I", head[4:8])[0]
+    elif magic == 43:
+        width, zero, at = struct.unpack(order + "HHQ", _read(fd, size, 4, 12))
+        if (width, zero) != (8, 0):
+            raise _Unreadable("no BigTIFF header")
+        big = True
+    else:
+        raise _Unreadable("no TIFF magic number")
+    count_format, entry_size, place_format = (order + "Q", 20, order + "Q") if big else (order + "H", 12, order + "I")
+    count_size, place_size = struct.calcsize(count_format), struct.calcsize(place_format)
+    if not at:
+        raise _Unreadable("no directory")
+    seen = set()
+    images = read = 0
+    # A chain that comes back to a directory read before ends there.
+    while at and at not in seen and len(seen) < _MAX_DIRECTORIES:
+        seen.add(at)
+        entries = struct.unpack(count_format, _read(fd, size, at, count_size))[0]
+        if entries > _MAX_ENTRIES:
+            raise _Unreadable(f"a directory of {entries} entries")
+        read += entries
+        if read > _MOST_ENTRIES:
+            break
+        body = _read(fd, size, at + count_size, entries * entry_size + place_size)
+        held = {}
+        for index in range(entries):
+            entry = body[index * entry_size:(index + 1) * entry_size]
+            tag, kind = struct.unpack(order + "HH", entry[:4])
+            count = struct.unpack(place_format, entry[4:4 + place_size])[0]
+            field = entry[4 + place_size:]
+            length = count * _TYPE_BYTES.get(kind, 0)
+            if not sparse_ok and length > len(field) and struct.unpack(place_format, field)[0] + length > size:
+                raise _Unreadable(f"the values of tag {tag} past the file's end")
+            if tag in _BLOCK_OFFSETS + _BLOCK_SIZES:
+                held[tag] = (order, big, kind, count, field)
+        offsets = held.get(_BLOCK_OFFSETS[0]) or held.get(_BLOCK_OFFSETS[1])
+        sizes = held.get(_BLOCK_SIZES[0]) or held.get(_BLOCK_SIZES[1])
+        if sizes and not offsets or offsets and not sizes and not sparse_ok:
+            raise _Unreadable("a directory with block offsets or sizes alone")
+        if offsets:
+            images += 1
+            yield offsets, sizes
+        at = struct.unpack(place_format, body[-place_size:])[0]
+    if not images:
+        raise _Unreadable("no directory names its blocks")
+
+
+def _blocks_within(fd, size, offsets, sizes, sparse_ok) -> bool:
+    """Whether each block one directory's *offsets* and *sizes* name ends
+    within the file open as *fd*, of *size* bytes, and has an offset and a
+    size, or, with *sparse_ok*, neither; with *sparse_ok* and no *sizes*,
+    whether each offset lies within the file (:func:`whole_geotiff`)."""
+    import numpy as np
+
+    if sizes is not None and offsets[3] != sizes[3]:
+        raise _Unreadable("block offsets and sizes differ in count")
+    for start in range(0, offsets[3], _BLOCKS_AT_A_TIME):
+        count = min(_BLOCKS_AT_A_TIME, offsets[3] - start)
+        where = _block_values(fd, size, offsets, start, count)
+        if sizes is None:
+            if (where > size).any():
+                return False
+            continue
+        length = _block_values(fd, size, sizes, start, count)
+        unplaced, empty = where == 0, length == 0
+        if (unplaced != empty).any() or (not sparse_ok and unplaced.any()):
+            return False
+        if ((where > size) | (length > size - np.minimum(where, size))).any():
+            return False
+    return True
+
+
+def _block_values(fd, size, entry, start, count):
+    """Values *start* to *start + count* of the array of block offsets or
+    sizes *entry* holds (:func:`_image_directories`), as unsigned 64-bit
+    numbers: within its value field, or at the place it names."""
+    import numpy as np
+
+    order, big, kind, total, field = entry
+    if kind not in _COUNT_TYPES:
+        raise _Unreadable(f"block offsets or sizes of TIFF type {kind}")
+    number = np.dtype(order + _COUNT_TYPES[kind])
+    if total * number.itemsize <= len(field):
+        data = field[start * number.itemsize:(start + count) * number.itemsize]
+    else:
+        place = struct.unpack(order + ("Q" if big else "I"), field)[0]
+        data = _read(fd, size, place + start * number.itemsize, count * number.itemsize)
+    values = np.frombuffer(data, dtype=number)
+    if number.kind == "i" and (values < 0).any():
+        raise _Unreadable("a block offset or size below zero")
+    return values.astype("u8")
+
+
+def refuse_cut_geotiff(dataset) -> None:
+    """Raise ``codec.RasterNotWhole`` for the raster *dataset*, open or
+    closed, when it is a GeoTIFF read from a file on disk that is not whole,
+    a sparse file's blocks never written left as whole (:func:`whole_geotiff`
+    with ``sparse_ok``). Any other raster (a VRT, one in GDAL's virtual
+    files, one of another driver), and a file this process cannot open or
+    read, passes as it is. The file is only read.
+
+    A server whose isolation is on (:func:`in_a_child_only`) returns at
+    once, the file unread: it stores no raster a node returned in its own
+    process, and the child that ran the node judged it before naming it
+    (``child._raster_output``)."""
+    if in_a_child_only("raster"):
+        return
+    name = getattr(dataset, "name", "") or ""
+    if getattr(dataset, "driver", None) != "GTiff" or not name or name.startswith("/vsi"):
+        return
+    try:
+        whole = not os.path.isfile(name) or whole_geotiff(name, sparse_ok=True)
+    except OSError:
+        # Not judged: what cannot be read here is stored as it is.
+        whole = True
+    if whole:
+        return
+    from utk_curio.sandbox.util import codec
+
+    raise codec.RasterNotWhole()
 
 
 def netcdf(path, **options):

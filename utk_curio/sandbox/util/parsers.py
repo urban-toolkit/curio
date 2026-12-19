@@ -1004,6 +1004,8 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             write of its table or its spill beside the table's file, Arrow's
             write of its geo table, the write of its JSON, or the write of its
             rows or their commit.
+        codec.RasterNotWhole: the value is a GeoTIFF on disk that GDAL left
+            cut short (``geo_open.refuse_cut_geotiff``).
     """
     with ArtifactKeep(session_id) as keep:
         art_id = art_id or _make_id()
@@ -1082,6 +1084,12 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             keep.row(art_id, 'dataframe', node_id=node_id, value_str=rel_path, value_json=meta_json)
 
         elif 'rasterio' in sys.modules and isinstance(value, sys.modules['rasterio'].io.DatasetReader):
+            # Kept by its file's path, once a GeoTIFF on disk is found whole,
+            # the file only read: one cut short raises codec.RasterNotWhole,
+            # and nothing of it is kept.
+            from utk_curio.sandbox.reads import geo_open
+
+            geo_open.refuse_cut_geotiff(value)
             keep.row(art_id, 'raster', node_id=node_id, value_str=value.name)
 
         else:
