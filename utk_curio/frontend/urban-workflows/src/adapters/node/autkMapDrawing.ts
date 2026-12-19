@@ -25,8 +25,12 @@
  * The e2e captures and the map framing check read a map's pixels in the
  * animation frame that renders the map (`renderMapsForReading`): Chrome can
  * read back an idle WebGPU canvas, long after its last frame, as transparent.
+ * An agent's picture of a map is read in that frame too (`mapPicture`).
  */
 import type { AutkMap } from '@urban-toolkit/autk-map';
+import {
+    drawsSomething, pictureWithinBounds, scaledCopy, scaleWithin, type ViewPicture,
+} from '../../utils/viewPictures';
 
 type KeptMap = Pick<AutkMap, 'requestRender' | 'destroy'>;
 
@@ -138,6 +142,25 @@ export function renderMapsForReading(): Promise<void> {
     }
     // Asked after the maps' own frames, so it runs after them in the same frame.
     return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+/**
+ * An agent's picture of *map*, one of the maps a grammar drew, as its canvas
+ * shows it now (utils/viewPictures): copied at once in the frame that renders
+ * it (`renderMapsForReading`), at the scale that brings it within the
+ * picture's bounds. A map whose canvas has no size has drawn nothing; one
+ * that reads back blank, as in a page that is hidden and runs no frames, could
+ * not be drawn.
+ */
+export async function mapPicture(map: unknown): Promise<ViewPicture> {
+    const canvas = (map as { canvas?: unknown } | null | undefined)?.canvas;
+    if (!(canvas instanceof HTMLCanvasElement) || !canvas.width || !canvas.height) return { declined: 'not-drawn' };
+    await renderMapsForReading();
+    // Copied before anything else is awaited, while the canvas holds the
+    // picture just rendered into it.
+    const copy = scaledCopy(canvas, canvas.width, canvas.height, scaleWithin(canvas.width, canvas.height));
+    if (!copy || !drawsSomething(copy)) return { declined: 'draw-failed' };
+    return pictureWithinBounds(copy);
 }
 
 // The e2e captures and the map framing check read map canvases through it

@@ -17,6 +17,7 @@ import {
   type AgentDatasetPick,
   type AgentDatasetSelection,
   type AgentDelegationPart,
+  type AgentPicturePart,
   type AgentProposalPart,
   type AgentSessionTurn,
   type AgentSolveAttemptsPart,
@@ -28,6 +29,7 @@ import { AgentChatCard } from "../../content/AgentChatCard";
 import { AgentDatasetCandidatesCard } from "../../content/AgentDatasetCandidatesCard";
 import { AgentSolveAttemptsCard } from "../../content/AgentSolveAttemptsCard";
 import { AgentDelegationEntry } from "../../content/AgentDelegationEntry";
+import { AgentPictureCard } from "../../content/AgentPictureCard";
 import { AgentReviewCard } from "../../content/AgentReviewCard";
 import { SafeAgentContent } from "../../content/SafeAgentContent";
 import { AgentRunStatusLine } from "../AgentRunStatusLine";
@@ -115,6 +117,9 @@ export interface AgentTurnActions {
   onRunPlanNode?: (ref: string, onLine?: (line: string) => void) => Promise<void>;
   /** An invited editor's chat: an install waits for the owner's review. */
   installsWaitForOwner?: boolean;
+  /** Reads a picture the chat's turns saw (view.picture), for whoever asked
+   * for it alone; omitted, the asker's card shows no picture. */
+  readPicture?: (pictureId: string) => Promise<Blob>;
 }
 
 /**
@@ -199,6 +204,19 @@ export const AgentTurn: React.FC<{
             <span className={styles.turnCallsOnly}>{callsOnlyWords(notRun)}</span>
           ) : null}
           {t.error ? <LlmConfigAction remedy={t.remedy} /> : null}
+          {(t.content ?? [])
+            .filter((p): p is AgentPicturePart => p.type === "picture")
+            .map((part, j) => (
+              // A chart or a map the turn looked at: the picture in the
+              // asker's chat, and what it showed in everyone else's.
+              <AgentPictureCard
+                key={part.pictureId ?? `picture-${j}`}
+                part={part}
+                viewerAccount={actions.viewerAccount ?? null}
+                nodeName={actions.nodeNameOf?.(part.nodeId) ?? null}
+                readPicture={actions.readPicture}
+              />
+            ))}
           {(t.content ?? [])
             .filter((p): p is AgentCardPart => p.type === "card" && (runDetails || (p as AgentCardPart).runDetails !== true))
             .map((card, j) => (

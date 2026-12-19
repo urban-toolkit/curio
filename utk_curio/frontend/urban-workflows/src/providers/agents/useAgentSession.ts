@@ -48,6 +48,7 @@ import type { AgentRunStatus } from "../../services/agents/agentRunStatus";
 import { holdsSourceCardFor } from "../../services/agents/planBuild";
 import { askersOf, sourceCardIds } from "../../services/agents/sourceCards";
 import { useCollab } from "../CollaborationProvider";
+import { answerPictureAsk, PICTURE_ASKED_EVENT, pictureAskOf } from "./pictureAnswers";
 import {
   AGENT_CHAT_CHANGED_EVENT,
   AGENT_TURN_EVENT,
@@ -415,6 +416,15 @@ export function useAgentSession(
         return;
       }
       if (ask.state !== "running") startAsk(ask, Date.now());
+      // A turn's view.picture asks the asker's tab for a picture: heard
+      // through the room by usePictureAnswers, or here, by the tab that
+      // follows its own ask by its stream. The chat draws nothing of it.
+      if (name === PICTURE_ASKED_EVENT) {
+        const pictureAsk = ask.via === "stream" && ask.mine && !quiet ? pictureAskOf(data) : null;
+        const pid = projectRef.current;
+        if (pictureAsk && pid) void answerPictureAsk(pid, attachmentId, ask.askId, pictureAsk);
+        return;
+      }
       if (name === "delta") {
         const text = typeof data.text === "string" ? data.text : "";
         if (!text) return;

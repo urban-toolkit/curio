@@ -245,6 +245,7 @@ const CALL_WORDS: Record<string, string> = {
   "node.content.write": "Writing a node's code",
   "node.settings.write": "Changing a node's settings",
   "dataflow.plan.write": "Landing the plan",
+  "view.picture": "Looking at a chart or map",
 };
 
 /** The tools a reply's run called, each once, in the order it first called
