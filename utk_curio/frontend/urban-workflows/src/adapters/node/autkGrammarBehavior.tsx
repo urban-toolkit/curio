@@ -218,7 +218,7 @@ type CheckedDocument = {
     /**
      * Why this browser cannot run Autark, once the checks asked it: null when
      * it can, or when the document needs no WebGPU; none when the checks
-     * refused the document first.
+     * ended before they asked.
      */
     gpuBlocked?: string | null;
     /**
@@ -240,11 +240,12 @@ type CheckedDocument = {
 /**
  * The checks a run makes of the document *specString* before it lets its
  * node's last maps go (runGrammar), in its order: that the document is JSON,
- * that autk-grammar takes its views and its keys (contracts/autkGrammar
- * `autkViewProblem`, `autkKeyProblem`) and splits its sources after compute by
- * its phases (`dataPhases`), that this browser runs WebGPU when the document
- * draws or computes (utils/webgpuSupport, which asks once per page while the
- * answer is yes), and that autk-grammar arranges its views (`arrangeViews`).
+ * that autk-grammar takes its views and that the node runs its keys
+ * (contracts/autkGrammar `autkViewProblem`, `autkKeyProblem`), that
+ * autk-grammar takes its phases, by which it splits its sources after compute
+ * (`dataPhases`), that this browser runs WebGPU when the document draws or
+ * computes (utils/webgpuSupport, which asks once per page while the answer
+ * is yes), and that autk-grammar arranges its views (`arrangeViews`).
  * It changes nothing: the run tells the person what it found, and the queue
  * of the node's runs asks whether a document waiting there will draw
  * (drawGrammar). It never rejects: what a check throws comes back as
@@ -815,9 +816,9 @@ export const useAutkGrammarBehavior = (
     // A drawing no longer wanted: its node left the page, or a document that
     // will draw in its place waits behind it (drawGrammar). A drawing waiting
     // for the page's WebGPU device ends there (autkMapDevice), one waiting for
-    // a database leaves the line, and one that has its database ends it at
-    // once, while it starts too (autkDbClose). What autk-grammar's run has
-    // under way then ends as the database's end fails it, or as it would
+    // a database leaves the line, and the end of a database it holds, or that
+    // starts for it, begins at once (autkDbClose). What autk-grammar's run
+    // has under way then ends as the database's end fails it, or as it would
     // have: Curio does not stop it, and a step under way finishes. The
     // drawing ends once it has, and says nothing, hands nothing on, and keeps
     // no map: the maps it drew go as it ends, as the next run's start would
@@ -2269,10 +2270,12 @@ export const useAutkGrammarBehavior = (
      * run's, or a redraw's behind a redraw, passes the checks a run makes
      * before it lets the node's last maps go (checkDocument), and is still
      * the one waiting once they have. That drawing is then no longer wanted:
-     * its database ends at once (supersede), it hands nothing on, gives the
-     * node no outcome, and the maps it drew go as it ends. A document the
-     * checks refuse waits its turn: the drawing under way draws to its end,
-     * and the refusal shows beside its maps.
+     * the end of a database it holds, or that starts for it, begins at once
+     * (supersede), it hands nothing on, gives the node no outcome, and the
+     * maps it drew go as it ends. A document the checks refuse ends nothing:
+     * it waits its turn, and its refusal shows once the drawing under way has
+     * ended, beside that drawing's maps unless a document that passed the
+     * checks waited before it and ended that drawing.
      *
      * A drawing a run reaches the node during (the map drawing new rows on
      * its own when its Play's browser part comes) gives the node no outcome
@@ -2308,8 +2311,7 @@ export const useAutkGrammarBehavior = (
             // it lets the node's last maps go (checkDocument), and is still
             // the one waiting once they have, this very entry, which a redraw
             // meeting a run's leaves in place (supersede). One they refuse,
-            // or whose check throws, leaves the drawing under way to draw to
-            // its end.
+            // or whose check throws, ends nothing.
             const underWay = drawingRef.current;
             if (underWay && (!pending.preview || underWay.preview)) {
                 void checkDocument(pending.spec).then((checked) => {

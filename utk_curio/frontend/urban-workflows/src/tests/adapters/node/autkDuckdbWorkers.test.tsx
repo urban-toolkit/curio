@@ -940,8 +940,10 @@ describe('a run its node no longer wants once it has its database', () => {
 // A document queued behind a drawing under way ends that drawing only when it
 // will draw in its place: it passes the checks a run makes before it lets the
 // node's last maps go, and it is still the one waiting once they have. One
-// they refuse waits its turn, and the drawing under way draws to its end, as
-// it did before a run could end it, with its refusal shown beside its maps.
+// they refuse ends nothing: it waits its turn, and its refusal shows once the
+// drawing under way has ended, beside that drawing's maps as before a run
+// could end it, unless a document that passed the checks waited before it
+// and ended that drawing.
 describe('a document queued behind a drawing under way', () => {
   /** A document no JSON parser reads. */
   const NOT_JSON = '{"map": ';
