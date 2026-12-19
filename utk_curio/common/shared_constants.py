@@ -27,8 +27,8 @@ Trill field has in it (``dataflowDoc.json``, which the server's doc mapping,
 ``collaboration/doc_mapping.py``, alone reads). The frontend imports each of the others; the backend
 reads it here. The folder sits in the frontend's source, so the Docker image's
 frontend build and the Jest suite, which have no Python, read it where it is;
-a clone, the Docker image and a pip install, whose package carries the
-frontend's source, keep it beside this module's folder.
+a clone, the Docker image and a pip install, whose package carries this folder
+of the frontend's source, keep it beside this module's folder.
 
 A file is read as ``JSON.parse`` reads it, except that an object naming one
 key twice raises, where both would keep the last value and say nothing.

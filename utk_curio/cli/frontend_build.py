@@ -96,7 +96,7 @@ def _frontend_tree_is_stale():
     """
     if shutil.which("npm") is None or shutil.which("node") is None:
         return False
-    if not os.path.isfile(os.path.join(_frontend_dir(), "package.json")):
+    if not _frontend_has_source():
         return False  # nothing to reinstall from, so nothing to report
     _, major = _read_node_version()
     return bool(major) and _node_tree_is_stale(_frontend_dir(), major)
@@ -224,6 +224,19 @@ def _frontend_is_built(root: str = "") -> bool:
     return os.path.isfile(os.path.join(root or _frontend_dir(), "dist", "index.html"))
 
 
+def _frontend_has_source() -> bool:
+    """The frontend's source is here to build from: a checkout and the Docker
+    image hold it, a pip install carries the built page alone."""
+    return os.path.isfile(os.path.join(_frontend_dir(), "package.json"))
+
+
+#: Why a start that would build the page stops where its source is not here.
+NO_SOURCE_TO_BUILD = (
+    "A pip install carries the built page without its source, so --dev and "
+    "--force-rebuild cannot build it. Start Curio without them, or start it from a clone of its repository."
+)
+
+
 def _frontend_build_mode(root: str = "") -> str:
     """The webpack mode ``npm run build`` uses, read from package.json.
 
@@ -291,7 +304,7 @@ def _frontend_needs_build() -> bool:
     Checked before npm is: a checkout whose dist/ is current must start without
     needing a toolchain, and only the build itself requires one.
     """
-    if not os.path.isfile(os.path.join(_frontend_dir(), "package.json")):
+    if not _frontend_has_source():
         return False
     return _build_stamp_reason() is not None
 
