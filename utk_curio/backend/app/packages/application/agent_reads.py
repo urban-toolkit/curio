@@ -39,7 +39,7 @@ def _catalog_manifests() -> dict[str, "PackageManifest"]:
     return packages_dependencies.catalog().snapshot()
 
 
-def agent_catalog_overview(user_key: str, project_id: str | None) -> list[dict]:
+def agent_catalog_overview(user_key: str, project_id: str | None, *, editor_key: str | None = None) -> list[dict]:
     """Per-package summaries for the agents' ``packages.catalog`` read tool.
 
     ``installed`` means the CURRENT project's lockfile (what matters for a node
@@ -55,6 +55,11 @@ def agent_catalog_overview(user_key: str, project_id: str | None) -> list[dict]:
     left except authoring yet another near-duplicate. A store manifest wins
     over a catalog one of the same dirName: it is the copy an install would
     actually enlist.
+
+    *editor_key* is the store of an editor the dataflow's owner, *user_key*,
+    invited, for his run: the store half is then his store and the packages
+    of hers the lockfile names, which his runs read from her store, her copy
+    winning; her other packages are not listed.
     """
     lockfile: set[str] = set()
     if project_id:
@@ -63,9 +68,11 @@ def agent_catalog_overview(user_key: str, project_id: str | None) -> list[dict]:
         except Exception:  # noqa: BLE001 — an unreadable project reads as empty
             lockfile = set()
     catalog = _catalog_manifests()  # committed catalog, not the store: outside
-    return _agent_catalog_overview_unlocked(
-        lockfile, packages_store_reads._locked_store_index(user_key), catalog,
-    )
+    store = packages_store_reads._locked_store_index(user_key)
+    if editor_key is not None:
+        hers = {dir_name: manifest for dir_name, manifest in store.items() if dir_name in lockfile}
+        store = {**packages_store_reads._locked_store_index(editor_key), **hers}
+    return _agent_catalog_overview_unlocked(lockfile, store, catalog)
 
 
 def _agent_catalog_overview_unlocked(

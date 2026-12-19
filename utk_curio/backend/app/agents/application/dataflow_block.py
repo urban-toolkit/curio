@@ -129,20 +129,31 @@ def read_datasets(project_id: str, user=None) -> tuple[block.Dataset, ...]:
     return datasets_in((listing or {}).get("items"), listed)
 
 
+def dataflow_models(user_key: str, project_id: str) -> list:
+    """The model packages the dataflow's lockfile names that the account
+    *user_key* stores, the dataflow's owner, holds (``ListedModelPackage``):
+    its "Models in project", which the block lists, and which an invited
+    editor's models.search lists before his own. Raises what an unreadable
+    lockfile or store raises."""
+    from utk_curio.backend.app.packages import service as packages_services
+
+    lockfile = packages_services.get_project_lockfile(user_key, project_id)
+    return [held for held in packages_services.held_model_packages(user_key) if held.folder.name in lockfile]
+
+
 def _models(user_key: str, project_id: str) -> tuple[block.Model, ...]:
-    """The model packages the dataflow's lockfile names that the account holds."""
+    """The dataflow's models (:func:`dataflow_models`), each with its loader line."""
     from utk_curio.backend.app.packages import service as packages_services
 
     try:
-        lockfile = packages_services.get_project_lockfile(user_key, project_id)
-        held = packages_services.held_model_packages(user_key)
+        held = dataflow_models(user_key, project_id)
     except Exception:  # noqa: BLE001 - an unreadable lockfile or store leaves the block without models
         log.warning("Could not read project %s's models for its dataflow block", project_id, exc_info=True)
         return ()
     return tuple(
         block.Model(id=h.manifest.package_id, name=h.manifest.name,
                     loader=packages_services.model_loader_line(h.manifest.package_id))
-        for h in held if h.folder.name in lockfile
+        for h in held
     )
 
 

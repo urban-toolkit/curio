@@ -1067,17 +1067,53 @@ def _row_limit(value: object, bound: int) -> int:
     return bound if number is None else max(1, min(number, bound))
 
 
-def _models_search_rows(user_key: str, params: dict) -> list[dict]:
+def _models_search_rows(user_key: str, params: dict, *, project_id: str | None = None, reader=None) -> list[dict]:
     """Bounded rows for ``models.search``: the first *limit* (at most
     ``_MODELS_SEARCH_MAX_ROWS``) of :func:`_models_search_all`."""
-    return _models_search_all(user_key, params)[:_row_limit(params.get("limit"), _MODELS_SEARCH_MAX_ROWS)]
+    return _models_search_all(user_key, params, project_id=project_id, reader=reader)[
+        :_row_limit(params.get("limit"), _MODELS_SEARCH_MAX_ROWS)
+    ]
 
 
-def _models_search_all(user_key: str, params: dict) -> list[dict]:
-    """Every row ``models.search`` matches: the model packages in
-    *user_key*'s store, the only models its node code runs, each with the line
-    that loads it, and its labels up to ``_MODEL_LABELS_MAX``, with
-    ``labelsElided`` when it has more.
+def _editors_store(user_key: str, project_id: str | None, reader=None) -> str | None:
+    """The store of the editor a run of the dataflow *project_id*, which
+    *user_key* stores, is for, when an editor its owner invited asked for it
+    (``askers.editor``; *reader* is the asker a job names): his own, whose
+    packages and models his runs use beside the dataflow's. None for the
+    owner's own run, and outside a dataflow."""
+    from utk_curio.backend.app.agents.application import askers as agents_askers
+
+    if not project_id or not agents_askers.editor(user_key, reader):
+        return None
+    return agents_askers.keys_account(user_key, reader)
+
+
+def _runs_models(user_key: str, project_id: str | None, reader=None) -> list:
+    """The model packages a run of the dataflow *project_id* loads: those in
+    *user_key*'s store for its owner's run. For an editor's run
+    (:func:`_editors_store`), the dataflow's, from its owner's store, as the
+    block of a run that writes code lists them
+    (``dataflow_block.dataflow_models``), then the editor's own, a folder
+    both hold listed once, as the dataflow's."""
+    from utk_curio.backend.app.agents.application import dataflow_block
+    from utk_curio.backend.app.packages import service as packages
+
+    editors = _editors_store(user_key, project_id, reader)
+    if editors is None:
+        return packages.held_model_packages(user_key)
+    try:
+        held = list(dataflow_block.dataflow_models(user_key, project_id))
+    except Exception:  # noqa: BLE001 - an unreadable lockfile lists none of the dataflow's models
+        held = []
+    named = {item.folder.name for item in held}
+    return held + [item for item in packages.held_model_packages(editors) if item.folder.name not in named]
+
+
+def _models_search_all(user_key: str, params: dict, *, project_id: str | None = None, reader=None) -> list[dict]:
+    """Every row ``models.search`` matches: the model packages a run of the
+    dataflow loads (:func:`_runs_models`), the only models its node code runs,
+    each with the line that loads it, and its labels up to
+    ``_MODEL_LABELS_MAX``, with ``labelsElided`` when it has more.
 
     A thin wrapper over the packages domain (`ADR-AG-007`), which owns the
     listing and the loader line.
@@ -1087,7 +1123,7 @@ def _models_search_all(user_key: str, params: dict) -> list[dict]:
     query = params.get("q")
     needle = query.strip()[:_CATALOG_PARAM_MAX_CHARS].lower() if isinstance(query, str) and query.strip() else ""
     rows = []
-    for held in packages.held_model_packages(user_key):
+    for held in _runs_models(user_key, project_id, reader):
         manifest, block = held.manifest, held.manifest.model
         publisher = block.publisher or manifest.publisher
         haystack = " ".join([manifest.name, manifest.package_id, manifest.description, publisher]).lower()
@@ -1137,14 +1173,17 @@ _PACKAGES_DESC_MAX_CHARS = 200
 _PACKAGES_RESOLVE_MAX_DIRNAMES = 8
 
 
-def _packages_catalog_rows(user_key: str, project_id: str, params: dict) -> list[dict]:
+def _packages_catalog_rows(user_key: str, project_id: str, params: dict, reader=None) -> list[dict]:
     """Every package row the dev/84 read tool matches, each description
     bounded; the tool shows the first ``_PACKAGES_CATALOG_MAX_ROWS``. A thin
     wrapper over the packages domain's agent overview (`ADR-AG-007`: one
-    truth, owned there)."""
+    truth, owned there), for an editor's run over his store
+    (:func:`_editors_store`)."""
     from utk_curio.backend.app.packages import service as packages_services
 
-    rows = packages_services.agent_catalog_overview(user_key, project_id)
+    rows = packages_services.agent_catalog_overview(
+        user_key, project_id, editor_key=_editors_store(user_key, project_id, reader),
+    )
     query = params.get("q")
     if isinstance(query, str) and query.strip():
         needle = query.strip().lower()[:_CATALOG_PARAM_MAX_CHARS]
@@ -1743,14 +1782,14 @@ def execute_read_tool(
             return "ok", _truncate(json.dumps(payload, ensure_ascii=False))
         if tool_id == "models.search":
             payload = _cut(
-                "models", _models_search_all(user_key, params),
+                "models", _models_search_all(user_key, params, project_id=project_id, reader=reader),
                 _row_limit(params.get("limit"), _MODELS_SEARCH_MAX_ROWS),
             )
             return "ok", _truncate(json.dumps(payload, ensure_ascii=False))
         if tool_id == "examples.read":
             return _execute_examples_read(user_key, project_id, params)
         if tool_id == "packages.catalog":
-            rows = _packages_catalog_rows(user_key, project_id, params)
+            rows = _packages_catalog_rows(user_key, project_id, params, reader=reader)
             return "ok", _truncate(json.dumps(_cut("packages", rows, _PACKAGES_CATALOG_MAX_ROWS), ensure_ascii=False))
         if tool_id == "packages.resolve":
             return _execute_packages_resolve(user_key, params)
