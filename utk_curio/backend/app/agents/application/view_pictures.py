@@ -180,8 +180,10 @@ def _plan(user_key: str, project_id: str, loop_ctx: dict, params: dict, config) 
     turn's pictures, or with no tab of the asker's open, the call answers so;
     else it waits for a tab's answer."""
     view = params.get("view")
-    if view is not None and not (isinstance(view, str) and view.strip()):
+    if view is not None and not isinstance(view, str):
         return _answer("refused", agents_tool_rounds.ParamRefusal(agent_text.message("view-picture.view-not-text")))
+    # An empty view, as a model fills an optional text, is none.
+    view = view.strip() if view else None
     node_id = tools._resolve_node_id(loop_ctx.get("target"), params)
     if not node_id:
         return _answer("error", agent_text.message("tools.no-node-id"))
@@ -203,7 +205,7 @@ def _plan(user_key: str, project_id: str, loop_ctx: dict, params: dict, config) 
     asks = loop_ctx.get("pictures")
     if asks is None or not (_a_tab_of_the_asker(project_id, loop_ctx) or asks.followed()):
         return _answer("error", _no_tab(loop_ctx))
-    return _Plan(node=node, waiting=asks.open(node_id, view.strip() if view else None))
+    return _Plan(node=node, waiting=asks.open(node_id, view or None))
 
 
 def _a_tab_of_the_asker(project_id: str, loop_ctx: dict) -> bool:
@@ -319,7 +321,7 @@ def answer_of(read: Callable[[int], bytes], content_type: Optional[str], length:
     drew none (``{"declined": <one of pictures.DECLINES>}``, else 400)."""
     if length is not None and length > pictures.MAX_BYTES:
         raise AgentServiceError(f"a picture takes at most {pictures.MAX_BYTES} bytes", 413)
-    body = read(pictures.MAX_BYTES + 1)
+    body = _read_up_to(read, pictures.MAX_BYTES + 1)
     kind = (content_type or "").split(";", 1)[0].strip().lower()
     if kind == "application/json":
         try:
@@ -339,6 +341,20 @@ def answer_of(read: Callable[[int], bytes], content_type: Optional[str], length:
     if not (0 < width <= pictures.MAX_SIDE and 0 < height <= pictures.MAX_SIDE):
         raise AgentServiceError(f"a picture is at most {pictures.MAX_SIDE} pixels on a side", 422)
     return Answer(png=body, width=width, height=height)
+
+
+def _read_up_to(read: Callable[[int], bytes], limit: int) -> bytes:
+    """What *read* gives until the body ends or *limit* bytes came, a read
+    that gives fewer bytes than it was asked for read again."""
+    chunks: list[bytes] = []
+    total = 0
+    while total < limit:
+        chunk = read(limit - total)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks)
 
 
 def picture_png(user_key: str, project_id: str, attachment_id: str, picture_id: str) -> bytes:
