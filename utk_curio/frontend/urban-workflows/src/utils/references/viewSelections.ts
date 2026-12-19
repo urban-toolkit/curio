@@ -9,9 +9,19 @@
  * again. The flow records each view's latest selection as the view
  * reports it (`useSelectionTags`), so a tag added later starts from it.
  */
-import { selectsOfView, selectsOnLayer } from "../autkSelects";
-import type { SelectDetail, SelectionRows } from "../selectionMatch";
-import { rowsHeldBy, selectedIds, selectionLayer, type SelectionState, type SelectionTag } from "./selectionTags";
+import { VisInteractionType } from "../../constants";
+import { autkSelects, selectsOfView, selectsOnLayer } from "../autkSelects";
+import { isActiveSelect, matchSelections, type SelectDetail, type SelectionRows } from "../selectionMatch";
+import {
+  idColumns,
+  isId,
+  rowsHeldBy,
+  selectedIds,
+  selectionLayer,
+  type SelectionId,
+  type SelectionState,
+  type SelectionTag,
+} from "./selectionTags";
 
 /** A view's rows: how to read them, and the columns they have. */
 export interface ViewRows {
@@ -118,6 +128,96 @@ export async function readSelectionRows(
     .slice(0, limit)
     .map((index) => Object.fromEntries(held.columns.map((column) => [column, held.rows.value(index, column)])));
   return { columns: held.columns, rows };
+}
+
+/** The most keys a live selection names (`liveSelections`); it counts the rest. */
+export const LIVE_SELECTION_KEYS = 200;
+
+/**
+ * One view's live selection, as an agent reads it beside its asker's message:
+ * the view's node, the view (of an Autark node of several views, the view's
+ * `id`), the column whose values name its rows, how many rows it picks, and
+ * the keys of the first of them.
+ */
+export interface LiveSelection {
+  node: string;
+  view?: string;
+  field: string | null;
+  rows: number;
+  keys: SelectionId[];
+}
+
+/** The field a point selection over fields names its points by: its first point's first field. */
+function pointField(select: SelectDetail): string | null {
+  if (select.type !== VisInteractionType.POINT || !Array.isArray(select.data)) return null;
+  const point = select.data.find((entry: unknown) => !!entry && typeof entry === "object" && !Array.isArray(entry));
+  return point ? Object.keys(point)[0] ?? null : null;
+}
+
+/**
+ * The selections of the details *details* that hold one, each with what it
+ * reads: an Autark node's one per view, with the view's `id` and its table,
+ * and a Vega-Lite chart's selects together, as a tag on it reads them.
+ */
+function heldSelections(details: ViewDetails): Array<{ view?: string; layer?: string; details: ViewDetails; select: SelectDetail }> {
+  const autark = autkSelects(details);
+  if (autark.length > 0) {
+    return autark
+      .filter(({ select }) => isActiveSelect(select))
+      .map(({ key, view, select }) => ({
+        ...(view !== null ? { view } : {}),
+        ...(select.layerRef ? { layer: select.layerRef } : {}),
+        details: { [key]: { ...select, priority: 1 } },
+        select,
+      }));
+  }
+  const active = Object.values(details).filter((select) => isActiveSelect(select));
+  if (active.length === 0) return [];
+  return [{ details, select: active.find((select) => select.priority === 1) ?? active[0] }];
+}
+
+/** The values *rows* hold in *field* at the positions *picked*, each once, in row order: the first *limit*. */
+function keysAt(rows: SelectionRows, picked: number[], field: string, limit: number): SelectionId[] {
+  const keys: SelectionId[] = [];
+  const seen = new Set<string>();
+  for (const index of picked) {
+    if (keys.length >= limit) break;
+    const value = rows.value(index, field);
+    const key = `${typeof value}:${value}`;
+    if (!isId(value) || seen.has(key)) continue;
+    seen.add(key);
+    keys.push(value);
+  }
+  return keys;
+}
+
+/**
+ * The live selection of each view on screen that holds one, from the latest
+ * selection each view made (`recordViewSelection`), read over the rows the
+ * view holds: its key field is the field its points name, a point selection
+ * over fields, else the column a new tag starts on (`idColumns`). A view that
+ * holds no rows, such as one no longer on the canvas, has none.
+ */
+export async function liveSelections(limit = LIVE_SELECTION_KEYS): Promise<LiveSelection[]> {
+  const found: LiveSelection[] = [];
+  for (const [node, details] of [...latest]) {
+    for (const held of heldSelections(details)) {
+      const view = await viewRowsOf(node, held.layer);
+      if (!view) continue;
+      const picked = [...new Set(matchSelections([{ details: held.details, priority: 1 }], view.rows))]
+        .filter((index) => index >= 0 && index < view.rows.count)
+        .sort((a, b) => a - b);
+      const field = pointField(held.select) ?? idColumns(view.rows, view.columns)[0] ?? null;
+      found.push({
+        node,
+        ...(held.view !== undefined ? { view: held.view } : {}),
+        field,
+        rows: picked.length,
+        keys: field ? keysAt(view.rows, picked, field, limit) : [],
+      });
+    }
+  }
+  return found;
 }
 
 /** The columns of a view's rows that are its own: everything but what the
