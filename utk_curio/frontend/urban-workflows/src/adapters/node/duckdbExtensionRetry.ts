@@ -18,22 +18,35 @@
  * can succeed. Narrow by design — anything that is not an extension-load
  * failure is rethrown on the first attempt, because retrying a Binder Error
  * just makes a broken spec slower to report.
+ *
+ * An extension load that ran out of memory is rethrown on the first attempt
+ * too. DuckDB names the extension in that message as well ("Could not load
+ * dynamic lib: spatial InternalError: out of memory", in Firefox with ten maps'
+ * workers alive), but the extension was there and compiling it is what failed:
+ * a fresh instance compiles it once more, in a page that has no more room.
  */
 
 /** Default backoff. Three attempts total: the fetch is usually fine by the second. */
 const DEFAULT_DELAYS_MS = [400, 1500];
 
+const messageOf = (err: unknown): string => (typeof err === "string"
+  ? err
+  : ((err as any)?.message ?? String(err ?? "")));
+
 export function isExtensionLoadError(err: unknown): boolean {
-  const text = typeof err === "string"
-    ? err
-    : ((err as any)?.message ?? String(err ?? ""));
-  return /extensions\.duckdb\.org|duckdb_extension/i.test(text);
+  return /extensions\.duckdb\.org|duckdb_extension/i.test(messageOf(err));
+}
+
+/** Whether *err* says the browser ran out of memory, which another attempt cannot cure. */
+export function isOutOfMemory(err: unknown): boolean {
+  return /out of memory/i.test(messageOf(err));
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Run *make* until it succeeds, retrying only an extension-load failure.
+ * Run *make* until it succeeds, retrying only an extension-load failure that
+ * did not run out of memory.
  *
  * *make* must build whatever it needs from scratch — a new `AutkGrammar`, a new
  * `AutkDb` — because the instance that failed cannot recover.
@@ -48,7 +61,7 @@ export async function withExtensionRetry<T>(
       return await make();
     } catch (err) {
       lastErr = err;
-      if (!isExtensionLoadError(err) || attempt === delaysMs.length) throw err;
+      if (!isExtensionLoadError(err) || isOutOfMemory(err) || attempt === delaysMs.length) throw err;
       console.warn(
         `[autk-grammar] duckdb spatial extension failed to load `
         + `(attempt ${attempt + 1}/${delaysMs.length + 1}); retrying:`,

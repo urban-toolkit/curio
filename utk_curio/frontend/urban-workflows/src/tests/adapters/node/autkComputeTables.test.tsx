@@ -101,6 +101,7 @@ import {
   drawnExports,
   grammarComputes,
   grammarRuns as mockRuns,
+  heldReads,
   inputsByPath,
   resetAutkNodeMocks,
 } from '../../_support/autkNodeMocks';
@@ -350,6 +351,43 @@ describe('a plot of a table a pass of its document writes', () => {
     expect(node.lastOutput()).toEqual({ code: 'success', content: '' });
 
     await waitFor(() => expect(mockRuns[0].plotSelections).toContainEqual(['tall', [drawnAt(UNIT_ROW[103])]]));
+  });
+
+  // A brush names the rows of the table the pass wrote, in the order a read
+  // of that table gives them, a read that can end once the plot was drawn
+  // again: the plot drawn again sends none of that brush, only its own.
+  test('guard: a brush whose rows are read once the plot was drawn again is not sent', async () => {
+    const node = mountAutkNode(NODE, unitsCollection());
+    const spec = { compute: [pass('input_0', 'twice', { outputTableName: 'tall' })], plot: PLOT('tall') };
+    // The first draw's run reads its table as it ends; every later read of
+    // it waits until released.
+    let release = () => {};
+    heldReads.table = 'tall';
+    heldReads.until = new Promise<void>((resolve) => { release = resolve; });
+    await node.run(spec);
+    expect(node.lastOutput()).toEqual({ code: 'success', content: '' });
+    const brushes = () => node.interactions.mock.calls.filter(([sent]) => sent?.autk_selection?.data?.length > 0);
+
+    // The brush waits for its rows.
+    await act(async () => {
+      mockRuns[0].brush([drawnAt(UNIT_ROW[103])]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(brushes()).toEqual([]);
+
+    // The plot is drawn again, then the first plot's rows come.
+    await node.run(spec);
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(brushes()).toEqual([]);
+
+    // The plot drawn again sends a brush of its own.
+    act(() => mockRuns[1].brush([drawnAt(UNIT_ROW[103])]));
+    await waitFor(() => expect(lastSelection(node)).toEqual(
+      expect.objectContaining({ data: [UNIT_ROW[103]], layerRef: 'input_0' }),
+    ));
   });
 });
 

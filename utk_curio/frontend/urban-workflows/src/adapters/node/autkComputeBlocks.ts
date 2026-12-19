@@ -65,7 +65,8 @@ const HELD_TABLES_CRS = 'EPSG:3395';
 // that run after its passes (*afterCompute.after*, autkDataCompile
 // sourcesAfterPasses), runs on a database of its own, as autk-grammar's run
 // runs a document, the document's workspaces (*afterCompute.workspaces*) set
-// up first (autkComputeDatabase), its passes reading the heights as here.
+// up first (autkComputeDatabase), its passes reading the heights as here. That
+// database is asked for on behalf of the run *afterCompute.signal* is.
 export async function applyComputeBlocks(
     layers: Layer[],
     computeBlocks: any[],
@@ -73,7 +74,7 @@ export async function applyComputeBlocks(
      *  so the caller can refuse to report success. A pass whose table matches
      *  no layer is still skipped quietly - that is a no-op, not a failure. */
     failures: string[] = [],
-    afterCompute: { after?: any[]; workspaces?: unknown } = {},
+    afterCompute: { after?: any[]; workspaces?: unknown; signal?: AbortSignal } = {},
 ): Promise<Layer[]> {
     const after = Array.isArray(afterCompute.after) ? afterCompute.after : [];
     const passes = Array.isArray(computeBlocks) ? computeBlocks : [];
@@ -85,7 +86,9 @@ export async function applyComputeBlocks(
     }
     if (after.length > 0 || passes.some((pass) => Boolean(pass?.writeBack))) {
         const { computeOnADatabase } = await import('./autkComputeDatabase');
-        const handed = await computeOnADatabase(layers, passes, after, { workspaces: afterCompute.workspaces, compute: passes, data: after }, failures);
+        const handed = await computeOnADatabase(
+            layers, passes, after, { workspaces: afterCompute.workspaces, compute: passes, data: after }, failures, afterCompute.signal,
+        );
         return handed.map((layer) => ({ ...layer, type: layer.type ?? 'polygons' }));
     }
     const { createComputeAdapter, tableKey } = await import('@urban-toolkit/autk-grammar');

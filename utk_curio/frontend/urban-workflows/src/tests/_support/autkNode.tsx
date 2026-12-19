@@ -17,9 +17,25 @@ import { __resetWebGpuSupportCache } from '../../utils/webgpuSupport';
 import { nodeInput } from './autkNodeMocks';
 
 export type MountedAutkNode = {
-  /** Run *spec* and wait for the run to end. */
-  run: (spec: object) => Promise<void>;
+  /** Run *spec*, a document or its text as written, and wait for the run to end. */
+  run: (spec: object | string) => Promise<void>;
+  /**
+   * Run *spec*, a document or its text as written, and wait only for the run
+   * to start: *ended* settles once the run, and the run queued behind it, if
+   * any, have ended.
+   */
+  start: (spec: object | string) => Promise<{ ended: Promise<void> }>;
+  /**
+   * Run each of *specs*, a document or its text as written, while a drawing
+   * of the node is under way, which each then waits behind: in their order
+   * and in one tick, so no check of one can have ended when the next reaches
+   * the node. Waits only for them to reach it: the drawing under way's
+   * *ended* settles once the run queued behind it has ended.
+   */
+  queueInOneTick: (...specs: Array<object | string>) => Promise<void>;
   lastOutput: () => any;
+  /** Every output the node was given, in order. */
+  outputs: () => any[];
   /** What the node tells the nodes it is linked to. */
   interactions: jest.Mock;
   /** Render the node again, as a change in the flow it reads does. */
@@ -39,14 +55,15 @@ export type MountedAutkNode = {
 /**
  * Mount the node *nodeId*, its input reading *features* (one row when none is
  * given). *input* is what reaches it instead of one artifact (several circles,
- * say), *options* are the behavior's, and *code* is the node's document as
- * written (`{}` when none is given).
+ * say), *options* are the behavior's, *code* is the node's document as
+ * written (`{}` when none is given), and *data* is more of the node's data, as
+ * the canvas gives it (its `jsInterpreter`, its `outputCallback`).
  */
 export function mountAutkNode(
   nodeId: string,
   features?: unknown,
-  { input = { path: 'art-1', dataType: 'geodataframe' }, options, code = '{}' }: {
-    input?: unknown; options?: AutkBehaviorOptions; code?: string;
+  { input = { path: 'art-1', dataType: 'geodataframe' }, options, code = '{}', data }: {
+    input?: unknown; options?: AutkBehaviorOptions; code?: string; data?: Record<string, unknown>;
   } = {},
 ): MountedAutkNode {
   if (features !== undefined) nodeInput.current = features;
@@ -64,6 +81,7 @@ export function mountAutkNode(
         input,
         defaultCode: written,
         interactionsCallback: interactions,
+        ...data,
         ...(received ? { interactions: received } : {}),
       } as any,
       {
@@ -80,11 +98,26 @@ export function mountAutkNode(
     return <>{behavior.contentComponent}</>;
   };
   const mounted = render(<Probe />);
+  /** The text of *spec*, which a text is already. */
+  const textOf = (spec: object | string) => (typeof spec === 'string' ? spec : JSON.stringify(spec));
   return {
     run: async (spec) => {
-      await act(async () => { await apply(JSON.stringify(spec)); });
+      await act(async () => { await apply(textOf(spec)); });
+    },
+    start: async (spec) => {
+      let ended: Promise<void> = Promise.resolve();
+      await act(async () => { ended = apply(textOf(spec)); });
+      return { ended };
+    },
+    queueInOneTick: async (...specs) => {
+      // One call after another, in one synchronous run of this callback: no
+      // promise callback runs between them, a check's among them.
+      await act(async () => {
+        for (const spec of specs) void apply(textOf(spec));
+      });
     },
     lastOutput: () => setOutput.mock.calls[setOutput.mock.calls.length - 1]?.[0],
+    outputs: () => setOutput.mock.calls.map(([output]) => output),
     interactions,
     rerender: () => act(() => { mounted.rerender(<Probe />); }),
     unmount: () => act(() => { mounted.unmount(); }),
