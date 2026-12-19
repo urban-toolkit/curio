@@ -437,6 +437,7 @@ def test_an_editors_agent_lists_the_models_and_packages_his_runs_can_use(app, cl
     from flask import g
 
     from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.projects import access
     from utk_curio.backend.app.projects.services import _user_dir_key
 
     bob_key = _user_dir_key(people.bob)
@@ -446,19 +447,23 @@ def test_an_editors_agent_lists_the_models_and_packages_his_runs_can_use(app, cl
     hers = _own_package(flow.owner_key, "ai.test.hers-in-the-dataflow")
     _own_package(flow.owner_key, "ai.test.hers-kept-out")
     _own_package(bob_key, "ai.test.his")
-    r = client.put(
-        f"/api/projects/{flow.pid}",
+    # A save keeps the lockfile on disk (dev/101), so the dataflow that holds
+    # her model and package is a new one, made with them, as a copy is.
+    r = client.post(
+        "/api/projects",
         json={"name": "p", "spec": {"dataflow": {"nodes": [{"id": "n1", "content": "print(1)"}], "edges": [],
                                                  "packages": [hers, in_her_dataflow]}}, "outputs": []},
         headers=_auth(people.alice_token),
     )
-    assert r.status_code == 200, r.get_data(as_text=True)
+    assert r.status_code == 201, r.get_data(as_text=True)
+    pid = r.get_json()["id"]
+    access.add_editor(people.alice, pid, "bob")
 
     def listed(user, tool: str, rows: str, key: str, q: str) -> set:
         with app.test_request_context():
             g.user = user
             status, text = tools.execute_read_tool(
-                tool, user_key=flow.owner_key, project_id=flow.pid, target=None, params={"q": q},
+                tool, user_key=flow.owner_key, project_id=pid, target=None, params={"q": q},
             )
         assert status == "ok", text
         return {row[key] for row in json.loads(text)[rows]}
