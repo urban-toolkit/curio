@@ -594,7 +594,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     from utk_curio.sandbox.reads import ReadRefused
     from utk_curio.sandbox.util.package_modules import importable
     from utk_curio.sandbox.util import input_names, output_files
-    from utk_curio.sandbox.util.codec import TableNotWritten, detect_kind
+    from utk_curio.sandbox.util.codec import RasterNotWhole, TableNotWritten, detect_kind
     from utk_curio.sandbox.util.parsers import _make_id, load_artifact, save_to_duckdb
     from utk_curio.sandbox.util.user_code import compile_user_code
 
@@ -746,11 +746,12 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
             # with the message alone, as on the isolated path, before its code
             # runs.
             captured_stderr.write(str(refused))
-        except TableNotWritten as unwritten:
+        except (TableNotWritten, RasterNotWhole) as unwritten:
             # The store could not keep the output now (parsers.ArtifactKeep,
             # codec.NOT_KEPT_NOW), its table's write or spill, its JSON's
-            # write, or its rows' write or commit: the run fails in words, as
-            # on the isolated path.
+            # write, or its rows' write or commit, a raster written for the
+            # run could not be written now, or a GeoTIFF of the run was left
+            # cut short: the run fails in words, as on the isolated path.
             captured_stderr.write(str(unwritten))
         except BaseException:
             captured_stderr.write(traceback.format_exc())

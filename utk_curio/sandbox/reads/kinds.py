@@ -16,7 +16,12 @@ A file a kind writes in *folder* is the read's own: an error of its write
 that carries its number refuses the read as one that cannot be made now, 503
 (``reads.written_now``), while an error of a file it reads keeps its answer.
 The raster ``artifact.raster`` writes is GDAL's copy of the raster it reads,
-whose errors carry no number: they keep the answer GDAL's words give.
+checked whole as the write ends (``geo_open.copy_raster``): a write GDAL
+stopped out of room, past a quota, for an input or output error or past the
+largest file the process may write carries that number, so it refuses the
+read 503 too, else, cut short with no number found, a 500 in
+``codec.RasterNotWhole``'s words; any other error of GDAL's keeps the
+answer its words give.
 """
 from __future__ import annotations
 
@@ -30,14 +35,18 @@ def artifact_raster(values, options, folder):
     ``part``, written as a GeoTIFF by GDAL with its nodata in the file, and
     what the route's header says of it (``rasters.raster_meta``). A raster
     larger than ``maxCells`` or ``maxSide`` is refused with that description
-    before any of it is written."""
-    from utk_curio.sandbox.reads import RASTER_FILE
+    before any of it is written. A write that fails for want of room, or
+    another error with its number, is refused 503 (``reads.written_now``),
+    else, cut short with no number found, a 500 in
+    ``codec.RasterNotWhole``'s words, and leaves no file."""
+    from utk_curio.sandbox.reads import RASTER_FILE, written_now
     from utk_curio.sandbox.util import rasters
 
     dataset = rasters.raster_part(values[0], options.get("part"), options.get("name"))
     try:
         meta = rasters.checked_meta(dataset, max_cells=options.get("maxCells"), max_side=options.get("maxSide"))
-        rasters.write_geotiff(dataset, os.path.join(folder, RASTER_FILE))
+        with written_now():
+            rasters.write_geotiff(dataset, os.path.join(folder, RASTER_FILE))
     finally:
         dataset.close()
     return meta, [(RASTER_FILE, "image/tiff")]

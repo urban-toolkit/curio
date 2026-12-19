@@ -133,7 +133,12 @@ CORE = (
 #: with the number of references it holds and what it does.
 ALLOWED = {
     ("sandbox/reads/geo_open.py", "raster"): (1, "opens a raster file with rasterio"),
-    ("sandbox/reads/geo_open.py", "copy_raster"): (1, "writes an open raster to a file with GDAL"),
+    ("sandbox/reads/geo_open.py", "copy_raster"): (
+        1, "writes an open raster to a GeoTIFF with GDAL, checked whole as its write ends",
+    ),
+    ("sandbox/reads/geo_open.py", "new_geotiff"): (
+        1, "writes cells to a new GeoTIFF with rasterio, checked whole as its write ends",
+    ),
     ("sandbox/reads/geo_open.py", "netcdf"): (1, "opens a NetCDF file with xarray"),
     ("sandbox/reads/geo_open.py", "geoframe"): (1, "reads a GeoParquet file as a GeoDataFrame"),
     ("sandbox/reads/geo_open.py", "vector"): (
