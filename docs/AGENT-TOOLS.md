@@ -29,6 +29,7 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 | `web.fetch` | Read a web page | Reads one public https page: its status, its type and the start of its text | Reads | Researcher |
 | `discovery.sources` | List the data portals | Lists the portals and storage of the Discovery Catalog, each with what it delivers and whether you saved the key it needs | Reads | Dataset Finder |
 | `discovery.search` | Search the data portals | Searches one portal of the Discovery Catalog, or all of them | Reads | Dataset Finder |
+| `view.picture` | See a chart or map | Sees one chart or map as your open tab shows it now: your tab draws it, and a model that takes pictures gets the picture, any other the view's spec | Reads | An agent you import that asks for it |
 | `node.content.write` | Write a node's content | Replaces a node's code or spec | Changes | Node Builder |
 | `node.settings.write` | Change a node's settings | Sets a node's settings, such as a widget's value, a Data Pool's modes or a Simple View's image column, as the node's own controls do | Changes | Node Builder, Dataflow Builder |
 | `node.create` | Add a node | Adds one node to the canvas, a note among them | Changes | Researcher, Node Builder, Dataflow Builder |
@@ -40,6 +41,8 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 | `discovery.acquire` | Propose a download | Proposes downloading one resource of a data portal into your Data Catalog | Proposes | Dataset Finder |
 
 `skill.read` is held by every chat that lists skills, whatever the agent's manifest names ([3. Using a skill](SKILL-CATALOG.md#3-using-a-skill)).
+
+`view.picture` needs a tab of yours open on the dataflow: without one, the agent is told so. The picture shows your own results, so only you see it on its card in the chat; the dataflow's other members see the card without it. A picture goes after 30 days, when the chat is cleared, or when the agent or the dataflow is removed.
 
 ## Tools that reach outside Curio
 

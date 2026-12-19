@@ -417,6 +417,7 @@ FACTS = [
     ("tools.md", "{{models.search_max_rows}}", "utk_curio.backend.app.agents.domain.contracts", "MODELS_SEARCH_MAX_ROWS"),
     ("tools.md", "{{models.max_labels}}", "utk_curio.backend.app.agents.domain.contracts", "MODEL_LABELS_MAX"),
     ("tools.md", "{{notes.max}}", "utk_curio.backend.app.agents.domain.contracts", "MAX_NOTES"),
+    ("tools.md", "{{pictures.per_turn}}", "utk_curio.backend.app.agents.domain.pictures", "MAX_PER_TURN"),
     ("protocol.md", "{{suggested_prompts.max_chars}}", "utk_curio.backend.app.agents.domain.content", "_PROMPT_MAX_CHARS"),
     ("protocol.md", "{{suggested_prompts.alternatives}}", "utk_curio.backend.app.agents.domain.content", "_MAX_ALTERNATIVES"),
     ("protocol.md", "{{candidates.rows_per_lane}}", "utk_curio.backend.app.agents.domain.content", "_CANDIDATES_MAX_ROWS_PER_LANE"),

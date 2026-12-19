@@ -770,6 +770,15 @@ REGISTRY: dict[str, ToolContract] = {
             "mode", "manifest",
         ),
     ),
+    # A picture of a chart or a map as the asker's tab draws it, asked of
+    # the tab through the turn's events (view_pictures).
+    "view.picture": ToolContract(
+        id="view.picture",
+        contract_version="1",
+        effect="read",
+        label="See a chart or map",
+        parameter_schema=lambda say: _object({"nodeId": _node_id(say), "view": _text(say("view"))}),
+    ),
 }
 
 

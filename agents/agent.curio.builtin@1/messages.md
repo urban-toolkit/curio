@@ -2017,3 +2017,64 @@ the document's references cannot be resolved: {exc}
 ## view-picture.after-the-results
 
 The picture the tool result above describes.
+
+## view-picture.taken
+
+the asker's tab drew the view as it shows it now, {width} × {height} pixels, and the picture comes with this result. It shows the asker's own results
+
+## view-picture.text-instead
+
+this model takes no pictures, so no picture was sent. The view as its node holds it:
+{node}
+
+## view-picture.view-not-text
+
+params.view must be the id of one map of the node, as text; leave it out for a chart or for the node's first map
+
+## view-picture.not-a-view
+
+node {node_id} is no chart or map: view.picture sees a Vega-Lite chart or an Autark node's map
+
+## view-picture.turn-cap
+
+not run: this turn has seen {count} pictures, the most one turn sees. Answer with what they showed
+
+## view-picture.no-tab
+
+no picture: the person who asked has no tab open on this dataflow to draw the view
+
+## view-picture.no-tab-read-instead
+
+no picture: the person who asked has no tab open on this dataflow to draw the view. These reads tell of it without a picture: {tools}
+
+## view-picture.no-answer
+
+no picture: no tab of the person who asked drew the view within {seconds} seconds
+
+## view-picture.stopped
+
+no picture: the turn was stopped while it waited for the asker's tab
+
+## view-picture.not-drawn
+
+no picture: the view has drawn nothing yet in the asker's tab; it draws once its node runs there
+
+## view-picture.not-a-map
+
+no picture: that view of the Autark node is a plot, and only its maps are drawn as pictures
+
+## view-picture.no-view
+
+no picture: the asker's tab shows no such view of the node; name one of its maps by its id, or leave the view out
+
+## view-picture.draw-failed
+
+no picture: the asker's tab could not draw the view
+
+## view-picture.replaced
+
+[this picture was left out: a later result of this turn holds a newer picture of the same view]
+
+## view-picture.seen-in-an-earlier-turn
+
+[This turn saw a picture of node {node_id}. A picture stays in the turn that saw it: call view.picture again to see the view now.]

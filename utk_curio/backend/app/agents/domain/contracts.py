@@ -1652,6 +1652,13 @@ def _web_calls_per_run(_src: _Sources) -> str:
     return str(MAX_CALLS_PER_RUN)
 
 
+def _pictures_per_turn(_src: _Sources) -> str:
+    """How many pictures of charts and maps one turn sees (``pictures.MAX_PER_TURN``)."""
+    from utk_curio.backend.app.agents.domain import pictures
+
+    return str(pictures.MAX_PER_TURN)
+
+
 def _rows_per_lane(_src: _Sources) -> str:
     """How many rows each lane of a candidates card holds."""
     from utk_curio.backend.app.agents.domain.content import _CANDIDATES_MAX_ROWS_PER_LANE
@@ -1956,6 +1963,7 @@ PROMPT_FIELDS: dict[str, PromptField] = {
     "template.label": PromptField(_template_label, takes_arg=True),
     "note.palette": PromptField(_note_palette),
     "egress.calls_per_run": PromptField(_web_calls_per_run),
+    "pictures.per_turn": PromptField(_pictures_per_turn),
     "candidates.rows_per_lane": PromptField(_rows_per_lane),
     "candidates.min_fit": PromptField(_candidate_min_fit),
     "node_context.runtime_keys": PromptField(_runtime_block_keys),

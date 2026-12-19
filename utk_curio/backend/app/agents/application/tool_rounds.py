@@ -27,6 +27,7 @@ from utk_curio.backend.app.agents.application.proposals import mint as agents_mi
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
+from utk_curio.backend.app.agents.application import view_pictures as agents_view_pictures
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.collaboration import dataflow_docs
@@ -634,6 +635,11 @@ def _execute_tool_request(
                     text = ParamRefusal(text)
                 else:
                     _show_the_room_its_skills(project_id, loop_ctx)
+            elif tool_id == agents_view_pictures.TOOL:
+                # A picture of a chart or a map, asked of a tab of the asker's
+                # before the call ran (view_pictures.ask), or the text a model
+                # that takes no pictures gets instead.
+                status, text = agents_view_pictures.see(user_key, project_id, loop_ctx, minted)
             elif contract.effect == "mutate":
                 # What its mint can change, read before it runs: one that
                 # raises answers with its failure only when none of it moved.
@@ -887,6 +893,9 @@ class _RunConversation:
         #: (:func:`_call_named`), its place in the fenced form and in the
         #: native one, and whether it was left out.
         self._results: list[dict] = []
+        #: The result that carries the latest picture of each view
+        #: (:meth:`show_picture`), by the view (``pictures.view_key``).
+        self._pictured: dict[str, dict] = {}
 
     @property
     def messages(self) -> list:
@@ -973,6 +982,30 @@ class _RunConversation:
         self._results.append({"round": self.rounds, "call": _call_named(req), "whole": whole,
                               "fenced": len(self._fenced) - 1, "native": native, "leftOut": False})
 
+    def show_picture(self, seen) -> None:
+        """Send the picture *seen*, ``(view, picture)`` that the round just
+        added saw (``view_pictures.seen``), with that round's result, in both
+        forms; each provider puts it where its API takes one
+        (``providers``). An earlier picture of the same view this turn is
+        left out of the request, a line in its result saying a later one
+        replaced it. Nothing for None.
+
+        Each result changed is a new message in its place, so a list sent
+        before keeps what it sent."""
+        if seen is None or not self._results:
+            return
+        view, picture = seen
+        earlier = self._pictured.get(view)
+        if earlier is not None:
+            self._fenced[earlier["fenced"]] = _picture_replaced(self._fenced[earlier["fenced"]])
+            if self._native is not None and earlier["native"] is not None:
+                self._native[earlier["native"]] = _picture_replaced(self._native[earlier["native"]])
+        result = self._results[-1]
+        self._fenced[result["fenced"]] = {**self._fenced[result["fenced"]], "pictures": [picture]}
+        if self._native is not None and result["native"] is not None:
+            self._native[result["native"]] = {**self._native[result["native"]], "pictures": [picture]}
+        self._pictured[view] = result
+
     def shrink(self) -> bool:
         """Leave out the result of every read made before the last round, the
         model's server having refused the conversation as too long for its
@@ -1023,9 +1056,22 @@ class _RunConversation:
 
 def _left_out(message: dict, line: str) -> dict:
     """*message*, a call's result, as *line* (:meth:`_RunConversation.shrink`):
-    a native tool message keeps its call's id, and a fenced one its frame."""
+    a native tool message keeps its call's id, and a fenced one its frame. A
+    picture it carried is left out with it."""
+    kept = {key: value for key, value in message.items() if key != "pictures"}
     if message.get("role") == "tool":
-        return {**message, "content": line}
+        return {**kept, "content": line}
     text = str(message.get("content") or "")
     frame = next((frame for frame in (_TOOL_RESULT, _DELEGATE_RESULT) if text.startswith(frame)), None)
-    return {**message, "content": f"{frame} {line}" if frame else line}
+    return {**kept, "content": f"{frame} {line}" if frame else line}
+
+
+def _picture_replaced(message: dict) -> dict:
+    """*message*, a call's result that carried a picture of a view a later
+    result of the turn holds a newer picture of, without its picture: a line
+    says it was replaced (``view-picture.replaced``)."""
+    if not message.get("pictures"):
+        return message
+    kept = {key: value for key, value in message.items() if key != "pictures"}
+    line = agent_text.message("view-picture.replaced")
+    return {**kept, "content": f"{message.get('content') or ''}\n{line}"}
