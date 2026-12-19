@@ -17,12 +17,12 @@
  * task, so a change the agent writes right after its state finds its node
  * held when it lands.
  *
- * A canvas no doc binds (a hosted guest's example) has no awareness to read:
- * there, each `change` event of a run says what the agent's state said as it
- * wrote (`writing`), and the node is held from just before the change lands
- * until `AGENT_CHANGE_HOLD_MS` after (`holdAgentsOfChange`), as the room's
- * tabs see it. While a doc's awareness feeds the store, it alone says what
- * agents write.
+ * A canvas no doc binds (its tab's join has not come yet, or was refused) has
+ * no awareness to read: there, each `change` event of a run says what the
+ * agent's state said as it wrote (`writing`), and the node is held from just
+ * before the change lands until `AGENT_CHANGE_HOLD_MS` after
+ * (`holdAgentsOfChange`), as the room's tabs see it. While a doc's awareness
+ * feeds the store, it alone says what agents write.
  */
 import { useEffect, useSyncExternalStore } from "react";
 

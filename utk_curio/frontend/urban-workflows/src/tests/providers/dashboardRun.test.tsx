@@ -12,7 +12,6 @@
  *   far its weights have downloaded, as on the canvas;
  * - a node a later run does not reach, and every node when nothing needs to
  *   run, shows its saved output again;
- * - Save layout gets the widgets as the page opened with them, never a tried value;
  * - a step only a browser runs is the page's: it runs the node, sends what it
  *   made, and starts the run again on that with the same values and token,
  *   also when only a tile reads it and the run ends succeeded; a node it

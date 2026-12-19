@@ -44,9 +44,10 @@
  * and goes as its drop ends: only the drag shown waits at its drop point, so
  * in a tab that draws no frame an agent's drags never pile up.
  *
- * A canvas no doc binds (a hosted guest's example) has no awareness to read:
- * there, a run's `change` event says what each drag looked like, and the change
- * plays it as the room's tabs saw it (`playChangeDrag`) before it lands.
+ * A canvas no doc binds (its tab's join has not come yet, or was refused) has
+ * no awareness to read: there, a run's `change` event says what each drag
+ * looked like, and the change plays it as the room's tabs saw it
+ * (`playChangeDrag`) before it lands.
  */
 import {
     PALETTE_ATTR,
