@@ -208,6 +208,126 @@ function handedWithDefaults(table: HandOnTable, uses: ReturnType<typeof heightUs
     return heightsAtUse(source, uses).geojsonObject !== table.geojson;
 }
 
+/** autk-grammar's module, as a run loads it. */
+type GrammarModule = typeof import('@urban-toolkit/autk-grammar');
+
+/** What the checks a run makes of its document before it lets its node's last maps go found (`checkDocument`). */
+type CheckedDocument = {
+    /** The document as written, once it parsed. */
+    written?: any;
+    /**
+     * Why this browser cannot run Autark, once the checks asked it: null when
+     * it can, or when the document needs no WebGPU; none when the checks
+     * refused the document first.
+     */
+    gpuBlocked?: string | null;
+    /**
+     * What the checks refused the document for, in their words, and how the
+     * person is told: by the node's error alone (`node`), with a toast too
+     * (`toast`), or with the node's WebGPU notice (`gpu`).
+     */
+    refusal?: { message: string; told: 'node' | 'toast' | 'gpu' };
+    /** What a check threw, which fails the run as a failure no check names. */
+    failed?: { error: unknown };
+    /** The document the run draws: a list of one map or one plot is that view. */
+    spec?: any;
+    /** autk-grammar, loaded for a document that draws a map or a plot. */
+    grammarModule?: GrammarModule | null;
+    /** Each view's pane, as autk-grammar arranges the document's views. */
+    arrangement?: ViewArrangement | null;
+};
+
+/**
+ * The checks a run makes of the document *specString* before it lets its
+ * node's last maps go (runGrammar), in its order: that the document is JSON,
+ * that autk-grammar takes its views and its keys (contracts/autkGrammar
+ * `autkViewProblem`, `autkKeyProblem`) and splits its sources after compute by
+ * its phases (`dataPhases`), that this browser runs WebGPU when the document
+ * draws or computes (utils/webgpuSupport, which asks once per page while the
+ * answer is yes), and that autk-grammar arranges its views (`arrangeViews`).
+ * It changes nothing: the run tells the person what it found, and the queue
+ * of the node's runs asks whether a document waiting there will draw
+ * (drawGrammar). It never rejects: what a check throws comes back as
+ * `failed`, which fails the run as the throw did, and which the queue
+ * counts as a refusal.
+ */
+async function checkDocument(specString: unknown): Promise<CheckedDocument> {
+    let written: any;
+    try {
+        written = typeof specString === 'string' ? JSON.parse(specString) : { ...(specString as any) };
+    } catch {
+        return { refusal: { message: 'Invalid JSON grammar spec.', told: 'node' } };
+    }
+    let gpuBlocked: string | null | undefined;
+    try {
+        // Views autk-grammar refuses (an id two views share, two plots known
+        // by one name, a link that names no view or layer) are refused before
+        // anything runs, in the grammar's words, which the agents' document
+        // check says too (contracts/autkGrammar autkViewProblem).
+        const viewProblem = autkViewProblem(written);
+        if (viewProblem) return { written, refusal: { message: viewProblem, told: 'toast' } };
+        // A key autk-grammar 5 renamed, or one a node does not run yet, is
+        // refused the same way, naming the key and where it is written.
+        const unrunKey = autkKeyProblem(written);
+        if (unrunKey) return { written, refusal: { message: unrunKey, told: 'toast' } };
+        // A document with sources after compute is split by the grammar's
+        // own phases (`dataPhases`) before anything runs, which refuse an
+        // `after` other than 'compute' and a source after compute that reads
+        // a table a pass writes without `writeBack`, in the grammar's words.
+        if (writesAfter(written?.data)) {
+            try {
+                const { dataPhases } = await import('@urban-toolkit/autk-grammar');
+                dataPhases(written);
+            } catch (err) {
+                return { written, refusal: { message: describeError(err), told: 'toast' } };
+            }
+        }
+        // A list of one map or one plot is that view.
+        let spec = written;
+        for (const view of ['map', 'plot'] as const) {
+            if (Array.isArray(spec?.[view]) && spec[view].length === 1) {
+                spec = { ...spec, [view]: spec[view][0] };
+            }
+        }
+        // Ask whether this browser can run Autark at all, BEFORE any canvas or
+        // DOM work (#201). Upstream of the dynamic import, the compute path and
+        // the canvas creation, so a refusal leaves no orphaned canvas and no
+        // window listeners behind. The library swallows its own init failure and
+        // only throws much later, inside `createShaders()`, where the stack says
+        // nothing about WebGPU.
+        const needsGpu =
+            spec.map != null ||
+            spec.plot != null ||
+            (Array.isArray(spec.compute) && spec.compute.length > 0);
+        if (needsGpu) {
+            const support = await detectWebGpuSupport();
+            if (!support.supported) {
+                const message =
+                    support.reason ??
+                    'Autark nodes need WebGPU, which this browser does not provide.';
+                return { written, gpuBlocked: message, refusal: { message, told: 'gpu' } };
+            }
+        }
+        gpuBlocked = null;
+        // A document that draws loads the grammar, whose arrangeViews gives
+        // each view its pane, as every host of the grammar arranges a
+        // document's views: by its `layout`, stacked without one. A layout
+        // the grammar cannot arrange is refused in its words.
+        const grammarModule = spec.map != null || spec.plot != null ? await import('@urban-toolkit/autk-grammar') : null;
+        let arrangement: ViewArrangement | null = null;
+        if (grammarModule) {
+            try {
+                arrangement = grammarModule.arrangeViews(spec);
+            } catch (err) {
+                return { written, gpuBlocked, refusal: { message: describeError(err), told: 'toast' } };
+            }
+        }
+        return { written, gpuBlocked, spec, grammarModule, arrangement };
+    } catch (error) {
+        return { written, gpuBlocked, failed: { error } };
+    }
+}
+
 export type AutkBehaviorOptions = {
     /**
      * Whether a failed run marks the node errored, as an Autark node's does, so
@@ -299,6 +419,31 @@ export const useAutkGrammarBehavior = (
     // With keepsView: the view of the maps the last draw made, taken before
     // they are destroyed, which the next draw puts back.
     const keptViewsRef = useRef<Array<MapView | null> | null>(null);
+    // What a run lets go of its node's last drawing as it starts (runGrammar),
+    // and what a drawing no longer wanted lets go of its own as it ends
+    // (drawGrammar): the interactions its grammar sends, its maps, their view
+    // taken first where the next draw keeps it (*keepView*), each by its map's
+    // key in the document it was drawn from, and its grammar, so its plots
+    // stop following their elements; then the window's pointer listeners of
+    // its canvases, and what the node's body shows, its canvases and any
+    // notice. Maps already let go have no view to take: the views taken as
+    // they went are the ones kept.
+    const letLastDrawingGo = (keepView: boolean) => {
+        interactionOffRef.current.forEach((off) => off());
+        interactionOffRef.current = [];
+        if (keepView && grammarRef.current && destroyMapsRef.current) {
+            keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
+        }
+        destroyLastMaps();
+        const wrapper = wrapperRef.current;
+        if (!wrapper) return;
+        // The canvas pointer listeners live on window, so they would leak and
+        // fire for a canvas no longer shown otherwise.
+        pickFixCleanupRef.current?.();
+        pickFixCleanupRef.current = null;
+        while (wrapper.firstChild) wrapper.removeChild(wrapper.firstChild);
+        clearEmptyState(wrapper);
+    };
     // Whether the node is on the page. It turns false in the commit that takes
     // the node off the page (the layout effect below), the moment its canvas
     // goes, so a run that goes on in that same moment already reads it.
@@ -306,10 +451,10 @@ export const useAutkGrammarBehavior = (
     // A node that leaves while its run is under way (File > New dataflow, a
     // deleted node) drops the run. The run makes no grammar after that, and
     // nothing it says reaches the page: no toast, no output, no rows handed
-    // on. Its database ends at once (`supersede`, below), but autk-grammar's
-    // own run cannot be stopped, so one already under way goes on until it
-    // ends. Its map then finds no canvas, and that failure is dropped too, or
-    // it draws on the canvas that left, and that map is destroyed at once.
+    // on. Its database ends at once (`supersede`, below). Curio does not stop
+    // autk-grammar's own run; a step under way finishes. Its map then finds
+    // no canvas, and that failure is dropped too, or it draws on the canvas
+    // that left, and that map is destroyed at once.
     const mountedRef = useRef(true);
     const leftPage = () => !mountedRef.current;
     // What a run tells the person, while its node is on the page and the
@@ -659,20 +804,24 @@ export const useAutkGrammarBehavior = (
     // its outcome away (drawGrammar). Whether it is a redraw for a preview,
     // the signal its work on its databases goes by (autkDbClose `newAutkDb`,
     // `whileItsWorkerLives`), which `cancel` aborts once the drawing is no
-    // longer wanted (`supersede`), and whether it ended so, saying nothing
-    // (`cancelled`).
+    // longer wanted (`supersede`), whether it ended so, saying nothing
+    // (`cancelled`), and whether it let the node's last drawing go as it
+    // started (`letLastGo`), as one that ends so lets its own go.
     type Drawing = {
         trigger: number; overtaken: boolean; preview: boolean; cancel: AbortController; cancelled: boolean;
+        letLastGo: boolean;
     };
     const drawingRef = useRef<Drawing | null>(null);
-    // A drawing no longer wanted: its node left the page, or a run of the node
-    // came after it. A drawing waiting for the page's WebGPU device ends
-    // there (autkMapDevice), one waiting for a database leaves the line, and
-    // one that has its database ends it at once, while it starts too
-    // (autkDbClose). What autk-grammar's run has under way then ends as the
-    // database's end fails it, or as it would have, as autk-grammar's run
-    // cannot be stopped; the drawing ends once it has, and says nothing, hands
-    // nothing on, and keeps no map.
+    // A drawing no longer wanted: its node left the page, or a document that
+    // will draw in its place waits behind it (drawGrammar). A drawing waiting
+    // for the page's WebGPU device ends there (autkMapDevice), one waiting for
+    // a database leaves the line, and one that has its database ends it at
+    // once, while it starts too (autkDbClose). What autk-grammar's run has
+    // under way then ends as the database's end fails it, or as it would
+    // have: Curio does not stop it, and a step under way finishes. The
+    // drawing ends once it has, and says nothing, hands nothing on, and keeps
+    // no map: the maps it drew go as it ends, as the next run's start would
+    // let them go.
     const supersede = (drawing: Drawing | null) => drawing?.cancel.abort();
     // When the run that overtook the drawing under way reached the node. The
     // drawing that run asked for starts only once that one has ended, and is
@@ -754,13 +903,16 @@ export const useAutkGrammarBehavior = (
         // then started before that run, and the drawing the run's document
         // starts gives the node its outcome instead. Any other "running" the
         // node is shown, such as a Play's click on it, takes nothing away.
+        // The drawing under way goes on: the run's document ends it once it
+        // reaches the node and will draw in its place (drawGrammar), and a
+        // run whose document never comes leaves it to draw to its end, as
+        // one that ends no run (runGrammar's `handOnRun`).
         const sent = triggerSendRef.current;
         if (output?.code === 'exec' && sent !== null) {
             triggerSendRef.current = null;
             const drawing = drawingRef.current;
             if (drawing && sent > drawing.trigger) {
                 drawing.overtaken = true;
-                supersede(drawing);
                 runReachedRef.current = new Date();
             } else {
                 runReachedRef.current = null;
@@ -807,116 +959,52 @@ export const useAutkGrammarBehavior = (
         const handOnRun = (output: unknown) => {
             // A drawing no longer wanted (supersede) hands nothing on.
             if (preview || signal?.aborted) return;
-            // A drawing under way when a run that does not run the node
-            // reached it hands on what it drew as rows that end no run: the
-            // node showed that run why it did not run (drawGrammar).
+            // A drawing under way when a run reached the node, which no
+            // document of that run replaced, hands on what it drew as rows
+            // that end no run: the run ends on its own drawing's hand-on, or
+            // on why the node shows that it did not run (drawGrammar).
             if (drawing?.overtaken) handOn(output, { endsNoRun: true });
             else handOn(output);
         };
-        let spec: any;
-        try {
-            spec = typeof specString === 'string' ? JSON.parse(specString) : { ...(specString as any) };
-        } catch {
-            emit({ code: 'error', content: 'Invalid JSON grammar spec.' });
+        // The checks the run makes of its document before it lets the node's
+        // last maps go, which the queue of the node's runs makes too
+        // (checkDocument): what they refuse fails the run in their words.
+        const checked = await checkDocument(specString);
+        // A node that left the page while they ran has no canvas to draw on:
+        // its run ends here (see mountedRef).
+        if (leftPage()) return;
+        if (checked.written !== undefined) {
+            setSpecKind(classifyAutkSpec(checked.written));
+            setRunSummary(null);
+        }
+        if (checked.gpuBlocked !== undefined) setGpuBlocked(checked.gpuBlocked);
+        if (checked.failed) throw checked.failed.error;
+        if (checked.refusal) {
+            const { message, told } = checked.refusal;
+            emit({ code: 'error', content: message });
+            if (told === 'toast') showToast(message, 'error');
+            else if (told === 'gpu') showGpuToast(message);
             return;
         }
-        setSpecKind(classifyAutkSpec(spec));
-        setRunSummary(null);
         // What the node hands on, by one rule for every kind (autkHandOn),
         // read off the document as written: a node that only draws its input
         // hands that input on as it came, and any other its input's tables
         // when it reads them (`handsOnItsInput`), then what it loads and
         // computes.
-        const onlyDrawsItsInput = autkOnlyDrawsItsInput(spec);
-        const handsOnInput = handsOnItsInput(spec);
-
-        // Views autk-grammar refuses (an id two views share, two plots known
-        // by one name, a link that names no view or layer) are refused before
-        // anything runs, in the grammar's words, which the agents' document
-        // check says too (contracts/autkGrammar autkViewProblem).
-        const viewProblem = autkViewProblem(spec);
-        if (viewProblem) {
-            emit({ code: 'error', content: viewProblem });
-            showToast(viewProblem, 'error');
-            return;
-        }
-        // A key autk-grammar 5 renamed, or one a node does not run yet, is
-        // refused the same way, naming the key and where it is written.
-        const unrunKey = autkKeyProblem(spec);
-        if (unrunKey) {
-            emit({ code: 'error', content: unrunKey });
-            showToast(unrunKey, 'error');
-            return;
-        }
-        // A document with sources after compute is split by the grammar's
-        // own phases (`dataPhases`) before anything runs, which refuse an
-        // `after` other than 'compute' and a source after compute that reads
-        // a table a pass writes without `writeBack`, in the grammar's words.
-        if (writesAfter(spec?.data)) {
-            try {
-                const { dataPhases } = await import('@urban-toolkit/autk-grammar');
-                dataPhases(spec);
-            } catch (err) {
-                const message = describeError(err);
-                emit({ code: 'error', content: message });
-                showToast(message, 'error');
-                return;
-            }
-            if (leftPage()) return;
-        }
-        // A list of one map or one plot is that view.
-        for (const view of ['map', 'plot'] as const) {
-            if (Array.isArray(spec?.[view]) && spec[view].length === 1) {
-                spec = { ...spec, [view]: spec[view][0] };
-            }
-        }
-
-        // Ask whether this browser can run Autark at all, BEFORE any canvas or
-        // DOM work (#201). Upstream of the dynamic import, the compute path and
-        // the canvas creation, so a refusal leaves no orphaned canvas and no
-        // window listeners behind. The library swallows its own init failure and
-        // only throws much later, inside `createShaders()`, where the stack says
-        // nothing about WebGPU.
-        const needsGpu =
-            spec.map != null ||
-            spec.plot != null ||
-            (Array.isArray(spec.compute) && spec.compute.length > 0);
-        if (needsGpu) {
-            const support = await detectWebGpuSupport();
-            if (!support.supported) {
-                const message =
-                    support.reason ??
-                    'Autark nodes need WebGPU, which this browser does not provide.';
-                setGpuBlocked(message);
-                emit({ code: 'error', content: message });
-                showGpuToast(message);
-                return;
-            }
-        }
-        setGpuBlocked(null);
+        const onlyDrawsItsInput = autkOnlyDrawsItsInput(checked.written);
+        const handsOnInput = handsOnItsInput(checked.written);
+        let spec: any = checked.spec;
+        const grammarModule = checked.grammarModule ?? null;
+        const arrangement = checked.arrangement ?? null;
 
         const nodeId = data.nodeId;
         const hasMaps = spec.map != null;
         const hasPlot = spec.plot != null;
-
-        // A document that draws loads the grammar, whose arrangeViews gives
-        // each view its pane, as every host of the grammar arranges a
-        // document's views: by its `layout`, stacked without one. A layout
-        // the grammar cannot arrange is refused in its words.
-        const grammarModule = hasMaps || hasPlot ? await import('@urban-toolkit/autk-grammar') : null;
-        // A node that left the page while the grammar loaded has no canvas
-        // to draw on: its run ends here (see mountedRef).
-        if (leftPage()) return;
-        let arrangement: ViewArrangement | null = null;
-        if (grammarModule) {
-            try {
-                arrangement = grammarModule.arrangeViews(spec);
-            } catch (err) {
-                const message = describeError(err);
-                emit({ code: 'error', content: message });
-                showToast(message, 'error');
-                return;
-            }
+        // A drawing no longer wanted before it starts (supersede) ends here,
+        // and leaves the node's last drawing as it is, for the drawing after
+        // it to let go as it starts.
+        if (signal?.aborted) return;
+        if (arrangement) {
             // The rows of panes the notebook sizes the node's cell by
             // (notebookOutputBox), set as the run starts: the cell can take
             // its new height while the run loads and waits, before its plots
@@ -926,35 +1014,26 @@ export const useAutkGrammarBehavior = (
 
         // A run lets its node's last drawing go as it starts, before it loads
         // or waits for the page's WebGPU device or its database's place
-        // (autkDbClose `MOST_AUTK_DBS`). Each run draws on canvases of its
-        // own. The previous run's maps are destroyed with theirs, their view
-        // taken first where the next draw keeps it, each by its map's key in
-        // the document it was drawn from, and its grammar is let go, so its
-        // plots stop following their elements before this run draws. A run
-        // that ended before it drew (supersede) left no maps: the views taken
-        // as it started, from the maps it let go, are the ones kept.
+        // (autkDbClose `MOST_AUTK_DBS`): its interactions, its maps, their
+        // view taken first where this draw keeps it, and its grammar, so its
+        // plots stop following their elements before this run draws, and
+        // what the node's body shows (`letLastDrawingGo`). Each run draws on
+        // canvases of its own. A drawing no longer wanted (supersede) once it
+        // started let its own maps go as it ended, and one that ended before
+        // it drew had none: the views taken then, or as it started, are the
+        // ones kept.
         const keepView = keepsView || editFedRef.current;
-        if (keepView && grammarRef.current && destroyMapsRef.current) {
-            keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
-        }
-        destroyLastMaps();
+        letLastDrawingGo(keepView);
+        if (drawing) drawing.letLastGo = true;
         const wrapper = wrapperRef.current;
         // The element each view draws in, in its pane (autkViews layOutPanes).
         let laidOut: LaidOutViews | null = null;
-        if (wrapper) {
-            // Dispose the previous run's canvas pointer listeners (they live on
-            // window, so they'd leak and fire for the now-stale canvas otherwise).
-            pickFixCleanupRef.current?.();
-            pickFixCleanupRef.current = null;
-            while (wrapper.firstChild) wrapper.removeChild(wrapper.firstChild);
-            clearEmptyState(wrapper);
-            if (arrangement) {
-                laidOut = layOutPanes(wrapper, nodeId, arrangement);
-                // A drag that only passes over a map, begun on a handle, a
-                // node or the pane, leaves the map's view (autkMapPressGuard).
-                const disposers = laidOut.canvases.map((canvas) => attachMapPressGuard(canvas));
-                if (disposers.length > 0) pickFixCleanupRef.current = () => disposers.forEach((dispose) => dispose());
-            }
+        if (wrapper && arrangement) {
+            laidOut = layOutPanes(wrapper, nodeId, arrangement);
+            // A drag that only passes over a map, begun on a handle, a
+            // node or the pane, leaves the map's view (autkMapPressGuard).
+            const disposers = laidOut.canvases.map((canvas) => attachMapPressGuard(canvas));
+            if (disposers.length > 0) pickFixCleanupRef.current = () => disposers.forEach((dispose) => dispose());
         }
 
         // The authored data sources (osm / pbf / csv / json / geojson-from-URL)
@@ -1077,11 +1156,6 @@ export const useAutkGrammarBehavior = (
                 console.warn('[autk-grammar] reading the input failed:', e);
             }
         }
-
-        // Tear down any listeners from the previous run before creating a new
-        // grammar instance, so we never hold stale references.
-        interactionOffRef.current.forEach(f => f());
-        interactionOffRef.current = [];
 
         // Key columns a pick or a brush cannot read (utils/autkInput
         // selectFieldsProblem) fail the run before anything is loaded or
@@ -1659,12 +1733,13 @@ export const useAutkGrammarBehavior = (
                     // wherever the run gives it none. The page gives it a
                     // place once it has one (autkDbClose `MOST_AUTK_DBS`), and
                     // the run starts to draw then. Its awaits on the database
-                    // fail as soon as the database's DuckDB-Wasm worker fails,
-                    // in the words of its `error` event, rather than wait for
-                    // ever, and once the drawing is no longer wanted
-                    // (supersede) the database ends at once, and the run ends
-                    // as one stopped once they have settled (autkDbClose
-                    // `whileItsWorkerLives`).
+                    // fail once the database's DuckDB-Wasm worker fails, in
+                    // the words of its `error` event, at once when the worker
+                    // owed them an answer, else at their next request, rather
+                    // than wait for ever, and once the drawing is no longer
+                    // wanted (supersede) the database ends at once, and the
+                    // run ends as one stopped once they have settled
+                    // (autkDbClose `whileItsWorkerLives`).
                     const database = runDatabase(newAutkDb, signal);
                     let g: InstanceType<typeof AutkGrammar> | null = null;
                     try {
@@ -2129,9 +2204,12 @@ export const useAutkGrammarBehavior = (
             emit({ code: 'success', content: summary ?? '' });
         } catch (err: any) {
             // A drawing no longer wanted (supersede) says nothing, however it
-            // ended, and leaves the node as the drawing before it left it, for
-            // the next drawing to replace: its outcome is that drawing's, or
-            // none for a node that left the page.
+            // ended; the next drawing replaces what it left. The maps it drew
+            // go as it ends (drawGrammar), and its outcome is the next
+            // drawing's, or none for a node that left the page. It does not
+            // let go of the node's grammar and document as a failed run does
+            // (below), so an edit a Map Editor node feeding it makes still
+            // draws.
             if (drawing && (isRunCancelled(err) || drawing.cancel.signal.aborted)) {
                 drawing.cancelled = true;
                 return;
@@ -2186,16 +2264,26 @@ export const useAutkGrammarBehavior = (
      * feeding it made: a draw and nothing else. No run is filed, the node's
      * state stays as its last run left it, and nothing is handed on.
      *
+     * A document that reaches the node while a drawing is under way waits
+     * behind it, and ends it when it will draw in its place: when it is a
+     * run's, or a redraw's behind a redraw, passes the checks a run makes
+     * before it lets the node's last maps go (checkDocument), and is still
+     * the one waiting once they have. That drawing is then no longer wanted:
+     * its database ends at once (supersede), it hands nothing on, gives the
+     * node no outcome, and the maps it drew go as it ends. A document the
+     * checks refuse waits its turn: the drawing under way draws to its end,
+     * and the refusal shows beside its maps.
+     *
      * A drawing a run reaches the node during (the map drawing new rows on
-     * its own when its Play's browser part comes) is no longer wanted: its
-     * database ends at once (supersede), and it gives the node no outcome
-     * and hands nothing on. The drawing the run's document starts once it
+     * its own when its Play's browser part comes) gives the node no outcome
+     * (setOutputFromOutside). The drawing the run's document starts once it
      * has ended, and its hand-on, or its outcome when it hands nothing on,
-     * ends the run (setOutputFromOutside). A run that does not run the node
-     * leaves the reason it shows there: the drawing under way goes on, but
-     * gives the node no outcome, and hands on what it drew as rows that end
-     * no run (`endsNoRun`, runGrammar's `handOnRun`), so neither ends the
-     * run or is reported to it.
+     * ends the run. A run that ends before its document reaches the node
+     * (the widgets pass refuses it, or the run is stopped), or that does not
+     * run the node, leaves the reason it shows there: the drawing under way
+     * draws to its end, gives the node no outcome, and hands on what it drew
+     * as rows that end no run (`endsNoRun`, runGrammar's `handOnRun`), so
+     * neither ends the run or is reported to it.
      */
     const drawGrammar = async (specString: string, preview = false): Promise<void> => {
         // A node that has left the page starts no run: a draw asked for as
@@ -2210,13 +2298,24 @@ export const useAutkGrammarBehavior = (
             // document the node last drew, older than the run's, and the run
             // draws the edits too.
             const queued = pendingSpecRef.current;
-            pendingSpecRef.current = preview && queued && !queued.preview
+            const pending = preview && queued && !queued.preview
                 ? queued
                 : { spec: text, preview: preview && (queued?.preview ?? true) };
-            // The drawing under way is no longer wanted when a run comes after
-            // it, or when it is a redraw itself (supersede).
+            pendingSpecRef.current = pending;
+            // The drawing under way is no longer wanted when a run's document
+            // waits behind it, or a redraw's behind a redraw, that will draw
+            // in its place: one that passes the checks the run makes before
+            // it lets the node's last maps go (checkDocument), and is still
+            // the one waiting once they have, this very entry, which a redraw
+            // meeting a run's leaves in place (supersede). One they refuse,
+            // or whose check throws, leaves the drawing under way to draw to
+            // its end.
             const underWay = drawingRef.current;
-            if (underWay && (!pendingSpecRef.current.preview || underWay.preview)) supersede(underWay);
+            if (underWay && (!pending.preview || underWay.preview)) {
+                void checkDocument(pending.spec).then((checked) => {
+                    if (!checked.refusal && !checked.failed && pendingSpecRef.current === pending) supersede(underWay);
+                });
+            }
             return;
         }
         lastSpecRef.current = text;
@@ -2227,6 +2326,7 @@ export const useAutkGrammarBehavior = (
         // This drawing, as a run that reaches the node sees it.
         const drawing: Drawing = {
             trigger: triggerSeenRef.current, overtaken: false, preview, cancel: new AbortController(), cancelled: false,
+            letLastGo: false,
         };
         drawingRef.current = drawing;
         // The run as the provenance drawer lists it, once, as it ends (#860). A
@@ -2247,11 +2347,12 @@ export const useAutkGrammarBehavior = (
             if (leftPage() || drawing.cancelled || drawing.cancel.signal.aborted) return;
             if (o.code === 'success' || o.code === 'error') settled = true;
             if (preview) return;
-            // Nor does a drawing a run reached the node during: a run that
-            // runs the node stopped it (above), and one that does not shows
-            // why on the node, which an outcome would replace. The drawing a
-            // run asked for gives the node its outcome, and is the one its
-            // runs list.
+            // Nor does a drawing a run reached the node during: the drawing
+            // that run's document starts gives the node its outcome, and is
+            // the one its runs list, and a run that ends without one (its
+            // document refused or stopped before it reached the node, or a
+            // run that does not run the node) shows why on the node, which an
+            // outcome would replace.
             if (drawing.overtaken) return;
             if (o.code === 'error' && marksNodeErrored) markNodeErrored?.(data.nodeId);
             nodeState.setOutput(o);
@@ -2273,8 +2374,15 @@ export const useAutkGrammarBehavior = (
             });
             // A drawing a newer run of the node replaced says nothing, and is
             // listed, whatever it had done by then, with what it read, and
-            // that as what it returned (recordRun).
-            if (drawing.cancelled || drawing.cancel.signal.aborted) listRun('replaced');
+            // that as what it returned (recordRun). What it let go of the
+            // node's last drawing as it started, it lets go of its own as it
+            // ends, however it ended: the maps it drew, if any, and what the
+            // node's body shows, so no map of a drawing no longer wanted
+            // stays, whatever is drawn next.
+            if (drawing.cancelled || drawing.cancel.signal.aborted) {
+                listRun('replaced');
+                if (drawing.letLastGo && !leftPage()) letLastDrawingGo(keepsView || editFedRef.current);
+            }
         } finally {
             runningRef.current = false;
             if (drawingRef.current === drawing) drawingRef.current = null;

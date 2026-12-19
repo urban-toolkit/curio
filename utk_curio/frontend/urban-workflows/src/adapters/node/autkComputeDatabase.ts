@@ -188,8 +188,9 @@ export async function computeOnADatabase(
         failures.push(computeFailure(what, e));
         return layers;
     };
-    // The step on the database, which fails as soon as its DuckDB-Wasm worker
-    // fails, in the words of its `error` event, rather than wait for ever, and
+    // The step on the database, which fails once its DuckDB-Wasm worker
+    // fails, in the words of its `error` event, at once when the worker owed
+    // it an answer, else at its next request, rather than wait for ever, and
     // ends the database at once when the step's run is gone (autkDbClose
     // `whileItsWorkerLives`).
     const computeAndRead = async (): Promise<Layer[]> => {

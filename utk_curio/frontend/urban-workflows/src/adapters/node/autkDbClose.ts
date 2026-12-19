@@ -25,8 +25,7 @@ export const MOST_AUTK_DBS = 4;
  * How long a database may be held before it counts against `MOST_AUTK_DBS`
  * no more, in milliseconds: five minutes, longer than the 3 minutes the e2e
  * test of the Lower Manhattan park shade dataflow gives each of its nodes. A
- * run that holds its database longer waits on something else, or is stuck,
- * and keeps no other run waiting for ever.
+ * database held longer counts against `MOST_AUTK_DBS_AT_ALL` alone.
  */
 export const AUTK_DB_HELD_LIMIT_MS = 300_000;
 
@@ -359,10 +358,11 @@ function whileItLasts<T>(
 }
 
 /**
- * *work*, an await on *database*, a database `newAutkDb` made, which fails as
- * soon as the database's DuckDB-Wasm worker fails, in the words of its
- * `error` event, rather than go on with nothing or wait for ever: a
- * DuckDB-Wasm worker that failed answers nothing it is asked from then on.
+ * *work*, an await on *database*, a database `newAutkDb` made, which fails
+ * once the database's DuckDB-Wasm worker fails, in the words of its `error`
+ * event, at once when the worker owed it an answer, else at its next
+ * request, rather than go on with nothing or wait for ever: a DuckDB-Wasm
+ * worker that failed answers nothing it is asked from then on.
  * When *signal*, the run's, aborts, the database ends at once, and *work*
  * fails with `RunCancelled` once it has settled (`whileItLasts`).
  */
@@ -631,9 +631,10 @@ export type RunDatabase = {
      */
     handedTo<A extends DataAdapter>(adapter: A): A;
     /**
-     * *work*, an await of the run on its database, which fails as soon as the
+     * *work*, an await of the run on its database, which fails once the
      * DuckDB-Wasm worker of the database the run made fails, in the words of
-     * its `error` event (`whileItsWorkerLives`): of a database made while
+     * its `error` event, at once when the worker owed it an answer, else at
+     * its next request (`whileItsWorkerLives`): of a database made while
      * *work* runs too. When the run's signal aborts, the run closes its
      * database at once, and *work* fails with `RunCancelled` once it has
      * settled.
