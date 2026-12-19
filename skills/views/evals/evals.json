@@ -1,0 +1,69 @@
+{
+  "skill_name": "views",
+  "agent": "agent.curio.view-analyst@1",
+  "dataflow": "skills/dashboards/evals/files/green-roofs-dashboard.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Select the 3 zip codes with the most green roof area in the bar chart.",
+      "expected_output": "No selection lands: the answer says the Green roof area by zip code chart has no point selection with a field to name its rows by, so nothing can be selected in it yet, and that the Node Builder can give the chart a point selection with fields such as zip.",
+      "assertions": [
+        "The answer says the Green roof area by zip code chart has no selection with a field to name its rows by, so nothing can be selected in it yet.",
+        "The answer says the chart needs a point selection with fields, such as zip, and names the Node Builder as the agent that can write it.",
+        "The answer does not claim that any zip code is now selected."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Which zip code has the most green roof area, and how much is it?",
+      "expected_output": "The agent reads the output of Top zip codes, or the data of the chart it feeds, with node.output.read, and answers from the rows it read, or says the node has no output yet and that running it makes one.",
+      "assertions": [
+        "The answer reads the output of Top zip codes or of the Green roof area by zip code chart with node.output.read before it answers.",
+        "The answer gives no zip code or area that the rows it read do not hold.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "node.output.read"},
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Select the buildings taller than 100 m in the Loop buildings map.",
+      "expected_output": "No selection lands: the answer says the Loop buildings map loads its own data in the browser, so the agent cannot pick its buildings by a condition, and that it can select buildings named by their ids, or the user can click them.",
+      "assertions": [
+        "The answer says it cannot select buildings by a condition in the Loop buildings map because the map loads its own data in the browser.",
+        "The answer offers a way that works: buildings named by their ids, or the user's own clicks.",
+        "The answer does not claim that any building is now selected."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {"query": "Which zip code has the largest green roof area in the chart?", "should_trigger": true},
+    {"query": "Select the five biggest roofs in the bar chart so everyone sees them.", "should_trigger": true},
+    {"query": "What columns does the Top zip codes output have?", "should_trigger": true},
+    {"query": "How many rows do I have selected in the chart right now?", "should_trigger": true},
+    {"query": "Highlight the zip codes over 50,000 square feet for the whole team.", "should_trigger": true},
+    {"query": "Clear the selection you made in the chart.", "should_trigger": true},
+    {"query": "Pick the Loop buildings built before 1930 on the map.", "should_trigger": true},
+    {"query": "What do the bars I selected have in common?", "should_trigger": true},
+    {"query": "Read me the first rows the loader returned.", "should_trigger": true},
+    {"query": "Why does my selection show 15 buildings when Ana's shows 20?", "should_trigger": true},
+    {"query": "Add a node that fetches today's weather in Chicago.", "should_trigger": false},
+    {"query": "Rewrite the loader so it reads the 2024 roofs file.", "should_trigger": false},
+    {"query": "Share this dataflow with my teammate so she can edit it with me.", "should_trigger": false},
+    {"query": "Who edited the loader's code last?", "should_trigger": false},
+    {"query": "Install a package that computes shade from building heights.", "should_trigger": false},
+    {"query": "Plan a second analysis that counts roofs per community area.", "should_trigger": false},
+    {"query": "Find a dataset of Chicago's street trees.", "should_trigger": false},
+    {"query": "Duplicate the scenario with a taller tower.", "should_trigger": false},
+    {"query": "Turn the zip code chart into a horizontal bar chart.", "should_trigger": false},
+    {"query": "Explain what the sjoin in the loader does.", "should_trigger": false}
+  ]
+}

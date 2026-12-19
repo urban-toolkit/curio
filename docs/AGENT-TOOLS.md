@@ -14,9 +14,9 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 
 | Tool | In an agent's details | What it does | Kind | Used by |
 |---|---|---|---|---|
-| `dataflow.read` | Read the dataflow | Reads the dataflow: its nodes, their connections, each node's last run and the scenarios, with the nodes' code left out unless the agent asks for it | Reads | Researcher, Node Builder, Dataset Finder, Dataflow Builder |
-| `node.read` | Read a node | Reads one node whole, its code included | Reads | Researcher, Node Builder, Dataflow Builder |
-| `node.runtime.read` | Read a node's last run | Reads how a node's last run ended: its status, the end of its error and of what it printed, and whether its code changed since | Reads | Researcher, Node Builder, Dataflow Builder |
+| `dataflow.read` | Read the dataflow | Reads the dataflow: its nodes, their connections, each node's last run and the scenarios, with the nodes' code left out unless the agent asks for it | Reads | Researcher, Node Builder, Dataset Finder, Dataflow Builder, View Analyst |
+| `node.read` | Read a node | Reads one node whole, its code included | Reads | Researcher, Node Builder, Dataflow Builder, View Analyst |
+| `node.runtime.read` | Read a node's last run | Reads how a node's last run ended: its status, the end of its error and of what it printed, and whether its code changed since | Reads | Researcher, Node Builder, Dataflow Builder, View Analyst |
 | `node.history.read` | Read a node's history | Lists a node's runs and edits, newest first, as its Provenance drawer does, and reads one entry's code | Reads | Node Builder, Dataflow Builder |
 | `catalog.search` | Search the Data Catalog | Searches the datasets of your Data Catalog, each with the line node code loads it by | Reads | Node Builder, Dataset Finder |
 | `models.search` | Search the Model Catalog | Searches the models of your Model Catalog, each with the line node code loads it by | Reads | Node Builder |

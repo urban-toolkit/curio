@@ -1,0 +1,101 @@
+{
+  "id": "agent.curio.view-analyst",
+  "name": "View Analyst",
+  "category": "view",
+  "version": "1.0.0",
+  "purpose": "Look at what the dataflow made: read outputs, see charts and maps, select in them for everyone, and read, change and try the dashboard.",
+  "catalog": {
+    "listed": true,
+    "order": 8
+  },
+  "skills": [
+    "views",
+    "dashboards",
+    "widgets",
+    "selection-chips",
+    "interaction-edges",
+    "vega-lite-starter",
+    "autark"
+  ],
+  "roles": [
+    "analysis"
+  ],
+  "capabilities": [
+    {
+      "id": "view.analyze",
+      "contractVersion": "1"
+    }
+  ],
+  "prompts": {
+    "system": {
+      "path": "curio:default_preamble.md",
+      "variables": []
+    },
+    "instruction": {
+      "path": "prompts/view_analyst_instruction.md",
+      "variables": [],
+      "skills": [
+        "views"
+      ]
+    }
+  },
+  "compatibleTargets": [
+    {
+      "kind": "node",
+      "requires": []
+    },
+    {
+      "kind": "canvas",
+      "requires": []
+    }
+  ],
+  "inputs": {
+    "reads": [
+      "mission",
+      "targetContext",
+      "dataflowContext",
+      "externalSelection"
+    ],
+    "requiredConfig": []
+  },
+  "tools": [
+    {
+      "id": "dataflow.read"
+    },
+    {
+      "id": "node.read"
+    },
+    {
+      "id": "node.runtime.read"
+    },
+    {
+      "id": "node.output.read"
+    },
+    {
+      "id": "view.select"
+    },
+    {
+      "id": "dashboard.read"
+    },
+    {
+      "id": "dashboard.write"
+    },
+    {
+      "id": "dashboard.try"
+    }
+  ],
+  "runtime": {
+    "execution": "foreground",
+    "reviewPolicy": "review-before-apply"
+  },
+  "providerRequirements": {
+    "capabilities": [
+      "structured-output"
+    ]
+  },
+  "provenance": {
+    "publisher": "curio",
+    "license": "MIT",
+    "trust": "built-in"
+  }
+}

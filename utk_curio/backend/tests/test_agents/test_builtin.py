@@ -89,6 +89,7 @@ _ROSTER = {
     "agent.curio.generated-content-evaluator": (
         "evaluate_generated_content_prompt.md", ["content.quality.evaluate"],
     ),
+    "agent.curio.view-analyst": ("view_analyst_instruction.md", ["view.analyze"]),
 }
 
 #: The merged agents: each capability is a mode that runs its own instruction.
@@ -177,20 +178,20 @@ def _instructions():
 #: the only agent for a canvas target (P3).
 _CARDS = {
     "agent.curio.dataflow-builder", "agent.curio.dataset-finder", "agent.curio.node-builder",
-    "agent.curio.researcher",
+    "agent.curio.researcher", "agent.curio.view-analyst",
 }
 
 
 class TestRoster:
-    def test_seven_agents(self):
+    def test_eight_agents(self):
         # The 2 agents merged from 8 + the three composites (dev/48, dev/50,
         # dev/52) + the authored evaluator (DEC-055, dev/85/86) + the
-        # Researcher (dev/90). The chat agent, the node researcher and the
-        # notes run in the Researcher; the content builder, the connection
-        # builder and both package agents in the Node Builder.
-        assert len(builtin.list_builtin_manifests()) == 7
+        # Researcher (dev/90) + the View Analyst. The chat agent, the node
+        # researcher and the notes run in the Researcher; the content builder,
+        # the connection builder and both package agents in the Node Builder.
+        assert len(builtin.list_builtin_manifests()) == 8
 
-    def test_the_four_cards_and_the_rest_internal(self):
+    def test_the_five_cards_and_the_rest_internal(self):
         manifests = builtin.list_builtin_manifests()
         cards = {m.agent_id for m in manifests if m.catalog.listed}
         assert cards == _CARDS
@@ -261,7 +262,7 @@ class TestRoster:
         # The rest run one instruction for everything.
         single = {m.agent_id for m in manifests} - set(_MODES) - set(_CARD_MODES)
         assert single == {"agent.curio.dataset-finder", "agent.curio.dataflow-builder",
-                          "agent.curio.generated-content-evaluator"}
+                          "agent.curio.generated-content-evaluator", "agent.curio.view-analyst"}
 
     def test_a_card_with_a_mode_keeps_its_own_chat_instruction(self):
         """A card that took another agent over is a card still: its chat runs

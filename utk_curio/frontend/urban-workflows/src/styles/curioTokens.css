@@ -274,8 +274,9 @@
   /* ── Agent category palette ────────────────────────────────────────────
      One colour per *agent* category. A separate family from the node
      categories above because it is a separate taxonomy: an agent's category
-     says what the agent acts on (a node, the canvas, data, a package) or that
-     it judges rather than acts (evaluate). Those five do not map onto
+     says what the agent acts on (a node, the canvas, data, a package, what the
+     dataflow made) or that it judges rather than acts (evaluate). Those six
+     do not map onto
      data | computation | vis | package without lying about one of them.
 
      The first version of this catalog folded all five onto the node buckets to
@@ -284,12 +285,12 @@
      slate, so 16 of the 21 built-ins rendered grey or near-grey and the tile
      stopped telling you anything.
 
-     Three of the five still alias an existing colour, because the tie is
+     Three of the six still alias an existing colour, because the tie is
      honest and a colour keeping one meaning matters more than novelty: data is
      the data blue, evaluate the computation purple, package the package grey.
-     Only `node` and `canvas` are new, and they are new because nothing in the
-     existing palette means "one node" or "the whole canvas" without already
-     meaning something else.
+     Only `node`, `canvas` and `view` are new, and they are new because nothing
+     in the existing palette means "one node", "the whole canvas" or "what the
+     dataflow made" without already meaning something else.
 
      Deliberately NOT the raw accents: peach, sky, mint and amber are spoken
      for by the semantic roles below (update, published, installed, warning).
@@ -319,6 +320,12 @@
   --curio-category-agent-node-fg: #C2417B;
   --curio-category-agent-node-bg: #FBE4EF;
   --curio-category-agent-node-on-tint: #94285A;
+
+  /* Teal for an agent that works with what the dataflow made: its outputs,
+     its charts and maps, and its dashboard. */
+  --curio-category-agent-view-fg: #11796D;
+  --curio-category-agent-view-bg: #DDF2EE;
+  --curio-category-agent-view-on-tint: #0B5A51;
 
   /* ── Catalog kind palette ──────────────────────────────────────────────
      One colour per *kind* of catalog item, for the places that identify a

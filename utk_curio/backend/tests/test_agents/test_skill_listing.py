@@ -63,6 +63,8 @@ BY_KIND = {
 #: of either is handed these, after the skills of the node it is on.
 NODE_BUILDER_OWN = ["reuse-first", "data-sources"]
 RESEARCHER_OWN = ["reuse-first", "fact-checking", "research-notes"]
+#: What the View Analyst's instruction names.
+VIEW_ANALYST_OWN = ["views"]
 #: What a delegated run reads when it writes or checks a node.
 NODE_CAPABILITIES = ("node.content.generate", "content.quality.evaluate")
 
@@ -122,6 +124,20 @@ LISTING = {
     "agent.curio.generated-content-evaluator@1": {
         "content.quality.evaluate": {**{kind: skills for kind, skills in BY_KIND.items()},
                                      "curio.builtin/data-pool": []},
+    },
+    "agent.curio.view-analyst@1": {
+        "chat": [*VIEW_ANALYST_OWN, "dashboards", "widgets", "selection-chips", "interaction-edges",
+                 "vega-lite-starter", "autark"],
+        "chat, handed": VIEW_ANALYST_OWN,
+        "chat on a node": {
+            "curio.builtin/data-loading": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
+            "curio.builtin/python-computation": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
+            "curio.builtin/js-computation": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
+            "curio.builtin/vis-vega": ["widgets", "selection-chips", "vega-lite-starter", *VIEW_ANALYST_OWN],
+            "curio.builtin/autk-grammar": ["widgets", "selection-chips", "autark", *VIEW_ANALYST_OWN],
+            "curio.builtin/data-pool": ["interaction-edges", *VIEW_ANALYST_OWN],
+        },
+        "view.analyze": VIEW_ANALYST_OWN,
     },
 }
 #: An agent a user imports with no ``skills`` field, on the default preamble:
@@ -246,7 +262,7 @@ def test_every_skill_reaches_an_agent():
     from utk_curio.backend.app.agents.domain import builtin, skills
 
     shipped = [folder.name for folder in skills.shipped_folders()]
-    assert len(shipped) == 21
+    assert len(shipped) == 22
     preamble = builtin.read_page("default_preamble.md", wanted_by="the test")
     assert sorted(skill_runs.placed_in(preamble, skill_runs.shipped_skills())) == CORE
     for m in builtin.list_builtin_manifests():
@@ -299,6 +315,7 @@ def test_each_agent_names_only_skills_curio_ships_and_each_card_chat_loads_them(
     assert instructions == {
         "agent.curio.node-builder@1": NODE_BUILDER_OWN,
         "agent.curio.researcher@1": RESEARCHER_OWN,
+        "agent.curio.view-analyst@1": VIEW_ANALYST_OWN,
     }
     for m in builtin.list_builtin_manifests():
         assert "skill.read" not in [tool.id for tool in m.tools], "skill.read is granted by the catalog, not asked for"
