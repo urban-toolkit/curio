@@ -11,4 +11,4 @@ It was built with Node 26 from the tag's lockfile: `npm ci`, then autk-core's an
 
 Both of Curio's npm trees install it: the frontend's `package.json` names it as `file:vendor/autark/urban-toolkit-autk-db-5.0.0-curio.1.tgz`, and the repository's, which installs the sandbox's Node.js packages, as `file:utk_curio/frontend/urban-workflows/vendor/autark/urban-toolkit-autk-db-5.0.0-curio.1.tgz`. A pip install's launcher writes it beside the `package.json` it writes in `.curio/nodejs`. autk-grammar asks for autk-db `^5.0.0`, which the prerelease does not satisfy, so each tree's `overrides` give autk-grammar this copy too.
 
-Once Autark releases the change, Curio installs that release from npm again, and this folder goes. Until then the wheel, which carries this tarball, is over PyPI's 100 MiB file limit, and `scripts/check_dist_sizes.py` stops a release to PyPI before its upload.
+Once Autark releases the change, Curio installs that release from npm again, and this folder goes.
