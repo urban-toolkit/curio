@@ -974,6 +974,38 @@ describe('a document queued behind a drawing under way', () => {
     expect(showToast).not.toHaveBeenCalled();
   });
 
+  // One the checks pass ends the drawing under way only if it is still the
+  // one waiting once they have: here one they refuse took its place first.
+  test('guard: one the checks pass, then one they refuse in the same tick, let the drawing under way draw to its end, and its maps stay beside the refusal', async () => {
+    let release = () => {};
+    heldDraws.until = new Promise<void>((resolve) => { release = resolve; });
+    const node = mountAutkNode('map-1');
+    const first = await node.start({ map: MAP });
+    try {
+      await waitFor(() => expect(grammarRuns).toHaveLength(1));
+      // Both reach the node in one tick, so the check of the first, which
+      // awaits the page's answer on WebGPU, has not ended when the second
+      // takes its place.
+      await node.queueInOneTick({ map: MAP }, NOT_JSON);
+      await act(async () => { await settle(); });
+      // The drawing under way still has its database.
+      expect(ended()).toEqual([0]);
+    } finally {
+      release();
+      await act(async () => { await first.ended; });
+    }
+    // The one the checks pass never drew, and the drawing under way drew to
+    // its end: its grammar, and with it its maps, stayed, and so did their pane.
+    expect(AutkGrammar).toHaveBeenCalledTimes(1);
+    expect(ended()).toEqual([1]);
+    expect(grammarRuns[0].destroy).not.toHaveBeenCalled();
+    expect(document.getElementById(viewElementId('map-1', 'map', 0))).not.toBeNull();
+    const codes = node.outputs().map((output) => output?.code);
+    expect(codes.filter((code) => code === 'success')).toHaveLength(1);
+    expect(node.lastOutput()).toEqual({ code: 'error', content: 'Invalid JSON grammar spec.' });
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
   test("repro: one whose views autk-grammar refuses lets the drawing under way draw to its end, and its maps stay beside the refusal", async () => {
     const problem = autkViewProblem(TWINS);
     expect(problem).not.toBeNull();

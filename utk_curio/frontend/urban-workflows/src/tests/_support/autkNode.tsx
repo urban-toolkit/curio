@@ -25,6 +25,14 @@ export type MountedAutkNode = {
    * any, have ended.
    */
   start: (spec: object | string) => Promise<{ ended: Promise<void> }>;
+  /**
+   * Run each of *specs*, a document or its text as written, while a drawing
+   * of the node is under way, which each then waits behind: in their order
+   * and in one tick, so no check of one can have ended when the next reaches
+   * the node. Waits only for them to reach it: the drawing under way's
+   * *ended* settles once the run queued behind it has ended.
+   */
+  queueInOneTick: (...specs: Array<object | string>) => Promise<void>;
   lastOutput: () => any;
   /** Every output the node was given, in order. */
   outputs: () => any[];
@@ -100,6 +108,13 @@ export function mountAutkNode(
       let ended: Promise<void> = Promise.resolve();
       await act(async () => { ended = apply(textOf(spec)); });
       return { ended };
+    },
+    queueInOneTick: async (...specs) => {
+      // One call after another, in one synchronous run of this callback: no
+      // promise callback runs between them, a check's among them.
+      await act(async () => {
+        for (const spec of specs) void apply(textOf(spec));
+      });
     },
     lastOutput: () => setOutput.mock.calls[setOutput.mock.calls.length - 1]?.[0],
     outputs: () => setOutput.mock.calls.map(([output]) => output),
