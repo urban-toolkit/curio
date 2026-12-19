@@ -24,7 +24,7 @@ from utk_curio.backend.app.packages.application import (
     templates as packages_templates,
 )
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
-from utk_curio.backend.app.packages.application.resolution import resolve_for_project_unlocked
+from utk_curio.backend.app.packages.application.resolution import resolve_for_project_unlocked, resolve_manifests
 from utk_curio.backend.app.packages.application.seeding import BUILTIN_PACKAGE_ID
 
 #: At most this many characters of functions, as JSON, in one
@@ -57,9 +57,9 @@ def agent_catalog_overview(user_key: str, project_id: str | None, *, editor_key:
     actually enlist.
 
     *editor_key* is the store of an editor the dataflow's owner, *user_key*,
-    invited, for his run: the store half is then his store and the packages
-    of hers the lockfile names, which his runs read from her store, her copy
-    winning; her other packages are not listed.
+    invited, for his run: the store half is then what his runs can use
+    (``project_packages.RunsPackages``), his store and the packages of hers
+    the dataflow uses, her copy winning; her other packages are not listed.
     """
     lockfile: set[str] = set()
     if project_id:
@@ -68,10 +68,7 @@ def agent_catalog_overview(user_key: str, project_id: str | None, *, editor_key:
         except Exception:  # noqa: BLE001 — an unreadable project reads as empty
             lockfile = set()
     catalog = _catalog_manifests()  # committed catalog, not the store: outside
-    store = packages_store_reads._locked_store_index(user_key)
-    if editor_key is not None:
-        hers = {dir_name: manifest for dir_name, manifest in store.items() if dir_name in lockfile}
-        store = {**packages_store_reads._locked_store_index(editor_key), **hers}
+    store = packages_project_packages.RunsPackages(user_key, project_id, editor_key).index()
     return _agent_catalog_overview_unlocked(lockfile, store, catalog)
 
 
@@ -103,7 +100,7 @@ def _agent_catalog_overview_unlocked(
     return rows
 
 
-def template_landscape(user_key: str, project_id: str) -> dict:
+def template_landscape(user_key: str, project_id: str, *, editor_key: str | None = None) -> dict:
     """Everything an agent needs to know about what already exists, from ONE
     walk of the package store (memo dev/99 R2).
 
@@ -127,11 +124,16 @@ def template_landscape(user_key: str, project_id: str) -> dict:
     (`ADR-AG-007` keeps package knowledge here). It calls the unlocked cores
     directly, never the public readers, so the non-reentrant seed lock can be
     acquired exactly once on every path.
+
+    *editor_key* is the store of an editor the dataflow's owner, *user_key*,
+    invited, for his run: the snapshot is then what his runs can use
+    (``project_packages.RunsPackages``), one walk of his store and one of
+    hers, each under its own lock, one after the other.
     """
     # Non-store I/O first, so the lock covers only the store snapshot (§3.3).
     wanted = packages_project_packages._lockfile_or_empty(user_key, project_id)
     catalog = _catalog_manifests()
-    store = packages_store_reads._locked_store_index(user_key)
+    store = packages_project_packages.RunsPackages(user_key, project_id, editor_key).index()
     report = packages_templates._available_templates_report_unlocked(wanted, store)
     return {
         "available": report["templates"],
@@ -183,7 +185,9 @@ def _bounded_functions(rows: list[dict], budget: list[int]) -> tuple[list[dict],
     return kept, left_out
 
 
-def agent_resolve_report(user_key: str, dir_names: list[str]) -> dict:
+def agent_resolve_report(
+    user_key: str, dir_names: list[str], *, project_id: str | None = None, editor_key: str | None = None,
+) -> dict:
     """Deps/permissions per requested package + a conflict probe (dev/84).
 
     Mirrors the catalog UI's pre-install probe: the requested packages resolve
@@ -197,7 +201,16 @@ def agent_resolve_report(user_key: str, dir_names: list[str]) -> dict:
     (``packageDeps``) and the public functions its modules define
     (``functions``), read from the account's copy, else the catalog's, at most
     :data:`RESOLVE_FUNCTIONS_MAX_CHARS` of them in one report.
+
+    *editor_key* is the store of an editor the owner of the dataflow
+    *project_id*, *user_key*, invited, for his run: the store is then what his
+    runs can use (``project_packages.RunsPackages``), each package's functions
+    read from the copy his runs read (:func:`_runs_resolve_report`), and a
+    package of hers the dataflow does not use is unknown.
     """
+    runs = packages_project_packages.RunsPackages(user_key, project_id, editor_key)
+    if runs.editor:
+        return _runs_resolve_report(runs, dir_names)
     # The committed catalog is not package-store data: read it before the
     # lock (memo dev/99 §3.3). Then ONE acquisition covers the installed set,
     # the resolver's two store reads and the per-package manifests — the
@@ -206,47 +219,93 @@ def agent_resolve_report(user_key: str, dir_names: list[str]) -> dict:
     with package_seed_lock(user_key, shared=True):
         store = packages_store_reads._store_index(user_key)
         installed = set(store)
-        unknown = [dn for dn in dir_names if dn not in installed and dn not in catalog]
-        if unknown:
-            raise PackageServiceError(
-                f"unknown package(s): {', '.join(sorted(unknown))}", 404,
-            )
-        try:
-            needed = required_packages(dir_names, packages_dependencies.readable(store), catalog)
-            probe = sorted(set(needed) | installed)
+
+        def resolve(probe: list[str]):
             overrides = {
                 dn: packages_catalog_dir.catalog_root() / dn for dn in probe if dn not in installed and dn in catalog
             }
-            result = resolve_for_project_unlocked(user_key, probe, overrides=overrides)
-        except ResolverError as exc:
-            raise PackageServiceError(str(exc), 400) from exc
+            return resolve_for_project_unlocked(user_key, probe, overrides=overrides)
 
-        def _manifest_for(dir_name: str) -> "PackageManifest | None":
-            if dir_name in store:
-                manifest = store[dir_name]
-                return None if isinstance(manifest, Exception) else manifest
-            return catalog.get(dir_name)
-
-        budget = [RESOLVE_FUNCTIONS_MAX_CHARS]
-        packages: list[dict] = []
-        for dir_name in dir_names:
-            manifest = _manifest_for(dir_name)
-            if manifest is None:
-                continue
+        def functions_of(dir_name: str, manifest) -> list[dict]:
             root = package_dir(user_key, dir_name) if dir_name in store else packages_catalog_dir.catalog_root() / dir_name
-            functions, left_out = _bounded_functions(packages_function_nodes.module_functions(root, manifest), budget)
-            packages.append(
-                {
-                    "dirName": dir_name,
-                    "name": manifest.name,
-                    "permissions": list(manifest.permissions),
-                    "pythonDeps": dict(manifest.python_deps),
-                    "jsDeps": dict(manifest.js_deps),
-                    "packageDeps": dict(manifest.package_deps),
-                    "functions": functions,
-                    **({"functionsLeftOut": left_out} if left_out else {}),
-                }
-            )
+            return packages_function_nodes.module_functions(root, manifest)
+
+        return _resolve_report(dir_names, store, catalog, resolve, functions_of)
+
+
+def _runs_resolve_report(runs, dir_names: list[str]) -> dict:
+    """:func:`agent_resolve_report` for an editor's run, *runs*
+    (``project_packages.RunsPackages``): over what his runs can use, each
+    store walked under its own lock, one after the other, resolved from those
+    manifests (``resolution.resolve_manifests``), and each package's functions
+    read under the lock of the store whose copy his runs read, else from the
+    catalog's copy."""
+    catalog = _catalog_manifests()
+    store = runs.index()
+
+    def resolve(probe: list[str]):
+        manifests = {}
+        for dir_name in probe:
+            manifest = store[dir_name] if dir_name in store else catalog[dir_name]
+            if isinstance(manifest, Exception):
+                raise ResolverError(f"package {dir_name} is malformed: {manifest}")
+            manifests[dir_name] = manifest
+        return resolve_manifests(probe, manifests)
+
+    def functions_of(dir_name: str, manifest) -> list[dict]:
+        store_key = runs.store_of(dir_name)
+        if store_key is None:
+            return packages_function_nodes.module_functions(packages_catalog_dir.catalog_root() / dir_name, manifest)
+        with package_seed_lock(store_key, shared=True):
+            return packages_function_nodes.module_functions(package_dir(store_key, dir_name), manifest)
+
+    return _resolve_report(dir_names, store, catalog, resolve, functions_of)
+
+
+def _resolve_report(dir_names: list[str], store: dict, catalog: dict, resolve, functions_of) -> dict:
+    """The report :func:`agent_resolve_report` gives over the store snapshot
+    *store* (``dirName -> manifest``, or the exception that stopped it being
+    read) and the catalog's manifests *catalog*: *resolve* resolves the
+    probe's dirNames (a ``ResolveResult``), and *functions_of* reads one
+    package's functions (``function_nodes.module_functions``), each under the
+    lock its caller holds or takes."""
+    installed = set(store)
+    unknown = [dn for dn in dir_names if dn not in installed and dn not in catalog]
+    if unknown:
+        raise PackageServiceError(
+            f"unknown package(s): {', '.join(sorted(unknown))}", 404,
+        )
+    try:
+        needed = required_packages(dir_names, packages_dependencies.readable(store), catalog)
+        result = resolve(sorted(set(needed) | installed))
+    except ResolverError as exc:
+        raise PackageServiceError(str(exc), 400) from exc
+
+    def _manifest_for(dir_name: str) -> "PackageManifest | None":
+        if dir_name in store:
+            manifest = store[dir_name]
+            return None if isinstance(manifest, Exception) else manifest
+        return catalog.get(dir_name)
+
+    budget = [RESOLVE_FUNCTIONS_MAX_CHARS]
+    packages: list[dict] = []
+    for dir_name in dir_names:
+        manifest = _manifest_for(dir_name)
+        if manifest is None:
+            continue
+        functions, left_out = _bounded_functions(functions_of(dir_name, manifest), budget)
+        packages.append(
+            {
+                "dirName": dir_name,
+                "name": manifest.name,
+                "permissions": list(manifest.permissions),
+                "pythonDeps": dict(manifest.python_deps),
+                "jsDeps": dict(manifest.js_deps),
+                "packageDeps": dict(manifest.package_deps),
+                "functions": functions,
+                **({"functionsLeftOut": left_out} if left_out else {}),
+            }
+        )
     return {
         "packages": packages,
         "conflicts": [

@@ -8,6 +8,7 @@ every caller, and import order between siblings cannot matter.
 
 from __future__ import annotations
 
+import logging
 from typing import Callable, Iterable
 
 from utk_curio.backend.app.collaboration import dataflow_docs, owner_calls, owner_uses
@@ -21,6 +22,7 @@ from utk_curio.backend.app.packages.domain.spec_packages import (
     set_project_packages,
 )
 from utk_curio.backend.app.packages.application import (
+    model_packages as packages_model_packages,
     prune as packages_prune,
     store_install as packages_store_install,
     store_reads as packages_store_reads,
@@ -28,6 +30,8 @@ from utk_curio.backend.app.packages.application import (
 from utk_curio.backend.app.packages.repositories import defaults as defaults_io
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
 from utk_curio.backend.app.packages.application.seeding import BUILTIN_PACKAGE_ID
+
+log = logging.getLogger(__name__)
 
 
 class OwnersPackages:
@@ -63,6 +67,95 @@ class OwnersPackages:
     def uses(self, dir_name: str | None) -> bool:
         """Whether the dataflow uses the package *dir_name*."""
         return dir_name is not None and dir_name in self.used
+
+
+class RunsPackages:
+    """What a run of the dataflow *project_id*, which the account *store_key*
+    stores, can use of the packages and models of a store, as the agents'
+    reads list it: the listings, the code check and the resolution of a run's
+    agents read it here, so they agree with what the run loads.
+
+    The owner's own run uses her store, read as before. A run of an editor
+    she invited, whose store is *editor_key*, uses the packages and models of
+    hers the dataflow uses (:class:`OwnersPackages`), from her store, her copy
+    in place of his, and his own, from his, as his runs read them
+    (``python_modules.modules_for_node``, ``model_packages.resolve_model_dirs``):
+    nothing else of hers. The packages Curio ships are listed beside either,
+    as for any account (``agent_reads``).
+
+    The run is the owner's when *editor_key* is None or her own key, and
+    outside a dataflow."""
+
+    def __init__(self, store_key: str, project_id: str | None = None, editor_key: str | None = None):
+        self.store_key = store_key
+        self.project_id = project_id
+        self.editor_key = editor_key if project_id and editor_key and editor_key != store_key else None
+        self._used: frozenset[str] | None = None
+        self._index: dict[str, object] | None = None
+        self._stores: dict[str, str] = {}
+
+    @property
+    def editor(self) -> bool:
+        """Whether the run is an editor's."""
+        return self.editor_key is not None
+
+    def _hers(self) -> frozenset[str]:
+        """The dirNames of the owner's packages the dataflow uses, for an
+        editor's run; none when they cannot be read, as his runs then read
+        nothing of hers."""
+        if self._used is None:
+            try:
+                self._used = OwnersPackages(self.store_key, self.project_id).used
+            except Exception as exc:  # noqa: BLE001 - his runs read nothing of hers then either
+                log.warning("Could not read what dataflow %s uses of its owner's packages: %s", self.project_id, exc)
+                self._used = frozenset()
+        return self._used
+
+    def index(self) -> dict[str, object]:
+        """``dirName -> manifest``, or the exception that stopped it being
+        read (``store_reads._store_index``), of each package the run can use
+        from a store: for the owner's run her store, in one locked walk; for
+        an editor's, his store and the packages of hers the dataflow uses,
+        each store walked under its own lock, one after the other, since the
+        seed lock is a leaf."""
+        if self._index is None:
+            if not self.editor:
+                self._index = packages_store_reads._locked_store_index(self.store_key)
+            else:
+                used = self._hers()
+                his = packages_store_reads._locked_store_index(self.editor_key)
+                hers = {
+                    dir_name: manifest
+                    for dir_name, manifest in packages_store_reads._locked_store_index(self.store_key).items()
+                    if dir_name in used
+                } if used else {}
+                self._stores = {**dict.fromkeys(his, self.editor_key), **dict.fromkeys(hers, self.store_key)}
+                self._index = {**his, **hers}
+        return self._index
+
+    def store_of(self, dir_name: str) -> str | None:
+        """The store whose copy of *dir_name* :meth:`index` holds, or None
+        for a package it does not hold."""
+        if dir_name not in self.index():
+            return None
+        return self._stores.get(dir_name, self.store_key)
+
+    def models(self) -> list:
+        """The model packages the run loads (``model_packages.ListedModelPackage``):
+        for the owner's run those her store holds; for an editor's, those of
+        hers the dataflow uses, then his own, a folder both hold listed once,
+        as hers."""
+        if not self.editor:
+            return packages_model_packages.held_model_packages(self.store_key)
+        used = self._hers()
+        hers = [
+            held for held in packages_model_packages.held_model_packages(self.store_key) if held.folder.name in used
+        ] if used else []
+        named = {held.folder.name for held in hers}
+        return hers + [
+            held for held in packages_model_packages.held_model_packages(self.editor_key)
+            if held.folder.name not in named
+        ]
 
 
 def get_project_lockfile(user_key: str, project_id: str) -> set[str]:

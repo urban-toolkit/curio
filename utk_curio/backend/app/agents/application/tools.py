@@ -40,6 +40,7 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import Iterable
 
+from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application.turns import examples as worked_examples
 from utk_curio.backend.app.agents.domain import (
     agent_text,
@@ -1075,45 +1076,13 @@ def _models_search_rows(user_key: str, params: dict, *, project_id: str | None =
     ]
 
 
-def _editors_store(user_key: str, project_id: str | None, reader=None) -> str | None:
-    """The store of the editor a run of the dataflow *project_id*, which
-    *user_key* stores, is for, when an editor its owner invited asked for it
-    (``askers.editor``; *reader* is the asker a job names): his own, whose
-    packages and models his runs use beside the dataflow's. None for the
-    owner's own run, and outside a dataflow."""
-    from utk_curio.backend.app.agents.application import askers as agents_askers
-
-    if not project_id or not agents_askers.editor(user_key, reader):
-        return None
-    return agents_askers.keys_account(user_key, reader)
-
-
-def _runs_models(user_key: str, project_id: str | None, reader=None) -> list:
-    """The model packages a run of the dataflow *project_id* loads: those in
-    *user_key*'s store for its owner's run. For an editor's run
-    (:func:`_editors_store`), the dataflow's, from its owner's store, as the
-    block of a run that writes code lists them
-    (``dataflow_block.dataflow_models``), then the editor's own, a folder
-    both hold listed once, as the dataflow's."""
-    from utk_curio.backend.app.agents.application import dataflow_block
-    from utk_curio.backend.app.packages import service as packages
-
-    editors = _editors_store(user_key, project_id, reader)
-    if editors is None:
-        return packages.held_model_packages(user_key)
-    try:
-        held = list(dataflow_block.dataflow_models(user_key, project_id))
-    except Exception:  # noqa: BLE001 - an unreadable lockfile lists none of the dataflow's models
-        held = []
-    named = {item.folder.name for item in held}
-    return held + [item for item in packages.held_model_packages(editors) if item.folder.name not in named]
-
-
 def _models_search_all(user_key: str, params: dict, *, project_id: str | None = None, reader=None) -> list[dict]:
     """Every row ``models.search`` matches: the model packages a run of the
-    dataflow loads (:func:`_runs_models`), the only models its node code runs,
-    each with the line that loads it, and its labels up to
-    ``_MODEL_LABELS_MAX``, with ``labelsElided`` when it has more.
+    dataflow loads (``packages.RunsPackages``; for an invited editor's run,
+    ``askers.editors_store``, *reader* the asker a job names), the only
+    models its node code runs, each with the line that loads it, and its
+    labels up to ``_MODEL_LABELS_MAX``, with ``labelsElided`` when it has
+    more.
 
     A thin wrapper over the packages domain (`ADR-AG-007`), which owns the
     listing and the loader line.
@@ -1123,7 +1092,8 @@ def _models_search_all(user_key: str, params: dict, *, project_id: str | None = 
     query = params.get("q")
     needle = query.strip()[:_CATALOG_PARAM_MAX_CHARS].lower() if isinstance(query, str) and query.strip() else ""
     rows = []
-    for held in _runs_models(user_key, project_id, reader):
+    runs = packages.RunsPackages(user_key, project_id, agents_askers.editors_store(user_key, reader))
+    for held in runs.models():
         manifest, block = held.manifest, held.manifest.model
         publisher = block.publisher or manifest.publisher
         haystack = " ".join([manifest.name, manifest.package_id, manifest.description, publisher]).lower()
@@ -1177,12 +1147,12 @@ def _packages_catalog_rows(user_key: str, project_id: str, params: dict, reader=
     """Every package row the dev/84 read tool matches, each description
     bounded; the tool shows the first ``_PACKAGES_CATALOG_MAX_ROWS``. A thin
     wrapper over the packages domain's agent overview (`ADR-AG-007`: one
-    truth, owned there), for an editor's run over his store
-    (:func:`_editors_store`)."""
+    truth, owned there), for an invited editor's run over what his runs can
+    use (``askers.editors_store``, *reader* the asker a job names)."""
     from utk_curio.backend.app.packages import service as packages_services
 
     rows = packages_services.agent_catalog_overview(
-        user_key, project_id, editor_key=_editors_store(user_key, project_id, reader),
+        user_key, project_id, editor_key=agents_askers.editors_store(user_key, reader),
     )
     query = params.get("q")
     if isinstance(query, str) and query.strip():
@@ -1194,8 +1164,12 @@ def _packages_catalog_rows(user_key: str, project_id: str, params: dict, reader=
     return [{**r, "description": r["description"][:_PACKAGES_DESC_MAX_CHARS]} for r in rows]
 
 
-def _execute_packages_resolve(user_key: str, params: dict) -> tuple[str, str]:
-    """The dev/84 identify surface: real resolver output, never invented."""
+def _execute_packages_resolve(
+    user_key: str, params: dict, project_id: str | None = None, reader=None,
+) -> tuple[str, str]:
+    """The dev/84 identify surface: real resolver output, never invented. For
+    an invited editor's run (``askers.editors_store``, *reader* the asker a
+    job names), over what his runs can use."""
     from utk_curio.backend.app.packages import service as packages_services
 
     dir_names = params.get("dirNames")
@@ -1205,7 +1179,9 @@ def _execute_packages_resolve(user_key: str, params: dict) -> tuple[str, str]:
         return "error", agent_text.message("tools.dir-names-invalid")
     cleaned = [d.strip() for d in dir_names[:_PACKAGES_RESOLVE_MAX_DIRNAMES]]
     try:
-        report = packages_services.agent_resolve_report(user_key, cleaned)
+        report = packages_services.agent_resolve_report(
+            user_key, cleaned, project_id=project_id, editor_key=agents_askers.editors_store(user_key, reader),
+        )
     except packages_services.PackageServiceError as exc:
         return "error", str(exc)
     return "ok", _truncate(json.dumps(report, ensure_ascii=False))
@@ -1792,7 +1768,7 @@ def execute_read_tool(
             rows = _packages_catalog_rows(user_key, project_id, params, reader=reader)
             return "ok", _truncate(json.dumps(_cut("packages", rows, _PACKAGES_CATALOG_MAX_ROWS), ensure_ascii=False))
         if tool_id == "packages.resolve":
-            return _execute_packages_resolve(user_key, params)
+            return _execute_packages_resolve(user_key, params, project_id, reader)
         if tool_id == "scenarios.search":
             return _execute_scenarios_search(project_id, params)
         spec = dataflow_docs.read(user_key, project_id)

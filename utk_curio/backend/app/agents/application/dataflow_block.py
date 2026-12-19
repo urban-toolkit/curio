@@ -8,8 +8,10 @@ Tools panel and a node's run read it:
 
 - the datasets: the Data Catalog's rows installed in the dataflow, its
   "Datasets in project", each with the line the catalog gives it;
-- the models: the model packages the dataflow's lockfile names that the
-  account holds, its "Models in project", each with its loader line;
+- the models: the model packages the dataflow's lockfile names that the run
+  of whoever asked loads, its "Models in project", each with its loader line
+  (an invited editor's run loads those of the owner's the dataflow uses and
+  his own, ``packages.RunsPackages``);
 - the keys: the Node code keys of whoever asked for the run, by name, from
   API Settings: an invited editor's own, never the dataflow owner's
   (``askers.keys_account``);
@@ -129,31 +131,24 @@ def read_datasets(project_id: str, user=None) -> tuple[block.Dataset, ...]:
     return datasets_in((listing or {}).get("items"), listed)
 
 
-def dataflow_models(user_key: str, project_id: str) -> list:
-    """The model packages the dataflow's lockfile names that the account
-    *user_key* stores, the dataflow's owner, holds (``ListedModelPackage``):
-    its "Models in project", which the block lists, and which an invited
-    editor's models.search lists before his own. Raises what an unreadable
-    lockfile or store raises."""
-    from utk_curio.backend.app.packages import service as packages_services
-
-    lockfile = packages_services.get_project_lockfile(user_key, project_id)
-    return [held for held in packages_services.held_model_packages(user_key) if held.folder.name in lockfile]
-
-
-def _models(user_key: str, project_id: str) -> tuple[block.Model, ...]:
-    """The dataflow's models (:func:`dataflow_models`), each with its loader line."""
+def _models(user_key: str, project_id: str, keys: str) -> tuple[block.Model, ...]:
+    """The dataflow's models, its "Models in project": the model packages its
+    lockfile names that the run loads, for the run of whoever asked, whose
+    storage key is *keys* (``packages.RunsPackages``: for the owner's run
+    those her account holds, for an invited editor's those of hers the
+    dataflow uses and his own), each with its loader line."""
     from utk_curio.backend.app.packages import service as packages_services
 
     try:
-        held = dataflow_models(user_key, project_id)
+        lockfile = packages_services.get_project_lockfile(user_key, project_id)
+        held = packages_services.RunsPackages(user_key, project_id, keys).models()
     except Exception:  # noqa: BLE001 - an unreadable lockfile or store leaves the block without models
         log.warning("Could not read project %s's models for its dataflow block", project_id, exc_info=True)
         return ()
     return tuple(
         block.Model(id=h.manifest.package_id, name=h.manifest.name,
                     loader=packages_services.model_loader_line(h.manifest.package_id))
-        for h in held
+        for h in held if h.folder.name in lockfile
     )
 
 
@@ -211,12 +206,14 @@ def compose(
     of which the cut list names only those it holds. *keys* is the storage
     key whose saved keys the block lists, when the caller resolved it already
     (a Solve job's grounding base), else those of *user*, who asked
-    (``askers.keys_account``). None when the block would hold nothing."""
+    (``askers.keys_account``), and whose run's models it lists. None when the
+    block would hold nothing."""
     rows = read_datasets(project_id, user) if datasets is None else tuple(datasets)
+    asker = keys or agents_askers.keys_account(user_key, user)
     return block.layout(
         datasets=rows,
-        models=_models(user_key, project_id),
-        keys=_keys(keys or agents_askers.keys_account(user_key, user)),
+        models=_models(user_key, project_id, asker),
+        keys=_keys(asker),
         template=_template(user_key, project_id, node_type),
         tools=tools,
     )

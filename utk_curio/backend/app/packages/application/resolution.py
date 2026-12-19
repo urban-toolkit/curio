@@ -267,6 +267,17 @@ def resolve_for_project_unlocked(
     manifests = _load_manifests(user_key, project_packages, overrides=overrides)
     for dn, manifest in _load_manifests(user_key).items():
         manifests.setdefault(dn, manifest)
+    return resolve_manifests(project_packages, manifests)
+
+
+def resolve_manifests(project_packages: list[str], manifests: dict[str, PackageManifest]) -> ResolveResult:
+    """:func:`resolve_for_project_unlocked` over manifests already read,
+    ``dirName -> manifest``: those of *project_packages* and of every other
+    package a transitive dependency may name. No lock and no I/O, for a
+    caller whose packages come from more than one store (an editor's run,
+    ``agent_reads.agent_resolve_report``)."""
+    if not project_packages:
+        return ResolveResult(installed_packages=(), python_deps={}, js_deps={})
 
     order = _topo_order(list(project_packages), manifests)
 

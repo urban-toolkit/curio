@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import uuid
 
+from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import source_grounding
 from utk_curio.backend.app.agents.application import verify
 from utk_curio.backend.app.agents.domain import content
@@ -179,7 +180,9 @@ def _mint_package_install(
     """The dev/84 reviewed-install lane: propose installing ONE Nodes Catalog
     package through the existing package flow. Built-ins are never proposable
     (always present) and an already-installed package refuses at mint with
-    the state — honest chat instead of a dead proposal (dev/16 idempotence)."""
+    the state: honest chat instead of a dead proposal (dev/16 idempotence).
+    It mints against the rows ``packages.catalog`` lists the run: for an
+    invited editor's, what his runs can use (``askers.editors_store``)."""
     from utk_curio.backend.app.packages import service as packages_services
 
     params = req.get("params") or {}
@@ -190,7 +193,9 @@ def _mint_package_install(
     try:
         rows = {
             r["dirName"]: r
-            for r in packages_services.agent_catalog_overview(user_key, project_id)
+            for r in packages_services.agent_catalog_overview(
+                user_key, project_id, editor_key=agents_askers.editors_store(user_key, loop_ctx.get("asker")),
+            )
         }
     except Exception as exc:  # a broken catalog is data, not a run error
         return "refused", agent_text.message("mint.nodes-catalog-unavailable", exc=exc), None
