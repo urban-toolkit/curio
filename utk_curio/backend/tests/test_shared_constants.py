@@ -26,7 +26,7 @@ CONTRACTS = REPO_ROOT / "utk_curio" / "frontend" / "urban-workflows" / "src" / "
 #: Each shared file, by its name without ``.json``.
 FILES = (
     "renderCauses", "solveStopReasons", "agentCategories", "noteColors", "autkGrammar", "visDefaults", "nodeSettings",
-    "dashboardRuns", "agentInstalls", "agentChanges", "catalogCode", "interactionEdges",
+    "dashboardRuns", "agentInstalls", "agentChanges", "catalogCode", "interactionEdges", "agentPictures",
 )
 
 
@@ -250,6 +250,17 @@ def test_the_tools_whose_work_lands_as_a_change_are_the_files():
     assert not changes.CHANGE_TOOLS & editors.ACCOUNT_INSTALL_TOOLS
     for tool in named:
         assert tools.REGISTRY[tool].effect == "mutate", tool
+
+
+def test_a_pictures_bounds_and_why_a_tab_draws_none_are_the_files():
+    """The longest side and the most bytes of a picture an agent sees
+    (``view.picture``), which the tab scales to and the server refuses past,
+    and the reasons a tab of the asker's gives for drawing none."""
+    from utk_curio.backend.app.agents.domain import pictures
+
+    data = _file("agentPictures")
+    assert (pictures.MAX_SIDE, pictures.MAX_BYTES) == (data["maxSide"], data["maxBytes"]) == (1600, 1024 * 1024)
+    assert pictures.DECLINES == frozenset(data["declines"]) and len(data["declines"]) == len(pictures.DECLINES)
 
 
 def test_the_starter_tables_are_well_formed():

@@ -1,0 +1,364 @@
+"""Pictures of charts and maps for the agents (``view.picture``).
+
+The asker's tab draws the view with the view's own code and sends the PNG;
+the tool's result carries it into the model's request where each provider's
+API takes one (``providers.Picture``): an image inside the tool's result on
+Anthropic, an ``inline_data`` part beside the function's response on Gemini,
+and a user message with an ``image_url`` part right after the round's tool
+messages on an OpenAI-compatible endpoint, whose fenced runs get the same
+user message. A picture trial decides, per account, endpoint and model,
+whether a model sees pictures (``providers.probe_pictures``); a model that
+does not gets text.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import sys
+import types
+
+import pytest
+
+from utk_curio.backend.app.agents.domain import pictures
+from utk_curio.backend.app.agents.infrastructure import chat_capabilities as cc
+from utk_curio.backend.app.agents.infrastructure import providers, testing_provider
+from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn, Picture, ProviderConfig
+from utk_curio.backend.app.agents.repositories import ledger, model_catalog
+
+#: The real picture trial, taken before ``conftest``'s
+#: ``_endpoint_not_asked_about_pictures`` puts its stand-in in each test.
+_REAL_PROBE = providers.probe_pictures
+
+USER = "7"
+#: A picture as a run holds one: a real PNG's bytes.
+PNG = pictures.drawn_number("12")
+PICTURE = Picture(PNG)
+
+_TOOLS = [{"name": "view__picture", "description": "See a view.",
+           "parameters": {"type": "object", "properties": {"nodeId": {"type": "string"}}}}]
+
+#: One native round whose call's result shows a picture, as the run's
+#: conversation holds it.
+_PICTURE_ROUND = [
+    {"role": "system", "content": "sys"},
+    {"role": "user", "content": "look at the chart"},
+    {"role": "assistant", "content": "Looking.", "tool_calls": [
+        {"id": "c1", "name": "view__picture", "arguments": {"nodeId": "n1"}},
+        {"id": "c2", "name": "view__picture", "arguments": {"nodeId": "n2"}},
+    ]},
+    {"role": "tool", "tool_call_id": "c1", "name": "view__picture", "content": "the picture of n1",
+     "is_error": False, "pictures": [PICTURE]},
+    {"role": "tool", "tool_call_id": "c2", "name": "view__picture", "content": "not run", "is_error": True},
+]
+
+#: The same round on the fenced protocol: the result is a user message.
+_FENCED_ROUND = [
+    {"role": "system", "content": "sys"},
+    {"role": "user", "content": "look at the chart"},
+    {"role": "assistant", "content": "Looking.\n```curio.v1\n{}\n```"},
+    {"role": "user", "content": "[tool result] view.picture: ok\nthe picture of n1", "pictures": [PICTURE]},
+]
+
+
+def _cfg(**kw):
+    base = dict(api_key="sk-local-key-0123456789", api_type="openai_compatible",
+                base_url="http://localhost:11434/v1", model="llama3", config_id="llm-00000000000a")
+    base.update(kw)
+    return ProviderConfig(**base)
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def _decoded(text: str) -> bytes:
+    # Base64 in either of its alphabets: an SDK may write either.
+    return base64.b64decode(text.replace("-", "+").replace("_", "/") + "=" * (-len(text) % 4))
+
+
+def _no_pictures_key(sent) -> None:
+    """Nothing only Curio reads goes out: no message keeps a ``pictures`` key."""
+    assert '"pictures"' not in json.dumps(sent, default=str)
+
+
+class _OpenAI:
+    """A fake OpenAI-compatible server: every request it is sent, and a
+    streamed answer of *text*, or the error it raises."""
+
+    def __init__(self, monkeypatch, *, text="ok", error=None, usage=None):
+        self.requests: list = []
+
+        def _create(**kwargs):
+            self.requests.append(kwargs)
+            if error is not None:
+                raise error
+
+            def chunk(delta=None, finish=None):
+                delta = types.SimpleNamespace(**{"content": None, "tool_calls": None, **(delta or {})})
+                return types.SimpleNamespace(choices=[types.SimpleNamespace(delta=delta, finish_reason=finish)],
+                                             usage=None)
+
+            return iter([chunk({"content": text}), chunk(finish="stop"),
+                         types.SimpleNamespace(choices=[], usage=usage)])
+
+        class FakeOpenAI:
+            def __init__(self, **kwargs):
+                self.chat = types.SimpleNamespace(completions=types.SimpleNamespace(create=_create))
+
+        monkeypatch.setattr("openai.OpenAI", FakeOpenAI)
+
+
+class _Anthropic:
+    """A fake Anthropic SDK: every request it is sent, answered with *text*,
+    or the error it raises."""
+
+    def __init__(self, monkeypatch, *, text="ok", error=None):
+        self.requests: list = []
+        requests = self.requests
+
+        class FakeClient:
+            def __init__(self, **settings):
+                self.messages = types.SimpleNamespace(create=self._create)
+
+            def _create(self, **kwargs):
+                requests.append(kwargs)
+                if error is not None:
+                    raise error
+                return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text=text)],
+                                             usage=None, stop_reason="end_turn")
+
+        monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=FakeClient, NOT_GIVEN="NG"))
+
+
+class _Refused(Exception):
+    def __init__(self, message, status_code=400):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class TestEachProviderPlacesAPicture:
+    """A tool's result carries its picture into the model's request where
+    each provider's API takes one."""
+
+    def test_openai_sends_a_user_message_with_the_picture_after_the_rounds_tool_messages(self, monkeypatch):
+        server = _OpenAI(monkeypatch)
+        providers.run_chat_turn(_cfg(), _PICTURE_ROUND, tools=_TOOLS)
+        (request,) = server.requests
+        sent = request["messages"]
+        assert sent[3:5] == [
+            {"role": "tool", "tool_call_id": "c1", "content": "the picture of n1"},
+            {"role": "tool", "tool_call_id": "c2", "content": "not run"},
+        ]
+        (text, image) = sent[5]["content"]
+        assert sent[5]["role"] == "user" and len(sent) == 6
+        assert text == {"type": "text", "text": "The picture the tool result above describes."}
+        assert image == {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{_b64(PNG)}"}}
+        _no_pictures_key(sent)
+
+    def test_openai_puts_the_picture_before_the_next_message(self, monkeypatch):
+        """A round's pictures go right after its tool messages, before the
+        reply that follows them."""
+        server = _OpenAI(monkeypatch)
+        followed = [*_PICTURE_ROUND, {"role": "assistant", "content": "It shows two bars."},
+                    {"role": "user", "content": "and now?"}]
+        providers.run_chat_turn(_cfg(), followed, tools=_TOOLS)
+        roles = [message["role"] for message in server.requests[0]["messages"]]
+        assert roles == ["system", "user", "assistant", "tool", "tool", "user", "assistant", "user"]
+        assert server.requests[0]["messages"][5]["content"][1]["type"] == "image_url"
+
+    def test_a_fenced_run_on_openai_gets_the_same_user_message(self, monkeypatch):
+        server = _OpenAI(monkeypatch)
+        providers.run_chat_turn(_cfg(), _FENCED_ROUND)
+        sent = server.requests[0]["messages"]
+        assert sent[3] == {"role": "user", "content": [
+            {"type": "text", "text": "[tool result] view.picture: ok\nthe picture of n1"},
+            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{_b64(PNG)}"}},
+        ]}
+        _no_pictures_key(sent)
+
+    def test_anthropic_puts_the_image_inside_the_tools_result(self, monkeypatch):
+        server = _Anthropic(monkeypatch)
+        providers.run_chat_turn(_cfg(api_type="anthropic", base_url=""), _PICTURE_ROUND,
+                                tools=_TOOLS, max_output_tokens=100)
+        (request,) = server.requests
+        assert request["messages"][2:] == [{"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "c1", "content": [
+                {"type": "text", "text": "the picture of n1"},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _b64(PNG)}},
+            ]},
+            {"type": "tool_result", "tool_use_id": "c2", "content": "not run", "is_error": True},
+        ]}]
+        _no_pictures_key(request["messages"])
+
+    def test_a_fenced_run_on_anthropic_gets_the_image_after_the_text(self, monkeypatch):
+        server = _Anthropic(monkeypatch)
+        providers.run_chat_turn(_cfg(api_type="anthropic", base_url=""), _FENCED_ROUND, max_output_tokens=100)
+        assert server.requests[0]["messages"][-1] == {"role": "user", "content": [
+            {"type": "text", "text": "[tool result] view.picture: ok\nthe picture of n1"},
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _b64(PNG)}},
+        ]}
+
+    def test_gemini_puts_inline_data_beside_the_function_responses(self, monkeypatch):
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        requests = gemini.send_to(monkeypatch, lambda request: gemini.answered(gemini.reply({"text": "ok"})))
+        providers.run_chat_turn(_cfg(api_type="gemini", base_url="", model="gemini-x"), _PICTURE_ROUND, tools=_TOOLS)
+        (request,) = requests
+        last = gemini.body(request)["contents"][-1]
+        assert last["role"] == "user"
+        first, second, picture = last["parts"]
+        assert first == {"functionResponse": {"name": "view__picture", "response": {"result": "the picture of n1"}}}
+        assert second == {"functionResponse": {"name": "view__picture", "response": {"error": "not run"}}}
+        assert picture["inlineData"]["mimeType"] == "image/png"
+        assert _decoded(picture["inlineData"]["data"]) == PNG
+
+    def test_a_fenced_run_on_gemini_gets_the_picture_after_the_text(self, monkeypatch):
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        requests = gemini.send_to(monkeypatch, lambda request: gemini.answered(gemini.reply({"text": "ok"})))
+        providers.run_chat_turn(_cfg(api_type="gemini", base_url="", model="gemini-x"), _FENCED_ROUND)
+        last = gemini.body(requests[0])["contents"][-1]
+        text, picture = last["parts"]
+        assert text == {"text": "[tool result] view.picture: ok\nthe picture of n1"}
+        assert _decoded(picture["inlineData"]["data"]) == PNG
+
+    def test_the_scrubber_leaves_a_pictures_bytes_as_they_are(self, monkeypatch):
+        """No saved key is scrubbed from a picture: its bytes are no text the
+        model reads, whatever they hold, while the message's text is
+        scrubbed as every text a model reads is."""
+        server = _OpenAI(monkeypatch)
+        held = Picture(PNG + b"sk-local-key-0123456789")
+        message = {"role": "user", "content": "the key sk-local-key-0123456789", "pictures": [held]}
+        providers.run_chat_turn(_cfg(), [message])
+        (text, image) = server.requests[0]["messages"][0]["content"]
+        assert "sk-local-key-0123456789" not in text["text"]
+        assert image["image_url"]["url"] == f"data:image/png;base64,{_b64(held.data)}"
+
+
+@pytest.fixture
+def picture_trial(monkeypatch, _endpoint_not_asked_about_pictures):
+    """These tests are about the picture trial, so it asks the (faked) endpoint."""
+    monkeypatch.setattr(providers, "probe_pictures", _REAL_PROBE)
+
+
+_USAGE = types.SimpleNamespace(prompt_tokens=20, completion_tokens=3)
+
+
+class TestThePictureTrial:
+    """Whether a model sees pictures is a trial's answer, per account,
+    endpoint and model, asked the first time a run would send a picture and
+    kept as the native-tools trial's is."""
+
+    def test_the_trial_asks_the_checks_pages_question_with_a_picture_of_a_number(
+            self, tmp_curio, monkeypatch, picture_trial):
+        server = _OpenAI(monkeypatch, text="47")
+        cc.picture_capability(_cfg(), USER)
+        (request,) = server.requests
+        assert "tools" not in request and request["max_tokens"] == providers.TRIAL_MAX_TOKENS
+        (message,) = request["messages"]
+        assert message["role"] == "user"
+        question, image = message["content"]
+        assert question == {"type": "text", "text": "What number does this picture show? Reply with the number alone."}
+        assert image["image_url"]["url"] == (
+            "data:image/png;base64," + _b64(pictures.drawn_number(pictures.TRIAL_NUMBER)))
+        assert pictures.png_size(pictures.drawn_number(pictures.TRIAL_NUMBER)) == (150, 110)
+
+    def test_a_model_that_reads_the_number_is_sent_pictures_and_the_answer_is_kept(
+            self, tmp_curio, monkeypatch, picture_trial):
+        server = _OpenAI(monkeypatch, text="The picture shows 47.", usage=_USAGE)
+        found = cc.picture_capability(_cfg(), USER)
+        assert (found.pictures, found.source) == (True, cc.SOURCE_TRIAL)
+        remembered = model_catalog.remembered_picture_capability(
+            USER, "openai_compatible", "http://localhost:11434/v1", "llama3")
+        assert (remembered["pictures"], remembered["cause"]) == (True, providers.TRIAL_READ)
+        # The trial is charged: its tokens are on the ledger, with the configuration.
+        (probe,) = [e for e in ledger._read_entries(USER, ledger._today()) if e.get("note") == "picture-probe"]
+        assert probe["usage"]["inputTokens"] == 20 and probe["llmConfigId"] == "llm-00000000000a"
+        again = cc.picture_capability(_cfg(), USER)
+        assert (again.pictures, again.source) == (True, cc.SOURCE_REMEMBERED)
+        assert len(server.requests) == 1
+        # Another model on the same server is asked on its own.
+        cc.picture_capability(_cfg(model="mistral"), USER)
+        assert [r["model"] for r in server.requests] == ["llama3", "mistral"]
+
+    @pytest.mark.parametrize("answer, cause", [
+        ({"text": "I cannot see any picture."}, providers.TRIAL_MISREAD),
+        ({"text": "147"}, providers.TRIAL_MISREAD),
+        ({"error": _Refused("image input is not supported for this model", 400)}, providers.TRIAL_REFUSED),
+        ({"error": _Refused("unprocessable content", 422)}, providers.TRIAL_REFUSED),
+    ], ids=["no-number", "another-number", "refused-400", "refused-422"])
+    def test_a_wrong_answer_or_a_refusal_means_text_and_is_kept(
+            self, tmp_curio, monkeypatch, picture_trial, answer, cause):
+        server = _OpenAI(monkeypatch, **answer)
+        found = cc.picture_capability(_cfg(), USER)
+        assert (found.pictures, found.source) == (False, cc.SOURCE_TRIAL)
+        remembered = model_catalog.remembered_picture_capability(
+            USER, "openai_compatible", "http://localhost:11434/v1", "llama3")
+        assert (remembered["pictures"], remembered["cause"]) == (False, cause)
+        assert cc.picture_capability(_cfg(), USER).source == cc.SOURCE_REMEMBERED
+        assert len(server.requests) == 1
+
+    def test_an_endpoint_that_cannot_be_asked_gets_text_and_is_asked_again(
+            self, tmp_curio, monkeypatch, picture_trial):
+        server = _OpenAI(monkeypatch, error=ConnectionError("no route to host"))
+        found = cc.picture_capability(_cfg(), USER)
+        assert (found.pictures, found.source) == (False, cc.SOURCE_UNKNOWN)
+        assert model_catalog.remembered_picture_capability(
+            USER, "openai_compatible", "http://localhost:11434/v1", "llama3") is None
+        cc.picture_capability(_cfg(), USER)
+        assert len(server.requests) == 2
+
+    def test_a_trial_the_cap_cut_before_a_word_says_nothing_of_pictures(self, monkeypatch, picture_trial):
+        monkeypatch.setattr(providers, "_picture_trial_turn", lambda config, messages, limit, sink: ChatTurn(
+            text="", stop_reason="length"))
+        found, _reason, cause = providers.probe_pictures(_cfg())
+        assert (found, cause) == (None, providers.TRIAL_CUT)
+
+    def test_anthropic_is_asked_with_the_image_after_the_question(self, tmp_curio, monkeypatch, picture_trial):
+        server = _Anthropic(monkeypatch, text="47")
+        found = cc.picture_capability(_cfg(api_type="anthropic", base_url="", model="claude-x"), USER)
+        assert (found.pictures, found.source) == (True, cc.SOURCE_TRIAL)
+        (request,) = server.requests
+        ((question, image),) = [message["content"] for message in request["messages"]]
+        assert question["text"] == "What number does this picture show? Reply with the number alone."
+        assert image["source"]["data"] == _b64(pictures.drawn_number(pictures.TRIAL_NUMBER))
+
+    def test_gemini_is_asked_with_the_picture_after_the_question(self, tmp_curio, monkeypatch, picture_trial):
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        requests = gemini.send_to(monkeypatch, lambda request: gemini.answered(gemini.reply({"text": "47"})))
+        found = cc.picture_capability(_cfg(api_type="gemini", base_url="", model="gemini-x"), USER)
+        assert (found.pictures, found.source) == (True, cc.SOURCE_TRIAL)
+        ((content,),) = [gemini.body(request)["contents"] for request in requests]
+        question, picture = content["parts"]
+        assert question == {"text": "What number does this picture show? Reply with the number alone."}
+        assert _decoded(picture["inlineData"]["data"]) == pictures.drawn_number(pictures.TRIAL_NUMBER)
+
+    def test_the_scripted_provider_answers_what_the_script_says(self, tmp_curio):
+        testing_provider.reset()
+        assert cc.picture_capability(_cfg(api_type="testing"), USER).pictures is False
+        testing_provider.script_chat_capabilities(tools=True, pictures=True)
+        found = cc.picture_capability(_cfg(api_type="testing"), USER)
+        assert (found.pictures, found.source) == (True, cc.SOURCE_SCRIPTED)
+        testing_provider.reset()
+        assert cc.picture_capability(_cfg(api_type="testing"), USER).pictures is False
+
+    def test_a_tools_trial_keeps_the_picture_record(self, tmp_curio):
+        """The tools' record is written whole; the pictures' is a file of its
+        own, so one never takes the other's answer away."""
+        model_catalog.remember_picture_capability(USER, "openai_compatible", "http://x.invalid/v1", "m",
+                                                  {"pictures": True, "reason": "read", "cause": "read"})
+        model_catalog.remember_chat_capabilities(USER, "openai_compatible", "http://x.invalid/v1", "m",
+                                                 {"tools": True, "reason": "called", "cause": "called"})
+        assert model_catalog.remembered_picture_capability(
+            USER, "openai_compatible", "http://x.invalid/v1", "m")["pictures"] is True
+        assert model_catalog.remembered_chat_capabilities(
+            USER, "openai_compatible", "http://x.invalid/v1", "m")["tools"] is True
+
+    def test_the_trials_picture_is_a_png_of_the_number(self):
+        drawn = pictures.drawn_number("47")
+        assert drawn.startswith(pictures.PNG_SIGNATURE)
+        assert pictures.png_size(drawn) == (150, 110)
+        assert pictures.says_number("It shows 47.", "47")
+        assert not pictures.says_number("1470", "47") and not pictures.says_number("4.7", "47")

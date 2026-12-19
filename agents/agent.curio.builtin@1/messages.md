@@ -2013,3 +2013,7 @@ you have now returned the same code {repeats} times. Stop repeating it: change t
 ## solve.document-references-unresolved
 
 the document's references cannot be resolved: {exc}
+
+## view-picture.after-the-results
+
+The picture the tool result above describes.

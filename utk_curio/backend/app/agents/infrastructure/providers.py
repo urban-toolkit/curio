@@ -228,6 +228,7 @@ User-facing overview: ``docs/AGENT-CATALOG.md``.
 
 from __future__ import annotations
 
+import base64
 import contextvars
 import itertools
 import json
@@ -550,6 +551,34 @@ class Signature:
     that takes none ignores it."""
 
     data: bytes = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Picture:
+    """A picture a message shows the model (``view.picture``): a PNG's bytes,
+    as a tab of the asker's drew them. A message holds its pictures as its
+    ``pictures``, and each provider places them as it takes one
+    (:func:`_anthropic_messages`, :func:`_gemini_contents`,
+    :func:`_openai_messages`). No text the model reads, so the scrubber of a
+    request's texts (:func:`_as_read`) leaves it as it is: no saved key is
+    scrubbed from a picture."""
+
+    data: bytes = field(repr=False)
+    media_type: str = "image/png"
+
+    def encoded(self) -> str:
+        """The bytes in base64, as a request writes them."""
+        return base64.b64encode(self.data).decode("ascii")
+
+    def data_url(self) -> str:
+        """The picture as a ``data:`` URL, as an OpenAI-compatible server
+        takes one."""
+        return f"data:{self.media_type};base64,{self.encoded()}"
+
+
+def _pictures_of(message: dict) -> list:
+    """The pictures *message* shows (:class:`Picture`), in their order."""
+    return [picture for picture in message.get("pictures") or () if isinstance(picture, Picture)]
 
 
 @dataclass(frozen=True)
@@ -883,7 +912,24 @@ def _gemini_system(messages: list):
 
 
 def _without_slots(message: dict) -> dict:
-    return {k: v for k, v in message.items() if k != "slots"}
+    """*message* without what only Curio reads of it: a system turn's slots,
+    and the pictures a message shows, which each provider places in its own
+    shape (:class:`Picture`)."""
+    return {k: v for k, v in message.items() if k not in ("slots", "pictures")}
+
+
+def _openai_picture(picture: Picture) -> dict:
+    return {"type": "image_url", "image_url": {"url": picture.data_url()}}
+
+
+def _openai_pictures_message(pictures: list) -> dict:
+    """The user message that shows an OpenAI-compatible server the pictures
+    of one round's tool messages, sent right after them: a tool message there
+    holds text alone."""
+    return {"role": "user", "content": [
+        {"type": "text", "text": agent_text.message("view-picture.after-the-results")},
+        *(_openai_picture(picture) for picture in pictures),
+    ]}
 
 
 def _openai_message(m: dict) -> dict:
@@ -904,6 +950,10 @@ def _openai_message(m: dict) -> dict:
                 for call in m["tool_calls"]
             ],
         }
+    pictures = _pictures_of(m)
+    if pictures:
+        text = [] if _blank(m.get("content")) else [{"type": "text", "text": m["content"]}]
+        return {"role": m.get("role"), "content": text + [_openai_picture(picture) for picture in pictures]}
     return _without_slots(m)
 
 
@@ -913,14 +963,30 @@ def _openai_messages(messages: list) -> list:
     turn with no text and no call, an empty reply the turn asked again after
     (``turn_loop``), is left out, as Anthropic's and Gemini's are: the line
     after it follows the user turn before it, as the canvas context follows
-    the dataflow block."""
-    return [_openai_message(m) for m in messages
-            if not (m.get("role") == "assistant" and not m.get("tool_calls") and _blank(m.get("content")))]
+    the dataflow block. A message's pictures are image parts of its content,
+    and those of a round's tool messages, which hold text alone, a user
+    message's right after them (:func:`_openai_pictures_message`)."""
+    out: list = []
+    pending: list = []
+    for m in messages:
+        if m.get("role") == "assistant" and not m.get("tool_calls") and _blank(m.get("content")):
+            continue
+        if m.get("role") != "tool" and pending:
+            out.append(_openai_pictures_message(pending))
+            pending = []
+        out.append(_openai_message(m))
+        if m.get("role") == "tool":
+            pending.extend(_pictures_of(m))
+    if pending:
+        out.append(_openai_pictures_message(pending))
+    return out
 
 
 def _chat_messages(messages: list) -> list:
-    """The conversation without the system turn, for Anthropic and Gemini."""
-    return [_without_slots(m) for m in messages if m.get("role") != "system"]
+    """The conversation without the system turn, for Anthropic and Gemini,
+    each message as the run holds it, its pictures among it, for the
+    provider's builder to place."""
+    return [m for m in messages if m.get("role") != "system"]
 
 
 def _blank(text) -> bool:
@@ -935,15 +1001,19 @@ def _anthropic_messages(messages: list) -> list:
     text block that is blank, nor an assistant turn with nothing in it, so an
     empty reply the turn asked again after (``turn_loop``) is left out, and
     the line after it joins the user turn before it, as Anthropic joins two
-    user turns in a row."""
+    user turns in a row. A message's pictures are image blocks: in a tool's
+    result, beside its text, and in a turn of text, after it."""
     out: list = []
     for m in _chat_messages(messages):
+        pictures = [_anthropic_picture(picture) for picture in _pictures_of(m)]
         if m.get("role") == "tool":
-            block = {"type": "tool_result", "tool_use_id": m.get("tool_call_id") or "",
-                     "content": m.get("content") or ""}
+            result = _anthropic_blocks(m.get("content"), pictures) if pictures else m.get("content") or ""
+            block = {"type": "tool_result", "tool_use_id": m.get("tool_call_id") or "", "content": result}
             if m.get("is_error"):
                 block["is_error"] = True
-            if out and out[-1]["role"] == "user" and isinstance(out[-1]["content"], list):
+            if out and out[-1]["role"] == "user" and isinstance(out[-1]["content"], list) and all(
+                held.get("type") == "tool_result" for held in out[-1]["content"]
+            ):
                 out[-1]["content"].append(block)
             else:
                 out.append({"role": "user", "content": [block]})
@@ -957,9 +1027,22 @@ def _anthropic_messages(messages: list) -> list:
             out.append({"role": "assistant", "content": blocks})
         elif m.get("role") == "assistant" and _blank(m.get("content")):
             continue
+        elif pictures:
+            out.append({"role": m.get("role"), "content": _anthropic_blocks(m.get("content"), pictures)})
         else:
-            out.append(m)
+            out.append(_without_slots(m))
     return out
+
+
+def _anthropic_picture(picture: Picture) -> dict:
+    return {"type": "image", "source": {"type": "base64", "media_type": picture.media_type,
+                                        "data": picture.encoded()}}
+
+
+def _anthropic_blocks(text, pictures: list) -> list:
+    """*text*'s block, none when it is blank (Anthropic takes no blank text
+    block), then the image blocks *pictures*."""
+    return ([] if _blank(text) else [{"type": "text", "text": text}]) + pictures
 
 
 def _anthropic_tools(tools: list) -> list:
@@ -1073,9 +1156,16 @@ def _gemini_contents(messages: list) -> list:
     thought signature (:func:`_gemini_call_part`), and one turn's results are
     the ``function_response`` parts of the user turn that follows. A model
     turn with no text and no call, an empty reply the turn asked again after
-    (``turn_loop``), is left out, as Gemini takes no empty text."""
+    (``turn_loop``), is left out, as Gemini takes no empty text. A message's
+    pictures are ``inline_data`` parts: those of one turn's results after
+    all its ``function_response`` parts, in the same user turn, and those of
+    a turn of text after its text."""
     contents: list = []
+    pending: list = []
     for m in _chat_messages(messages):
+        if m.get("role") != "tool" and pending:
+            contents[-1]["parts"].extend(pending)
+            pending = []
         if m.get("role") == "tool":
             key = "error" if m.get("is_error") else "result"
             part = {"function_response": {"name": m.get("name") or "",
@@ -1087,6 +1177,7 @@ def _gemini_contents(messages: list) -> list:
                 last["parts"].append(part)
             else:
                 contents.append({"role": "user", "parts": [part]})
+            pending.extend(_gemini_picture(picture) for picture in _pictures_of(m))
         elif m.get("role") == "assistant" and m.get("tool_calls"):
             parts: list = [] if _blank(m.get("content")) else [{"text": m["content"]}]
             parts.extend(_gemini_call_part(call) for call in m["tool_calls"])
@@ -1095,8 +1186,16 @@ def _gemini_contents(messages: list) -> list:
             continue
         else:
             role = "user" if m["role"] == "user" else "model"
-            contents.append({"role": role, "parts": [{"text": m["content"]}]})
+            pictures = [_gemini_picture(picture) for picture in _pictures_of(m)]
+            text = [] if pictures and _blank(m.get("content")) else [{"text": m["content"]}]
+            contents.append({"role": role, "parts": text + pictures})
+    if pending:
+        contents[-1]["parts"].extend(pending)
     return contents
+
+
+def _gemini_picture(picture: Picture) -> dict:
+    return {"inline_data": {"mime_type": picture.media_type, "data": picture.data}}
 
 
 def _anthropic_text(resp) -> str:
@@ -2666,6 +2765,69 @@ def probe_native_tools(config: ProviderConfig, usage_out: dict | None = None) ->
                else "before the model called the tool")
         return None, f"the trial's output limit of {turn.output_limit:,} tokens ran out {how}", TRIAL_CUT
     return False, "the model answered without calling the tool it was offered", TRIAL_IGNORED
+
+
+#: Why a picture trial answered as it did (:func:`probe_pictures`), beside
+#: the native-tools trial's causes it shares (refused, cut, unanswered,
+#: ended): the model read the picture's number, or answered without it.
+TRIAL_READ = "read"
+TRIAL_MISREAD = "misread"
+
+
+def _picture_trial_messages() -> list:
+    """What a picture trial asks: the section ``picture-trial`` of
+    :data:`CHECKS_PAGE`, with a picture of the number it asks for
+    (``pictures.TRIAL_NUMBER``)."""
+    from utk_curio.backend.app.agents.domain import pictures
+
+    return [{"role": "user", "content": _checks_section("picture-trial"),
+             "pictures": [Picture(pictures.drawn_number(pictures.TRIAL_NUMBER))]}]
+
+
+def _picture_trial_turn(config: ProviderConfig, messages: list, limit, sink: dict) -> ChatTurn:
+    """One request of a picture trial, as a turn on *config* asks it: an
+    OpenAI-compatible model through a turn's stream, each read waiting at most
+    :data:`TRIAL_WAIT_S`, an Anthropic or Gemini model by one whole request."""
+    if config.api_type in ("anthropic", "gemini"):
+        return _one_turn(config, list(messages), limit, sink, None, "auto", None)
+    return _openai_whole_turn(config, list(messages), limit, sink, None, "auto", None, first_chunk_s=TRIAL_WAIT_S)
+
+
+def probe_pictures(config: ProviderConfig, usage_out: dict | None = None) -> tuple[bool | None, str, str]:
+    """Ask *config*'s model whether it sees pictures: a short request with a
+    picture of a number and the question ``picture-trial`` of
+    :data:`CHECKS_PAGE`, placed as a run's pictures are, asked as a turn is,
+    with the room a model that thinks gets (:func:`_asked_with_room`), as the
+    native-tools trial is asked (:func:`probe_native_tools`), on every API.
+
+    Returns ``(pictures, reason, cause)``: ``True`` when the reply holds the
+    number (:data:`TRIAL_READ`); ``False`` on a 400 or 422, the endpoint
+    taking no picture for this model (:data:`TRIAL_REFUSED`), or a reply
+    without the number (:data:`TRIAL_MISREAD`), as a gateway that drops a
+    picture makes it; ``None`` when the trial's limit cut the reply before a
+    word, when the endpoint could not answer at all, or when a bound ended the
+    trial before it answered, none of which says anything of pictures. The
+    requests are charged; their usage, summed, lands in *usage_out*."""
+    from utk_curio.backend.app.agents.domain import pictures
+
+    messages = _picture_trial_messages()
+    try:
+        with _watched():
+            turn = _asked_with_room(
+                config, TRIAL_MAX_TOKENS, TRIAL_THINKING_TOKENS, usage_out,
+                lambda limit, sink: _abortable(lambda: _picture_trial_turn(config, messages, limit, sink)),
+            )
+    except CallEnded as exc:
+        return None, str(exc), TRIAL_ENDED
+    except Exception as exc:  # noqa: BLE001 - every failure is an answer here
+        if _status_code_of(exc) in (400, 422):
+            return False, f"the endpoint refused a picture: {_redacted(exc, config)}", TRIAL_REFUSED
+        return None, f"could not ask the endpoint: {_redacted(exc, config)}", TRIAL_UNANSWERED
+    if pictures.says_number(turn.text, pictures.TRIAL_NUMBER):
+        return True, "the model read the number in the picture", TRIAL_READ
+    if turn.cut_at_output_cap and _wrote_nothing(turn.text, ()):
+        return None, f"the trial's output limit of {turn.output_limit:,} tokens ran out before a word", TRIAL_CUT
+    return False, "the model answered without the number in the picture", TRIAL_MISREAD
 
 
 class ModelListingUnavailable(RuntimeError):
