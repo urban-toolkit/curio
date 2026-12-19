@@ -244,7 +244,8 @@ const UserProvider = ({ children }: { children: React.ReactNode }) => {
     try {
       await authApi.signout();
     } catch {
-      return;
+      // The session may be over on the server already (an expired one answers
+      // 401), or the request got no answer: it still ends in this browser.
     }
     clearToken();
     setUser(null);
