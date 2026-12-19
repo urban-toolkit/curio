@@ -57,9 +57,8 @@ def start_frontend(host="localhost", port=8080, force_rebuild=False, no_server=F
             # (_frontend_must_build), and the rebuild would delete the built
             # page before npm found nothing to build.
             log_error(
-                "[Frontend] --dev and --force-rebuild build the frontend from its source, "
-                f"which a pip install does not carry ({_frontend_dir()} holds the built "
-                "page only). Start Curio without them, or install Curio from git to build it."
+                "[Frontend] A pip install carries the built page without its source, so --dev and "
+                "--force-rebuild cannot build it. Start Curio without them, or install Curio from git."
             )
             clean_shutdown(1)
             return None
