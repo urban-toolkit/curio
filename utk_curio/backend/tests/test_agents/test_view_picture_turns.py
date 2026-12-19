@@ -1,0 +1,792 @@
+"""A picture of a chart or a map, asked of the asker's tab in a turn (``view.picture``).
+
+A turn's call of the tool asks a tab of the asker's for the picture through
+the turn's own events (``picture_asked``), which every tab of the owner and
+the editors hears, and waits for its first answer: only whoever asked
+answers, once, while the call waits, through the route beside the turn's
+follow, and only in the process that owns the dataflow. The picture is kept
+for the asker, who alone reads it, and the model gets it with the call's
+result; the turn's events, its ask and its chat carry the picture's id,
+never its bytes. With no tab of the asker's open the call says so at once, a
+tab that never answers ends the wait at its time, and so does Stop. A turn
+sees at most six pictures and keeps only the latest of each view in its
+request; a later turn's request holds a line for each. A model that takes no
+pictures gets the chart's node instead, and no tab is asked. Clearing the
+chat, detaching the agent or deleting the dataflow takes its pictures away.
+
+alice owns the dataflow, a chart, and attached to it an agent she imported
+that asks for pictures (no agent Curio ships asks for one yet); bob is an
+editor she invited, and carol is signed in and invited to nothing, so she
+watches. The model is Curio's scripted one, on alice's settings, which calls
+tools natively and takes pictures. The app runs on a SQLite file, as
+``test_turn_jobs.py``'s does: a turn's thread and the test's requests use the
+database at once.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import struct
+import uuid
+from types import SimpleNamespace
+
+import pytest
+
+from utk_curio.backend.app.agents.application import view_pictures
+from utk_curio.backend.app.agents.application.turns import titles
+from utk_curio.backend.app.agents.domain import agent_text, pictures
+from utk_curio.backend.app.agents.infrastructure import testing_provider
+from utk_curio.backend.app.agents.infrastructure.providers import Picture
+from utk_curio.backend.app.agents.repositories import view_pictures as picture_store
+from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests.test_agents.test_agent_changes import _project
+from utk_curio.backend.tests.test_agents.test_editors_drive_agents import _person
+from utk_curio.backend.tests.test_agents.test_turn_jobs import (
+    NAMESPACE,
+    _ask,
+    _end,
+    _end_turns,
+    _eventually,
+    _session,
+    _tab,
+    _told,
+)
+
+ALICE = "alice-token-pictures"
+BOB = "bob-token-pictures"
+CAROL = "carol-token-pictures"
+#: The agent alice imports: it reads the dataflow and its nodes, and sees
+#: pictures of its charts and maps.
+AGENT = "agent.test.chart-looker"
+COORD = f"{AGENT}@1"
+CHART = "chart"
+TITLE = "Rides by hour"
+#: The chart's Vega-Lite document.
+SPEC = {
+    "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+    "mark": "bar",
+    "encoding": {"x": {"field": "hour", "type": "ordinal"}, "y": {"field": "rides", "type": "quantitative"}},
+}
+#: What bob's tab draws of the chart, and what it draws of it later: real
+#: PNGs, 150 by 110 pixels each.
+PNG = pictures.drawn_number("12")
+LATER_PNG = pictures.drawn_number("34")
+#: How every PNG starts in base64, as a data URL or a JSON field would hold
+#: it: no event, ask or chat may hold it.
+PNG_IN_BASE64 = base64.b64encode(pictures.PNG_SIGNATURE + b"\x00").decode("ascii")[:11]
+
+
+def _chart() -> dict:
+    return {"id": CHART, "type": "curio.builtin/vis-vega", "title": TITLE, "goal": "Show the rides by hour",
+            "content": json.dumps(SPEC), "x": 0, "y": 0}
+
+
+def _code() -> dict:
+    """A node of the dataflow that is no chart or map: Python code."""
+    return {"id": "rides", "type": "curio.builtin/python-computation", "title": "Rides", "goal": "Count the rides",
+            "content": "return 1", "x": -400, "y": 0}
+
+
+def _import_the_agent(client, token) -> None:
+    """The account of *token* imports the agent that asks for pictures, as
+    the Agent Catalog's import does (``POST /api/agents/imports/upload``)."""
+    manifest = {
+        "id": AGENT,
+        "name": "Chart Looker",
+        "category": "node",
+        "version": "1.0.0",
+        "capabilities": [{"id": "conversation.respond", "contractVersion": "1"}],
+        "compatibleTargets": [{"kind": "node", "requires": []}],
+        "prompts": {
+            "system": {"path": "prompts/system.md", "variables": []},
+            "instruction": {"path": "prompts/chat.md", "variables": []},
+        },
+        "inputs": {"reads": ["userMessage", "nodeContext", "dataflowContext"], "requiredConfig": []},
+        "tools": [{"id": "dataflow.read"}, {"id": "node.read"}, {"id": pictures.TOOL}],
+        "provenance": {"publisher": "alice", "trust": "imported"},
+    }
+    prompts = {
+        "prompts/system.md": "You are part of a visual analytics dataflow editor.",
+        "prompts/chat.md": "You are Chart Looker. Look at a chart before you say what it shows.",
+    }
+    uploaded = client.post("/api/agents/imports/upload", json={"manifest": manifest, "prompts": prompts},
+                           headers=_auth(token))
+    assert uploaded.status_code == 201, uploaded.get_data(as_text=True)
+
+
+def _scripted_model(client, token) -> None:
+    """The account of *token* runs its agents on Curio's scripted model."""
+    created = client.post("/api/agents/llm/configs", headers=_auth(token),
+                          json={"label": "Scripted", "apiType": "testing", "model": "scripted"})
+    assert created.status_code == 201, created.get_data(as_text=True)
+    chosen = client.put("/api/agents/llm/default", headers=_auth(token),
+                        json={"configId": created.get_json()["config"]["id"]})
+    assert chosen.status_code == 200, chosen.get_data(as_text=True)
+
+
+@pytest.fixture()
+def flow(tmp_curio, tmp_path):
+    """alice's dataflow, Python code and a chart, with the agent she imported
+    attached to the chart; bob invited to edit it, carol signed in and
+    invited to nothing. On a
+    SQLite file, as on a server, and on alice's scripted model, which calls
+    tools natively and takes pictures."""
+    from utk_curio.backend.app import create_app
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.app.users.models import User, UserSession
+    from utk_curio.backend.extensions import db
+    from utk_curio.backend.tests._unit_fixtures import TestConfig
+
+    class FileTestConfig(TestConfig):
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{tmp_path / 'pictures.db'}"
+
+    application = create_app(FileTestConfig)
+    with application.app_context():
+        db.create_all()
+        people = {}
+        for username, name, token in (("alice", "Alice", ALICE), ("bob", "Bob", BOB), ("carol", "Carol", CAROL)):
+            person = User(username=username, name=name, email=f"{username}@test.com")
+            db.session.add(person)
+            db.session.flush()
+            db.session.add(UserSession(user_id=person.id, token=token))
+            people[username] = person
+        db.session.commit()
+        client = application.test_client()
+        _import_the_agent(client, ALICE)
+        project = _project(client, people["alice"], ALICE, [_code(), _chart()], [])
+        installed = client.post(f"/api/agents/projects/{project}/install", json={"coord": COORD},
+                                headers=_auth(ALICE))
+        assert installed.status_code == 201, installed.get_data(as_text=True)
+        attached = client.post(f"/api/agents/projects/{project}/attachments",
+                               json={"coord": COORD, "target": {"kind": "node", "targetId": CHART}},
+                               headers=_auth(ALICE))
+        assert attached.status_code in (200, 201), attached.get_data(as_text=True)
+        access.add_editor(people["alice"], project, "bob")
+        _scripted_model(client, ALICE)
+        testing_provider.reset()
+        testing_provider.script_chat_capabilities(tools=True, pictures=True)
+        yield SimpleNamespace(app=application, client=client, project=project,
+                              att=attached.get_json()["attachmentId"], **people)
+        _end_turns()
+        testing_provider.reset()
+        db.session.remove()
+        db.drop_all()
+        db.engine.dispose()
+
+
+class _Tab:
+    """A tab of the dataflow's room, and every turn event it was told."""
+
+    def __init__(self, flow, token):
+        self.socket = _tab(flow, token)
+        self.told: list[dict] = []
+
+    def heard(self) -> list[dict]:
+        self.told.extend(_told(self.socket))
+        return self.told
+
+    def asked_for_pictures(self) -> list[dict]:
+        """The pictures the turns asked of the asker's tabs, as this tab heard them."""
+        return [envelope for envelope in self.heard() if envelope["event"] == view_pictures.EVENT]
+
+    def asked(self, count: int = 1) -> list[dict]:
+        """The first *count* pictures asked, once this tab heard them."""
+        found = _eventually(self.asked_for_pictures, lambda asked: len(asked) >= count)
+        assert len(found) >= count, f"the tab heard {len(found)} pictures asked, not {count}"
+        return found[:count]
+
+    def close(self) -> None:
+        self.socket.disconnect(namespace=NAMESPACE)
+
+
+@pytest.fixture()
+def tabs(flow):
+    """The tabs a test opens, closed at its end."""
+    opened: list[_Tab] = []
+
+    def _open(token) -> _Tab:
+        tab = _Tab(flow, token)
+        opened.append(tab)
+        return tab
+
+    yield _open
+    for tab in opened:
+        tab.close()
+
+
+def _look(view=None) -> dict:
+    """The model's native call of the tool on the chart, of one *view* of it
+    when given."""
+    return {"text": "", "toolCalls": [
+        {"name": pictures.TOOL, "arguments": {"nodeId": CHART, **({"view": view} if view else {})}},
+    ]}
+
+
+def _answer(flow, token, ask_id, request_id, data=PNG, content_type=pictures.MEDIA_TYPE, att=None):
+    """A tab of *token*'s account answers the picture *request_id* of the ask *ask_id*."""
+    return flow.client.post(
+        f"/api/agents/projects/{flow.project}/attachments/{att or flow.att}/turns/{ask_id}/pictures/{request_id}",
+        data=data, headers={"Authorization": f"Bearer {token}", "Content-Type": content_type},
+    )
+
+
+def _declined(flow, token, ask_id, request_id, why):
+    return _answer(flow, token, ask_id, request_id, data=json.dumps({"declined": why}).encode("utf-8"),
+                   content_type="application/json")
+
+
+def _picture(flow, token, picture_id, att=None):
+    return flow.client.get(f"/api/agents/projects/{flow.project}/attachments/{att or flow.att}/pictures/{picture_id}",
+                           headers=_auth(token))
+
+
+def _png_head(width: int, height: int) -> bytes:
+    """A PNG's signature and header giving *width* by *height* pixels, and nothing after."""
+    return pictures.PNG_SIGNATURE + struct.pack(">I4sII", 13, b"IHDR", width, height) + bytes(9)
+
+
+def _run_calls() -> list[list]:
+    """The scripted model's requests, each its messages, the title's left out."""
+    return [messages for messages in testing_provider.captured()
+            if not (messages and messages[0].get("content") == titles.title_prompt())]
+
+
+def _results(messages: list) -> list[dict]:
+    """The results of the calls a request holds: its tool messages."""
+    return [message for message in messages if message.get("role") == "tool"]
+
+
+def _pictures_in(messages: list) -> list:
+    return [picture for message in messages for picture in message.get("pictures") or ()]
+
+
+def _turns_once(flow, count: int) -> list[dict]:
+    """The chat once it holds *count* turns, read without following the ask,
+    which would make the reader a tab that follows it."""
+    turns = _eventually(lambda: _session(flow, ALICE)["turns"], lambda found: len(found) >= count)
+    assert len(turns) >= count, turns
+    return turns
+
+
+def _picture_parts(turn: dict) -> list[dict]:
+    return [part for part in turn.get("content") or [] if part.get("type") == "picture"]
+
+
+def _owner_key(flow) -> str:
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    return _user_dir_key(flow.alice)
+
+
+def _kept_files(flow) -> list:
+    folder = picture_store.pictures_dir(_owner_key(flow), flow.project)
+    return sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
+
+
+def _a_picture(flow, tabs) -> str:
+    """bob's turn sees the chart, his tab answering with :data:`PNG`: the id
+    of the picture kept."""
+    bobs = tabs(BOB)
+    testing_provider.push_replies(_look(), "Rides peak at eight.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "What does the chart show?", ask_id=ask_id).status_code == 202
+    (asked,) = bobs.asked()
+    taken = _answer(flow, BOB, ask_id, asked["data"]["requestId"])
+    assert taken.status_code == 200, taken.get_data(as_text=True)
+    assert _end(flow, BOB, ask_id)["event"] == "done"
+    (part,) = _picture_parts(_session(flow, BOB)["turns"][-1])
+    return part["pictureId"]
+
+
+# ---------------------------------------------------------------------------
+# The asker's tab draws, and the model sees the picture
+# ---------------------------------------------------------------------------
+
+def test_the_askers_tab_answers_and_the_model_sees_the_picture_with_the_calls_result(flow, tabs):
+    """bob asks what the chart shows. The turn asks his tab for a picture of
+    it: alice's tab and his hear the ask, which names bob, and carol's, a
+    watcher's, hears nothing. His tab's picture comes with the call's result
+    in the model's next request, the chat shows it on a card that names the
+    chart, and only bob reads it."""
+    alices, bobs, carols = tabs(ALICE), tabs(BOB), tabs(CAROL)
+    testing_provider.push_replies(_look(), "Rides peak at eight.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "What does the chart show?", ask_id=ask_id).status_code == 202
+
+    (asked,) = bobs.asked()
+    request_id = asked["data"]["requestId"]
+    assert asked["askId"] == ask_id
+    assert asked["data"] == {"requestId": request_id, "nodeId": CHART, "view": None,
+                             "askedBy": {"account": str(flow.bob.id), "name": "Bob"}}
+    assert [envelope["data"] for envelope in alices.asked()] == [asked["data"]]
+    # A tab that opens while the call waits finds the ask among the turn's events.
+    (running,) = _session(flow, ALICE)["asks"]
+    assert [event["data"] for event in running["events"] if event["event"] == view_pictures.EVENT] == [asked["data"]]
+
+    taken = _answer(flow, BOB, ask_id, request_id)
+    assert taken.status_code == 200, taken.get_data(as_text=True)
+    assert taken.get_json() == {"askId": ask_id, "requestId": request_id, "answered": True}
+    done = _end(flow, BOB, ask_id)
+    assert done["event"] == "done", done
+    assert carols.heard() == [], "a watcher's tab was told of the turn"
+
+    first, second = _run_calls()
+    (result,) = _results(second)
+    assert result["pictures"] == [Picture(PNG)]
+    assert agent_text.message("view-picture.taken", width=150, height=110) in result["content"]
+    assert _pictures_in(first) == []
+    turns = _session(flow, BOB)["turns"]
+    assert [(turn["role"], turn["text"]) for turn in turns] == [
+        ("user", "What does the chart show?"), ("agent", "Rides peak at eight.")]
+    (part,) = _picture_parts(turns[1])
+    assert part == {"type": "picture", "pictureId": part["pictureId"], "nodeId": CHART, "title": TITLE,
+                    "width": 150, "height": 110, "askedBy": {"account": str(flow.bob.id), "name": "Bob"}}
+    assert _picture_parts({"content": done["data"]["content"]}) == [part]
+
+    read = _picture(flow, BOB, part["pictureId"])
+    assert read.status_code == 200, read.get_data(as_text=True)
+    assert read.data == PNG and read.mimetype == pictures.MEDIA_TYPE
+    assert read.headers["X-Content-Type-Options"] == "nosniff"
+    assert "no-store" in read.headers["Cache-Control"]
+    assert _picture(flow, ALICE, part["pictureId"]).status_code == 403
+    assert _picture(flow, CAROL, part["pictureId"]).status_code == 403
+
+
+def test_no_event_ask_or_chat_holds_a_pictures_bytes(flow, tabs):
+    """The turn's events, as alice's tab, bob's tab and a follow heard them,
+    the chat, and every file of the dataflow that is no PNG, its chats and
+    the picture's record among them, hold the picture's id and never its
+    bytes."""
+    alices, bobs = tabs(ALICE), tabs(BOB)
+    testing_provider.push_replies(_look(), "Rides peak at eight.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "What does the chart show?", ask_id=ask_id).status_code == 202
+    (asked,) = bobs.asked()
+    assert _answer(flow, BOB, ask_id, asked["data"]["requestId"]).status_code == 200
+    _end(flow, BOB, ask_id)
+    picture_id = _picture_parts(_session(flow, BOB)["turns"][1])[0]["pictureId"]
+
+    said = json.dumps({"alice": alices.heard(), "bob": bobs.heard(),
+                       "follow": _end(flow, ALICE, ask_id), "session": _session(flow, BOB)})
+    assert picture_id in said
+    assert PNG_IN_BASE64 not in said
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    folder = projects_storage.project_dir(_owner_key(flow), flow.project)
+    record = picture_store.pictures_dir(_owner_key(flow), flow.project) / f"{picture_id}.json"
+    written = [path for path in folder.rglob("*") if path.is_file() and path.suffix != ".png"]
+    assert record in written
+    for path in written:
+        data = path.read_bytes()
+        assert pictures.PNG_SIGNATURE not in data and PNG_IN_BASE64.encode("ascii") not in data, path
+    assert record.with_suffix(".png").read_bytes() == PNG
+
+
+def test_a_fenced_run_gets_the_picture_with_its_result(flow, tabs):
+    """On the fenced protocol the call's result is a user message, and the
+    picture comes with it."""
+    testing_provider.script_chat_capabilities(tools=False, pictures=True)
+    bobs = tabs(BOB)
+    look = "```curio.v1\n" + json.dumps({"toolRequest": {"tool": pictures.TOOL, "params": {"nodeId": CHART}}}) + "\n```"
+    testing_provider.push_replies(look, "Rides peak at eight.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "What does the chart show?", ask_id=ask_id).status_code == 202
+    (asked,) = bobs.asked()
+    assert _answer(flow, BOB, ask_id, asked["data"]["requestId"]).status_code == 200
+    assert _end(flow, BOB, ask_id)["event"] == "done"
+
+    _first, second = _run_calls()
+    (result,) = [message for message in second if message.get("pictures")]
+    assert result["role"] == "user" and result["pictures"] == [Picture(PNG)]
+    assert agent_text.message("view-picture.taken", width=150, height=110) in result["content"]
+
+
+def test_a_tab_that_draws_nothing_says_why_and_the_model_is_told(flow, tabs):
+    """bob's tab has drawn nothing of the chart yet: it says so, and the
+    call's result says why no picture came; nothing is kept."""
+    bobs = tabs(BOB)
+    testing_provider.push_replies(_look(), "It has not run yet.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "What does the chart show?", ask_id=ask_id).status_code == 202
+    (asked,) = bobs.asked()
+    declined = _declined(flow, BOB, ask_id, asked["data"]["requestId"], "not-drawn")
+    assert declined.status_code == 200, declined.get_data(as_text=True)
+    assert _end(flow, BOB, ask_id)["event"] == "done"
+
+    (result,) = _results(_run_calls()[1])
+    assert agent_text.message("view-picture.not-drawn") in result["content"]
+    assert "pictures" not in result
+    assert _picture_parts(_session(flow, BOB)["turns"][1]) == []
+    assert _kept_files(flow) == []
+
+
+# ---------------------------------------------------------------------------
+# Who answers, and when
+# ---------------------------------------------------------------------------
+
+def test_only_whoever_asked_answers_once_while_the_call_waits(flow, tabs):
+    """bob's turn waits for his tab's picture. alice, who owns the dataflow,
+    and carol, who watches it, are refused; so is an answer to a picture or
+    an ask that does not wait. A body that is no PNG, too large, too wide or
+    a reason that is none is refused, and the call goes on waiting; bob's
+    picture is taken, and a second answer is refused."""
+    bobs = tabs(BOB)
+    testing_provider.push_replies(_look(), "Rides peak at eight.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "What does the chart show?", ask_id=ask_id).status_code == 202
+    (asked,) = bobs.asked()
+    request_id = asked["data"]["requestId"]
+
+    assert _answer(flow, ALICE, ask_id, request_id).status_code == 403
+    assert _answer(flow, CAROL, ask_id, request_id).status_code == 403
+    assert _answer(flow, BOB, ask_id, uuid.uuid4().hex).status_code == 409
+    assert _answer(flow, BOB, uuid.uuid4().hex, request_id).status_code == 404
+    assert _answer(flow, BOB, ask_id, request_id, data=b"GIF89a" + bytes(40)).status_code == 415
+    assert _answer(flow, BOB, ask_id, request_id, data=_png_head(pictures.MAX_SIDE + 1, 100)).status_code == 422
+    assert _answer(flow, BOB, ask_id, request_id, data=PNG + bytes(pictures.MAX_BYTES)).status_code == 413
+    assert _declined(flow, BOB, ask_id, request_id, "tired").status_code == 400
+
+    taken = _answer(flow, BOB, ask_id, request_id)
+    assert taken.status_code == 200, taken.get_data(as_text=True)
+    again = _answer(flow, BOB, ask_id, request_id, data=LATER_PNG)
+    assert again.status_code == 409, again.get_data(as_text=True)
+    assert _end(flow, BOB, ask_id)["event"] == "done"
+    (result,) = _results(_run_calls()[1])
+    assert result["pictures"] == [Picture(PNG)]
+    assert len(_kept_files(flow)) == 2  # one picture: its PNG and its record
+
+
+def test_with_no_tab_of_the_askers_open_the_call_says_so_at_once(flow, tabs):
+    """alice's tab is open, bob's is not. bob's turn asks no tab for a
+    picture and does not wait: its result says no tab of his is open, and
+    names the read the agent has that tells of the chart without one."""
+    alices = tabs(ALICE)
+    testing_provider.push_replies(_look(), "I could not see it.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "What does the chart show?", ask_id=ask_id).status_code == 202
+    turns = _turns_once(flow, 2)
+
+    assert turns[1]["text"] == "I could not see it."
+    assert alices.asked_for_pictures() == [], "a tab was asked for a picture with none of the asker's open"
+    (result,) = _results(_run_calls()[1])
+    assert agent_text.message("view-picture.no-tab-read-instead", tools="node.read") in result["content"]
+    assert "pictures" not in result
+
+
+def test_a_tab_that_never_answers_ends_the_wait_and_a_late_answer_is_refused(flow, tabs, monkeypatch):
+    """bob's tab hears the ask and never answers: the call waits its time
+    and says no tab drew the view; an answer after that is refused."""
+    monkeypatch.setattr(pictures, "WAIT_S", 1.0)
+    bobs = tabs(BOB)
+    testing_provider.push_replies(_look(), "No picture came.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "What does the chart show?", ask_id=ask_id).status_code == 202
+    (asked,) = bobs.asked()
+    _turns_once(flow, 2)
+
+    late = _answer(flow, BOB, ask_id, asked["data"]["requestId"])
+    assert late.status_code == 409, late.get_data(as_text=True)
+    (result,) = _results(_run_calls()[1])
+    assert agent_text.message("view-picture.no-answer", seconds=1) in result["content"]
+    assert _kept_files(flow) == []
+
+
+def test_stop_ends_the_wait(flow, tabs):
+    """alice stops bob's turn while it waits for his tab: the turn ends,
+    stopped by alice, without asking the model again, and bob's answer after
+    that is refused."""
+    bobs = tabs(BOB)
+    testing_provider.push_replies(_look(), "Never said.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "What does the chart show?", ask_id=ask_id).status_code == 202
+    (asked,) = bobs.asked()
+
+    stopping = flow.client.post(f"/api/agents/projects/{flow.project}/attachments/{flow.att}/turns/{ask_id}/stop",
+                                headers=_auth(ALICE))
+    assert stopping.status_code == 200, stopping.get_data(as_text=True)
+    done = _end(flow, BOB, ask_id)
+    assert done["event"] == "done" and done["data"]["stopped"] == {"by": _person(flow.alice)}, done
+    assert len(_run_calls()) == 1, "the model was asked again after the turn was stopped"
+    assert _answer(flow, BOB, ask_id, asked["data"]["requestId"]).status_code == 409
+
+
+def test_a_process_that_does_not_own_the_dataflow_refuses_an_answer(flow, monkeypatch):
+    """With several backend processes, only the one that owns the dataflow
+    holds its turns: any other refuses an answer with a 421 that names the
+    owner."""
+    from utk_curio.backend.tests.test_collaboration._processes import (
+        PROCESSES,
+        as_process,
+        assert_names_the_owner,
+        owner_of,
+    )
+
+    owner = owner_of(flow.project)
+    here = (owner + 1) % PROCESSES
+    as_process(monkeypatch, here)
+    refused = _answer(flow, BOB, uuid.uuid4().hex, uuid.uuid4().hex)
+    assert refused.status_code == 421, refused.get_data(as_text=True)
+    assert_names_the_owner(refused.get_json()["error"], flow.project, owner=owner, here=here)
+
+
+# ---------------------------------------------------------------------------
+# A turn's pictures
+# ---------------------------------------------------------------------------
+
+def test_a_turn_sees_at_most_six_pictures(flow, tabs):
+    """The model asks for seven views, each of its own, so no round repeats
+    another: bob's tab draws six, the seventh call is not run and asks no
+    tab, and the model's last request holds the six pictures."""
+    bobs = tabs(BOB)
+    views = [f"view-{number}" for number in range(pictures.MAX_PER_TURN + 1)]
+    testing_provider.push_replies(*[_look(view) for view in views], "Six were enough.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "Look at every view.", ask_id=ask_id).status_code == 202
+    for number in range(pictures.MAX_PER_TURN):
+        asked = bobs.asked(number + 1)[number]
+        assert asked["data"]["view"] == views[number]
+        taken = _answer(flow, BOB, ask_id, asked["data"]["requestId"])
+        assert taken.status_code == 200, taken.get_data(as_text=True)
+    assert _end(flow, BOB, ask_id)["event"] == "done"
+
+    assert len(bobs.asked_for_pictures()) == pictures.MAX_PER_TURN, "the call past the turn's pictures asked a tab"
+    last = _run_calls()[-1]
+    results = _results(last)
+    assert len(results) == pictures.MAX_PER_TURN + 1
+    assert agent_text.message("view-picture.turn-cap", count=pictures.MAX_PER_TURN) in results[-1]["content"]
+    assert _pictures_in(last) == [Picture(PNG)] * pictures.MAX_PER_TURN
+    parts = _picture_parts(_session(flow, BOB)["turns"][1])
+    assert [part["view"] for part in parts] == views[:-1]
+
+
+def test_only_the_latest_picture_of_a_view_stays_in_the_turns_request(flow, tabs):
+    """The model looks at the chart twice in a turn: the request after the
+    second look holds the second picture alone, the first result saying a
+    later one replaced its picture; the request before it went as it was."""
+    bobs = tabs(BOB)
+    testing_provider.push_replies(_look(), _look(), "It changed.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "Look at it, then look again.", ask_id=ask_id).status_code == 202
+    first = bobs.asked(1)[0]
+    assert _answer(flow, BOB, ask_id, first["data"]["requestId"]).status_code == 200
+    second = bobs.asked(2)[1]
+    assert _answer(flow, BOB, ask_id, second["data"]["requestId"], data=LATER_PNG).status_code == 200
+    assert _end(flow, BOB, ask_id)["event"] == "done"
+
+    _first, after_one, after_two = _run_calls()
+    assert _pictures_in(after_one) == [Picture(PNG)]
+    earlier, later = _results(after_two)
+    assert "pictures" not in earlier
+    assert earlier["content"].endswith(agent_text.message("view-picture.replaced"))
+    assert later["pictures"] == [Picture(LATER_PNG)]
+    assert _pictures_in(after_two) == [Picture(LATER_PNG)]
+    assert len(_picture_parts(_session(flow, BOB)["turns"][1])) == 2
+
+
+def test_a_later_turns_request_holds_a_line_for_each_picture_and_no_picture(flow, tabs):
+    """bob asks again after a turn that saw the chart: the next turn's
+    request holds the earlier turn's reply with a line saying it saw a
+    picture of the chart, and no picture."""
+    _a_picture(flow, tabs)
+    testing_provider.push_replies("It still peaks at eight.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "And now?", ask_id=ask_id).status_code == 202
+    assert _end(flow, BOB, ask_id)["event"] == "done"
+
+    later = _run_calls()[-1]
+    assert _pictures_in(later) == []
+    line = agent_text.message("view-picture.seen-in-an-earlier-turn", node_id=repr(CHART))
+    replies = [message["content"] for message in later if message.get("role") == "assistant"]
+    assert any(reply.startswith("Rides peak at eight.") and reply.endswith(line) for reply in replies), replies
+
+
+def test_a_model_that_takes_no_pictures_gets_the_charts_node_and_no_tab_is_asked(flow, tabs):
+    """The model takes no pictures, as its endpoint's picture trial found: the
+    call's result holds the chart's node, says no picture was sent, and bob's
+    open tab is asked for none."""
+    testing_provider.script_chat_capabilities(tools=True, pictures=False)
+    bobs = tabs(BOB)
+    testing_provider.push_replies(_look(), "From its spec, a bar chart.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "What does the chart show?", ask_id=ask_id).status_code == 202
+    assert _end(flow, BOB, ask_id)["event"] == "done"
+
+    assert bobs.asked_for_pictures() == []
+    (result,) = _results(_run_calls()[1])
+    assert "pictures" not in result
+    said = agent_text.message("view-picture.text-instead", node="")
+    assert said.strip() in result["content"]
+    assert f'"title": "{TITLE}"' in result["content"] and '\\"mark\\": \\"bar\\"' in result["content"]
+    assert _picture_parts(_session(flow, BOB)["turns"][1]) == []
+
+
+def test_a_node_that_is_no_chart_or_map_asks_no_tab(flow, tabs):
+    """The model names the Python node, then a node the dataflow lacks: each
+    call says so, and no tab is asked."""
+    bobs = tabs(BOB)
+    testing_provider.push_replies(
+        {"text": "", "toolCalls": [{"name": pictures.TOOL, "arguments": {"nodeId": "rides"}}]},
+        {"text": "", "toolCalls": [{"name": pictures.TOOL, "arguments": {"nodeId": "nowhere"}}]},
+        "Neither is a chart.",
+    )
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, BOB, "Look at those nodes.", ask_id=ask_id).status_code == 202
+    assert _end(flow, BOB, ask_id)["event"] == "done"
+
+    assert bobs.asked_for_pictures() == []
+    code, missing = _results(_run_calls()[-1])
+    assert agent_text.message("view-picture.not-a-view", node_id=repr("rides")) in code["content"]
+    assert agent_text.message("tools.node-not-in-spec", node_id=repr("nowhere")) in missing["content"]
+    assert _pictures_in(_run_calls()[-1]) == []
+
+
+# ---------------------------------------------------------------------------
+# Where a picture goes
+# ---------------------------------------------------------------------------
+
+def test_clearing_the_chat_takes_its_pictures(flow, tabs):
+    picture_id = _a_picture(flow, tabs)
+    assert len(_kept_files(flow)) == 2
+    cleared = flow.client.delete(f"/api/agents/projects/{flow.project}/attachments/{flow.att}/session",
+                                 headers=_auth(ALICE))
+    assert cleared.status_code == 200, cleared.get_data(as_text=True)
+    assert _kept_files(flow) == []
+    assert _picture(flow, BOB, picture_id).status_code == 404
+
+
+def test_detaching_the_agent_takes_its_pictures(flow, tabs):
+    picture_id = _a_picture(flow, tabs)
+    detached = flow.client.delete(f"/api/agents/projects/{flow.project}/attachments/{flow.att}",
+                                  headers=_auth(ALICE))
+    assert detached.status_code == 200, detached.get_data(as_text=True)
+    assert _kept_files(flow) == []
+    assert _picture(flow, BOB, picture_id).status_code == 404
+
+
+def test_deleting_the_dataflow_takes_its_pictures(flow, tabs):
+    _a_picture(flow, tabs)
+    folder = picture_store.pictures_dir(_owner_key(flow), flow.project)
+    assert folder.is_dir()
+    deleted = flow.client.delete(f"/api/projects/{flow.project}", headers=_auth(ALICE))
+    assert deleted.status_code == 204, deleted.get_data(as_text=True)
+    assert not folder.exists()
+
+
+def test_a_picture_is_read_from_its_own_chat_alone(flow, tabs):
+    """A picture is read by its id through the attachment whose chat saw it:
+    through another attachment, or by an id never kept, it is not found."""
+    picture_id = _a_picture(flow, tabs)
+    assert _picture(flow, BOB, picture_id, att=uuid.uuid4().hex).status_code == 404
+    assert _picture(flow, BOB, uuid.uuid4().hex).status_code == 404
+    assert _picture(flow, BOB, "not-an-id").status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Hosted guests
+# ---------------------------------------------------------------------------
+
+VISITOR_A = "hosted-guest-pictures-a"
+VISITOR_B = "hosted-guest-pictures-b"
+
+
+@pytest.fixture()
+def example(tmp_curio, tmp_path, monkeypatch):
+    """An example the shared guest account owns, a chart, and the agent that
+    asks for pictures, which the account imported while its Curio ran for
+    one person; then two hosted guests signed in to that account, VISITOR_A
+    and VISITOR_B, as two browsers sign in to a Curio started with
+    ``--deploy``. On a SQLite file."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app import create_app
+    from utk_curio.backend.app.common.user_storage import GUEST_KEY
+    from utk_curio.backend.app.users.models import User, UserSession
+    from utk_curio.backend.extensions import db
+    from utk_curio.backend.tests._unit_fixtures import TestConfig
+    from utk_curio.backend.tests.test_agents import test_routes_proposals
+
+    class FileTestConfig(TestConfig):
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{tmp_path / 'guests.db'}"
+
+    application = create_app(FileTestConfig)
+    with application.app_context():
+        db.create_all()
+        guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com",
+                     is_guest=True)
+        db.session.add(guest)
+        db.session.flush()
+        for token in (VISITOR_A, VISITOR_B):
+            db.session.add(UserSession(user_id=guest.id, token=token))
+        db.session.commit()
+        client = application.test_client()
+        monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+        test_routes_proposals.TestNodeCreate()._write_builtin_package(GUEST_KEY)
+        _import_the_agent(client, VISITOR_A)
+        created = client.post("/api/projects", headers=_auth(VISITOR_A), json={
+            "name": "Example", "spec": {"dataflow": {"nodes": [_chart()], "edges": [], "packages": []}},
+            "outputs": []})
+        assert created.status_code == 201, created.get_data(as_text=True)
+        monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+        yield SimpleNamespace(app=application, client=client, project=created.get_json()["id"])
+        _end_turns()
+        db.session.remove()
+        db.drop_all()
+        db.engine.dispose()
+
+
+def _events_of(response):
+    """The events a turn's stream says, ``(name, data)``, read as they come."""
+    for chunk in response.response:
+        text = chunk.decode("utf-8") if isinstance(chunk, bytes) else chunk
+        for block in text.strip().split("\n\n"):
+            lines = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line)
+            if "event" in lines:
+                yield lines["event"], json.loads(lines["data"])
+
+
+def test_another_hosted_guest_finds_no_ask_of_a_guests_turn_nor_its_picture(example, monkeypatch):
+    """Every hosted guest signs in to the one guest account and works on a
+    copy of their own. VISITOR_A's turn asks her tab, which follows the
+    turn's stream, for a picture of the chart: VISITOR_B, on the same
+    account, finds no such ask to answer, and no picture once hers is kept,
+    while she answers and reads hers."""
+    from utk_curio.backend.app.agents.infrastructure import chat_capabilities
+    from utk_curio.backend.tests.test_agents.test_turn_jobs import _Model
+
+    client, pid = example.client, example.project
+    installed = client.post(f"/api/agents/projects/{pid}/install", json={"coord": COORD}, headers=_auth(VISITOR_A))
+    assert installed.status_code == 201, installed.get_data(as_text=True)
+    attached = client.post(f"/api/agents/projects/{pid}/attachments",
+                           json={"coord": COORD, "target": {"kind": "node", "targetId": CHART}},
+                           headers=_auth(VISITOR_A))
+    assert attached.status_code in (200, 201), attached.get_data(as_text=True)
+    att = attached.get_json()["attachmentId"]
+    # The guests' model, the suite's endpoint, stands in here, and takes pictures.
+    monkeypatch.setattr(chat_capabilities, "picture_capability",
+                        lambda config, user_key: chat_capabilities.PictureCapability(True, chat_capabilities.SOURCE_TRIAL))
+    look = "```curio.v1\n" + json.dumps({"toolRequest": {"tool": pictures.TOOL, "params": {"nodeId": CHART}}}) + "\n```"
+    _Model(monkeypatch, look, "Rides peak at eight.")
+
+    ask_id = uuid.uuid4().hex
+    followed = client.post(f"/api/agents/projects/{pid}/attachments/{att}/run/stream",
+                           json={"message": "What does the chart show?", "askId": ask_id}, headers=_auth(VISITOR_A))
+    assert followed.status_code == 200, followed.get_data(as_text=True)
+    try:
+        events = _events_of(followed)
+        asked = next(data for name, data in events if name == view_pictures.EVENT)
+        path = f"/api/agents/projects/{pid}/attachments/{att}/turns/{ask_id}/pictures/{asked['requestId']}"
+        others = client.post(path, data=PNG, headers={"Authorization": f"Bearer {VISITOR_B}",
+                                                      "Content-Type": pictures.MEDIA_TYPE})
+        assert others.status_code == 404, others.get_data(as_text=True)
+        hers = client.post(path, data=PNG, headers={"Authorization": f"Bearer {VISITOR_A}",
+                                                    "Content-Type": pictures.MEDIA_TYPE})
+        assert hers.status_code == 200, hers.get_data(as_text=True)
+        done = next(data for name, data in events if name == "done")
+    finally:
+        followed.close()
+
+    (part,) = _picture_parts(done)
+    picture = f"/api/agents/projects/{pid}/attachments/{att}/pictures/{part['pictureId']}"
+    assert client.get(picture, headers=_auth(VISITOR_B)).status_code == 404
+    read = client.get(picture, headers=_auth(VISITOR_A))
+    assert read.status_code == 200 and read.data == PNG

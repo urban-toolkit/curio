@@ -8,23 +8,34 @@ and a user message with an ``image_url`` part right after the round's tool
 messages on an OpenAI-compatible endpoint, whose fenced runs get the same
 user message. A picture trial decides, per account, endpoint and model,
 whether a model sees pictures (``providers.probe_pictures``); a model that
-does not gets text.
+does not gets text. A tab's answer is read no further than a PNG's
+signature and header, within the bounds the tab scales to, and the picture
+is kept for whoever asked, until its chat, its attachment or its days go
+(``repositories/view_pictures.py``). The turns that ask for pictures are
+``test_view_picture_turns.py``'s.
 """
 
 from __future__ import annotations
 
 import base64
+import io
 import json
+import os
+import struct
 import sys
 import types
+import uuid
 
 import pytest
 
+from utk_curio.backend.app.agents.application import view_pictures
+from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.domain import pictures
 from utk_curio.backend.app.agents.infrastructure import chat_capabilities as cc
 from utk_curio.backend.app.agents.infrastructure import providers, testing_provider
 from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn, Picture, ProviderConfig
 from utk_curio.backend.app.agents.repositories import ledger, model_catalog
+from utk_curio.backend.app.agents.repositories import view_pictures as picture_store
 
 #: The real picture trial, taken before ``conftest``'s
 #: ``_endpoint_not_asked_about_pictures`` puts its stand-in in each test.
@@ -362,3 +373,181 @@ class TestThePictureTrial:
         assert pictures.png_size(drawn) == (150, 110)
         assert pictures.says_number("It shows 47.", "47")
         assert not pictures.says_number("1470", "47") and not pictures.says_number("4.7", "47")
+
+
+def _png_head(width: int, height: int) -> bytes:
+    """A PNG's signature and header giving *width* by *height* pixels, and nothing after."""
+    return pictures.PNG_SIGNATURE + struct.pack(">I4sII", 13, b"IHDR", width, height) + bytes(9)
+
+
+def _answered(body: bytes, content_type=pictures.MEDIA_TYPE, length="body"):
+    """The answer a tab's request with *body* reads as, its length declared
+    as the body's unless *length* says otherwise."""
+    return view_pictures.answer_of(io.BytesIO(body).read, content_type, len(body) if length == "body" else length)
+
+
+def _refused(body: bytes, content_type=pictures.MEDIA_TYPE, length="body") -> int:
+    with pytest.raises(AgentServiceError) as refused:
+        _answered(body, content_type, length)
+    return refused.value.status
+
+
+class TestATabsAnswer:
+    """A tab's answer is the PNG it drew, read no further than its signature
+    and header, within the bounds the tab scales to, or why it drew none."""
+
+    def test_a_png_within_the_bounds_is_taken_with_the_size_its_header_gives(self):
+        answer = _answered(PNG)
+        assert (answer.png, answer.width, answer.height, answer.declined) == (PNG, 150, 110, None)
+        assert _answered(PNG, "image/png; charset=binary").png == PNG
+        edge = _png_head(pictures.MAX_SIDE, pictures.MAX_SIDE)
+        assert (_answered(edge).width, _answered(edge).height) == (pictures.MAX_SIDE, pictures.MAX_SIDE)
+
+    def test_a_body_whose_length_is_over_the_bound_is_refused_unread(self):
+        def never_read(size):
+            raise AssertionError("a body whose length is over the bound was read")
+
+        with pytest.raises(AgentServiceError) as refused:
+            view_pictures.answer_of(never_read, pictures.MEDIA_TYPE, pictures.MAX_BYTES + 1)
+        assert refused.value.status == 413
+
+    def test_a_body_longer_than_the_bound_is_refused_whatever_its_length_says(self):
+        assert _refused(PNG + bytes(pictures.MAX_BYTES), length=None) == 413
+        assert _refused(PNG + bytes(pictures.MAX_BYTES), length=len(PNG)) == 413
+
+    def test_a_body_read_in_pieces_is_read_whole(self):
+        body = io.BytesIO(PNG)
+        answer = view_pictures.answer_of(lambda size: body.read(min(size, 7)), pictures.MEDIA_TYPE, None)
+        assert answer.png == PNG
+
+    @pytest.mark.parametrize("body", [
+        b"", b"GIF89a" + bytes(40), b"\xff\xd8\xff\xe0" + bytes(40), pictures.PNG_SIGNATURE,
+        pictures.PNG_SIGNATURE + struct.pack(">I4sII", 13, b"IDAT", 10, 10),
+        pictures.PNG_SIGNATURE + struct.pack(">I4sII", 12, b"IHDR", 10, 10),
+    ], ids=["empty", "gif", "jpeg", "signature-alone", "no-header", "header-of-another-length"])
+    def test_a_body_that_is_no_png_is_refused(self, body):
+        assert _refused(body) == 415
+
+    @pytest.mark.parametrize("width, height", [
+        (pictures.MAX_SIDE + 1, 10), (10, pictures.MAX_SIDE + 1), (0, 10), (10, 0), (2 ** 32 - 1, 10),
+    ])
+    def test_a_header_past_the_bounds_is_refused(self, width, height):
+        assert _refused(_png_head(width, height)) == 422
+
+    @pytest.mark.parametrize("why", sorted(pictures.DECLINES))
+    def test_a_tab_says_why_it_drew_none(self, why):
+        answer = _answered(json.dumps({"declined": why}).encode("utf-8"), "application/json")
+        assert (answer.png, answer.declined) == (b"", why)
+
+    @pytest.mark.parametrize("body", [b'{"declined": "tired"}', b'{"declined": null}', b"[]", b"not json", b"\xff"])
+    def test_a_reason_that_is_none_of_the_tabs_is_refused(self, body):
+        assert _refused(body, "application/json") == 400
+
+    def test_the_bounds_are_the_ones_the_tab_reads(self):
+        """The tab and the server read one file: 1,600 pixels on the longer
+        side and 1 MB, and the reasons a tab gives for drawing none."""
+        assert (pictures.MAX_SIDE, pictures.MAX_BYTES) == (1600, 1024 * 1024)
+        assert pictures.DECLINES == {"not-drawn", "not-a-map", "no-view", "draw-failed"}
+
+
+#: Who asks in the store's tests: bob's account, and a hosted guest's sign-in.
+_BOB = {"account": "5", "name": "Bob"}
+_GUEST = {"account": "9", "name": "Guest"}
+
+
+def _kept(project: str, **overrides) -> str:
+    fields = dict(width=150, height=110, asked_by=_BOB, sign_in=None, attachment_id="att-1", session_id="s-1",
+                  node_id="chart", view=None)
+    fields.update(overrides)
+    data = fields.pop("data", PNG)
+    return picture_store.keep(USER, project, data, **fields)
+
+
+class TestThePictureStore:
+    """A picture is kept beside the dataflow's chats for whoever asked, and
+    goes with its chat, its attachment, or after its days."""
+
+    def test_only_whoever_asked_reads_a_picture(self, tmp_curio):
+        project = str(uuid.uuid4())
+        picture_id = _kept(project)
+        assert picture_store.read(USER, project, picture_id, attachment_id="att-1", account="5", sign_in=None) == PNG
+        with pytest.raises(picture_store.NotYours):
+            picture_store.read(USER, project, picture_id, attachment_id="att-1", account="6", sign_in=None)
+        with pytest.raises(picture_store.NotYours):
+            picture_store.read(USER, project, picture_id, attachment_id="att-1", account=None, sign_in=None)
+
+    def test_on_the_guest_account_only_the_sign_in_that_asked_reads_it(self, tmp_curio):
+        project = str(uuid.uuid4())
+        picture_id = _kept(project, asked_by=_GUEST, sign_in="sign-in-a")
+        assert picture_store.read(USER, project, picture_id, attachment_id="att-1", account="9",
+                                  sign_in="sign-in-a") == PNG
+        for other in ("sign-in-b", None):
+            with pytest.raises(picture_store.NotYours):
+                picture_store.read(USER, project, picture_id, attachment_id="att-1", account="9", sign_in=other)
+
+    def test_a_picture_is_found_in_its_own_chat_alone(self, tmp_curio):
+        project = str(uuid.uuid4())
+        picture_id = _kept(project)
+        for chat, wanted in (("att-2", picture_id), ("att-1", uuid.uuid4().hex), ("att-1", "../x"),
+                             ("att-1", picture_id.upper())):
+            with pytest.raises(picture_store.NotKept):
+                picture_store.read(USER, project, wanted, attachment_id=chat, account="5", sign_in=None)
+        with pytest.raises(picture_store.NotKept):
+            picture_store.read(USER, str(uuid.uuid4()), picture_id, attachment_id="att-1", account="5", sign_in=None)
+
+    def test_its_record_names_who_asked_and_what_it_shows_and_never_holds_its_bytes(self, tmp_curio):
+        project = str(uuid.uuid4())
+        picture_id = _kept(project, view="m2", now=1000.0)
+        folder = picture_store.pictures_dir(USER, project)
+        record = json.loads((folder / f"{picture_id}.json").read_text(encoding="utf-8"))
+        assert record == {"pictureId": picture_id, "askedBy": _BOB, "signIn": None, "attachmentId": "att-1",
+                          "sessionId": "s-1", "nodeId": "chart", "view": "m2", "width": 150, "height": 110,
+                          "keptAt": 1000.0}
+        assert (folder / f"{picture_id}.png").read_bytes() == PNG
+        assert sorted(path.name for path in folder.iterdir()) == sorted([f"{picture_id}.json", f"{picture_id}.png"])
+
+    def test_a_picture_past_its_days_is_refused_and_removed(self, tmp_curio):
+        project = str(uuid.uuid4())
+        now = 2_000_000_000.0
+        picture_id = _kept(project, now=now - picture_store.KEPT_S)
+        fresh = _kept(project, now=now - picture_store.KEPT_S + 60)
+        with pytest.raises(picture_store.NotKept):
+            picture_store.read(USER, project, picture_id, attachment_id="att-1", account="5", sign_in=None, now=now)
+        folder = picture_store.pictures_dir(USER, project)
+        assert not (folder / f"{picture_id}.png").exists() and not (folder / f"{picture_id}.json").exists()
+        assert picture_store.read(USER, project, fresh, attachment_id="att-1", account="5", sign_in=None,
+                                  now=now) == PNG
+        assert picture_store.KEPT_S == 30 * 24 * 3600
+
+    def test_a_chat_or_attachments_that_go_take_their_pictures_and_no_others(self, tmp_curio):
+        project = str(uuid.uuid4())
+        first, second = _kept(project, attachment_id="att-1"), _kept(project, attachment_id="att-1")
+        other, third = _kept(project, attachment_id="att-2"), _kept(project, attachment_id="att-3")
+        folder = picture_store.pictures_dir(USER, project)
+        picture_store.forget_chat(USER, project, "att-1")
+        assert {path.stem for path in folder.iterdir()} == {other, third}
+        picture_store.forget_attachments(USER, project, ["att-2", "att-9"])
+        assert {path.stem for path in folder.iterdir()} == {third}
+        assert first != second
+
+    def test_the_sweep_removes_what_is_past_its_days_in_every_dataflow(self, tmp_curio):
+        now = 2_000_000_000.0
+        one, two = str(uuid.uuid4()), str(uuid.uuid4())
+        old = _kept(one, now=now - picture_store.KEPT_S - 1)
+        kept = _kept(one, now=now - 60)
+        also_old = picture_store.keep("8", two, PNG, width=150, height=110, asked_by=_BOB, sign_in=None,
+                                      attachment_id="att-1", session_id=None, node_id="chart", view=None,
+                                      now=now - picture_store.KEPT_S - 1)
+        # A PNG no record names, as a keep cut short leaves: removed once it is as old.
+        loose_old = picture_store.pictures_dir(USER, one) / f"{uuid.uuid4().hex}.png"
+        loose_new = picture_store.pictures_dir(USER, one) / f"{uuid.uuid4().hex}.png"
+        loose_old.write_bytes(PNG)
+        loose_new.write_bytes(PNG)
+        os.utime(loose_old, (now - picture_store.KEPT_S - 1, now - picture_store.KEPT_S - 1))
+        os.utime(loose_new, (now - 60, now - 60))
+
+        assert picture_store.sweep(now=now) == 3
+        assert {path.name for path in picture_store.pictures_dir(USER, one).iterdir()} == {
+            f"{kept}.png", f"{kept}.json", loose_new.name}
+        assert list(picture_store.pictures_dir("8", two).iterdir()) == []
+        assert old != also_old
