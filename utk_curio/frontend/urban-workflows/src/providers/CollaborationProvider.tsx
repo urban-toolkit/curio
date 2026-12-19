@@ -228,7 +228,11 @@ export interface CollabContextValue {
      *  it comes. */
     activity: ActivityEntry[];
 
+    /** Ask for the lock of the node this tab's person goes into. The room
+     *  refuses it while someone else holds it; once they let go, the tab asks
+     *  again, until `unlockNode`. */
     lockNode: (nodeId: string) => void;
+    /** Let go of the node this tab's person leaves. */
     unlockNode: (nodeId: string) => void;
 
     /**
@@ -318,6 +322,11 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
     const refusedProjectRef = useRef<string | undefined>(undefined);
     const refusedNameRef = useRef<string | undefined>(undefined);
     const remoteHandlersRef = useRef<Map<string, Set<RemoteHandler>>>(new Map());
+    // The nodes this tab's person is in: each asked for its lock
+    // (`lockNode`) and not left yet (`unlockNode`). A node of them someone
+    // else lets go of is asked for again, so the lock comes back to the
+    // person still in it.
+    const wantedLocksRef = useRef<Set<string>>(new Set());
     const docProviderRef = useRef<DataflowDocProvider | null>(null);
     // The page's toasts, for a change the server refused for good: none on a
     // page rendered without them.
@@ -421,6 +430,30 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
         provider.attach(socket);
     }, [dropDoc, forgetRefusal]);
 
+    // ------------------------------------------------------------------
+    // Outbound helpers (no-op when not connected; safe to call from any
+    // component without guarding).
+    // ------------------------------------------------------------------
+    const _emit = useCallback(
+        (event: string, payload: Record<string, unknown>) => {
+            const s = socketRef.current;
+            const projectId = roomIdRef.current ?? projectIdRef.current;
+            if (!s || !s.connected || !projectId) return;
+            s.emit(event, { projectId, ...payload });
+        },
+        [],
+    );
+
+    /** Ask again for the lock of each of *nodeIds* this tab's person is still in. */
+    const askAgainFor = useCallback(
+        (nodeIds: readonly unknown[]) => {
+            for (const nodeId of nodeIds) {
+                if (typeof nodeId === "string" && wantedLocksRef.current.has(nodeId)) _emit("node_lock", { nodeId });
+            }
+        },
+        [_emit],
+    );
+
     const closeSocket = useCallback(() => {
         const s = socketRef.current;
         const provider = docProviderRef.current;
@@ -428,6 +461,7 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
         socketNameRef.current = undefined;
         docProviderRef.current = null;
         roomIdRef.current = undefined;
+        wantedLocksRef.current.clear();
         // The tab leaves the dataflow: a toast of its doc's says nothing of
         // the page now.
         forgetRefusal(provider);
@@ -548,16 +582,22 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
                     })));
                 },
             );
+            // A node let go while this tab's person is still in it, which the
+            // room refused this tab while someone else held it (an agent
+            // writing it among them), is asked for again: the lock comes back
+            // to the person in it, and an agent's next write waits for them.
             socket.on("node_unlocked", (payload: { nodeId: string }) => {
                 flushSync(() => setLockedNodes((prev) => {
                     const next = { ...prev };
                     delete next[payload.nodeId];
                     return next;
                 }));
+                askAgainFor([payload?.nodeId]);
             });
             // A participant that leaves lets go of its locks: the server
             // released them (``room_state.remove_user``) and names them. A
-            // node someone took since keeps its new lock.
+            // node someone took since keeps its new lock. A node this tab's
+            // person is in is asked for again.
             socket.on("user_left", (payload: { participant_id?: string; released_locks?: unknown }) => {
                 const released = Array.isArray(payload?.released_locks) ? payload.released_locks : [];
                 if (released.length === 0 || !payload.participant_id) return;
@@ -571,6 +611,7 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
                     }
                     return dropped ? next : prev;
                 }));
+                askAgainFor(released);
             });
 
             // Fan-out to consumer-registered handlers. An event that names a
@@ -591,7 +632,7 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
                 });
             }
         },
-        [closeSocket, startDoc],
+        [closeSocket, startDoc, askAgainFor],
     );
 
     const connectFor = useCallback(
@@ -711,26 +752,21 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
         };
     }, [docBinding?.provider]);
 
-    // ------------------------------------------------------------------
-    // Outbound helpers (no-op when not connected; safe to call from any
-    // component without guarding).
-    // ------------------------------------------------------------------
-    const _emit = useCallback(
-        (event: string, payload: Record<string, unknown>) => {
-            const s = socketRef.current;
-            const projectId = roomIdRef.current ?? projectIdRef.current;
-            if (!s || !s.connected || !projectId) return;
-            s.emit(event, { projectId, ...payload });
-        },
-        [],
-    );
-
+    // A node's lock, asked for as this tab's person goes into the node and
+    // let go as they leave it (``UniversalNode``); wanted until then
+    // (``wantedLocksRef``).
     const lockNode = useCallback(
-        (nodeId: string) => _emit("node_lock", { nodeId }),
+        (nodeId: string) => {
+            wantedLocksRef.current.add(nodeId);
+            _emit("node_lock", { nodeId });
+        },
         [_emit],
     );
     const unlockNode = useCallback(
-        (nodeId: string) => _emit("node_unlock", { nodeId }),
+        (nodeId: string) => {
+            wantedLocksRef.current.delete(nodeId);
+            _emit("node_unlock", { nodeId });
+        },
         [_emit],
     );
 
