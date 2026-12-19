@@ -20,6 +20,12 @@ const mockScenarios = {
 };
 // Whether the dataflow's doc binds the canvas.
 const mockBound = { current: false };
+// The dashboard's tiles: the pin in a node's header, a node's data, the
+// canvas's edit, and the record of the outputs the tiles read.
+const mockSetPinForDashboard = jest.fn();
+const mockUpdateDataNode = jest.fn();
+const mockMarkDirty = jest.fn();
+const mockRecordOutputsSoon = jest.fn();
 jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => ({
     applyNodeContent: mockApplyNodeContent,
@@ -31,6 +37,10 @@ jest.mock("../../providers/FlowProvider", () => ({
     scenarios: mockScenarios.current,
     setScenarios: mockSetScenarios,
     dataflowDoc: { bound: () => mockBound.current },
+    setPinForDashboard: mockSetPinForDashboard,
+    updateDataNode: mockUpdateDataNode,
+    markDirty: mockMarkDirty,
+    recordOutputsSoon: mockRecordOutputsSoon,
   }),
 }));
 
@@ -118,6 +128,16 @@ describe("agentCanvasEvents", () => {
     expect(notifyAgentChangesLanded(undefined)).toBe(0);
     off();
     expect(seen).toEqual([{ ...content, landed: true }, { ...settings, landed: true }]);
+  });
+
+  it("a landed change this tab asked for, or whose Undo it pressed, says so", () => {
+    const seen: unknown[] = [];
+    const off = subscribeAgentCanvasMutations((m) => seen.push(m));
+    const tiles = { kind: "dashboard-pins-applied", tiles: [{ id: "chart", dashboardPinned: true }] };
+    expect(notifyAgentChangesLanded(tiles, true)).toBe(1);
+    expect(notifyAgentChangesLanded(tiles)).toBe(1);
+    off();
+    expect(seen).toEqual([{ ...tiles, landed: true, asked: true }, { ...tiles, landed: true }]);
   });
 });
 
@@ -875,5 +895,124 @@ describe("package-nodes-created (dev/90 A11 — the live Apply crash)", () => {
       });
     });
     expect(mockRefreshPackageRegistry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("dashboard-pins-applied (the View Analyst's dashboard.write, and its Undo)", () => {
+  /** The live nodes, each with its data, as React Flow holds them. */
+  const liveNodes = (nodes: Array<{ id: string; data: Record<string, unknown> }>) => {
+    mockGetNodes.mockReturnValue(nodes);
+  };
+  /** A pin of the chart, placed and sized, and an unpin of the map. */
+  const TILES = {
+    kind: "dashboard-pins-applied" as const,
+    tiles: [
+      { id: "chart", dashboardPinned: true, dashboardX: 0, dashboardY: 0, dashboardWidth: 640, dashboardHeight: 420 },
+      { id: "map", dashboardPinned: false },
+    ],
+  };
+
+  it("on a canvas no doc binds, each tile takes its place and size, then its pin as the pin in its header takes it", () => {
+    liveNodes([
+      { id: "chart", data: { nodeId: "chart", dashboardX: 5, dashboardY: 5 } },
+      { id: "map", data: { nodeId: "map", dashboardPinned: true } },
+    ]);
+    render(<Host />);
+    act(() => {
+      notifyAgentChangesLanded(TILES);
+    });
+    expect(mockUpdateDataNode.mock.calls).toEqual([
+      ["chart", { nodeId: "chart", dashboardX: 0, dashboardY: 0, dashboardWidth: 640, dashboardHeight: 420 }],
+    ]);
+    // The pin's own setter records the outputs the tiles read, on the owner's canvas alone.
+    expect(mockSetPinForDashboard.mock.calls).toEqual([["chart", true], ["map", false]]);
+    expect(mockMarkDirty).toHaveBeenCalledTimes(1);
+    expect(mockRecordOutputsSoon).not.toHaveBeenCalled();
+  });
+
+  it("on a canvas no doc binds, an Undo's null takes the field out of the node again", () => {
+    liveNodes([{ id: "chart", data: { nodeId: "chart", dashboardPinned: true, dashboardX: 0, dashboardY: 0 } }]);
+    render(<Host />);
+    act(() => {
+      notifyAgentChangesLanded(
+        { kind: "dashboard-pins-applied", tiles: [{ id: "chart", dashboardPinned: null, dashboardX: null, dashboardY: null }] },
+        true,
+      );
+    });
+    expect(mockUpdateDataNode.mock.calls).toEqual([["chart", { nodeId: "chart", dashboardPinned: true }]]);
+    expect(mockSetPinForDashboard.mock.calls).toEqual([["chart", false]]);
+  });
+
+  it("on a canvas the doc binds, nothing is written again, and only the tab that asked records, once its nodes show the pins", () => {
+    jest.useFakeTimers();
+    try {
+      mockBound.current = true;
+      // The doc has not brought the pins yet.
+      liveNodes([{ id: "chart", data: {} }, { id: "map", data: { dashboardPinned: true } }]);
+      render(<Host />);
+      // Another member's ask, then this tab's.
+      act(() => {
+        notifyAgentChangesLanded(TILES);
+        notifyAgentChangesLanded(TILES, true);
+      });
+      act(() => {
+        jest.advanceTimersByTime(300);
+      });
+      expect(mockRecordOutputsSoon).not.toHaveBeenCalled();
+      liveNodes([{ id: "chart", data: { dashboardPinned: true } }, { id: "map", data: { dashboardPinned: false } }]);
+      act(() => {
+        jest.advanceTimersByTime(100);
+      });
+      expect(mockRecordOutputsSoon).toHaveBeenCalledTimes(1);
+      act(() => {
+        jest.runAllTimers();
+      });
+      expect(mockRecordOutputsSoon).toHaveBeenCalledTimes(1);
+      expect(mockUpdateDataNode).not.toHaveBeenCalled();
+      expect(mockSetPinForDashboard).not.toHaveBeenCalled();
+      expect(mockMarkDirty).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("on a canvas the doc binds, the tab that asked records all the same once its looks for the pins run out", () => {
+    jest.useFakeTimers();
+    try {
+      mockBound.current = true;
+      liveNodes([{ id: "chart", data: {} }, { id: "map", data: { dashboardPinned: true } }]);
+      render(<Host />);
+      act(() => {
+        notifyAgentChangesLanded(TILES, true);
+      });
+      act(() => {
+        jest.advanceTimersByTime(4800);
+      });
+      expect(mockRecordOutputsSoon).not.toHaveBeenCalled();
+      act(() => {
+        jest.advanceTimersByTime(100);
+      });
+      expect(mockRecordOutputsSoon).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("a change of places and sizes alone records nothing", () => {
+    jest.useFakeTimers();
+    try {
+      mockBound.current = true;
+      liveNodes([{ id: "chart", data: { dashboardPinned: true } }]);
+      render(<Host />);
+      act(() => {
+        notifyAgentChangesLanded({ kind: "dashboard-pins-applied", tiles: [{ id: "chart", dashboardX: 10, dashboardY: 20 }] }, true);
+      });
+      act(() => {
+        jest.runAllTimers();
+      });
+      expect(mockRecordOutputsSoon).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

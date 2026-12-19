@@ -52,7 +52,7 @@ _TOOLS = {
     ],
     "agent.curio.view-analyst": [
         "Read the dataflow", "Read a node", "Read a node's last run", "Read a node's output",
-        "Read the dashboard",
+        "Read the dashboard", "Change the dashboard",
     ],
 }
 

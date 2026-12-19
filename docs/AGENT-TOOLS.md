@@ -31,6 +31,7 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 | `web.fetch` | Read a web page | Reads one public https page: its status, its type and the start of its text | Reads | Researcher |
 | `discovery.sources` | List the data portals | Lists the portals and storage of the Discovery Catalog, each with what it delivers and whether you saved the key it needs | Reads | Dataset Finder |
 | `discovery.search` | Search the data portals | Searches one portal of the Discovery Catalog, or all of them | Reads | Dataset Finder |
+| `dashboard.write` | Change the dashboard | Pins and unpins nodes, each pinned node a tile of the dataflow's dashboard, as the pin in a node's header does, and places and sizes tiles, as the dashboard's **Save layout** does, only when the dataflow's owner asks. A node that loads its own data is never pinned | Changes | View Analyst |
 | `node.content.write` | Write a node's content | Replaces a node's code or spec | Changes | Node Builder |
 | `node.settings.write` | Change a node's settings | Sets a node's settings, such as a widget's value, a Data Pool's modes or a Simple View's image column, as the node's own controls do | Changes | Node Builder, Dataflow Builder |
 | `node.create` | Add a node | Adds one node to the canvas, a note among them | Changes | Researcher, Node Builder, Dataflow Builder |

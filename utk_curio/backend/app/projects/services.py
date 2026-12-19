@@ -1637,6 +1637,19 @@ def _tile_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def invalid_tile_pair(tile: dict) -> Optional[tuple]:
+    """The first pair of a tile's place and size (``dashboardX`` and
+    ``dashboardY``, ``dashboardWidth`` and ``dashboardHeight``) that *tile*
+    gives in part, or not as two numbers; None when each pair is given whole
+    or not at all. Save layout and the View Analyst's dashboard.write both
+    ask it."""
+    for pair in _TILE_FIELDS:
+        given = [name for name in pair if name in tile]
+        if given and (len(given) < len(pair) or not all(_tile_number(tile[name]) for name in pair)):
+            return pair
+    return None
+
+
 def save_dashboard_layout(user, project_id: str, tiles) -> dict:
     """The dashboard's Save layout: where each tile sits and how large it is,
     written into the dataflow's doc as the owner's change, and nothing else.
@@ -1651,10 +1664,9 @@ def save_dashboard_layout(user, project_id: str, tiles) -> dict:
     for node_id, tile in tiles.items():
         if not isinstance(node_id, str) or not isinstance(tile, dict):
             raise ProjectError("'tiles' must map node ids to their places", 400)
-        for pair in _TILE_FIELDS:
-            given = [name for name in pair if name in tile]
-            if given and (len(given) < len(pair) or not all(_tile_number(tile[name]) for name in pair)):
-                raise ProjectError(f"a tile's {' and '.join(pair)} are two numbers, given together", 400)
+        pair = invalid_tile_pair(tile)
+        if pair is not None:
+            raise ProjectError(f"a tile's {' and '.join(pair)} are two numbers, given together", 400)
     _project_to_save(user, project_id)
     ukey = _user_dir_key(user)
     with dataflow_docs.writing(ukey, project_id, dataflow_docs.person(ukey, "layout")) as spec:

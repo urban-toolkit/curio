@@ -1975,6 +1975,7 @@ class TestAPlanFillsAnEmptyGoal:
 #: A review of each kind of change, as a dataflow saved one before agents
 #: changed it directly: pending, waiting for an Apply that lands nothing now.
 SAVED_REVIEWS = {
+    "dashboard.write": {"tiles": [{"id": "sum", "after": {"dashboardPinned": True}}]},
     "node.content.write": {"nodeId": "sum", "content": "return 99"},
     "node.create": {"nodeType": CA, "content": "return 2"},
     "node.settings.write": {"nodeId": "sum", "settings": {"widgets": {}}},

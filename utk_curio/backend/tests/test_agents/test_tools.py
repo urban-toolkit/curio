@@ -41,6 +41,7 @@ class TestRegistry:
             "scenario.duplicate",  # a scenario on the canvas copied, as its In project card does
             "skill.read",  # a skill a chat lists, loaded when a task needs it
             "dashboard.read",  # the dashboard's tiles, as its page shows them
+            "dashboard.write",  # the dashboard's tiles pinned, unpinned, placed and sized
             "node.output.read",  # what a node made, as the asker's canvas shows it
         }
         assert tools.REGISTRY["dataflow.read"].effect == "read"
@@ -71,6 +72,7 @@ class TestRegistry:
         assert tools.REGISTRY["scenarios.search"].effect == "read"
         assert tools.REGISTRY["skill.read"].effect == "read"
         assert tools.REGISTRY["dashboard.read"].effect == "read"
+        assert tools.REGISTRY["dashboard.write"].effect == "mutate"
         assert tools.REGISTRY["node.output.read"].effect == "read"
 
     def test_contract_validates_effect(self):

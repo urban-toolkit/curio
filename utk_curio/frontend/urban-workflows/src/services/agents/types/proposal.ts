@@ -317,8 +317,8 @@ export interface AgentProposalPart {
 }
 
 /** The kinds of an agent's change: a node's code, its settings, a new node,
- * a plan, a scenario's copy. Undo works by kind. */
-export type AgentChangeKind = "content" | "settings" | "node" | "plan" | "scenario";
+ * a plan, a scenario's copy, the dashboard's tiles. Undo works by kind. */
+export type AgentChangeKind = "content" | "settings" | "node" | "plan" | "scenario" | "dashboard";
 
 export type AgentChangeStatus = "applied" | "undone";
 
@@ -332,8 +332,8 @@ export interface AgentChangePart
   extends Omit<AgentProposalPart, "type" | "proposalId" | "pins" | "status" | "tool"> {
   type: "change";
   changeId: string;
-  /** The tool that made it: "node.content.write" | "node.settings.write" | "node.create" |
-   *  "dataflow.plan.write" | "scenario.duplicate". */
+  /** The tool that made it: "dashboard.write" | "node.content.write" | "node.settings.write" |
+   *  "node.create" | "dataflow.plan.write" | "scenario.duplicate". */
   tool: string;
   kind: AgentChangeKind | string;
   status: AgentChangeStatus | string;

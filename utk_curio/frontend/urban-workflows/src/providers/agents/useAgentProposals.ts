@@ -198,8 +198,8 @@ export function useAgentProposals(opts: {
         );
         if (removed.length > 0) dataflowDocRef.current?.noteRemoval(removed);
         // The server put it back in the dataflow's doc; a canvas no doc
-        // binds takes the same mutations here.
-        notifyAgentChangesLanded(result.canvas);
+        // binds takes the same mutations here. This tab pressed the Undo.
+        notifyAgentChangesLanded(result.canvas, true);
         return result;
       });
     },

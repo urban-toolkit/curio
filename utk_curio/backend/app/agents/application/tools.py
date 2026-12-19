@@ -464,6 +464,28 @@ REGISTRY: dict[str, ToolContract] = {
         label="Read the dashboard",
         parameter_schema=_no_parameters,
     ),
+    # Consumer: the View Analyst. The dashboard's tiles pinned, unpinned,
+    # placed and sized, as the agent's change (``proposals/dashboard_writes.py``).
+    "dashboard.write": ToolContract(
+        id="dashboard.write",
+        contract_version="1",
+        effect="mutate",
+        label="Change the dashboard",
+        parameter_schema=lambda say: _object({
+            "pin": _texts(say("pin")),
+            "unpin": _texts(say("unpin")),
+            # A list of objects whose properties name their types, so a parser
+            # that types a call by its schema (vLLM's for Gemma 4) hands over numbers.
+            "place": {
+                "type": "array",
+                "description": say("place"),
+                "items": _object({
+                    "node": {"type": "string"},
+                    **{name: {"type": "number"} for name in ("x", "y", "width", "height")},
+                }, "node"),
+            },
+        }),
+    ),
     # Consumer: the View Analyst. What a node made, as the canvas of the
     # person the run asks for shows it (``node_outputs.py``).
     "node.output.read": ToolContract(

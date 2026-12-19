@@ -4,7 +4,7 @@ description: >-
   Use this skill when a dataflow has nodes pinned to its dashboard, or when a task changes or
   removes a pinned node or writes its spec. It says what a tile draws and runs, which widget
   values viewers can change and what such a run keeps, the three cases a dashboard refuses to open
-  and how to fix each, and that only the user pins and unpins.
+  and how to fix each, and who pins, unpins, places and sizes tiles.
 license: MIT
 compatibility: Written for Curio's agents, their tools and node code.
 metadata:
@@ -25,4 +25,4 @@ The dashboard refuses to open, saying why and naming the nodes to change, in thr
 - A pinned {{template.label:curio.builtin/autk-grammar}} tile loads its own data: its spec has a "data" section, which it would fetch when the page draws. Move the "data" section into a node of its own upstream of the tile, such as an {{template.label:curio.builtin/autk-grammar}} node whose spec holds only that section, and draw that node's output in the tile. A spec an agent writes for a pinned tile with a "data" section is sent back.
 - It cannot read the saved output a tile needs. Try again in a moment; if that keeps failing, run the dataflow and save it again.
 
-The user pins and unpins a node with the pin in its header; an agent never pins or unpins a node. A plan that removes a pinned node takes its tile off the dashboard, and the plan's card says so.
+The user pins and unpins a node with the pin in its header, and the dataflow's owner places and sizes tiles with the dashboard's Save layout. The View Analyst does the same with dashboard.write when asked: it pins and unpins nodes for anyone it works for, and places and sizes tiles only for the owner. A plan that removes a pinned node takes its tile off the dashboard, and the plan's card says so.

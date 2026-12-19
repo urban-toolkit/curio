@@ -47,6 +47,7 @@ AGENT_TOOLS = (
     ("web.fetch", "Read a web page", "Reads", "Researcher"),
     ("discovery.sources", "List the data portals", "Reads", "Dataset Finder"),
     ("discovery.search", "Search the data portals", "Reads", "Dataset Finder"),
+    ("dashboard.write", "Change the dashboard", "Changes", "View Analyst"),
     ("node.content.write", "Write a node's content", "Changes", "Node Builder"),
     ("node.settings.write", "Change a node's settings", "Changes", "Node Builder, Dataflow Builder"),
     ("node.create", "Add a node", "Changes", "Researcher, Node Builder, Dataflow Builder"),

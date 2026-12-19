@@ -466,8 +466,8 @@ def _calls(raw, here: str, problems: list[str]) -> None:
 
 
 #: The tools whose call lands a change, each with its card.
-CHANGE_TOOLS = ("node.create", "node.content.write", "node.settings.write", "dataflow.plan.write",
-                "scenario.duplicate")
+CHANGE_TOOLS = ("dashboard.write", "node.create", "node.content.write", "node.settings.write",
+                "dataflow.plan.write", "scenario.duplicate")
 
 
 def _agree(changes: Mapping, calls: list, here: str, problems: list[str]) -> None:
