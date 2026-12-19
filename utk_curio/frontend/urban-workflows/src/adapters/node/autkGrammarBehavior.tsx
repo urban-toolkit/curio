@@ -23,7 +23,7 @@ import { snapSourceToGrid } from '../../utils/geoPrecision';
 import { fitPlotToPane } from '../../utils/autkPlotSizing';
 import { UNREPORTED_MESSAGE, describeError, runAndAlwaysSettle } from './autkRunSettlement';
 import { withExtensionRetry } from './duckdbExtensionRetry';
-import { isRunCancelled, newAutkDb, runDatabase } from './autkDbClose';
+import { RunCancelled, isRunCancelled, newAutkDb, runDatabase } from './autkDbClose';
 import { awaitMapDevice } from './autkMapDevice';
 import { AutkSpecKind, autkOnlyDrawsItsInput, classifyAutkSpec, classifyAutkSpecString } from '../../utils/autkSpecKind';
 import { autkKeyProblem, autkRasterPassProblem, autkViewProblem } from '../../contracts/autkGrammar';
@@ -306,14 +306,16 @@ export const useAutkGrammarBehavior = (
     // A node that leaves while its run is under way (File > New dataflow, a
     // deleted node) drops the run. The run makes no grammar after that, and
     // nothing it says reaches the page: no toast, no output, no rows handed
-    // on. autk-grammar's own run cannot be stopped, so one already under way
-    // goes on. Its map then finds no canvas, and that failure is dropped too,
-    // or it draws on the canvas that left, and that map is destroyed at once.
+    // on. Its database ends at once (`supersede`, below), but autk-grammar's
+    // own run cannot be stopped, so one already under way goes on until it
+    // ends. Its map then finds no canvas, and that failure is dropped too, or
+    // it draws on the canvas that left, and that map is destroyed at once.
     const mountedRef = useRef(true);
     const leftPage = () => !mountedRef.current;
-    // What a run tells the person, while its node is on the page.
+    // What a run tells the person, while its node is on the page and the
+    // drawing under way is still wanted (`supersede`, below).
     const showToast: typeof toasts.showToast = (...args) =>
-        leftPage() ? () => undefined : toasts.showToast(...args);
+        leftPage() || drawingRef.current?.cancel.signal.aborted ? () => undefined : toasts.showToast(...args);
     // What a run hands to the nodes this one feeds, while it is on the page,
     // and how (`OutputOptions`), when it says.
     const handOn = (...handed: [output: unknown, options?: OutputOptions]) => {
@@ -321,9 +323,11 @@ export const useAutkGrammarBehavior = (
     };
     // The toast is transient and the node UI has no error tab, so a failure
     // also goes to the console, the only durable place tooling (and the e2e
-    // browser-log dump) can read it from. A dropped run's is no node error.
+    // browser-log dump) can read it from. A dropped run's is no node error,
+    // nor is that of a drawing no longer wanted (`supersede`, below).
     const logFailure = (message: string) => {
         if (leftPage()) console.info('[autk-grammar] dropped the run of a node that left the page:', message);
+        else if (drawingRef.current?.cancel.signal.aborted) console.info('[autk-grammar] dropped a run its node ran again:', message);
         else console.error('[autk-grammar] node error:', message);
     };
     // Always-current ref to data so grammar event callbacks never close over a
@@ -652,11 +656,11 @@ export const useAutkGrammarBehavior = (
     const pendingSpecRef = useRef<{ spec: string; preview: boolean } | null>(null);
     // The drawing under way: the node's run trigger (`data.triggerExec`) as it
     // started, and whether a run reached the node while it drew, which takes
-    // its outcome away and makes what it hands on end no run (drawGrammar).
-    // Whether it is a redraw for a preview, the signal it asks for databases
-    // with (autkDbClose `newAutkDb`), which `cancel` aborts once the drawing
-    // is no longer wanted (`supersede`), and whether it ended so before it
-    // had one, saying nothing (`cancelled`).
+    // its outcome away (drawGrammar). Whether it is a redraw for a preview,
+    // the signal its work on its databases goes by (autkDbClose `newAutkDb`,
+    // `whileItsWorkerLives`), which `cancel` aborts once the drawing is no
+    // longer wanted (`supersede`), and whether it ended so, saying nothing
+    // (`cancelled`).
     type Drawing = {
         trigger: number; overtaken: boolean; preview: boolean; cancel: AbortController; cancelled: boolean;
     };
@@ -664,8 +668,11 @@ export const useAutkGrammarBehavior = (
     // A drawing no longer wanted: its node left the page, or a run of the node
     // came after it. A drawing waiting for the page's WebGPU device ends
     // there (autkMapDevice), one waiting for a database leaves the line, and
-    // one given a database before it starts ends it at once (autkDbClose); one
-    // already drawing goes on, as autk-grammar's run cannot be stopped.
+    // one that has its database ends it at once, while it starts too
+    // (autkDbClose). What autk-grammar's run has under way then ends as the
+    // database's end fails it, or as it would have, as autk-grammar's run
+    // cannot be stopped; the drawing ends once it has, and says nothing, hands
+    // nothing on, and keeps no map.
     const supersede = (drawing: Drawing | null) => drawing?.cancel.abort();
     // When the run that overtook the drawing under way reached the node. The
     // drawing that run asked for starts only once that one has ended, and is
@@ -798,10 +805,11 @@ export const useAutkGrammarBehavior = (
         // What the run asks for each database with (autkDbClose `newAutkDb`).
         const signal = drawing?.cancel.signal;
         const handOnRun = (output: unknown) => {
-            if (preview) return;
-            // A drawing a run reached the node during hands on what it drew,
-            // as rows that end no run: the run waits for the drawing it asked
-            // for (drawGrammar).
+            // A drawing no longer wanted (supersede) hands nothing on.
+            if (preview || signal?.aborted) return;
+            // A drawing under way when a run that does not run the node
+            // reached it hands on what it drew as rows that end no run: the
+            // node showed that run why it did not run (drawGrammar).
             if (drawing?.overtaken) handOn(output, { endsNoRun: true });
             else handOn(output);
         };
@@ -922,9 +930,13 @@ export const useAutkGrammarBehavior = (
         // own. The previous run's maps are destroyed with theirs, their view
         // taken first where the next draw keeps it, each by its map's key in
         // the document it was drawn from, and its grammar is let go, so its
-        // plots stop following their elements before this run draws.
+        // plots stop following their elements before this run draws. A run
+        // that ended before it drew (supersede) left no maps: the views taken
+        // as it started, from the maps it let go, are the ones kept.
         const keepView = keepsView || editFedRef.current;
-        if (keepView && grammarRef.current) keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
+        if (keepView && grammarRef.current && destroyMapsRef.current) {
+            keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
+        }
         destroyLastMaps();
         const wrapper = wrapperRef.current;
         // The element each view draws in, in its pane (autkViews layOutPanes).
@@ -1648,8 +1660,11 @@ export const useAutkGrammarBehavior = (
                     // place once it has one (autkDbClose `MOST_AUTK_DBS`), and
                     // the run starts to draw then. Its awaits on the database
                     // fail as soon as the database's DuckDB-Wasm worker fails,
-                    // in the worker's words, rather than wait for ever
-                    // (autkDbClose `whileItsWorkerLives`).
+                    // in the words of its `error` event, rather than wait for
+                    // ever, and once the drawing is no longer wanted
+                    // (supersede) the database ends at once, and the run ends
+                    // as one stopped once they have settled (autkDbClose
+                    // `whileItsWorkerLives`).
                     const database = runDatabase(newAutkDb, signal);
                     let g: InstanceType<typeof AutkGrammar> | null = null;
                     try {
@@ -1689,17 +1704,21 @@ export const useAutkGrammarBehavior = (
                     }
                     return { grammar: g, database };
                 }).finally(() => window.removeEventListener('resize', onResizeWhileLoading));
+                // The node keeps the grammar's maps, handed over first, so they
+                // are destroyed with the next run or the node even if a step
+                // below fails, and with them the grammar let go.
+                destroyMapsRef.current = trackMaps(grammar);
                 // What the run's maps were handed of each table, kept with the
                 // node (drawnRef), which a pick and a highlight read. The run
                 // has read all it needs of its database, which ends now, and
                 // with it its DuckDB worker, before anything waits on the
                 // page (autkDbClose).
-                const drawnTables = drawnTablesOf(grammar, spec);
-                database.close();
-                // The node keeps the grammar's maps, handed over first, so they
-                // are destroyed with the next run or the node even if a step
-                // below fails, and with them the grammar let go.
-                destroyMapsRef.current = trackMaps(grammar);
+                let drawnTables: ReturnType<typeof drawnTablesOf>;
+                try {
+                    drawnTables = drawnTablesOf(grammar, spec);
+                } finally {
+                    database.close();
+                }
                 // A node that left the page while they were made destroys them
                 // now, and its run ends there.
                 if (leftPage()) {
@@ -2083,6 +2102,10 @@ export const useAutkGrammarBehavior = (
                     }
                 }
             }
+            // A drawing no longer wanted once it had read its database
+            // (supersede) ends here, as one stopped before: the node's outcome
+            // is the next drawing's, or none for a node that left the page.
+            if (signal?.aborted) throw new RunCancelled();
 
             // dev/136: a data or compute run that produced only EMPTY tables
             // produced nothing. The counts ride as data, so the same rules
@@ -2105,19 +2128,20 @@ export const useAutkGrammarBehavior = (
             setRunSummary(summary);
             emit({ code: 'success', content: summary ?? '' });
         } catch (err: any) {
+            // A drawing no longer wanted (supersede) says nothing, however it
+            // ended, and leaves the node as the drawing before it left it, for
+            // the next drawing to replace: its outcome is that drawing's, or
+            // none for a node that left the page.
+            if (drawing && (isRunCancelled(err) || drawing.cancel.signal.aborted)) {
+                drawing.cancelled = true;
+                return;
+            }
             // A run that failed before it held its grammar leaves the node no
             // map to light or to read, as the failures above leave it: the last
             // run's maps were destroyed when this one began.
             if (!wired) {
                 grammarRef.current = null;
                 specRef.current = null;
-            }
-            // A drawing no longer wanted ended before it had a database
-            // (supersede): it says nothing, and the node's outcome is the
-            // next drawing's, or none for a node that left the page.
-            if (isRunCancelled(err) && drawing) {
-                drawing.cancelled = true;
-                return;
             }
             const msg = describeError(err);
             logFailure(msg);
@@ -2163,14 +2187,15 @@ export const useAutkGrammarBehavior = (
      * state stays as its last run left it, and nothing is handed on.
      *
      * A drawing a run reaches the node during (the map drawing new rows on
-     * its own when its Play's browser part comes) goes on to its end, as
-     * autk-grammar's run cannot be stopped, but gives the node no outcome.
-     * It still hands on what it drew, as rows that end no run (`endsNoRun`,
-     * runGrammar's `handOnRun`), so neither its hand-on nor its outcome ends
-     * the run or is reported to it. The drawing the run's document starts
-     * after it does, and its hand-on, or its outcome when it hands nothing
-     * on, ends the run (setOutputFromOutside); a run that does not run the
-     * node leaves the reason it shows there.
+     * its own when its Play's browser part comes) is no longer wanted: its
+     * database ends at once (supersede), and it gives the node no outcome
+     * and hands nothing on. The drawing the run's document starts once it
+     * has ended, and its hand-on, or its outcome when it hands nothing on,
+     * ends the run (setOutputFromOutside). A run that does not run the node
+     * leaves the reason it shows there: the drawing under way goes on, but
+     * gives the node no outcome, and hands on what it drew as rows that end
+     * no run (`endsNoRun`, runGrammar's `handOnRun`), so neither ends the
+     * run or is reported to it.
      */
     const drawGrammar = async (specString: string, preview = false): Promise<void> => {
         // A node that has left the page starts no run: a draw asked for as
@@ -2218,17 +2243,15 @@ export const useAutkGrammarBehavior = (
         };
         const emit = (o: { code: string; content: string }) => {
             // A dropped run says nothing (see mountedRef), nor does a drawing
-            // that ended before it had a database (supersede).
-            if (leftPage() || drawing.cancelled) return;
+            // no longer wanted (supersede), whatever it had done by then.
+            if (leftPage() || drawing.cancelled || drawing.cancel.signal.aborted) return;
             if (o.code === 'success' || o.code === 'error') settled = true;
             if (preview) return;
-            // Nor does a drawing a run reached the node during. Its outcome
-            // would end that run, and the server would keep it as the run's,
-            // while the drawing the run asked for runs after it; or, when it
-            // lands before the run's document reaches the grammar, that
-            // drawing never runs, as the editor hands the grammar a document
-            // only while the node shows it runs. The drawing the run asked for
-            // gives the node its outcome, and is the one its runs list.
+            // Nor does a drawing a run reached the node during: a run that
+            // runs the node stopped it (above), and one that does not shows
+            // why on the node, which an outcome would replace. The drawing a
+            // run asked for gives the node its outcome, and is the one its
+            // runs list.
             if (drawing.overtaken) return;
             if (o.code === 'error' && marksNodeErrored) markNodeErrored?.(data.nodeId);
             nodeState.setOutput(o);
@@ -2248,11 +2271,10 @@ export const useAutkGrammarBehavior = (
                     emit({ code: 'error', content: UNREPORTED_MESSAGE });
                 },
             });
-            // A drawing a newer run of the node replaced before it had its
-            // database says nothing, and is listed as a drawing a newer run
-            // replaced once it drew is: with what it read, and that as what
-            // it returned (recordRun).
-            if (drawing.cancelled) listRun('replaced');
+            // A drawing a newer run of the node replaced says nothing, and is
+            // listed, whatever it had done by then, with what it read, and
+            // that as what it returned (recordRun).
+            if (drawing.cancelled || drawing.cancel.signal.aborted) listRun('replaced');
         } finally {
             runningRef.current = false;
             if (drawingRef.current === drawing) drawingRef.current = null;

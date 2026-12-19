@@ -1,6 +1,7 @@
 /**
  * An Autark map ends the DuckDB worker of its draw as the draw ends, and the
- * page keeps at most four alive at once (adapters/node/autkDbClose).
+ * page keeps at most four in use at once, five once one has been held for
+ * five minutes (adapters/node/autkDbClose).
  *
  * autk-grammar makes a database for every run, and DuckDB-Wasm runs each in a
  * worker that compiles its own WebAssembly. Nothing ended them, so every map

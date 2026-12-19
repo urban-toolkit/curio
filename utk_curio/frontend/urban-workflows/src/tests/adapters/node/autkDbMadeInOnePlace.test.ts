@@ -1,6 +1,6 @@
 /**
  * The page makes its autk-db databases in one place, autkDbClose's
- * `newAutkDb`, which keeps at most four alive at once: each holds a DuckDB-Wasm
+ * `newAutkDb`, which keeps at most four in use at once: each holds a DuckDB-Wasm
  * worker, and a page that kept one per map ran out of memory in Firefox (the
  * Lower Manhattan park shade dataflow's 10 maps). A database made anywhere
  * else is one the page does not count, so no other module of the page's code

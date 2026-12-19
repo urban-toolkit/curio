@@ -377,8 +377,10 @@ export async function loadSpecLayers(
     const layers: Array<{ name: string; type: string; geojson: FeatureCollection; workspace?: string } | null> = [];
     let plain: AutkLayer[] = [];
     // The sources loaded and the tables read on the database, which fail the
-    // load as soon as its DuckDB-Wasm worker fails, in the worker's words,
-    // rather than wait for ever (autkDbClose `whileItsWorkerLives`).
+    // load as soon as its DuckDB-Wasm worker fails, in the words of its
+    // `error` event, rather than wait for ever, and end the database at once
+    // when the load's run is gone, the load then failing as a run given up
+    // once they have settled (autkDbClose `whileItsWorkerLives`).
     const loadAndRead = async (): Promise<void> => {
         // A workspace autk-db refuses fails the load before any source loads.
         if (workspaces) await adapter.resolveWorkspaces(db, workspaces);
@@ -463,7 +465,7 @@ export async function loadSpecLayers(
         plain = await plainTables(db, authored, read, enterWorkspace, loadErrors);
     };
     try {
-        await whileItsWorkerLives(db, loadAndRead());
+        await whileItsWorkerLives(db, loadAndRead(), options.signal);
     } finally {
         // Every layer is read, or the load failed: nothing below asks the
         // database again (autkDbClose).

@@ -3,7 +3,7 @@
  * drawing waited for its database, or once it had it, is listed among the
  * node's runs, as a drawing a newer run replaced while it drew is listed: with
  * what it read and what it returned (adapters/node/autkGrammarBehavior,
- * `recordRun`). The page keeps at most four databases alive at once
+ * `recordRun`). The page keeps at most four databases in use at once
  * (adapters/node/autkDbClose), so a map's drawing can wait for one, and a
  * drawing replaced once it had one ends it at once.
  *

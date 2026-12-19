@@ -64,7 +64,7 @@ import {
 } from './autkDataCompile';
 import { RASTER_TABLE, grammarRaster } from './autkLayerMaterialize';
 import { checkedPasses } from './autkComputeScopes';
-import { closeAutkDb, newAutkDb, whileItsWorkerLives } from './autkDbClose';
+import { RunCancelled, closeAutkDb, isRunCancelled, newAutkDb, whileItsWorkerLives } from './autkDbClose';
 import { withExtensionRetry } from './duckdbExtensionRetry';
 import { hasFeatures } from './autkRunDescriptions';
 import { computeFailure, handOnTables, readBackTable, workspaceCrs } from './autkHandOn';
@@ -149,7 +149,10 @@ function passSource(pass: any): unknown {
  * The compute step (see the module's description) on a database the page
  * gives (autkDbClose `newAutkDb`), asked for on behalf of the run *signal*
  * is, and ended once the step has read what it hands on. A step whose
- * database's DuckDB-Wasm worker fails fails in the worker's words.
+ * database's DuckDB-Wasm worker fails fails in the words of the worker's
+ * `error` event. A step whose run is gone ends its database at once, records
+ * no failure, and ends as a run given up (`RunCancelled`) once what it had
+ * under way has settled.
  */
 export async function computeOnADatabase(
     layers: Layer[],
@@ -178,12 +181,16 @@ export async function computeOnADatabase(
     // another instance rather than a failed node (#318). A failed attempt
     // ends its own database.
     const db: any = await withExtensionRetry(() => newAutkDb(signal));
+    // A failure the step records, handing on the layers it holds; once the
+    // step's run is gone, it records none.
     const failed = (what: string, e: unknown): Layer[] => {
+        if (signal?.aborted || isRunCancelled(e)) throw new RunCancelled();
         failures.push(computeFailure(what, e));
         return layers;
     };
     // The step on the database, which fails as soon as its DuckDB-Wasm worker
-    // fails, in the worker's words, rather than wait for ever (autkDbClose
+    // fails, in the words of its `error` event, rather than wait for ever, and
+    // ends the database at once when the step's run is gone (autkDbClose
     // `whileItsWorkerLives`).
     const computeAndRead = async (): Promise<Layer[]> => {
         if (workspaces) {
@@ -229,6 +236,7 @@ export async function computeOnADatabase(
             try {
                 await checked.resolveCompute(db, pass);
             } catch (e) {
+                if (signal?.aborted || isRunCancelled(e)) throw new RunCancelled();
                 console.warn('[autk-grammar] compute pass failed', e);
                 failures.push((e as Error)?.message ?? 'compute failed');
                 return layers;
@@ -277,7 +285,7 @@ export async function computeOnADatabase(
         });
     };
     try {
-        return await whileItsWorkerLives(db, computeAndRead());
+        return await whileItsWorkerLives(db, computeAndRead(), signal);
     } catch (e) {
         return failed('compute', e);
     } finally {
