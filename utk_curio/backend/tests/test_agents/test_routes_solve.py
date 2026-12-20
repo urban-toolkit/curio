@@ -1,6 +1,8 @@
 """Integration tests for the /api/agents solve routes (routes/solve.py).
 
-Solve, streamed Solve, Simulation Mode, run-node and validate-node."""
+Solve, streamed Solve, Simulation Mode, run-node and validate-node. The app
+runs on a SQLite file, as on a server, so a Solve's threads and the requests
+beside them each use a database connection of their own."""
 
 from __future__ import annotations
 
@@ -23,6 +25,17 @@ from utk_curio.backend.tests.test_agents.test_routes_proposals import (
     TestDataflowPlanMint,
     TestNodeCreate,
 )
+
+
+@pytest.fixture()
+def app(tmp_curio, tmp_path):
+    """The app on a SQLite file (``_unit_fixtures.app_on_a_file``), so each
+    thread gets a connection of its own, as on a server. The in-memory engine
+    the other agent tests use hands every thread the same connection."""
+    from utk_curio.backend.tests._unit_fixtures import app_on_a_file
+
+    with app_on_a_file(tmp_path / "routes-solve.db") as application:
+        yield application
 
 
 class TestSolve:
