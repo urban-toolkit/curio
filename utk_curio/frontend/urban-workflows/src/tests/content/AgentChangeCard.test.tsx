@@ -1267,3 +1267,61 @@ describe("AgentChangeCard: a landed Spatial Join, Data Pool and Simple View say 
     expect(screen.getAllByText(/^Image column: /)).toHaveLength(1);
   });
 });
+
+describe("AgentChangeCard: an agent's selection in a view (view.select)", () => {
+  const LINE = "The 20 largest height_m, by building_id: 1142, 1207, 1099 and 17 more. Linked: Loop buildings map.";
+  /** The card a selection's change carries (`changes.card`): its source is a word, its lines say which and why. */
+  const selection = (overrides: Partial<AgentChangePart> = {}): AgentChangePart =>
+    change({
+      tool: "view.select",
+      kind: "selection",
+      summary: "Selected 20 building_id values in chart",
+      preview: undefined,
+      nodeId: "chart",
+      view: "*",
+      field: "building_id",
+      count: 20,
+      source: "own",
+      lines: [LINE],
+      ...overrides,
+    });
+
+  it("says the count and the view by the name its header shows, then its lines, and offers Undo", () => {
+    render(<AgentChangeCard part={selection()} nodeName="Building heights" onUndo={jest.fn()} />);
+    const card = screen.getByRole("group", { name: "Change: Selected 20 building_id values in chart" });
+    expect(within(card).getByText("Selected 20 buildings in Building heights")).toBeInTheDocument();
+    expect(within(card).getByText(LINE)).toBeInTheDocument();
+    // Its source is a word its lines say in full: no Data source line.
+    expect(screen.queryByRole("group", { name: "Data source" })).toBeNull();
+    expect(screen.queryByText("own")).toBeNull();
+    expect(within(card).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  });
+
+  it("names an Autark node's view after its node, and a key it cannot count by rows", () => {
+    render(
+      <AgentChangeCard
+        part={selection({ view: "city", field: "osm_id", count: 1, source: "saved" })}
+        nodeName="Loop map"
+        onUndo={jest.fn()}
+      />,
+    );
+    expect(screen.getByText("Selected 1 row in Loop map, view city")).toBeInTheDocument();
+  });
+
+  it("with its node gone from the canvas, says the change's own summary", () => {
+    render(<AgentChangeCard part={selection()} onUndo={jest.fn()} />);
+    expect(screen.getByText("Selected 20 building_id values in chart")).toBeInTheDocument();
+  });
+
+  it("its Undo routes the change's id, and an undone selection says so", async () => {
+    const onUndo = jest.fn().mockResolvedValue({ status: "undone" });
+    const { unmount } = render(<AgentChangeCard part={selection()} nodeName="Building heights" onUndo={onUndo} />);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(onUndo).toHaveBeenCalledWith("c1");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Undo" })).not.toBeDisabled());
+    unmount();
+    render(<AgentChangeCard part={selection({ status: "undone" })} nodeName="Building heights" onUndo={onUndo} />);
+    expect(screen.getByText("Undone")).toBeInTheDocument();
+    expect(screen.getByText(LINE)).toBeInTheDocument();
+  });
+});

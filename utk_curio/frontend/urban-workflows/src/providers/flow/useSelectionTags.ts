@@ -26,6 +26,7 @@ import {
 } from "../../utils/references/viewSelections";
 import {
     agentChangeShown,
+    agentChangeWasShown,
     agentSelectionOf,
     isAgentReport,
     withoutAgentSelection,
@@ -170,8 +171,10 @@ export function useSelectionTags({
      * tags on the node are written from what the view shows, once, never from
      * the entry's own fields. After the change, the view shows its selection;
      * after an Undo, a Clear or an agent's own clear (a change whose id no
-     * entry holds), what it showed before. When the view does not show it by
-     * the last look, no tag is written, but after a clear.
+     * entry holds), what it showed before. An Undo of a change the view
+     * never showed here is the Undo of an agent's clear, which brings back the
+     * selection the clear took off. When the view does not show it by the
+     * last look, no tag is written, but where nothing is left to show.
      */
     const writeAgentSelectionTags = useCallback((nodeId: string, view: string, changeId: string, undone = false) => {
         const entryNow = () => {
@@ -180,16 +183,18 @@ export function useSelectionTags({
         };
         const shownNow = () => agentChangeShown(latestViewSelection(nodeId), view);
         const first = entryNow();
+        let showedIt = first === changeId || agentChangeWasShown(nodeId, view, changeId);
         let looks = 0;
         const look = () => {
             looks += 1;
             const entry = entryNow();
             const shown = shownNow();
+            if (entry === changeId) showedIt = true;
             const cleared = entry === null && shown === null;
             const settled = undone
-                ? entry !== changeId && shown === entry
+                ? entry !== changeId && shown === entry && (entry !== null || showedIt)
                 : (entry === changeId && shown === changeId) || (first !== null && first !== changeId && cleared);
-            if (settled || (looks >= AGENT_TAGS_LOOKS && !undone && cleared)) {
+            if (settled || (looks >= AGENT_TAGS_LOOKS && cleared)) {
                 const details = latestViewSelection(nodeId);
                 if (details) writeTags(nodeId, details);
                 return;

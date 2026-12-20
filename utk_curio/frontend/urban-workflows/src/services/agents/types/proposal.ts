@@ -317,8 +317,15 @@ export interface AgentProposalPart {
 }
 
 /** The kinds of an agent's change: a node's code, its settings, a new node,
- * a plan, a scenario's copy, the dashboard's tiles. Undo works by kind. */
-export type AgentChangeKind = "content" | "settings" | "node" | "plan" | "scenario" | "dashboard";
+ * a plan, a scenario's copy, the dashboard's tiles, a view's selection. Undo
+ * works by kind. */
+export type AgentChangeKind = "content" | "settings" | "node" | "plan" | "scenario" | "dashboard" | "selection";
+
+/** Where an agent's selection took its values from: the asker's own results
+ * (`own`), the dataflow's saved output (`saved`), or, in a view whose data
+ * the server does not hold, the owner's agent's values (`unchecked`). Its
+ * card's lines say which, and why. */
+export type AgentSelectionSource = "own" | "saved" | "unchecked";
 
 export type AgentChangeStatus = "applied" | "undone";
 
@@ -329,12 +336,20 @@ export type AgentChangeStatus = "applied" | "undone";
  * preview, a settings change's lines, a plan's nodes, removals and scenarios.
  */
 export interface AgentChangePart
-  extends Omit<AgentProposalPart, "type" | "proposalId" | "pins" | "status" | "tool"> {
+  extends Omit<AgentProposalPart, "type" | "proposalId" | "pins" | "status" | "tool" | "source"> {
   type: "change";
   changeId: string;
   /** The tool that made it: "dashboard.write" | "node.content.write" | "node.settings.write" |
-   *  "node.create" | "dataflow.plan.write" | "scenario.duplicate". */
+   *  "node.create" | "dataflow.plan.write" | "scenario.duplicate" | "view.select". */
   tool: string;
+  /** What a node's code reads (a code change, a new node), or where a
+   *  selection took its values from. */
+  source?: AgentProposalSource | AgentSelectionSource;
+  /** A selection's view: `*` for its node's one view, else an Autark view's id. */
+  view?: string;
+  /** The key field a selection's values are of, and how many values it holds. */
+  field?: string;
+  count?: number;
   kind: AgentChangeKind | string;
   status: AgentChangeStatus | string;
   /** What it did, a line each: the node it wrote, the settings it set, a plan's counts. */

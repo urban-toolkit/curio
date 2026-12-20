@@ -196,6 +196,8 @@ export interface AgentSelectionStatus {
 const statuses = new Map<string, AgentSelectionStatus>();
 const showers = new Map<string, () => void>();
 const listeners = new Set<() => void>();
+/** The changes each view of this tab showed, by view and change. */
+const shownChanges = new Set<string>();
 const keyOf = (nodeId: string, view: string) => JSON.stringify([nodeId, view]);
 
 const sameStatus = (a: AgentSelectionStatus | undefined, b: AgentSelectionStatus | null) =>
@@ -206,10 +208,18 @@ const sameStatus = (a: AgentSelectionStatus | undefined, b: AgentSelectionStatus
 /** Tell what the view *view* of the node *nodeId* shows of its entry, or null for nothing. */
 export function setAgentSelectionStatus(nodeId: string, view: string, status: AgentSelectionStatus | null): void {
   const key = keyOf(nodeId, view);
+  if (status?.state === "shown") shownChanges.add(JSON.stringify([nodeId, view, status.changeId]));
   if (sameStatus(statuses.get(key), status)) return;
   if (status === null) statuses.delete(key);
   else statuses.set(key, status);
   for (const listener of [...listeners]) listener();
+}
+
+/** Whether the view *view* of the node *nodeId* showed the change
+ * *changeId* in this tab: an Undo of it takes it off, where the Undo of an
+ * agent's clear (a change no entry holds) brings one back. */
+export function agentChangeWasShown(nodeId: string, view: string, changeId: string): boolean {
+  return shownChanges.has(JSON.stringify([nodeId, view, changeId]));
 }
 
 /** What the view *view* of the node *nodeId* shows of its entry, if it said. */
@@ -244,4 +254,5 @@ export function resetAgentSelections(): void {
   statuses.clear();
   showers.clear();
   listeners.clear();
+  shownChanges.clear();
 }

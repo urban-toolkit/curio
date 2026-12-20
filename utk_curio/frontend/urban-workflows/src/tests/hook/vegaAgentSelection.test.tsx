@@ -493,6 +493,55 @@ describe("the tags on a chart that shows an agent's selection", () => {
     expect(stale).toHaveBeenCalledTimes(1);
   });
 
+  test("its Undo pressed once the doc took the entry away: written at once", async () => {
+    const page = await drawnInFlow(shared([1003]));
+    withEntry({});
+    page.rerender(<Flow spec={PICK_BY_ID} selections={{}} />);
+    await settle();
+    expect(storeOf(lastView())).toEqual([]);
+    // Taken off, as every tab takes it off: no tab writes them for that.
+    expect(setNodes).not.toHaveBeenCalled();
+
+    await act(async () => {
+      tags!.writeAgentSelectionTags!("chart", NODE_VIEW, "change-1", true);
+    });
+    await settle();
+    expect(counterTag().ids).toEqual([]);
+    expect(stale).toHaveBeenCalledTimes(1);
+  });
+
+  test("the Undo of the agent's own clear: written once the chart shows the selection it brings back", async () => {
+    const page = await drawnInFlow(shared([1003]));
+    // The agent's clear, a change whose id no entry holds, asked here.
+    await act(async () => {
+      tags!.writeAgentSelectionTags!("chart", NODE_VIEW, "change-2");
+    });
+    withEntry({});
+    page.rerender(<Flow spec={PICK_BY_ID} selections={{}} />);
+    await settle();
+    await wait(250);
+    await settle();
+    expect(counterTag().ids).toEqual([]);
+    expect(stale).toHaveBeenCalledTimes(1);
+    stale.mockClear();
+
+    // Its Undo, pressed before the doc brings the selection back: nothing yet.
+    await act(async () => {
+      tags!.writeAgentSelectionTags!("chart", NODE_VIEW, "change-2", true);
+    });
+    await wait(150);
+    expect(stale).not.toHaveBeenCalled();
+
+    withEntry(shared([1003]));
+    page.rerender(<Flow spec={PICK_BY_ID} selections={nodes[0].data.sharedSelections} />);
+    await settle();
+    await wait(250);
+    await settle();
+    expect(storeOf(lastView())).toEqual(clickedStore([1003]));
+    expect(counterTag().ids).toEqual([1003]);
+    expect(stale).toHaveBeenCalledTimes(1);
+  });
+
   test("Clear takes the entry out of the node's data alone, and the chart goes back", async () => {
     const two = { ...shared([1003]), "map-1": { ...entry([5], "change-9"), field: "osm_id" } };
     const page = await drawnInFlow(two);
