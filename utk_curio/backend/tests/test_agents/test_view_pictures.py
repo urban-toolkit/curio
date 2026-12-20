@@ -225,6 +225,27 @@ class TestEachProviderPlacesAPicture:
             {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _b64(PNG)}},
         ]}
 
+    def test_a_jpeg_goes_as_a_jpeg_on_openai_and_on_anthropic(self, monkeypatch):
+        """A picture of an image a node made is a JPEG (node.output.picture):
+        each API is told so, and gets it as data, never a link."""
+        from PIL import Image
+
+        out = io.BytesIO()
+        Image.new("RGB", (24, 16), (30, 120, 200)).save(out, "JPEG")
+        jpeg = out.getvalue()
+        result = {**_FENCED_ROUND[3], "content": "[tool result] node.output.picture: ok\nthe photo of row 1",
+                  "pictures": [Picture(jpeg, pictures.JPEG_TYPE)]}
+        fenced = [*_FENCED_ROUND[:3], result]
+
+        openai = _OpenAI(monkeypatch)
+        providers.run_chat_turn(_cfg(), fenced)
+        assert openai.requests[0]["messages"][3]["content"][1] == {
+            "type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{_b64(jpeg)}"}}
+        anthropic = _Anthropic(monkeypatch)
+        providers.run_chat_turn(_cfg(api_type="anthropic", base_url=""), fenced, max_output_tokens=100)
+        assert anthropic.requests[0]["messages"][-1]["content"][1] == {
+            "type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _b64(jpeg)}}
+
     def test_gemini_puts_inline_data_beside_the_function_responses(self, monkeypatch):
         from utk_curio.backend.tests._support import gemini_transport as gemini
 

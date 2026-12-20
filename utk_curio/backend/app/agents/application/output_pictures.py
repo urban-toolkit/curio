@@ -1,4 +1,7 @@
-"""Pictures of the images a node made, for an agent's turn (``node.output.picture``): a file a row of the node's output names, or a raster the node returned, drawn on the server, kept for the asker and shown to the model.
+"""Pictures of the images a node made, for an agent's turn
+(``node.output.picture``): a file a row of the node's output names, or a
+raster the node returned, drawn on the server, kept for the asker and shown
+to the model.
 
 The output is the one ``node.output.read`` reads (``projects/output_reads.py``):
 the asker's own last result, else the dataflow's saved output, the asker an
