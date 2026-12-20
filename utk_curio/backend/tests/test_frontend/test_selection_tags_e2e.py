@@ -315,9 +315,6 @@ def _wait_for_output(page, node_id: str, needle: str, what: str) -> None:
 # This tab's id in the dataflow's room, which a tag its selection wrote names;
 # null when the canvas is in no room.
 _TAB_JS = "() => window.__curio_awareness ? window.__curio_awareness.clientID : null"
-# Whether the dataflow's room has answered this tab's sync: its doc holds the
-# dataflow, and every tab's presence in the room comes in the same answer.
-_IN_ITS_ROOM_JS = "() => !!window.__curio_awareness && window.__curio_awareness.doc.getMap('nodes').size > 0"
 
 
 def _brush(page, start: tuple[float, float], end: tuple[float, float], what: str) -> None:
@@ -460,10 +457,6 @@ def test_a_brush_reaches_a_python_node_through_a_selection_tag(
     page.goto(f"{app_frontend.base_url}/dataflow/{project_id}")
     node_locator(page, COUNTER_ID).wait_for(state="visible", timeout=45000)
     _wait_for_code_containing(page, COUNTER_ID, "[!! selection picked !!]", timeout=45000)
-    # The reopened tab is in the dataflow's room before the chart is drawn:
-    # until the room has said who is in it, a redraw leaves a tag that names
-    # another tab, as the tag saved before names the tab that closed.
-    page.wait_for_function(_IN_ITS_ROOM_JS, timeout=30000)
     run_all_and_wait(page, timeout_ms=180000)
     page.locator(f"#vega{SCATTER_ID} canvas").first.wait_for(state="attached", timeout=60000)
     _wait_for_tag_state(page, COUNTER_ID, "picked", "Nothing selected", "After the reopen and the chart's redraw")

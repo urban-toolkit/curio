@@ -24,6 +24,7 @@ const VIEW_ROWS = { rows: objectRows(ROWS), columns: ["osm_id", "height"] };
 
 /** Each tab's id in the room, and the account each person signs in as. */
 const ANA_TAB = 11;
+const ANAS_CLOSED_TAB = 12;
 const BOB_TAB = 22;
 const BOBS_OTHER_TAB = 23;
 const WATCHERS_TAB = 31;
@@ -95,18 +96,24 @@ function dataflow(selections: Tag[]) {
       markDirtyRef: { current: dirty },
       room,
     };
-    const view = render(<Harness {...props} interactions={[]} />);
-    /** The chart in this tab tells the flow *details*. */
-    const tell = async (details: unknown) => {
+    let shown: unknown[] = [];
+    const view = render(<Harness {...props} interactions={shown} />);
+    /** The flow renders this tab, with what its views told it last. */
+    const renderAgain = async () => {
       await act(async () => {
-        view.rerender(<Harness {...props} interactions={[{ nodeId: "chart", details, priority: 1 }]} />);
+        view.rerender(<Harness {...props} interactions={shown} />);
       });
       await act(async () => {});
       await act(async () => {});
     };
+    /** The chart in this tab tells the flow *details*. */
+    const tell = async (details: unknown) => {
+      shown = [{ nodeId: "chart", details, priority: 1 }];
+      await renderAgain();
+    };
     /** The chart in this tab drawn again without its tags' selection (#884). */
     const drawAgain = () => act(() => apis.get(who)!.clearViewTags!("chart"));
-    return { setNodes, stale, dirty, tell, drawAgain };
+    return { setNodes, stale, dirty, tell, drawAgain, renderAgain };
   };
   const tags = (): Tag[] => store.nodes.find((n) => n.id === "counter").data.selections;
   return { tab, tags, tag: () => tags()[0] };
@@ -177,6 +184,43 @@ describe("a chart drawn again in Bob's tab", () => {
 
     // A tag that names no tab is emptied as #884 empties it.
     expect(flow.tags()).toEqual([anas, onChart({ name: "plain", ids: [] })]);
+  });
+
+  test("once the room has told his tab who is in it, empties what his chart left before but the tag of another person's tab there", async () => {
+    let answered = false;
+    const anas: Tag = { ...onChart({ ids: [102] }), tab: ANA_TAB };
+    const closed: Tag = { ...onChart({ name: "closed", ids: [101] }), tab: ANAS_CLOSED_TAB };
+    const flow = dataflow([anas, closed]);
+    const bob = flow.tab("bob", () => roomOf(BOB_TAB, BOB, "editor", [[ANA_TAB, person(ANA, "owner")]], answered));
+    bob.drawAgain();
+    expect(flow.tags()).toEqual([anas, closed]);
+    expect(bob.stale).not.toHaveBeenCalled();
+
+    // The room answers his tab's sync, which renders his flow again.
+    answered = true;
+    await bob.renderAgain();
+
+    expect(flow.tags()).toStrictEqual([anas, onChart({ name: "closed", ids: [] })]);
+    expect(bob.stale).toHaveBeenCalledWith("counter");
+    expect(bob.dirty).toHaveBeenCalledTimes(1);
+  });
+
+  test("once the room has told his tab who is in it, writes what his chart put back before over the tag of a tab that left", async () => {
+    let answered = false;
+    const anas: Tag = { ...onChart({ ids: [102, 103] }), tab: ANA_TAB };
+    const flow = dataflow([anas]);
+    const bob = flow.tab("bob", () => roomOf(BOB_TAB, BOB, "editor", [], answered));
+    // Bob's run kept the rows of 101 and 102: his chart puts back 102 alone.
+    provideViewRows("chart", () => ({ rows: objectRows(ROWS.slice(0, 2)), columns: ["osm_id", "height"] }));
+    await bob.tell(putBack(1));
+    expect(flow.tags()).toEqual([anas]);
+    expect(bob.stale).not.toHaveBeenCalled();
+
+    answered = true;
+    await bob.renderAgain();
+
+    await waitFor(() => expect(flow.tag().ids).toEqual([102]));
+    expect(bob.stale).toHaveBeenCalledWith("counter");
   });
 
   test("empties the tag of a tab that left the room", async () => {
