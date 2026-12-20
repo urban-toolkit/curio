@@ -81,10 +81,10 @@ import {
 import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
 import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, sizedOffCanvas, sizeMapsToCanvas, type MapView } from './autkMapView';
-import { destroyFailedGrammar, grammarMaps, mapPicture, trackMaps } from './autkMapDrawing';
+import { destroyFailedGrammar, grammarMaps, mapPicture, plotPicture, trackMaps } from './autkMapDrawing';
 import {
     layOutPanes, lightViews, linksAtHand, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries, plotEntryOf, plotKey,
-    receivedByView, viewTargets, workspaceOfLayer, type DrawnView, type LaidOutViews, type LitView, type ViewPanes,
+    receivedByView, viewElementId, viewTargets, workspaceOfLayer, type DrawnView, type LaidOutViews, type LitView, type ViewPanes,
 } from './autkViews';
 import { viewDots } from './handleHelpers';
 import { documentViews, viewDotIds } from '../../utils/autkDocumentViews';
@@ -2721,10 +2721,11 @@ export const useAutkGrammarBehavior = (
         [data.nodeId],
     );
 
-    // An agent's view.picture sees one of this node's maps as this tab shows
-    // it (utils/viewPictures): the map *view* names by its id, else the
-    // first, among the maps the last draw made (autkViews `mapIndexOf`). A
-    // plot is drawn as no picture.
+    // An agent's view.picture sees one of this node's maps or plots as this
+    // tab shows it (utils/viewPictures): the view *view* names by its id (a
+    // plot by its key too), else the first map, else the first plot, among
+    // the views the last draw made (autkViews `mapIndexOf`). A plot is drawn
+    // from the SVG autk-plot drew in its element (autkMapDrawing `plotPicture`).
     useEffect(
         () =>
             providePicture(data.nodeId, async (view) => {
@@ -2735,8 +2736,9 @@ export const useAutkGrammarBehavior = (
                     ? (panes.some((pane) => pane.kind === 'map') ? 0 : -1)
                     : mapIndexOf(panes, view);
                 if (index >= 0) return mapPicture(grammarMaps(grammar)[index]);
-                const aPlot = panes.some((pane) => pane.kind === 'plot' && (view === null || pane.id === view || pane.key === view));
-                return { declined: aPlot ? 'not-a-map' : 'no-view' };
+                const plot = panes.find((pane) => pane.kind === 'plot' && (view === null || pane.id === view || pane.key === view));
+                if (!plot) return { declined: 'no-view' };
+                return plotPicture(document.getElementById(viewElementId(data.nodeId, 'plot', plot.index)));
             }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [data.nodeId],

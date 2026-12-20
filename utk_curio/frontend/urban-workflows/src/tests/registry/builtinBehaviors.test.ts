@@ -12,8 +12,9 @@ jest.mock('vega-lite', () => ({}), { virtual: true });
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { getBehavior } from '../../registry/behaviorRegistry';
+import { behaviorPicture, getBehavior } from '../../registry/behaviorRegistry';
 import '../../registry/builtinBehaviors';
+import { pictureOfTheMountedView } from '../../utils/viewPictures';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../../..');
 const BUILTIN_BEHAVIORS = path.resolve(__dirname, '../../registry/builtinBehaviors.ts');
@@ -50,6 +51,20 @@ describe('the behaviors Curio registers', () => {
     expect(named.has('code')).toBe(true);
     expect(registeredKeys().filter((key) => !named.has(key))).toEqual([]);
     expect([...named].filter((key) => !registeredKeys().includes(key))).toEqual([]);
+  });
+
+  test('draw a picture of each view a shipped template declares, by the drawer its view hands over, and of no other', () => {
+    const templates = ['curio.builtin@1', 'curio.vega-lite@1'].flatMap((dir) =>
+      JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'packages', dir, 'manifest.json'), 'utf-8')).templates as Array<{
+        behavior?: string | null;
+        view?: unknown;
+      }>,
+    );
+    const drawsViews = new Set(templates.filter((t) => t.view !== undefined).map((t) => t.behavior));
+    expect([...drawsViews].sort()).toEqual(['autk-grammar', 'vega']);
+    for (const key of registeredKeys()) {
+      expect(behaviorPicture(key)).toBe(drawsViews.has(key) ? pictureOfTheMountedView : null);
+    }
   });
 
   // Compare Scenarios is gone (step 6.4 of the plan answering komar41's

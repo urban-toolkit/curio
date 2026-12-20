@@ -5,19 +5,42 @@
  * string key (e.g. `"code"`, `"vega"`). Built-in behaviors are
  * registered at app startup via `builtinBehaviors.ts`; third-party packages
  * pick from the same set when authoring their manifest's `behavior` field.
+ *
+ * Beside its hook, a behavior registers the ways its tab does what an agent
+ * asks of a view its node draws (`BehaviorWays`): how it draws a picture of
+ * the view (`picture`, utils/viewPictures), for view.picture on a node whose
+ * template declares a view. The built-in behaviors register theirs as a
+ * package's `behaviors.js` does, through `window.curio.registerBehavior`
+ * (registry/index.ts).
  */
 
+import type { BehaviorPicture } from '../utils/viewPictures';
 import type { NodeBehaviorHook } from './types';
 
-const behaviorRegistry = new Map<string, NodeBehaviorHook>();
+/** What a behavior registers beside its hook for the views its nodes draw. */
+export interface BehaviorWays {
+  /** How this tab draws a picture of a view of a node of the behavior. A
+   * behavior that registers none draws no picture (`no-picture`). */
+  picture?: BehaviorPicture;
+}
 
-export function registerBehavior(name: string, hook: NodeBehaviorHook): void {
+const behaviorRegistry = new Map<string, NodeBehaviorHook>();
+const registeredWays = new Map<string, BehaviorWays>();
+
+export function registerBehavior(name: string, hook: NodeBehaviorHook, ways: BehaviorWays = {}): void {
   if (behaviorRegistry.has(name)) {
     console.warn(`Behavior "${name}" already registered; overwriting.`);
   }
   behaviorRegistry.set(name, hook);
+  registeredWays.set(name, ways);
 }
 
 export function getBehavior(name: string): NodeBehaviorHook | undefined {
   return behaviorRegistry.get(name);
+}
+
+/** How the behavior *name* draws a picture of a view in this tab, or null
+ * when it registers none, or none is named. */
+export function behaviorPicture(name: string | null | undefined): BehaviorPicture | null {
+  return (name ? registeredWays.get(name)?.picture : undefined) ?? null;
 }

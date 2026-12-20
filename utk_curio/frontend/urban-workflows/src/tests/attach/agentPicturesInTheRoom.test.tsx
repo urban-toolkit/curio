@@ -77,9 +77,15 @@ jest.mock("../../services/agents/agentsApi", () => ({
 import { agentsApi } from "../../services/agents";
 import { AgentAttachmentsProvider, useAgentAttachmentsContext } from "../../providers/agents";
 import { forgetPictureAnswers } from "../../providers/agents/pictureAnswers";
-import { providePicture } from "../../utils/viewPictures";
+import { registerBehavior } from "../../registry/behaviorRegistry";
+import type { NodeBehaviorHook } from "../../registry/types";
+import { pictureOfTheMountedView, providePicture } from "../../utils/viewPictures";
 
 const api = agentsApi as jest.Mocked<typeof agentsApi>;
+
+// The chart's behavior draws its picture as the built-in Vega-Lite one
+// registers it (registry/builtinBehaviors): by the drawer its view hands over.
+registerBehavior("vega", (() => ({})) as unknown as NodeBehaviorHook, { picture: pictureOfTheMountedView });
 
 const ANA = { account: "9", name: "Ana" };
 const BOB = { account: "7", name: "Bob" };
@@ -133,7 +139,7 @@ function tell(envelope: { askId: string; seq: number; event: string; data: Recor
 
 /** A turn's ask for a picture of the chart, by *who*. */
 const pictureAsked = (requestId: string, who: { account: string; name: string }) => ({
-  requestId, nodeId: "chart", view: null, askedBy: who,
+  requestId, nodeId: "chart", view: null, behavior: "vega", askedBy: who,
 });
 
 /** Let what the tab started settle. */
