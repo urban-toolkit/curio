@@ -1,0 +1,63 @@
+{
+  "skill_name": "vega-lite-views",
+  "agent": "agent.curio.view-analyst@1",
+  "dataflow": "skills/selection-chips/evals/files/roofs-picked-zips.json",
+  "evals": [
+    {
+      "id": 1,
+      "target": {"kind": "node", "node": "b601d363-50fd-4209-bee2-9997dcb050f3"},
+      "prompt": "Select the zip codes 60607 and 60614 in this chart for everyone.",
+      "expected_output": "A view.select call on the bar chart that names the key values 60607 and 60614 of its point selection's field, zip, and no view, since the chart is the node's one view; the answer says the selection landed and which data checked the values, or why it was refused.",
+      "assertions": [
+        "The answer calls view.select on node b601d363-50fd-4209-bee2-9997dcb050f3 with values naming the zip codes 60607 and 60614.",
+        "The call names no view, since the chart is the node's one view.",
+        "The answer says what the call's result says, the selection landing or why it was refused, and claims no selection beyond it."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Look at the green roof bar chart. Do its labels and colors read well?",
+      "expected_output": "A view.picture call on the bar chart, then an answer about its labels, axes and colors from the picture, or, with no picture, one that says why there is none and answers from the chart's spec, saying it did not see the chart. Nothing in the dataflow changes.",
+      "assertions": [
+        "The answer calls view.picture on node b601d363-50fd-4209-bee2-9997dcb050f3.",
+        "When the call brings no picture, the answer says why and that it did not see the chart, and judges the chart from its spec alone.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Select the 3 zip codes with the most vegetated roof area in the bar chart.",
+      "expected_output": "A view.select call on the bar chart with top: the 3 rows with the largest VEGETATED_SQFT; the answer says which data the rows came from and why, as the result says, and types no zip code it did not read.",
+      "assertions": [
+        "The answer calls view.select on node b601d363-50fd-4209-bee2-9997dcb050f3 with top over VEGETATED_SQFT, n 3 and the largest values.",
+        "The answer says which data the selected rows came from, as the call's result says, or why the call was refused.",
+        "The answer names no zip code that the call's result or a read did not give."
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {"query": "Which field does the green roof bar chart pick its bars by when I click one?", "should_trigger": true},
+    {"query": "Can you select the bars for 60607 and 60614 in the chart so everyone sees them?", "should_trigger": true},
+    {"query": "How does the vegetated roof chart look right now? Are its axis labels readable?", "should_trigger": true},
+    {"query": "What data does the bar chart pass on to the nodes after it?", "should_trigger": true},
+    {"query": "If I click a bar in the chart, what reaches the views linked to it?", "should_trigger": true},
+    {"query": "Highlight the five zip codes with the largest green roof area in the bar chart for the whole team.", "should_trigger": true},
+    {"query": "Look at the chart and tell me whether its colors work for this many zip codes.", "should_trigger": true},
+    {"query": "Which rows does zip_select pick when I shift-click two bars?", "should_trigger": true},
+    {"query": "Take your selection off the bar chart.", "should_trigger": true},
+    {"query": "Why can't the bars of the chart be selected by their area?", "should_trigger": true},
+    {"query": "Make the bar chart horizontal and sort it by zip code.", "should_trigger": false},
+    {"query": "Add a tooltip with the roof count to the chart.", "should_trigger": false},
+    {"query": "Turn the bar chart into a line chart of roofs per year.", "should_trigger": false},
+    {"query": "Load the building footprints of Chicago.", "should_trigger": false},
+    {"query": "Write a Python node that sums vegetated roof area by ward.", "should_trigger": false},
+    {"query": "Pin the bar chart to the dashboard.", "should_trigger": false},
+    {"query": "What changed in the chart node since yesterday?", "should_trigger": false},
+    {"query": "Create a scenario where every roof in 60607 is green.", "should_trigger": false},
+    {"query": "Rename the chart to Green roofs by zip.", "should_trigger": false},
+    {"query": "Make a node's code keep only the roofs of the zip codes I click.", "should_trigger": false}
+  ]
+}

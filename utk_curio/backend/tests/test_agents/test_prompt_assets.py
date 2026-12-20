@@ -55,7 +55,7 @@ class TestPromptFilesResolve:
         placed = re.findall(r"\{\{skill:([^{}]+)\}\}", written)
         assert sorted(placed) == ["compatibility", "node-control", "nodes"], placed
         shipped = [folder.name for folder in skills.shipped_folders()]
-        assert len(shipped) == 21, shipped
+        assert len(shipped) == 23, shipped
         named = {name for m in builtin.list_builtin_manifests() for name in (m.skills or ())}
         assert sorted(set(placed) | named) == shipped
         for name in shipped:
