@@ -410,7 +410,7 @@
     },
     "sharedSelection": {
       "type": "object",
-      "description": "An agent's selection in one view of a node: the values of `field` in the rows the agent picked, which every tab of the dataflow shows in that view over its own rows. Only an agent adds or changes one; a person's Clear takes it off for everyone. Its JSON holds at most 512,000 bytes, and each value once, each number finite, which scripts/validate_trill.py checks.",
+      "description": "An agent's selection in one view of a node: the values of `field` in the rows the agent picked, which every tab of the dataflow shows in that view over its own rows. Only an agent adds or changes one, a version put back brings back those it held, and a person's Clear takes it off for everyone. Its JSON holds at most 512,000 bytes, and each value once, each number finite, which scripts/validate_trill.py checks.",
       "required": ["field", "values"],
       "additionalProperties": false,
       "properties": {

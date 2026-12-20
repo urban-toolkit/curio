@@ -118,9 +118,9 @@ an Autark node of several views. Each entry is `{field, values}`, the values of
 characters or a finite number, at most 10,000 of them, with the agent's `agent`
 name, `coord`, `attachmentId`, `changeId`, `asker` `{account, name}` and `at`,
 and `layer` for a layer of an Autark view. Every tab of the dataflow shows it in
-that view. Only an agent adds or changes one, and a person's Clear takes it off
-for everyone. A dataflow a person makes, imports, saves as a copy or duplicates
-starts with none.
+that view. Only an agent adds or changes one, a version put back brings back
+those it held, and a person's Clear takes it off for everyone. A dataflow a
+person makes, imports, saves as a copy or duplicates starts with none.
 
 `metadata.copiedFrom` is written only on a copy: one made by Duplicate selection
 or Duplicate scenario, a plan's duplicate, or a scenario dragged in from the
