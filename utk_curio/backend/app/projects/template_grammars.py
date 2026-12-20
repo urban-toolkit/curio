@@ -19,8 +19,9 @@ The canvas reads the same declarations off its registered descriptors
 holds the cases both sides run.
 
 A template's ``view`` says its node draws a view the agents see
-(``view.picture``) and where its document names the fields a selection of
-the view is keyed by (``keyFields``).
+(``view.picture``) and select in (``view.select``), and where its document
+names the fields a selection of the view is keyed by (``keyFields``, read by
+:func:`key_fields_at`).
 
 A template's ``grammarId`` says what it draws with. A package template can
 draw with the Vega-Lite node's grammar and behavior, so every rule keyed on
@@ -143,6 +144,29 @@ def union_of_declarations(manifests: Iterable[object]) -> tuple[tuple[str, ...],
 
 def _first_string(values: Iterable[object]) -> Optional[str]:
     return next((value for value in values if isinstance(value, str)), None)
+
+
+def key_fields_at(document: object, paths: Iterable[str]) -> list[list[str]]:
+    """The lists of field names *document*, a node's parsed document, holds
+    at *paths*, the paths a template's ``view.keyFields`` declares: each step
+    after a ``/`` a key of an object, ``*`` each item of a list (a value that
+    is no list stands for itself, as an Autark document's one map does). In
+    the order of the paths, then of the document; a value that is no list of
+    names (non-empty texts, at least one) is left out."""
+    found: list[list[str]] = []
+    for path in paths:
+        values = [document]
+        for step in path.split("/")[1:]:
+            reached = []
+            for value in values:
+                if step == "*":
+                    reached.extend(value if isinstance(value, list) else [value])
+                elif isinstance(value, dict) and step in value:
+                    reached.append(value[step])
+            values = reached
+        found.extend(list(value) for value in values if isinstance(value, list) and value
+                     and all(isinstance(name, str) and name for name in value))
+    return found
 
 
 def _first_view(values: Iterable[object]) -> Optional[tuple[str, ...]]:

@@ -184,6 +184,29 @@ def test_the_shipped_views_are_the_vega_lite_and_autark_templates():
     }
 
 
+def test_a_documents_key_fields_are_read_at_the_paths_its_template_declares():
+    """``key_fields_at`` reads the lists of field names a node's document
+    holds at its template's paths, in their order: ``*`` is each item of a
+    list, and a value that is no list stands for itself, as an Autark
+    document's one map or plot does. A value that is no list of names is
+    left out, and a declaration of no paths reads none."""
+    from utk_curio.backend.app.projects.template_grammars import key_fields_at
+
+    chart = {"params": [{"name": "pick", "select": {"type": "point", "fields": ["building_id"]}}],
+             "layer": [{"params": [{"select": {"type": "point", "fields": ["zip", "year"]}}]}, {"mark": "rule"}]}
+    assert key_fields_at(chart, VEGA_VIEW) == [["building_id"], ["zip", "year"]]
+    one_map = {"map": {"layerRefs": [{"dataRef": "parks", "selectFields": ["park_id"]}, {"dataRef": "roads"}]},
+               "plot": {"dataRef": "input_0", "selectFields": ["zip"]}}
+    assert key_fields_at(one_map, AUTK_VIEW) == [["park_id"], ["zip"]]
+    maps = {"map": [{"layerRefs": [{"selectFields": ["park_id"]}]}, {"layerRefs": [{"selectFields": ["road"]}]}],
+            "plot": [{"selectFields": ["zip"]}]}
+    assert key_fields_at(maps, AUTK_VIEW) == [["park_id"], ["road"], ["zip"]]
+    unnamed = {"params": [{"select": "point"}, {"select": {"type": "point", "fields": []}},
+                          {"select": {"fields": ["", "x"]}}, {"select": {"fields": "x"}}, {"select": {"fields": [3]}}]}
+    assert key_fields_at(unnamed, VEGA_VIEW) == []
+    assert key_fields_at(chart, ()) == [] and key_fields_at("not a document", VEGA_VIEW) == []
+
+
 def test_the_agents_read_a_view_from_the_accounts_copy_or_the_catalogs(user_and_token, tmp_curio):
     """An account's copy of the built-in package from before its chart
     declared a view keeps the catalog's declaration, and a package only the

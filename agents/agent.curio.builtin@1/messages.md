@@ -2039,7 +2039,15 @@ top is {"column": a column of the view's data, "n": a whole number from 1 to {mo
 
 ## view-select.not-a-view
 
-{node} is no chart and no map: view.select selects rows in a Vega-Lite chart or an Autark view
+{node} draws no view: view.select selects rows in a node whose template declares the view it draws, such as a Vega-Lite chart or an Autark view
+
+## view-select.no-key-fields
+
+{view} takes no selection, since its template declares no field a selection of it is keyed by, so nothing changed; read its rows with node.output.read
+
+## view-select.no-declared-field
+
+{view} names no field at {paths}, where its selection names the column that names each row, so it takes no selection and nothing changed. Tell the user to name that column there.
 
 ## view-select.spec-unreadable
 
