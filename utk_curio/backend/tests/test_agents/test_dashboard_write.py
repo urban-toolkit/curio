@@ -5,8 +5,9 @@ Analyst. bob's pin lands at once, for everyone in the dataflow, as the agent's
 change asked by him: a point of the history named "View Analyst, asked by
 Bob", which his Undo takes back. Only alice places and sizes tiles: bob's call
 that places one is refused whole, naming her, whatever his message says, and
-changes nothing, while hers lands. A node whose spec loads its own data is
-never pinned. A call the model can fix is refused with what to give, and an
+changes nothing, while hers lands. The agent holds the nodes it pins, its
+lock and its state saying it pins them. A node whose spec loads its own data
+is never pinned. A call the model can fix is refused with what to give, and an
 Undo is refused once someone changed the tile.
 
 New names are imported inside each test, so the module imports on a checkout
@@ -151,6 +152,33 @@ def test_an_editors_pin_lands_at_once_as_the_agents_change_named_after_him(clien
     newest = history.points(flow.key, flow.pid)[-1]
     assert (newest["kind"], newest["what"], newest["by"]) == (
         "edit", "Undid View Analyst's change", {"kind": "person", "account": str(flow.bob.id), "name": "Bob"})
+
+
+def test_the_agent_holds_the_node_it_pins_saying_it_pins_it(client, flow, script, monkeypatch):
+    """The View Analyst holds the chart it pins in the room, its lock and its
+    state saying it pins, so every tab's chip on the node says so; the
+    change's event says the same, for a tab no doc binds."""
+    from utk_curio.backend.app.collaboration import agent_peers, room_state
+
+    locks = []
+    real_lock = room_state.try_lock
+
+    def try_lock(room, node_id, user_info):
+        lock = real_lock(room, node_id, user_info)
+        if lock is not None and str(user_info.get("participant_id") or "").startswith("agent-"):
+            locks.append((node_id, user_info.get("writes")))
+        return lock
+
+    monkeypatch.setattr(room_state, "try_lock", try_lock)
+
+    body = _ask(client, flow, BOB_TOKEN, script, {"pin": ["chart"]})
+
+    assert [card["status"] for card in _cards(body)] == ["applied"], body["content"]
+    assert locks == [("chart", agent_peers.PINS)], locks
+    [landed] = body["changes"]
+    assert (landed["writing"]["editing"], landed["writing"]["writes"]) == ("chart", agent_peers.PINS), landed
+    assert landed["writing"]["user"]["agent"]["askedBy"] == {"account": str(flow.bob.id), "name": "Bob"}, landed
+    assert room_state.snapshot(room_state.room_for(flow.pid))["locks"] == {}, "a lock outlived the turn"
 
 
 def test_an_editors_call_that_places_a_tile_is_refused_naming_the_owner_and_changes_nothing(client, flow, script):

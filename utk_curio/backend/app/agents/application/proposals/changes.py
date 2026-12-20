@@ -22,8 +22,10 @@ anyone but the person who asked (``agent_peers.wait_for_people``). A node's
 code, spec, widgets or settings, and its tile, land held by the agent the change is by, in the
 dataflow's room (``in_the_room``): it takes the node's lock, names the node in
 its state, writes, and keeps both a second while a tab is bound, so every tab
-shows the node's code as it lands. Its ``change`` event says what the agent's
-state said (``writing``), for a tab no doc binds.
+shows the node's code as it lands. A selection in a view waits for nobody and
+takes no lock, as a click takes none: the agent's state alone names the view's
+node, for the same moment. Its ``change`` event says what the agent's state
+said (``writing``), for a tab no doc binds.
 
 The attachment keeps its changes (``changes``, the last :data:`CHANGES_KEPT`),
 each with what its Undo needs, and the turn carries each one's card (a part of
@@ -177,10 +179,23 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
 def _land_unheld(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict, lander):
     """Land a selection in a view as the agent the change is by, at work in
     the room (joined for the write, or the run's own), with no wait and no
-    lock: it changes no node's code or settings, which a person types in."""
+    lock: it changes no node's code or settings, which a person types in. Its
+    state names the view's node, writing a selection, from just before the
+    write to a second after while a tab is bound, so every tab shows the
+    agent's chip on the view; each ``change`` event of the write carries what
+    its state said (``writing``)."""
     who = agents_room.asker_of(loop_ctx)
-    with agents_room.at_work(user_key, project_id, loop_ctx.get("attachment_id"), spec=spec, who=who):
-        return lander(user_key, project_id, loop_ctx, spec, proposal, part)
+    with agents_room.at_work(user_key, project_id, loop_ctx.get("attachment_id"), spec=spec, who=who) as peer:
+        if peer is None:
+            return lander(user_key, project_id, loop_ctx, spec, proposal, part)
+        with agent_peers.holding(peer, (proposal["nodeId"],), agent_peers.SELECTION, lock=False) as hold:
+            before = len(loop_ctx.get("_landed") or [])
+            outcome = lander(user_key, project_id, loop_ctx, spec, proposal, part)
+            if outcome[0] != LANDED:
+                hold.keep = False  # nothing landed: nothing to show a second
+                return outcome
+            _say_what_it_wrote(loop_ctx, before, agents_room.writing(peer, hold))
+            return outcome
 
 
 def _land_played(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict, lander):
@@ -211,10 +226,8 @@ def _land_held(user_key: str, project_id: str, loop_ctx: dict, spec: dict, propo
             return "refused", agent_text.message("change.person-editing", name=held), None
         if peer is None:
             return lander(user_key, project_id, loop_ctx, spec, proposal, part)
-        writes = (agents_room.content_writes(spec, proposal["nodeId"]) if proposal["tool"] == "node.content.write"
-                  else agents_room.settings_writes(proposal.get("settings")))
         # The wait is done: the lock now, or the name of who took it meanwhile.
-        with agent_peers.holding(peer, nodes, writes, within=0) as hold:
+        with agent_peers.holding(peer, nodes, _writes_of(spec, proposal), within=0) as hold:
             if hold.held_by is not None:
                 return "refused", agent_text.message("change.person-editing", name=hold.held_by), None
             before = len(loop_ctx.get("_landed") or [])
@@ -223,10 +236,27 @@ def _land_held(user_key: str, project_id: str, loop_ctx: dict, spec: dict, propo
                 hold.keep = False  # nothing landed: nothing to show a second
                 return outcome
             hold.did = tuple(("changed", "node", node_id) for node_id in nodes)
-            writing = agents_room.writing(peer, hold)
-            for entry in (loop_ctx.get("_landed") or [])[before:]:
-                entry["writing"] = writing
+            _say_what_it_wrote(loop_ctx, before, agents_room.writing(peer, hold))
             return outcome
+
+
+def _writes_of(spec: dict, proposal: dict) -> str:
+    """What a held change writes on its nodes, as the agent's lock and state
+    say it: a node's code or spec, its widgets' values or its settings, or the
+    dashboard's pins and tiles."""
+    if proposal["tool"] == "node.content.write":
+        return agents_room.content_writes(spec, proposal["nodeId"])
+    if KIND_OF_TOOL[proposal["tool"]] == DASHBOARD:
+        return agent_peers.PINS
+    return agents_room.settings_writes(proposal.get("settings"))
+
+
+def _say_what_it_wrote(loop_ctx: dict, before: int, writing: dict) -> None:
+    """Give each change the write noted after the first *before*
+    (:func:`landed`) what the agent's state said as it wrote (*writing*), for
+    a tab no doc binds."""
+    for entry in (loop_ctx.get("_landed") or [])[before:]:
+        entry["writing"] = writing
 
 
 def _nodes_it_changes(proposal: dict) -> list:

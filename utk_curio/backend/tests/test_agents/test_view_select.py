@@ -5,7 +5,8 @@ whose point selection names its rows by ``building_id``, beside a chart that
 selects by position and a map that loads its own parks; she invited bob to
 edit it. Each selection lands at once as the agent's change asked by its
 asker, in the node's ``metadata.sharedSelections``, and its Undo puts back
-what the view held before.
+what the view held before. While it lands, the agent's state in the room
+names the view's node, writing a selection, and it takes no lock.
 
 ``where`` and ``top`` pick from the asker's own results only when alice can
 read every dataset they read, else from the saved output, and say which and
@@ -568,6 +569,58 @@ def _keys_and_lists(value) -> tuple:
             lists.append(item)
             left.extend(item)
     return keys, lists
+
+
+def test_the_agent_names_the_view_while_it_selects_and_takes_no_lock(client, flow, script, monkeypatch):
+    """While the selection lands, the View Analyst's state in the room names
+    the chart, writing a selection, from just before the write to a second
+    after while a tab is bound, so every tab shows its chip on the view; it
+    takes no lock, as a click takes none. The change's event says the same,
+    for a tab no doc binds."""
+    from utk_curio.backend.app.collaboration import agent_peers, dataflow_docs, room_state, shared_selections
+
+    _alices_result(client, flow)
+    timeline: list = []
+    real_state, real_lock, real_write = dataflow_docs.set_agent_state, room_state.try_lock, dataflow_docs.write
+
+    def set_agent_state(project_id, client_id, fields, *, joining=False):
+        if project_id == flow.pid and "editing" in fields and not joining:
+            timeline.append(("state", fields.get("editing"), fields.get("writes")))
+        return real_state(project_id, client_id, fields, joining=joining)
+
+    def try_lock(room, node_id, user_info):
+        if str(user_info.get("participant_id") or "").startswith("agent-"):
+            timeline.append(("lock", node_id))
+        return real_lock(room, node_id, user_info)
+
+    def write(user_key, project_id, spec, actor, **kwargs):
+        chart = next((n for n in spec["dataflow"]["nodes"] if n.get("id") == "chart"), {})
+        if project_id == flow.pid and shared_selections.entries(chart.get("metadata")):
+            timeline.append(("write",))
+        return real_write(user_key, project_id, spec, actor, **kwargs)
+
+    monkeypatch.setattr(dataflow_docs, "set_agent_state", set_agent_state)
+    monkeypatch.setattr(room_state, "try_lock", try_lock)
+    monkeypatch.setattr(dataflow_docs, "write", write)
+    # A tab is bound to the dataflow's doc: the second after the write is kept.
+    monkeypatch.setattr(dataflow_docs, "has_tabs", lambda project_id: True)
+    monkeypatch.setattr(agent_peers, "_sleep", lambda seconds: timeline.append(("kept", seconds)))
+
+    body = _ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [2, 29, 28]})
+
+    assert _card(body)["status"] == "applied", body["content"]
+    named = timeline.index(("state", "chart", agent_peers.SELECTION))
+    wrote = timeline.index(("write",))
+    kept = timeline.index(("kept", agent_peers.KEEP_AFTER_WRITE_S))
+    cleared = timeline.index(("state", None, None), named)
+    assert named < wrote < kept < cleared, timeline
+    assert [entry for entry in timeline if entry[0] == "lock"] == [], timeline
+    assert room_state.snapshot(room_state.room_for(flow.pid))["locks"] == {}
+    [landed] = body["changes"]
+    writing = landed["writing"]
+    assert (writing["editing"], writing["writes"]) == ("chart", agent_peers.SELECTION), landed
+    assert writing["user"]["name"] == "View Analyst" and writing["user"]["user_id"] is None, writing
+    assert writing["user"]["agent"]["askedBy"] == {"account": str(flow.alice.id), "name": "Alice"}, writing
 
 
 def test_clear_takes_the_agents_selection_off_and_its_undo_puts_it_back(client, flow, script):
