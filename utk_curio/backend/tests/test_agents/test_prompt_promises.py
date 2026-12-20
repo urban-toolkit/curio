@@ -94,7 +94,7 @@ def test_each_change_tool_says_it_lands_at_once_and_the_user_can_undo_it():
     from utk_curio.backend.app.agents.application import editors
     from utk_curio.backend.app.agents.application import tools
 
-    for tool_id in ("node.content.write", "node.settings.write", "node.create", "dataflow.plan.write", "view.select"):
+    for tool_id in ("node.content.write", "node.settings.write", "node.create", "dataflow.plan.write", "view.select", "dashboard.write"):
         assert tool_id not in editors.ACCOUNT_INSTALL_TOOLS
         text = tools.tool_text(tool_id)
         for told in (text.description, text.native_description or ""):

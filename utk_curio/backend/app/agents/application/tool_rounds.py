@@ -588,7 +588,7 @@ def _execute_tool_request(
     ``_page_budget``, which count requests sent) and the outcome of each
     probe it made, whatever came of the call (``_probe_cache``,
     ``_verified_urls``). This holds for the calls run here (skill.read, the
-    ten mints of ``mint._mint_proposal``, the read tools, handed only its
+    mints of ``mint._mint_proposal``, the read tools, handed only its
     ``target`` and ``asker``, which they read) and for a plan's block
     (:func:`_mint_plan_block`). A mint's other writes to *loop_ctx* follow
     its change's landing, after which a raise ends the turn (``_landed``,

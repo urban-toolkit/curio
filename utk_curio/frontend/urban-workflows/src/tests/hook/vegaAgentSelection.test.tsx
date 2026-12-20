@@ -116,7 +116,8 @@ jest.mock("vega", () => {
       return this;
     }
   }
-  return { changeset, View, parse: (spec: any) => spec, Warn: 2, __views: views };
+  // The dashboard page's views take a loader that reads only saved data (useVega's offlineViewOptionsOnce).
+  return { changeset, View, loader: (options: any) => options, parse: (spec: any) => spec, Warn: 2, __views: views };
 }, { virtual: true });
 
 jest.mock("vega-lite", () => {
