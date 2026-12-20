@@ -17,6 +17,7 @@ import re
 import struct
 import zlib
 
+from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.common import shared_constants
 
 #: The tool that sees a picture of a chart or a map.
@@ -66,6 +67,14 @@ def view_key(node_id: str, view: str | None) -> str:
     """The view a picture shows, as a turn keeps only the latest picture of
     each: the node, and the map of an Autark node of several views."""
     return f"{node_id}#{view}" if view else node_id
+
+
+def seen_line(node_id) -> str:
+    """The line a request holds in place of a picture of a view of *node_id*:
+    each picture an earlier turn saw (``sessions``), and each picture of a
+    turn whose request with a picture its model's server refused
+    (``tool_rounds._RunConversation.withhold_pictures``)."""
+    return agent_text.message("view-picture.seen-in-an-earlier-turn", node_id=repr(node_id))
 
 
 #: The number a picture trial's picture shows, which a model that sees

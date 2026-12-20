@@ -6,9 +6,12 @@ API takes one (``providers.Picture``): an image inside the tool's result on
 Anthropic, an ``inline_data`` part beside the function's response on Gemini,
 and a user message with an ``image_url`` part right after the round's tool
 messages on an OpenAI-compatible endpoint, whose fenced runs get the same
-user message. A picture trial decides, per account, endpoint and model,
-whether a model sees pictures (``providers.probe_pictures``); a model that
-does not gets text. A tab's answer is read no further than a PNG's
+user message. An endpoint that refuses a request carrying a picture, with a
+400, a 413 or a 422, raises ``providers.PicturesRefused`` on each provider,
+whatever else the request carried. A picture trial decides, per account,
+endpoint and model, whether a model sees pictures
+(``providers.probe_pictures``); a model that does not gets text. A tab's
+answer is read no further than a PNG's
 signature and header, within the bounds the tab scales to, and the picture
 is kept for whoever asked, until its chat, its attachment or its days go
 (``repositories/view_pictures.py``). The turns that ask for pictures are
@@ -18,6 +21,7 @@ is kept for whoever asked, until its chat, its attachment or its days go
 from __future__ import annotations
 
 import base64
+import contextlib
 import io
 import json
 import os
@@ -121,23 +125,34 @@ class _OpenAI:
 
 
 class _Anthropic:
-    """A fake Anthropic SDK: every request it is sent, answered with *text*,
-    or the error it raises."""
+    """A fake Anthropic SDK: every request it is sent, whole or streamed,
+    answered with *text*, or the error it raises."""
 
     def __init__(self, monkeypatch, *, text="ok", error=None):
         self.requests: list = []
         requests = self.requests
 
+        def _message():
+            return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text=text)],
+                                         usage=None, stop_reason="end_turn")
+
         class FakeClient:
             def __init__(self, **settings):
-                self.messages = types.SimpleNamespace(create=self._create)
+                self.messages = types.SimpleNamespace(create=self._create, stream=self._stream)
 
             def _create(self, **kwargs):
                 requests.append(kwargs)
                 if error is not None:
                     raise error
-                return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text=text)],
-                                             usage=None, stop_reason="end_turn")
+                return _message()
+
+            def _stream(self, **kwargs):
+                requests.append(kwargs)
+                if error is not None:
+                    raise error
+                final = _message()
+                return contextlib.nullcontext(
+                    types.SimpleNamespace(text_stream=iter([text]), get_final_message=lambda: final))
 
         monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=FakeClient, NOT_GIVEN="NG"))
 
@@ -221,7 +236,8 @@ class TestEachProviderPlacesAPicture:
         first, second, picture = last["parts"]
         assert first == {"functionResponse": {"name": "view__picture", "response": {"result": "the picture of n1"}}}
         assert second == {"functionResponse": {"name": "view__picture", "response": {"error": "not run"}}}
-        assert picture["inlineData"]["mimeType"] == "image/png"
+        # google-genai writes the fields inside a part by their own names.
+        assert picture["inlineData"]["mime_type"] == "image/png"
         assert _decoded(picture["inlineData"]["data"]) == PNG
 
     def test_a_fenced_run_on_gemini_gets_the_picture_after_the_text(self, monkeypatch):
@@ -232,6 +248,7 @@ class TestEachProviderPlacesAPicture:
         last = gemini.body(requests[0])["contents"][-1]
         text, picture = last["parts"]
         assert text == {"text": "[tool result] view.picture: ok\nthe picture of n1"}
+        assert picture["inlineData"]["mime_type"] == "image/png"
         assert _decoded(picture["inlineData"]["data"]) == PNG
 
     def test_the_scrubber_leaves_a_pictures_bytes_as_they_are(self, monkeypatch):
@@ -245,6 +262,103 @@ class TestEachProviderPlacesAPicture:
         (text, image) = server.requests[0]["messages"][0]["content"]
         assert "sk-local-key-0123456789" not in text["text"]
         assert image["image_url"]["url"] == f"data:image/png;base64,{_b64(held.data)}"
+
+
+#: Why an endpoint refused a request, with the key the request went out on
+#: in it, as a server may echo one: what the refusal raises keeps the words
+#: and never the key.
+_REFUSAL = "this request was not accepted for key sk-local-key-0123456789"
+#: How a request each provider's API was sent shows a picture: OpenAI's
+#: ``image_url`` part, Anthropic's ``image`` block, and Gemini's
+#: ``inlineData`` part, as google-genai writes it on the wire.
+_PICTURE_SHOWN = {"anthropic": '"type": "image"', "gemini": '"inlineData"', "openai_compatible": '"image_url"'}
+#: Each round a turn sends with a picture in it, by its protocol, and the
+#: tools it offers.
+_ROUNDS = {"native": (_PICTURE_ROUND, _TOOLS), "fenced": (_FENCED_ROUND, None)}
+
+
+def _refusing(monkeypatch, provider: str, status: int):
+    """An endpoint of *provider* that answers every request with *status*
+    for :data:`_REFUSAL`: its configuration, and what each request it was
+    sent held, as text."""
+    if provider == "gemini":
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        sent = gemini.send_to(monkeypatch, lambda request: gemini.refused(status, "INVALID_ARGUMENT", _REFUSAL))
+        return (_cfg(api_type="gemini", base_url="", model="gemini-x"),
+                lambda: [json.dumps(gemini.body(request)) for request in sent])
+    error = _Refused(_REFUSAL, status)
+    if provider == "anthropic":
+        server = _Anthropic(monkeypatch, error=error)
+        config = _cfg(api_type="anthropic", base_url="")
+    else:
+        server = _OpenAI(monkeypatch, error=error)
+        config = _cfg()
+    return config, lambda: [json.dumps(request, default=str) for request in server.requests]
+
+
+def _asked(path: str, config, messages: list, offered) -> None:
+    """One request of a turn on *config*, offering the tools *offered*:
+    asked whole, or streamed and read to its end."""
+    if path == "whole":
+        providers.run_chat_turn(config, messages, max_output_tokens=100, tools=offered)
+    else:
+        list(providers.stream_chat_turn(config, messages, max_output_tokens=100, tools=offered))
+
+
+def _without_pictures(messages: list) -> list:
+    return [{key: value for key, value in message.items() if key != "pictures"} for message in messages]
+
+
+class TestARefusedPicture:
+    """An endpoint that refuses a request carrying a picture, with a 400, a
+    413 or a 422, raises ``PicturesRefused`` on every provider, whole and
+    streamed, native and fenced, whatever else the request carried: the
+    picture may be what it refused, or what made the request too large, so
+    the refusal says nothing of the tools the request offered, and the turn
+    asks again without the picture (``test_view_picture_turns.py``). The
+    same refusal of a request with no picture is what it was before
+    pictures: a 400 or a 422 refuses the tools it offered, and a 413 is the
+    endpoint's error, as it came."""
+
+    @pytest.mark.parametrize("status", [400, 413, 422])
+    @pytest.mark.parametrize("form", sorted(_ROUNDS))
+    @pytest.mark.parametrize("path", ["whole", "streamed"])
+    @pytest.mark.parametrize("provider", sorted(_PICTURE_SHOWN))
+    def test_a_refusal_of_a_request_with_a_picture_raises_pictures_refused(
+            self, monkeypatch, provider, path, form, status):
+        config, sent = _refusing(monkeypatch, provider, status)
+        messages, offered = _ROUNDS[form]
+        with pytest.raises(providers.PicturesRefused) as refused:
+            _asked(path, config, messages, offered)
+        (request,) = sent()
+        assert _PICTURE_SHOWN[provider] in request
+        assert "this request was not accepted" in str(refused.value)
+        assert "sk-local-key-0123456789" not in str(refused.value)
+
+    @pytest.mark.parametrize("status", [400, 422])
+    @pytest.mark.parametrize("path", ["whole", "streamed"])
+    @pytest.mark.parametrize("provider", sorted(_PICTURE_SHOWN))
+    def test_a_400_or_a_422_of_a_request_with_no_picture_refuses_its_tools(self, monkeypatch, provider, path, status):
+        config, sent = _refusing(monkeypatch, provider, status)
+        with pytest.raises(providers.NativeToolsRefused) as refused:
+            _asked(path, config, _without_pictures(_PICTURE_ROUND), _TOOLS)
+        (request,) = sent()
+        assert _PICTURE_SHOWN[provider] not in request
+        assert "this request was not accepted" in str(refused.value)
+
+    @pytest.mark.parametrize("path", ["whole", "streamed"])
+    @pytest.mark.parametrize("provider", sorted(_PICTURE_SHOWN))
+    def test_a_413_of_a_request_with_no_picture_is_the_endpoints_error(self, monkeypatch, provider, path):
+        config, sent = _refusing(monkeypatch, provider, 413)
+        with pytest.raises(Exception) as failed:
+            _asked(path, config, _without_pictures(_PICTURE_ROUND), _TOOLS)
+        assert not isinstance(failed.value, (providers.PicturesRefused, providers.NativeToolsRefused,
+                                             providers.ContextWindowExceeded))
+        assert providers._status_code_of(failed.value) == 413
+        assert len(sent()) == 1
+        assert "this request was not accepted" in str(failed.value)
+        assert "sk-local-key-0123456789" not in str(failed.value)
 
 
 @pytest.fixture
@@ -344,6 +458,7 @@ class TestThePictureTrial:
         ((content,),) = [gemini.body(request)["contents"] for request in requests]
         question, picture = content["parts"]
         assert question == {"text": "What number does this picture show? Reply with the number alone."}
+        assert picture["inlineData"]["mime_type"] == "image/png"
         assert _decoded(picture["inlineData"]["data"]) == pictures.drawn_number(pictures.TRIAL_NUMBER)
 
     def test_the_scripted_provider_answers_what_the_script_says(self, tmp_curio):

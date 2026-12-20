@@ -11,16 +11,22 @@ never its bytes. With no tab of the asker's open the call says so at once, a
 tab that never answers ends the wait at its time, and so does Stop. A turn
 sees at most six pictures and keeps only the latest of each view in its
 request; a later turn's request holds a line for each. A model that takes no
-pictures gets the chart's node instead, and no tab is asked. Clearing the
-chat, detaching the agent or deleting the dataflow takes its pictures away.
+pictures gets the chart's node instead, and no tab is asked. A model's
+server that refuses a request with a picture, with a 400, a 413 or a 422, is
+asked again once without it, on the same protocol, and nothing is recorded
+of the endpoint; a refusal of a request with no picture still moves the turn
+to the fenced protocol and is recorded. Clearing the chat, detaching the
+agent or deleting the dataflow takes its pictures away.
 
 alice owns the dataflow, a chart, and attached to it an agent she imported
 that asks for pictures (no agent Curio ships asks for one yet); bob is an
 editor she invited, and carol is signed in and invited to nothing, so she
 watches. The model is Curio's scripted one, on alice's settings, which calls
-tools natively and takes pictures. The app runs on a SQLite file, as
-``test_turn_jobs.py``'s does: a turn's thread and the test's requests use the
-database at once.
+tools natively and takes pictures; for a server's refusals, alice's turns
+run on Curio's own endpoint instead, through each provider's request
+builder, the model's server answering in place of each provider's request.
+The app runs on a SQLite file, as ``test_turn_jobs.py``'s does: a turn's
+thread and the test's requests use the database at once.
 """
 
 from __future__ import annotations
@@ -35,10 +41,12 @@ import pytest
 
 from utk_curio.backend.app.agents.application import view_pictures
 from utk_curio.backend.app.agents.application.turns import titles
-from utk_curio.backend.app.agents.domain import agent_text, pictures
-from utk_curio.backend.app.agents.infrastructure import testing_provider
-from utk_curio.backend.app.agents.infrastructure.providers import Picture
+from utk_curio.backend.app.agents.domain import agent_text, pictures, tool_names
+from utk_curio.backend.app.agents.infrastructure import providers, testing_provider
+from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn, Picture, ToolCall
+from utk_curio.backend.app.agents.repositories import model_catalog
 from utk_curio.backend.app.agents.repositories import view_pictures as picture_store
+from utk_curio.backend.tests._support import llm_deployment
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_agent_changes import _project
 from utk_curio.backend.tests.test_agents.test_editors_drive_agents import _person
@@ -639,6 +647,214 @@ def test_a_node_that_is_no_chart_or_map_asks_no_tab(flow, tabs):
     assert agent_text.message("view-picture.not-a-view", node_id=repr("rides")) in code["content"]
     assert agent_text.message("tools.node-not-in-spec", node_id=repr("nowhere")) in missing["content"]
     assert _pictures_in(_run_calls()[-1]) == []
+
+
+# ---------------------------------------------------------------------------
+# A model's server that refuses a request with a picture
+# ---------------------------------------------------------------------------
+
+#: The model's call of the tool on the chart, on the fenced protocol.
+FENCED_LOOK = ("```curio.v1\n" + json.dumps({"toolRequest": {"tool": pictures.TOOL, "params": {"nodeId": CHART}}})
+               + "\n```")
+#: What the model answers once it has the call's result.
+SERVER_REPLY = "The bars rise to a peak at eight."
+#: Each request builder Curio's endpoint speaks, by its API, and how the
+#: request it builds shows a picture.
+_BUILDERS = {
+    "anthropic": (providers._anthropic_messages, '"type": "image"'),
+    "gemini": (providers._gemini_contents, '"inline_data"'),
+    "openai_compatible": (providers._openai_messages, '"image_url"'),
+}
+
+
+class _Refusing(Exception):
+    """What an SDK raises for an answer of the model's server with *status_code*."""
+
+    def __init__(self, message: str, status_code: int):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class _ModelServer:
+    """The model's server behind Curio's own endpoint, in place of each
+    provider's request (``providers._one_turn``, ``providers._one_stream``):
+    every request a turn sends it, as the endpoint's request builder writes
+    it, refused with *status* when ``refuses(request)`` says so; else the
+    first is answered, when *looks*, with the model's call of the tool on
+    the chart, natively when the request offered tools, and every other with
+    :data:`SERVER_REPLY`. The conversation's title is answered apart."""
+
+    def __init__(self, monkeypatch, status: int, refuses, *, looks: bool = True):
+        self.status = status
+        self.refuses = refuses
+        self.looks = looks
+        self.requests: list[dict] = []
+        monkeypatch.setattr(providers, "_one_turn", self._whole)
+        monkeypatch.setattr(providers, "_one_stream", self._streamed)
+
+    def _answer(self, config, messages: list, tools) -> ChatTurn:
+        if messages and messages[0].get("content") == titles.title_prompt():
+            return ChatTurn(text="Title", stop_reason="stop")
+        build, shown = _BUILDERS[config.api_type]
+        request = {"messages": [dict(message) for message in messages], "offered": bool(tools),
+                   "picture": shown in json.dumps(build(messages), default=repr)}
+        self.requests.append(request)
+        if self.refuses(request):
+            raise _Refusing(f"the model's server took none of this request ({self.status})", self.status)
+        if self.looks and len(self.requests) == 1:
+            if not tools:
+                return ChatTurn(text=FENCED_LOOK, stop_reason="stop")
+            look = ToolCall(id="look-1", name=tool_names.wire_name(pictures.TOOL), arguments={"nodeId": CHART})
+            return ChatTurn(text="", tool_calls=(look,), stop_reason="tool_calls")
+        return ChatTurn(text=SERVER_REPLY, stop_reason="stop")
+
+    def _whole(self, config, messages, max_output_tokens, usage_out, tools, tool_choice, reply_schema):
+        return self._answer(config, messages, tools)
+
+    def _streamed(self, config, messages, max_output_tokens, usage_out, tools, tool_choice, finish):
+        turn = self._answer(config, messages, tools)
+        if turn.text:
+            yield turn.text
+        yield from turn.tool_calls
+        finish["reason"] = turn.stop_reason
+
+
+def _on_curios_endpoint(flow, monkeypatch, api_type: str, native: bool) -> tuple:
+    """alice's turns run on Curio's own endpoint, which speaks *api_type*: an
+    OpenAI-compatible server the table does not know, or an Anthropic or a
+    Gemini section at a gateway's base URL of its own. A picture trial found
+    its model sees pictures, and a tools trial that it calls tools natively
+    or not, as *native* says; a section calls them natively with no trial.
+    Returns the endpoint's ``(api_type, base_url, model)``."""
+    chosen = flow.client.put("/api/agents/llm/default", json={"configId": None}, headers=_auth(ALICE))
+    assert chosen.status_code == 200, chosen.get_data(as_text=True)
+    section = {} if api_type == "openai_compatible" else {
+        "api_type": api_type, "base_url": f"https://gw.invalid/{api_type}"}
+    endpoint = llm_deployment.change_first(monkeypatch, **section)
+    found = (api_type, endpoint.base_url, endpoint.models[0])
+    key = _owner_key(flow)
+    model_catalog.remember_picture_capability(
+        key, *found, {"pictures": True, "reason": "it read the number", "cause": providers.TRIAL_READ})
+    if not native:
+        model_catalog.remember_chat_capabilities(
+            key, *found, {"tools": False, "reason": "it answered without the tool", "cause": providers.TRIAL_IGNORED})
+    elif api_type == "openai_compatible":
+        model_catalog.remember_chat_capabilities(
+            key, *found, {"tools": True, "reason": "it called the tool", "cause": providers.TRIAL_CALLED})
+    return found
+
+
+def _refusals_recorded(monkeypatch) -> list:
+    """The reason of each refusal of a run's native tools recorded from now
+    on (``chat_capabilities.record_native_refusal``), which still records it."""
+    from utk_curio.backend.app.agents.infrastructure import chat_capabilities
+
+    recorded: list = []
+    real = chat_capabilities.record_native_refusal
+
+    def _recording(config, user_key, reason):
+        recorded.append(reason)
+        real(config, user_key, reason)
+
+    monkeypatch.setattr(chat_capabilities, "record_native_refusal", _recording)
+    return recorded
+
+
+def _drawn_at_once(monkeypatch) -> None:
+    """Each picture a turn asks for is drawn at once, as an open tab of the
+    asker's answers it, with :data:`PNG`: a turn whose request waits for its
+    reply (``/run``) holds the test's one thread while it runs."""
+    real = view_pictures.PictureAsks.open
+
+    def _drawn(asks, node_id, view):
+        waiting = real(asks, node_id, view)
+        asks.hand(waiting.request_id, view_pictures.Answer(png=PNG, width=150, height=110))
+        return waiting
+
+    monkeypatch.setattr(view_pictures.PictureAsks, "open", _drawn)
+
+
+def _asked_on(flow, path: str, message: str) -> str:
+    """alice asks *message* through *path*: ``run``, whose request waits for
+    the turn's whole reply, or ``turns``, whose turn streams. Its reply."""
+    if path == "run":
+        ran = flow.client.post(f"/api/agents/projects/{flow.project}/attachments/{flow.att}/run",
+                               json={"message": message}, headers=_auth(ALICE))
+        assert ran.status_code == 200, ran.get_data(as_text=True)
+        return ran.get_json()["reply"]
+    ask_id = uuid.uuid4().hex
+    assert _ask(flow, ALICE, message, ask_id=ask_id).status_code == 202
+    done = _end(flow, ALICE, ask_id)
+    assert done["event"] == "done", done
+    return done["data"]["reply"]
+
+
+@pytest.mark.parametrize("status", [400, 413, 422])
+@pytest.mark.parametrize("native", [True, False], ids=["native", "fenced"])
+@pytest.mark.parametrize("path", ["run", "turns"])
+@pytest.mark.parametrize("api_type", sorted(_BUILDERS))
+def test_a_refused_request_with_a_picture_is_asked_again_without_it_on_the_same_protocol(
+        flow, tabs, monkeypatch, api_type, path, native, status):
+    """The model's server refuses the request that carries the chart's
+    picture with a 400, a 413 or a 422, on each request builder, whole and
+    streamed, native and fenced. The turn asks again once, on the same
+    protocol: the one message that changed is the call's result, which
+    carries no picture and says none was sent, then the line a later turn's
+    request holds for it; and the turn goes on to its reply. Nothing is
+    recorded of the endpoint's tools or of its pictures, and the chat shows
+    the picture."""
+    endpoint = _on_curios_endpoint(flow, monkeypatch, api_type, native)
+    key = _owner_key(flow)
+    tools_before = model_catalog.remembered_chat_capabilities(key, *endpoint)
+    pictures_before = model_catalog.remembered_picture_capability(key, *endpoint)
+    server = _ModelServer(monkeypatch, status, lambda request: request["picture"])
+    recorded = _refusals_recorded(monkeypatch)
+    _drawn_at_once(monkeypatch)
+    tabs(ALICE)
+
+    assert _asked_on(flow, path, "What does the chart show?") == SERVER_REPLY
+    assert [request["picture"] for request in server.requests] == [False, True, False]
+    assert [request["offered"] for request in server.requests] == [native] * 3
+    refused, again = (request["messages"] for request in server.requests[1:])
+    changed = [(before, after) for before, after in zip(refused, again) if before != after]
+    assert len(refused) == len(again) and len(changed) == 1, changed
+    ((before, after),) = changed
+    taken = agent_text.message("view-picture.taken", width=150, height=110)
+    not_sent = agent_text.message("view-picture.not-sent", width=150, height=110)
+    assert before["pictures"] == [Picture(PNG)] and taken in before["content"]
+    assert "pictures" not in after and taken not in after["content"]
+    assert f"{not_sent}\n{pictures.seen_line(CHART)}" in after["content"]
+    assert recorded == []
+    assert model_catalog.remembered_chat_capabilities(key, *endpoint) == tools_before
+    assert model_catalog.remembered_picture_capability(key, *endpoint) == pictures_before
+    turn = _session(flow, ALICE)["turns"][-1]
+    pins = turn["execution"]["pins"]
+    assert (pins["provider"], pins["toolProtocol"]) == (api_type, "native" if native else "fenced")
+    assert "nativeToolsRefused" not in pins
+    assert len(_picture_parts(turn)) == 1
+
+
+@pytest.mark.parametrize("status", [400, 422])
+@pytest.mark.parametrize("path", ["run", "turns"])
+@pytest.mark.parametrize("api_type", sorted(_BUILDERS))
+def test_a_refused_request_with_no_picture_falls_back_to_the_fenced_protocol_and_is_recorded(
+        flow, monkeypatch, api_type, path, status):
+    """A refusal of a request that carries no picture is what it was before
+    pictures: the endpoint takes no native tools after all, so the turn asks
+    again on the fenced protocol, and once that request is answered the
+    refusal is recorded, so the endpoint's next run starts fenced."""
+    endpoint = _on_curios_endpoint(flow, monkeypatch, api_type, native=True)
+    server = _ModelServer(monkeypatch, status, lambda request: request["offered"], looks=False)
+    recorded = _refusals_recorded(monkeypatch)
+
+    assert _asked_on(flow, path, "What does the chart show?") == SERVER_REPLY
+    assert [(request["offered"], request["picture"]) for request in server.requests] == [(True, False), (False, False)]
+    (reason,) = recorded
+    assert "took none of this request" in reason
+    remembered = model_catalog.remembered_chat_capabilities(_owner_key(flow), *endpoint)
+    assert (remembered["tools"], remembered["cause"]) == (False, providers.TRIAL_REFUSED)
+    pins = _session(flow, ALICE)["turns"][-1]["execution"]["pins"]
+    assert (pins["toolProtocol"], pins["nativeToolsRefused"]) == ("fenced", True)
 
 
 # ---------------------------------------------------------------------------

@@ -57,8 +57,9 @@ other providers ignore it. Gemini's schema has no open objects, so an object
 whose keys a tool does not fix is offered as a JSON string and read back as
 an object. An endpoint that answers a request
 offering tools with a 400 or 422 raises :class:`NativeToolsRefused`, and the
-run carries on with the fenced protocol. Without ``tools`` a request is exactly
-what it was before tools existed.
+run carries on with the fenced protocol, unless the request carries a picture
+(below). Without ``tools`` a request is exactly what it was before tools
+existed.
 
 **A reply schema.** ``reply_schema`` (``{name, schema}``, from
 ``reply_schemas``) holds the reply to a JSON schema: OpenAI's strict
@@ -66,6 +67,15 @@ what it was before tools existed.
 schema arrives already in the provider's flavor. An endpoint that answers such a
 request with a 400 or 422 raises :class:`ReplySchemaRefused`, and the caller asks
 again without one.
+
+**A picture.** A message may show the model pictures (:class:`Picture`), each
+placed where its provider's API takes one. An endpoint that answers a request
+that carries one with a 400, a 413 or a 422 raises :class:`PicturesRefused`,
+whatever else the request carried, and even when its text says the request
+was too long for the model's context window: the picture may be what it
+refused, or what made the request too large. The caller asks again with a
+line in place of each picture, so only a refusal of a request with no picture
+says anything of its tools, its reply schema or its length.
 
 **An OpenAI-compatible turn is always streamed.** A server answers a request
 that is not streamed only once the model has written the whole reply, and a
@@ -255,6 +265,13 @@ class NativeToolsRefused(RuntimeError):
 class ReplySchemaRefused(RuntimeError):
     """The endpoint refused a request that carried a reply schema (a 400 or a
     422). The message is the endpoint's reason, with the key taken out."""
+
+
+class PicturesRefused(RuntimeError):
+    """The endpoint refused a request that carried a picture (a 400, a 413 or
+    a 422), which says nothing of the tools it offered, its reply schema or
+    its length (see the module docstring). The message is the endpoint's
+    reason, with the key taken out."""
 
 
 class ContextWindowExceeded(RuntimeError):
@@ -579,6 +596,17 @@ class Picture:
 def _pictures_of(message: dict) -> list:
     """The pictures *message* shows (:class:`Picture`), in their order."""
     return [picture for picture in message.get("pictures") or () if isinstance(picture, Picture)]
+
+
+#: The statuses of an endpoint's refusal of a request that carries a picture
+#: (:class:`PicturesRefused`): a 400 or a 422, as for anything else a request
+#: carries, and a 413, a request too large for the endpoint or a proxy before it.
+_PICTURE_REFUSALS = (400, 413, 422)
+
+
+def _carries_pictures(messages: list) -> bool:
+    """Whether a message of *messages* shows a picture (:class:`Picture`)."""
+    return any(_pictures_of(message) for message in messages if isinstance(message, dict))
 
 
 @dataclass(frozen=True)
@@ -1621,7 +1649,9 @@ def run_chat_turn(
     ``reply_schema`` holds the reply to a schema (see the module docstring);
     an endpoint that refuses either raises :class:`NativeToolsRefused` or
     :class:`ReplySchemaRefused`, and one that refuses a request too long for
-    its model's context window raises :class:`ContextWindowExceeded`. An
+    its model's context window raises :class:`ContextWindowExceeded`, but
+    for a request that carries a picture, whose refusal (a 400, 413 or 422)
+    raises :class:`PicturesRefused` (see the module docstring). An
     OpenAI-compatible endpoint is asked for a stream, read whole; one that
     ends it before the model finished raises :class:`ReplyCutShort`, and one
     that stops sending raises :class:`ServerStoppedSending`. A turn its
@@ -1646,6 +1676,8 @@ def run_chat_turn(
     except Exception as exc:
         # With a key sent, no failure it was raised in goes on with it.
         cause = None if keys else exc
+        if _status_code_of(exc) in _PICTURE_REFUSALS and _carries_pictures(messages):
+            raise PicturesRefused(keys.text(_redacted(exc, config))) from cause
         if _too_long(exc):
             raise ContextWindowExceeded(keys.text(_redacted(exc, config))) from cause
         if _status_code_of(exc) in (400, 422):
@@ -2494,7 +2526,8 @@ def stream_chat_turn(
     close the underlying provider stream. A refusal of the offered tools raises
     :class:`NativeToolsRefused`, and one of a request too long for the
     model's context window :class:`ContextWindowExceeded`, which an endpoint
-    gives before any event. An
+    gives before any event; a refusal of a request that carries a picture
+    raises :class:`PicturesRefused` instead, as in :func:`run_chat_turn`. An
     OpenAI-compatible or a Gemini stream that ends with no finish reason
     raises :class:`ReplyCutShort` after its last event, and an
     OpenAI-compatible one whose server stops sending raises
@@ -2520,6 +2553,8 @@ def stream_chat_turn(
         except CallEnded:
             raise
         except Exception as exc:
+            if not started and _status_code_of(exc) in _PICTURE_REFUSALS and _carries_pictures(messages):
+                raise PicturesRefused(keys.text(_redacted(exc, config))) from (None if keys else exc)
             if not started and _too_long(exc):
                 raise ContextWindowExceeded(keys.text(_redacted(exc, config))) from (None if keys else exc)
             if tools and not started and _status_code_of(exc) in (400, 422):

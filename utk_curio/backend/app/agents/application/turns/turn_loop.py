@@ -17,6 +17,14 @@ candidates, notes (dev/73/90/95/114), each change that lands as a ``change``
 event, settlement and the persisted exchange, the title, and
 review_required/content/done.
 
+A request that carries a picture (``view.picture``) and that its model's
+server refuses with a 400, 413 or 422 (``providers.PicturesRefused``) is no
+refusal of the tools: it is asked again once, on the same protocol, a line in
+place of each picture, the line a later turn's request holds for it, and the
+rest of the turn's pictures go so too, each call's result saying no picture
+was sent (``_RunConversation.withhold_pictures``). Only a refusal of a request
+with no picture falls back to the fenced protocol.
+
 The rounds are the agent's work in the dataflow's room (:meth:`at_work`): it
 joins as they begin, with who asked and the skills its run holds, and leaves
 as they end, before the reply's settlement and its last events.
@@ -113,6 +121,7 @@ from utk_curio.backend.app.agents.infrastructure import provider_config
 from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn
 from utk_curio.backend.app.agents.infrastructure.providers import ContextWindowExceeded
 from utk_curio.backend.app.agents.infrastructure.providers import NativeToolsRefused
+from utk_curio.backend.app.agents.infrastructure.providers import PicturesRefused
 from utk_curio.backend.app.agents.infrastructure.providers import ToolCall
 from utk_curio.backend.app.agents.repositories import ledger
 from utk_curio.backend.app.agents.application import dataflow_block as agents_dataflow_block
@@ -438,6 +447,15 @@ class AttachmentTurn:
                 # the model answered: nothing came, and nothing runs.
                 self._stop_here()
                 break
+            except PicturesRefused:
+                # The endpoint refused a request that carried a picture: the
+                # same round once more, on the same protocol, a line in place
+                # of each picture, as the rest of the turn's pictures go. The
+                # request asked again carries none, so its own refusal is
+                # handled as any other request's.
+                if not self.conversation.withhold_pictures():
+                    raise
+                continue
             except NativeToolsRefused as refusal:
                 # The endpoint takes no native tools after all: the same round
                 # again, on the fenced protocol.

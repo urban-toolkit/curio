@@ -1,7 +1,8 @@
 """Playwright E2E: an agent sees an Autark map as the asker's tab draws it (view.picture).
 
-Ana owns a dataflow whose loader feeds an Autark map, "Stations map", and the
-agent she imported is attached to it (``test_agent_view_pictures_e2e.py`` has
+Ana owns a dataflow whose loader feeds an Autark map, "Population map", a grid
+of cells coloured by their population, and the agent she imported is
+attached to it (``test_agent_view_pictures_e2e.py`` has
 the chart's case, with an editor in the room). Her tab draws the map. She
 asks what it shows; the scripted model calls view.picture on the map, and
 her tab reads the map in the frame that renders it, as the captures read a
@@ -53,21 +54,31 @@ pytestmark = pytest.mark.accounts
 
 OWNER, OWNER_NAME = "map_picture_owner_e2e", "Map Picture Owner"
 PROJECT = "Agent map picture"
-LOADER, MAP = "map-picture-stations", "map-picture-map"
-TITLE = "Stations map"
+LOADER, MAP = "map-picture-cells", "map-picture-map"
+TITLE = "Population map"
+# A 10 x 10 grid of cells over Chicago, each with its own value, so the map
+# draws many colours (``assert_autark_map_drawn`` wants more than 8), as the
+# other Autark map tests draw one (``test_hidden_maps_e2e.py``).
 LOADER_CODE = (
     "import geopandas as gpd\n"
-    "from shapely.geometry import Point\n"
+    "from shapely.geometry import box\n"
     "\n"
-    "return gpd.GeoDataFrame(\n"
-    '    {"label": ["a", "b", "c"], "value": [1, 3, 2]},\n'
-    "    geometry=[Point(-87.63, 41.88), Point(-87.62, 41.89), Point(-87.61, 41.87)],\n"
-    '    crs="EPSG:4326",\n'
-    ")\n"
+    "cells, pop = [], []\n"
+    "for i in range(10):\n"
+    "    for j in range(10):\n"
+    "        x, y = -87.70 + 0.006 * i, 41.86 + 0.006 * j\n"
+    "        cells.append(box(x, y, x + 0.005, y + 0.005))\n"
+    "        pop.append(i * 10 + j)\n"
+    'return gpd.GeoDataFrame({"pop": pop}, geometry=cells, crs="EPSG:4326")\n'
 )
-MAP_ON_INPUT = json.dumps({"map": {"layerRefs": [{"dataRef": "input_0"}]}}, indent=2)
+MAP_ON_INPUT = json.dumps({"map": {"layerRefs": [{
+    "dataRef": "input_0",
+    "getFnv": "pop",
+    "getFnvType": "quantitative",
+    "colorMapInterpolator": "interpolateViridis",
+}]}}, indent=2)
 ASKED = "What does the map show?"
-REPLY = "Three stations, close together."
+REPLY = "A grid of cells, more people to the north east."
 
 # The map's canvas in the page, at its own pixels: autkGrammarBehavior draws
 # the node's first map on 'autk-grammar-map-' + nodeId.

@@ -19,6 +19,13 @@ A picture a tab sent is kept for the asker alone
 ask carry the picture's id, never its bytes. The model gets it with the
 call's result (:func:`seen`, ``_RunConversation.show_picture``), and a turn
 sees at most ``pictures.MAX_PER_TURN``.
+
+A request that carries a picture and that the model's server refuses (a 400,
+413 or 422, ``providers.PicturesRefused``) is asked again, each result that
+carried a picture saying that none was sent, then the line a later turn's
+request holds for it, and the rest of the turn's pictures go so too
+(``_RunConversation.withhold_pictures``). The picture trial's answer stays as
+it was.
 """
 
 from __future__ import annotations
@@ -296,15 +303,22 @@ def _keep(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, answer: A
         "height": answer.height,
         "askedBy": dict(who.asked_by or {}),
     })
-    loop_ctx[_SEEN] = (pictures.view_key(waiting.node_id, waiting.view), Picture(answer.png))
-    return "ok", agent_text.message("view-picture.taken", width=answer.width, height=answer.height)
+    taken = agent_text.message("view-picture.taken", width=answer.width, height=answer.height)
+    # What the result says instead once the turn's pictures are withheld
+    # (_RunConversation.withhold_pictures): that none was sent, then the line
+    # a later turn's request holds for it.
+    not_sent = agent_text.message("view-picture.not-sent", width=answer.width, height=answer.height)
+    loop_ctx[_SEEN] = (pictures.view_key(waiting.node_id, waiting.view), Picture(answer.png), taken,
+                       f"{not_sent}\n{pictures.seen_line(waiting.node_id)}")
+    return "ok", taken
 
 
-def seen(loop_ctx: dict) -> Optional[tuple[str, Picture]]:
+def seen(loop_ctx: dict) -> Optional[tuple[str, Picture, str, str]]:
     """What the call just run saw, for the model to get with its result: the
-    view it shows (``pictures.view_key``) and the picture, once; None when it
-    saw none. A wait :func:`ask` opened that the call never took up stops
-    here, so no answer is taken after."""
+    view it shows (``pictures.view_key``), the picture, what the result says
+    of it, and what the result says instead when no picture goes with it, once;
+    None when it saw none. A wait :func:`ask` opened that the call never took
+    up stops here, so no answer is taken after."""
     plan = loop_ctx.pop(_PLAN, None)
     if plan is not None and plan.waiting is not None and loop_ctx.get("pictures") is not None:
         loop_ctx["pictures"].close(plan.waiting)

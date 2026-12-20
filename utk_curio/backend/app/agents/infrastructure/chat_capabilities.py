@@ -42,7 +42,10 @@ again (:func:`_still_holds`).
 A run offered native tools that its endpoint refuses (a 400 or 422) carries on
 with the fenced protocol. Once that fenced call succeeds, the refusal is the
 answer for an endpoint the table does not know
-(:func:`record_native_refusal`), so the next run starts fenced.
+(:func:`record_native_refusal`), so the next run starts fenced. A refusal of a
+request that carries a picture (``providers.PicturesRefused``) is none of the
+tools: the run asks again with a line in place of each picture, on the same
+protocol, and nothing is recorded, nor is the picture trial's answer changed.
 
 A manifest's ``providerRequirements`` is a preference: nothing here refuses a
 run because its configuration lacks a capability.

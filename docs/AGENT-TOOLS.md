@@ -42,7 +42,7 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 
 `skill.read` is held by every chat that lists skills, whatever the agent's manifest names ([3. Using a skill](SKILL-CATALOG.md#3-using-a-skill)).
 
-`view.picture` needs a tab of yours open on the dataflow: without one, the agent is told so. The picture shows your own results, so only you see it on its card in the chat; the dataflow's other members see the card without it. A picture goes after 30 days, when the chat is cleared, or when the agent or the dataflow is removed.
+`view.picture` needs a tab of yours open on the dataflow: without one, the agent is told so. The picture shows your own results, so only you see it on its card in the chat; the dataflow's other members see the card without it. When the model's server refuses a request that holds a picture, the agent is told that no picture was sent, and it gets no picture for the rest of that turn. A picture goes after 30 days, when the chat is cleared, or when the agent or the dataflow is removed.
 
 ## Tools that reach outside Curio
 

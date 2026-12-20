@@ -39,7 +39,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import pictures
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.common.file_locks import exclusive_lock
 from utk_curio.backend.app.projects import storage as projects_storage
@@ -438,7 +438,7 @@ def _pictures_said(turn: dict) -> str:
     """The pictures *turn* saw (``view.picture``), each in one line: a later
     turn's request holds the line alone, never the picture."""
     said = [
-        agent_text.message("view-picture.seen-in-an-earlier-turn", node_id=repr(part.get("nodeId")))
+        pictures.seen_line(part.get("nodeId"))
         for part in turn.get("content") or []
         if isinstance(part, dict) and part.get("type") == "picture"
     ]

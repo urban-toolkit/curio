@@ -2022,6 +2022,10 @@ The picture the tool result above describes.
 
 the asker's tab drew the view as it shows it now, {width} × {height} pixels, and the picture comes with this result. It shows the asker's own results
 
+## view-picture.not-sent
+
+no picture was sent: the model's server refused a request that carried a picture, so the rest of this turn sends none. The asker's tab drew the view, {width} × {height} pixels, and their chat shows it
+
 ## view-picture.text-instead
 
 this model takes no pictures, so no picture was sent. The view as its node holds it:
