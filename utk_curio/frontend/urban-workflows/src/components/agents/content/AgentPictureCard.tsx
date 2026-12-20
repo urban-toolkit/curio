@@ -18,12 +18,59 @@ export function othersCaption(name: string): string {
   return `The picture showed ${name}'s view of their own results, so only ${name} sees it.`;
 }
 
-type Shown =
+/** How a picture shows the viewer: being read, read, no longer kept, the
+ * asker's alone, or unread. */
+export type PictureShown =
   | { kind: "reading" }
   | { kind: "shown"; url: string }
   | { kind: "gone" }
   | { kind: "theirs" }
   | { kind: "unread" };
+
+/**
+ * A picture a turn saw, as the viewer sees it: read once, for whoever asked
+ * for it alone (`readPicture`, which fails with status 403 for anyone else
+ * and 404 once the picture is no longer kept). `theirs` when the viewer is
+ * not the asker. A picture's own card and a report's finding read it so.
+ */
+export function useAskersPicture(
+  pictureId: string,
+  askedBy: { account?: string } | undefined,
+  viewerAccount: string | null,
+  readPicture?: (pictureId: string) => Promise<Blob>,
+): { state: PictureShown; theirs: boolean } {
+  const mine = viewerAccount !== null && askedBy?.account === viewerAccount;
+  const [shown, setShown] = useState<PictureShown>({ kind: "reading" });
+  // The reader is drawn anew with its chat; the picture is read once per card.
+  const readRef = useRef(readPicture);
+  readRef.current = readPicture;
+  useEffect(() => {
+    const read = readRef.current;
+    if (!mine || !read) return;
+    let live = true;
+    let url: string | null = null;
+    setShown({ kind: "reading" });
+    read(pictureId).then(
+      (blob) => {
+        if (!live) return;
+        url = URL.createObjectURL(blob);
+        setShown({ kind: "shown", url });
+      },
+      (error: unknown) => {
+        if (!live) return;
+        const status = (error as { status?: number } | null)?.status;
+        setShown({ kind: status === 404 ? "gone" : status === 403 ? "theirs" : "unread" });
+      },
+    );
+    return () => {
+      live = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [mine, pictureId]);
+  // With nothing to read it through, the asker's card says what it showed.
+  const state: PictureShown = !readPicture && shown.kind === "reading" ? { kind: "unread" } : shown;
+  return { state, theirs: !mine || state.kind === "theirs" };
+}
 
 /**
  * A picture the turn saw of a chart or a map (view.picture), on a card of its
@@ -44,40 +91,9 @@ export const AgentPictureCard: React.FC<{
    * asker, and 404 once the picture is no longer kept. */
   readPicture?: (pictureId: string) => Promise<Blob>;
 }> = ({ part, viewerAccount, nodeName = null, readPicture }) => {
-  const mine = viewerAccount !== null && part.askedBy?.account === viewerAccount;
-  const [shown, setShown] = useState<Shown>({ kind: "reading" });
-  // The reader is drawn anew with its chat; the picture is read once per card.
-  const readRef = useRef(readPicture);
-  readRef.current = readPicture;
-  useEffect(() => {
-    const read = readRef.current;
-    if (!mine || !read) return;
-    let live = true;
-    let url: string | null = null;
-    setShown({ kind: "reading" });
-    read(part.pictureId).then(
-      (blob) => {
-        if (!live) return;
-        url = URL.createObjectURL(blob);
-        setShown({ kind: "shown", url });
-      },
-      (error: unknown) => {
-        if (!live) return;
-        const status = (error as { status?: number } | null)?.status;
-        setShown({ kind: status === 404 ? "gone" : status === 403 ? "theirs" : "unread" });
-      },
-    );
-    return () => {
-      live = false;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [mine, part.pictureId]);
-
+  const { state, theirs } = useAskersPicture(part.pictureId, part.askedBy, viewerAccount, readPicture);
   const name = nodeName ?? (part.title || part.nodeId);
   const asker = part.askedBy?.name || "whoever asked";
-  // With nothing to read it through, the asker's card says what it showed.
-  const state: Shown = !readPicture && shown.kind === "reading" ? { kind: "unread" } : shown;
-  const theirs = !mine || state.kind === "theirs";
   return (
     <div className={styles.card} data-curio-picture={part.pictureId}>
       <span className={styles.title}>

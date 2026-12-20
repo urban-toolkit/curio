@@ -181,10 +181,68 @@ export interface AgentPicturePart {
   askedBy: { account?: string; name?: string };
 }
 
+/** One finding of a report: a problem or a gap, with what shows it, and the
+ * picture the turn saw of the node it names, which only the asker sees. */
+export interface AgentReportFinding {
+  kind: "problem" | "gap";
+  title: string;
+  /** The rows, a line of the code or the spec in backticks, what a picture shows. */
+  evidence?: string;
+  picture?: Pick<AgentPicturePart, "pictureId" | "nodeId" | "view" | "title" | "width" | "height">;
+}
+
+/** A check a report shows, as `node.check` answered it: what it checked,
+ * whether it passed, how many rows fail it and up to five of them, or the
+ * table's row count for a check of rows. */
+export interface AgentReportCheck {
+  check: string;
+  passed: boolean;
+  failing?: number;
+  failingRows?: { columns: string[]; rows: Array<Record<string, unknown>> };
+  /** The rows it fails are of the asker's own results, which not everyone may see. */
+  rowsLeftOut?: boolean;
+  count?: number;
+  holds?: string;
+  why?: string;
+}
+
+/** A node a report shows the checks of; `status` when nothing was read. */
+export interface AgentReportNodeChecks {
+  nodeId: string;
+  title: string;
+  status?: string;
+  source?: string;
+  rows?: number | null;
+  checks: AgentReportCheck[];
+}
+
+/** One try of other values (`dataflow.try`): each control it set and what
+ * each node it named made, with the model's note on it. */
+export interface AgentReportTry {
+  try: number;
+  controls: Array<{ nodeId: string; widget: string; label: string; value: unknown; now?: unknown; units?: string }>;
+  nodes: Array<{ nodeId: string; title: string; status: string; rows?: number; checks?: number; failed?: number }>;
+  note?: string;
+}
+
+/** The report an agent that checks ends its reply with: its verdict and
+ * findings, the checks it ran and the values it tried, and who asked. */
+export interface AgentReportPart {
+  type: "report";
+  verdict?: string;
+  findings: AgentReportFinding[];
+  checks: AgentReportNodeChecks[];
+  tries: AgentReportTry[];
+  /** The title of the column of the model's notes on the tries. */
+  notesTitle?: string;
+  askedBy: { account?: string; name?: string };
+}
+
 export type AgentContentPart =
   | AgentSuggestedPromptsPart
   | AgentCallNotRunPart
   | AgentPicturePart
+  | AgentReportPart
   | AgentCandidatesElsewherePart
   | AgentCardPart
   | AgentProposalPart
