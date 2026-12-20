@@ -746,7 +746,8 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
     await act(async () => {
       fireEvent.click(screen.getByText("send"));
     });
-    expect(events).toEqual([{ ...canvas, landed: true }]);
+    // This tab sent the ask: its change is marked as asked here.
+    expect(events).toEqual([{ ...canvas, landed: true, byThisTab: true }]);
     // The change moved the attachment's changes and plan: the listing reloads.
     await waitFor(() => expect(api.listAttachments).toHaveBeenCalled());
   });
@@ -767,7 +768,7 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
     await act(async () => {
       fireEvent.click(screen.getByText("send"));
     });
-    expect(events).toEqual([{ ...canvas, landed: true }]);
+    expect(events).toEqual([{ ...canvas, landed: true, byThisTab: true }]);
     expect(api.runAttachment).not.toHaveBeenCalled();
   });
 
@@ -783,7 +784,8 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
       fireEvent.click(screen.getByText("undo-change"));
     });
     expect(api.undoChange).toHaveBeenCalledWith("p1", "a1", "c1");
-    expect(events).toEqual([{ ...restored, landed: true }]);
+    // The Undo was clicked here: its mutations are marked as this tab's.
+    expect(events).toEqual([{ ...restored, landed: true, byThisTab: true }]);
     // The card says undone, from the transcript and the listing.
     expect(api.getSession).toHaveBeenCalledWith("p1", "a1");
     expect(api.listAttachments).toHaveBeenCalled();
@@ -800,7 +802,7 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
       fireEvent.click(screen.getByText("undo-change"));
     });
     expect(mockNoteRemoval).toHaveBeenCalledWith(["n2"]);
-    expect(events).toEqual([{ ...gone, landed: true }]);
+    expect(events).toEqual([{ ...gone, landed: true, byThisTab: true }]);
   });
 
   it("an Undo that asks first (people typed into the plan's nodes) changes nothing on the canvas, tells no tab of a removal, and still refreshes", async () => {
@@ -833,7 +835,7 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
     });
     expect(api.undoChange).toHaveBeenCalledWith("p1", "a1", "c1", true);
     expect(mockNoteRemoval).toHaveBeenCalledWith(["n2"]);
-    expect(events).toEqual([{ ...gone, landed: true }]);
+    expect(events).toEqual([{ ...gone, landed: true, byThisTab: true }]);
   });
 
   it("an Undo someone refused (they changed it after) changes nothing on the canvas and still refreshes", async () => {

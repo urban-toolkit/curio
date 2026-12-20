@@ -93,6 +93,14 @@ def editor(user_key: str, user=None) -> bool:
     return asker is not None and getattr(asker, "id", None) is not None and _storage_key(asker) != user_key
 
 
+def editors_store(user_key: str, user=None) -> str | None:
+    """The storage key of the editor a run on the dataflow *user_key* stores
+    is for (:func:`editor`): his store, whose packages and models his runs
+    use beside the dataflow's (``packages.RunsPackages``). None for the
+    owner's own run, and when no one is known."""
+    return keys_account(user_key, user) if editor(user_key, user) else None
+
+
 def writer() -> dict | None:
     """The request's account as a chat message names its writer, the way a
     point of the history names a person; None outside a request."""

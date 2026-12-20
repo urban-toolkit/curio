@@ -40,6 +40,7 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import Iterable
 
+from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application.turns import examples as worked_examples
 from utk_curio.backend.app.agents.domain import (
     agent_text,
@@ -1067,17 +1068,21 @@ def _row_limit(value: object, bound: int) -> int:
     return bound if number is None else max(1, min(number, bound))
 
 
-def _models_search_rows(user_key: str, params: dict) -> list[dict]:
+def _models_search_rows(user_key: str, params: dict, *, project_id: str | None = None, reader=None) -> list[dict]:
     """Bounded rows for ``models.search``: the first *limit* (at most
     ``_MODELS_SEARCH_MAX_ROWS``) of :func:`_models_search_all`."""
-    return _models_search_all(user_key, params)[:_row_limit(params.get("limit"), _MODELS_SEARCH_MAX_ROWS)]
+    return _models_search_all(user_key, params, project_id=project_id, reader=reader)[
+        :_row_limit(params.get("limit"), _MODELS_SEARCH_MAX_ROWS)
+    ]
 
 
-def _models_search_all(user_key: str, params: dict) -> list[dict]:
-    """Every row ``models.search`` matches: the model packages in
-    *user_key*'s store, the only models its node code runs, each with the line
-    that loads it, and its labels up to ``_MODEL_LABELS_MAX``, with
-    ``labelsElided`` when it has more.
+def _models_search_all(user_key: str, params: dict, *, project_id: str | None = None, reader=None) -> list[dict]:
+    """Every row ``models.search`` matches: the model packages a run of the
+    dataflow loads (``packages.RunsPackages``; for an invited editor's run,
+    ``askers.editors_store``, *reader* the asker a job names), the only
+    models its node code runs, each with the line that loads it, and its
+    labels up to ``_MODEL_LABELS_MAX``, with ``labelsElided`` when it has
+    more.
 
     A thin wrapper over the packages domain (`ADR-AG-007`), which owns the
     listing and the loader line.
@@ -1087,7 +1092,8 @@ def _models_search_all(user_key: str, params: dict) -> list[dict]:
     query = params.get("q")
     needle = query.strip()[:_CATALOG_PARAM_MAX_CHARS].lower() if isinstance(query, str) and query.strip() else ""
     rows = []
-    for held in packages.held_model_packages(user_key):
+    runs = packages.RunsPackages(user_key, project_id, agents_askers.editors_store(user_key, reader))
+    for held in runs.models():
         manifest, block = held.manifest, held.manifest.model
         publisher = block.publisher or manifest.publisher
         haystack = " ".join([manifest.name, manifest.package_id, manifest.description, publisher]).lower()
@@ -1137,14 +1143,17 @@ _PACKAGES_DESC_MAX_CHARS = 200
 _PACKAGES_RESOLVE_MAX_DIRNAMES = 8
 
 
-def _packages_catalog_rows(user_key: str, project_id: str, params: dict) -> list[dict]:
+def _packages_catalog_rows(user_key: str, project_id: str, params: dict, reader=None) -> list[dict]:
     """Every package row the dev/84 read tool matches, each description
     bounded; the tool shows the first ``_PACKAGES_CATALOG_MAX_ROWS``. A thin
     wrapper over the packages domain's agent overview (`ADR-AG-007`: one
-    truth, owned there)."""
+    truth, owned there), for an invited editor's run over what his runs can
+    use (``askers.editors_store``, *reader* the asker a job names)."""
     from utk_curio.backend.app.packages import service as packages_services
 
-    rows = packages_services.agent_catalog_overview(user_key, project_id)
+    rows = packages_services.agent_catalog_overview(
+        user_key, project_id, editor_key=agents_askers.editors_store(user_key, reader),
+    )
     query = params.get("q")
     if isinstance(query, str) and query.strip():
         needle = query.strip().lower()[:_CATALOG_PARAM_MAX_CHARS]
@@ -1155,8 +1164,12 @@ def _packages_catalog_rows(user_key: str, project_id: str, params: dict) -> list
     return [{**r, "description": r["description"][:_PACKAGES_DESC_MAX_CHARS]} for r in rows]
 
 
-def _execute_packages_resolve(user_key: str, params: dict) -> tuple[str, str]:
-    """The dev/84 identify surface: real resolver output, never invented."""
+def _execute_packages_resolve(
+    user_key: str, params: dict, project_id: str | None = None, reader=None,
+) -> tuple[str, str]:
+    """The dev/84 identify surface: real resolver output, never invented. For
+    an invited editor's run (``askers.editors_store``, *reader* the asker a
+    job names), over what his runs can use."""
     from utk_curio.backend.app.packages import service as packages_services
 
     dir_names = params.get("dirNames")
@@ -1166,7 +1179,9 @@ def _execute_packages_resolve(user_key: str, params: dict) -> tuple[str, str]:
         return "error", agent_text.message("tools.dir-names-invalid")
     cleaned = [d.strip() for d in dir_names[:_PACKAGES_RESOLVE_MAX_DIRNAMES]]
     try:
-        report = packages_services.agent_resolve_report(user_key, cleaned)
+        report = packages_services.agent_resolve_report(
+            user_key, cleaned, project_id=project_id, editor_key=agents_askers.editors_store(user_key, reader),
+        )
     except packages_services.PackageServiceError as exc:
         return "error", str(exc)
     return "ok", _truncate(json.dumps(report, ensure_ascii=False))
@@ -1743,17 +1758,17 @@ def execute_read_tool(
             return "ok", _truncate(json.dumps(payload, ensure_ascii=False))
         if tool_id == "models.search":
             payload = _cut(
-                "models", _models_search_all(user_key, params),
+                "models", _models_search_all(user_key, params, project_id=project_id, reader=reader),
                 _row_limit(params.get("limit"), _MODELS_SEARCH_MAX_ROWS),
             )
             return "ok", _truncate(json.dumps(payload, ensure_ascii=False))
         if tool_id == "examples.read":
             return _execute_examples_read(user_key, project_id, params)
         if tool_id == "packages.catalog":
-            rows = _packages_catalog_rows(user_key, project_id, params)
+            rows = _packages_catalog_rows(user_key, project_id, params, reader=reader)
             return "ok", _truncate(json.dumps(_cut("packages", rows, _PACKAGES_CATALOG_MAX_ROWS), ensure_ascii=False))
         if tool_id == "packages.resolve":
-            return _execute_packages_resolve(user_key, params)
+            return _execute_packages_resolve(user_key, params, project_id, reader)
         if tool_id == "scenarios.search":
             return _execute_scenarios_search(project_id, params)
         spec = dataflow_docs.read(user_key, project_id)

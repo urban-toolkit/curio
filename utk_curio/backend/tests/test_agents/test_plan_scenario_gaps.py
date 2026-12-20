@@ -494,6 +494,39 @@ class TestAPlanTakesANodeOnTheCanvasIntoABox:
         assert [(s["id"], s["nodes"]) for s in canvas["scenarios"]] == [(read["scenario"], copy_before["nodes"])]
         assert canvas["removedNodeIds"] == []
 
+    def test_the_node_is_dragged_from_its_place_into_the_box_before_the_plan_connects_it(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The plan moves the node into the copy's box as a person drags a
+        node: the Dataflow Builder's cursor takes the node's outline from its
+        place to where its top-left lands in the box, and the node lands
+        there as the drop ends, in a step of its own before the step that
+        connects it. The step's drag is in the change, for a tab no doc
+        binds."""
+        user, token = user_and_token
+        project, att, read, body, calls = _took_the_height_node(client, user, token, monkeypatch)
+        card = _landed_plan(body)
+        height = _by_id(_saved(client, token, project))[read["height"]]
+        found = _by_id(read["flow"])[read["height"]]
+        [landed] = [c for c in body["changes"] if c["changeId"] == card["changeId"]]
+        steps = landed["steps"]
+
+        def mutations(step) -> list:
+            return step["canvas"] if isinstance(step["canvas"], list) else [step["canvas"]]
+
+        moves = [i for i, step in enumerate(steps) if any(m.get("movedNodes") for m in mutations(step))]
+        assert len(moves) == 1, steps
+        dragged = steps[moves[0]].get("dragged")
+        assert dragged, f"the node moved into the box with no drag: {steps[moves[0]]}"
+        assert dragged["user"]["name"] == "Dataflow Builder", dragged
+        carrying = dragged["carrying"]
+        assert (carrying["kind"], carrying["onto"]) == ("move", None), carrying
+        assert carrying["from"] == {"node": read["height"], "x": found["x"], "y": found["y"]}, carrying
+        assert carrying["node"] == {"type": CA, "label": HEIGHT_TITLE}, carrying
+        assert (dragged["pointer"]["x"], dragged["pointer"]["y"]) == (height["x"], height["y"]), dragged
+        connects = [i for i, step in enumerate(steps) if any(m.get("edges") for m in mutations(step))]
+        assert connects and moves[0] < min(connects), steps
+
     def test_the_plans_undo_after_someone_edits_the_nodes_code_is_refused_and_keeps_the_edit(
         self, client, user_and_token, tmp_curio, monkeypatch,
     ):

@@ -1711,7 +1711,7 @@ def _grounding_context(
         texts, verified = _session_grounding_evidence(user_key, project_id, loop_ctx)
         secrets = _connection_key_refs(keys)
         messages = tuple(texts)
-    models = dict(base_of["models"]) if "models" in base_of else _model_refs(user_key)
+    models = dict(base_of["models"]) if "models" in base_of else _model_refs(user_key, project_id, keys)
     reachable, package_modules = None, None
     if code_engine == "python" and node_type:
         package_modules = (
@@ -2083,15 +2083,19 @@ def _handed_datasets(ctx: "source_grounding.GroundingContext") -> list:
     return sorted(refs, key=lambda ref: bare(ref.dataset_id) not in asked)[:HANDED_DATASETS]
 
 
-def _model_refs(user_key: str) -> dict[str, tuple[int, ...]]:
-    """The models this account has added, ``{model id: (major, ...)}``: the
-    model packages its store holds, which ``models.search`` lists and a
-    node's ``curio_load_model`` runs. A store that cannot be read holds
-    none, so the gate refuses every model, as it does every key."""
+def _model_refs(user_key: str, project_id: str | None = None, keys: str | None = None) -> dict[str, tuple[int, ...]]:
+    """The models a run of the dataflow *project_id* loads, ``{model id:
+    (major, ...)}``: the model packages its account's store holds, which
+    ``models.search`` lists and a node's ``curio_load_model`` runs; for a run
+    an editor the dataflow's owner invited asked for, whose storage key
+    *keys* (:func:`_keys_of`) is not her *user_key*, those of hers the
+    dataflow uses and his own (``packages.RunsPackages``). A store that
+    cannot be read holds none, so the gate refuses every model, as it does
+    every key."""
     from utk_curio.backend.app.packages import service as packages_services
 
     try:
-        held = packages_services.held_model_packages(user_key)
+        held = packages_services.RunsPackages(user_key, project_id, keys).models()
     except Exception:  # noqa: BLE001 - an unreadable store adds no model
         log.warning("Could not read the models of %s for source grounding", user_key, exc_info=True)
         return {}
@@ -2218,9 +2222,9 @@ def _solve_grounding_base(
     """dev/114: ONE grounding base per Solve batch, built in the request
     thread (workers hold no request context): catalog paths, the mission and
     plan texts (the human-authored intents), the session-free verified
-    map (empty: Solve has no candidates transcript of its own), the
-    account's models and the modules its packages ship (an invited
-    editor's: :func:`_package_modules`), and the saved keys of whoever asked
+    map (empty: Solve has no candidates transcript of its own), the models
+    a run loads and the modules its packages ship (an invited editor's:
+    :func:`_model_refs`, :func:`_package_modules`), and the saved keys of whoever asked
     for the Solve, with the storage key they are under (``"keys"``,
     :func:`_keys_of`). ``"read_catalog"`` reads the Data Catalog again, as
     the same account, for a gate that meets an id the first read did not
@@ -2244,7 +2248,7 @@ def _solve_grounding_base(
         "verified": {},
         "keys": keys,
         "secrets": _connection_key_refs(keys),
-        "models": _model_refs(user_key),
+        "models": _model_refs(user_key, project_id, keys),
         "package_modules": _package_modules(user_key, project_id, keys),
         # The dataflow's datasets with their lines, for the dataflow block
         # each node's content-mode runs are given, from the same listing.

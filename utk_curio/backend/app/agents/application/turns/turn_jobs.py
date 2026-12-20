@@ -18,8 +18,8 @@ written, its tool calls and delegations, the changes it lands, and its end.
 Each carries the ask's id and its place among the ask's events (``seq``). A
 tab that opens meanwhile reads the asks as they stand (:func:`asks_of`): the
 message, who wrote it, the reply's text so far and the ask's other events,
-then takes the events after them. A tab no room holds, a hosted guest's,
-follows an ask over HTTP instead (:func:`follow`).
+then takes the events after them. A tab no room holds, one whose join has
+not come yet or was refused, follows an ask over HTTP instead (:func:`follow`).
 
 What the server writes into a chat outside its asks' own events, a turn it
 appends (a pick's Source recorded, a Solve's or a build's, a task another
