@@ -110,6 +110,18 @@ holds at most 10,000 ids; for a larger selection it holds `count` in place of
 `ids`, and a run that reads it fails with a message saying so, as it does for a
 name the node has no tag for.
 
+`metadata.sharedSelections` holds the agents' selections in the node's views,
+written only when it has any: one entry by view, `*` for the node's one view (a
+Vega-Lite chart, an Autark node of one view), else the `id` of a map or plot of
+an Autark node of several views. Each entry is `{field, values}`, the values of
+`field` in the rows the agent picked, each once, each a text of at most 256
+characters or a finite number, at most 10,000 of them, with the agent's `agent`
+name, `coord`, `attachmentId`, `changeId`, `asker` `{account, name}` and `at`,
+and `layer` for a layer of an Autark view. Every tab of the dataflow shows it in
+that view. Only an agent adds or changes one, and a person's Clear takes it off
+for everyone. A dataflow a person makes, imports, saves as a copy or duplicates
+starts with none.
+
 `metadata.copiedFrom` is written only on a copy: one made by Duplicate selection
 or Duplicate scenario, a plan's duplicate, or a scenario dragged in from the
 Scenario Catalog. It lists the ids of the nodes the copy descends from, oldest
