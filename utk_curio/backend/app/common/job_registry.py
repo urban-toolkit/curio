@@ -6,10 +6,11 @@ subscribes, replaying what already happened and tailing what follows, so a
 client that disconnects only unsubscribes and the job keeps running.
 
 One :class:`JobRegistry` per kind of work: agent jobs key on an attachment
-of a dataflow, dataflow runs on a dataflow. Each registry allows one live job per key, caps
-live jobs per user (a registry may set no cap, or bounds of its own, each a
-:class:`Bound` over the jobs of a group), and keeps finished jobs for a
-while so a reconnecting client can still replay them. What follows a job's end
+of a dataflow, dataflow runs on a dataflow. Each registry allows one job
+holding each key, caps a user's jobs that hold places (a registry may set no
+cap, or bounds of its own, each a :class:`Bound` over the jobs of a group),
+and keeps finished jobs for a while so a reconnecting client can still
+replay them. What follows a job's end
 (``on_finish``, such as the next chat turn waiting for its attachment) runs once
 the job is no longer live. Jobs do not survive a restart: the registry is the
 source of truth for liveness and the event log only, and whatever owns the work
@@ -17,11 +18,12 @@ persists its own record. A job can be registered before it runs
 (:meth:`JobRegistry.register`, then :meth:`JobRegistry.run`), so a record its
 caller writes in between already names a live job.
 
-A key's jobs are its dataflow's, which one backend process owns, so one live
-job per key holds in this process alone. A user's jobs can run in several, so
-a registry made *shared* counts its bounds in every backend process of a
-start that runs several (``shared_budgets.Places``), each live job holding a
-place in each bound it counts in there until it ends.
+A key's jobs are its dataflow's, which one backend process owns, so this
+process alone keeps one job holding each key. A user's jobs can run in
+several, so a registry made *shared* counts its bounds in every backend
+process of a start that runs several (``shared_budgets.Places``), each job
+holding a place in each bound it counts in there until it lets go
+(:meth:`JobRegistry.let_go`) or ends.
 
 A job whose work is over lets go of its key and its places before its thread
 ends it, when its caller says so (:meth:`JobRegistry.let_go`): a dataflow's
@@ -48,7 +50,7 @@ _SENTINEL = None
 
 
 class JobRefused(ValueError):
-    """A job could not start: one already runs for its key, or a bound it
+    """A job could not start: one already holds its key, or a bound it
     counts in is full, the user's cap among them (*group*, the full bound's,
     :class:`Bound`). Carries the HTTP status routes use."""
 
@@ -173,8 +175,8 @@ class Job:
     thread: threading.Thread | None = None
     # Secret values taken out of a failure before it is published or logged.
     redact_values: dict = field(default_factory=dict, repr=False)
-    #: Its places in the bounds it counts in across processes, while it is
-    #: live (``shared_budgets.Place``), when the registry counts them there.
+    #: Its places in the bounds it counts in across processes, until it lets
+    #: go or ends (``shared_budgets.Place``), when the registry counts them there.
     place: Any = field(default=None, repr=False, compare=False)
     #: The groups of the bounds it counts in (:class:`Bound`), its user's
     #: among them, read as it started.
@@ -218,7 +220,7 @@ class Job:
 class JobRegistry:
     """Live jobs of one kind of work, under one lock.
 
-    *busy_message* is the refusal when a job already runs for a key,
+    *busy_message* is the refusal when a job holds the key,
     *cap_message* the one when a user is at *max_active_per_user*, which is
     None for a registry that caps no user. *bounds*, when given, names the
     bounds a job of a user counts in instead (:meth:`bounds_of`). A *shared*
@@ -284,7 +286,8 @@ class JobRegistry:
         return (Bound(user_key, self.max_active_per_user, self.cap_message),)
 
     def is_live(self, job_id: object) -> bool:
-        """True iff this process holds a running job with that id."""
+        """True iff this process has a running job with that id, one that
+        let go of its key included."""
         if not isinstance(job_id, str) or not job_id:
             return False
         with self._lock:
@@ -299,8 +302,8 @@ class JobRegistry:
         return job if job is not None and job.holding else None
 
     def latest_job(self, user_key: str, key: str) -> Job | None:
-        """The key's running job, or its most recent finished one still within
-        the replay window."""
+        """The key's latest job: running, or finished within the replay
+        window."""
         self.sweep_finished()
         with self._lock:
             job_id = self._by_key.get((user_key, key))

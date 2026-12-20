@@ -1,9 +1,9 @@
 """A run whose record says it ended holds nothing any more: its dataflow runs
 again, and it counts no more among its account's runs at once.
 
-A run's thread writes the run's end in its record (``runs/service.py``'s
-``_run_thread``), then tells its followers that end, and only then lets the
-job go (``common/job_registry.py``'s ``_end``), which frees its key, the
+On main a run's thread wrote the run's end in its record (``runs/service.py``'s
+``_run_thread``), then told its followers that end, and only then let the job
+go (``common/job_registry.py``'s ``_end``), which freed its key, the
 dataflow, and its place among its account's runs. A start in between was
 refused, naming a run whose record already said it ended:
 
@@ -12,6 +12,11 @@ refused, naming a run whose record already said it ended:
   start was refused while the record said ``succeeded``, so the tab followed
   the ended run and the played node ran nothing;
 - a start of another dataflow, the account at its cap of runs at once (429).
+
+The thread now lets go of the dataflow and of the run's place before it
+writes that end (``JobRegistry.let_go``), as the run finishes and as it stops
+on an error. The job stays live until the thread ends it, so its followers
+still hear its last events and its end.
 
 Each test stops a run's thread right after it wrote its end
 (``runs/repositories.update_run``, :class:`_HeldEnd`) and starts a run then.
@@ -254,19 +259,20 @@ def test_a_play_right_after_a_run_wrote_its_end_runs_and_reuses_what_that_run_ke
     )
 
 
-@pytest.mark.parametrize("counted", ["in-this-process", "across-processes"])
+@pytest.mark.parametrize("counted", ["in-this-process", "shared-count"])
 def test_a_run_that_wrote_its_end_counts_no_more_against_its_accounts_cap(
     client, user_and_token, sandbox, held_end, monkeypatch, counted,
 ):
     """An account runs at most ``MAX_ACTIVE_RUNS_PER_USER`` dataflows at once.
     With all but one of them going and the last one's record saying it
     ended, a start of another dataflow runs rather than be refused as past
-    the cap. One backend process counts an account's runs in its memory; a
-    start of several counts them in a file every process reads
-    (``shared_budgets.Places``)."""
+    the cap. One backend process counts an account's runs in its memory
+    (``in-this-process``); a start of several counts them in a file every
+    process reads (``shared_budgets.Places``), which ``shared-count`` counts
+    from, in this one process."""
     from utk_curio.backend.app.runs import jobs
 
-    if counted == "across-processes":
+    if counted == "shared-count":
         monkeypatch.setattr(jobs.REGISTRY, "_capped_across_processes", lambda: True)
     cap = jobs.MAX_ACTIVE_RUNS_PER_USER
     _user, token = user_and_token
