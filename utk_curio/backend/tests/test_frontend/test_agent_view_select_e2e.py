@@ -33,6 +33,11 @@ brushes a scatterplot, and a tag on it takes the ids. Bob runs the dataflow,
 which draws his chart with no brush: the tag stays as Ana's brush wrote it,
 while her tab is in the room. Ana runs it, and her own chart drawn again
 empties it (#884).
+
+The last test checks the watcher both tests read the tag's changes with, on a
+stand-in for the canvas in a blank page whose clock is paused: the record
+holds a change the watcher's timer has not read yet, as a read of the tag
+finds it.
 """
 
 from __future__ import annotations
@@ -41,6 +46,7 @@ import json
 import re
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 import pytest
@@ -699,3 +705,64 @@ def test_a_chart_drawn_in_bobs_tab_leaves_the_tag_anas_brush_wrote(dataflow):
         wait_for_picked(page, [], f"{who}, after Ana's chart was drawn again")
     wait_for_changes_kept(ana)
     assert served_tags(dataflow) == [{"name": "picked", "node": SCATTER_ID, "column": "osm_id", "ids": []}]
+
+
+#: A stand-in for the canvas on a blank page: React Flow's node *nodeId*, which
+#: holds the selection tag *tag*.
+_STAND_IN_CANVAS_JS = r"""([nodeId, tag]) => {
+    window.__curio_stand_in_tag = tag;
+    window.__curio_reactFlow = {
+        getNodes: () => [{ id: nodeId, data: { selections: [window.__curio_stand_in_tag] } }],
+    };
+}"""
+#: The stand-in's tag takes the ids *ids*, as a change from another tab does.
+_STAND_IN_TAG_TAKES_JS = r"""(ids) => {
+    window.__curio_stand_in_tag = { ...window.__curio_stand_in_tag, ids };
+}"""
+#: Where the blank page's clock starts; it is paused an hour later.
+_HELD_CLOCK = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+
+
+def test_the_tag_watchers_record_holds_a_change_its_timer_has_not_read_yet(page):
+    """tag_changes holds the tag as a read of it finds it now.
+
+    The watcher reads the tag on a 50 ms timer, and wait_for_tag reads it
+    directly. In #1796's run 50678202052 (job 156379764658), the Undo's empty
+    tag reached Bob's tab while wait_for_tag read it, before the timer's next
+    read: the wait passed, and the record checked after it was one change
+    behind, ['[1016]'] for ['[1016]', '[]']. Here the canvas is a stand-in on a
+    blank page whose clock is paused, so the timer never reads the tag again:
+    the tag holds Bob's click, then empties, and the record must hold both,
+    each once.
+    """
+    clicked = [1016]
+    page.set_content("<!doctype html><html><body></body></html>", wait_until="load")
+    try:
+        page.clock.install(time=_HELD_CLOCK)
+        page.clock.pause_at(_HELD_CLOCK + timedelta(hours=1))
+        tag = {"name": "tallest", "node": CHART, "column": "building_id", "ids": clicked}
+        page.evaluate(_STAND_IN_CANVAS_JS, [COUNTER, tag])
+        watch_tag(page)
+
+        page.evaluate(_STAND_IN_TAG_TAKES_JS, [])
+        assert tag_ids(page) == [], f"the stand-in's tag holds {tag_ids(page)!r} after it emptied"
+        time.sleep(0.2)
+        kept = page.evaluate("() => window.__curio_tag_changes")
+        assert kept == [ids_text(clicked)], (
+            f"the watcher's timer read the tag in the 200 ms after it emptied ({kept!r}), so the page's clock "
+            "is not paused and this test proves nothing"
+        )
+        assert tag_changes(page) == [ids_text(clicked), ids_text([])], (
+            f"the record of the tag's changes is {tag_changes(page)!r}, one change behind the tag a read finds"
+        )
+
+        # The timer, run on, reads the same tag ten times and keeps it once.
+        page.clock.run_for(500)
+        assert tag_changes(page) == [ids_text(clicked), ids_text([])], (
+            f"the watcher kept a change twice once its timer ran on: {tag_changes(page)!r}"
+        )
+    finally:
+        # The clock fakes animation frames too, and a failure's screenshot
+        # waits for two of them (utils/images.py): a paused clock never gives
+        # them, and the job would hang to its time limit.
+        page.clock.resume()
