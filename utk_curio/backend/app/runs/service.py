@@ -472,6 +472,9 @@ def start_run(
         app, run_id, user.id, token, project_id, plan, spec, ukey,
         records_outputs=role == access.OWNER,
     )
+    # Made before the run's job starts, so a Stop right after the start finds
+    # it: the run's thread takes this flag, and drops it as it ends.
+    jobs.cancel_flag(run_id)
     try:
         jobs.REGISTRY.start(
             user_key=user_key, project_id=project_id, key=project_id,
@@ -482,11 +485,16 @@ def start_run(
         )
     except jobs.JobRefused as exc:
         # Lost a race with another start between the check and here.
+        jobs.drop_cancel_flag(run_id)
         runs_repo.update_run(
             run_id, status="cancelled", error=failure_text(exc, _token_taken_out(token)),
             finished_at=datetime.now(timezone.utc),
         )
         raise RunError(str(exc), exc.status, runId=exc.job_id) from exc
+    except Exception:
+        # No thread of the run started, to drop its flag as it ends.
+        jobs.drop_cancel_flag(run_id)
+        raise
     return runs_repo.get_run(run_id)
 
 
@@ -533,10 +541,7 @@ def _run_thread(
     from utk_curio.common.autk_data_compiler import compile_data_spec
 
     default_save = bool(config.CURIO_DEFAULT_SAVE_NODE_OUTPUT)
-    # What a pinned tile reads and what a scenario's context and outcomes
-    # produce, saved whatever each node's own toggle says.
-    packages = TemplateGrammars.for_account(user_key)
-    sources = saved_source_node_ids(spec, packages)
+    # The flag a Stop sets, which :func:`start_run` made as the run started.
     cancelled = jobs.cancel_flag(run_id)
     # The nodes the run was asked for (a Play's node, an automatic run's)
     # always run. Every other step asks what a dashboard viewer's step asks
@@ -652,6 +657,11 @@ def _run_thread(
     counted = False
     try:
         runs_repo.update_run(run_id, status="running", started_at=datetime.now(timezone.utc))
+        # What a pinned tile reads and what a scenario's context and outcomes
+        # produce, saved whatever each node's own toggle says. Read in the
+        # run, so a run that cannot read them ends failed, saying why.
+        packages = TemplateGrammars.for_account(user_key)
+        sources = saved_source_node_ids(spec, packages)
         for kind, payload in run_events(plan, execute, cancelled=cancelled, wrap=wrap, read=read, keys=keys):
             if kind == "step_started":
                 runs_repo.update_step(
@@ -794,7 +804,8 @@ def stop_runs() -> list:
     its next node; the nodes already running finish."""
     live = jobs.REGISTRY.live_jobs()
     for job in live:
-        # Its thread may not have asked for its flag yet: it then gets this one.
+        # Its flag, made as its run started (:func:`start_run`), or anew for a
+        # run whose thread dropped it as it ends, which the reset then drops.
         jobs.cancel_flag(job.job_id).set()
     return live
 
