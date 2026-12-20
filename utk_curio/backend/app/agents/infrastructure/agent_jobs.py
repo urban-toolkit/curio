@@ -95,16 +95,14 @@ def _bounds(user_key: str) -> tuple[Bound, ...]:
     hosted guest's own are the visitor's (:func:`_hosted_guest_visitor`),
     since every guest shares one account, and every guest's jobs together
     count in :data:`MAX_ACTIVE_GUEST_JOBS`, whose refusal names the guests."""
-    own = Bound(user_key, _REGISTRY.max_active_per_user, _REGISTRY.cap_message)
-    hosted, visitor = _hosted_guest_visitor(user_key)
-    if not hosted:
+    counted, with_the_guests = counted_as(user_key)
+    own = Bound(counted, _REGISTRY.max_active_per_user, _REGISTRY.cap_message)
+    if not with_the_guests:
         return (own,)
-    if visitor:
-        own = Bound(f"{user_key}-{visitor}", own.limit, own.message)
     guests = Bound(
         GUESTS, MAX_ACTIVE_GUEST_JOBS,
-        f"this Curio's guests may run at most {MAX_ACTIVE_GUEST_JOBS} Solves in the background at once; "
-        "wait for one to end",
+        f"this Curio's guests may run at most {MAX_ACTIVE_GUEST_JOBS} Solves and tries in the background at "
+        "once; wait for one to end",
     )
     return own, guests
 
@@ -128,7 +126,7 @@ _REGISTRY = JobRegistry(
     max_events=MAX_EVENTS_PER_JOB,
     busy_message="this agent's Solve is already running in the background; wait for it to end",
     cap_message=(
-        f"at most {MAX_ACTIVE_JOBS_PER_USER} of your Solves in the background may run at once; "
+        f"at most {MAX_ACTIVE_JOBS_PER_USER} of your Solves and tries in the background may run at once; "
         "wait for one to end"
     ),
     shared=True,

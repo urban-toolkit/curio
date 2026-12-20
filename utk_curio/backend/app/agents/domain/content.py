@@ -91,6 +91,12 @@ NOTES_CAPABILITY = "research.notes.compose"
 #: What an agent that builds nodes on the canvas declares. An agent that does
 #: not hands a source to build a node from to the one its delegatesTo names.
 NODE_BUILD_CAPABILITY = "node.build"
+#: What an agent Curio ships runs as a helper runs its work when another
+#: agent hands it on, card or not: whether or not the dataflow holds it, and
+#: with no chat of its own, its record riding the caller's turn
+#: (``delegation.runs_as_a_helper``). The builders' check of the code they
+#: generate, which ran so while its agent was a helper.
+HELPER_CAPABILITIES = frozenset({"content.quality.evaluate"})
 # Tool ids share the capability grammar (mirrors manifest.CAPABILITY_ID_RE —
 # duplicated here so the content contract stays import-light).
 _TOOL_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+$")

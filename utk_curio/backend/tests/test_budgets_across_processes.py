@@ -283,7 +283,9 @@ class TestAnAccountsCapsAcrossProcesses:
         assert raced.child_exit == 9, f"the other process did not end where it was made to: {raced.child_error}"
         built = started.wait(PATIENCE_S)
         assert built, "the build never started once the other process let its places go"
-        assert said == ["The loader is built from this source once one of your Solves in the background ends."], said
+        assert said == [
+            "The loader is built from this source once one of your Solves and tries in the background ends.",
+        ], said
 
     def test_hosted_guests_jobs_in_another_process_count_in_the_guests_bound(self, start_of_two, monkeypatch):
         """Step 5.44 of the agent chat plan, item 7: every hosted guest's

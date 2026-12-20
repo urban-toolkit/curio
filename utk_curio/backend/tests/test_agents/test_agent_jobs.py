@@ -1089,9 +1089,9 @@ class TestAStartAHoldRefuses:
 
 class TestTheWordsOfARefusalPastABound:
     """The review of #1707: a start past a bound is refused in the words the
-    guide gives what runs there, Solves in the background (AGENT-CATALOG's
-    Solve), for a person's own and for every hosted guest's together. Main
-    said background jobs."""
+    guide gives what runs there, Solves and an Evaluator's tries in the
+    background (AGENT-CATALOG's Solve), for a person's own and for every
+    hosted guest's together. Main said background jobs."""
 
     def test_a_persons_own(self):
         cap = agent_jobs.MAX_ACTIVE_JOBS_PER_USER
@@ -1106,7 +1106,7 @@ class TestTheWordsOfARefusalPastABound:
             refused = exc
         assert refused is not None and refused.status == 429, refused
         assert str(refused) == (
-            f"at most {cap} of your Solves in the background may run at once; wait for one to end"
+            f"at most {cap} of your Solves and tries in the background may run at once; wait for one to end"
         ), str(refused)
 
     def test_every_hosted_guests_together(self, monkeypatch):
@@ -1131,7 +1131,7 @@ class TestTheWordsOfARefusalPastABound:
             refused = exc
         assert refused is not None and refused.status == 429, refused
         assert str(refused) == (
-            "this Curio's guests may run at most 2 Solves in the background at once; wait for one to end"
+            "this Curio's guests may run at most 2 Solves and tries in the background at once; wait for one to end"
         ), str(refused)
 
 
