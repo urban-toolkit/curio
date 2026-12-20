@@ -35,11 +35,12 @@ was asked to its end; a stream's time to its first word or call; the input
 and output tokens its provider reported; and whether it raised. A request asked again
 after a cut reply counts each time it was asked, a stream its caller stopped
 counts as it stood, not as failed, and the scripted provider's turn counts as
-one request. A request the endpoint refused (400 or 422) is not counted:
-Curio asks again without what it refused (room for thinking, native tools, a
-reply schema, or a turn's older tool results when the request was too long for
-the model's context window), and the request it asks again counts. A request
-on a key a user set for their own is not counted.
+one request. A request the endpoint refused (400 or 422, or 413 for one that
+carries a picture) is not counted: Curio asks again without what it refused
+(room for thinking, native tools, a reply schema, a turn's pictures, or a
+turn's older tool results when the request was too long for the model's
+context window), and the request it asks again counts. A request on a key a
+user set for their own is not counted.
 
 **Native tools.** ``tools`` offers the model tools, each ``{name, description,
 parameters}`` (``tools.native_tools``), and ``tool_choice`` is ``"auto"`` or
@@ -1487,7 +1488,7 @@ def _summed_usage(usage_out: dict | None, sinks: list[dict]) -> None:
 
 
 def _counted(config: ProviderConfig, sink: dict, *, started: float, first: float | None = None,
-             error: BaseException | None = None) -> None:
+             error: BaseException | None = None, pictures: bool = False) -> None:
     """One request on the monitor (``monitor/llm_performance.py``), counted
     once, as it ends: its time, from *started* (:data:`_clock`, read before
     it was asked) to now; a stream's time to its first word or call (*first*,
@@ -1498,12 +1499,13 @@ def _counted(config: ProviderConfig, sink: dict, *, started: float, first: float
     stream its caller stopped does. Only a request on
     this Curio's own endpoint (``config.on_deployment``) is counted: one on a
     key a user set for their own records nothing, and so does one the
-    endpoint refused (400 or 422), which Curio asks again without what it
-    refused. Never raises."""
+    endpoint refused (400 or 422, or for a request that carried a picture,
+    *pictures*, a 413 too: :data:`_PICTURE_REFUSALS`), which Curio asks
+    again without what it refused. Never raises."""
     try:
         if not config.on_deployment:
             return
-        if error is not None and _status_code_of(error) in (400, 422):
+        if error is not None and _status_code_of(error) in (_PICTURE_REFUSALS if pictures else (400, 422)):
             return
         now = _clock()
         monitor_llm_performance.record(
@@ -1525,10 +1527,12 @@ def _reported(count) -> int | None:
     return count if isinstance(count, int) and not isinstance(count, bool) else None
 
 
-def _asked_with_room(config: ProviderConfig, max_output_tokens, thinking_tokens, usage_out, ask) -> ChatTurn:
+def _asked_with_room(config: ProviderConfig, max_output_tokens, thinking_tokens, usage_out, ask, *,
+                     pictures: bool = False) -> ChatTurn:
     """A whole turn, asked through ``ask(limit, usage_sink)``, with the room
     a model that thinks gets (see the module docstring). Each request is
-    timed from before it is asked to its end (:func:`_counted`)."""
+    timed from before it is asked to its end (:func:`_counted`), *pictures*
+    saying whether it carries a picture."""
     room = _room_for(config, max_output_tokens, thinking_tokens)
     refused = False
     sinks: list[dict] = []
@@ -1548,7 +1552,7 @@ def _asked_with_room(config: ProviderConfig, max_output_tokens, thinking_tokens,
             raise
         finally:
             _summed_usage(usage_out, sinks)
-            _counted(config, sink, started=started, error=error)
+            _counted(config, sink, started=started, error=error, pictures=pictures)
         if refused:
             _note_room_refused(config)
         if turn.thinking:
@@ -1562,7 +1566,8 @@ def _asked_with_room(config: ProviderConfig, max_output_tokens, thinking_tokens,
         return replace(turn, output_limit=limit or turn.output_limit, thinking_room_refused=refused)
 
 
-def _streamed_with_room(config: ProviderConfig, max_output_tokens, thinking_tokens, usage_out, finish, ask):
+def _streamed_with_room(config: ProviderConfig, max_output_tokens, thinking_tokens, usage_out, finish, ask, *,
+                        pictures: bool = False):
     """A streamed turn, asked through ``ask(limit, usage_sink, ended)``, with
     the room a model that thinks gets (see the module docstring). A request
     is asked again only before it showed a word or a call, so its caller
@@ -1570,7 +1575,8 @@ def _streamed_with_room(config: ProviderConfig, max_output_tokens, thinking_toke
     ended once it has: the stop reason, ``thinking``, ``limit`` and
     ``thinking_room_refused``. Each request is timed from before it is
     asked to its end, its first token when its first word or call comes out
-    of it (:func:`_counted`)."""
+    of it (:func:`_counted`), *pictures* saying whether it carries a
+    picture."""
     room = _room_for(config, max_output_tokens, thinking_tokens)
     refused = False
     sinks: list[dict] = []
@@ -1606,7 +1612,7 @@ def _streamed_with_room(config: ProviderConfig, max_output_tokens, thinking_toke
                 events.close()
             finally:
                 _summed_usage(usage_out, sinks)
-                _counted(config, sink, started=started, first=first, error=error)
+                _counted(config, sink, started=started, first=first, error=error, pictures=pictures)
         if refused:
             _note_room_refused(config)
         if ended.get("thinking"):
@@ -1707,6 +1713,7 @@ def _run_chat_turn(
         lambda limit, sink: _abortable(
             lambda: _one_turn(config, messages, limit, sink, tools, tool_choice, reply_schema)
         ),
+        pictures=_carries_pictures(messages),
     )
 
 
@@ -1715,7 +1722,7 @@ def _scripted_turn(config, messages, sink: dict, **asked) -> ChatTurn:
     its usage in *sink*, counted on the monitor as one request, timed from
     before it was asked to its end. Its whole reply comes at once, before
     a streamed turn yields any of it, so no first token is stamped. One that
-    raises counts as failed."""
+    raises counts as failed, but for a refusal (:func:`_counted`)."""
     from utk_curio.backend.app.agents.infrastructure.testing_provider import run_scripted_turn
 
     started = _clock()
@@ -1726,7 +1733,7 @@ def _scripted_turn(config, messages, sink: dict, **asked) -> ChatTurn:
         error = exc
         raise
     finally:
-        _counted(config, sink, started=started, error=error)
+        _counted(config, sink, started=started, error=error, pictures=_carries_pictures(messages))
 
 
 def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice, reply_schema) -> ChatTurn:
@@ -2584,6 +2591,7 @@ def _stream_chat_turn(config, messages, max_output_tokens, usage_out, tools, too
     yield from _streamed_with_room(
         config, max_output_tokens, thinking_tokens, usage_out, finish,
         lambda limit, sink, ended: _pumped(_one_stream(config, messages, limit, sink, tools, tool_choice, ended)),
+        pictures=_carries_pictures(messages),
     )
 
 
@@ -2851,6 +2859,7 @@ def probe_pictures(config: ProviderConfig, usage_out: dict | None = None) -> tup
             turn = _asked_with_room(
                 config, TRIAL_MAX_TOKENS, TRIAL_THINKING_TOKENS, usage_out,
                 lambda limit, sink: _abortable(lambda: _picture_trial_turn(config, messages, limit, sink)),
+                pictures=True,
             )
     except CallEnded as exc:
         return None, str(exc), TRIAL_ENDED

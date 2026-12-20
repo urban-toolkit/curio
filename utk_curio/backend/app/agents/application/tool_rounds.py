@@ -878,13 +878,16 @@ class _RunConversation:
 
     A refusal of a request that carries a picture (``PicturesRefused``) says
     nothing of the tools: the turn's pictures are taken out of both forms,
-    each result that carried one saying none was sent, then the line a later
-    turn's request holds for it, and the rest of the turn's pictures go so too
-    (:meth:`withhold_pictures`). The protocol stays as it was, and nothing is
-    recorded.
+    each result that carried one saying none was sent, and each call of
+    ``view.picture`` after answers at once that no picture can be sent in this
+    turn (:meth:`withhold_pictures`). The protocol stays as it was, and nothing
+    is recorded.
     """
 
     def __init__(self, messages: list, loop_ctx: dict):
+        #: The turn's loop context, which marks its pictures withheld
+        #: (:meth:`withhold_pictures`).
+        self._loop_ctx = loop_ctx
         self.native_tools = loop_ctx.get("native_tools") or None
         fenced_system = loop_ctx.get("fenced_system")
         self._native = list(messages) if self.native_tools else None
@@ -1020,14 +1023,16 @@ class _RunConversation:
     def withhold_pictures(self) -> bool:
         """Take every picture out of both forms, the model's server having
         refused a request that carried one (``PicturesRefused``): each result
-        that carried one says that none was sent, then the line a later
-        turn's request holds for it (``view_pictures.seen``), and so does each
-        picture the turn sees after (:meth:`show_picture`). False when no
-        message carried a picture.
+        that carried one says that none was sent (``view_pictures.seen``),
+        and each call of ``view.picture`` after answers at once that no
+        picture can be sent in this turn, with no tab asked
+        (``view_pictures.withhold``). False when no message carried a
+        picture.
 
         Each result changed is a new message in its place, so a list sent
         before keeps what it sent."""
         self._withholding = True
+        agents_view_pictures.withhold(self._loop_ctx)
         withheld = False
         for result, taken, said in self._pictured.values():
             withheld = self._change(result, _picture_withheld, taken, said) or withheld

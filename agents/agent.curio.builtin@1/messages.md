@@ -2051,6 +2051,14 @@ no picture: the person who asked has no tab open on this dataflow to draw the vi
 
 no picture: the person who asked has no tab open on this dataflow to draw the view. These reads tell of it without a picture: {tools}
 
+## view-picture.withheld
+
+not run: no picture can be sent in this turn, since the model's server refused a request that carried one
+
+## view-picture.withheld-read-instead
+
+not run: no picture can be sent in this turn, since the model's server refused a request that carried one. These reads tell of the view without a picture: {tools}
+
 ## view-picture.no-answer
 
 no picture: no tab of the person who asked drew the view within {seconds} seconds

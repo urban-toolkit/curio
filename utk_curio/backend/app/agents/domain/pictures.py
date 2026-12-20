@@ -70,10 +70,8 @@ def view_key(node_id: str, view: str | None) -> str:
 
 
 def seen_line(node_id) -> str:
-    """The line a request holds in place of a picture of a view of *node_id*:
-    each picture an earlier turn saw (``sessions``), and each picture of a
-    turn whose request with a picture its model's server refused
-    (``tool_rounds._RunConversation.withhold_pictures``)."""
+    """The line a request holds in place of a picture of a view of *node_id*
+    that an earlier turn saw (``sessions``)."""
     return agent_text.message("view-picture.seen-in-an-earlier-turn", node_id=repr(node_id))
 
 
