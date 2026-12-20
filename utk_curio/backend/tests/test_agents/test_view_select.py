@@ -491,6 +491,7 @@ def test_a_view_whose_data_only_the_browser_holds_takes_the_owners_values_uncoun
 
 def test_node_read_and_dataflow_read_tell_a_selection_by_its_count_never_its_values(app, client, flow, script):
     from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.collaboration import shared_selections
 
     _alices_result(client, flow)
     _ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [2, 29, 28]})
@@ -500,13 +501,35 @@ def test_node_read_and_dataflow_read_tell_a_selection_by_its_count_never_its_val
                  for tool, params in (("node.read", {"nodeId": "chart"}), ("dataflow.read", {}),
                                       ("dataflow.read", {"include": ["content"]}))]
 
+    outlined = [{"view": "*", "field": "building_id", "count": 3, "agent": "View Analyst", "askedBy": "Alice"}]
+    read = []
     for status, text in reads:
         assert status == "ok", text
         assert "sharedSelections" not in text and "[2, 29, 28]" not in text, text
-    node = json.loads(reads[0][1])
-    assert node["agentSelections"] == [{"view": "*", "field": "building_id", "count": 3, "agent": "View Analyst",
-                                        "askedBy": "Alice"}]
-    assert '"agentSelections"' in reads[1][1] and '"count": 3' in reads[1][1]
+        read.append(json.loads(text))
+        keys, lists = _keys_and_lists(read[-1])
+        assert shared_selections.KEY not in keys, text
+        # No list holds the three values, in any order, as numbers or as text.
+        assert not [held for held in lists
+                    if {"2", "28", "29"} <= {str(v) for v in held if isinstance(v, (int, str))}], text
+    node, graph, whole = read
+    assert node["agentSelections"] == outlined
+    assert next(row for row in graph["nodes"] if row["id"] == "chart")["agentSelections"] == outlined
+    assert next(n for n in whole["dataflow"]["nodes"] if n["id"] == "chart")["agentSelections"] == outlined
+
+
+def _keys_and_lists(value) -> tuple:
+    """Every key of a dict and every list *value* holds, at any depth."""
+    keys, lists, left = set(), [], [value]
+    while left:
+        item = left.pop()
+        if isinstance(item, dict):
+            keys.update(item)
+            left.extend(item.values())
+        elif isinstance(item, list):
+            lists.append(item)
+            left.extend(item)
+    return keys, lists
 
 
 def test_clear_takes_the_agents_selection_off_and_its_undo_puts_it_back(client, flow, script):

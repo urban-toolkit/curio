@@ -769,6 +769,14 @@ params.notes is {notes_bytes} bytes (max {max_bytes}): give at most {max_notes} 
 
 the params other than params.notes are {rest_bytes} bytes (max {max_bytes}): keep dirName and reason short, and put the findings in params.notes
 
+## request.values-too-big
+
+{lists} are {values_bytes} bytes together (max {max_bytes}): give fewer values, or name the rows by where or top
+
+## request.params-beside-values-too-big
+
+the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep nodeId, view, layer and the column short
+
 ## plan.field-not-string
 
 {where} must be a string
