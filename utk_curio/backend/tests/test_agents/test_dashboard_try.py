@@ -7,6 +7,10 @@ the chart draws, as ``node.output.read`` describes an output. The sandbox is
 a fake: a node's run answers an artifact named after the node and its turn,
 and a read of an output's first rows answers a row naming the output and the
 session it was read under.
+
+The app runs on a SQLite file, as on a server: two runs that end together,
+or a run's thread and the test's requests, use the database at once, which
+the in-memory engine's one connection does not allow.
 """
 from __future__ import annotations
 
@@ -112,6 +116,27 @@ class _Sandbox:
     def session_of(self, node: str) -> str:
         """The session the last run of *node* was given."""
         return [body["session_id"] for name, body in self.runs if name == node][-1]
+
+
+@pytest.fixture()
+def app(tmp_curio, tmp_path):
+    """The app on a SQLite file, as ``test_runs``' ``app`` is, so each thread
+    gets a connection of its own, as on a server. The in-memory engine the
+    other agent tests use hands every thread the same connection."""
+    from utk_curio.backend.app import create_app
+    from utk_curio.backend.extensions import db
+    from utk_curio.backend.tests._unit_fixtures import TestConfig
+
+    class FileTestConfig(TestConfig):
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{tmp_path / 'dashboard-try.db'}"
+
+    application = create_app(FileTestConfig)
+    with application.app_context():
+        db.create_all()
+        yield application
+        db.session.remove()
+        db.drop_all()
+        db.engine.dispose()
 
 
 @pytest.fixture()
