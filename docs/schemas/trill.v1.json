@@ -401,6 +401,11 @@
           "type": "integer",
           "minimum": 10001,
           "description": "How many ids the selection held, written in place of `ids` when there are more than a tag takes. A run that reads the tag fails with a message saying so."
+        },
+        "tab": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The tab whose selection wrote the tag, by the tab's id in the dataflow's room. A chart or map drawn again in a tab of another account leaves the tag as it is while the tab it names is in the room. An emptied tag names no tab."
         }
       },
       "oneOf": [
