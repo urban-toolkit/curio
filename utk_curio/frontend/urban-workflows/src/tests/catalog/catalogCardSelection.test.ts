@@ -32,7 +32,7 @@ const LOCAL_COMPOUND_CARDS = [
     component: "pages/agents/AgentCatalogBrowseCard.tsx",
     stylesheet: "pages/agents/AgentCatalogBrowseCard.module.css",
     localImport: "cardStyles",
-    keys: ["node", "canvas", "data", "evaluate", "package"],
+    keys: ["node", "canvas", "view", "data", "evaluate", "package"],
   },
   {
     // A model package's card is the package card, keyed `model`.

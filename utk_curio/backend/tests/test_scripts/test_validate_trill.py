@@ -194,6 +194,42 @@ class TestOutputControls:
         assert "more" not in full.stderr.split("problem(s)")[-1]
 
 
+class TestAgentsSelections:
+    """What the schema cannot say about an agent's selection, which the
+    script checks: each value once, each number finite, and no more JSON
+    than a write keeps."""
+
+    @staticmethod
+    def _with(entry: dict) -> dict:
+        doc = json.loads(json.dumps(VALID_SPEC))
+        doc["dataflow"]["nodes"][0]["metadata"]["sharedSelections"] = {"*": entry}
+        return doc
+
+    def test_a_selection_as_a_write_keeps_it_exits_zero(self, tmp_path):
+        entry = {"field": "id", "values": [1, "1", 2.5, "w2"], "agent": "View Analyst"}
+        result = _run(_write(tmp_path / "good.trill.json", self._with(entry)))
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_a_value_held_twice_exits_one_naming_the_view(self, tmp_path):
+        result = _run(_write(tmp_path / "twice.trill.json", self._with({"field": "id", "values": [1, 2, 1]})))
+        assert result.returncode == 1
+        assert "nodes.0.metadata.sharedSelections.*: holds the value 1 more than once" in result.stderr, result.stderr
+
+    def test_a_number_that_is_not_finite_exits_one(self, tmp_path):
+        result = _run(_write(tmp_path / "nan.trill.json", self._with({"field": "id", "values": [float("nan")]})))
+        assert result.returncode == 1
+        assert "nodes.0.metadata.sharedSelections.*: holds a number that is not finite" in result.stderr, result.stderr
+
+    def test_a_selection_past_its_bytes_exits_one(self, tmp_path):
+        """Within the schema's caps, a selection can hold more JSON than a
+        write keeps, 512,000 bytes."""
+        values = [f"{index:04d}" + "x" * 246 for index in range(2100)]
+        result = _run(_write(tmp_path / "big.trill.json", self._with({"field": "id", "values": values})))
+        assert result.returncode == 1
+        assert "nodes.0.metadata.sharedSelections.*: holds" in result.stderr, result.stderr
+        assert "bytes of JSON, more than 512000" in result.stderr, result.stderr
+
+
 class TestResolve:
     def test_resolve_rejects_a_type_with_no_template(self, tmp_path):
         """The boundary between the two schemas.

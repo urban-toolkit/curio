@@ -198,9 +198,10 @@ def fragment(read: str, target: Mapping | None, spec: Mapping | None, name: str,
         return TARGET_NODE + _json({"id": node.get("id"), "type": node.get("type") or "",
                                     "goal": node.get("goal") or "", "content": node.get("content") or "",
                                     **_never_ran(spec, node)})
-    # installedTemplates (retired: the server lists the templates), and the
-    # reads with no chat-time source: connectionSide off a connection,
-    # keywords, currentTask, userMessage, externalSelection, catalog.
+    # installedTemplates (retired: the server lists the templates), the
+    # asker's live selections (externalSelection), which no saved dataflow
+    # holds, and the reads with no chat-time source: connectionSide off a
+    # connection, keywords, currentTask, userMessage, catalog.
     return None
 
 

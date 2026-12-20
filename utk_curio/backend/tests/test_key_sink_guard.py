@@ -60,7 +60,7 @@ _MODEL = frozenset({
 })
 _RUN_ROWS = frozenset({"create_run", "update_run", "update_step"})
 _KEY_READERS = frozenset({
-    "_saved_key_values", "_exec_secrets_resolver", "value_for", "own_key", "key_for",
+    "_saved_key_values", "saved_key_values", "_exec_secrets_resolver", "value_for", "own_key", "key_for",
     "deployment_key", "credential_header", "deployment_endpoints",
 })
 #: The file writers of ``common/owner_only_file.py``, ``common/file_locks.py``

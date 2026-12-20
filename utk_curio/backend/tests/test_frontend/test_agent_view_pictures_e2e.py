@@ -1,8 +1,8 @@
 """Playwright E2E: an agent sees a chart as the asker's tab draws it (view.picture).
 
 Ana owns a dataflow whose loader feeds a Vega-Lite chart, "Rides by hour".
-She imported an agent that looks at charts (no agent Curio ships asks for a
-picture yet) and attached it to the chart. Ben, an editor she invited, has
+She imported an agent that looks at charts, as the View Analyst does, and
+attached it to the chart. Ben, an editor she invited, has
 the dataflow open too, and both have the agent's chat open.
 
 Ana's tab has drawn the chart. She asks what it shows; the scripted model

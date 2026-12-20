@@ -352,6 +352,76 @@ class TestInstallNotesBudget:
         assert len(errors) == 1 and errors[0].startswith("toolRequest.params is "), errors
 
 
+class TestSelectionValuesBudget:
+    """view.select names rows by their key values: its values, and its
+    where's value, the list an in compares with. Under the classic 1 KB cap a
+    call held about 150 short keys, so a selection of the 200 keys a message
+    carries failed at parse, and the tool's own cap of 10,000 values, whose
+    refusal names the count, was never reached. The lists get the tail's
+    largest budget; every other param keeps the classic cap."""
+
+    LISTS = "params.values and params.where.value"
+
+    def _request(self, **params):
+        return {"tool": "view.select", "params": {"nodeId": "chart", **params}}
+
+    def test_ten_thousand_and_one_values_reach_the_tool_whose_own_cap_refuses_them(self):
+        request = self._request(values=list(range(10_001)))
+        body = json.dumps({"toolRequest": request})
+        assert content.TAIL_MAX_BYTES < len(body.encode()) <= content.PLAN_TAIL_MAX_BYTES
+        (part,) = content.parse_parts(body)
+        assert part == {"type": "toolRequest", **request}
+        visible, parts = content.extract_content(f"I will select them.\n\n```curio.v1\n{body}\n```")
+        assert [p["params"]["values"] for p in parts] == [list(range(10_001))]
+        assert "toolRequest" not in visible
+
+    def test_an_in_lists_values_get_the_budget_too(self):
+        where = {"column": "building_id", "op": "in", "value": [f"building-{i}" for i in range(2_000)]}
+        request = self._request(where=where)
+        assert len(json.dumps(request).encode()) > content.TAIL_MAX_BYTES
+        assert content.parse_tool_request_verbose(request) == ({"type": "toolRequest", **request}, [])
+        (part,) = content.parse_parts(json.dumps({"toolRequest": request}))
+        assert part["params"]["where"] == where
+
+    def test_values_past_the_budget_are_refused_by_their_bytes(self):
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        values = ["x" * 250] * 1_100
+        assert content.parse_parts(json.dumps({"toolRequest": self._request(values=values)})) is None
+        _, errors = content.parse_tool_request_verbose(self._request(values=values))
+        assert errors == [agent_text.message(
+            "request.values-too-big", lists=self.LISTS, values_bytes=len(json.dumps(values).encode()),
+            max_bytes=content.PLAN_TAIL_MAX_BYTES)]
+
+    def test_every_other_param_keeps_the_classic_cap(self):
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        padded = "x" * 8000
+        cases = [
+            # A padded layer beside a list: the list is lifted, the layer is not.
+            ({"layer": padded, "values": [1]}, {"nodeId": "chart", "layer": padded}),
+            # A where whose value is no list keeps all of it beside the lists.
+            ({"where": {"column": padded, "op": ">", "value": 1}},
+             {"nodeId": "chart", "where": {"column": padded, "op": ">", "value": 1}}),
+            # A where's in list is lifted, its padded column is not.
+            ({"where": {"column": padded, "op": "in", "value": [1, 2]}},
+             {"nodeId": "chart", "where": {"column": padded, "op": "in"}}),
+            # Values given as a text are no list, so they stay beside them.
+            ({"values": "1, " * 3000}, {"nodeId": "chart", "values": "1, " * 3000}),
+        ]
+        for params, rest in cases:
+            request = self._request(**params)
+            assert content.parse_parts(json.dumps({"toolRequest": request})) is None, params
+            _, errors = content.parse_tool_request_verbose(request)
+            assert errors == [agent_text.message(
+                "request.params-beside-values-too-big", lists=self.LISTS, rest_bytes=len(json.dumps(rest).encode()),
+                max_bytes=1024)], params
+
+    def test_smuggling_the_tools_name_stays_refused(self):
+        payload = {"suggestedPrompts": {"primary": "P"}, "pad": '"view.select"' + "x" * 8000}
+        assert content.parse_parts(json.dumps(payload)) is None
+
+
 class TestTailInstruction:
     def test_grantless_instruction_is_byte_identical(self):
         # Regression pin (dev/41): runs without grants are unchanged from T2.

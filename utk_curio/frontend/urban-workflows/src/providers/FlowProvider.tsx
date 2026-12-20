@@ -421,7 +421,9 @@ const FlowProvider = ({
 
     // #662: a view's new selection reaches the selection tags that read it,
     // and a view drawn again without it empties them (#884).
-    const { clearViewTags } = useSelectionTags({ interactions, reactFlow, setNodes, markNodeStaleRef, markDirtyRef });
+    const { clearViewTags, writeAgentSelectionTags, clearAgentSelection } = useSelectionTags({
+        interactions, reactFlow, setNodes, markNodeStaleRef, markDirtyRef,
+    });
 
     // Workflow operations extracted into a dedicated hook
     // NOTE: markNodeExecutedRef/markNodeStaleRef are updated here so functions defined earlier
@@ -664,6 +666,8 @@ const FlowProvider = ({
                 setInteractions,
                 interactionsCallback,
                 clearSelectionTagsOf: clearViewTags,
+                writeAgentSelectionTags,
+                clearAgentSelection,
                 applyNewPropagation,
                 addNode,
                 onNodesChange,

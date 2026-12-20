@@ -89,6 +89,7 @@ _ROSTER = {
     "agent.curio.generated-content-evaluator": (
         "evaluate_generated_content_prompt.md", ["content.quality.evaluate"],
     ),
+    "agent.curio.view-analyst": ("view_analyst_instruction.md", ["view.analyze"]),
 }
 
 #: The merged agents: each capability is a mode that runs its own instruction.
@@ -177,20 +178,20 @@ def _instructions():
 #: the only agent for a canvas target (P3).
 _CARDS = {
     "agent.curio.dataflow-builder", "agent.curio.dataset-finder", "agent.curio.node-builder",
-    "agent.curio.researcher",
+    "agent.curio.researcher", "agent.curio.view-analyst",
 }
 
 
 class TestRoster:
-    def test_seven_agents(self):
+    def test_eight_agents(self):
         # The 2 agents merged from 8 + the three composites (dev/48, dev/50,
         # dev/52) + the authored evaluator (DEC-055, dev/85/86) + the
-        # Researcher (dev/90). The chat agent, the node researcher and the
-        # notes run in the Researcher; the content builder, the connection
-        # builder and both package agents in the Node Builder.
-        assert len(builtin.list_builtin_manifests()) == 7
+        # Researcher (dev/90) + the View Analyst. The chat agent, the node
+        # researcher and the notes run in the Researcher; the content builder,
+        # the connection builder and both package agents in the Node Builder.
+        assert len(builtin.list_builtin_manifests()) == 8
 
-    def test_the_four_cards_and_the_rest_internal(self):
+    def test_the_five_cards_and_the_rest_internal(self):
         manifests = builtin.list_builtin_manifests()
         cards = {m.agent_id for m in manifests if m.catalog.listed}
         assert cards == _CARDS
@@ -261,7 +262,7 @@ class TestRoster:
         # The rest run one instruction for everything.
         single = {m.agent_id for m in manifests} - set(_MODES) - set(_CARD_MODES)
         assert single == {"agent.curio.dataset-finder", "agent.curio.dataflow-builder",
-                          "agent.curio.generated-content-evaluator"}
+                          "agent.curio.generated-content-evaluator", "agent.curio.view-analyst"}
 
     def test_a_card_with_a_mode_keeps_its_own_chat_instruction(self):
         """A card that took another agent over is a card still: its chat runs
@@ -370,7 +371,7 @@ class TestRoster:
 class TestManifests:
     def test_all_validate(self):
         manifests = builtin.list_builtin_manifests()
-        assert len(manifests) == 7
+        assert len(manifests) == 8
         assert all(isinstance(m, AgentManifest) for m in manifests)
 
     def test_coords_and_capabilities(self):
@@ -612,7 +613,9 @@ class TestNodeBuilderComposite:
 
     def test_review_policy_and_the_shipped_file_is_what_runs(self):
         # The composite declares review-before-apply; every agent that is not
-        # a composite declares no delegatesTo and a report-only runtime. Each
+        # a composite declares no delegatesTo and a report-only runtime, but
+        # the View Analyst, whose changes land at once with Undo, as the
+        # builders' do, and so declares review-before-apply. Each
         # agent runs exactly its shipped file: the manifest the roster serves
         # is that file parsed, and every prompt a run reads is the file its
         # folder holds, rendered, or the page Curio shares (``curio:``).
@@ -640,8 +643,9 @@ class TestNodeBuilderComposite:
         ]
         composites = {"agent.curio.node-builder", "agent.curio.dataset-finder", "agent.curio.dataflow-builder",
                       "agent.curio.researcher"}  # dev/90: asserted in its class
+        lands_its_changes = {"agent.curio.view-analyst"}
         manifests = builtin.list_builtin_manifests()
-        assert len(manifests) == 7
+        assert len(manifests) == 8
         for m in manifests:
             raw = shipped(m.dir_name)
             assert m == parse_agent_manifest(raw), m.agent_id
@@ -656,7 +660,8 @@ class TestNodeBuilderComposite:
             if m.agent_id in composites:
                 continue
             assert "delegatesTo" not in raw, m.agent_id
-            assert raw["runtime"] == {"execution": "foreground", "reviewPolicy": "report-only"}
+            policy = "review-before-apply" if m.agent_id in lands_its_changes else "report-only"
+            assert raw["runtime"] == {"execution": "foreground", "reviewPolicy": policy}, m.agent_id
             # requires stays empty for every migrated agent (dev/50 parity).
             assert all(t["requires"] == [] for t in raw["compatibleTargets"]), m.agent_id
 
@@ -756,7 +761,7 @@ class TestCatalogReadGrants:
         from utk_curio.backend.app.agents.application import skill_runs
 
         cards = [m for m in builtin.list_builtin_manifests() if m.catalog.listed]
-        assert len(cards) == 4
+        assert len(cards) == 5
         assert self._holders("skill.read") == set()
         for m in cards:
             chat = skill_runs.for_chat("4242", "p", m, {"dataflow": {"nodes": []}}, {"kind": "canvas"},

@@ -413,6 +413,18 @@ export class TrillGenerator {
                 trill_node.metadata.selections = selections;
             }
 
+            // The agents' selections, an entry by view, persist at
+            // metadata.sharedSelections as the dataflow holds them, only when
+            // there are any.
+            const sharedSelections = node.data.sharedSelections;
+            if(sharedSelections != undefined && typeof sharedSelections === "object"
+                && !Array.isArray(sharedSelections) && Object.keys(sharedSelections).length > 0){
+                if(trill_node.metadata == undefined)
+                    trill_node.metadata = {};
+
+                trill_node.metadata.sharedSelections = {...sharedSelections};
+            }
+
             // The node's one name (utils/nodeTitle.ts): its title, else its
             // template's label, so a saved node always says what it is called.
             const title = initialNodeTitle(node.data.nodeType, node.data.title);

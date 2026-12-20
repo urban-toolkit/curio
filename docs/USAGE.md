@@ -812,6 +812,34 @@ A node that reads an emptied tag needs a new run, which reads `[]`. A run that
 started before the view was drawn again reads the ids the tag held when it
 started.
 
+### An agent's selection
+
+Ask the View Analyst to select rows in a Vega-Lite chart or an Autark map, such
+as "Select the 20 tallest buildings in the chart", and it selects them for
+everyone in the dataflow. The view needs a key field: a point selection over
+`fields` in a Vega-Lite chart (`"select": {"type": "point", "fields":
+["building_id"]}`), or `selectFields` in an Autark map's layer. Its chat shows
+the change, "Selected 20 buildings in Building heights", with **Undo**.
+
+Every tab shows the selection in that view as the view's own, over the rows the
+view holds in that tab, and the views linked to it light the same rows. A badge
+below the view says who made it, who asked, and how many of its values the view
+holds in your tab: "View Analyst, asked by Ana: 20 buildings, 15 here". The tab
+of the person who asked leaves the count out while the view holds them all.
+
+- A click or a brush of your own replaces it in your tab alone, and the view's
+  selection tags take your click, for everyone, as they take any click. The
+  badge then offers **Show**, which brings the agent's selection back in your
+  tab.
+- **Clear** takes it off the view for everyone. Ctrl+Z does not bring it back.
+- After **Undo** or **Clear**, each tab's view goes back to the selection it
+  showed before.
+- The view's selection tags take its ids in the tab of the person who asked,
+  once, and the nodes that read them need a new run.
+- A view drawn again, and the dataflow opened again, show it again.
+- A view that no longer has the key field shows none, and its badge says so.
+- The dashboard page shows none.
+
 ## Several inputs
 
 Data Loading, Python Computation, JS Computation, Data Pool, Vega-Lite and
@@ -2463,6 +2491,12 @@ the page opens.
 - **Edit layout** (the owner, signed in on this browser) unlocks the tiles to drag by
   their title band and resize, and **Save layout** records where they sit, without
   touching the canvas positions.
+- **The View Analyst** pins and unpins nodes when you ask it, and places and sizes tiles
+  when the dataflow's owner asks; a pin it makes at your ask saves the outputs feeding the
+  tile, as your own pin does. It also tries the controls: it runs the dashboard with values
+  it picks, as a viewer's change does, and tells you what each tile then shows. A try
+  changes and keeps nothing, and like a viewer's run it uses none of your keys
+  ([AGENT-CATALOG.md](AGENT-CATALOG.md#dashboards)).
 - **Scenarios** each get a column, framed under a header in the scenario's color. The
   tiles they share (their shared context, and any other tile no scenario feeds) come
   first, and the tiles of their shared outcomes, such as a comparison, come last. Tiles
@@ -2557,7 +2591,7 @@ For the full guide, covering runtimes, libraries, the manifest, and sharing a da
 
 ## Agent Catalog
 
-Agents are AI assistants you attach to your dataflow. The catalog lists four:
+Agents are AI assistants you attach to your dataflow. The catalog lists five:
 
 - **Researcher**: explains a node or the whole dataflow, diagnoses errors,
   helps you define what to build, answers questions from the web as
@@ -2566,8 +2600,10 @@ Agents are AI assistants you attach to your dataflow. The catalog lists four:
   a connection, and finds or writes the node packages your nodes need.
 - **Dataflow Builder**: plans a whole dataflow, then solves its nodes.
 - **Dataset Finder**: finds datasets in the Data Catalog and in portals.
+- **View Analyst**: looks at what the dataflow made: reads outputs, selects in
+  charts and maps for everyone, and reads, changes and tries the dashboard.
 
-Every dataflow you have or make starts with all four, in the left Tools panel's
+Every dataflow you have or make starts with all five, in the left Tools panel's
 **Agent Catalog** dropdown.
 
 What each does in chat, the tools it uses, the modes other agents ask it for

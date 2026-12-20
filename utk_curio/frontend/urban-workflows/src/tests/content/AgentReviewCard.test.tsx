@@ -81,7 +81,8 @@ describe("AgentReviewCard: a review of a change saved before agents edited the d
   /** Every tool whose work now lands as the agent's change; the first test
    * holds it to the shared file (contracts/agentChanges.json). */
   const CHANGE_TOOLS = [
-    "dataflow.plan.write", "node.content.write", "node.create", "node.settings.write", "scenario.duplicate",
+    "dashboard.write", "dataflow.plan.write", "node.content.write", "node.create", "node.settings.write",
+    "scenario.duplicate", "view.select",
   ];
 
   /** What such a card says in place of Apply, read inside each test, so a
