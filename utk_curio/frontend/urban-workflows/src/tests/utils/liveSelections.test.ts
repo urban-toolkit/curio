@@ -87,6 +87,28 @@ describe("each view's live selection", () => {
     recordViewSelection("gone", { pick: { type: VisInteractionType.POINT, data: [{ zip: "60601" }], priority: 1 } });
     expect(await liveSelections()).toEqual([]);
   });
+
+  test("an agent's selection a view shows is not the person's, but the one it went back to is", async () => {
+    // The View Analyst's selection in the chart, and in the city map of the
+    // Autark node, each marked with the change that made it.
+    recordViewSelection("chart", {
+      pick: { type: VisInteractionType.POINT, data: [{ zip: "60601" }], priority: 1, agentChange: "change-1" },
+    });
+    recordViewSelection("views", {
+      "autk_selection@city": { ...autarkPick("buildings", [2], 0), agentChange: "change-2" },
+      "autk_selection@greens": autarkPick("parks", [0], 1),
+    });
+    expect(await liveSelections()).toEqual([{ node: "views", view: "greens", field: "osm_id", rows: 1, keys: [201] }]);
+
+    // Taken off, the chart went back to the person's own selection.
+    recordViewSelection("chart", {
+      pick: { type: VisInteractionType.POINT, data: [{ zip: "60602" }], priority: 1, agentChange: null },
+    });
+    expect(await liveSelections()).toEqual([
+      { node: "chart", field: "zip", rows: 1, keys: ["60602"] },
+      { node: "views", view: "greens", field: "osm_id", rows: 1, keys: [201] },
+    ]);
+  });
 });
 
 describe("the message's context", () => {
