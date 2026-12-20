@@ -1,0 +1,295 @@
+"""A run whose record says it ended holds nothing any more: its dataflow runs
+again, and it counts no more among its account's runs at once.
+
+A run's thread writes the run's end in its record (``runs/service.py``'s
+``_run_thread``), then tells its followers that end, and only then lets the
+job go (``common/job_registry.py``'s ``_end``), which frees its key, the
+dataflow, and its place among its account's runs. A start in between was
+refused, naming a run whose record already said it ended:
+
+- a play right after a run: the canvas ends a run as its last step lands,
+  waits for the run's record to say it ended, and starts again, and each
+  start was refused while the record said ``succeeded``, so the tab followed
+  the ended run and the played node ran nothing;
+- a start of another dataflow, the account at its cap of runs at once (429).
+
+Each test stops a run's thread right after it wrote its end
+(``runs/repositories.update_run``, :class:`_HeldEnd`) and starts a run then.
+
+The sandbox is a fake behind ``node_exec.sandbox_request`` and
+``kept.sandbox_request``; the database is a file (``test_runs/conftest.py``).
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+
+import pytest
+
+CODE = "curio.builtin/python-computation"
+#: What names a node in the code the sandbox is sent, which carries no id.
+NODE_MARK = re.compile(r"# node (\S+)")
+#: The longest a test waits for a run's thread, or a held one waits for the test.
+GATE_SECONDS = 30
+
+
+class _Reply:
+    status_code = 200
+    ok = True
+    text = ""
+    headers = {"Content-Type": "application/json"}
+
+    def __init__(self, payload):
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+    def iter_content(self, chunk_size=1):
+        yield json.dumps(self._payload).encode("utf-8")
+
+    def close(self):
+        pass
+
+
+class _Sandbox:
+    """Answers each node's ``/exec`` with an artifact named after the node and
+    its turn, as the store names every run's output anew, which is all its
+    session made. A node named in :attr:`hold` runs until :meth:`release`.
+    :attr:`sent` is every node sent to run, in order."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self._arrived = threading.Condition(self.lock)
+        self._gate = threading.Event()
+        self.hold: set = set()
+        self.sent: list[str] = []
+        self.made: dict = {}
+
+    def release(self):
+        self._gate.set()
+
+    def reached(self, nodes, timeout) -> bool:
+        """Whether every node of *nodes* was sent to run within *timeout* seconds."""
+        with self._arrived:
+            return self._arrived.wait_for(lambda: set(nodes) <= set(self.sent), timeout=timeout)
+
+    def __call__(self, method, path, **kwargs):
+        if path not in ("/exec", "/execJs"):
+            return _Reply({})
+        body = json.loads(kwargs["data"])
+        node = NODE_MARK.search(body["code"]).group(1)
+        with self._arrived:
+            self.sent.append(node)
+            made = f"art-{node}-{len(self.sent)}"
+            self.made[body["session_id"]] = made
+            self._arrived.notify_all()
+        if node in self.hold:
+            self._gate.wait(timeout=GATE_SECONDS)
+        return _Reply({"stdout": [f"ran {node}"], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
+
+    def sessions(self, method, path, **kwargs):
+        """``/artifact-sessions/describe`` and ``/forget``: what each session made."""
+        named = json.loads(kwargs["data"])["sessionIds"]
+        if path.endswith("/describe"):
+            with self.lock:
+                return _Reply({"sessions": {s: {"bytes": 10, "ids": [self.made.get(s, "")]} for s in named}})
+        return _Reply({"forgotten": len(named)})
+
+
+class _HeldEnd:
+    """``runs/repositories.update_run``, the first run that writes its end
+    stopped right after that write, on its own thread, until :meth:`release`:
+    its record says it ended, and its thread has not gone on to its job's
+    end. Every other write goes through."""
+
+    def __init__(self, write):
+        self._write = write
+        self._lock = threading.Lock()
+        self._gate = threading.Event()
+        #: The run stopped at its end, once one wrote it.
+        self.run_id = None
+        self.reached = threading.Event()
+
+    def release(self):
+        self._gate.set()
+
+    def __call__(self, run_id, **fields):
+        from utk_curio.backend.app.runs.models import ACTIVE_RUN_STATUSES
+
+        written = self._write(run_id, **fields)
+        ended = fields.get("status") is not None and fields["status"] not in ACTIVE_RUN_STATUSES
+        with self._lock:
+            stop = ended and self.run_id is None
+            if stop:
+                self.run_id = run_id
+        if stop:
+            self.reached.set()
+            self._gate.wait(timeout=GATE_SECONDS)
+        return written
+
+
+@pytest.fixture()
+def sandbox(monkeypatch):
+    from utk_curio.backend import config
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.app.runs import jobs, kept
+
+    # Nothing is installed: the fake artifacts are not files.
+    monkeypatch.setattr(config, "CURIO_DEFAULT_SAVE_NODE_OUTPUT", False)
+    jobs.REGISTRY.reset()
+    fake = _Sandbox()
+    monkeypatch.setattr(node_exec, "sandbox_request", fake)
+    monkeypatch.setattr(kept, "sandbox_request", fake.sessions)
+    yield fake
+    fake.release()
+    # Every run's thread ends before its database goes.
+    for job in jobs.REGISTRY.live_jobs():
+        if job.thread is not None:
+            job.thread.join(timeout=GATE_SECONDS)
+    jobs.REGISTRY.reset()
+
+
+@pytest.fixture()
+def held_end(sandbox, monkeypatch):
+    """The first run that writes its end, stopped right after it (:class:`_HeldEnd`)."""
+    from utk_curio.backend.app.runs import repositories
+
+    held = _HeldEnd(repositories.update_run)
+    monkeypatch.setattr(repositories, "update_run", held)
+    yield held
+    held.release()
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+
+def _node(node_id):
+    return {"id": node_id, "type": CODE, "content": f"# node {node_id}\nreturn input_0"}
+
+
+def _edge(source, target):
+    return {"id": f"{source}-{target}", "source": source, "target": target}
+
+
+def _create(client, token, nodes, edges=(), name="Starts after an end"):
+    dataflow = {"name": name, "nodes": list(nodes), "edges": list(edges)}
+    resp = client.post("/api/projects", data=json.dumps({
+        "name": name, "spec": {"dataflow": dataflow}, "outputs": [],
+    }), headers=_auth(token))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    return resp.get_json()["id"]
+
+
+def _start(client, token, project_id, **body):
+    return client.post(f"/api/projects/{project_id}/runs", data=json.dumps(body), headers=_auth(token))
+
+
+def _started(client, token, project_id, **body) -> str:
+    resp = _start(client, token, project_id, **body)
+    assert resp.status_code == 202, resp.get_data(as_text=True)
+    return resp.get_json()["id"]
+
+
+def _record(client, token, run_id) -> dict:
+    from utk_curio.backend.extensions import db
+
+    # End this thread's read, so it sees what the runs' threads committed.
+    db.session.rollback()
+    resp = client.get(f"/api/runs/{run_id}", headers=_auth(token))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    return resp.get_json()
+
+
+def _ended(client, token, run_id) -> dict:
+    """*run_id*'s record, once its thread has ended."""
+    from utk_curio.backend.app.runs import jobs
+
+    job = jobs.REGISTRY.get_job(run_id)
+    assert job is not None, f"no job holds run {run_id}"
+    job.thread.join(timeout=GATE_SECONDS)
+    assert not job.thread.is_alive(), f"run {run_id} did not end"
+    return _record(client, token, run_id)
+
+
+def test_a_play_right_after_a_run_wrote_its_end_runs_and_reuses_what_that_run_kept(
+    client, user_and_token, sandbox, held_end,
+):
+    """The canvas plays a node right after the run before it ended, once
+    that run's record says it ended. The play starts a run of its own, of
+    its own node, rather than be refused naming the run that ended; the
+    step above its node reuses what that run kept, which stays kept."""
+    from utk_curio.backend.app.runs.models import KeptStepOutput
+
+    _user, token = user_and_token
+    project_id = _create(client, token, [_node("a"), _node("b")], [_edge("a", "b")])
+    first = _started(client, token, project_id, target="a")
+    try:
+        assert held_end.reached.wait(GATE_SECONDS), "the played run never wrote its end"
+        assert held_end.run_id == first
+        assert _record(client, token, first)["status"] == "succeeded"
+
+        again = _start(client, token, project_id, target="b")
+        assert again.status_code == 202, (
+            "a play was refused, though the record of the dataflow's last run said it had ended: "
+            f"{again.status_code} {again.get_data(as_text=True)}"
+        )
+        played = again.get_json()
+        assert played["id"] != first and played["targetNodeId"] == "b", played
+        second = _ended(client, token, played["id"])
+    finally:
+        held_end.release()
+    assert _ended(client, token, first)["status"] == "succeeded"
+
+    assert second["status"] == "succeeded", second
+    steps = {step["nodeId"]: step for step in second["steps"]}
+    assert steps["a"]["reusedMadeAt"], "the play ran a again rather than reuse what the run before it kept"
+    assert steps["b"]["reusedMadeAt"] is None, "the play reused the node it was asked to run"
+    assert sandbox.sent == ["a", "b"]
+    kept = KeptStepOutput.query.filter_by(project_id=project_id, node_id="a").all()
+    assert [(entry.output_path, entry.replaced_at) for entry in kept] == [("art-a-1", None)], (
+        "what the run before the play kept of a is gone or replaced"
+    )
+
+
+@pytest.mark.parametrize("counted", ["in-this-process", "across-processes"])
+def test_a_run_that_wrote_its_end_counts_no_more_against_its_accounts_cap(
+    client, user_and_token, sandbox, held_end, monkeypatch, counted,
+):
+    """An account runs at most ``MAX_ACTIVE_RUNS_PER_USER`` dataflows at once.
+    With all but one of them going and the last one's record saying it
+    ended, a start of another dataflow runs rather than be refused as past
+    the cap. One backend process counts an account's runs in its memory; a
+    start of several counts them in a file every process reads
+    (``shared_budgets.Places``)."""
+    from utk_curio.backend.app.runs import jobs
+
+    if counted == "across-processes":
+        monkeypatch.setattr(jobs.REGISTRY, "_capped_across_processes", lambda: True)
+    cap = jobs.MAX_ACTIVE_RUNS_PER_USER
+    _user, token = user_and_token
+    slow = [f"slow-{n}" for n in range(cap - 1)]
+    going = [_create(client, token, [_node(node)], name=f"Going {node}") for node in slow]
+    ending = _create(client, token, [_node("quick")], name="Ending")
+    third = _create(client, token, [_node("next")], name="Another")
+    sandbox.hold = set(slow)
+    runs = [_started(client, token, project_id) for project_id in going]
+    try:
+        assert sandbox.reached(slow, GATE_SECONDS), "the going runs' nodes never reached the sandbox"
+        runs.append(_started(client, token, ending))
+        assert held_end.reached.wait(GATE_SECONDS), "the ending run never wrote its end"
+        assert held_end.run_id == runs[-1]
+        assert _record(client, token, runs[-1])["status"] == "succeeded"
+
+        started = _start(client, token, third)
+        assert started.status_code == 202, (
+            f"with {cap - 1} run(s) going and one whose record said it had ended, another dataflow's "
+            f"start was refused: {started.status_code} {started.get_data(as_text=True)}"
+        )
+        runs.append(started.get_json()["id"])
+    finally:
+        sandbox.release()
+        held_end.release()
+    assert [_ended(client, token, run_id)["status"] for run_id in runs] == ["succeeded"] * (cap + 1)
