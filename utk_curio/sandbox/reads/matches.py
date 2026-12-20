@@ -4,6 +4,13 @@ the n rows with the largest or the smallest values of a column (``top``), or
 the values of a list the key column holds, with how many rows hold them
 (``values``).
 
+With ``rows``, a match answers the rows themselves instead, as an agent's
+``node.output.read`` reads them: how many rows match and the first of them,
+at most :data:`MAX_ROWS`, each with its position in the table and its cells,
+a text cut past :data:`MAX_CELL_CHARS`. With ``at``, it answers the one row
+at a position, its cells whole, and how many rows the table holds, as
+``node.output.picture`` reads the file a row names.
+
 The table is read as a page shows its rows: a plain table with its index
 levels as its first columns (``codec.index_as_columns``), a geo table with
 its columns. Each column is found by its name, matched exactly, and only the
@@ -16,6 +23,7 @@ count.
 """
 from __future__ import annotations
 
+import json
 import math
 
 #: The most key values a match answers, the most values ``values`` and an
@@ -30,6 +38,21 @@ MAX_KEY_CHARS = 256
 #: How many of the values a ``values`` match was given that the table does
 #: not hold its answer names; it counts the rest.
 MISSING_NAMED = 20
+
+#: The most rows a match with ``rows`` answers.
+MAX_ROWS = 50
+#: The most columns of each row a match with ``rows`` answers, as an agent's
+#: summary of an output lists (``upstream_schema.MAX_COLUMNS``).
+MAX_ROW_COLUMNS = 60
+#: The most characters of a text a match with ``rows`` answers of a cell: a
+#: longer one is cut and ends with :data:`CUT`. A list or a dictionary is
+#: its JSON text, cut so.
+MAX_CELL_CHARS = 256
+#: What ends a cell's text that was cut.
+CUT = "…"
+#: The most bytes of JSON the rows a match with ``rows`` answers hold: the
+#: rows past it are named by their positions alone (``notShown``).
+MAX_ROWS_BYTES = 400_000
 
 #: Each comparison ``where`` takes, as the SQL writes it, and ``in``.
 COMPARISONS = {"=": "=", "!=": "<>", "<": "<", "<=": "<=", ">": ">", ">=": ">="}
@@ -265,38 +288,58 @@ def _too_many(count) -> Exception:
                     {"count": count})
 
 
-def _where(con, frame, field, where):
-    """The key values of the rows *where*'s one condition holds, each once,
-    in the order of their first row, and how many rows it holds."""
-    import pyarrow as pa
-
+def _where_op(where) -> str:
+    """The op of *where*, ``{"column", "op", "value"}``, its shape checked."""
     if not isinstance(where, dict) or set(where) - {"column", "op", "value"}:
         raise _refused(400, "bad-read", 'where is {"column", "op", "value"}')
     op = where.get("op")
     if op != IN and op not in COMPARISONS:
         raise _refused(400, "bad-read", f"where's op is one of {', '.join(COMPARISONS)} or in")
-    keys, key_kind = _key(frame, field)
+    return op
+
+
+def _compared_column(frame, where):
+    """The column of *frame* that *where* compares: its Arrow array, its kind
+    and its name."""
     column = where.get("column")
     compared = _arrow(_column(frame, column, "column"), column)
-    kind = _kind(compared.type)
-    if key_kind == "empty" or kind == "empty":
-        return {"field": field, "values": [], "rows": 0}
+    return compared, _kind(compared.type), column
+
+
+def _condition(con, where, op, kind, column):
+    """The SQL that tests *where*'s one condition on the column ``c``, of
+    *kind* and named *column*, and its parameters; None for ``in`` with no
+    values, which no row holds."""
+    import pyarrow as pa
+
     value = where.get("value")
     cast = _CASTS.get(kind)
-    params: list = []
     if op == IN:
         if not isinstance(value, list) or len(value) > MOST:
             raise _refused(400, "bad-read", f"in takes a list of at most {MOST:,} values")
         given = [_compared(item, kind, column) for item in value]
         if not given:
-            return {"field": field, "values": [], "rows": 0}
+            return None, []
         con.register("wanted", pa.table({"v": pa.array(given)}))
-        condition = f"c IN (SELECT {f'CAST(v AS {cast})' if cast else 'v'} FROM wanted)"
-    else:
-        if isinstance(value, (list, dict)) or value is None:
-            raise _refused(400, "bad-read", f"{op} compares with one value")
-        params = [_compared(value, kind, column)]
-        condition = f"c {COMPARISONS[op]} {f'CAST(? AS {cast})' if cast else '?'}"
+        return f"c IN (SELECT {f'CAST(v AS {cast})' if cast else 'v'} FROM wanted)", []
+    if isinstance(value, (list, dict)) or value is None:
+        raise _refused(400, "bad-read", f"{op} compares with one value")
+    return f"c {COMPARISONS[op]} {f'CAST(? AS {cast})' if cast else '?'}", [_compared(value, kind, column)]
+
+
+def _where(con, frame, field, where):
+    """The key values of the rows *where*'s one condition holds, each once,
+    in the order of their first row, and how many rows it holds."""
+    import pyarrow as pa
+
+    op = _where_op(where)
+    keys, key_kind = _key(frame, field)
+    compared, kind, column = _compared_column(frame, where)
+    if key_kind == "empty" or kind == "empty":
+        return {"field": field, "values": [], "rows": 0}
+    condition, params = _condition(con, where, op, kind, column)
+    if condition is None:
+        return {"field": field, "values": [], "rows": 0}
     con.register("t", pa.table({"k": keys, "c": compared, "p": pa.array(range(len(frame)), pa.int64())}))
     finite = " AND isfinite(k)" if _is_floating(keys.type) else ""
     held = f"FROM t WHERE {condition} AND k IS NOT NULL{finite}"
@@ -308,12 +351,9 @@ def _where(con, frame, field, where):
     return {"field": field, "values": found, "rows": rows}
 
 
-def _top(con, frame, field, top):
-    """The key values of the n rows with the largest or the smallest values
-    of *top*'s column, rows with no key left out, each once in that order,
-    and how many rows it ranked."""
-    import pyarrow as pa
-
+def _top_asked(top):
+    """The n and the order of *top*, ``{"column", "n", "order"}``, its shape
+    checked."""
     if not isinstance(top, dict) or set(top) - {"column", "n", "order"}:
         raise _refused(400, "bad-read", 'top is {"column", "n", "order"}')
     n = top.get("n")
@@ -322,13 +362,30 @@ def _top(con, frame, field, top):
     order = top.get("order", "largest")
     if order not in ORDERS:
         raise _refused(400, "bad-read", "top's order is largest or smallest")
-    keys, key_kind = _key(frame, field)
+    return n, order
+
+
+def _ranked_column(frame, top):
+    """The column of *frame* that *top* ranks by: its Arrow array, its kind
+    and its name. Refused 400 for one a selection cannot rank."""
     column = top.get("column")
     ranked = _arrow(_column(frame, column, "column"), column)
     kind = _kind(ranked.type)
     if kind is None:
         raise _refused(400, "not-comparable", f"The column {_shown(column)} holds values a selection cannot rank.",
                        {"column": column})
+    return ranked, kind, column
+
+
+def _top(con, frame, field, top):
+    """The key values of the n rows with the largest or the smallest values
+    of *top*'s column, rows with no key left out, each once in that order,
+    and how many rows it ranked."""
+    import pyarrow as pa
+
+    n, order = _top_asked(top)
+    keys, key_kind = _key(frame, field)
+    ranked, kind, column = _ranked_column(frame, top)
     if key_kind == "empty" or kind == "empty":
         return {"field": field, "values": [], "rows": 0}
     con.register("t", pa.table({"k": keys, "c": ranked, "p": pa.array(range(len(frame)), pa.int64())}))
@@ -338,10 +395,11 @@ def _top(con, frame, field, top):
     return {"field": field, "values": _keys(rows, field), "rows": len(rows)}
 
 
-def _values(con, frame, field, values):
-    """Which of *values* the key column holds, each as the column holds it,
-    in their order, those it does not hold (the first
-    :data:`MISSING_NAMED`, and how many), and how many rows hold them."""
+def _held_values(con, frame, field, values):
+    """Which of *values* the key column *field* holds: by each one's place in
+    *values*, the value as the column holds it; and whether any could be
+    held, the tables ``t`` (the key ``k`` and each row's position ``p``) and
+    ``wanted`` then registered."""
     import pyarrow as pa
 
     if not isinstance(values, list) or len(values) > MOST:
@@ -349,17 +407,24 @@ def _values(con, frame, field, values):
     keys, key_kind = _key(frame, field)
     asked = [(index, _key_value(value, key_kind)) for index, value in enumerate(values)]
     asked = [(index, value) for index, value in asked if value is not None]
-    held: dict = {}
-    rows = 0
-    if asked and key_kind != "empty":
-        con.register("t", pa.table({"k": keys}))
-        con.register("wanted", pa.table({
-            "i": pa.array([index for index, _value in asked], pa.int64()),
-            "v": pa.array([value for _index, value in asked]),
-        }))
-        held = dict(_fetch(con, "SELECT wanted.i, any_value(t.k) FROM wanted JOIN t ON t.k = wanted.v "
-                                "GROUP BY wanted.i", [], field))
-        rows = _fetch(con, "SELECT count(*) FROM t WHERE k IN (SELECT v FROM wanted)", [], field)[0][0]
+    if not asked or key_kind == "empty":
+        return {}, False
+    con.register("t", pa.table({"k": keys, "p": pa.array(range(len(frame)), pa.int64())}))
+    con.register("wanted", pa.table({
+        "i": pa.array([index for index, _value in asked], pa.int64()),
+        "v": pa.array([value for _index, value in asked]),
+    }))
+    held = dict(_fetch(con, "SELECT wanted.i, any_value(t.k) FROM wanted JOIN t ON t.k = wanted.v "
+                            "GROUP BY wanted.i", [], field))
+    return held, True
+
+
+def _values(con, frame, field, values):
+    """Which of *values* the key column holds, each as the column holds it,
+    in their order, those it does not hold (the first
+    :data:`MISSING_NAMED`, and how many), and how many rows hold them."""
+    held, asked = _held_values(con, frame, field, values)
+    rows = _fetch(con, "SELECT count(*) FROM t WHERE k IN (SELECT v FROM wanted)", [], field)[0][0] if asked else 0
     found = _keys([(held[index],) for index in range(len(values)) if index in held], field)
     missing = [value for index, value in enumerate(values) if index not in held]
     return {"field": field, "values": found, "missing": missing[:MISSING_NAMED], "missingCount": len(missing),
@@ -378,24 +443,177 @@ def _fetch(con, sql, params, name):
                                               f"{str(exc).splitlines()[0][:200]}", {"column": name}) from None
 
 
+# ── the rows themselves (``rows`` and ``at``) ────────────────────────────────
+
+def _positions(con, condition, params, name, rows) -> tuple[int, list]:
+    """How many rows of the table ``t`` *condition* holds, and the positions
+    of the first *rows* of them."""
+    count = _fetch(con, f"SELECT count(*) FROM t WHERE {condition}", params, name)[0][0]
+    found = _fetch(con, f"SELECT p FROM t WHERE {condition} ORDER BY p LIMIT {int(rows)}", params, name)
+    return count, [position for (position,) in found]
+
+
+def _rows_where(con, frame, where, rows) -> tuple[int, list]:
+    """How many rows *where*'s one condition holds, and the positions of the
+    first *rows* of them, as :func:`_where` reads the condition."""
+    import pyarrow as pa
+
+    op = _where_op(where)
+    compared, kind, column = _compared_column(frame, where)
+    if kind == "empty":
+        return 0, []
+    condition, params = _condition(con, where, op, kind, column)
+    if condition is None:
+        return 0, []
+    con.register("t", pa.table({"c": compared, "p": pa.array(range(len(frame)), pa.int64())}))
+    return _positions(con, condition, params, column, rows)
+
+
+def _rows_top(con, frame, top, rows) -> tuple[int, list]:
+    """How many rows *top* ranks, at most its n, and the positions of the
+    first *rows* of them in their rank, as :func:`_top` ranks them."""
+    import pyarrow as pa
+
+    n, order = _top_asked(top)
+    ranked, kind, column = _ranked_column(frame, top)
+    if kind == "empty":
+        return 0, []
+    con.register("t", pa.table({"c": ranked, "p": pa.array(range(len(frame)), pa.int64())}))
+    held = _fetch(con, "SELECT count(*) FROM t WHERE c IS NOT NULL", [], column)[0][0]
+    found = _fetch(con, f"SELECT p FROM t WHERE c IS NOT NULL ORDER BY c {ORDERS[order]}, p LIMIT ?",
+                   [min(n, rows)], column)
+    return min(n, held), [position for (position,) in found]
+
+
+def _cut(text: str) -> str:
+    return text if len(text) <= MAX_CELL_CHARS else text[:MAX_CELL_CHARS] + CUT
+
+
+def _cell(value, *, cut: bool):
+    """A cell as a row's answer holds it: null for a missing value, a finite
+    number, true or false, or a text; a geometry as its type, ``<Point>``;
+    bytes as how many; a time or any other value as its text. With *cut*, a
+    text past :data:`MAX_CELL_CHARS` is cut and ends with :data:`CUT`, and a
+    list or a dictionary is its JSON text, cut so; else they are kept whole,
+    their items as cells."""
+    import decimal
+
+    import numpy as np
+    import pandas as pd
+
+    if value is None or value is pd.NA or value is pd.NaT:
+        return None
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating, decimal.Decimal)):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return f"<{len(bytes(value))} bytes>"
+    geometry = getattr(value, "geom_type", None)
+    if isinstance(geometry, str):
+        return f"<{geometry}>"
+    if isinstance(value, dict):
+        kept = {str(key): _cell(item, cut=False) for key, item in value.items()}
+    elif isinstance(value, (list, tuple, np.ndarray)):
+        kept = [_cell(item, cut=False) for item in value]
+    else:
+        return _cut(str(value)) if cut else str(value)
+    return _cut(json.dumps(kept, ensure_ascii=False)) if cut else kept
+
+
+def _rows_at(frame, positions, *, cut: bool) -> list:
+    """The rows of *frame* at *positions*, in their order: each its position,
+    ``row``, and its cells by column, with *cut* those of its first
+    :data:`MAX_ROW_COLUMNS` columns, each read with its column's own type."""
+    names = [str(label) for label in frame.columns]
+    columns = range(min(len(names), MAX_ROW_COLUMNS) if cut else len(names))
+    return [{"row": int(position), "cells": {names[at]: _cell(frame.iat[int(position), at], cut=cut) for at in columns}}
+            for position in positions]
+
+
+def _rows_answer(frame, count: int, positions: list) -> dict:
+    """What a match with ``rows`` answers: *count*, the rows that match, and
+    the rows at *positions* (:func:`_rows_at`), as many as fit
+    :data:`MAX_ROWS_BYTES`, the rest by their positions alone."""
+    shown, not_shown, used = [], [], 0
+    for row in _rows_at(frame, positions, cut=True):
+        size = len(json.dumps(row, ensure_ascii=False).encode("utf-8"))
+        if not_shown or used + size > MAX_ROWS_BYTES:
+            not_shown.append(row["row"])
+            continue
+        used += size
+        shown.append(row)
+    answer: dict = {"count": count, "rows": shown}
+    if not_shown:
+        answer["notShown"] = not_shown
+    if len(frame.columns) > MAX_ROW_COLUMNS:
+        answer["columnsElided"] = len(frame.columns) - MAX_ROW_COLUMNS
+    return answer
+
+
+def _rows(con, frame, way: str, options: dict, rows: int) -> dict:
+    """The rows a match with ``rows`` answers, by *way*: ``{count, rows}``,
+    with ``notShown`` and ``columnsElided`` when some were left out, and for
+    ``values`` the ``missing`` ones, as :func:`_values` names them."""
+    if way == "where":
+        return _rows_answer(frame, *_rows_where(con, frame, options["where"], rows))
+    if way == "top":
+        return _rows_answer(frame, *_rows_top(con, frame, options["top"], rows))
+    field, values = options.get("field"), options["values"]
+    held, asked = _held_values(con, frame, field, values)
+    count, positions = _positions(con, "k IN (SELECT v FROM wanted)", [], field, rows) if asked else (0, [])
+    missing = [value for index, value in enumerate(values) if index not in held]
+    return {**_rows_answer(frame, count, positions), "missing": missing[:MISSING_NAMED],
+            "missingCount": len(missing)}
+
+
+def _row_of(value, options) -> dict:
+    """What a match with ``at`` answers: the row at that position, its cells
+    whole (:func:`_rows_at`), and how many rows the table holds. Refused 400
+    for a position that is no whole number from 0, and for one past the
+    table's end, with its count."""
+    if set(options) - {"at", "names"}:
+        raise _refused(400, "bad-read", "a read of one row names its position alone")
+    at = options["at"]
+    if isinstance(at, bool) or not isinstance(at, int) or at < 0:
+        raise _refused(400, "bad-read", "at is a row's position, a whole number from 0")
+    frame = _table(value)
+    if at >= len(frame):
+        raise _refused(400, "no-row", f"No row {at}: the table holds {len(frame):,} rows.", {"count": len(frame)})
+    return {"count": len(frame), **_rows_at(frame, [at], cut=False)[0]}
+
+
 def matched(value, options, folder) -> dict:
     """The answer of the read ``output.match`` of the stored table *value*,
     as *options* asks it: ``field``, the key column, and one of ``where``,
     ``top`` and ``values`` (the module's docstring). ``{field, values,
-    rows}``, and for ``values`` the ``missing`` ones too. DuckDB spills in
-    *folder*, the read's own."""
+    rows}``, and for ``values`` the ``missing`` ones too. With ``rows``, a
+    whole number from 1 to :data:`MAX_ROWS`, the rows themselves
+    (:func:`_rows`), ``field`` naming the column ``values`` reads; with
+    ``at`` alone, the one row at that position (:func:`_row_of`). DuckDB
+    spills in *folder*, the read's own."""
     from utk_curio.sandbox.reads import combine
 
     if not isinstance(options, dict):
         raise _refused(400, "bad-read", "a match is a mapping")
+    if "at" in options:
+        return _row_of(value, options)
     ways = [way for way in ("where", "top", "values") if way in options]
     # ``names`` is what a read in a child adds of the rasters it staged.
-    if len(ways) != 1 or set(options) - {"field", "where", "top", "values", "names"}:
+    if len(ways) != 1 or set(options) - {"field", "where", "top", "values", "rows", "names"}:
         raise _refused(400, "bad-read", "a match names its field and one of where, top and values")
+    rows = options.get("rows")
+    if rows is not None and (isinstance(rows, bool) or not isinstance(rows, int) or not 1 <= rows <= MAX_ROWS):
+        raise _refused(400, "bad-read", f"rows is a whole number from 1 to {MAX_ROWS}")
     frame = _table(value)
     field = options.get("field")
     con = combine.duckdb_for_a_read(folder)
     try:
+        if rows is not None:
+            return _rows(con, frame, ways[0], options, rows)
         if ways == ["where"]:
             return _where(con, frame, field, options["where"])
         if ways == ["top"]:

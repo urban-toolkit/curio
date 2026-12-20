@@ -26,6 +26,8 @@ from utk_curio.backend.app.agents.application.proposals import changes as agents
 from utk_curio.backend.app.agents.application.proposals import mint as agents_mint
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
+from utk_curio.backend.app.agents.application import output_pictures as agents_output_pictures
+from utk_curio.backend.app.agents.application import output_rows as agents_output_rows
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.application import view_pictures as agents_view_pictures
 from utk_curio.backend.app.agents.domain import agent_text
@@ -642,6 +644,16 @@ def _execute_tool_request(
                 # before the call ran (view_pictures.ask), or the text a model
                 # that takes no pictures gets instead.
                 status, text = agents_view_pictures.see(user_key, project_id, loop_ctx, minted)
+            elif tool_id == agents_view_pictures.OUTPUT_TOOL:
+                # A picture of an image a node made, drawn on the server, as
+                # view_pictures.ask readied it, or the file's details instead.
+                status, text = agents_output_pictures.see(user_key, project_id, loop_ctx, minted)
+            elif tool_id == agents_output_rows.TOOL and agents_output_rows.asks_rows(req.get("params") or {}):
+                # Rows of a node's output by a condition; a call that names
+                # none reads the output's summary, as the read tools below.
+                status, text = agents_output_rows.execute(user_key, project_id, loop_ctx, req.get("params") or {})
+                if status == "refused":
+                    text = ParamRefusal(text)
             elif contract.effect == "mutate":
                 # What its mint can change, read before it runs: one that
                 # raises answers with its failure only when none of it moved.

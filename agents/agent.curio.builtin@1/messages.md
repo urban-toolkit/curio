@@ -2397,7 +2397,7 @@ no picture: the asker's tab could not draw the view
 
 ## view-picture.replaced
 
-[this picture was left out: a later result of this turn holds a newer picture of the same view]
+[this picture was left out: a later result of this turn holds a newer picture of the same view or the same file]
 
 ## view-picture.seen-in-an-earlier-turn
 
@@ -2458,3 +2458,180 @@ no file: no one is known to have asked for this turn, and a file is read only as
 ## cell-file.not-read
 
 no file: {why}
+
+## output-picture.row-invalid
+
+row must be a whole number from 0: the position of one row of the output, as node.output.read gives each row it lists
+
+## output-picture.no-row-given
+
+row names the row whose file to see: a whole number from 0, the position node.output.read gives each row it lists
+
+## output-picture.index-invalid
+
+index must be a whole number from 0, naming one item of a cell that holds a list
+
+## output-picture.at-invalid
+
+at must be a number of seconds from 0, naming a frame of a video; leave it out for the frame its poster shows
+
+## output-picture.name-not-text
+
+column must be the name of one column of the output, as text
+
+## output-picture.part-invalid
+
+part must be a whole number from 0, naming one part of an output of several
+
+## output-picture.which-part
+
+node {node_id}'s output has {count} parts: name the one to see with part, from 0
+
+## output-picture.no-part
+
+node {node_id}'s output has {count} parts, counted from 0, so it has no part {part}
+
+## output-picture.browser-only
+
+no picture: node {node_id} runs only in a browser, so the server holds none of its output
+
+## output-picture.no-output
+
+no picture: node {node_id} has no output on the server yet; it has one once it runs
+
+## output-picture.not-a-table
+
+no picture: that output is no table and no raster, so it names no file
+
+## output-picture.no-row
+
+no picture: the output has {count} rows, counted from 0, so it has no row {row}
+
+## output-picture.no-column
+
+no picture: the output has no column {column}. Its columns are {columns}
+
+## output-picture.which-column
+
+no picture: row {row} names {count} files, in {columns}; name the one to see with column
+
+## output-picture.no-file
+
+no picture: no cell of row {row} holds a collection's media link; name the column whose file to see with column
+
+## output-picture.no-list
+
+no picture: the cell holds no list, so it takes no index; leave index out
+
+## output-picture.no-item
+
+no picture: the cell's list holds {count} items, counted from 0, so it has no item {index}
+
+## output-picture.too-large
+
+no picture: row {row} of the output holds more than {bytes} bytes, more than a read takes
+
+## output-picture.not-drawn
+
+no picture: {why}
+
+## output-picture.taken
+
+the server drew {what} from {whose}, {width} × {height} pixels, and the picture comes with this result
+
+## output-picture.not-sent
+
+no picture was sent: the model's server refused a request that carried a picture, so the rest of this turn sends none. The server drew {what}, {width} × {height} pixels, and the asker's chat shows it
+
+## output-picture.text-instead
+
+this model takes no pictures, so no picture was sent. What {what} says of itself:
+{details}
+
+## output-picture.withheld-read-instead
+
+not run: no picture can be sent in this turn, since the model's server refused a request that carried one. These reads tell of the output without a picture: {tools}
+
+## output-picture.a-rows-file
+
+row {row}'s file in {column}
+
+## output-picture.a-rows-item
+
+item {index} of row {row}'s {column}
+
+## output-picture.at-a-time
+
+{file}, its frame at {at} seconds
+
+## output-picture.the-raster
+
+the raster node {node_id} returned
+
+## output-picture.own-results
+
+the asker's own results
+
+## output-picture.saved-output
+
+the dataflow's saved output
+
+## output-picture.seen-in-an-earlier-turn
+
+[This turn saw a picture of a file node {node_id}'s output names. A picture stays in the turn that saw it: call node.output.picture again to see it now.]
+
+## output-rows.one-way
+
+give at most one of where, top, values and selected; with none of them, node.output.read gives the output's kind, columns and first rows
+
+## output-rows.where-invalid
+
+where is {"column": a column of the output, "op": one of =, !=, <, <=, >, >= and in, "value": a number, a text, or true or false, and for in a list of at most {most} of them}, such as {"column": "height_m", "op": ">", "value": 200}
+
+## output-rows.top-invalid
+
+top is {"column": a column of the output, "n": a whole number from 1 to {most}, "order": "largest" or "smallest", largest when left out}, such as {"column": "height_m", "n": 20}
+
+## output-rows.values-invalid
+
+values must list the values to find, at most {most} of them, each a number or a text of at most {chars} characters, such as [1142, 1207]
+
+## output-rows.values-column
+
+values are found in one column: name it with column, such as "building_id"
+
+## output-rows.selected-invalid
+
+selected must be true: it reads the rows an agent selected in one view of the node, named by view when the node has several
+
+## output-rows.name-not-text
+
+{name} must be text
+
+## output-rows.part-invalid
+
+part must be a whole number from 0, naming one part of an output of several
+
+## output-rows.which-part
+
+node {node_id}'s output has {count} parts: name the one to read with part, from 0
+
+## output-rows.no-part
+
+node {node_id}'s output has {count} parts, counted from 0, so it has no part {part}
+
+## output-rows.no-selection
+
+no agent has selected rows in {view}: node.read lists each view's selection by its count
+
+## output-rows.not-on-the-server
+
+the rows of {view} are not on the server: its document loads them in the browser
+
+## output-rows.refused
+
+{words}
+
+## output-rows.too-large
+
+the rows asked hold more than {bytes} bytes, more than a read takes: ask for fewer

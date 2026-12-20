@@ -170,16 +170,17 @@ def answer_turn_picture(project_id: str, attachment_id: str, ask_id: str, reques
 @require_auth
 def read_turn_picture(project_id: str, attachment_id: str, picture_id: str):
     """A picture a turn of the attachment's chat saw, as the asker's tab sent
-    it, for whoever asked for it alone (403 for anyone else, 404 once it is
-    no longer kept), served ``nosniff`` and never cached."""
+    it or the server drew it, a PNG or a JPEG, for whoever asked for it
+    alone (403 for anyone else, 404 once it is no longer kept), served
+    ``nosniff`` and never cached."""
     try:
         flow = _dataflow(project_id, make=False)
-        data = agents_services.picture_png(flow.key, flow.project_id, attachment_id, picture_id)
+        data, media_type = agents_services.picture_kept(flow.key, flow.project_id, attachment_id, picture_id)
     except projects_repo.NotFoundError:
         return _error("project not found", 404)
     except AgentServiceError as exc:
         return _svc_error(exc)
-    return Response(data, mimetype="image/png",
+    return Response(data, mimetype=media_type,
                     headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 

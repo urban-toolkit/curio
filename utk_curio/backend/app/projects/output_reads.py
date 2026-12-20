@@ -223,3 +223,40 @@ def output_match(read: OutputRead, match: dict, *, account: Optional[str]) -> di
         return body
     said = body if isinstance(body, dict) else {}
     raise MatchRefused(response.status_code, said.get("error"), str(said.get("message") or ""), said.get("meta"))
+
+
+def output_rows(read: OutputRead, match: dict, max_bytes: int, *, account: Optional[str]) -> dict:
+    """The rows of the stored table *read* names that *match* names, as the
+    sandbox's ``/output-match`` answers them (``sandbox/reads/matches.py``):
+    with ``rows``, how many match and the first of them, each with its
+    position, ``{count, rows}``; with ``at``, the one row at a position,
+    ``{count, row, cells}``. Read for *account* (:func:`reader_account`), as
+    :func:`output_match` reads; raises :class:`OutputTooLarge` once its
+    answer holds more than *max_bytes*, and :class:`MatchRefused` with the
+    sandbox's words when it refuses."""
+    from utk_curio.backend.app.api.routes import SANDBOX_GET_TIMEOUT
+
+    params = {"fileName": read.file_name, "sessionId": read.session}
+    if read.saved_path:
+        params["savedPath"] = read.saved_path
+    response = sandbox_request(
+        "post", "/output-match", label="/output-match rows", timeout=SANDBOX_GET_TIMEOUT, params=params,
+        json={"match": match}, stream=True, account=account, owners=read.owners,
+    )
+    try:
+        chunks, total = [], 0
+        for chunk in response.iter_content(chunk_size=32_768):
+            total += len(chunk or b"")
+            if total > max_bytes:
+                raise OutputTooLarge(read.file_name)
+            chunks.append(chunk or b"")
+    finally:
+        response.close()
+    try:
+        body = json.loads(b"".join(chunks).decode("utf-8", "replace"))
+    except ValueError:
+        body = None
+    if response.ok and isinstance(body, dict):
+        return body
+    said = body if isinstance(body, dict) else {}
+    raise MatchRefused(response.status_code, said.get("error"), str(said.get("message") or ""), said.get("meta"))

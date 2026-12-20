@@ -1,5 +1,7 @@
 """A picture of a chart or a map an agent sees (``view.picture``): its bounds,
-and what a PNG's signature and header say of one, read without decoding it.
+and what a PNG's signature and header say of one, read without decoding it;
+and the bounds of a picture of an image a node made (``node.output.picture``,
+:data:`OUTPUT_TOOL`), which the server draws as a JPEG.
 
 The asker's tab draws the view with the view's own code and sends the PNG;
 no server draws a chart or a map. The tab scales it to at most
@@ -13,6 +15,7 @@ tab gives for drawing none (:data:`DECLINES`) from one file
 
 from __future__ import annotations
 
+import json
 import re
 import struct
 import zlib
@@ -69,10 +72,34 @@ def view_key(node_id: str, view: str | None) -> str:
     return f"{node_id}#{view}" if view else node_id
 
 
-def seen_line(node_id) -> str:
+def seen_line(node_id, tool: str | None = None) -> str:
     """The line a request holds in place of a picture of a view of *node_id*
-    that an earlier turn saw (``sessions``)."""
+    that an earlier turn saw (``sessions``), or with *tool*
+    :data:`OUTPUT_TOOL` of a file its output names."""
+    if tool == OUTPUT_TOOL:
+        return agent_text.message("output-picture.seen-in-an-earlier-turn", node_id=repr(node_id))
     return agent_text.message("view-picture.seen-in-an-earlier-turn", node_id=repr(node_id))
+
+
+# ── an image a node made (``node.output.picture``) ──────────────────────────
+
+#: The tool that sees a picture of a file a node's output names, or of a
+#: raster it returned, drawn on the server.
+OUTPUT_TOOL = "node.output.picture"
+#: A picture the server draws is a JPEG.
+JPEG_TYPE = "image/jpeg"
+#: The most cells and the longest side of a raster output the tool draws,
+#: as the canvas loads one (``src/utils/raster/rasterLoad.ts``).
+RASTER_MAX_CELLS = 4096 * 4096
+RASTER_MAX_SIDE = 8192
+
+
+def output_key(node_id: str, part: int, row: int | None, column: str | None, index: int | None) -> str:
+    """The file a picture of an output shows, as a turn keeps only the latest
+    picture of each: the node, the part of its output, and for a table the
+    row, the column and the item of a list; a time of a video is not part of
+    it, so a later frame of a row's video replaces an earlier one."""
+    return json.dumps(["output", node_id, part, row, column, index], ensure_ascii=False)
 
 
 #: The number a picture trial's picture shows, which a model that sees

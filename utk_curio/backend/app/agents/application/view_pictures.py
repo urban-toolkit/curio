@@ -40,6 +40,7 @@ from typing import Callable, Optional
 
 from utk_curio.backend.app.agents.application import delegation as agents_delegation
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
+from utk_curio.backend.app.agents.application import output_pictures as agents_output_pictures
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
@@ -52,6 +53,9 @@ from utk_curio.backend.app.collaboration import dataflow_docs, room_state
 
 #: The tool that sees a picture of a chart or a map.
 TOOL = pictures.TOOL
+#: The tool that sees a picture of an image a node made, drawn on the
+#: server (``output_pictures.py``); its pictures count with this tool's.
+OUTPUT_TOOL = pictures.OUTPUT_TOOL
 #: The turn's event that asks a tab of the asker's for a picture:
 #: ``{requestId, nodeId, view, askedBy}``, its bytes never.
 EVENT = "picture_asked"
@@ -161,7 +165,12 @@ def ask(user_key: str, project_id: str, loop_ctx: dict, req: dict, config) -> Op
     kept on *loop_ctx* for :func:`see`: wait for the tab's answer, or answer
     at once, as for a model that takes no pictures, with no tab of the
     asker's open, past the turn's pictures, or once they are withheld. Only
-    a granted call of the tool asks."""
+    a granted call of the tool asks. A granted call of
+    ``node.output.picture`` (:data:`OUTPUT_TOOL`) asks no tab: what it does
+    is decided here too, the picture trial among it (``output_pictures.ready``)."""
+    if req.get("tool") == OUTPUT_TOOL and OUTPUT_TOOL in (loop_ctx.get("granted") or ()):
+        agents_output_pictures.ready(user_key, project_id, loop_ctx, req, config)
+        return None
     if req.get("tool") != TOOL or TOOL not in (loop_ctx.get("granted") or ()):
         return None
     try:
@@ -400,14 +409,16 @@ def _read_up_to(read: Callable[[int], bytes], limit: int) -> bytes:
     return b"".join(chunks)
 
 
-def picture_png(user_key: str, project_id: str, attachment_id: str, picture_id: str) -> bytes:
-    """The PNG of a picture a turn of *attachment_id*'s chat saw, for its
-    asker alone, as the request names them (``in_the_room.asker``): 404 for
-    a picture no longer kept, 403 for anyone else."""
+def picture_kept(user_key: str, project_id: str, attachment_id: str, picture_id: str) -> tuple[bytes, str]:
+    """The bytes and the media type of a picture a turn of *attachment_id*'s
+    chat saw, the PNG a tab drew or the JPEG the server drew
+    (``output_pictures``), for its asker alone, as the request names them
+    (``in_the_room.asker``): 404 for a picture no longer kept, 403 for
+    anyone else."""
     who = agents_room.asker()
     try:
-        return picture_store.read(user_key, project_id, picture_id, attachment_id=attachment_id,
-                                  account=(who.asked_by or {}).get("account"), sign_in=who.sign_in)
+        return picture_store.read_kept(user_key, project_id, picture_id, attachment_id=attachment_id,
+                                       account=(who.asked_by or {}).get("account"), sign_in=who.sign_in)
     except picture_store.NotKept:
         raise AgentServiceError("no such picture is kept", 404) from None
     except picture_store.NotYours:

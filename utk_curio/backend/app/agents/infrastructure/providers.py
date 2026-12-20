@@ -573,8 +573,9 @@ class Signature:
 
 @dataclass(frozen=True)
 class Picture:
-    """A picture a message shows the model (``view.picture``): a PNG's bytes,
-    as a tab of the asker's drew them. A message holds its pictures as its
+    """A picture a message shows the model: a PNG's bytes, as a tab of the
+    asker's drew them (``view.picture``), or a JPEG's, as the server drew
+    them (``node.output.picture``), of *media_type*. A message holds its pictures as its
     ``pictures``, and each provider places them as it takes one
     (:func:`_anthropic_messages`, :func:`_gemini_contents`,
     :func:`_openai_messages`). No text the model reads, so the scrubber of a

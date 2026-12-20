@@ -807,6 +807,29 @@ def picture(service, found: Located, *, at: float | None = None, max_side: int, 
     return drawn
 
 
+def details(service, found: Located) -> dict:
+    """What *found*'s file says of itself, as an add of its collection reads
+    it (the read ``collection.probe``, ``index_collection.described``): an
+    image's size, time and place, a video's or a recording's duration and
+    time, a raster's size, bands and coordinate system. The read is made for
+    the account its picture is (:func:`_drawn_for`), from the file it takes
+    open (:func:`_held_source`), and a file that is not on this machine is
+    refused, nothing fetched (:func:`on_this_machine`). A file whose details
+    could not be read has why instead, as ``probe_error``."""
+    from utk_curio.backend.app.discovery.application import index_collection
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+
+    on_this_machine(found)
+    try:
+        with _held_source(found) as source:
+            (said,) = index_collection.described([source], [found.row.kind], account=_drawn_for(service, found))
+    except SandboxTransportError:
+        raise DrawingUnavailable(f"{found.row.relpath} cannot be read now: the sandbox did not answer") from None
+    if isinstance(said, dict):
+        return said
+    return {"probe_error": str(said) if isinstance(said, Exception) else "its details could not be read"}
+
+
 def _drawn_by(found: Located, read: str, options: dict, *, account, copy: str, max_bytes: int) -> bytes:
     """The picture of *found*'s file, a JPEG, which the read *read* draws
     with *options* (``reads.read``) from the file it takes open

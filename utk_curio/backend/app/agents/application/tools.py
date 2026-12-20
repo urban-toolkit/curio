@@ -499,13 +499,47 @@ REGISTRY: dict[str, ToolContract] = {
         parameter_schema=lambda say: _object({"values": _values_map(say("values"), depth=2)}, "values"),
     ),
     # Consumer: the View Analyst. What a node made, as the canvas of the
-    # person the run asks for shows it (``node_outputs.py``).
+    # person the run asks for shows it (``node_outputs.py``), or its rows by
+    # a condition (``output_rows.py``).
     "node.output.read": ToolContract(
         id="node.output.read",
         contract_version="1",
         effect="read",
         label="Read a node's output",
-        parameter_schema=lambda say: _object({"nodeId": _node_id(say)}),
+        parameter_schema=lambda say: _object({
+            "nodeId": _node_id(say),
+            "where": {**_object({
+                "column": {"type": "string"},
+                "op": {"type": "string", "enum": ["=", "!=", "<", "<=", ">", ">=", "in"]},
+                "value": _json_value(),
+            }, "column", "op", "value"), "description": say("where")},
+            "top": {**_object({
+                "column": {"type": "string"},
+                "n": {"type": "integer"},
+                "order": {"type": "string", "enum": ["largest", "smallest"]},
+            }, "column", "n"), "description": say("top")},
+            "values": {"type": "array", "items": _json_value(), "description": say("values")},
+            "column": _text(say("column")),
+            "selected": {"type": "boolean", "description": say("selected")},
+            "view": _text(say("view")),
+            "part": {"type": "integer", "description": say("part")},
+        }),
+    ),
+    # Consumer: the View Analyst. A picture of a file a node's output names,
+    # or of a raster it returned, drawn on the server (``output_pictures.py``).
+    "node.output.picture": ToolContract(
+        id="node.output.picture",
+        contract_version="1",
+        effect="read",
+        label="See an image a node made",
+        parameter_schema=lambda say: _object({
+            "nodeId": _node_id(say),
+            "row": {"type": "integer", "description": say("row")},
+            "column": _text(say("column")),
+            "index": {"type": "integer", "description": say("index")},
+            "at": {"type": "number", "description": say("at")},
+            "part": {"type": "integer", "description": say("part")},
+        }),
     ),
     # Consumer: the View Analyst. Rows of a chart or a map selected for
     # everyone in the dataflow, as the agent's change (``proposals/view_selects.py``).
@@ -1855,7 +1889,9 @@ def _execute_dashboard_try(spec: dict, params: dict, user_key: str, project_id: 
 def _execute_node_output_read(spec: dict, target: dict | None, params: dict, user_key: str,
                               project_id: str, reader) -> tuple[str, str]:
     """``node.output.read``: its node's id checked against the dataflow, then
-    what the node made, as its asker's canvas shows it (``node_outputs.read``)."""
+    what the node made, as its asker's canvas shows it (``node_outputs.read``).
+    A call that names rows by a condition is the tool round's
+    (``output_rows.execute``)."""
     node_id = _resolve_node_id(target, params)
     if not node_id:
         return "error", agent_text.message("tools.no-node-id")
