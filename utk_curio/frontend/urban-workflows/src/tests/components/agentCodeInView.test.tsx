@@ -7,7 +7,9 @@
  * while the agent wrote, stays. The notebook view's cells turn the same way.
  * The node's lock chip shows the agent's glyph in its tint, and says on hover
  * who is editing and who asked; a person's holds the initials of their chip in
- * the dock, and a tab of the shared guest account's names it by its number.
+ * the dock, and a tab of the shared guest account's names it by its number. An
+ * agent selecting in a view holds no lock, and the same chip says it is
+ * selecting, in every tab; one pinning a node holds it and says it is pinning.
  * Each of the agent's messages shows as the page handles it:
  * the chip shows while the node shows the agent's code even when a busy page
  * handles the agent's lock, its states and its unlock back to back.
@@ -259,32 +261,49 @@ const NODE_BUILDER = {
   },
 };
 
-type Writes = "code" | "spec" | "widgets" | "settings";
+/** The View Analyst as the server names it, asked by Ana. */
+const VIEW_ANALYST = {
+  user_id: null,
+  username: null,
+  name: "View Analyst",
+  participant_id: "agent-5c1e",
+  agent: {
+    attachmentId: "att-view-analyst",
+    coord: "agent.curio.view-analyst@1",
+    category: "view",
+    askedBy: { account: "ana", name: "Ana" },
+  },
+};
 
-/** The Node Builder's lock: the room's soft lock, named after it, with
- *  `agent` and what it `writes`. */
-function agentLock(writes: Writes) {
-  return { ...NODE_BUILDER, since: 1, writes };
+type Writes = "code" | "spec" | "widgets" | "settings" | "pins" | "selection";
+type AgentUser = typeof NODE_BUILDER;
+
+/** The Node Builder's lock, or *user*'s: the room's soft lock, named after
+ *  it, with `agent` and what it `writes`. */
+function agentLock(writes: Writes, user: AgentUser = NODE_BUILDER) {
+  return { ...user, since: 1, writes };
 }
 
 /** The Node Builder's peer in the dataflow's doc, as the server runs it. */
 let agentPeer: awarenessProtocol.Awareness | null = null;
 
-/** The doc's message that carries the Node Builder's awareness state: it is
- *  writing *editing*, a node or the nodes one action writes at once, *writes*
- *  there, or nothing (null). */
-function agentState(editing: string | string[] | null, writes: Writes | null = null) {
+/** The doc's message that carries the Node Builder's awareness state, or
+ *  *user*'s: it is writing *editing*, a node or the nodes one action writes
+ *  at once, *writes* there, or nothing (null). */
+function agentState(editing: string | string[] | null, writes: Writes | null = null, user: AgentUser = NODE_BUILDER) {
   agentPeer = agentPeer ?? new awarenessProtocol.Awareness(new Y.Doc());
-  agentPeer.setLocalState({ user: NODE_BUILDER, skills: ["node-functions"], editing, writes });
+  agentPeer.setLocalState({ user, skills: ["node-functions"], editing, writes });
   const encoder = encoding.createEncoder();
   encoding.writeVarUint(encoder, 1);
   encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(agentPeer, [agentPeer.clientID]));
   return { projectId: "project-1", message: encoding.toUint8Array(encoder) };
 }
 
-/** The server sends the Node Builder's awareness state (`agentState`). */
-function agentWrites(socket: FakeSocket, editing: string | string[] | null, writes: Writes | null = null) {
-  fire(socket, DOC_EVENT, agentState(editing, writes));
+/** The server sends the Node Builder's awareness state, or *user*'s (`agentState`). */
+function agentWrites(
+  socket: FakeSocket, editing: string | string[] | null, writes: Writes | null = null, user: AgentUser = NODE_BUILDER,
+) {
+  fire(socket, DOC_EVENT, agentState(editing, writes, user));
 }
 
 const DATA: WidgetDef = { name: "data", type: "dataset", label: "Data", default: "" };
@@ -799,6 +818,71 @@ describe("the node's lock chip", () => {
       "Editing: Cara Mendes", "CM",
     ]);
   });
+
+  test("an agent selecting in a view holds no lock, and its chip on the view says it is selecting, turning no tab", async () => {
+    const restore = setTooltipTimings({ show: 0 });
+    try {
+      const { socket } = await inTheRoom(<><TooltipLayer /><Node data={CHART} /></>);
+      const before = tabShown("chart");
+      expect(lockChip("chart")).toBeNull();
+
+      // Its state alone names the view's node: no node_locked comes.
+      agentWrites(socket, "chart", "selection", VIEW_ANALYST);
+
+      const chip = lockChip("chart");
+      expect(chip).not.toBeNull();
+      expect(chip!.getAttribute("data-tooltip")).toBe("Selecting: View Analyst (asked by Ana)");
+      // The View Analyst's category glyph, in the view category's tint.
+      expect(chip!.querySelector('svg[data-icon="chart-simple"]')).not.toBeNull();
+      expect(chip!.className).toContain("tint_view");
+      expect(chip!.textContent).toBe("");
+      expect(tabShown("chart")).toBe(before);
+      await userEvent.hover(chip!);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(/^Selecting: View Analyst \(asked by Ana\)$/);
+
+      agentWrites(socket, null, null, VIEW_ANALYST);
+      expect(lockChip("chart")).toBeNull();
+      expect(tabShown("chart")).toBe(before);
+    } finally {
+      restore();
+    }
+  });
+
+  test("the asker's own tab shows the chip of the agent selecting for them", async () => {
+    // This tab is Ben's: the View Analyst selects because he asked.
+    const askedByBen = { ...VIEW_ANALYST, agent: { ...VIEW_ANALYST.agent, askedBy: { account: "ben", name: "Ben" } } };
+    const { socket } = await inTheRoom(<Node data={CHART} />);
+
+    agentWrites(socket, "chart", "selection", askedByBen);
+
+    expect(lockChip("chart")?.getAttribute("data-tooltip")).toBe("Selecting: View Analyst (asked by Ben)");
+  });
+
+  test("an agent pinning a node holds its lock, and its chip says it is pinning, turning no tab", async () => {
+    const { socket } = await inTheRoom(<Node data={CHART} />);
+    const before = tabShown("chart");
+
+    fire(socket, "node_locked", { nodeId: "chart", lock: agentLock("pins", VIEW_ANALYST) });
+    agentWrites(socket, "chart", "pins", VIEW_ANALYST);
+
+    const chip = lockChip("chart");
+    expect(chip?.getAttribute("data-tooltip")).toBe("Pinning: View Analyst (asked by Ana)");
+    expect(chip!.className).toContain("tint_view");
+    expect(tabShown("chart")).toBe(before);
+
+    agentWrites(socket, null, null, VIEW_ANALYST);
+    fire(socket, "node_unlocked", { nodeId: "chart" });
+    expect(lockChip("chart")).toBeNull();
+  });
+
+  test("a person's lock on the view keeps its chip while an agent selects there", async () => {
+    // Ana has the chart open: a selection waits for nobody, and her chip stays.
+    const { socket } = await inTheRoom(<Node data={CHART} />, { locks: { chart: ANAS_LOCK } });
+
+    agentWrites(socket, "chart", "selection", VIEW_ANALYST);
+
+    expect(lockChip("chart")?.getAttribute("data-tooltip")).toBe("Editing: Ana");
+  });
 });
 
 describe("on a canvas no doc binds, from a run's change events", () => {
@@ -841,6 +925,31 @@ describe("on a canvas no doc binds, from a run's change events", () => {
     });
     expect(tabShown("guests-loader")).toBe("widgets");
     expect(paneShown("guests-loader").querySelector("[data-widget-controls]")).not.toBeNull();
+  });
+
+  test("an agent's selection shows its chip on the view from the moment it lands, for the second the room's tabs see it", async () => {
+    const GUESTS_CHART = { ...CHART, nodeId: "guests-chart" };
+    render(<CollaborationProvider><Node data={GUESTS_CHART} /></CollaborationProvider>);
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    const before = tabShown("guests-chart");
+    jest.useFakeTimers();
+
+    act(() => {
+      bridgeLandedChangeEvent("change", {
+        changeId: "change-2",
+        attachmentId: "att-view-analyst",
+        tool: "view.select",
+        canvas: { kind: "node-selection-applied", nodeId: "guests-chart", view: "*", changeId: "change-2" },
+        writing: { user: VIEW_ANALYST, editing: "guests-chart", writes: "selection" },
+      });
+    });
+    expect(lockChip("guests-chart")?.getAttribute("data-tooltip")).toBe("Selecting: View Analyst (asked by Ana)");
+    expect(tabShown("guests-chart")).toBe(before);
+
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(lockChip("guests-chart")).toBeNull();
   });
 
   test("a canvas the doc binds takes what agents write from the doc's awareness alone", async () => {

@@ -1,0 +1,464 @@
+"""``dashboard.try``: the View Analyst tries the dashboard's controls as a visitor of its page does.
+
+alice's dashboard pins Grid, a Python node whose code reads its own Period,
+and the chart Grid feeds. A try runs it with the values the agent picks as a
+viewer's run that keeps nothing (``runs/viewer.py``, ``Try``) and reads what
+the chart draws, as ``node.output.read`` describes an output. The sandbox is
+a fake: a node's run answers an artifact named after the node and its turn,
+and a read of an output's first rows answers a row naming the output and the
+session it was read under.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
+
+CODE = "curio.builtin/python-computation"
+CHART = "curio.builtin/vis-vega"
+AUTARK = "curio.builtin/autk-grammar"
+BOB_TOKEN = "bob-token-for-dashboard-tries"
+VISITOR_A = "dashboard-try-visitor-a"
+VISITOR_B = "dashboard-try-visitor-b"
+MONTH = {"grid": {"period": "Month"}}
+
+
+def _period() -> dict:
+    return {
+        "name": "period", "type": "choice", "label": "Period", "default": "Date",
+        "options": {"choices": ["Date", "Month", "Year"], "display": "radio"},
+    }
+
+
+def _nodes(grid_code: str = "return [!! period !!]") -> list:
+    """Grid, pinned with its Period and a Note, a text no viewer changes,
+    feeds the pinned chart."""
+    return [
+        {"id": "grid", "type": CODE, "content": f"# node grid\n{grid_code}", "dashboardPinned": True,
+         "metadata": {"widgets": [_period(), {"name": "note", "type": "text", "label": "Note", "default": ""}]}},
+        {"id": "chart", "type": CHART, "content": "{}", "dashboardPinned": True},
+    ]
+
+
+EDGES = [{"id": "grid-chart", "source": "grid", "target": "chart"}]
+
+
+class _Reply:
+    status_code = 200
+    ok = True
+    text = ""
+    headers = {"Content-Type": "application/json"}
+
+    def __init__(self, payload):
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+    def iter_content(self, chunk_size=1):
+        yield json.dumps(self._payload).encode("utf-8")
+
+    def close(self):
+        pass
+
+
+class _Sandbox:
+    """Runs a node as an artifact named after it and its turn, holding the
+    nodes in *hold* until released; forgets the sessions it is asked to; and
+    answers a read of an output's first rows with a row naming the output
+    and the session it was read under."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.runs, self.reads, self.forgotten = [], [], []
+        self.made = {}
+        self.hold = set()
+        self.gate = threading.Event()
+
+    def run(self, method, path, **kwargs):
+        body = json.loads(kwargs["data"])
+        node = body["code"].split("# node ", 1)[1].split("\n", 1)[0]
+        if node in self.hold:
+            assert self.gate.wait(timeout=30), "the test never released the gate"
+        with self.lock:
+            self.runs.append((node, body))
+            made = f"art-{node}-{len(self.runs)}"
+            self.made[body["session_id"]] = made
+        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
+
+    def sessions(self, method, path, **kwargs):
+        named = json.loads(kwargs["data"])["sessionIds"]
+        if path.endswith("/forget"):
+            with self.lock:
+                self.forgotten.extend(named)
+            return _Reply({"forgotten": len(named)})
+        return _Reply({"sessions": {s: {"bytes": 10, "ids": [self.made.get(s, "")]} for s in named}})
+
+    def read(self, method, path, *, label, timeout, **kwargs):
+        params = dict(kwargs["params"])
+        with self.lock:
+            self.reads.append({**params, "account": kwargs.get("account")})
+        return _Reply({
+            "dataType": "dataframe", "totalRows": 1,
+            "data": {"made": [params["fileName"]], "session": [params["sessionId"]]},
+        })
+
+    def session_of(self, node: str) -> str:
+        """The session the last run of *node* was given."""
+        return [body["session_id"] for name, body in self.runs if name == node][-1]
+
+
+@pytest.fixture()
+def sandbox(monkeypatch):
+    from utk_curio.backend import config
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.app.projects import output_reads
+    from utk_curio.backend.app.runs import jobs, kept, viewer
+
+    monkeypatch.setattr(config, "CURIO_DEFAULT_SAVE_NODE_OUTPUT", False)
+    jobs.REGISTRY.reset()
+    viewer.reset()
+    fake = _Sandbox()
+    monkeypatch.setattr(node_exec, "sandbox_request", fake.run)
+    monkeypatch.setattr(kept, "sandbox_request", fake.sessions)
+    monkeypatch.setattr(output_reads, "sandbox_request", fake.read)
+    yield fake
+    fake.gate.set()
+
+
+@pytest.fixture()
+def saved(monkeypatch):
+    """The dashboard's saved outputs, as a load lists those it can read:
+    Grid's."""
+    from utk_curio.backend.app.projects import storage
+    from utk_curio.backend.app.projects.schemas import OutputRef
+    from utk_curio.backend.app.runs import viewer
+
+    refs = [OutputRef(node_id="grid", filename="saved-grid", data_type="str")]
+    monkeypatch.setattr(
+        viewer, "_saved_state", lambda user_key, project_id: (storage.read_spec(user_key, project_id), list(refs)),
+    )
+    return refs
+
+
+def _dataflow(client, token, name, nodes, edges=EDGES) -> str:
+    resp = client.post("/api/projects", data=json.dumps({
+        "name": name,
+        "spec": {"dataflow": {"name": name, "nodes": list(nodes), "edges": list(edges)}},
+        "outputs": [],
+    }), headers=auth_headers(token))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    return resp.get_json()["id"]
+
+
+@pytest.fixture()
+def alices(client, db, user_and_token, tmp_curio, sandbox, saved):
+    """alice's dashboard, with bob invited to edit it."""
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.app.users.models import User, UserSession
+
+    alice, token = user_and_token
+    bob = User(username="bob", name="Bob", email="bob@test.com")
+    db.session.add(bob)
+    db.session.flush()
+    db.session.add(UserSession(user_id=bob.id, token=BOB_TOKEN))
+    db.session.commit()
+    project_id = _dataflow(client, token, "Shade dashboard", _nodes())
+    access.add_editor(alice, project_id, "bob")
+    return SimpleNamespace(id=project_id, key=str(alice.id), alice=alice, token=token, bob=bob)
+
+
+def _ask(app, owner_key, project_id, user, token, params) -> tuple[str, str]:
+    """dashboard.try of *project_id* with *params*, asked by *user* in a
+    request signed in as *token*, as a chat turn's job asks it."""
+    from flask import g
+
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.extensions import db
+
+    with app.test_request_context(headers={"Authorization": f"Bearer {token}"}):
+        g.user = user
+        answer = tools.execute_read_tool(
+            "dashboard.try", user_key=owner_key, project_id=project_id, target=None, params=params, reader=user,
+        )
+    db.session.rollback()
+    return answer
+
+
+def _tried(app, owner_key, project_id, user, token, values=None) -> dict:
+    status, text = _ask(app, owner_key, project_id, user, token, {"values": values or MONTH})
+    assert status == "ok", text
+    return json.loads(text)
+
+
+def _tiles(tried: dict) -> dict:
+    return {tile["nodeId"]: tile for tile in tried["tiles"]}
+
+
+def _made(drawn: dict) -> tuple:
+    """``(the output a source's read names, the session it was read under)``."""
+    row = drawn["output"]["sampleRows"][0]
+    return row["made"], row["session"]
+
+
+def _kept_rows() -> int:
+    from utk_curio.backend.app.runs.models import KeptStepOutput
+
+    return KeptStepOutput.query.count()
+
+
+def test_each_tile_shows_what_the_run_made_of_the_values_it_tried(app, alices, sandbox):
+    tiles = _tiles(_tried(app, alices.key, alices.id, alices.alice, alices.token))
+
+    assert [name for name, _body in sandbox.runs] == ["grid"]
+    assert "Month" in sandbox.runs[0][1]["code"]
+    assert tiles["grid"]["drawsFrom"] == []
+    [drawn] = tiles["chart"]["drawsFrom"]
+    assert drawn["nodeId"] == "grid"
+    assert _made(drawn) == ("art-grid-1", sandbox.session_of("grid"))
+    assert tiles["chart"]["title"]
+
+
+def test_an_editors_try_reads_the_same_tiles(app, alices, sandbox):
+    tiles = _tiles(_tried(app, alices.key, alices.id, alices.bob, BOB_TOKEN))
+
+    [drawn] = tiles["chart"]["drawsFrom"]
+    assert _made(drawn) == ("art-grid-1", sandbox.session_of("grid"))
+
+
+def test_a_try_keeps_nothing_and_changes_nothing_saved(app, alices, sandbox, monkeypatch):
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.projects import storage
+    from utk_curio.backend.app.runs import viewer
+
+    journal, forgotten = [], []
+    monkeypatch.setattr(
+        "utk_curio.backend.app.execution.runtime_journal.record_execution", lambda *a, **kw: journal.append(a),
+    )
+    real_forget = viewer.forget_unkept
+
+    def forget(project_id, media_key, outputs):
+        forgotten.extend(outputs)
+        real_forget(project_id, media_key, outputs)
+
+    monkeypatch.setattr(viewer, "forget_unkept", forget)
+    before = (storage.spec_revision(alices.key, alices.id), json.dumps(storage.read_spec(alices.key, alices.id)),
+              json.dumps(storage.read_manifest(alices.key, alices.id)), _kept_rows())
+
+    _tried(app, alices.key, alices.id, alices.alice, alices.token)
+
+    session = sandbox.session_of("grid")
+    assert (storage.spec_revision(alices.key, alices.id), json.dumps(storage.read_spec(alices.key, alices.id)),
+            json.dumps(storage.read_manifest(alices.key, alices.id)), _kept_rows()) == before
+    assert journal == []
+    assert session in sandbox.forgotten
+    assert forgotten == [(session, media_dirs.kept_media_name(session))]
+
+
+def test_a_try_reuses_what_a_viewers_run_kept_and_forgets_none_of_it(app, client, db, alices, sandbox):
+    from utk_curio.backend.app.runs import viewer
+    from utk_curio.backend.app.runs.models import KeptStepOutput
+
+    started = client.post(f"/api/projects/{alices.id}/dashboard/runs", data=json.dumps({"values": MONTH}),
+                          headers={"Content-Type": "application/json"})
+    assert started.status_code == 202, started.get_data(as_text=True)
+    viewer.REGISTRY.get_job(started.get_json()["runId"]).thread.join(timeout=30)
+    db.session.rollback()
+    kept = KeptStepOutput.query.one()
+
+    tiles = _tiles(_tried(app, alices.key, alices.id, alices.alice, alices.token))
+
+    assert len(sandbox.runs) == 1, "the try ran what a viewer's run kept"
+    [drawn] = tiles["chart"]["drawsFrom"]
+    assert _made(drawn) == (kept.output_path, kept.session_id)
+    assert kept.session_id not in sandbox.forgotten
+    assert KeptStepOutput.query.count() == 1
+
+
+def test_a_try_joins_no_visitors_run_and_no_visitor_joins_it(app, client, alices, sandbox):
+    from flask import g
+
+    from utk_curio.backend.app.runs import viewer
+
+    def visitor():
+        resp = client.post(f"/api/projects/{alices.id}/dashboard/runs", data=json.dumps({"values": MONTH}),
+                           headers={"Content-Type": "application/json"})
+        assert resp.status_code == 202, resp.get_data(as_text=True)
+        return resp.get_json()
+
+    sandbox.hold.add("grid")
+    first = visitor()
+    with app.test_request_context(headers={"Authorization": f"Bearer {alices.token}"}):
+        g.user = alices.alice
+        trial = viewer.Try(alices.key, False, lambda *read: None)
+        tried = viewer.start_viewer_run(alices.id, MONTH, address="", trial=trial)
+    second = visitor()
+    sandbox.gate.set()
+    for run_id in {first["runId"], tried["runId"], second["runId"]}:
+        viewer.REGISTRY.get_job(run_id).thread.join(timeout=30)
+
+    assert tried["joined"] is False and tried["runId"] != first["runId"]
+    assert second["joined"] is True and second["runId"] == first["runId"]
+    assert [name for name, _body in sandbox.runs] == ["grid", "grid"]
+
+
+def test_a_text_widgets_value_is_refused_and_runs_nothing(app, alices, sandbox):
+    from utk_curio.backend.app.runs import viewer
+    from utk_curio.backend.app.runs.service import RunError
+
+    # A visitor's page sending it is answered 422 (``viewer_routes.start``).
+    with pytest.raises(RunError) as refused:
+        viewer.start_viewer_run(alices.id, {"grid": {"note": "x"}}, address="")
+    status, text = _ask(app, alices.key, alices.id, alices.alice, alices.token, {"values": {"grid": {"note": "x"}}})
+
+    assert refused.value.status == 422
+    assert (status, text) == ("refused", agent_text.message(
+        "dashboard-try.values-refused", problems=" ".join(refused.value.extra["problems"])))
+    assert sandbox.runs == []
+
+
+def test_a_node_that_reads_a_key_fails_with_the_viewers_message(app, client, user_and_token, tmp_curio, sandbox, saved):
+    from utk_curio.backend.app.runs import viewer
+
+    alice, token = user_and_token
+    project_id = _dataflow(client, token, "Keyed", _nodes('key = curio_secret("weather")\nreturn [!! period !!]'))
+
+    tiles = _tiles(_tried(app, str(alice.id), project_id, alice, token))
+
+    assert sandbox.runs == []
+    assert tiles["chart"]["drawsFrom"] == [{"nodeId": "grid", "status": "failed", "error": viewer.NO_KEYS_MESSAGE}]
+
+
+def test_a_tile_only_a_browser_computes_is_named(app, client, user_and_token, tmp_curio, sandbox, saved):
+    from utk_curio.backend.app.projects.schemas import OutputRef
+
+    alice, token = user_and_token
+    saved[:] = [OutputRef(node_id="after", filename="saved-after", data_type="str")]
+    compute = json.dumps({"compute": [{
+        "dataRef": "input_0", "attributes": {"v": "properties.count"},
+        "outputColumnName": "doubled", "wgslFunction": ["return v * 2.0;"],
+    }]})
+    nodes = [
+        _nodes()[0],
+        {"id": "gpu", "type": AUTARK, "content": compute},
+        {"id": "after", "type": CODE, "content": "# node after\nreturn input_0"},
+        {"id": "chart", "type": CHART, "content": "{}", "dashboardPinned": True, "title": "Doubled counts"},
+    ]
+    edges = [
+        {"id": "grid-gpu", "source": "grid", "target": "gpu"},
+        {"id": "gpu-after", "source": "gpu", "target": "after"},
+        {"id": "after-chart", "source": "after", "target": "chart"},
+    ]
+    project_id = _dataflow(client, token, "On the GPU", nodes, edges)
+
+    tried = _tried(app, str(alice.id), project_id, alice, token)
+
+    assert _tiles(tried)["chart"]["drawsFrom"] == [{"nodeId": "after", "status": "computed in the browser"}]
+    assert tried["needTheBrowser"] == [_tiles(tried)["chart"]["title"]]
+
+
+def test_a_try_with_no_request_is_refused_and_runs_nothing(app, alices, sandbox):
+    """A thread of a job that took no request, as a Solve's does: the test's
+    own request context is its thread's alone."""
+    from utk_curio.backend.app.agents.application import tools
+
+    answers = []
+
+    def on_a_thread_of_its_own():
+        with app.app_context():
+            answers.append(tools.execute_read_tool(
+                "dashboard.try", user_key=alices.key, project_id=alices.id, target=None,
+                params={"values": MONTH}, reader=alices.alice,
+            ))
+
+    thread = threading.Thread(target=on_a_thread_of_its_own)
+    thread.start()
+    thread.join(timeout=30)
+
+    assert answers == [("refused", agent_text.message("dashboard-try.no-request"))]
+    assert sandbox.runs == []
+
+
+@pytest.mark.parametrize(("params", "message_id", "named"), [
+    ({"value": MONTH}, "dashboard-try.unknown-params", {"unknown": "value", "keys": "values"}),
+    ({"values": {}}, "dashboard-try.values-not-map", {}),
+    ({"values": {"grid": "Month"}}, "dashboard-try.values-not-map", {}),
+])
+def test_a_call_the_model_can_fix_is_refused_with_what_to_give(app, alices, sandbox, params, message_id, named):
+    assert _ask(app, alices.key, alices.id, alices.alice, alices.token, params) == (
+        "refused", agent_text.message(message_id, **named))
+    assert sandbox.runs == []
+
+
+@pytest.fixture()
+def example(client, db, monkeypatch, tmp_curio, sandbox, saved):
+    """An example the shared guest owns, saved as the local guest saves one,
+    with sign-in off; then two hosted guests, signed in to the shared guest
+    account with sign-in on, as on a Curio started with ``--deploy``, each
+    with their own copy of it, made as their canvas makes it."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.common.user_storage import GUEST_KEY
+    from utk_curio.backend.app.projects import visitor_copies
+    from utk_curio.backend.app.users.models import User, UserSession
+
+    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
+    db.session.add(guest)
+    db.session.flush()
+    db.session.add_all([UserSession(user_id=guest.id, token=VISITOR_A), UserSession(user_id=guest.id, token=VISITOR_B)])
+    db.session.commit()
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    example_id = _dataflow(client, VISITOR_A, "Example", _nodes())
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    copies = {}
+    for token in (VISITOR_A, VISITOR_B):
+        resp = client.get(f"/api/projects/{example_id}", query_string={"results": "last"}, headers=auth_headers(token))
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        with client.application.test_request_context(headers={"Authorization": f"Bearer {token}"}):
+            copies[token] = visitor_copies.for_request(guest, example_id, make=True)
+    assert len({example_id, *copies.values()}) == 3
+    return SimpleNamespace(id=example_id, guest=guest, key=GUEST_KEY, copies=copies)
+
+
+def test_a_hosted_guests_try_runs_their_own_copy_and_leaves_nothing_on_the_example(app, example, sandbox):
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.projects import storage
+
+    own = example.copies[VISITOR_A]
+    with dataflow_docs.writing(example.key, own, dataflow_docs.person(example.guest.id, "save")) as spec:
+        grid = next(node for node in spec["dataflow"]["nodes"] if node["id"] == "grid")
+        grid["content"] = "# node grid\nreturn [!! period !!] * 2"
+    revision = storage.spec_revision(example.key, example.id)
+
+    tiles = _tiles(_tried(app, example.key, own, example.guest, VISITOR_A))
+
+    [(name, body)] = sandbox.runs
+    assert name == "grid" and "* 2" in body["code"]
+    assert _made(tiles["chart"]["drawsFrom"][0]) == ("art-grid-1", sandbox.session_of("grid"))
+    assert storage.spec_revision(example.key, example.id) == revision
+    assert _kept_rows() == 0
+
+
+def test_one_persons_eleventh_try_in_a_minute_is_refused_while_another_guests_is_not(
+    app, example, sandbox, monkeypatch,
+):
+    from utk_curio.backend.app.runs import viewer
+
+    # Every try within the same minute: no budget fills again while they run.
+    monkeypatch.setattr(viewer, "time", SimpleNamespace(monotonic=lambda: 1000.0, perf_counter=time.perf_counter))
+
+    def ask(token):
+        return _ask(app, example.key, example.copies[token], example.guest, token, {"values": MONTH})
+
+    firsts = [ask(VISITOR_A)[0] for _ in range(viewer.RUNS_PER_ADDRESS_PER_MINUTE)]
+    eleventh = ask(VISITOR_A)
+    other = ask(VISITOR_B)
+
+    assert firsts == ["ok"] * viewer.RUNS_PER_ADDRESS_PER_MINUTE
+    assert eleventh == ("refused", agent_text.message("dashboard-try.too-many", tries=viewer.RUNS_PER_ADDRESS_PER_MINUTE))
+    assert other[0] == "ok", other

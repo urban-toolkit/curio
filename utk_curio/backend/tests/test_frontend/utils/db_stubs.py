@@ -11,6 +11,7 @@ from urllib.error import HTTPError, URLError
 
 from utk_curio.common.backend_processes import ROUTE_HEADER
 
+from .. import diagnostics
 from .auth import DEFAULT_TEST_PASSWORD
 
 
@@ -335,6 +336,10 @@ def stub_db_login(
 
     The HTTP half is :func:`stub_db_user`; this adds the browser cookie. A test
     with no browser calls that one directly.
+
+    When the test's own page never left about:blank, as in a test that opens a
+    window for each person, a failure's screenshot shows the first page signed
+    in here (``diagnostics.signed_in``).
     """
     login = stub_db_user(
         backend_url,
@@ -346,6 +351,7 @@ def stub_db_login(
         project_spec=project_spec,
     )
     install_session_cookie(page, frontend_url, login["token"])
+    diagnostics.signed_in(page)
     return login
 
 

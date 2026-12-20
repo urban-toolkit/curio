@@ -104,6 +104,17 @@ def _bounds(user_key: str) -> tuple[Bound, ...]:
     return own, guests
 
 
+def counted_as(user_key: str) -> tuple[str, bool]:
+    """Whom a job of the account *user_key* counts for, as :func:`_bounds`
+    counts it: its person, a hosted guest's visitor among them, and whether
+    it also counts with every hosted guest's. An agent's try of a dashboard
+    counts so (``runs/viewer.py``, ``Try``)."""
+    hosted, visitor = _hosted_guest_visitor(user_key)
+    if not hosted:
+        return user_key, False
+    return (f"{user_key}-{visitor}" if visitor else user_key), True
+
+
 _REGISTRY = JobRegistry(
     name="agent",
     kinds=JOB_KINDS,

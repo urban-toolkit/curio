@@ -1,0 +1,143 @@
+/**
+ * What the asker has selected reaches the agent: each chat message to an
+ * agent that reads `externalSelection` carries, for each view on screen that
+ * holds a selection, its node, its view, the field that names its rows, how
+ * many rows and up to 200 of their keys (`viewSelections.liveSelections`),
+ * from the latest selection each view made, read over the rows it holds.
+ */
+jest.mock("../../registry/nodeRegistry", () => ({
+  getPaletteNodeTypes: () => [],
+  tryGetNodeDescriptor: () => undefined,
+}));
+
+import { NodeType, VisInteractionType } from "../../constants";
+import { composeAgentRunContext, type AgentAttachment } from "../../services/agents";
+import { objectRows } from "../../utils/selectionMatch";
+import {
+  LIVE_SELECTION_KEYS,
+  liveSelections,
+  provideViewRows,
+  recordViewSelection,
+  resetViewSelections,
+} from "../../utils/references/viewSelections";
+
+const ZIPS = [
+  { zip: "60601", area: 5 },
+  { zip: "60602", area: 3 },
+  { zip: "60603", area: 1 },
+];
+const BUILDINGS = [
+  { building_id: 1, height: 50 },
+  { building_id: 2, height: 200 },
+  { building_id: 3, height: 450 },
+];
+/** An Autark node of a map `city` on `buildings` and a plot `greens` on `parks`. */
+const TABLES: Record<string, Array<Record<string, unknown>>> = {
+  buildings: [{ osm_id: 101 }, { osm_id: 102 }, { osm_id: 103 }],
+  parks: [{ osm_id: 201 }, { osm_id: 202 }],
+};
+const autarkPick = (layerRef: string, data: number[], priority: number) => ({
+  type: VisInteractionType.POINT, data, priority, source: NodeType.AUTK_GRAMMAR, layerRef,
+});
+
+const rowsOf = (rows: Array<Record<string, unknown>>) => ({ rows: objectRows(rows), columns: Object.keys(rows[0]) });
+
+beforeEach(() => {
+  resetViewSelections();
+  provideViewRows("chart", () => rowsOf(ZIPS));
+  provideViewRows("heights", () => rowsOf(BUILDINGS));
+  provideViewRows("views", async (layer) => (TABLES[layer ?? "buildings"] ? rowsOf(TABLES[layer ?? "buildings"]) : null));
+});
+
+describe("each view's live selection", () => {
+  test("a point selection over fields names its rows by its field", async () => {
+    recordViewSelection("chart", {
+      pick: { type: VisInteractionType.POINT, data: [{ zip: "60601" }, { zip: "60603" }], priority: 1 },
+    });
+    expect(await liveSelections()).toEqual([{ node: "chart", field: "zip", rows: 2, keys: ["60601", "60603"] }]);
+  });
+
+  test("a brush names its rows by the column a new tag starts on", async () => {
+    recordViewSelection("heights", { brush: { type: VisInteractionType.INTERVAL, data: { height: [100, 500] }, priority: 1 } });
+    expect(await liveSelections()).toEqual([{ node: "heights", field: "building_id", rows: 2, keys: [2, 3] }]);
+  });
+
+  test("an Autark node of several views gives each view's selection over its own table", async () => {
+    recordViewSelection("views", {
+      "autk_selection@city": autarkPick("buildings", [2], 0),
+      "autk_selection@greens": autarkPick("parks", [0, 1], 1),
+    });
+    expect(await liveSelections()).toEqual([
+      { node: "views", view: "city", field: "osm_id", rows: 1, keys: [103] },
+      { node: "views", view: "greens", field: "osm_id", rows: 2, keys: [201, 202] },
+    ]);
+  });
+
+  test("names the first keys and counts every row", async () => {
+    const many = Array.from({ length: LIVE_SELECTION_KEYS + 50 }, (_, i) => ({ building_id: i }));
+    provideViewRows("many", () => rowsOf(many));
+    recordViewSelection("many", { brush: { type: VisInteractionType.INTERVAL, data: { building_id: [0, 1e6] }, priority: 1 } });
+    const [selection] = await liveSelections();
+    expect(selection.rows).toBe(LIVE_SELECTION_KEYS + 50);
+    expect(selection.keys).toEqual(many.slice(0, LIVE_SELECTION_KEYS).map((row) => row.building_id));
+  });
+
+  test("a cleared selection, and a view that holds no rows, give none", async () => {
+    recordViewSelection("chart", { pick: { type: VisInteractionType.POINT, data: [], priority: 1 } });
+    recordViewSelection("gone", { pick: { type: VisInteractionType.POINT, data: [{ zip: "60601" }], priority: 1 } });
+    expect(await liveSelections()).toEqual([]);
+  });
+
+  test("an agent's selection a view shows is not the person's, but the one it went back to is", async () => {
+    // The View Analyst's selection in the chart, and in the city map of the
+    // Autark node, each marked with the change that made it.
+    recordViewSelection("chart", {
+      pick: { type: VisInteractionType.POINT, data: [{ zip: "60601" }], priority: 1, agentChange: "change-1" },
+    });
+    recordViewSelection("views", {
+      "autk_selection@city": { ...autarkPick("buildings", [2], 0), agentChange: "change-2" },
+      "autk_selection@greens": autarkPick("parks", [0], 1),
+    });
+    expect(await liveSelections()).toEqual([{ node: "views", view: "greens", field: "osm_id", rows: 1, keys: [201] }]);
+
+    // Taken off, the chart went back to the person's own selection.
+    recordViewSelection("chart", {
+      pick: { type: VisInteractionType.POINT, data: [{ zip: "60602" }], priority: 1, agentChange: null },
+    });
+    expect(await liveSelections()).toEqual([
+      { node: "chart", field: "zip", rows: 1, keys: ["60602"] },
+      { node: "views", view: "greens", field: "osm_id", rows: 1, keys: [201] },
+    ]);
+  });
+});
+
+describe("the message's context", () => {
+  const attachment = (reads: string[]): AgentAttachment => ({
+    attachmentId: "a1",
+    coord: "agent.curio.view-analyst@1",
+    target: { kind: "canvas" },
+    sessionId: "s1",
+    revision: 1,
+    name: "View Analyst",
+    category: "view",
+    hooks: [],
+    intent: null,
+    intentEdited: false,
+    title: null,
+    titleEdited: false,
+    reads,
+  });
+  const canvas = { nodes: [], edges: [], workflowName: "", workflowGoal: "" };
+
+  test("carries the selections to an agent that reads them, and nothing when there are none", async () => {
+    recordViewSelection("chart", { pick: { type: VisInteractionType.POINT, data: [{ zip: "60602" }], priority: 1 } });
+    const selections = await liveSelections();
+
+    expect(composeAgentRunContext(attachment(["externalSelection"]), { ...canvas, selections })).toBe(
+      'Selections in the user\'s views: [{"node":"chart","field":"zip","rows":1,"keys":["60602"]}]',
+    );
+    expect(composeAgentRunContext(attachment(["externalSelection"]), { ...canvas, selections: [] })).toBeNull();
+    expect(composeAgentRunContext(attachment(["externalSelection"]), canvas)).toBeNull();
+    expect(composeAgentRunContext(attachment(["mission"]), { ...canvas, selections })).toBeNull();
+  });
+});

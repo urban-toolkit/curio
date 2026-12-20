@@ -188,6 +188,7 @@
 .agentDot_canvas   { background: var(--curio-category-agent-canvas-fg); }
 .agentDot_data     { background: var(--curio-category-agent-data-fg); }
 .agentDot_evaluate { background: var(--curio-category-agent-evaluate-fg); }
+.agentDot_view { background: var(--curio-category-agent-view-fg); }
 .agentDot_package  { background: var(--curio-category-agent-package-fg); }
 
 .railDivider {

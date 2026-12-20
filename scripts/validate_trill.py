@@ -45,6 +45,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from jsonschema import Draft202012Validator  # noqa: E402
 
+from utk_curio.backend.app.collaboration import shared_selections
 from utk_curio.backend.app.packages.service import unversioned_node_type
 from utk_curio.backend.app.projects import storage as project_storage
 from utk_curio.backend.app.projects.scenarios import scenario_problems
@@ -157,6 +158,36 @@ def _describe(error) -> str:
     return f"{where}: {error.message}"
 
 
+def _shared_selection_problems(nodes) -> list[str]:
+    """What the schema cannot say about the agents' selections of *nodes*:
+    an entry holds each value once and each number finite, as a write keeps
+    it, and its JSON within ``shared_selections.MAX_ENTRY_BYTES``."""
+    problems = []
+    for index, node in enumerate(nodes if isinstance(nodes, list) else ()):
+        metadata = node.get("metadata") if isinstance(node, dict) else None
+        held = metadata.get(shared_selections.KEY) if isinstance(metadata, dict) else None
+        for view, entry in held.items() if isinstance(held, dict) else ():
+            where = f"dataflow.nodes.{index}.metadata.{shared_selections.KEY}.{view}"
+            values = entry.get("values") if isinstance(entry, dict) else None
+            seen: set = set()
+            for value in values if isinstance(values, list) else ():
+                if isinstance(value, float) and not shared_selections.is_value(value):
+                    problems.append(f"{where}: holds a number that is not finite")
+                    break
+                if not shared_selections.is_value(value):
+                    continue  # the schema says what is wrong with it
+                key = (type(value) is str, value)
+                if key in seen:
+                    problems.append(f"{where}: holds the value {value!r} more than once")
+                    break
+                seen.add(key)
+            size = len(json.dumps(entry, ensure_ascii=False).encode("utf-8"))
+            if size > shared_selections.MAX_ENTRY_BYTES:
+                problems.append(f"{where}: holds {size} bytes of JSON, more than "
+                                f"{shared_selections.MAX_ENTRY_BYTES}")
+    return problems
+
+
 def _validate_one(
     path: Path,
     validator: Draft202012Validator,
@@ -247,6 +278,9 @@ def _validate_one(
     # What the schema cannot say about scenarios: a node in at most one, and
     # every member a node of this dataflow.
     problems += [f"dataflow.scenarios: {p}" for p in scenario_problems(doc)]
+
+    # Nor about the agents' selections.
+    problems += _shared_selection_problems(nodes)
 
     if not problems:
         if not quiet:

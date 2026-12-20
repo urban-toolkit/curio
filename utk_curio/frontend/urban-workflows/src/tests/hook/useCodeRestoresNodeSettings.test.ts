@@ -41,7 +41,7 @@ function buildCodeNodeSource(): string {
 }
 
 const RESTORED_KEYS = [
-    "simpleVis", "packageTemplateConfig", "dataPool", "widgets", "copiedFrom", "selections",
+    "simpleVis", "packageTemplateConfig", "dataPool", "widgets", "copiedFrom", "selections", "sharedSelections",
 ];
 
 describe("per-node settings survive a load", () => {
@@ -96,6 +96,7 @@ describe("per-node settings survive a load", () => {
         expect(typeBlock).toMatch(/widgets\?: WidgetDef\[\];/);
         expect(typeBlock).toMatch(/copiedFrom\?: string\[\];/);
         expect(typeBlock).toMatch(/selections\?: SelectionTag\[\];/);
+        expect(typeBlock).toMatch(/sharedSelections\?: Record<string, unknown>;/);
     });
 
     test("a Spatial Join's settings are its widgets: a join saved before its code is read through its twin", () => {

@@ -1,14 +1,16 @@
 """An agent's change to the dataflow: made at once, as a person's edit is, and undone by kind.
 
 A mutate tool that changes the dataflow lands as soon as its checks pass:
-``node.content.write``, ``node.settings.write``, ``node.create``,
-``dataflow.plan.write`` and ``scenario.duplicate``, and the runtime's own
-writes of them (a delegated node's code, notes, a validated node's code). Each
+``dashboard.write``, ``node.content.write``, ``node.settings.write``,
+``node.create``, ``dataflow.plan.write``, ``scenario.duplicate`` and
+``view.select``, and the runtime's own writes of them (a delegated node's
+code, notes, a validated node's code). Each
 lands through the dataflow's doc (``dataflow_docs.write``), the agent the
 origin of its transaction, so every tab bound to the doc gets it at once and
 the history records it as the agent's (``collaboration/history.py``: "Node
-Builder, asked by Ana"). A node's code or settings, a new node and a scenario's
-copy are one write; a plan is one write a step, each under the change's id
+Builder, asked by Ana"). A node's code or settings, the dashboard's tiles, a
+new node and a scenario's copy are one write; a plan is one write a step, each
+under the change's id
 (``plans._land_dataflow_plan``). A new
 node is dragged in from its template's tile as a person drags it, and lands as
 the drop ends, the agent's one action then (``in_the_room.act``). A tab no doc
@@ -17,11 +19,13 @@ its drags first.
 Before a change lands on nodes a person holds (their focus in the node,
 ``room_state``'s soft lock), it waits for them, up to :data:`LOCK_WAIT_S`: for
 anyone but the person who asked (``agent_peers.wait_for_people``). A node's
-code, spec, widgets or settings land held by the agent the change is by, in the
+code, spec, widgets or settings, and its tile, land held by the agent the change is by, in the
 dataflow's room (``in_the_room``): it takes the node's lock, names the node in
 its state, writes, and keeps both a second while a tab is bound, so every tab
-shows the node's code as it lands. Its ``change`` event says what the agent's
-state said (``writing``), for a tab no doc binds.
+shows the node's code as it lands. A selection in a view waits for nobody and
+takes no lock, as a click takes none: the agent's state alone names the view's
+node, for the same moment. Its ``change`` event says what the agent's state
+said (``writing``), for a tab no doc binds.
 
 The attachment keeps its changes (``changes``, the last :data:`CHANGES_KEPT`),
 each with what its Undo needs, and the turn carries each one's card (a part of
@@ -37,6 +41,11 @@ writes:
 * a scenario's copy goes, its nodes with their connections and its scenario,
   only while each copy holds the code it was given and the scenario holds no
   other node (``duplicates.undo``);
+* the dashboard's tiles get their pin, place and size back, as a new point,
+  only while each holds what the agent wrote (``dashboard_writes.undo``);
+* a view gets back the agent's selection it held before, or none, as a new
+  point, only while it holds the one the agent wrote
+  (``view_selects.undo``);
 * settings get their old values back, as a new point, only while they hold
   what the agent set;
 * a plan puts back the dataflow as its first write found it
@@ -78,8 +87,10 @@ from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application.proposals import apply as agents_apply
+from utk_curio.backend.app.agents.application.proposals import dashboard_writes as agents_dashboard_writes
 from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
+from utk_curio.backend.app.agents.application.proposals import view_selects as agents_view_selects
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import node_settings
 from utk_curio.backend.app.agents.domain import widget_grammar
@@ -93,12 +104,16 @@ from utk_curio.common import shared_constants
 
 #: The kinds of change, by the tool that makes each.
 CONTENT, SETTINGS, NODE, PLAN, SCENARIO = "content", "settings", "node", "plan", "scenario"
+DASHBOARD = "dashboard"
+SELECTION = "selection"
 KIND_OF_TOOL = {
+    "dashboard.write": DASHBOARD,
     "node.content.write": CONTENT,
     "node.settings.write": SETTINGS,
     "node.create": NODE,
     "dataflow.plan.write": PLAN,
     "scenario.duplicate": SCENARIO,
+    "view.select": SELECTION,
 }
 #: The tools whose work lands as the agent's change, as
 #: ``src/contracts/agentChanges.json`` names them, which the review card reads
@@ -140,13 +155,18 @@ def wait_for_people(project_id: str, node_ids: list, asker=None, *, sign_in: str
 def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):
     """Land the change *proposal* holds, which its mint checked against
     *spec*, the dataflow it read; *part* is what its card shows. Waits first
-    while a person holds a node it changes. A node's content or settings land
-    held by the change's agent in the room (:func:`_land_held`); a new node,
+    while a person holds a node it changes. A node's content or settings, and
+    the dashboard's tiles, land held by the change's agent in the room
+    (:func:`_land_held`); a new node,
     a plan and a scenario's copy land as that agent's actions, one at a time,
     each new node dragged in (:func:`_land_played`). Returns the tool's ``(status, text
     for the model, the change's card)``: :data:`LANDED`, or ``refused`` with
     no card when nothing changed."""
     kind = KIND_OF_TOOL[proposal["tool"]]
+    if kind == SELECTION:
+        return _land_unheld(user_key, project_id, loop_ctx, spec, proposal, part, agents_view_selects.land)
+    if kind == DASHBOARD:
+        return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_dashboard_writes.land)
     if kind == CONTENT:
         return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_apply.land_content)
     if kind == SETTINGS:
@@ -154,6 +174,28 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     lander = {NODE: agents_apply.land_node, PLAN: agents_plans._land_dataflow_plan,
               SCENARIO: agents_duplicates.land}[kind]
     return _land_played(user_key, project_id, loop_ctx, spec, proposal, part, lander)
+
+
+def _land_unheld(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict, lander):
+    """Land a selection in a view as the agent the change is by, at work in
+    the room (joined for the write, or the run's own), with no wait and no
+    lock: it changes no node's code or settings, which a person types in. Its
+    state names the view's node, writing a selection, from just before the
+    write to a second after while a tab is bound, so every tab shows the
+    agent's chip on the view; each ``change`` event of the write carries what
+    its state said (``writing``)."""
+    who = agents_room.asker_of(loop_ctx)
+    with agents_room.at_work(user_key, project_id, loop_ctx.get("attachment_id"), spec=spec, who=who) as peer:
+        if peer is None:
+            return lander(user_key, project_id, loop_ctx, spec, proposal, part)
+        with agent_peers.holding(peer, (proposal["nodeId"],), agent_peers.SELECTION, lock=False) as hold:
+            before = len(loop_ctx.get("_landed") or [])
+            outcome = lander(user_key, project_id, loop_ctx, spec, proposal, part)
+            if outcome[0] != LANDED:
+                hold.keep = False  # nothing landed: nothing to show a second
+                return outcome
+            _say_what_it_wrote(loop_ctx, before, agents_room.writing(peer, hold))
+            return outcome
 
 
 def _land_played(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict, lander):
@@ -184,10 +226,8 @@ def _land_held(user_key: str, project_id: str, loop_ctx: dict, spec: dict, propo
             return "refused", agent_text.message("change.person-editing", name=held), None
         if peer is None:
             return lander(user_key, project_id, loop_ctx, spec, proposal, part)
-        writes = (agents_room.content_writes(spec, proposal["nodeId"]) if proposal["tool"] == "node.content.write"
-                  else agents_room.settings_writes(proposal.get("settings")))
         # The wait is done: the lock now, or the name of who took it meanwhile.
-        with agent_peers.holding(peer, nodes, writes, within=0) as hold:
+        with agent_peers.holding(peer, nodes, _writes_of(spec, proposal), within=0) as hold:
             if hold.held_by is not None:
                 return "refused", agent_text.message("change.person-editing", name=hold.held_by), None
             before = len(loop_ctx.get("_landed") or [])
@@ -196,15 +236,35 @@ def _land_held(user_key: str, project_id: str, loop_ctx: dict, spec: dict, propo
                 hold.keep = False  # nothing landed: nothing to show a second
                 return outcome
             hold.did = tuple(("changed", "node", node_id) for node_id in nodes)
-            writing = agents_room.writing(peer, hold)
-            for entry in (loop_ctx.get("_landed") or [])[before:]:
-                entry["writing"] = writing
+            _say_what_it_wrote(loop_ctx, before, agents_room.writing(peer, hold))
             return outcome
 
 
+def _writes_of(spec: dict, proposal: dict) -> str:
+    """What a held change writes on its nodes, as the agent's lock and state
+    say it: a node's code or spec, its widgets' values or its settings, or the
+    dashboard's pins and tiles."""
+    if proposal["tool"] == "node.content.write":
+        return agents_room.content_writes(spec, proposal["nodeId"])
+    if KIND_OF_TOOL[proposal["tool"]] == DASHBOARD:
+        return agent_peers.PINS
+    return agents_room.settings_writes(proposal.get("settings"))
+
+
+def _say_what_it_wrote(loop_ctx: dict, before: int, writing: dict) -> None:
+    """Give each change the write noted after the first *before*
+    (:func:`landed`) what the agent's state said as it wrote (*writing*), for
+    a tab no doc binds."""
+    for entry in (loop_ctx.get("_landed") or [])[before:]:
+        entry["writing"] = writing
+
+
 def _nodes_it_changes(proposal: dict) -> list:
-    """The nodes already on the canvas a change changes: the one whose code
-    or settings it writes, the ones a plan removes."""
+    """The nodes already on the canvas a change changes: the ones whose tiles
+    it pins, places or sizes, the one whose code or settings it writes, the
+    ones a plan removes."""
+    if proposal["tool"] == "dashboard.write":
+        return [tile["id"] for tile in proposal.get("tiles") or []]
     if proposal["tool"] in ("node.content.write", "node.settings.write"):
         return [proposal["nodeId"]]
     if proposal["tool"] == "dataflow.plan.write":
@@ -427,8 +487,9 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
             return {"attachmentId": attachment_id, "changeId": change_id, "status": APPLIED, "canvas": [],
                     "typed": asks.typed}
     else:
-        undo_kind = {CONTENT: _undo_content, NODE: _undo_node, SETTINGS: _undo_settings,
-                     SCENARIO: agents_duplicates.undo}[change["kind"]]
+        undo_kind = {DASHBOARD: agents_dashboard_writes.undo, CONTENT: _undo_content, NODE: _undo_node,
+                     SETTINGS: _undo_settings, SCENARIO: agents_duplicates.undo,
+                     SELECTION: agents_view_selects.undo}[change["kind"]]
         canvas = undo_kind(user_key, project_id, attachment_id, change, by, label)
     fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
     fresh_record = agents_spec_reads._record_or_404(fresh, attachment_id)

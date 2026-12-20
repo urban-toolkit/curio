@@ -53,6 +53,7 @@ The skills Curio ships are the folders of its [`skills/`](../skills/), one skill
 | `interaction-edges` | link views with interaction edges and Data Pools | Data Pools, and dataflows with interaction edges |
 | `scenarios` | work with scenario sets, each scenario's scenario-specific nodes, shared context and shared outcomes, and the chips and colors that compare them | dataflows with scenario boxes, and a chat message that says scenario, scenarios, what if or what-if |
 | `dashboards` | keep a dataflow's pinned tiles working on its dashboard | dataflows with pinned tiles |
+| `views` | read what a node made, see a chart or a map, read the selections a message carries, and select rows in a chart or a map for everyone | by name: the View Analyst's chat |
 | `provenance` | read a node's history and the agents' entries in it | nothing: a chat loads it when a task needs it |
 | `reuse-first` | choose a node type: a listed template, then a package to add, then a written package | by name: the Node Builder's and the Researcher's chats, the Node Builder building a node for another agent, Write a package and Recommend packages |
 | `data-sources` | ground a data source before writing its loader: a typed path, a catalog dataset, a verified URL, a saved key, values the user typed, made-up data only when asked | by name: the Node Builder's chat, the Node Builder building a node for another agent, and Write a node's content |
@@ -162,7 +163,7 @@ Your skills are those you imported and your copies of published skills, which **
 - what does not follow the [format](https://agentskills.io/specification), under **Read anyway: not in the format**;
 - what keeping it in the format leaves out, under **Left out**;
 - its **Files**;
-- **Agents that use it**, each one ticked: the four catalog agents and the other agents in all your projects.
+- **Agents that use it**, each one ticked: the five catalog agents and the other agents in all your projects.
 
 Curio reads the skill leniently, as other Agent Skills tools do. It refuses a skill only when its frontmatter is no YAML mapping, it has no description, its description runs past 1,024 characters or its compatibility past 500. A value that holds `: ` is read as quoted text, with a warning. Curio keeps the skill in the format: its frontmatter is written anew with the format's fields alone, and a field the format does not define moves into its `metadata` when it holds one value. Untick an agent to leave it without the skill, then click **Import**: the skill joins your skills, and the agents left ticked hold it as a skill given with **Add skill** is.
 

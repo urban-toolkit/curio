@@ -61,7 +61,7 @@ class TestRenderPrompt:
         from utk_curio.backend.app.agents.domain import builtin
 
         manifests = builtin.list_builtin_manifests()
-        assert len(manifests) == 7
+        assert len(manifests) == 8
         for m in manifests:
             assert contracts.render_template("{{agent.name:" + m.agent_id + "}}") == m.name
 

@@ -106,4 +106,5 @@
 .tint_canvas   { color: var(--curio-category-agent-canvas-fg); }
 .tint_data     { color: var(--curio-category-agent-data-fg); }
 .tint_evaluate { color: var(--curio-category-agent-evaluate-fg); }
+.tint_view { color: var(--curio-category-agent-view-fg); }
 .tint_package  { color: var(--curio-category-agent-package-fg); }

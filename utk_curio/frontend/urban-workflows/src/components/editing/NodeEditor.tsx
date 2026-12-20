@@ -64,7 +64,8 @@ const NO_SELECTIONS: SelectionTag[] = [];
 
 /** The tab that shows what an agent writes into a node: the pane that holds
  *  its content, its code's or its spec's, for either; its Widgets tab for a
- *  widget's value; none for a setting, or for a tab the node lacks. */
+ *  widget's value; none for a setting, a pin or a selection in a view, or
+ *  for a tab the node lacks. */
 function tabShowingWrites(
     writes: AgentWrites | null,
     tabs: { code: boolean; grammar: boolean; widgets: boolean },

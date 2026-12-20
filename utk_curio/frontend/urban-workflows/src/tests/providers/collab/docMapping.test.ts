@@ -24,6 +24,8 @@ import {
     nodeIds,
     owned,
     replaceText,
+    SELECTIONS_FIELD,
+    SHARED_SELECTIONS_KEY,
 } from "../../../providers/collab/docMapping";
 import { TrillGenerator } from "../../../TrillGenerator";
 import { EdgeType } from "../../../constants";
@@ -187,6 +189,7 @@ function everyFieldNode(): any {
             widgets: [{ name: "rows", type: "number", default: 5, value: 9, label: "Rows", options: { min: 1, step: 1 } }],
             copiedFrom: ["origin"],
             selections: [{ name: "picked", node: "chart", column: "id", ids: [1, 2] }],
+            sharedSelections: { "*": { field: "id", values: [1, 2], agent: "View Analyst" } },
             title: "Full node",
             appliedDatasets: { a: { datasetId: "data.utk.parks@1", title: "Parks" } },
         },
@@ -346,5 +349,89 @@ describe("the rules the shipped dataflows do not all exercise", () => {
 
     test("a node field named like a doc key is refused", () => {
         expect(() => roundTrip({ nodes: [{ id: "n", type: "t", place: "here" }], edges: [] })).toThrow(DocMappingError);
+    });
+});
+
+describe("the agents' selections, a map of the node by view", () => {
+    // An agent's selection in a node's one view, and one in a map of an
+    // Autark node of several views, as the server keeps them.
+    const PICKED = {
+        field: "building_id", values: [1142, 1207], agent: "View Analyst", coord: "agent.curio.view-analyst@1",
+        asker: { account: "12", name: "Ana" }, at: "2026-12-19T20:15:00Z",
+    };
+    const ROOFS = { field: "roof_id", values: ["r1", "r2"], layer: "roofs", agent: "View Analyst" };
+    const selected = (selections: unknown) => ({
+        nodes: [{ id: "n", type: "t", metadata: { keywords: [], sharedSelections: selections } }],
+        edges: [], name: "selected",
+    });
+    const nodeOf = (doc: Y.Doc) => doc.getMap("nodes").get("n") as Y.Map<any>;
+    const selectionsOf = (doc: Y.Doc) => docToDataflow(doc).nodes[0].metadata?.sharedSelections;
+
+    test("each view's selection is one value of the node's map, and comes back as written", () => {
+        const dataflow = selected({ "*": PICKED, "map-1": ROOFS });
+        const [doc, back] = roundTrip(dataflow);
+        expect(sorted(back)).toBe(sorted(dataflow));
+        const held = nodeOf(doc).get(SHARED_SELECTIONS_KEY);
+        expect(held).toBeInstanceOf(Y.Map);
+        const views = Object.fromEntries(
+            Array.from((held as Y.Map<string>).entries()).map(([view, text]) => [view, JSON.parse(text)]),
+        );
+        expect(views).toEqual({ "*": PICKED, "map-1": ROOFS });
+        expect(Array.from((nodeOf(doc).get("metadata") as Y.Map<any>).keys())).not.toContain(SELECTIONS_FIELD);
+
+        // An empty map and one that is no object are written as none.
+        for (const selections of [{}, [PICKED], "all"]) {
+            expect(roundTrip(selected(selections))[1].nodes).toEqual([{ id: "n", type: "t", metadata: { keywords: [] } }]);
+        }
+        const [, bare] = roundTrip({ nodes: [{ id: "n", type: "t", metadata: { sharedSelections: {} } }], edges: [] });
+        expect(bare.nodes).toEqual([{ id: "n", type: "t" }]);
+    });
+
+    test("an agent's selection is read from its node's map alone", () => {
+        const heldWhole = { id: "n", type: "t", metadata: { keywords: [], sharedSelections: { "*": PICKED } } };
+        const without = { id: "n", type: "t", metadata: { keywords: [] } };
+
+        const [doc] = roundTrip({ nodes: [{ id: "n", type: "t", metadata: { keywords: [] } }], edges: [] });
+        (nodeOf(doc).get("metadata") as Y.Map<any>).set(SELECTIONS_FIELD, JSON.stringify({ "*": PICKED }));
+        expect(docToDataflow(doc).nodes).toEqual([without]);
+
+        nodeOf(doc).set("metadata", JSON.stringify(heldWhole.metadata));
+        expect(docToDataflow(doc).nodes).toEqual([without]);
+
+        doc.getMap("nodes").set("n", JSON.stringify(heldWhole));
+        expect(docToDataflow(doc).nodes).toEqual([without]);
+
+        // Two nodes of one id: the list is held whole.
+        const [whole, back] = roundTrip({ nodes: [heldWhole, { id: "n", type: "t" }], edges: [] });
+        expect(typeof whole.getMap("dataflow").get("nodes")).toBe("string");
+        expect(back.nodes).toEqual([without, { id: "n", type: "t" }]);
+    });
+
+    test("a change of one view's selection keeps what the doc changed in another", () => {
+        const base = selected({ "*": PICKED });
+        const [doc] = roundTrip(base);
+        (nodeOf(doc).get(SHARED_SELECTIONS_KEY) as Y.Map<string>).set("map-1", JSON.stringify(ROOFS));
+        const target = selected({ "*": { ...PICKED, values: [3] } });
+
+        applyDataflow(doc, base, target);
+        expect(selectionsOf(doc)).toEqual({ "*": { ...PICKED, values: [3] }, "map-1": ROOFS });
+
+        applyDataflow(doc, target, { ...target, nodes: [{ id: "n", type: "t", metadata: { keywords: [] } }] });
+        expect(docToDataflow(doc).nodes[0].metadata).toEqual({ keywords: [], sharedSelections: { "map-1": ROOFS } });
+
+        // A node made before its map was gets one when a change sets an entry.
+        const [older] = roundTrip({ nodes: [{ id: "n", type: "t", metadata: { keywords: [] } }], edges: [] });
+        nodeOf(older).delete(SHARED_SELECTIONS_KEY);
+        applyDataflow(older, docToDataflow(older), selected({ "*": PICKED }));
+        expect(selectionsOf(older)).toEqual({ "*": PICKED });
+    });
+
+    test("the layout's section names the view as the key of the node's map", () => {
+        expect(LAYOUT.sharedSelection.view).toBe("@key");
+        expect(Object.entries(LAYOUT.sharedSelection).filter(([name]) => name !== "view")
+            .every(([, place]) => place === "@whole")).toBe(true);
+        expect(Object.keys(PICKED).filter((name) => !(name in LAYOUT.sharedSelection))).toEqual([]);
+        expect(Object.keys(ROOFS).filter((name) => !(name in LAYOUT.sharedSelection))).toEqual([]);
+        expect(LAYOUT.metadata[SELECTIONS_FIELD]).toBe("@sharedSelections");
     });
 });
