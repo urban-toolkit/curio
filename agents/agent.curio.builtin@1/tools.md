@@ -244,6 +244,15 @@ See one chart or map as the person you work for sees it now: their open tab draw
 
 - view: The id of one map of an Autark node, as its document names it. Leave it out for a chart, or for the node's first map.
 
+## dataflow.try
+
+Try other values: run the nodes you name on the server with the widget values you pick laid over the dataflow's own, and read what each made. Params: {"nodeIds": ["<node id>", ...], "values": {"<node id>": {"<widget name>": <value>}}}: nodeIds defaults to the node this agent is attached to, and values may set a widget of a node named or of any node above one; without values the nodes run as they are. The nodes above them that the values do not reach hand on what the canvas of the person you work for shows; the others run as that person, with their saved keys and the datasets their runs may read. The result lists each node the try planned and how it ended, and gives each node you named its output: its kind, its columns and their types, its row count and its first rows. A chart hands on the data it draws, and a node only a browser runs is named, not run. Nothing is kept: the widgets keep their values, the dataflow and its saved outputs stay as they were, and nothing changes on the canvas. A try runs a bounded number of nodes, each within a time limit, and counts among the background jobs of the person you work for; a refusal says what to change.
+
+### Parameters
+
+- nodeIds: The ids of the nodes to run and read. Defaults to the node this agent is attached to.
+- values: The widget values to try, {"<node id>": {"<widget name>": <value>}}: a widget the node has that takes a value, and a value its type and options take, as JSON.
+
 ## skill.read
 
 Load the full instructions of one of this run's skills, listed in available_skills, before a task its description matches. Params: {"name": "<skill name>"}. Add "path": "<file path>" for one of the files its instructions name. A skill already in this conversation is not loaded again.

@@ -780,6 +780,18 @@ REGISTRY: dict[str, ToolContract] = {
         label="See a chart or map",
         parameter_schema=lambda say: _object({"nodeId": _node_id(say), "view": _text(say("view"))}),
     ),
+    # Nodes run on the server with other widget values, as a run of the
+    # asker's own that keeps nothing, and what they made read (dataflow_tries).
+    "dataflow.try": ToolContract(
+        id="dataflow.try",
+        contract_version="1",
+        effect="read",
+        label="Try other values",
+        parameter_schema=lambda say: _object({
+            "nodeIds": _texts(say("nodeIds")),
+            "values": _values_map(say("values"), depth=2),
+        }),
+    ),
 }
 
 

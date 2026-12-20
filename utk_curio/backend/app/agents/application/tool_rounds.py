@@ -25,6 +25,7 @@ from utk_curio.backend.app.agents.infrastructure.providers import ToolCall
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import mint as agents_mint
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
+from utk_curio.backend.app.agents.application import dataflow_tries as agents_dataflow_tries
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.application import view_pictures as agents_view_pictures
@@ -640,6 +641,10 @@ def _execute_tool_request(
                 # before the call ran (view_pictures.ask), or the text a model
                 # that takes no pictures gets instead.
                 status, text = agents_view_pictures.see(user_key, project_id, loop_ctx, minted)
+            elif tool_id == agents_dataflow_tries.TOOL:
+                # Nodes run with other widget values as the asker, in a run of
+                # its own that keeps nothing, inside the turn (dataflow_tries).
+                status, text = agents_dataflow_tries.run(user_key, project_id, loop_ctx, req.get("params") or {})
             elif contract.effect == "mutate":
                 # What its mint can change, read before it runs: one that
                 # raises answers with its failure only when none of it moved.

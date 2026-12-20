@@ -14,9 +14,9 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 
 | Tool | In an agent's details | What it does | Kind | Used by |
 |---|---|---|---|---|
-| `dataflow.read` | Read the dataflow | Reads the dataflow: its nodes, their connections, each node's last run and the scenarios, with the nodes' code left out unless the agent asks for it | Reads | Researcher, Node Builder, Dataset Finder, Dataflow Builder |
-| `node.read` | Read a node | Reads one node whole, its code included | Reads | Researcher, Node Builder, Dataflow Builder |
-| `node.runtime.read` | Read a node's last run | Reads how a node's last run ended: its status, the end of its error and of what it printed, and whether its code changed since | Reads | Researcher, Node Builder, Dataflow Builder |
+| `dataflow.read` | Read the dataflow | Reads the dataflow: its nodes, their connections, each node's last run and the scenarios, with the nodes' code left out unless the agent asks for it | Reads | Researcher, Node Builder, Dataset Finder, Dataflow Builder, Evaluator |
+| `node.read` | Read a node | Reads one node whole, its code included | Reads | Researcher, Node Builder, Dataflow Builder, Evaluator |
+| `node.runtime.read` | Read a node's last run | Reads how a node's last run ended: its status, the end of its error and of what it printed, and whether its code changed since | Reads | Researcher, Node Builder, Dataflow Builder, Evaluator |
 | `node.history.read` | Read a node's history | Lists a node's runs and edits, newest first, as its Provenance drawer does, and reads one entry's code | Reads | Node Builder, Dataflow Builder |
 | `catalog.search` | Search the Data Catalog | Searches the datasets of your Data Catalog, each with the line node code loads it by | Reads | Node Builder, Dataset Finder |
 | `models.search` | Search the Model Catalog | Searches the models of your Model Catalog, each with the line node code loads it by | Reads | Node Builder |
@@ -29,7 +29,8 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 | `web.fetch` | Read a web page | Reads one public https page: its status, its type and the start of its text | Reads | Researcher |
 | `discovery.sources` | List the data portals | Lists the portals and storage of the Discovery Catalog, each with what it delivers and whether you saved the key it needs | Reads | Dataset Finder |
 | `discovery.search` | Search the data portals | Searches one portal of the Discovery Catalog, or all of them | Reads | Dataset Finder |
-| `view.picture` | See a chart or map | Sees one chart or map as your open tab shows it now: your tab draws it, and a model that takes pictures gets the picture, any other the view's spec | Reads | An agent you import that asks for it |
+| `view.picture` | See a chart or map | Sees one chart or map as your open tab shows it now: your tab draws it, and a model that takes pictures gets the picture, any other the view's spec | Reads | Evaluator |
+| `dataflow.try` | Try other values | Runs the nodes it names on the server with widget values it picks laid over the dataflow's, as a run of your own that keeps nothing, and reads what each made | Reads | Evaluator |
 | `node.content.write` | Write a node's content | Replaces a node's code or spec | Changes | Node Builder |
 | `node.settings.write` | Change a node's settings | Sets a node's settings, such as a widget's value, a Data Pool's modes or a Simple View's image column, as the node's own controls do | Changes | Node Builder, Dataflow Builder |
 | `node.create` | Add a node | Adds one node to the canvas, a note among them | Changes | Researcher, Node Builder, Dataflow Builder |
@@ -43,6 +44,8 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 `skill.read` is held by every chat that lists skills, whatever the agent's manifest names ([3. Using a skill](SKILL-CATALOG.md#3-using-a-skill)).
 
 `view.picture` needs a tab of yours open on the dataflow: without one, the agent is told so. The picture shows your own results, so only you see it on its card in the chat; the dataflow's other members see the card without it. When the model's server refuses a request that holds a picture, the agent is told that no picture was sent, and it gets no picture for the rest of that turn. A picture goes after 30 days, when the chat is cleared, or when the agent or the dataflow is removed.
+
+`dataflow.try` runs as you: your saved keys and the datasets your runs may read, on the outputs your canvas shows for the nodes its values do not reach. It writes no run to the dataflow's runs, no node's last run and no dataset: the widgets keep their values, the saved outputs stay as they were, and what its nodes made is gone once the agent has read it. A try runs at most as many nodes as a validation run, each within the same time limit, and counts among your agents' background jobs, Solves included. A node only a browser runs is named, not run.
 
 ## Tools that reach outside Curio
 

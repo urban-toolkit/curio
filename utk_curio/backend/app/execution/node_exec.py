@@ -79,6 +79,11 @@ class NodeRun:
     # holds (runs/viewer.py): an example's own dashboard's steps run as the
     # shared guest account itself, whoever views it (_visitors_terms).
     viewers_step: bool = False
+    # The most seconds the sandbox may take to answer the run: an agent's try
+    # of other values gives each node the validation's limit
+    # (``runner.exec_timeout_s``, agents/application/dataflow_tries.py); any
+    # other run, :data:`SANDBOX_EXEC_TIMEOUT`.
+    timeout_s: int | None = None
 
     @classmethod
     def from_request_json(cls, body: dict) -> "NodeRun":
@@ -1385,7 +1390,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         try:
             response = sandbox_request(
                 'post', endpoint,
-                label=label, timeout=SANDBOX_EXEC_TIMEOUT,
+                label=label, timeout=run.timeout_s or SANDBOX_EXEC_TIMEOUT,
                 data=json.dumps(body),
                 headers={"Content-Type": "application/json"},
             )

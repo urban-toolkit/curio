@@ -2082,3 +2082,71 @@ no picture: the asker's tab could not draw the view
 ## view-picture.seen-in-an-earlier-turn
 
 [This turn saw a picture of node {node_id}. A picture stays in the turn that saw it: call view.picture again to see the view now.]
+
+## dataflow-try.unknown-params
+
+not run: dataflow.try takes {keys}, not {unknown}
+
+## dataflow-try.node-ids-not-list
+
+not run: nodeIds must be a list of the ids of the nodes to run
+
+## dataflow-try.nothing-named
+
+not run: name the nodes to run in nodeIds; this agent is attached to the canvas, not to a node
+
+## dataflow-try.values-not-map
+
+not run: values must map a node, by its id, to its widget values: {"<node id>": {"<widget name>": <value>}}
+
+## dataflow-try.no-widget
+
+node {node_id} has no widget {name}; its widgets: {widgets}
+
+## dataflow-try.read-only-widget
+
+{name} on node {node_id} only shows a value: try a widget that takes one
+
+## dataflow-try.values-refused
+
+not run: {problems}
+
+## dataflow-try.values-reach-none
+
+not run: the values of {nodes} reach none of the nodes named; name a node below them in nodeIds
+
+## dataflow-try.too-many-nodes
+
+not run: these values and nodes make {count} nodes run, and a try runs at most {limit}. Name fewer nodes, or change values nearer the nodes you name
+
+## dataflow-try.no-asker
+
+not run: a try runs as the person who asked, and this run was asked by no one
+
+## dataflow-try.busy
+
+not run: {count} background jobs of this person's agents are running, the most at once (Solves and tries); try again once one ends
+
+## dataflow-try.guests-busy
+
+not run: this Curio's guests' agents are running {count} background jobs, the most at once; try again once one ends
+
+## dataflow-try.not-now
+
+not run: this dataflow cannot run a try now; try again in a moment
+
+## dataflow-try.in-the-browser
+
+only a browser runs this node, so the try did not run it; read what it is given from the node that feeds it
+
+## dataflow-try.stopped
+
+the turn was stopped before this node ran
+
+## dataflow-try.output-unread
+
+the try made an output here but could not read it
+
+## dataflow-try.kept-nothing
+
+Nothing was kept: the widgets keep their values, and the dataflow and its saved outputs are as they were.

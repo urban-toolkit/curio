@@ -47,7 +47,7 @@ Agents build with Curio's own nodes, [functions](../skills/node-functions/SKILL.
 
 An agent uses only what you have: the code it writes reads your Data Catalog's datasets, runs the models you added and uses the keys you saved, calling only the functions and importing only the modules its node gets.
 
-**Seven agents ship with Curio.** Four of them are the catalog: **Researcher**, **Node Builder**, **Dataflow Builder** and **Dataset Finder**. Every account has these four in all its dataflows from the start, the examples and every new dataflow among them. This guide uses four words for what an agent does and knows:
+**Seven agents ship with Curio.** Five of them are the catalog: **Researcher**, **Node Builder**, **Dataflow Builder**, **Dataset Finder** and **Evaluator**. Every account has these five in all its dataflows from the start, the examples and every new dataflow among them. This guide uses four words for what an agent does and knows:
 
 - **In chat:** what you can ask an agent where you dropped it.
 - **Tools:** the actions an agent takes during a chat, such as reading the dataflow, searching the web, adding a node or asking to install a package. A change to your dataflow lands at once, as your own edit does, and you can undo it from the chat; an install waits for your review. [Agent tools](AGENT-TOOLS.md) lists every tool.
@@ -60,14 +60,14 @@ An agent uses only what you have: the code it writes reads your Data Catalog's d
 | **Node Builder** | Builds a node, rewrites a node's content, changes a node's settings, suggests nodes for a connection, finds or writes node types | Read the dataflow, a node's code, its last run and its history; search the Data and Model Catalogs; add a node, write a node's content or change its settings; propose a package install or a package draft | Write a node's content (Node Builder, Dataflow Builder, Solve); Recommend packages (Dataflow Builder); Write a package (Node Builder, Researcher, Dataflow Builder) | The feature skills, loaded in chat; `reuse-first` and `data-sources` from its chat's first message; its modes are handed those of what they write and their own |
 | **Dataflow Builder** | Plans a whole dataflow a plan at a time, then solves its nodes | Read the dataflow, a node's code, runs and node histories; search the Scenario Catalog; make a plan, add a node, change a node's settings or duplicate a scenario; propose a package draft; read worked examples | None | The feature skills, `reuse-first` and `data-sources`, loaded in chat |
 | **Dataset Finder** | Finds datasets in the Data Catalog and in portals | Search the catalog and portals; propose a download | Find datasets (Node Builder, Dataflow Builder, Solve) | `catalogs` and `data-sources`, loaded in chat; `catalogs` handed to Find datasets |
+| **Evaluator** | Judges what a node or the dataflow made against its goal, and backs each finding with what it read, saw and tried. Advice only: it changes nothing | Read the dataflow, a node's code and a node's last run; see a chart or map as your tab draws it; try other values, which runs nodes on the server and keeps nothing | Check generated node content against its goal (Node Builder, Dataflow Builder), which reads the code and runs nothing | The feature skills, loaded in chat; `evaluation` from its chat's first message |
 
-The other three are helpers. They have modes only, never a chat: they are never listed, added or attached, and a catalog agent asks for their modes without them being added to the dataflow.
+The other two are helpers. They have modes only, never a chat: they are never listed, added or attached, and a catalog agent asks for their modes without them being added to the dataflow.
 
 | Helper | Modes (who asks) | Skills |
 |---|---|---|
 | **Dataflow Planner** | Plan a follow-up from a node's run (Node Builder); bind the keywords of a description (Dataset Finder); plan a dataflow's tasks, refresh them, check a plan's coherence and extract a description's keywords (no agent asks for these) | Those of the features the dataflow holds, handed to the modes that read it |
 | **Dataflow Reader** | Explain the whole dataflow (Dataflow Builder); suggest its next steps (Dataset Finder, Dataflow Builder) | Those of the dataflow's kinds of node and features |
-| **Generated Content Evaluator** | Check generated node content against its goal (Node Builder, Dataflow Builder) | Those of the kind of node it checks |
 
 Each of the seven is a folder in Curio's [`agents/`](../agents/), `agents/<agentId>@1/`, in the format of an agent you import ([The manifest](#6-the-manifest)). Its manifest's `catalog` says whether it is a catalog agent or a helper, and its place in the order the lists of who asks follow.
 
@@ -89,7 +89,7 @@ An agent's manifest names its skills ([`skills`](#6-the-manifest)). An agent of 
 | **Dataset Finder** | `catalogs`, `data-sources` | Find datasets: `catalogs` |
 | **Dataflow Planner** | `interaction-edges`, `scenarios`, `dashboards` | The modes that read the dataflow: those of the features it holds |
 | **Dataflow Reader** | `node-functions`, `catalogs`, `widgets`, `selection-chips`, `autark`, `vega-lite-starter`, `autark-starter`, `vega-lite-maps`, `interaction-edges`, `map-edits`, `scenarios`, `dashboards` | Explain and Suggest next steps: those of the dataflow's kinds of node and features |
-| **Generated Content Evaluator** | `node-functions`, `catalogs`, `widgets`, `selection-chips`, `autark`, `vega-lite-starter`, `autark-starter`, `vega-lite-maps`, `map-edits` | Check generated content: those of the node it checks |
+| **Evaluator** | `node-functions`, `catalogs`, `widgets`, `selection-chips`, `autark`, `vega-lite-starter`, `autark-starter`, `vega-lite-maps`, `map-edits`, `evaluation` | Check generated content: those of the node it checks |
 
 ### How an agent picks what to run
 
@@ -185,7 +185,7 @@ Every agent declares one **category**, which the browse page's rail counts:
 | `node` | One node: its content, its errors, its output. |
 | `canvas` | The whole dataflow: planning, explanation, suggestion. |
 | `data` | Datasets and data shape. |
-| `evaluate` | Review, validation, and scoring. No catalog agent ships in it; the Generated Content Evaluator does. |
+| `evaluate` | Review, validation, and scoring. The Evaluator ships in it. |
 | `package` | Node packages: recommending, resolving and writing them. No card ships in it. |
 
 Each category has its own colour and glyph in the interface, so a card is identifiable at a glance.
@@ -223,7 +223,7 @@ There are three places you work with agents, and as with the Data Catalog they a
 
 - **The `/catalog/agents` page** is the account-level library. Reach it from **Agent Catalog** in the top bar of `/projects` and every catalog page. It lists the built-in agents, every published one, and the ones you imported yourself. Filter by status (**All agents**, **In all projects**) and by category, search, and read an agent's full details. **Add to all projects**, **Publish**, **Unpublish**, **Settings** and **Import agent** live here. You cannot add an agent to just one dataflow from this page: the drawer does that. The skills the agents read are on the [Skill Catalog](SKILL-CATALOG.md) page, **Skill Catalog** beside it in the top bar.
 - **The Agent Catalog drawer**, inside the canvas, is the working surface. Open it from the **Agent Catalog** button in the top bar, or from the left Tools panel's **Agent Catalog** dropdown and **Browse Agent Catalog +**. Its tabs are **Browse all** (the default) and **In project**, and everything scoped to the open dataflow happens here, including **Import agent** in its footer.
-- **The Agent palette**, the **Agent Catalog** dropdown in the left Tools panel, holds the agents this dataflow has, the four catalog agents from the start, ready to drag onto a node, a connection, or the canvas. It sits below the **Node Catalog** and **Data Catalog** dropdowns.
+- **The Agent palette**, the **Agent Catalog** dropdown in the left Tools panel, holds the agents this dataflow has, the five catalog agents from the start, ready to drag onto a node, a connection, or the canvas. It sits below the **Node Catalog** and **Data Catalog** dropdowns.
 
 **View details**, on any agent card and beside each agent in the palette, opens the agent's details window. Its first four sections are named by the four words defined in [The agents](#the-agents): **In chat**; **Tools**, which lists what the agent reads before what it changes and what it proposes to install; **Modes (who asks)**, each mode with the agents, or Solve, that ask for it, and the mode's capability ids beneath it; and **Skills**, the core skills first, then its own and those its chat, a mode of it or a call another agent asks it for always holds, with **Add skill**, **Remove** and **Restore** (see [Skills](#skills)); a skill's name opens the skill's details over the agent's. **Agent info** gives its identifier, version, category, publisher, what it attaches to and the model it runs on. **Prompts** shows each prompt file, labeled by when it runs: every call, a message you type, or the mode that reads it. **Requires** names the agents it cannot work without, and **Export** saves the agent as one file.
 
@@ -248,7 +248,7 @@ Nothing in this table deletes an agent definition from disk. A skill's own actio
 
 ### Workflows
 
-**I want to use an agent in my dataflow.** Open the dataflow: the four catalog agents are in the left Tools panel's **Agent Catalog** dropdown. Drag one onto a node, a connection, or empty canvas to attach it, then click its badge (or its avatar in the dock) to open its chat panel. For an agent the dataflow does not have, such as one you removed or imported, click **Agent Catalog** in the top bar, find the agent and click **Add to project**; it then appears in the dropdown.
+**I want to use an agent in my dataflow.** Open the dataflow: the five catalog agents are in the left Tools panel's **Agent Catalog** dropdown. Drag one onto a node, a connection, or empty canvas to attach it, then click its badge (or its avatar in the dock) to open its chat panel. For an agent the dataflow does not have, such as one you removed or imported, click **Agent Catalog** in the top bar, find the agent and click **Add to project**; it then appears in the dropdown.
 
 **I want an agent in all my projects, present and future.** On `/catalog/agents`, click the agent's card and then **Add to all projects** in the drawer. It is added to every dataflow you have, and every project you create from then on starts with it.
 
@@ -300,7 +300,7 @@ Every agent's chat shows the dataflow's **Goal** under its header: what the data
 
 While an agent works on the dataflow, it is in the dataflow's room as one more participant, as people are (see [COLLABORATION.md](COLLABORATION.md)): from the moment a chat message, a task another agent hands it, a **Solve** or **Build & validate** starts it, until just before its reply ends. Before it writes a node's code, spec, widgets or settings, it waits while someone other than whoever asked it is editing that node, then holds the node while it writes and a second after, and every tab shows the node's code meanwhile. Every tab's dock has a chip for it, with its glyph in its category's color and a dot while it works, the tab of whoever asked it included, and a node agent's too, whose badge stays under its node. Hover the chip for who asked the agent, the nodes it is writing and the skills it is using: *Node Builder (asked by Ana), editing Map Editor, using map-edits*. A canvas or connection agent at work keeps its one chip in the dock, which shows the same and still opens its chat. Clicking an agent's chip opens its chat; on a watcher's canvas, it moves the view to the node the agent is writing. The dock's **Activity** list says when the agent joined and who asked it, and what it did as it left: *Dataflow Builder left: added 3 nodes and 2 connections*.
 
-Not every agent accepts every target: an agent declares which kinds it works with. A `canvas` agent dropped on a node is refused. Of the four catalog agents, the Node Builder is the one that accepts a connection.
+Not every agent accepts every target: an agent declares which kinds it works with. A `canvas` agent dropped on a node is refused. Of the five catalog agents, the Node Builder is the one that accepts a connection.
 
 With every message, the Researcher, the Dataflow Builder and a Node Builder on the canvas or on a connection read the dataflow as it is now, changes nobody saved included: each node's name, type, goal, widgets and settings and how long its code is, every connection, the scenarios and each node's last run. They read a node's code when they need it, a node at a time. An agent attached to a node also reads that node's content, what feeds it and its last run. When the rest of a message, such as a long node's content, leaves no room for even the dataflow's connections and scenarios, the dataflow is left out of that message, which says so, and the agent reads it with a tool.
 
@@ -421,7 +421,7 @@ When the operator offers models of its own, the list starts with one read-only *
 
 ### Default and each agent
 
-The **Agent configuration** tab chooses what answers. It names what answers your agents (**Answering now:** a label and a model) and sets your default in **Default for my agents**. Below it, **Each agent** lists the four catalog agents plus your imported and published agents, each with a select whose first choice, **Follows my default**, runs it on your default. A change is saved at once. Both offer, in order:
+The **Agent configuration** tab chooses what answers. It names what answers your agents (**Answering now:** a label and a model) and sets your default in **Default for my agents**. Below it, **Each agent** lists the five catalog agents plus your imported and published agents, each with a select whose first choice, **Follows my default**, runs it on your default. A change is saved at once. Both offer, in order:
 
 | Choice | What it runs on |
 |---|---|
@@ -435,7 +435,7 @@ Without models of the operator's, only your configurations are offered. Which ch
 |---|---|
 | An agent you attach (chat, Solve, Simulation, the per-node Solve) | Its choice, else your default, else Curio's default |
 | A mode another agent asks for | Its agent's choice, else its caller's |
-| An internal helper (the Dataflow Planner, the Dataflow Reader, the content evaluator) | Always its caller's |
+| An internal helper (the Dataflow Planner, the Dataflow Reader) | Always its caller's |
 | A guest on a `--deploy` instance | The guest configuration, for every agent |
 
 A choice that names nothing, such as a removed configuration, or a model or endpoint the operator took out of the endpoint file, refuses the run with **Open API Settings**, which opens the **Agent configuration** tab on that agent's row; it never falls back to another configuration. Such a model shows **(no longer offered)** in the list until you pick another. Removing a configuration sends the agents chosen for it back to the default, and its confirmation names them.
@@ -612,7 +612,7 @@ The modes of the agents Curio ships, each with its capability id and its prompt 
 | Dataflow Planner: extract keywords | `workflow.keywords.extract` | `syntax_analysis_prompt.md` |
 | Dataflow Reader: explain the dataflow | `dataflow.explain` | `explanation_prompt.md` |
 | Dataflow Reader: suggest next steps | `workflow.suggest` | `workflow_suggestions_prompt.md` |
-| Generated Content Evaluator: check generated content | `content.quality.evaluate` | `evaluate_generated_content_prompt.md` |
+| Evaluator: check generated content | `content.quality.evaluate` | `evaluate_generated_content_prompt.md` |
 
 Once written, import the package with the drawer's **Import agent** button ([part 5](#5-importing-publishing-and-sharing)).
 
