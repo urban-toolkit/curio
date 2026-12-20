@@ -2463,6 +2463,12 @@ the page opens.
 - **Edit layout** (the owner, signed in on this browser) unlocks the tiles to drag by
   their title band and resize, and **Save layout** records where they sit, without
   touching the canvas positions.
+- **The View Analyst** pins and unpins nodes when you ask it, and places and sizes tiles
+  when the dataflow's owner asks; a pin it makes at your ask saves the outputs feeding the
+  tile, as your own pin does. It also tries the controls: it runs the dashboard with values
+  it picks, as a viewer's change does, and tells you what each tile then shows. A try
+  changes and keeps nothing, and like a viewer's run it uses none of your keys
+  ([AGENT-CATALOG.md](AGENT-CATALOG.md#dashboards)).
 - **Scenarios** each get a column, framed under a header in the scenario's color. The
   tiles they share (their shared context, and any other tile no scenario feeds) come
   first, and the tiles of their shared outcomes, such as a comparison, come last. Tiles
