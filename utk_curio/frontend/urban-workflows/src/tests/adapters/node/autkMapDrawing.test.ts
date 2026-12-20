@@ -11,9 +11,13 @@
  * the maps a node keeps draw nothing while nothing changes them and are
  * destroyed when it drops them, then the grammar that made them is let go
  * with autk-grammar's `destroy()`, and `renderMapsForReading`, through which
- * a reader of map pixels reads each map in the frame that renders it.
+ * a reader of map pixels reads each map in the frame that renders it. An
+ * agent's picture of a map (`mapPicture`) is read with the canvas's own
+ * `toBlob` in the frame that renders the map, and read again in a later frame
+ * while a read shows nothing.
  */
 import * as path from "path";
+import { PICTURE_WARNING } from "../../../utils/viewPictures";
 import { grammarThatRan } from "../../_support/autkGrammarMaps";
 
 // autk-map 5 requires autk-core's package, whose CommonJS entry loads its ES
@@ -408,5 +412,213 @@ describe("renderMapsForReading", () => {
     test("the page holds it for the e2e captures, which read maps the same way", () => {
         expect(typeof renderMapsForReading).toBe("function");
         expect((window as any).__curio_renderMapsForReading).toBe(renderMapsForReading);
+    });
+});
+
+describe("mapPicture", () => {
+    // Loaded in each test, so a page that lacks the module fails the test, not the file.
+    let trackMaps: (grammar: unknown) => () => void;
+    let mapPicture: (map: unknown) => Promise<unknown>;
+    let MAP_READS: number;
+    let MAP_READ_PAUSE_MS: number;
+    let frames: ReturnType<typeof framesByHand>;
+    const realDecode = (globalThis as any).createImageBitmap;
+    beforeEach(() => {
+        jest.isolateModules(() => {
+            ({ trackMaps, mapPicture, MAP_READS, MAP_READ_PAUSE_MS } = require("../../../adapters/node/autkMapDrawing"));
+        });
+        frames = framesByHand();
+    });
+    afterEach(() => {
+        frames.restore();
+        if (realDecode === undefined) delete (globalThis as any).createImageBitmap;
+        else (globalThis as any).createImageBitmap = realDecode;
+    });
+
+    /** How a read of the map's canvas goes: a PNG of the map drawn, a blank
+     * one, or none. */
+    type Read = "drawn" | "blank" | "none";
+
+    /** The decoded pictures, to see each was let go. */
+    let decodedPictures: Array<{ close: jest.Mock }>;
+
+    /**
+     * The page reads pictures on stand-ins, which jsdom lacks. *map*'s own
+     * `toBlob` takes its picture as it is called (*log*: "read the map") and
+     * gives a PNG of the map drawn, a blank one, or none, as *reads* says for
+     * each read in turn (drawn once they run out). The browser decodes a PNG
+     * (`createImageBitmap`) to a picture of the canvas's size and of the same
+     * pixels. A 2D canvas a picture is copied onto (*log*: "copied WxH") reads
+     * back that picture's pixels, opaque or wholly transparent, and a copy of
+     * the map's canvas itself reads back blank, as Chrome draws a WebGPU canvas
+     * where the page composites in software. A PNG of a copy takes a few bytes.
+     */
+    function standIns(map: HTMLCanvasElement, log: string[], reads: Read[] = []) {
+        const opaque = new WeakMap<object, boolean>();
+        decodedPictures = [];
+        jest.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (this: HTMLCanvasElement, done) {
+            if (this !== map) {
+                done(new Blob(["png"], { type: "image/png" }));
+                return;
+            }
+            log.push("read the map");
+            const read = reads.shift() ?? "drawn";
+            if (read === "none") {
+                done(null);
+                return;
+            }
+            const png = new Blob([read], { type: "image/png" });
+            opaque.set(png, read === "drawn");
+            done(png);
+        });
+        (globalThis as any).createImageBitmap = jest.fn(async (png: Blob) => {
+            const picture = { width: map.width, height: map.height, close: jest.fn() };
+            opaque.set(picture, opaque.get(png) ?? false);
+            decodedPictures.push(picture);
+            return picture;
+        });
+        jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+            return {
+                drawImage: (source: object, _x: number, _y: number, width: number, height: number) => {
+                    log.push(`copied ${width}x${height}`);
+                    opaque.set(this, opaque.get(source) ?? false);
+                },
+                getImageData: () => ({
+                    data: new Uint8ClampedArray(this.width * this.height * 4).fill(opaque.get(this) ? 255 : 0),
+                }),
+            } as unknown as CanvasRenderingContext2D;
+        } as never);
+    }
+
+    /** A map on a canvas *width* by *height*, its first frame drawn, which its
+     * node keeps unless *kept* is false. *log* gets its renders from now on,
+     * each counted as autk-map counts a frame it rendered (`renderStats`). */
+    async function readyMap(log: string[], width = 300, height = 150, kept = true): Promise<Started> {
+        const started = startedMap();
+        if (kept) trackMaps(grammarOf(started.map));
+        await frames.run();
+        started.canvas.width = width;
+        started.canvas.height = height;
+        started.renders.mockImplementation(() => {
+            log.push("map rendered");
+            started.map._frameStats.record(1, performance.now());
+        });
+        return started;
+    }
+
+    /** *log* without its copies, whose place among the frames does not matter. */
+    const framesOf = (log: string[]) => log.filter((line) => !line.startsWith("copied"));
+
+    /** What the console said of pictures not drawn. */
+    const saidOfPictures = (warn: jest.SpyInstance) =>
+        warn.mock.calls.filter(([line]) => String(line).startsWith(PICTURE_WARNING));
+
+    test("an agent's picture of a map is read with the canvas's own toBlob in the frame that renders it", async () => {
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log);
+        const picture = mapPicture(started.map);
+        await frames.run(log);
+        await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        expect(framesOf(log)).toEqual(["map rendered", "read the map", "frame end"]);
+        expect(log.filter((line) => line.startsWith("copied"))).toEqual(["copied 300x150"]);
+        expect(decodedPictures).toHaveLength(1);
+        expect(decodedPictures[0].close).toHaveBeenCalled();
+    });
+
+    test("a map larger than the picture's bounds is copied at the scale that brings it within them", async () => {
+        const log: string[] = [];
+        const started = await readyMap(log, 3200, 1000);
+        standIns(started.canvas, log);
+        const picture = mapPicture(started.map);
+        await frames.run(log);
+        await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 1600, height: 500 });
+        expect(framesOf(log)).toEqual(["map rendered", "read the map", "frame end"]);
+        expect(log.filter((line) => line.startsWith("copied"))).toEqual(["copied 1600x500"]);
+    });
+
+    test("the map itself is asked for the frame it is read in, whether a node keeps it or not", async () => {
+        const log: string[] = [];
+        const started = await readyMap(log, 300, 150, false);
+        standIns(started.canvas, log);
+        const picture = mapPicture(started.map);
+        await frames.run(log);
+        await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        expect(framesOf(log)).toEqual(["map rendered", "read the map", "frame end"]);
+    });
+
+    test("a map whose canvas has no size, or a map with no canvas, has drawn nothing", async () => {
+        const started = await readyMap([], 0, 0);
+        await expect(mapPicture(started.map)).resolves.toEqual({ declined: "not-drawn" });
+        await expect(mapPicture({})).resolves.toEqual({ declined: "not-drawn" });
+        await expect(mapPicture(undefined)).resolves.toEqual({ declined: "not-drawn" });
+    });
+
+    test("a map whose read in the frame that renders it is blank is read again in a later frame, which gives the picture", async () => {
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log, ["blank", "drawn"]);
+        const picture = mapPicture(started.map);
+        await frames.run(log);
+        // The next read waits MAP_READ_PAUSE_MS, then asks the map for its frame.
+        await jest.advanceTimersByTimeAsync(MAP_READ_PAUSE_MS - 1);
+        await frames.run(log);
+        await jest.advanceTimersByTimeAsync(1);
+        await frames.run(log);
+        await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        expect(framesOf(log)).toEqual([
+            "map rendered", "read the map", "frame end",
+            "frame end",
+            "map rendered", "read the map", "frame end",
+        ]);
+    });
+
+    test("a read whose canvas gives no PNG is made again in a later frame too", async () => {
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log, ["none", "drawn"]);
+        const picture = mapPicture(started.map);
+        await frames.run(log);
+        await jest.advanceTimersByTimeAsync(MAP_READ_PAUSE_MS);
+        await frames.run(log);
+        await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        expect(framesOf(log)).toEqual([
+            "map rendered", "read the map", "frame end",
+            "map rendered", "read the map", "frame end",
+        ]);
+    });
+
+    test("a map that reads back blank in every read, as a canvas no frame rendered reads, could not be drawn, and the console says how the reads went", async () => {
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log, new Array<Read>(MAP_READS).fill("blank"));
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        const picture = mapPicture(started.map);
+        for (let read = 0; read < MAP_READS; read++) {
+            if (read > 0) await jest.advanceTimersByTimeAsync(MAP_READ_PAUSE_MS);
+            await frames.run(log);
+        }
+        await expect(picture).resolves.toEqual({ declined: "draw-failed" });
+        expect(framesOf(log)).toEqual(
+            new Array(MAP_READS).fill(["map rendered", "read the map", "frame end"]).flat(),
+        );
+        expect(saidOfPictures(warn)).toEqual([[
+            `${PICTURE_WARNING} draw-failed: no read of the map showed it: of ${MAP_READS} reads, ` +
+            `${MAP_READS} read back blank and 0 could not be read; the map rendered ${MAP_READS} frames for them`,
+        ]]);
+    });
+
+    test("a page that gives no 2D canvas to copy the map onto could not draw it, and the console says so", async () => {
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log);
+        jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        const picture = mapPicture(started.map);
+        await frames.run(log);
+        await expect(picture).resolves.toEqual({ declined: "draw-failed" });
+        expect(saidOfPictures(warn)).toEqual([[
+            `${PICTURE_WARNING} draw-failed: the page gave no 2D canvas to copy the map onto`,
+        ]]);
     });
 });

@@ -223,3 +223,36 @@ def remembered_chat_capabilities(
         _chat_key(api_type, base_url, model)
     )
     return dict(entry) if isinstance(entry, dict) else None
+
+
+#: Per model, whether a picture trial found it sees pictures: a file of its
+#: own, so a trial of the tools, which writes its record whole, keeps it.
+_PICTURE_CAPABILITIES_FILENAME = "picture-capabilities.json"
+
+
+def remember_picture_capability(user_key: str, api_type: str, base_url: str, model: str, found: dict) -> None:
+    """Record whether a picture trial found this endpoint's model sees
+    pictures (``chat_capabilities.picture_capability``), and why. Never
+    raises."""
+    if not isinstance(found, dict):
+        return
+    entry = {"pictures": bool(found.get("pictures")), "reason": str(found.get("reason") or "")}
+    if found.get("cause"):
+        entry["cause"] = str(found["cause"])
+    entry["seenAt"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        with _changing(user_key, _PICTURE_CAPABILITIES_FILENAME):
+            entries = _load_sidecar(user_key, _PICTURE_CAPABILITIES_FILENAME, "endpoints")
+            entries[_chat_key(api_type, base_url, model)] = entry
+            _write_sidecar(user_key, _PICTURE_CAPABILITIES_FILENAME, "endpoints", entries)
+    except OSError as exc:
+        log.warning("Could not record %s for %s: %s", _PICTURE_CAPABILITIES_FILENAME, user_key, exc)
+
+
+def remembered_picture_capability(user_key: str, api_type: str, base_url: str, model: str) -> dict | None:
+    """``{pictures, reason, cause, seenAt}`` for this endpoint and model, or
+    None when no trial answered for it."""
+    entry = _load_sidecar(user_key, _PICTURE_CAPABILITIES_FILENAME, "endpoints").get(
+        _chat_key(api_type, base_url, model)
+    )
+    return dict(entry) if isinstance(entry, dict) else None

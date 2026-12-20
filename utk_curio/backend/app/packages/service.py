@@ -31,6 +31,7 @@ from utk_curio.backend.app.packages.application.guest_packages import add_guest_
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
 from utk_curio.backend.app.packages.application.project_packages import (
     OwnersPackages,
+    RunsPackages,
     detach_from_all_projects,
     get_project_lockfile,
     install_to_project,
@@ -214,6 +215,7 @@ __all__ = [
     "install_to_project",
     "uninstall_from_project",
     "OwnersPackages",
+    "RunsPackages",
     "InstallOutcome",
     "provision_declared_deps",
     "provision_python_deps",

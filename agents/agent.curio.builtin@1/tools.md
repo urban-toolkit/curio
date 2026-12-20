@@ -275,6 +275,14 @@ Select rows in a chart or a map for everyone in the dataflow, by the view's own 
 - top: The n rows with the largest or the smallest values of a column: column, n and order.
 - clear: true takes the agent's selection off the view.
 
+## view.picture
+
+See one chart or map as the person you work for sees it now: their open tab draws the view, and its picture comes with the result. Params: {"nodeId": "..."} (defaults to the node this agent is attached to) for a Vega-Lite chart, or an Autark node's first map; add "view": "<a map's id>" for another map of an Autark node. The picture shows that person's own results, which only they see. At most {{pictures.per_turn}} pictures a turn. A model that takes no pictures gets the view's node as text instead, and a result that brings no picture says why: no tab of theirs open, a view that has drawn nothing yet, or one that is no chart or map.
+
+### Parameters
+
+- view: The id of one map of an Autark node, as its document names it. Leave it out for a chart, or for the node's first map.
+
 ## skill.read
 
 Load the full instructions of one of this run's skills, listed in available_skills, before a task its description matches. Params: {"name": "<skill name>"}. Add "path": "<file path>" for one of the files its instructions name. A skill already in this conversation is not loaded again.

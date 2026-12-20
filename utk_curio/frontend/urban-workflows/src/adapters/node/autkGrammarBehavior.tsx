@@ -51,6 +51,7 @@ import {
 } from '../../utils/references/agentSelections';
 import { AUTK_SELECTION, autkSelectionKey, byAutkLayer, type AutkSelect } from '../../utils/autkSelects';
 import { provideViewRows } from '../../utils/references/viewSelections';
+import { providePicture } from '../../utils/viewPictures';
 import { withChipPlaceholders } from '../../utils/references/codeReferences';
 import { selectionEchoSource } from '../../utils/selectionEcho';
 import {
@@ -92,7 +93,7 @@ import {
 import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
 import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, sizedOffCanvas, sizeMapsToCanvas, type MapView } from './autkMapView';
-import { destroyFailedGrammar, grammarMaps, trackMaps } from './autkMapDrawing';
+import { destroyFailedGrammar, grammarMaps, mapPicture, trackMaps } from './autkMapDrawing';
 import {
     layOutPanes, lightViews, linksAtHand, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries, plotEntryOf, plotKey,
     receivedByView, viewTargets, workspaceOfLayer, type DrawnView, type LaidOutViews, type LitView, type ViewPanes,
@@ -2973,6 +2974,27 @@ export const useAutkGrammarBehavior = (
                 const fc = source.geojsonObject as { features?: any[] };
                 const first = (fc.features ?? []).find((f) => f?.properties);
                 return { rows: featureRows(fc), columns: Object.keys(first?.properties ?? {}) };
+            }),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [data.nodeId],
+    );
+
+    // An agent's view.picture sees one of this node's maps as this tab shows
+    // it (utils/viewPictures): the map *view* names by its id, else the
+    // first, among the maps the last draw made (autkViews `mapIndexOf`). A
+    // plot is drawn as no picture.
+    useEffect(
+        () =>
+            providePicture(data.nodeId, async (view) => {
+                const grammar = grammarRef.current;
+                const panes = panesRef.current;
+                if (!grammar || !panes) return { declined: 'not-drawn' };
+                const index = view === null
+                    ? (panes.some((pane) => pane.kind === 'map') ? 0 : -1)
+                    : mapIndexOf(panes, view);
+                if (index >= 0) return mapPicture(grammarMaps(grammar)[index]);
+                const aPlot = panes.some((pane) => pane.kind === 'plot' && (view === null || pane.id === view || pane.key === view));
+                return { declined: aPlot ? 'not-a-map' : 'no-view' };
             }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [data.nodeId],

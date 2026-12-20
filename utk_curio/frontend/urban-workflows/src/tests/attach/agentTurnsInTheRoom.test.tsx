@@ -375,7 +375,7 @@ describe("a turn followed through the room", () => {
       tell({ askId, seq: 0, event: "asked", data: { by: ANA, message: "Mine now.", askedAt: 4, waiting: false } });
       tell({ askId, seq: 1, event: "started", data: { startedAt: 5 } });
       tell({ askId, seq: 2, event: "change", data: { changeId: "c2", attachmentId: "a1", tool: "dashboard.write", canvas: pinned } });
-      expect(seen).toEqual([{ ...pinned, landed: true }, { ...pinned, landed: true, asked: true }]);
+      expect(seen).toEqual([{ ...pinned, landed: true }, { ...pinned, landed: true, byThisTab: true }]);
     } finally {
       off();
     }

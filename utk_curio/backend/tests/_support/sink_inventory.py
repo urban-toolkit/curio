@@ -180,6 +180,8 @@ REASONS = {
         "writes agent and skill folders a person imported or copied from a catalog",
     ('agents/repositories/storage.py', 'write_folder_atomic', 'dest.write_text(content, encoding="utf-8")'):
         "writes agent and skill folders a person imported or copied from a catalog",
+    ('agents/repositories/view_pictures.py', '_write', 'tmp.write_bytes(data)'):
+        "a PNG the asker's tab drew of a chart or a map, as it came, and its record: ids, the asker's name, its size",
     ('agents/routes/attachments.py', 'attach_job_stream', 'Response( stream_with_context(_sse()), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}, )'):
         "replays a job's events, fed only by JobRegistry.publish, a choke",
     ('agents/routes/attachments.py', 'attach_job_stream', 'stream_with_context(_sse())'):

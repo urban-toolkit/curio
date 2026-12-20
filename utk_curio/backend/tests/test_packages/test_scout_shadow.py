@@ -763,8 +763,8 @@ def test_the_weights_stay_out_of_the_pip_package(monkeypatch):
     applied the way setuptools applies them, every line in order, then
     ``setup.py``'s step, to the files under ``packages/``, ``models/`` and
     ``datasets/``: of the packages' and models' files only Deep Umbra's weights
-    stay out, and the weather GNN's weights, DDRNet23-Slim's graph and the
-    buildings dataset still ship."""
+    and DDRNet23-Slim's graph with its external data stay out, and the weather
+    GNN's weights and the buildings dataset still ship."""
     from setuptools._distutils.filelist import FileList
 
     monkeypatch.chdir(REPO)
@@ -784,16 +784,18 @@ def test_the_weights_stay_out_of_the_pip_package(monkeypatch):
     setup_py.leave_out_first_use_files(files)
     shipped = set(files.files)
     weights = MODEL.relative_to(REPO).as_posix()
-    assert weights in files.allfiles
-    assert [
+    ddrnet = [
+        "packages/model.curio.ddrnet23-slim@1/models/ddrnet23_slim.data",
+        "packages/model.curio.ddrnet23-slim@1/models/ddrnet23_slim.onnx",
+    ]
+    assert weights in files.allfiles and set(ddrnet) <= set(files.allfiles)
+    assert sorted(
         path for path in files.allfiles if path.startswith(("packages/", "models/")) and path not in shipped
-    ] == [weights]
+    ) == sorted([weights, *ddrnet])
     for rel in ("manifest.json", "integrity.json", "sources/accumulated-shadow.py", "sources/deep_umbra/node_outputs.py"):
         assert (PACKAGE / rel).relative_to(REPO).as_posix() in shipped, rel
-    # The rest still ships: the weather GNN's weights, DDRNet23-Slim's graph
-    # and the buildings dataset.
+    # The rest still ships: the weather GNN's weights and the buildings dataset.
     assert "packages/model.scout.weather-gnn@1/models/weather_gnn.onnx" in shipped
-    assert "packages/model.curio.ddrnet23-slim@1/models/ddrnet23_slim.onnx" in shipped
     assert BUILDINGS.relative_to(REPO).as_posix() in shipped
 
 

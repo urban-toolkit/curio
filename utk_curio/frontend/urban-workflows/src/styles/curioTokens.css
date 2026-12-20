@@ -39,6 +39,9 @@
   /* Neutral chip / tile surfaces on a light page. */
   --curio-surface-muted: #ECEEF2;
   --curio-surface-alt: #F0EFEB;
+  /* Where something shown before is no longer kept: the dashed box of an
+     agent's picture that is gone, as the agent chat's boards draw it. */
+  --curio-surface-faint: #F7F7F9;
 
   /* ── Text ──────────────────────────────────────────────────────────── */
   --curio-text-primary: #1E1F23;

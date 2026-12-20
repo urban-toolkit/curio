@@ -45,6 +45,7 @@ class TestRegistry:
             "dashboard.try",  # the dashboard run with values the agent picks, which keeps nothing
             "node.output.read",  # what a node made, as the asker's canvas shows it
             "view.select",  # rows of a chart or a map selected for everyone in the dataflow
+            "view.picture",  # a chart or a map as the asker's tab draws it
         }
         assert tools.REGISTRY["dataflow.read"].effect == "read"
         assert tools.REGISTRY["node.read"].effect == "read"
@@ -81,6 +82,7 @@ class TestRegistry:
         assert tools.REGISTRY["node.output.read"].effect == "read"
         # A selection lands at once as the agent's change, with Undo.
         assert tools.REGISTRY["view.select"].effect == "mutate"
+        assert tools.REGISTRY["view.picture"].effect == "read"
 
     def test_contract_validates_effect(self):
         with pytest.raises(ValueError):

@@ -15,6 +15,7 @@ import re as _re2
 import time
 import uuid
 
+from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import dataflow_block as agents_dataflow_block
 from utk_curio.backend.app.agents.application import delegation
@@ -1508,11 +1509,13 @@ _REUSE_EVIDENCE_DESC_CHARS = 200
 
 
 def _authoring_reuse_evidence(
-    user_key: str, project_id: str, *, note: str | None = None
+    user_key: str, project_id: str, *, note: str | None = None, asker=None
 ) -> dict | None:
     """What already exists, for a TOOL-LESS authoring delegate (memo dev/94),
     and, under *note*, for a delegated ``package.recommend``, which has no
-    catalog tool either.
+    catalog tool either. For a run an invited editor asked for (*asker*, the
+    asker a job names, else the request's account; ``askers.editors_store``),
+    what his runs can use.
 
     The package agent's instruction opened with "Reuse first. Before authoring
     anything, read packages.catalog … never a duplicate package", and it held
@@ -1543,7 +1546,9 @@ def _authoring_reuse_evidence(
         # makes the payload coherent once the seed lock reaches readers: every
         # part of it then describes the same instant, instead of three
         # individually-consistent reads that can straddle a seeding pass.
-        landscape = packages_services.template_landscape(user_key, project_id)
+        landscape = packages_services.template_landscape(
+            user_key, project_id, editor_key=agents_askers.editors_store(user_key, asker),
+        )
         rows = landscape["catalog"]
         # Template ids make ``mode: "extend"`` followable rather than a guess.
         # Both listings are canonical and unversioned; keyed by packageId so a
@@ -1629,7 +1634,8 @@ def _enriched_delegate_inputs(
         # the same rows an authoring delegate is shown, as its only candidates.
         if "existingPackages" not in inputs:
             evidence = _authoring_reuse_evidence(
-                user_key, project_id, note=agent_text.message("delegate.recommend-evidence"))
+                user_key, project_id, note=agent_text.message("delegate.recommend-evidence"),
+                asker=loop_ctx.get("asker"))
             if evidence:
                 inputs = {**inputs, "existingPackages": evidence}
         return inputs
@@ -1643,7 +1649,7 @@ def _enriched_delegate_inputs(
         # on — "read packages.catalog before authoring" names a tool a
         # delegate does not have.
         if "existingPackages" not in inputs:
-            evidence = _authoring_reuse_evidence(user_key, project_id)
+            evidence = _authoring_reuse_evidence(user_key, project_id, asker=loop_ctx.get("asker"))
             if evidence:
                 inputs = {**inputs, "existingPackages": evidence}
         return inputs

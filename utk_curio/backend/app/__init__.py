@@ -320,6 +320,10 @@ def create_app(config_class=config_class, *, startup_work=None):
         start_cleanup_scheduler(app)
         from utk_curio.backend.app.runs.kept import start_prune_scheduler
         start_prune_scheduler(app)
+        # The pictures agents' turns saw go after their days
+        # (agents/repositories/view_pictures.py).
+        from utk_curio.backend.app.agents.service import start_picture_sweep
+        start_picture_sweep(app)
         # Where each account runs as a system account of its own: the runs'
         # folders saved outputs record, opened to the editors each account
         # invited as soon as the sandbox's start hands that account's folder

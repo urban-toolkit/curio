@@ -221,6 +221,9 @@ export const AgentDockOverlay: React.FC = () => {
               workingOf={(a) => workingText(a, atWork.get(a.attachmentId) ?? null)}
               turns={ctx.transcripts[shown.attachmentId] ?? []}
               viewerAccount={viewerAccount}
+              readPicture={
+                ctx.readPicture ? (pictureId) => ctx.readPicture!(shown.attachmentId, pictureId) : undefined
+              }
               installsWaitForOwner={ctx.installsWaitForOwner}
               loadingHistory={ctx.hydratingId === shown.attachmentId}
               historyError={ctx.hydrateErrors[shown.attachmentId] ?? null}

@@ -32,6 +32,7 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 | `web.fetch` | Read a web page | Reads one public https page: its status, its type and the start of its text | Reads | Researcher |
 | `discovery.sources` | List the data portals | Lists the portals and storage of the Discovery Catalog, each with what it delivers and whether you saved the key it needs | Reads | Dataset Finder |
 | `discovery.search` | Search the data portals | Searches one portal of the Discovery Catalog, or all of them | Reads | Dataset Finder |
+| `view.picture` | See a chart or map | Sees one chart or map as your open tab shows it now: your tab draws it, and a model that takes pictures gets the picture, any other the view's spec | Reads | An agent you import that asks for it |
 | `dashboard.write` | Change the dashboard | Pins and unpins nodes, each pinned node a tile of the dataflow's dashboard, as the pin in a node's header does, and places and sizes tiles, as the dashboard's **Save layout** does, only when the dataflow's owner asks. A node that loads its own data is never pinned | Changes | View Analyst |
 | `view.select` | Select in a chart or map | Selects rows in a chart or a map for everyone on the dataflow, by the view's own key field: a list of values, the rows a condition on a column holds, or those with the largest or the smallest values of a column. It picks them from your own results when the dataflow's owner can read every dataset they read, else from the dataflow's saved output, and says which and why. Each person's view shows the selection over its own rows, marked as the agent's, until **Clear** or **Undo** takes it off | Changes | View Analyst |
 | `node.content.write` | Write a node's content | Replaces a node's code or spec | Changes | Node Builder |
@@ -45,6 +46,8 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 | `discovery.acquire` | Propose a download | Proposes downloading one resource of a data portal into your Data Catalog | Proposes | Dataset Finder |
 
 `skill.read` is held by every chat that lists skills, whatever the agent's manifest names ([3. Using a skill](SKILL-CATALOG.md#3-using-a-skill)).
+
+`view.picture` needs a tab of yours open on the dataflow: without one, the agent is told so. The picture shows your own results, so only you see it on its card in the chat; the dataflow's other members see the card without it. When the model's server refuses a request that holds a picture, the agent is told that no picture was sent, and it gets no picture for the rest of that turn. A picture goes after 30 days, when the chat is cleared, or when the agent or the dataflow is removed.
 
 ## Tools that reach outside Curio
 

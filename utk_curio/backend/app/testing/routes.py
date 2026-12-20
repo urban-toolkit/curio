@@ -58,8 +58,10 @@ from utk_curio.backend.app.common import record_clock
 from utk_curio.backend import config
 from utk_curio.backend.config import _is_dev, _is_testing
 from utk_curio.backend.app.agents import service as agents_service
+from utk_curio.backend.app.agents.domain import pictures as agent_pictures
 from utk_curio.backend.app.agents.infrastructure import agent_jobs
 from utk_curio.backend.app.agents.infrastructure import testing_provider
+from utk_curio.backend.app.agents.infrastructure.providers import Picture
 from utk_curio.backend.extensions import db
 from utk_curio.backend.app.testing import every_process
 from utk_curio.backend.app.testing.in_flight import REFUSAL, RESET_WAIT_SECONDS, InFlightRequests
@@ -1198,9 +1200,11 @@ def agent_script_push():
       * ``byIntent`` - optional ``{substring: reply}``. A delegated call whose
         ``intent`` contains a key gets that reply instead of the next queued
         one (see ``testing_provider.route_by_intent``).
-      * ``chatCapabilities`` - optional ``{tools, structuredOutput}``: what the
-        scripted endpoint can do beyond text. ``{"tools": true}`` puts runs on
-        native tools; without it they use the fenced protocol.
+      * ``chatCapabilities`` - optional ``{tools, structuredOutput, pictures}``:
+        what the scripted endpoint can do beyond text. ``{"tools": true}`` puts
+        runs on native tools; without it they use the fenced protocol.
+        ``{"pictures": true}`` sends runs the pictures ``view.picture`` sees;
+        without it they get text.
       * ``nodeIds`` - optional list of uuids: the ids the next nodes an apply
         creates are given, in order (``testing_provider.push_node_ids``).
       * ``attachmentId`` - optional: the replies answer only the runs of this
@@ -1238,10 +1242,12 @@ def agent_script_push():
     capabilities = body.get("chatCapabilities")
     if capabilities is not None and not (
         isinstance(capabilities, dict)
-        and not set(capabilities) - {"tools", "structuredOutput"}
+        and not set(capabilities) - {"tools", "structuredOutput", "pictures"}
         and all(isinstance(v, bool) for v in capabilities.values())
     ):
-        return jsonify({"error": "'chatCapabilities' is {'tools': <bool>, 'structuredOutput': <bool>}"}), 400
+        return jsonify({"error": (
+            "'chatCapabilities' is {'tools': <bool>, 'structuredOutput': <bool>, 'pictures': <bool>}"
+        )}), 400
     node_ids = body.get("nodeIds") or []
     if not isinstance(node_ids, list) or not all(
         isinstance(n, str) and _UUID_RE.fullmatch(n) for n in node_ids
@@ -1263,8 +1269,29 @@ def agent_script_push():
         testing_provider.script_chat_capabilities(
             tools=capabilities.get("tools", False),
             structured_output=capabilities.get("structuredOutput", False),
+            pictures=capabilities.get("pictures", False),
         )
     return jsonify({"pending": testing_provider.pending()}), 200
+
+
+def _captured_as_json(messages: list) -> list:
+    """A captured call's *messages* as JSON: each picture a message shows
+    (``providers.Picture``) as ``{"picture": {mediaType, bytes, sha256,
+    width, height}}``, its size and its bytes' digest, never the bytes."""
+    import hashlib
+
+    def shown(picture):
+        if not isinstance(picture, Picture):
+            return picture
+        width, height = agent_pictures.png_size(picture.data) or (0, 0)
+        return {"picture": {"mediaType": picture.media_type, "bytes": len(picture.data),
+                            "sha256": hashlib.sha256(picture.data).hexdigest(), "width": width, "height": height}}
+
+    return [
+        {**message, "pictures": [shown(picture) for picture in message["pictures"]]}
+        if isinstance(message, dict) and isinstance(message.get("pictures"), list) else message
+        for message in messages
+    ]
 
 
 @testing_bp.route("/agent-script", methods=["GET"])
@@ -1276,6 +1303,10 @@ def agent_script_read():
     per-agent test asserts against it that the system turn really carried that
     agent's own instruction bytes - which a reply, being scripted, can never
     show.
+
+    A message that showed the model pictures holds them as ``pictures``, each
+    ``{"picture": {mediaType, bytes, sha256, width, height}}``
+    (:func:`_captured_as_json`).
 
     ``calls`` holds ``{configId, model}`` for each of those calls: which LLM
     configuration answered it. ``offered`` holds ``{tools, toolChoice}`` for
@@ -1293,7 +1324,7 @@ def agent_script_read():
         return denied
     body = {
         "pending": testing_provider.pending(),
-        "captured": testing_provider.captured(),
+        "captured": [_captured_as_json(messages) for messages in testing_provider.captured()],
         "calls": testing_provider.calls(),
         "offered": testing_provider.offered(),
     }

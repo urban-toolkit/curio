@@ -391,6 +391,7 @@ def test_a_composed_turn_reads_no_file_after_start(monkeypatch):
     providers._trial_messages()
     providers._trial_tool()
     providers._reply_check_messages()
+    providers._picture_trial_messages()
     content.tail_instruction(tools.grant_descriptions(list(tools.REGISTRY)))
     content.tail_instruction(tools.grant_descriptions(list(tools.REGISTRY)), native_tools=True)
     tools.native_tools(list(tools.REGISTRY), ["node.content.generate"])
@@ -416,6 +417,7 @@ FACTS = [
     ("tools.md", "{{models.search_max_rows}}", "utk_curio.backend.app.agents.domain.contracts", "MODELS_SEARCH_MAX_ROWS"),
     ("tools.md", "{{models.max_labels}}", "utk_curio.backend.app.agents.domain.contracts", "MODEL_LABELS_MAX"),
     ("tools.md", "{{notes.max}}", "utk_curio.backend.app.agents.domain.contracts", "MAX_NOTES"),
+    ("tools.md", "{{pictures.per_turn}}", "utk_curio.backend.app.agents.domain.pictures", "MAX_PER_TURN"),
     ("protocol.md", "{{suggested_prompts.max_chars}}", "utk_curio.backend.app.agents.domain.content", "_PROMPT_MAX_CHARS"),
     ("protocol.md", "{{suggested_prompts.alternatives}}", "utk_curio.backend.app.agents.domain.content", "_MAX_ALTERNATIVES"),
     ("protocol.md", "{{candidates.rows_per_lane}}", "utk_curio.backend.app.agents.domain.content", "_CANDIDATES_MAX_ROWS_PER_LANE"),
@@ -636,15 +638,18 @@ def test_no_python_string_holds_a_model_checks_text(monkeypatch):
 
     _fresh_loader(monkeypatch)
     page = providers.CHECKS_PAGE
-    written = [_section(page, name) for name in ("native-tools-trial", "native-tools-trial-tool", "reply-check")]
+    written = [_section(page, name) for name in (
+        "native-tools-trial", "native-tools-trial-tool", "reply-check", "picture-trial")]
     sent = [
         providers._trial_messages()[0]["content"],
         providers._trial_tool()["description"],
         providers._reply_check_messages()[0]["content"],
+        providers._picture_trial_messages()[0]["content"],
     ]
-    assert sent == ["Call the ping tool.", "Answer this check by calling ping.", "Reply with OK."]
+    assert sent == ["Call the ping tool.", "Answer this check by calling ping.", "Reply with OK.",
+                    "What number does this picture show? Reply with the number alone."]
     texts = sorted(set(written + sent))
-    assert len(texts) == 5, texts
+    assert len(texts) == 6, texts
     python = _python_strings()
     assert len(python) > 1000, "the scan found almost no Python strings"
     left = sorted(f"{location}: {text!r}" for location, literal in python for text in texts if text in literal)

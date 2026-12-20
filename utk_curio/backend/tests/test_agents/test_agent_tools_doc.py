@@ -24,6 +24,9 @@ from utk_curio.backend.app.agents.domain import builtin
 
 #: skill.read's Used by.
 EVERY_CHAT = "Every agent's chat"
+#: The Used by of a tool no catalog agent is granted: only an imported
+#: agent's manifest can name it.
+NO_CATALOG_AGENT = "An agent you import that asks for it"
 
 #: The kinds, in the order the page lists them.
 KINDS = ("Reads", "Changes", "Proposes")
@@ -48,6 +51,7 @@ AGENT_TOOLS = (
     ("web.fetch", "Read a web page", "Reads", "Researcher"),
     ("discovery.sources", "List the data portals", "Reads", "Dataset Finder"),
     ("discovery.search", "Search the data portals", "Reads", "Dataset Finder"),
+    ("view.picture", "See a chart or map", "Reads", "An agent you import that asks for it"),
     ("dashboard.write", "Change the dashboard", "Changes", "View Analyst"),
     ("view.select", "Select in a chart or map", "Changes", "View Analyst"),
     ("node.content.write", "Write a node's content", "Changes", "Node Builder"),
@@ -76,7 +80,7 @@ def _used_by(tool_id: str) -> str:
         for manifest in builtin.list_builtin_manifests()
         if manifest.catalog is not None and manifest.catalog.listed
         and tool_id in agents_tools.resolve_grants(manifest.tools)
-    )
+    ) or NO_CATALOG_AGENT
 
 
 def test_every_tool_is_listed_once():

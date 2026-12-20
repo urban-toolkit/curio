@@ -158,6 +158,14 @@ from utk_curio.backend.app.agents.application.turns.titles import (
 from utk_curio.backend.app.agents.application.upload_import import (
     upload_import,
 )
+from utk_curio.backend.app.agents.application.turns.turn_jobs import (
+    answer_picture,
+)
+from utk_curio.backend.app.agents.application.view_pictures import (
+    answer_of as picture_answer_of,
+    picture_png,
+    start_sweep as start_picture_sweep,
+)
 
 __all__ = [
     "attach_agent",
@@ -252,4 +260,8 @@ __all__ = [
     "sanitize_title",
     "title_prompt",
     "upload_import",
+    "answer_picture",
+    "picture_answer_of",
+    "picture_png",
+    "start_picture_sweep",
 ]

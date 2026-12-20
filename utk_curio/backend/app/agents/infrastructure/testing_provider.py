@@ -93,8 +93,9 @@ _offered: deque = deque(maxlen=MAX_CAPTURED)
 #: Replies keyed by a substring of a delegated call's ``intent``.
 _by_intent: dict = {}
 #: What the scripted endpoint says it can do beyond text
-#: (``chat_capabilities``): nothing, so runs use the fenced protocol.
-_DEFAULT_CHAT_CAPABILITIES = {"tools": False, "structuredOutput": False}
+#: (``chat_capabilities``): nothing, so runs use the fenced protocol and are
+#: sent no picture.
+_DEFAULT_CHAT_CAPABILITIES = {"tools": False, "structuredOutput": False, "pictures": False}
 _chat_capabilities: dict = dict(_DEFAULT_CHAT_CAPABILITIES)
 #: Ids for scripted calls that name none, unique for the process.
 _call_ids = itertools.count(1)
@@ -303,14 +304,16 @@ def next_node_id() -> str | None:
         return _node_ids.popleft() if _node_ids else None
 
 
-def script_chat_capabilities(*, tools: bool = False, structured_output: bool = False) -> None:
+def script_chat_capabilities(*, tools: bool = False, structured_output: bool = False, pictures: bool = False) -> None:
     """Script what the endpoint says it can do beyond text, until :func:`reset`."""
     with _lock:
-        _chat_capabilities.update({"tools": bool(tools), "structuredOutput": bool(structured_output)})
+        _chat_capabilities.update({"tools": bool(tools), "structuredOutput": bool(structured_output),
+                                   "pictures": bool(pictures)})
 
 
 def scripted_chat_capabilities() -> dict:
-    """``{tools, structuredOutput}``: the fenced protocol unless scripted otherwise."""
+    """``{tools, structuredOutput, pictures}``: the fenced protocol and no
+    pictures unless scripted otherwise."""
     with _lock:
         return dict(_chat_capabilities)
 

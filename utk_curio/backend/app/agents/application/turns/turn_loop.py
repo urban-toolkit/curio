@@ -17,6 +17,14 @@ candidates, notes (dev/73/90/95/114), each change that lands as a ``change``
 event, settlement and the persisted exchange, the title, and
 review_required/content/done.
 
+A request that carries a picture (``view.picture``) and that its model's
+server refuses with a 400, 413 or 422 (``providers.PicturesRefused``) is no
+refusal of the tools: it is asked again once, on the same protocol, a line in
+place of each picture, the line a later turn's request holds for it, and the
+rest of the turn's pictures go so too, each call's result saying no picture
+was sent (``_RunConversation.withhold_pictures``). Only a refusal of a request
+with no picture falls back to the fenced protocol.
+
 The rounds are the agent's work in the dataflow's room (:meth:`at_work`): it
 joins as they begin, with who asked and the skills its run holds, and leaves
 as they end, before the reply's settlement and its last events.
@@ -113,12 +121,14 @@ from utk_curio.backend.app.agents.infrastructure import provider_config
 from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn
 from utk_curio.backend.app.agents.infrastructure.providers import ContextWindowExceeded
 from utk_curio.backend.app.agents.infrastructure.providers import NativeToolsRefused
+from utk_curio.backend.app.agents.infrastructure.providers import PicturesRefused
 from utk_curio.backend.app.agents.infrastructure.providers import ToolCall
 from utk_curio.backend.app.agents.repositories import ledger
 from utk_curio.backend.app.agents.application import dataflow_block as agents_dataflow_block
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
+from utk_curio.backend.app.agents.application import view_pictures as agents_view_pictures
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.solve import simulation as agents_simulation
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates
@@ -271,7 +281,8 @@ class AttachmentTurn:
     """One turn: prepared and admitted on construction, run by :meth:`rounds`."""
 
     def __init__(self, user_key: str, project_id: str, attachment_id: str, message: str,
-                 config, run_context, *, streaming: bool, stop: Stop | None = None):
+                 config, run_context, *, streaming: bool, stop: Stop | None = None,
+                 pictures: agents_view_pictures.PictureAsks | None = None):
         # The turn's start, which its clock counts from (policy.TURN_DEADLINE_S).
         self.clock_started = agents_policy._turn_clock()
         self.user_key = user_key
@@ -306,6 +317,11 @@ class AttachmentTurn:
         # Who asked, as the agent's peer in the room names them, read here in
         # the request: the changes the turn lands wait for anyone else.
         self.loop_ctx["room_asker"] = agents_room.asker()
+        # The pictures the turn asks of a tab of the asker's, which the
+        # route hands their answers (view_pictures), and whether the turn
+        # was asked to stop, which ends a wait for one.
+        self.loop_ctx["pictures"] = pictures
+        self.loop_ctx["stopping"] = self._stopping
         self.execution_id = uuid.uuid4().hex
         # Atomic admission (dev/40): after validation (an invalid request never
         # consumes quota), before provider dispatch (a denied run never reaches a
@@ -431,6 +447,15 @@ class AttachmentTurn:
                 # the model answered: nothing came, and nothing runs.
                 self._stop_here()
                 break
+            except PicturesRefused:
+                # The endpoint refused a request that carried a picture: the
+                # same round once more, on the same protocol, a line in place
+                # of each picture, as the rest of the turn's pictures go. The
+                # request asked again carries none, so its own refusal is
+                # handled as any other request's.
+                if not self.conversation.withhold_pictures():
+                    raise
+                continue
             except NativeToolsRefused as refusal:
                 # The endpoint takes no native tools after all: the same round
                 # again, on the fenced protocol.
@@ -1254,9 +1279,17 @@ class AttachmentTurn:
         yield from self._emit("tool_requested", {"tool": req["tool"]})
         yield from self._emit("tool_started", {"tool": req["tool"]})
         again = self._made_again(req)
-        status, text = agents_tool_rounds._execute_tool_request(
-            self.user_key, self.project_id, self.loop_ctx, req, self.tool_calls, self.minted, made_again=again,
-        )
+        # A picture of a chart or a map is asked of a tab of the asker's
+        # through the turn's own events before its call runs and waits.
+        asked = agents_view_pictures.ask(self.user_key, self.project_id, self.loop_ctx, req, self.config)
+        if asked is not None:
+            yield from self._emit(agents_view_pictures.EVENT, asked)
+        try:
+            status, text = agents_tool_rounds._execute_tool_request(
+                self.user_key, self.project_id, self.loop_ctx, req, self.tool_calls, self.minted, made_again=again,
+            )
+        finally:
+            seen = agents_view_pictures.seen(self.loop_ctx)
         # The event carries what the call's record holds for the chat: why it
         # failed, and whether the egress policy refused it (#447).
         record = self.tool_calls[-1]
@@ -1275,6 +1308,8 @@ class AttachmentTurn:
             self.plan_try = False
         result_msg = agents_tool_rounds._tool_result_message(req["tool"], status, text)
         self._re_prompt(result, native_calls, req, status, text, result_msg=result_msg)
+        # The picture the call saw goes to the model with its result.
+        self.conversation.show_picture(seen)
         return self._changed_by(req, status, text)
 
     # ── settlement ──────────────────────────────────────────────────────────

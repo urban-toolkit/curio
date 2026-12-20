@@ -14,6 +14,7 @@ import { inputTableName } from "../contracts/autkGrammar";
 import { usableCounts } from "../utils/vegaUsableRows";
 import { isActiveSelect, matchSelections, objectRows, selectIndices, type PointValue } from "../utils/selectionMatch";
 import { columnsOfRows, provideViewRows } from "../utils/references/viewSelections";
+import { providePicture, vegaPicture } from "../utils/viewPictures";
 import { rowsHeldBy, selectionSize, tagsOnView } from "../utils/references/selectionTags";
 import {
   AGENT_CHANGE,
@@ -437,6 +438,19 @@ export const useVega = ({
         return Array.isArray(values) && values.length > 0
           ? { rows: objectRows(values), columns: columnsOfRows(values) }
           : null;
+      }),
+    [data.nodeId],
+  );
+
+  // An agent's view.picture sees this chart as this tab shows it, drawn by
+  // its own view (utils/viewPictures). A chart has one view, which no name
+  // picks.
+  useEffect(
+    () =>
+      providePicture(data.nodeId, async (view) => {
+        if (view !== null) return { declined: "no-view" };
+        const shown = currentViewRef.current;
+        return shown == null ? { declined: "not-drawn" } : vegaPicture(shown);
       }),
     [data.nodeId],
   );

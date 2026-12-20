@@ -27,6 +27,7 @@ from utk_curio.backend.app.agents.application.proposals import mint as agents_mi
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
+from utk_curio.backend.app.agents.application import view_pictures as agents_view_pictures
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.collaboration import dataflow_docs
@@ -636,6 +637,11 @@ def _execute_tool_request(
                     text = ParamRefusal(text)
                 else:
                     _show_the_room_its_skills(project_id, loop_ctx)
+            elif tool_id == agents_view_pictures.TOOL:
+                # A picture of a chart or a map, asked of a tab of the asker's
+                # before the call ran (view_pictures.ask), or the text a model
+                # that takes no pictures gets instead.
+                status, text = agents_view_pictures.see(user_key, project_id, loop_ctx, minted)
             elif contract.effect == "mutate":
                 # What its mint can change, read before it runs: one that
                 # raises answers with its failure only when none of it moved.
@@ -871,6 +877,13 @@ class _RunConversation:
     when the model's server refuses the conversation as too long for its
     context window, the results of the reads before the last round are left
     out (:meth:`shrink`).
+
+    A refusal of a request that carries a picture (``PicturesRefused``) says
+    nothing of the tools: the turn's pictures are taken out of both forms,
+    each result that carried one saying none was sent, then the line a later
+    turn's request holds for it, and the rest of the turn's pictures go so too
+    (:meth:`withhold_pictures`). The protocol stays as it was, and nothing is
+    recorded.
     """
 
     def __init__(self, messages: list, loop_ctx: dict):
@@ -889,6 +902,13 @@ class _RunConversation:
         #: (:func:`_call_named`), its place in the fenced form and in the
         #: native one, and whether it was left out.
         self._results: list[dict] = []
+        #: The result that carries the latest picture of each view
+        #: (:meth:`show_picture`), by the view (``pictures.view_key``), with
+        #: what it says of its picture and what it says once the picture is
+        #: withheld (:meth:`withhold_pictures`).
+        self._pictured: dict[str, tuple] = {}
+        #: Whether the turn's pictures go as their lines (:meth:`withhold_pictures`).
+        self._withholding = False
 
     @property
     def messages(self) -> list:
@@ -975,6 +995,67 @@ class _RunConversation:
         self._results.append({"round": self.rounds, "call": _call_named(req), "whole": whole,
                               "fenced": len(self._fenced) - 1, "native": native, "leftOut": False})
 
+    def show_picture(self, seen) -> None:
+        """Send the picture *seen*, ``(view, picture, taken, withheld)`` that
+        the round just added saw (``view_pictures.seen``), with that round's
+        result, in both forms; each provider puts it where its API takes one
+        (``providers``). An earlier picture of the same view this turn is
+        left out of the request, a line in its result saying a later one
+        replaced it. Once the turn's pictures are withheld
+        (:meth:`withhold_pictures`), the result says *withheld* where it said
+        *taken*, and no picture goes. Nothing for None.
+
+        Each result changed is a new message in its place, so a list sent
+        before keeps what it sent."""
+        if seen is None or not self._results:
+            return
+        view, picture, taken, withheld = seen
+        earlier = self._pictured.get(view)
+        if earlier is not None:
+            self._change(earlier[0], _picture_replaced)
+        result = self._results[-1]
+        self._change(result, _with_picture, picture)
+        self._pictured[view] = (result, taken, withheld)
+        if self._withholding:
+            self.withhold_pictures()
+
+    def withhold_pictures(self) -> bool:
+        """Take every picture out of both forms, the model's server having
+        refused a request that carried one (``PicturesRefused``): each result
+        that carried one says that none was sent, then the line a later
+        turn's request holds for it (``view_pictures.seen``), and so does each
+        picture the turn sees after (:meth:`show_picture`). False when no
+        message carried a picture.
+
+        Each result changed is a new message in its place, so a list sent
+        before keeps what it sent."""
+        self._withholding = True
+        withheld = False
+        for result, taken, said in self._pictured.values():
+            withheld = self._change(result, _picture_withheld, taken, said) or withheld
+        self._pictured.clear()
+        # show_picture put every picture there; any other would go in the
+        # request asked again, and be refused again.
+        for messages in self._lists():
+            for at, message in enumerate(messages):
+                if message.get("pictures"):
+                    messages[at] = {key: value for key, value in message.items() if key != "pictures"}
+                    withheld = True
+        return withheld
+
+    def _change(self, result: dict, change, *args) -> bool:
+        """*result*'s message in both forms, each changed by ``change(message,
+        *args)`` into a new message in its place; whether either changed."""
+        places = [(self._fenced, result["fenced"])]
+        if self._native is not None and result["native"] is not None:
+            places.append((self._native, result["native"]))
+        changed = False
+        for messages, at in places:
+            message = change(messages[at], *args)
+            changed = changed or message is not messages[at]
+            messages[at] = message
+        return changed
+
     def shrink(self) -> bool:
         """Leave out the result of every read made before the last round, the
         model's server having refused the conversation as too long for its
@@ -1025,9 +1106,38 @@ class _RunConversation:
 
 def _left_out(message: dict, line: str) -> dict:
     """*message*, a call's result, as *line* (:meth:`_RunConversation.shrink`):
-    a native tool message keeps its call's id, and a fenced one its frame."""
+    a native tool message keeps its call's id, and a fenced one its frame. A
+    picture it carried is left out with it."""
+    kept = {key: value for key, value in message.items() if key != "pictures"}
     if message.get("role") == "tool":
-        return {**message, "content": line}
+        return {**kept, "content": line}
     text = str(message.get("content") or "")
     frame = next((frame for frame in (_TOOL_RESULT, _DELEGATE_RESULT) if text.startswith(frame)), None)
-    return {**message, "content": f"{frame} {line}" if frame else line}
+    return {**kept, "content": f"{frame} {line}" if frame else line}
+
+
+def _picture_replaced(message: dict) -> dict:
+    """*message*, a call's result that carried a picture of a view a later
+    result of the turn holds a newer picture of, without its picture: a line
+    says it was replaced (``view-picture.replaced``)."""
+    if not message.get("pictures"):
+        return message
+    kept = {key: value for key, value in message.items() if key != "pictures"}
+    line = agent_text.message("view-picture.replaced")
+    return {**kept, "content": f"{message.get('content') or ''}\n{line}"}
+
+
+def _with_picture(message: dict, picture) -> dict:
+    """*message*, a call's result, with *picture* (:meth:`_RunConversation.show_picture`)."""
+    return {**message, "pictures": [picture]}
+
+
+def _picture_withheld(message: dict, taken: str, withheld: str) -> dict:
+    """*message*, a call's result that carried a picture, without it: where
+    it said *taken*, that its picture comes with it, it says *withheld*
+    (:meth:`_RunConversation.withhold_pictures`)."""
+    if not message.get("pictures"):
+        return message
+    kept = {key: value for key, value in message.items() if key != "pictures"}
+    text = str(message.get("content") or "")
+    return {**kept, "content": text.replace(taken, withheld, 1) if taken in text else f"{text}\n{withheld}"}
