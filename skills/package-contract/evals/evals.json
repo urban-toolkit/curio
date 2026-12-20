@@ -56,7 +56,7 @@
     {"query": "Why does my Python node fail with ModuleNotFoundError: No module named 'sklearn'?", "should_trigger": false},
     {"query": "Load the roofs from the city's API with the key I saved.", "should_trigger": false},
     {"query": "Rewrite the transformation node's code with pandas named aggregations.", "should_trigger": false},
-    {"query": "Make a custom node type whose body draws a gauge with React.", "should_trigger": false},
+    {"query": "Make a custom node type whose body is a React form that edits its settings.", "should_trigger": false},
     {"query": "Run the clustering as JavaScript in a JS Computation node instead.", "should_trigger": false},
     {"query": "Add a model from the Model Catalog that segments roof images.", "should_trigger": false}
   ]

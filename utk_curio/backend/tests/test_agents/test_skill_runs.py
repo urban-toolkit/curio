@@ -1147,6 +1147,25 @@ def test_every_run_of_the_instruction_is_handed_its_skills_and_a_modes_run_is_no
     assert "no-such-skill" in caplog.text and "names a skill Curio does not ship" in caplog.text
 
 
+def test_a_view_tools_result_hands_its_nodes_skills_only_to_a_chat_attached_to_the_canvas(tmp_curio):
+    """A view tool's result on a node whose template declares a view hands
+    the skills serving that node only to a chat attached to the canvas
+    (``on_the_canvas``, ``handed_on_touch``): a chat attached to a node holds
+    its own node's skills from its start, and a chat attached to a connection
+    is handed none."""
+    skill_runs = _skill_runs()
+    spec = {"dataflow": {"nodes": [{"id": "chart", "type": VEGA, "content": "{}"},
+                                   {"id": "other", "type": VEGA, "content": "{}"}],
+                         "edges": [{"id": "e1", "source": "chart", "target": "other"}]}}
+    targets = {"canvas": {"kind": "canvas"}, "node": {"kind": "node", "targetId": "other"},
+               "connection": {"kind": "connection", "targetId": "e1"}}
+    found = {}
+    for kind, target in targets.items():
+        run = skill_runs.for_chat(KEY, PID, _manifest(NB), spec, target, _preamble(NB), [])
+        found[kind] = (run.on_the_canvas, _names(skill_runs.handed_on_touch(KEY, PID, run, spec, "chart")))
+    assert found == {"canvas": (True, VEGA_SKILLS), "node": (False, []), "connection": (False, [])}
+
+
 @pytest.mark.parametrize("skills_field, said", [
     ("widgets", "must be a list of skill names"),
     (["Widgets"], "is no skill's name"),

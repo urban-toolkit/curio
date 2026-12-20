@@ -73,8 +73,8 @@ clients says (https://agentskills.io/client-implementation/adding-skills-support
   the conversation is handed it again (``kept``), so it outlives the trimming
   of older turns and is never loaded twice. A named or asked-for skill is kept
   the same way.
-- **Skills a view hands.** A chat on the canvas, attached to no node, that
-  gets a view tool's result on a node whose template declares a view
+- **Skills a view hands.** A chat attached to the canvas, not to a node or a
+  connection, that gets a view tool's result on a node whose template declares a view
   (:data:`VIEW_TOOLS`) gets with that result the skills of its catalog that
   serve the node's behavior and template, for its agent's category, and that
   it does not hold yet, as ``skill.read`` loads them, and they are recorded as
@@ -172,9 +172,8 @@ class RunSkills:
     #: The package each package's skill of the catalog comes from,
     #: ``<packageId>@<major>``, by the skill's name (:func:`templates_served`).
     packages: Mapping[str, str] = field(default_factory=dict)
-    #: Whether the run is a chat on the canvas, attached to no node, which a
-    #: view tool's result on a node hands that node's skills
-    #: (:func:`handed_on_touch`).
+    #: Whether the run is a chat attached to the canvas, which a view tool's
+    #: result on a node hands that node's skills (:func:`handed_on_touch`).
     on_the_canvas: bool = False
 
     @property
@@ -459,7 +458,8 @@ def handed_on_touch(user_key: str, project_id: str, run: RunSkills, spec,
     as loaded, as ``skill.read`` records one, so the turn's later results and
     the conversation's later turns hold them and none hands them again. None
     for a chat attached to a node, which holds its node's skills from its
-    start, and for a node whose template declares no view."""
+    start, or to a connection, and for a node whose template declares no
+    view."""
     if not run.on_the_canvas or not isinstance(node_id, str) or not node_id:
         return ()
     node_type = agents_dataflow_block.node_type_of(spec, node_id)
@@ -613,8 +613,9 @@ def for_chat(user_key: str, project_id: str, manifest, spec, target, preamble: s
     named = tuple(by_name[name] for name in skill_format.named_in(persons, by_name) if name not in held)
     held |= {skill.name for skill in named}
     asked = tuple(by_name[name] for name in skill_format.asked_in(persons, by_name.values()) if name not in held)
+    on_the_canvas = isinstance(target, dict) and target.get("kind") == "canvas"
     return RunSkills(catalog=pool, handed=tuple(handed), kept=kept, named=named, asked=asked, placed=placed,
-                     category=category, packages=packages, on_the_canvas=node_id is None)
+                     category=category, packages=packages, on_the_canvas=on_the_canvas)
 
 
 def for_delegated(user_key: str, project_id: str, manifest, capability: str, inputs, spec,
