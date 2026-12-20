@@ -473,13 +473,13 @@
         },
         "view": {
           "type": "object",
-          "description": "Declares that a node of this template draws a view, a chart, a map or a plot, which the agents see with view.picture: the node's tab draws its picture through the way its behavior registers (`window.curio.registerBehavior`). A template that declares a view ships a views skill for it. Omit it for a node that draws no view.",
+          "description": "Declares that a node of this template draws a view, a chart, a map or a plot, which the agents see with view.picture and select in with view.select: the node's tab draws its picture, and puts an agent's selection back in it, through the ways its behavior registers (`window.curio.registerBehavior`). A template that declares a view ships a views skill for it. Omit it for a node that draws no view.",
           "properties": {
             "keyFields": {
               "type": "array",
               "uniqueItems": true,
               "items": { "type": "string", "pattern": "^(/[^/]+)+$" },
-              "description": "Where the node's document names the fields a selection of the view is keyed by: paths into the document, each step after a `/`, `*` standing for each item of a list (a value that is no list stands for itself), such as `/params/*/select/fields` for a Vega-Lite point selection's fields. Omit it, or leave it empty, for a view whose selections name no fields."
+              "description": "Where the node's document names the fields a selection of the view is keyed by: paths into the document, each step after a `/`, `*` standing for each item of a list (a value that is no list stands for itself), such as `/params/*/select/fields` for a Vega-Lite point selection's fields. view.select keys a selection by the first field the document names there. Omit it, or leave it empty, for a view whose selections name no fields, which takes no selection."
             }
           },
           "additionalProperties": false
