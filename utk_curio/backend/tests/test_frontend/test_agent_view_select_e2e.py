@@ -27,6 +27,12 @@ with its card and Undo in Ana's chat:
    before: Ana's chart to nothing, Bob's to his click. Ana's tab writes the
    tag once, from what her chart shows. Selected again, Clear takes it off
    for everyone, and Ctrl+Z on the canvas leaves it cleared.
+
+A second test, with no agent, shares another dataflow the same way: Ana
+brushes a scatterplot, and a tag on it takes the ids. Bob runs the dataflow,
+which draws his chart with no brush: the tag stays as Ana's brush wrote it,
+while her tab is in the room. Ana runs it, and her own chart drawn again
+empties it (#884).
 """
 
 from __future__ import annotations
@@ -41,11 +47,21 @@ import pytest
 from playwright.sync_api import expect
 
 from .test_keyed_selection_between_charts_e2e import _RED_BARS_JS
-from .test_selection_tags_e2e import _TAG_IDS_JS, _UNSCROLL_JS
+from .test_selection_tags_e2e import (
+    COUNTER_ID as TAG_COUNTER,
+    LOADER_ID as TAG_LOADER,
+    SCATTER_ID,
+    _TAG_IDS_JS,
+    _UNSCROLL_JS,
+    _brush,
+    _scatter_boxes,
+)
+from .test_selection_tags_e2e import _spec as _selection_tags_spec
 from .utils import (
     api_json,
     assert_in_view,
     assert_vega_canvas_rendered,
+    at_fraction,
     drawing_selector,
     frame_node,
     mark_point,
@@ -57,6 +73,7 @@ from .utils import (
     set_node_code,
     stub_db_login,
     use_scripted_llm,
+    wait_for_changes_kept,
     wait_for_node_done,
 )
 
@@ -527,3 +544,94 @@ def test_the_view_analyst_selects_in_a_chart_and_every_tab_shows_it(dataflow):
     ana.wait_for_timeout(1500)
     expect(badge_of(ana, CHART)).to_have_count(0)
     wait_for_lit(ana, CHART, every, [], "Ana's chart, after Ctrl+Z on the canvas", timeout=3)
+
+
+#: What Ana's brush picks on test_selection_tags_e2e's scatterplot: Bob (10, 9)
+#: and Dave (20, 7).
+BRUSHED = [1002, 1004]
+
+
+def _brushed_spec() -> dict:
+    """test_selection_tags_e2e's dataflow, its counting node holding a tag on
+    the scatterplot from the start."""
+    spec = _selection_tags_spec()
+    flow = spec["dataflow"]
+    flow["name"] = flow["provenance_id"] = "Ana's brush"
+    counter = next(node for node in flow["nodes"] if node["id"] == TAG_COUNTER)
+    counter["metadata"]["selections"] = [{"name": "picked", "node": SCATTER_ID, "column": "osm_id", "ids": []}]
+    return spec
+
+
+#: Whether this tab's presence in the room holds a tab of *username*'s.
+_SEES_JS = r"""(username) => Array.from(window.__curio_awareness.getStates().values())
+    .some((state) => !!state && !!state.user && state.user.username === username)"""
+
+
+def wait_to_see(page, username: str, who: str) -> None:
+    try:
+        page.wait_for_function(_SEES_JS, arg=username, timeout=30000)
+    except Exception:  # noqa: BLE001 - said in the test's words
+        raise AssertionError(f"{who} never had {username}'s tab in the dataflow's room") from None
+
+
+def picked(page) -> list[int] | None:
+    ids = page.evaluate(_TAG_IDS_JS, [TAG_COUNTER, "picked"])
+    return None if ids is None else sorted(int(i) for i in ids)
+
+
+def wait_for_picked(page, expected: list[int], what: str, *, timeout: float = 20) -> None:
+    deadline = time.monotonic() + timeout
+    while picked(page) != expected and time.monotonic() < deadline:
+        page.wait_for_timeout(250)
+    assert picked(page) == expected, f"{what}: the tag holds {picked(page)!r}, not {expected!r}"
+
+
+def served_tags(dataflow) -> list | None:
+    """The tags the counting node holds, as the server serves the dataflow."""
+    token = dataflow.tokens[dataflow.owner]
+    spec = api_json(f"{dataflow.backend}/api/projects/{dataflow.project_id}", token)["spec"]
+    counter = next(node for node in spec["dataflow"]["nodes"] if node["id"] == TAG_COUNTER)
+    return counter["metadata"].get("selections")
+
+
+def test_a_chart_drawn_in_bobs_tab_leaves_the_tag_anas_brush_wrote(dataflow):
+    ana = dataflow.person(dataflow.owner, OWNER_NAME, spec=_brushed_spec())
+    bob = dataflow.person(dataflow.editor, EDITOR_NAME)
+    dataflow.invite(dataflow.editor)
+    nodes = (TAG_LOADER, SCATTER_ID, TAG_COUNTER)
+    dataflow.open(ana, "owner", nodes)
+    dataflow.open(bob, "editor", nodes)
+    wait_to_see(ana, dataflow.editor, "Ana's tab")
+    wait_to_see(bob, dataflow.owner, "Bob's tab")
+
+    # Ana runs it and brushes two points: the tag takes their ids, in both tabs.
+    run_all_and_wait(ana, timeout_ms=180000)
+    area, canvas = _scatter_boxes(ana)
+    _brush(ana, at_fraction(area, (0.35, 0.5)), (canvas["x"] + 3, canvas["y"] + 3), "Ana's brush")
+    for page, who in ((ana, "Ana's tab"), (bob, "Bob's tab")):
+        wait_for_picked(page, BRUSHED, f"{who}, after Ana's brush")
+    for page in (ana, bob):
+        page.evaluate(_WATCH_TAG_JS, [TAG_COUNTER, "picked"])
+
+    # 1. Bob runs it: his chart is drawn with no brush, and the tag stays as
+    # Ana's brush wrote it, in both tabs and on the server.
+    run_all_and_wait(bob, timeout_ms=180000)
+    assert_vega_canvas_rendered(bob, SCATTER_ID, timeout=60000)
+    assert picked(bob) == BRUSHED, (
+        f"Bob's chart, drawn in his tab, left the tag holding {picked(bob)!r}, not Ana's {BRUSHED!r}"
+    )
+    wait_for_changes_kept(bob)
+    anas_tab = ana.evaluate("() => window.__curio_awareness.clientID")
+    assert served_tags(dataflow) == [
+        {"name": "picked", "node": SCATTER_ID, "column": "osm_id", "ids": BRUSHED, "tab": anas_tab}
+    ], "the server's tag is not the one Ana's brush wrote, naming her tab"
+    for page, who in ((ana, "Ana's tab"), (bob, "Bob's tab")):
+        assert tag_changes(page) == [ids_text(BRUSHED)], f"{who}: Bob's run changed the tag {tag_changes(page)!r}"
+
+    # 2. Ana runs it: her own chart drawn again shows no brush, and empties
+    # her tag (#884).
+    run_all_and_wait(ana, timeout_ms=180000)
+    for page, who in ((ana, "Ana's tab"), (bob, "Bob's tab")):
+        wait_for_picked(page, [], f"{who}, after Ana's chart was drawn again")
+    wait_for_changes_kept(ana)
+    assert served_tags(dataflow) == [{"name": "picked", "node": SCATTER_ID, "column": "osm_id", "ids": []}]

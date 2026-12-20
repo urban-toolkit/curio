@@ -224,3 +224,28 @@ describe("saved tags", () => {
     expect(suggestTagName("", ["selection"])).toBe("selection_2");
   });
 });
+
+describe("the tab a tag names", () => {
+  test("is kept with the tag when it is a whole number, and dropped otherwise", () => {
+    const raw = [
+      { name: "picked", node: "chart", column: "osm_id", ids: [1], tab: 7 },
+      { name: "many", node: "chart", column: "osm_id", count: 20000, tab: 0 },
+      { name: "below", node: "chart", column: "osm_id", ids: [1], tab: -1 },
+      { name: "part", node: "chart", column: "osm_id", ids: [1], tab: 1.5 },
+      { name: "text", node: "chart", column: "osm_id", ids: [1], tab: "7" },
+    ];
+    expect(normalizeSelections(raw)).toStrictEqual([
+      { name: "picked", node: "chart", column: "osm_id", ids: [1], tab: 7 },
+      { name: "many", node: "chart", column: "osm_id", count: 20000, tab: 0 },
+      { name: "below", node: "chart", column: "osm_id", ids: [1] },
+      { name: "part", node: "chart", column: "osm_id", ids: [1] },
+      { name: "text", node: "chart", column: "osm_id", ids: [1] },
+    ]);
+  });
+
+  test("goes when the tag is emptied, and stays when it is written again with other ids", () => {
+    const named = { name: "picked", node: "chart", column: "osm_id", ids: [1, 2], tab: 7 };
+    expect(withState(named, { ids: [] })).toStrictEqual({ name: "picked", node: "chart", column: "osm_id", ids: [] });
+    expect(withState(named, { ids: [2] })).toStrictEqual({ ...named, ids: [2] });
+  });
+});
