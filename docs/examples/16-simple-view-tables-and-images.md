@@ -134,9 +134,10 @@ When a frame carries both `image_url` and `thumbnail`, as a collection's rows
 do, the cards show the `thumbnail`.
 
 If a frame carries none of those, it falls back to reading the values: a column
-whose cells are `data:` URIs, URLs ending in an image extension, or paths under
-`/api/` is treated as images too. So a column you named something else still
-works, and an id column that merely looks like base64 is left alone.
+whose cells are `data:` URIs, URLs ending in an image extension, or paths of
+Curio's media route, `/api/datasets/<dataset id>/media/<file_id>`, is treated as
+images too. So a column you named something else still works, and an id column
+that merely looks like base64 is left alone.
 
 Both frame shapes are supported. A GeoDataFrame carrying an image property in
 its features displays exactly like the DataFrame here.
@@ -154,9 +155,9 @@ the node by an interaction edge.
 
 ### Images the backend serves
 
-A value that points at Curio's own backend, like
+A value that names a file through Curio's media route, like
 `/api/datasets/<dataset id>/media/<file_id>?variant=original`, is fetched with your session rather
-than handed straight to the browser. Those routes resolve *which* user is asking
+than handed straight to the browser. Any other path under `/api/` is not drawn. Those routes resolve *which* user is asking
 from the request, and an image tag cannot say. This example does not need that
 path, but the street-vision example (example 10) relies on it to show segmentation overlays.
 

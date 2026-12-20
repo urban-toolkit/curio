@@ -728,6 +728,11 @@ def _drawn_kind(found: Located, variant: str) -> str:
 #: starts with them.
 JPEG_START = b"\xff\xd8\xff"
 
+#: The most bytes a thumbnail a read drew may hold, far more than a JPEG of
+#: ``media.THUMB_EDGE`` pixels on a side takes: a larger one is refused
+#: before it is read (:func:`_draw`).
+MAX_THUMBNAIL_BYTES = 1 << 20
+
 
 def _draw(found: Located, variant: str, *, account) -> bytes:
     """The picture of *found*'s file, a JPEG, which the read
@@ -738,8 +743,9 @@ def _draw(found: Located, variant: str, *, account) -> bytes:
     a read inbox folder of this server's own (:func:`_made_for_its_picture`).
     A refusal says why in the words a page shows (:func:`_not_drawn`), the
     refusal of a picture this process cannot open now to read it back among
-    them (``reads.made_file_opened_now``); a picture that is not a JPEG is
-    not kept."""
+    them (``reads.made_file_opened_now``); a picture larger than
+    :data:`MAX_THUMBNAIL_BYTES` is refused before it is read, and one that
+    is not a JPEG is not kept."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
@@ -752,6 +758,11 @@ def _draw(found: Located, variant: str, *, account) -> bytes:
             drawn = folder / "thumbnail.jpg"
             reads.read("media.thumbnail", [source], {"kind": kind}, into=drawn, account=account)
             with reads.made_file_opened_now():
+                if drawn.stat().st_size > MAX_THUMBNAIL_BYTES:
+                    raise MediaUnavailable(
+                        f"{found.row.relpath} could not be drawn: the picture drawn is larger than "
+                        f"{MAX_THUMBNAIL_BYTES} bytes"
+                    )
                 picture = drawn.read_bytes()
         except ReadRefused as refused:
             raise _not_drawn(found, refused) from None

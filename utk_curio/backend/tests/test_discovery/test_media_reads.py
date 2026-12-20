@@ -636,7 +636,7 @@ def test_a_thumbnail_whose_read_drew_a_picture_past_its_limit_is_refused_before_
     else:
         monkeypatch.delenv("CURIO_ISOLATION", raising=False)
     limit = 4096
-    monkeypatch.setattr(drawn_here, "MAX_THUMBNAIL_BYTES", limit, raising=False)
+    monkeypatch.setattr(drawn_here, "MAX_THUMBNAIL_BYTES", limit)
 
     def drawn_past_the_limit(_kind, _source, path):
         with open(path, "wb") as made:
