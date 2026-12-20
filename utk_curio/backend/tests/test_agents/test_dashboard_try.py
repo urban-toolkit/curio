@@ -308,6 +308,38 @@ def test_a_try_joins_no_visitors_run_and_no_visitor_joins_it(app, client, alices
     assert [name for name, _body in sandbox.runs] == ["grid", "grid"]
 
 
+def test_two_runs_at_work_at_once_each_hold_a_connection_of_their_own(app):
+    """A try and a visitor's run that end together prune the kept outputs
+    together (``viewer._run_events``), each on its job's thread, in the app's
+    context its start handed it (``job_registry``). Each thread works on a
+    database connection of its own, as on a server: CPython's sqlite3 lets no
+    two threads use one connection at once."""
+    from utk_curio.backend.app.common.job_registry import app_context_at_hand
+    from utk_curio.backend.extensions import db
+
+    app_context = app_context_at_hand()
+    both = threading.Barrier(2, timeout=10)
+    held, failed = [None, None], []
+
+    def at_work(slot):
+        try:
+            with app_context():
+                held[slot] = db.session.connection().connection.dbapi_connection
+                both.wait()
+        except Exception as exc:  # noqa: BLE001 - asserted on the test's thread
+            failed.append(repr(exc))
+
+    threads = [threading.Thread(target=at_work, args=(slot,)) for slot in (0, 1)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert failed == [] and None not in held, (failed, held)
+    first, second = held
+    assert first is not second, "two runs' threads at work at once share one database connection"
+
+
 def test_a_text_widgets_value_is_refused_and_runs_nothing(app, alices, sandbox):
     from utk_curio.backend.app.runs import viewer
     from utk_curio.backend.app.runs.service import RunError
