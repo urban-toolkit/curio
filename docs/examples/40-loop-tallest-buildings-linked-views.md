@@ -123,3 +123,28 @@ The map draws the 37 buildings in 3D, from purple to yellow as they rise, under 
 building 3 on the map, and a double click on a building on the map turns its bar red. On the
 dashboard, the slider at 230 m leaves the four tallest buildings, 3, 68, 23 and 85, in the chart and
 on the map; at 0 m all 123 show.
+
+## With the agents
+
+The **View Analyst** works with the chart, the map and the dashboard, and the **Node Builder** with
+the Python node's settings. Both are in the **Agent palette**, ready to drag onto a node or onto the
+canvas, and each one's chat opens from its badge.
+
+1. **What the chart shows.** Dropped on the chart and asked which buildings it shows, the View
+   Analyst reads the chart's data, the 37 buildings of 100 m or more, and looks at the chart as your
+   tab draws it. Its chat shows you the picture it saw, which only you see, and its answer names
+   buildings 3 and 68, at 234 m, as the tallest.
+2. **The 20 tallest, selected.** Asked to select the 20 tallest buildings in the chart, it selects
+   them from your results, for everyone in the dataflow. Its change lands at once, with its
+   **Undo**: their bars turn red, the map lights the same buildings, and every tab of the dataflow
+   shows the selection, under a badge that names the agent and who asked. Buildings 36 and 78 are
+   both 140.8 m tall; the chart lists 36 first, so the 20 end at building 36.
+3. **The dashboard.** Asked to pin the minimum height, the chart and the map, it pins the three
+   nodes to the dashboard, each where it stood. Asked to try the minimum height at 230 m and at
+   0 m, it runs the dashboard as a visitor's move of the slider does and says what the chart and the
+   map show: 4 buildings at 230 m, all 123 at 0 m. A try keeps nothing, so the dashboard opens at
+   100 m, on its 37 buildings.
+4. **The minimum height, set.** With **Run stale nodes automatically** on in the **View** menu, the
+   Node Builder, dropped on the Python node and asked to set the minimum height to 200 m, sets its
+   slider, and your tab runs the node, the chart and the map again: buildings 3, 68, 23, 85 and 0
+   remain.

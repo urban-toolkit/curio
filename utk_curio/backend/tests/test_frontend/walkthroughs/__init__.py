@@ -52,6 +52,7 @@ from . import (  # noqa: F401
     agent_chat,
     simple_view,
     crown_heights,
+    loop_tallest_buildings,
 )
 
 from .provenance import PROVENANCE_EXAMPLE  # noqa: F401
