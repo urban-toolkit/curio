@@ -1297,6 +1297,14 @@ def _selections_outlined_in(spec: dict) -> dict:
     return {**spec, "dataflow": {**flow, "nodes": nodes}}
 
 
+def node_as_read(node: dict) -> str:
+    """*node* as node.read gives it: its JSON, with the agents' selections in
+    its views outlined (:func:`_selections_outlined`), cut to the bound of a
+    tool's result. view.picture gives a model that takes no pictures the
+    same text."""
+    return _truncate(json.dumps(_selections_outlined(node), ensure_ascii=False))
+
+
 def _node_row(node: dict, goal_cap: int | None, *, lineage: bool = True, values: bool = True) -> dict:
     """One node as dataflow.read lists it, its goal cut to *goal_cap*
     characters. A read past the tool output bound sheds parts of it
@@ -1934,7 +1942,7 @@ def execute_read_tool(
             node = next((n for n in nodes if isinstance(n, dict) and n.get("id") == node_id), None)
             if node is None:
                 return "error", agent_text.message("tools.node-not-in-spec", node_id=repr(node_id))
-            return "ok", _truncate(json.dumps(_selections_outlined(node), ensure_ascii=False))
+            return "ok", node_as_read(node)
         if tool_id == "node.runtime.read":
             from utk_curio.backend.app.execution import run_text, runtime_journal
 

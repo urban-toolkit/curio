@@ -13,7 +13,8 @@ why; with neither, nothing changes. ``values`` are checked against the same
 data, at most 10,000 in all. A column's name and a value are never SQL. A
 view whose data only the browser holds takes alice's values, not counted,
 and refuses bob's agent, saying why. node.read and dataflow.read tell a
-selection by its count, never its values.
+selection by its count, never its values, and so does view.picture to a
+model that takes no pictures, which gets the view as node.read gives it.
 
 The sandbox is a fake, as in ``test_node_output_read.py``, but for its
 answer to a match, which the sandbox's own read makes
@@ -516,6 +517,43 @@ def test_node_read_and_dataflow_read_tell_a_selection_by_its_count_never_its_val
     assert node["agentSelections"] == outlined
     assert next(row for row in graph["nodes"] if row["id"] == "chart")["agentSelections"] == outlined
     assert next(n for n in whole["dataflow"]["nodes"] if n["id"] == "chart")["agentSelections"] == outlined
+
+
+def test_a_model_that_takes_no_pictures_sees_the_chart_as_node_read_gives_it(app, client, flow, script,
+                                                                             monkeypatch):
+    """The View Analyst looks at the chart on a model that takes no pictures:
+    the call's result holds the chart's node as node.read gives it, its
+    selection told by its count, never its values."""
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.agents.infrastructure import chat_capabilities
+    from utk_curio.backend.app.collaboration import shared_selections
+
+    _alices_result(client, flow)
+    _ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [2, 29, 28]})
+    no_pictures = chat_capabilities.PictureCapability(False, chat_capabilities.SOURCE_TRIAL)
+    monkeypatch.setattr(chat_capabilities, "picture_capability", lambda config, user_key: no_pictures)
+    call = {"toolRequest": {"tool": "view.picture", "params": {"nodeId": "chart"}}}
+    script.replies[:] = ["```curio.v1\n" + json.dumps(call) + "\n```", "From its spec, a bar chart of heights."]
+    ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/run",
+                      json={"message": "What does the chart look like?"}, headers=_auth(flow.token))
+    assert ran.status_code == 200, ran.get_data(as_text=True)
+
+    _config, messages = script.calls[-1]
+    [said] = [m["content"] for m in messages if m.get("role") == "user"
+              and (m.get("content") or "").startswith("[tool result] view.picture:")]
+    assert said.startswith("[tool result] view.picture: ok"), said
+    with app.test_request_context(headers={"Authorization": f"Bearer {flow.token}"}):
+        status, text = tools.execute_read_tool("node.read", user_key=flow.key, project_id=flow.pid, target=None,
+                                               params={"nodeId": "chart"})
+    assert status == "ok", text
+    assert _message("view-picture.text-instead", node=text) in said, said
+    node = json.loads(text)
+    keys, lists = _keys_and_lists(node)
+    assert shared_selections.KEY not in keys and "sharedSelections" not in said, said
+    assert not [held for held in lists
+                if {"2", "28", "29"} <= {str(v) for v in held if isinstance(v, (int, str))}], said
+    assert node["agentSelections"] == [
+        {"view": "*", "field": "building_id", "count": 3, "agent": "View Analyst", "askedBy": "Alice"}]
 
 
 def _keys_and_lists(value) -> tuple:

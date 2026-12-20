@@ -51,7 +51,7 @@ _TOOLS = {
         "Read the dataflow", "Propose a download", "Propose adding a dataset",
     ],
     "agent.curio.view-analyst": [
-        "Read the dataflow", "Read a node", "Read a node's last run", "Read a node's output",
+        "Read the dataflow", "Read a node", "Read a node's last run", "Read a node's output", "See a chart or map",
         "Read the dashboard", "Try the dashboard's controls", "Select in a chart or map", "Change the dashboard",
     ],
 }

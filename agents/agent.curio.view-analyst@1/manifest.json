@@ -72,6 +72,9 @@
       "id": "node.output.read"
     },
     {
+      "id": "view.picture"
+    },
+    {
       "id": "view.select"
     },
     {
