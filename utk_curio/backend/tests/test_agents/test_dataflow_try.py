@@ -105,7 +105,9 @@ class FakeSandbox:
     not answer within its time limit, and a node whose code reads a key gets
     it as the sandbox does, from the keys the backend handed it. A read of an
     output's first rows gets a table, which holds the key the run that made
-    it was handed. Checks of an output are answered by the sandbox's own
+    it was handed, or a key its input held: a node hands on its input's rows
+    (:attr:`handed` names the keys each output holds, a test's own outputs
+    among them). Checks of an output are answered by the sandbox's own
     read (``sandbox/reads/checks.py``) on that table. Each run's body and
     time limit are in :attr:`runs`, each read in :attr:`reads`, each check's
     in :attr:`checked`, each session forgotten in :attr:`forgotten`.
@@ -173,7 +175,8 @@ class FakeSandbox:
                 return Reply({"stdout": [], "stderr": f"RuntimeError: {missing}",
                               "output": {"path": "", "dataType": "str"}})
         with self.lock:
-            self.handed[made] = handed
+            # What the node made holds its input's rows, and any key in them.
+            self.handed[made] = handed + self.handed.get(body.get("file_path") or "", [])
         return Reply({"stdout": [f"ran {node_id}"], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
 
     def _table(self, name):
@@ -310,10 +313,12 @@ def _by_node(answer):
     return {entry["nodeId"]: entry for entry in answer["nodes"]}
 
 
-def _message(name, **fields):
+def _message(message_id, /, **fields):
+    """A message as ``agent_text.message`` renders it; its id is positional
+    only, as there, so a message may fill a place called ``name``."""
     from utk_curio.backend.app.agents.domain import agent_text
 
-    return agent_text.message(name, **fields)
+    return agent_text.message(message_id, **fields)
 
 
 def _import(client, token, name, body):
@@ -534,6 +539,38 @@ def test_a_key_only_alice_saved_is_missing_in_bobs_try(client, people, sandbox):
     assert alices["nodes"][0]["status"] == "ran", alices
     assert [column["name"] for column in alices["nodes"][0]["output"]["columns"]] == ["tree", "species", "token"]
     assert ALICES_KEY not in json.dumps(alices), "the try's answer holds the key its step was handed"
+
+
+def test_a_key_in_an_output_the_try_hands_on_comes_back_taken_out(client, people, sandbox, shown):
+    """The output bob's canvas shows him of Load holds a key bob saved in its
+    rows. His try of Month for Grid runs Grid and After on it, neither of
+    them handed a key, and After's rows hold the key Load's held. After's
+    first rows and the rows its check fails come back with every key bob
+    saved taken out, as node.check's do."""
+    from utk_curio.backend.app.agents.application import dataflow_tries
+    from utk_curio.backend.app.users.connection_keys import default_store, storage_key_for
+
+    default_store().put(storage_key_for(people.bob), "weather", "weather.bob.example", BOBS_KEY, "query:key")
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+    sandbox.handed["saved-load"] = [BOBS_KEY]
+    loop_ctx = {"asker": people.bob, "target": None, "attachment_id": "evaluator-1"}
+
+    answer = _answer(dataflow_tries.run(people.alice_key, pid, loop_ctx, {
+        "nodeIds": ["after"], "values": {"grid": {"period": "Month"}},
+        "checks": {"after": [{"check": "unique", "column": "token"}]}}))
+
+    assert sandbox.ran() == ["grid", "after"]
+    assert sandbox.body("grid")["file_path"] == "saved-load"
+    assert not [node for node, body, _timeout in sandbox.runs if body.get("secrets")], "a step was handed a key"
+    after = answer["nodes"][1]
+    assert (after["nodeId"], after["status"]) == ("after", "ran"), answer
+    assert [column["name"] for column in after["output"]["columns"]] == ["tree", "species", "token"]
+    assert [row["token"] for row in after["output"]["sampleRows"]] == ["«redacted:weather»"] * 2
+    (unique,) = after["checks"]
+    assert [row["token"] for row in unique["failingRows"]["rows"]] == ["«redacted:weather»"] * 2
+    assert BOBS_KEY not in json.dumps(answer) and BOBS_KEY not in json.dumps(loop_ctx[dataflow_tries.KEPT])
 
 
 def test_a_dataset_of_alices_the_dataflow_does_not_list_is_not_read_in_bobs_try(client, people, sandbox):

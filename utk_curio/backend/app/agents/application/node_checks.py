@@ -20,24 +20,23 @@ shows (``node_outputs.shown_to_everyone``).
 from __future__ import annotations
 
 import json
+import math
 from typing import Optional
 
 from utk_curio.backend.app.agents.application import node_outputs
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import tools
-from utk_curio.backend.app.agents.domain import agent_text, labels, upstream_schema
+from utk_curio.backend.app.agents.domain import agent_text, contracts, labels, upstream_schema
 from utk_curio.backend.app.collaboration import dataflow_docs
 
 TOOL = "node.check"
 #: What the call takes.
 PARAMS = ("nodeId", "checks", "part")
-#: Each check of the list, with what it takes beside ``check``.
-CHECKS = {
-    "column": ("column",), "type": ("column", "type"), "notEmpty": ("column",), "unique": ("column",),
-    "range": ("column", "min", "above", "max", "below"), "among": ("column", "values"), "rows": ("min", "max"),
-}
+#: Each check of the list, with what it takes beside ``check``, as the
+#: tool's schema lists them (``contracts``).
+CHECKS = contracts.NODE_CHECKS
 #: The kinds a type check names.
-TYPES = ("number", "text", "boolean", "date", "time", "geometry")
+TYPES = contracts.NODE_CHECK_TYPES
 #: The most checks a call runs, the most values an among check takes, and
 #: the most failing rows a check shows.
 MOST_CHECKS = 10
@@ -50,9 +49,12 @@ KEPT = "nodeChecks"
 
 
 def _scalar(value) -> bool:
-    if isinstance(value, (bool, str)):
+    """A value a bound or an among check may name: a boolean, a text, a
+    whole number, or a number with a fraction that is finite (no NaN and no
+    infinity)."""
+    if isinstance(value, (bool, str, int)):
         return True
-    return isinstance(value, (int, float)) and value == value and value not in (float("inf"), float("-inf"))
+    return isinstance(value, float) and math.isfinite(value)
 
 
 def _whole(value) -> bool:

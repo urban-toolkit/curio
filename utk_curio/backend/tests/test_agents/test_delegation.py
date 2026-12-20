@@ -436,6 +436,47 @@ class TestTheChildRunsOnItsOwnConfiguration:
         (child,) = execution["delegations"]
         assert child["pins"]["llm"] == {**execution["pins"]["llm"], "source": "caller"}
 
+    def test_the_builders_check_runs_on_the_builders_whatever_is_chosen_for_the_evaluator(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        # A model chosen for the Evaluator answers its chats. The check of the
+        # code a builder writes runs as a helper's, on the builder's own model
+        # and key, as it did on main, where the check was an internal agent's.
+        evaluator = "agent.curio.generated-content-evaluator"
+        _, token = user_and_token
+        pid = _project(client, token)
+        att_id, _ = _setup(client, token, pid, monkeypatch, delegate=f"{evaluator}@1")
+        self._choose(client, token, "agent.curio.node-builder", self._config(client, token, "Builder", "builder-model"))
+        self._choose(client, token, evaluator, self._config(client, token, "Evaluator", "evaluator-model"))
+        script = [
+            _delegate_tail(capability="content.quality.evaluate", inputs='{"intent": "check the summed column"}'),
+            "The code sums the column its goal names.",
+            "The check found nothing wrong.",
+        ]
+        models = []
+
+        def _fake_run(config, messages, **kwargs):
+            from utk_curio.backend.app.agents.application.turns import titles as services_mod
+
+            if messages and messages[0].get("content") == services_mod.title_prompt():
+                return "Title"
+            models.append(config.model)
+            return script[min(len(models), len(script)) - 1]
+
+        monkeypatch.setattr('utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn', _fake_run)
+        response = _run(client, token, pid, att_id)
+        assert response.status_code == 200, response.get_json()
+
+        assert models == ["builder-model", "builder-model", "builder-model"]
+        turns = client.get(
+            f"/api/agents/projects/{pid}/attachments/{att_id}/session", headers=_auth(token)
+        ).get_json()["turns"]
+        execution = next(t["execution"] for t in reversed(turns) if t.get("execution"))
+        (child,) = execution["delegations"]
+        assert (child["coord"], child["capability"]) == (f"{evaluator}@1", "content.quality.evaluate")
+        assert child["pins"]["llm"] == {**execution["pins"]["llm"], "source": "caller"}
+        assert execution["pins"]["llm"]["source"] == "assigned"
+
     def test_a_broken_choice_does_not_start_the_child_and_the_parent_completes(
         self, client, user_and_token, tmp_curio, monkeypatch
     ):

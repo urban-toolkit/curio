@@ -361,7 +361,9 @@ def run_delegate(
 
     *config* is the caller's configuration. The child runs on its own, resolved
     here when it starts (``provider_config.resolve_llm``), so a choice changed
-    in API Settings reaches the delegates a running Solve starts after it.
+    in API Settings reaches the delegates a running Solve starts after it. A
+    child that runs *capability* as a helper (:func:`runs_as_a_helper`) runs
+    on *config*, as an internal agent does.
 
     *dataflow_block*, the block a run that writes code is given
     (``application/dataflow_block.py``), rides a message of its own before the
@@ -409,8 +411,11 @@ def run_delegate(
 
     try:
         # The child's own choice in API Settings, else its caller's
-        # configuration; an internal agent always runs on its caller's.
-        config = provider_config.resolve_llm(user_key, coord.split("@", 1)[0], caller=config)
+        # configuration; an internal agent, and work run as a helper's (the
+        # builders' check, whatever is chosen for the Evaluator), always run
+        # on their caller's.
+        config = provider_config.resolve_llm(user_key, coord.split("@", 1)[0], caller=config,
+                                             as_a_helper=runs_as_a_helper(coord, capability))
     except provider_config.ProviderConfigError as exc:
         return ("error", agent_text.message("delegate.could-not-start", coord=coord, exc=exc), _record("error", {}, {"coord": coord}))
     pins: dict = {"coord": coord, "provider": config.api_type, "model": config.model,

@@ -1380,6 +1380,15 @@ MODEL_LABELS_MAX = 40
 #: (``turns/delegates._notes_from_delegate_inputs``).
 MAX_NOTES = 16
 
+#: node.check's checks, each with what it takes beside ``check``, and the
+#: kinds a type check names: the tool's schema (``application/tools.py``) and
+#: its reader (``application/node_checks.py``) agree on them here.
+NODE_CHECKS = {
+    "column": ("column",), "type": ("column", "type"), "notEmpty": ("column",), "unique": ("column",),
+    "range": ("column", "min", "above", "max", "below"), "among": ("column", "values"), "rows": ("min", "max"),
+}
+NODE_CHECK_TYPES = ("number", "text", "boolean", "date", "time", "geometry")
+
 
 # --- Prompt fields ------------------------------------------------------------
 #

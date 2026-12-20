@@ -20,8 +20,8 @@ inside the turn's job, whose Stop cancels the steps not yet started. The
 try holds a place among its asker's agent jobs while it runs
 (``agent_jobs.holding_a_try``). A step only a browser runs is named, not run.
 The outputs of the named nodes are read and described as
-``upstream_schema.summarize`` describes an input, holding none of the keys
-the steps were handed, and the checks the call gives a named node run on the
+``upstream_schema.summarize`` describes an input, holding none of the
+asker's saved keys, and the checks the call gives a named node run on the
 whole of its output, as ``node.check`` runs them (``node_checks``); then the
 session and the folders the steps derived in are forgotten: the dataflow,
 its saved outputs and its widgets are as they were. Each try is kept on the
@@ -170,10 +170,10 @@ def _shown(asker, user_key: str, project_id: str, spec: dict) -> dict:
 
 class _Trial:
     """One try's run (``run_engine.run_events``'s callbacks): the session its
-    steps run in, the folders they derive in, the keys they were handed, the
-    person they run as, by id, and whether it was stopped."""
+    steps run in, the folders they derive in, the keys taken out of what it
+    answers, the person they run as, by id, and whether it was stopped."""
 
-    def __init__(self, asker_id, project_id: str, plan):
+    def __init__(self, asker_id, project_id: str, plan, keys: dict):
         from utk_curio.common.kept_sessions import new_session_id
 
         self.asker_id = asker_id
@@ -183,7 +183,10 @@ class _Trial:
         self.cancelled = threading.Event()
         self._lock = threading.Lock()
         self.media: list = []
-        self.keys: dict = {}
+        # Every saved key of the asker's, then each key a step is handed: an
+        # output reused from what the canvas shows may hold one no step of
+        # the try was handed.
+        self.keys: dict = dict(keys)
 
     def asker(self):
         """The person the try runs as, read again on the thread that asks."""
@@ -320,8 +323,8 @@ def _first_rows(name: str, session: str, *, account, owners) -> Optional[dict]:
 
 def _output(trial: _Trial, ref: dict, *, account, owners) -> Optional[dict]:
     """The output *ref* a try's step made, described as an input is
-    (``upstream_schema.summarize``), holding none of the keys the try's steps
-    were handed; None when none of it could be read."""
+    (``upstream_schema.summarize``), holding none of the try's keys (the
+    asker's saved keys); None when none of it could be read."""
     from utk_curio.backend.app.execution.node_exec import input_names, parse_input_ref
 
     parts = []
@@ -344,8 +347,8 @@ def _output(trial: _Trial, ref: dict, *, account, owners) -> Optional[dict]:
 def _checked(trial: _Trial, node_id: str, ref: dict, checks: list, *, account, owners) -> dict:
     """What *checks* answer on the whole of the output *ref* the try's step
     of *node_id* made, read under the try's session for *account*, as
-    ``node.check`` answers them, holding none of the keys the try's steps
-    were handed: ``checks``, with ``checksNote`` when the node made several
+    ``node.check`` answers them, holding none of the try's keys (the asker's
+    saved keys): ``checks``, with ``checksNote`` when the node made several
     outputs, of which the first is checked; or ``checksNotRun``, why not."""
     from utk_curio.backend.app.execution.node_exec import input_names, parse_input_ref
     from utk_curio.backend.app.projects import output_reads
@@ -368,14 +371,19 @@ def _checked(trial: _Trial, node_id: str, ref: dict, checks: list, *, account, o
     return found
 
 
-def _entry(step, event: Optional[dict], output: Optional[dict], checked: Optional[dict] = None) -> dict:
+def _entry(step, event: Optional[dict], output: Optional[dict], checked: Optional[dict] = None,
+           keys: Optional[dict] = None) -> dict:
     """What the answer says of *step*: its title, how its step ended and
-    why, and, for a named node the try ran, its output (*output*) and what
-    its checks answered (*checked*, :func:`_checked`)."""
+    why, the end of what a failed step printed holding none of *keys* (the
+    try's, :class:`_Trial`), and, for a named node the try ran, its output
+    (*output*) and what its checks answered (*checked*, :func:`_checked`)."""
+    from utk_curio.backend.app.execution.run_engine import TAIL_CHARS
+    from utk_curio.common import redaction
+
     status = (event or {}).get("status") or "cancelled"
     entry = {"nodeId": step.node_id, "title": step.label, "status": _STATUS.get(status, status)}
     if status == "error":
-        entry["error"] = (event or {}).get("stderrTail") or ""
+        entry["error"] = redaction.redact_tail((event or {}).get("stderrTail") or "", keys, TAIL_CHARS)
     elif status in ("skipped", "waiting"):
         entry["why"] = (event or {}).get("skipReason") or ""
     elif status == "browser":
@@ -411,7 +419,7 @@ def _answer(trial: _Trial, named: list, values: dict, checks: dict, ran: tuple) 
             if checks.get(node_id):
                 checked = _checked(trial, node_id, outputs[node_id], checks[node_id], account=account,
                                    owners=owners)
-        entries.append(_entry(trial.plan.steps[node_id], settled.get(node_id), output, checked))
+        entries.append(_entry(trial.plan.steps[node_id], settled.get(node_id), output, checked, trial.keys))
     return {"values": values, "nodes": entries, "kept": agent_text.message("dataflow-try.kept-nothing")}
 
 
@@ -526,9 +534,13 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
     # The try runs as the person who asked, so it counts for them: an
     # invited editor's try on the owner's dataflow takes a place of his own.
     person = agents_askers.keys_account(user_key, asker)
+    # What the try answers holds none of the asker's saved keys, as
+    # node.check's and dashboard.try's answers hold none. Raises when the
+    # store cannot be listed: nothing runs then.
+    saved = agents_askers.saved_key_values(person)
     try:
         with agent_jobs.holding_a_try(person, project_id, str(loop_ctx.get("attachment_id") or "")):
-            trial = _Trial(asker.id, project_id, plan)
+            trial = _Trial(asker.id, project_id, plan, saved)
             try:
                 record = _answer(trial, named, values, checks, _driven(trial, stopping))
             finally:

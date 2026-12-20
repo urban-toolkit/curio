@@ -186,11 +186,14 @@ def send(panel, message: str) -> None:
     panel.get_by_role("button", name="Send", exact=True).click()
 
 
-# The rows a failed check's table shows, each by its column's heading.
+# The rows a failed check's table shows, each by its column's heading. The
+# table sits in a cell of the card's table of checks, whose tbody is then an
+# ancestor of its own heading row too, so a selector such as "tbody tr" would
+# read that row as a row of data: its own heading and bodies are read.
 _FAILING_ROWS_JS = """(table) => {
-    const head = [...table.querySelectorAll("thead th")].map((th) => th.textContent);
-    return {head, rows: [...table.querySelectorAll("tbody tr")].map((tr) =>
-        Object.fromEntries([...tr.children].map((td, i) => [head[i], td.textContent])))};
+    const head = table.tHead ? [...table.tHead.rows[0].cells].map((th) => th.textContent) : [];
+    return {head, rows: [...table.tBodies].flatMap((body) => [...body.rows]).map((tr) =>
+        Object.fromEntries([...tr.cells].map((td, i) => [head[i], td.textContent])))};
 }"""
 
 

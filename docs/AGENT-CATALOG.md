@@ -459,7 +459,7 @@ Without models of the operator's, only your configurations are offered. Which ch
 |---|---|
 | An agent you attach (chat, Solve, Simulation, the per-node Solve) | Its choice, else your default, else Curio's default |
 | A mode another agent asks for | Its agent's choice, else its caller's |
-| An internal helper (the Dataflow Planner, the Dataflow Reader) | Always its caller's |
+| An internal helper (the Dataflow Planner, the Dataflow Reader, the content evaluator, which is the Evaluator's check of the code a builder writes) | Always its caller's |
 | A guest on a `--deploy` instance | The guest configuration, for every agent |
 
 A choice that names nothing, such as a removed configuration, or a model or endpoint the operator took out of the endpoint file, refuses the run with **Open API Settings**, which opens the **Agent configuration** tab on that agent's row; it never falls back to another configuration. Such a model shows **(no longer offered)** in the list until you pick another. Removing a configuration sends the agents chosen for it back to the default, and its confirmation names them.

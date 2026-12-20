@@ -9,7 +9,9 @@ request. The fallback order:
   agent. Every visitor shares that account, so it never opens a
   configurations file.
 - An **internal** agent (a built-in that runs only as a delegate) always runs
-  on its caller's configuration.
+  on its caller's configuration, and so does a shipped agent's work run as a
+  helper's (``as_a_helper``): the builders' check of the code they write,
+  whatever is chosen for the Evaluator, whose chats alone run on that choice.
 - Any other agent runs on what was **chosen for it** in API Settings: one of
   the account's configurations, one of this Curio's models (a pick,
   ``llm_configs.pick_choice``) or Curio's default.
@@ -166,11 +168,15 @@ def pick_config(choice: str, *, source: str, agent_id: str | None = None) -> Pro
 
 
 def resolve_llm(user_key: str, agent_id: str | None = None, *,
-                caller: ProviderConfig | None = None, guest: bool | None = None) -> ProviderConfig:
+                caller: ProviderConfig | None = None, guest: bool | None = None,
+                as_a_helper: bool = False) -> ProviderConfig:
     """The configuration a run of *agent_id* answers with (see the module
     docstring for the order). ``caller`` is the delegating run's configuration.
     ``guest`` says whether the caller is a guest when the storage key alone
-    cannot (a guest that is not the shared one)."""
+    cannot (a guest that is not the shared one). ``as_a_helper`` says the
+    run is a helper's that another agent hands its work to
+    (``delegation.runs_as_a_helper``), such as the builders' check of the code
+    they write, which runs as an internal agent does: on its caller's."""
     from dataclasses import replace
 
     from utk_curio.backend.app.agents.domain import builtin
@@ -184,7 +190,7 @@ def resolve_llm(user_key: str, agent_id: str | None = None, *,
                 "LLM is not available for guest users at this time.", agent_id=agent_id
             )
         return config
-    internal = bool(agent_id) and agent_id in builtin.internal_agent_ids()
+    internal = as_a_helper or (bool(agent_id) and agent_id in builtin.internal_agent_ids())
     if internal and caller is not None:
         return replace(caller, source=SOURCE_CALLER)
     try:

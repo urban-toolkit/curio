@@ -250,18 +250,16 @@ def _node_id(say: Say) -> dict:
     return _text(say("nodeId"))
 
 
-def _node_checks(description: str = "") -> dict:
+def _node_checks(description: str) -> dict:
     """``node.check``'s list of checks, each named by ``check`` from the
-    tool's own lists (``node_checks``), its bounds and values typed as a
-    widget's value is (:func:`_json_value`); ``dataflow.try``'s checks are
-    such lists by node."""
-    from utk_curio.backend.app.agents.application import node_checks
-
-    described = {"description": description} if description else {}
-    return {"type": "array", **described, "items": _object({
-        "check": {"type": "string", "enum": list(node_checks.CHECKS)},
+    tool's own lists (``contracts.NODE_CHECKS``, which ``node_checks``
+    reads too), its bounds and values typed as a widget's value is
+    (:func:`_json_value`). ``dataflow.try``'s checks are such lists by node,
+    each given as JSON text (:func:`_values_map`)."""
+    return {"type": "array", "description": description, "items": _object({
+        "check": {"type": "string", "enum": list(contracts.NODE_CHECKS)},
         "column": {"type": "string"},
-        "type": {"type": "string", "enum": list(node_checks.TYPES)},
+        "type": {"type": "string", "enum": list(contracts.NODE_CHECK_TYPES)},
         **{bound: _json_value() for bound in ("min", "above", "max", "below")},
         "values": {"type": "array", "items": _json_value()},
     }, "check")}
@@ -885,8 +883,10 @@ REGISTRY: dict[str, ToolContract] = {
         parameter_schema=lambda say: _object({
             "nodeIds": _texts(say("nodeIds")),
             "values": _values_map(say("values"), depth=2),
-            "checks": {"type": "object", "description": say("checks"),
-                       "additionalProperties": _node_checks()},
+            # Each node's list as JSON text: an object keyed by node ids lists
+            # no properties, and vLLM's parser for Gemma 4 types none of its
+            # values, so its lists of checks would not arrive as lists.
+            "checks": _values_map(say("checks")),
         }),
     ),
     # Checks from a fixed list run on all of what a node made, as its asker's
