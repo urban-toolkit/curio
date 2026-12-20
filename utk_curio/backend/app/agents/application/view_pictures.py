@@ -298,10 +298,11 @@ def _no_picture(waiting: _Waiting, loop_ctx: dict) -> str:
     picture."""
     granted = loop_ctx.get("granted") or ()
     instead = [tool_id for tool_id in READS_INSTEAD if tool_id in granted]
-    said = {"node_id": repr(waiting.node_id), "behavior": waiting.behavior or "none"}
+    node_id, behavior = repr(waiting.node_id), waiting.behavior or "none"
     if not instead:
-        return agent_text.message("view-picture.no-picture", **said)
-    return agent_text.message("view-picture.no-picture-read-instead", tools=", ".join(instead), **said)
+        return agent_text.message("view-picture.no-picture", node_id=node_id, behavior=behavior)
+    return agent_text.message("view-picture.no-picture-read-instead", node_id=node_id, behavior=behavior,
+                              tools=", ".join(instead))
 
 
 def _keep(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, answer: Answer,

@@ -176,7 +176,8 @@ def test_the_shipped_views_are_the_vega_lite_and_autark_templates():
                 declared[f"{manifest['id']}/{template['id']}"] = (
                     template.get("behavior"), tuple(template["view"]["keyFields"]),
                 )
-    assert declared.pop("curio.builtin/autk-grammar") == ("autk-grammar", AUTK_VIEW)
+    autark = declared.pop("curio.builtin/autk-grammar")
+    assert autark == ("autk-grammar", AUTK_VIEW)
     assert set(declared.values()) == {("vega", VEGA_VIEW)}
     charts = json.loads((PACKAGES / "curio.vega-lite@1" / "manifest.json").read_text(encoding="utf-8"))
     assert set(declared) == {
