@@ -25,7 +25,7 @@ import { usePlayAll } from "./flow/usePlayAll";
 import type { PlayAllState } from "./flow/usePlayAll";
 import { useApplyOutput } from "./flow/useApplyOutput";
 import { useInteractions } from "./flow/useInteractions";
-import { useSelectionTags } from "./flow/useSelectionTags";
+import { useSelectionTags, type SelectionTagRoom } from "./flow/useSelectionTags";
 import { useDataflowDoc } from "./flow/useDataflowDoc";
 import { useRemovalAsk } from "./flow/useRemovalAsk";
 import { useInstallSave } from "./flow/useInstallSave";
@@ -420,9 +420,25 @@ const FlowProvider = ({
     });
 
     // #662: a view's new selection reaches the selection tags that read it,
-    // and a view drawn again without it empties them (#884).
+    // and a view drawn again without it empties them (#884), but those
+    // another person's tab in the dataflow's room wrote. The room as it is
+    // when a tag is written: none on the dashboard, nor for a dataflow not
+    // saved yet; until its doc is there, the room has not told this tab who
+    // is in it.
+    const tagRoom = (): SelectionTagRoom | null => {
+        if (dashboardOn || !getCurrentProjectId()) return null;
+        const provider = docBinding?.provider;
+        if (!provider) return { tab: null, synced: false, account: null, presence: new Map() };
+        const me = collab.participantId ? collab.users.find((u) => u.participant_id === collab.participantId) : undefined;
+        return {
+            tab: provider.awareness.clientID,
+            synced: provider.inTheRoom,
+            account: me?.user_id ?? null,
+            presence: provider.awareness.getStates(),
+        };
+    };
     const { clearViewTags, writeAgentSelectionTags, clearAgentSelection } = useSelectionTags({
-        interactions, reactFlow, setNodes, markNodeStaleRef, markDirtyRef,
+        interactions, reactFlow, setNodes, markNodeStaleRef, markDirtyRef, room: tagRoom,
     });
 
     // Workflow operations extracted into a dedicated hook

@@ -108,7 +108,10 @@ selection picks, each once, in row order. The node's `content` places a tag as
 `[!! selection name !!]`; a run replaces it with `ids`, written as a list. A tag
 holds at most 10,000 ids; for a larger selection it holds `count` in place of
 `ids`, and a run that reads it fails with a message saying so, as it does for a
-name the node has no tag for.
+name the node has no tag for. A tag written by a tab in the dataflow's room
+also holds `tab`, that tab's id in the room; an emptied tag holds none. A view
+drawn again in a tab of another account leaves the tag as it is while the tab
+it names is in the room.
 
 `metadata.sharedSelections` holds the agents' selections in the node's views,
 written only when it has any: one entry by view, `*` for the node's one view (a
