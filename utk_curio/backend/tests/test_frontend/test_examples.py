@@ -181,6 +181,12 @@ EXAMPLE_INVARIANTS = [
     ("39-autark-sidewalk-problems-heatmap.json", 5, 4,
      {"curio.builtin/data-loading": 1, "curio.builtin/python-computation": 2,
       "curio.builtin/autk-grammar": 2}, False),
+    # The Loop's tallest buildings: a Python step keeps the buildings at its
+    # slider's minimum height and feeds a Vega-Lite chart and an Autark map,
+    # linked by one interaction edge on the buildings' id.
+    ("40-loop-tallest-buildings-linked-views.json", 3, 3,
+     {"curio.builtin/python-computation": 1, "curio.builtin/vis-vega": 1,
+      "curio.builtin/autk-grammar": 1}, True),
 ]
 
 
@@ -371,6 +377,7 @@ DIRECT_LINKS = {
         "3334485c-50ad-4adf-9574-45f8a9704860",
         "6c4aa6a8-45eb-480e-bb3d-3fd54d13325b",
     ),
+    "40-loop-tallest-buildings-linked-views.json": ("height-chart", "building-map"),
 }
 
 
