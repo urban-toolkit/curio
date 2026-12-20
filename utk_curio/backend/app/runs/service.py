@@ -510,7 +510,12 @@ def _run_thread(
 
     The run counts once in the monitor's Usage tab (``monitor/usage.py``'s
     ``run``), from its start to its end: as it finishes, failed when it ends
-    ``failed``, or as it stops on an error, failed."""
+    ``failed``, or as it stops on an error, failed.
+
+    As it finishes, or stops on an error, its job lets go of the dataflow and
+    of its place among its account's runs (``JobRegistry.let_go``) before its
+    record says it ended: a start of the dataflow that reads that end is not
+    refused for this run, while its thread still tells its followers the end."""
     from utk_curio.backend import config
     from utk_curio.backend.app.execution import node_exec, runtime_journal
     from utk_curio.backend.app.execution.run_engine import run_events
@@ -686,6 +691,10 @@ def _run_thread(
                 counted = True
                 monitor_usage.record("run", ms=(time.perf_counter() - started) * 1000.0,
                                      failed=payload["status"] == "failed")
+                # Before the record says it ended: whoever reads that end, the
+                # tab that played it among them, may start the dataflow's next
+                # run at once, while this thread still hands the end on.
+                jobs.REGISTRY.let_go(run_id)
                 runs_repo.update_run(
                     run_id, status=payload["status"], finished_at=datetime.now(timezone.utc),
                     ok_count=payload["ok"], failed_count=payload["failed"],
@@ -695,6 +704,8 @@ def _run_thread(
     except Exception as exc:
         if not counted:
             monitor_usage.record("run", ms=(time.perf_counter() - started) * 1000.0, failed=True)
+        # As at its end above, before the record says it failed.
+        jobs.REGISTRY.let_go(run_id)
         runs_repo.update_run(
             run_id, status="failed", finished_at=datetime.now(timezone.utc),
             error=f"The run stopped: {type(exc).__name__}: {failure_text(exc, _token_taken_out(token))}",

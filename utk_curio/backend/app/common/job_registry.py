@@ -22,6 +22,11 @@ job per key holds in this process alone. A user's jobs can run in several, so
 a registry made *shared* counts its bounds in every backend process of a
 start that runs several (``shared_budgets.Places``), each live job holding a
 place in each bound it counts in there until it ends.
+
+A job whose work is over lets go of its key and its places before its thread
+ends it, when its caller says so (:meth:`JobRegistry.let_go`): a dataflow's
+run does before its record says it ended, so whoever reads that end starts
+the next run unrefused.
 """
 
 from __future__ import annotations
@@ -179,6 +184,9 @@ class Job:
     #: The thread that runs what waited for its end, once it ended with
     #: something waiting (:meth:`JobRegistry._end`).
     after_the_end: threading.Thread | None = field(default=None, repr=False, compare=False)
+    #: Its work is over (:meth:`JobRegistry.let_go`): it holds its key and its
+    #: places no more, though it is live until its thread ends it.
+    over: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self):
         if self.events is None:
@@ -187,6 +195,12 @@ class Job:
     @property
     def live(self) -> bool:
         return self.status == "running"
+
+    @property
+    def holding(self) -> bool:
+        """Whether it holds its key and its places: live, its work not over
+        (:meth:`JobRegistry.let_go`)."""
+        return self.live and not self.over
 
     def to_payload(self) -> dict[str, Any]:
         """The liveness projection, without event bodies."""
@@ -278,10 +292,11 @@ class JobRegistry:
         return job is not None and job.live
 
     def live_job(self, user_key: str, key: str) -> Job | None:
+        """The key's job that holds it: live, its work not over (:meth:`let_go`)."""
         with self._lock:
             job_id = self._by_key.get((user_key, key))
             job = self._jobs.get(job_id) if job_id else None
-        return job if job is not None and job.live else None
+        return job if job is not None and job.holding else None
 
     def latest_job(self, user_key: str, key: str) -> Job | None:
         """The key's running job, or its most recent finished one still within
@@ -302,19 +317,21 @@ class JobRegistry:
 
     def live_jobs_in(self, group: str) -> list[Job]:
         """Every job still running that counts in the bound of *group*
-        (:class:`Bound`), whoever started it."""
+        (:class:`Bound`), whoever started it: one whose work is over
+        (:meth:`let_go`) counts no more."""
         with self._lock:
-            return [job for job in self._jobs.values() if job.live and group in job.groups]
+            return [job for job in self._jobs.values() if job.holding and group in job.groups]
 
     def _active_count(self, group: str) -> int:
-        return sum(1 for job in self._jobs.values() if job.live and group in job.groups)
+        return sum(1 for job in self._jobs.values() if job.holding and group in job.groups)
 
     def _refusal(self, user_key: str, key: str, *, across: bool, bounds: tuple[Bound, ...]) -> JobRefused | None:
-        """Why a job of *key* may not start now, or None: the key runs a job,
-        or, when this process counts the bounds (not *across* processes), one
-        of *bounds* is full. The caller holds the registry's lock."""
+        """Why a job of *key* may not start now, or None: a job holds the key
+        (:attr:`Job.holding`), or, when this process counts the bounds (not
+        *across* processes), one of *bounds* is full. The caller holds the
+        registry's lock."""
         current = self._by_key.get((user_key, key))
-        if current and (job := self._jobs.get(current)) is not None and job.live:
+        if current and (job := self._jobs.get(current)) is not None and job.holding:
             return JobRefused(self.busy_message, 409, job_id=job.job_id)
         if not across:
             for bound in bounds:
@@ -441,6 +458,33 @@ class JobRegistry:
                     self._by_key[key] = earlier.job_id
         self._end(job, "error")
 
+    def let_go(self, job_id: object) -> None:
+        """Let the live job *job_id* go of its key and its places, its work
+        being over though its thread has yet to end it (:meth:`_end`): from
+        now on a job of its key may start, and its places count no more,
+        while it is still live, its followers hearing its last events and
+        then its end. A dataflow's run lets go before its record says it
+        ended (``runs/service.py``), so whoever reads that end is not refused
+        for it. A job this registry does not hold, or one that let go or
+        ended already, is left as it is. A place that cannot be given back is
+        logged and the job goes on: its lock goes back all the same
+        (``shared_budgets.Place.release``), so it counts no more."""
+        with self._lock:
+            job = self._jobs.get(job_id) if isinstance(job_id, str) else None
+            if job is None or not job.holding:
+                return
+            job.over = True
+        # Under the job's lock, as its end gives its places back (:meth:`_end`).
+        with job.lock:
+            place, job.place = job.place, None
+            if place is None:
+                return
+            try:
+                place.release()
+            except Exception:  # its lock went back all the same: it counts no more
+                log.error("%s job %s (%s): its places could not be given back:\n%s", self.name,
+                          job.job_id, job.kind, logged_text(traceback.format_exc(), job.redact_values))
+
     def run(
         self,
         job: Job,
@@ -521,8 +565,9 @@ class JobRegistry:
     def _end(job: Job, status: str) -> None:
         """End *job*. Under the job's lock, which :meth:`after_its_end`,
         :meth:`publish` and :meth:`subscribe` take, its places are given back,
-        and then it is live no more: whoever finds it ended finds its places
-        free, a reader that takes no lock of it (``live_jobs``) too. Then what
+        those it did not let go of already (:meth:`let_go`), and then it is
+        live no more: whoever finds it ended finds its places free, a reader
+        that takes no lock of it (``live_jobs``) too. Then what
         waits for its end runs, on a thread of its own, since whoever ends a
         job, a refused start among them, may hold a lock that work takes
         (:meth:`_after_the_end`), and then whoever follows the job hears that
