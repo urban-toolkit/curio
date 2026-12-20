@@ -11,7 +11,8 @@ it and the first five of them, holding none of the asker's saved keys. A
 node only a browser runs, and one with no output, are named, and nothing is
 read. A call the list does not hold, and a value its column does not compare
 with, are refused, saying what to change. Every answer is kept on the turn
-for its report.
+for its report, with whether the card everyone in the dataflow sees may
+show the rows it fails.
 
 The sandbox is a fake, as in ``test_view_select.py``, but for its answer to
 checks, which the sandbox's own read makes (``sandbox/reads/checks.py``) on
@@ -242,7 +243,9 @@ def test_each_check_runs_over_the_whole_of_the_askers_own_result(app, client, fl
     assert flow.sandbox["asked"] == [{"name": mine, "body": {"checks": EVERY_CHECK},
                                       "account": output_reads.reader_account(flow.alice, flow.pid)}]
     assert flow.sandbox["other"] == []
-    assert loop_ctx["nodeChecks"] == [{**record, "title": "Heights", "asked": EVERY_CHECK}]
+    # Kept for the report, whose card everyone in the dataflow sees: alice
+    # owns the dataflow, so the rows her own result fails may show there.
+    assert loop_ctx["nodeChecks"] == [{**record, "title": "Heights", "rowsShown": True}]
 
 
 def test_a_check_shows_at_most_five_of_its_failing_rows_in_the_tables_order(app, client, flow):
@@ -292,6 +295,36 @@ def test_an_editors_agent_checks_his_own_result_and_never_the_owners(app, client
     assert (bobs["source"], bobs["checks"][0]["passed"]) == ("own", True)
     assert (alices["source"], alices["checks"][0]["passed"], alices["checks"][0]["failing"]) == ("own", False, 3)
     assert [asked["name"] for asked in flow.sandbox["asked"]] == [his, hers]
+
+
+def test_the_rows_a_check_fails_show_to_everyone_only_as_view_select_picks_rows_for_everyone(
+        app, client, flow, monkeypatch):
+    """The report's card, which everyone in the dataflow sees, shows the rows
+    a check fails as view.select picks rows for everyone: those of the
+    owner's own result, and of the saved output, but those of an editor's
+    own result only when the owner reads every dataset it read. bob played
+    his result in his tab, so no run on the server says what it read."""
+    from utk_curio.backend.app.agents.application import node_outputs
+    from utk_curio.backend.app.projects import output_reads
+
+    hers = _play(client, flow.tokens["alice"], flow.pid, "heights")
+    his = _play(client, BOB_TOKEN, flow.pid, "heights")
+    flow.sandbox["frames"][hers] = _buildings()
+    flow.sandbox["frames"][his] = _buildings()
+    above_zero = {"nodeId": "heights", "checks": [{"check": "range", "column": "height_m", "above": 0}]}
+
+    _status, _text, alices = _check(app, flow, above_zero)
+    _status, _text, bobs = _check(app, flow, above_zero, who="bob")
+    monkeypatch.setattr(node_outputs, "owner_reads", lambda *args: (True, ()))
+    _status, _text, read_by_alice = _check(app, flow, above_zero, who="bob")
+
+    assert [ctx["nodeChecks"][0]["source"] for ctx in (alices, bobs, read_by_alice)] == ["own"] * 3
+    assert [ctx["nodeChecks"][0]["rowsShown"] for ctx in (alices, bobs, read_by_alice)] == [True, False, True]
+    # The model reads the rows either way: only the card everyone sees leaves them out.
+    assert _ids(bobs["nodeChecks"][0]["checks"][0]) == list(ZERO_HIGH)
+    saved = output_reads.OutputRead(file_name="art-saved", session="read-1", saved_path="saved", own=False)
+    found = node_outputs.ToRead(None, flow.bob, flow.pid, (saved,), {})
+    assert node_outputs.shown_to_everyone(found, saved, user_key=flow.key, project_id=flow.pid)
 
 
 def test_with_no_result_of_his_own_an_editors_agent_checks_the_saved_output_not_the_owners(app, client, flow):

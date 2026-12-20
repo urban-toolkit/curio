@@ -1659,6 +1659,34 @@ def _pictures_per_turn(_src: _Sources) -> str:
     return str(pictures.MAX_PER_TURN)
 
 
+def _report_findings(_src: _Sources) -> str:
+    """How many findings a report holds (``reports.MAX_FINDINGS``)."""
+    from utk_curio.backend.app.agents.domain import reports
+
+    return str(reports.MAX_FINDINGS)
+
+
+def _report_title_chars(_src: _Sources) -> str:
+    """How many characters a report's verdict and a finding's title take."""
+    from utk_curio.backend.app.agents.domain import reports
+
+    return str(min(reports.VERDICT_CHARS, reports.TITLE_CHARS))
+
+
+def _report_evidence_chars(_src: _Sources) -> str:
+    """How many characters a finding's evidence takes."""
+    from utk_curio.backend.app.agents.domain import reports
+
+    return f"{reports.EVIDENCE_CHARS:,}"
+
+
+def _report_note_chars(_src: _Sources) -> str:
+    """How many characters a note on a try takes."""
+    from utk_curio.backend.app.agents.domain import reports
+
+    return str(reports.NOTE_CHARS)
+
+
 def _rows_per_lane(_src: _Sources) -> str:
     """How many rows each lane of a candidates card holds."""
     from utk_curio.backend.app.agents.domain.content import _CANDIDATES_MAX_ROWS_PER_LANE
@@ -1964,6 +1992,10 @@ PROMPT_FIELDS: dict[str, PromptField] = {
     "note.palette": PromptField(_note_palette),
     "egress.calls_per_run": PromptField(_web_calls_per_run),
     "pictures.per_turn": PromptField(_pictures_per_turn),
+    "report.findings": PromptField(_report_findings),
+    "report.title_chars": PromptField(_report_title_chars),
+    "report.evidence_chars": PromptField(_report_evidence_chars),
+    "report.note_chars": PromptField(_report_note_chars),
     "candidates.rows_per_lane": PromptField(_rows_per_lane),
     "candidates.min_fit": PromptField(_candidate_min_fit),
     "node_context.runtime_keys": PromptField(_runtime_block_keys),

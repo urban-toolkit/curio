@@ -40,6 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from utk_curio.backend.app.agents.domain import pictures
+from utk_curio.backend.app.agents.domain import reports
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.common.file_locks import exclusive_lock
 from utk_curio.backend.app.projects import storage as projects_storage
@@ -407,7 +408,8 @@ def context_messages(turns: list[dict], limit: int = CONTEXT_WINDOW_TURNS) -> li
     Error markers are display-only history and are excluded from provider
     context. An agent turn's changes follow its text, each as its card says
     what it did and whether it was undone, so a later run knows what landed:
-    a plan's topology verdict among it.
+    a plan's topology verdict among it; then a line for each picture it saw,
+    and its report without the rows its card shows.
     """
     usable = [
         t
@@ -418,7 +420,8 @@ def context_messages(turns: list[dict], limit: int = CONTEXT_WINDOW_TURNS) -> li
         and not t.get("error")
     ]
     role_map = {"user": "user", "agent": "assistant"}
-    return [{"role": role_map[t["role"]], "content": t["text"] + _changes_said(t) + _pictures_said(t)}
+    return [{"role": role_map[t["role"]],
+             "content": t["text"] + _changes_said(t) + _pictures_said(t) + _report_said(t)}
             for t in usable[-limit:]]
 
 
@@ -441,5 +444,17 @@ def _pictures_said(turn: dict) -> str:
         pictures.seen_line(part.get("nodeId"))
         for part in turn.get("content") or []
         if isinstance(part, dict) and part.get("type") == "picture"
+    ]
+    return ("\n\n" + "\n".join(said)) if said else ""
+
+
+def _report_said(turn: dict) -> str:
+    """The report *turn* ended with, in one line (``reports.said``): a later
+    turn, such as one asked to run the checks again, knows what was checked
+    and tried, and no row a check fails."""
+    said = [
+        reports.said(part)
+        for part in turn.get("content") or []
+        if isinstance(part, dict) and part.get("type") == reports.TYPE
     ]
     return ("\n\n" + "\n".join(said)) if said else ""

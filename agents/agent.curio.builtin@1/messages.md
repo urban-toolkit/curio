@@ -2403,6 +2403,10 @@ no picture: the asker's tab could not draw the view
 
 [This turn saw a picture of node {node_id}. A picture stays in the turn that saw it: call view.picture again to see the view now.]
 
+## report.said
+
+[This turn ended with this report, shown as a card under the reply, here without the rows its failed checks found. To run its checks or tries again, call node.check and dataflow.try again: {report}]
+
 ## dataflow-try.unknown-params
 
 not run: dataflow.try takes {keys}, not {unknown}

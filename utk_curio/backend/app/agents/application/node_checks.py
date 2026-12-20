@@ -13,7 +13,8 @@ that say what it checked, with how many rows fail it and up to 5 of them,
 holding none of the person's saved keys (``upstream_schema.table_of_rows``).
 A node only a browser runs, and a node with no output yet, are named, and
 nothing is read. Each answer is kept on the turn for its report
-(``reports.py``).
+(``reports.py``), with whether everyone in the dataflow may see the rows it
+shows (``node_outputs.shown_to_everyone``).
 """
 
 from __future__ import annotations
@@ -290,12 +291,16 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
                                            last=len(found.reads) - 1))
     account = output_reads.reader_account(found.reader, found.dataflow)
     checks = params["checks"]
+    read = found.reads[part or 0]
     try:
-        answer = output_reads.output_check(found.reads[part or 0], checks, account=account)
+        answer = output_reads.output_check(read, checks, account=account)
     except output_reads.MatchRefused as refused:
         return _refusal(refused, node_id)
     answers = answer.get("checks") if isinstance(answer.get("checks"), list) else []
     results = [result(check, one, found.keys) for check, one in zip(checks, answers)]
     record = {"nodeId": node_id, "source": found.source, "rows": answer.get("rows"), "checks": results}
-    loop_ctx.setdefault(KEPT, []).append({**record, "title": title, "asked": checks})
+    # The report shows everyone in the dataflow the rows a check fails only
+    # as view.select picks rows for everyone.
+    shown = node_outputs.shown_to_everyone(found, read, user_key=user_key, project_id=project_id)
+    loop_ctx.setdefault(KEPT, []).append({**record, "title": title, "rowsShown": shown})
     return "ok", tools._truncate(json.dumps(record, ensure_ascii=False))

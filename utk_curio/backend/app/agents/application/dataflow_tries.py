@@ -418,9 +418,9 @@ def _answer(trial: _Trial, named: list, values: dict, checks: dict, ran: tuple) 
 def _kept(loop_ctx: dict, spec: dict, record: dict, named: list) -> dict:
     """The try *record* answered, kept on the turn for its report
     (:data:`KEPT`), numbered in the order the turn ran its tries: each value
-    tried with its widget's label and the value it holds now (*spec*, the
-    dataflow as it is now), and each named node with its rows and how many
-    of its checks failed. The record, with its number."""
+    tried with its widget's label, its units and the value it holds now
+    (*spec*, the dataflow as it is now), and each named node with its rows
+    and how many of its checks failed. The record, with its number."""
     nodes = {node.get("id"): node for node in (spec.get("dataflow") or {}).get("nodes") or []
              if isinstance(node, dict)}
     controls = []
@@ -431,8 +431,12 @@ def _kept(loop_ctx: dict, spec: dict, record: dict, named: list) -> dict:
         for name, value in chosen.items():
             widget = by_name.get(name) or {}
             label = widget.get("label") if isinstance(widget.get("label"), str) and widget["label"].strip() else name
-            controls.append({"nodeId": node_id, "widget": name, "label": label, "value": value,
-                             "now": widget.get("value", widget.get("default"))})
+            control = {"nodeId": node_id, "widget": name, "label": label, "value": value,
+                       "now": widget.get("value", widget.get("default"))}
+            units = (widget.get("options") or {}).get("units") if isinstance(widget.get("options"), dict) else None
+            if isinstance(units, str) and units.strip():
+                control["units"] = units.strip()
+            controls.append(control)
     shown = []
     for entry in record["nodes"]:
         if entry["nodeId"] not in named:
