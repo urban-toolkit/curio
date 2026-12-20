@@ -198,12 +198,17 @@ def _native_call(tool: str, params: dict) -> dict:
 
 def _native_results(ctx: Ctx, project_id: str, tool: str) -> list[dict]:
     """Each result of *tool* the model was handed as a native tool message,
-    parsed, once each, in the order of the calls."""
+    parsed, once each, in the order of the calls. A native tool message names
+    its tool as the call did, by its native name (``tools.wire_name``: each
+    ``.`` of the id as ``__``), never by its id."""
+    from utk_curio.backend.app.agents.application import tools
+
+    native = tools.wire_name(tool)
     seen: set = set()
     results = []
     for messages in captured_agent_prompts(ctx.backend, dataflow=project_id):
         for message in messages:
-            if not (isinstance(message, dict) and message.get("role") == "tool" and message.get("name") == tool):
+            if not (isinstance(message, dict) and message.get("role") == "tool" and message.get("name") == native):
                 continue
             if message.get("tool_call_id") in seen:
                 continue
