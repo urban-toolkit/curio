@@ -63,6 +63,7 @@ from utk_curio.backend.app.agents.domain.manifest import ToolRequirement
 from utk_curio.backend.app.agents.domain import dashboards
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import skills as skill_format
+from utk_curio.backend.app.collaboration import shared_selections
 from utk_curio.backend.app.common import service_checks
 from utk_curio.backend.app.execution.code_references import WIDGET_KINDS
 
@@ -1249,12 +1250,35 @@ def _execute_packages_resolve(user_key: str, params: dict) -> tuple[str, str]:
     return "ok", _truncate(json.dumps(report, ensure_ascii=False))
 
 
+def _selections_outlined(node: dict) -> dict:
+    """*node* as a read gives it whole: the selections agents made in its
+    views (``metadata.sharedSelections``) each as its view, field and count,
+    ``agentSelections``, never their values (``shared_selections.outline``)."""
+    metadata = node.get("metadata")
+    if not isinstance(metadata, dict) or shared_selections.KEY not in metadata:
+        return node
+    outlined = shared_selections.outline(metadata)
+    node = {**node, "metadata": {key: value for key, value in metadata.items() if key != shared_selections.KEY}}
+    if outlined:
+        node["agentSelections"] = outlined
+    return node
+
+
+def _selections_outlined_in(spec: dict) -> dict:
+    """*spec* with each of its nodes as :func:`_selections_outlined` gives it."""
+    flow = spec.get("dataflow")
+    if not isinstance(flow, dict) or not isinstance(flow.get("nodes"), list):
+        return spec
+    nodes = [_selections_outlined(node) if isinstance(node, dict) else node for node in flow["nodes"]]
+    return {**spec, "dataflow": {**flow, "nodes": nodes}}
+
+
 def _node_row(node: dict, goal_cap: int | None, *, lineage: bool = True, values: bool = True) -> dict:
     """One node as dataflow.read lists it, its goal cut to *goal_cap*
     characters. A read past the tool output bound sheds parts of it
     (:func:`_fit_projection`): with no *goal_cap* its goal, without *lineage*
     the nodes it was copied from, and without *values* its widgets, selection
-    tags and settings."""
+    tags, agents' selections and settings."""
     from utk_curio.backend.app.execution.code_references import (
         effective_value,
         normalize_selections,
@@ -1294,6 +1318,11 @@ def _node_row(node: dict, goal_cap: int | None, *, lineage: bool = True, values:
                  "selected": len(tag["ids"]) if "ids" in tag else tag["count"]}
                 for tag in selections
             ]
+        # The rows agents selected in its views for everyone (view.select):
+        # each view's field and how many, never the values.
+        outlined = shared_selections.outline(node.get("metadata"))
+        if outlined:
+            row["agentSelections"] = outlined
     # The node a copy was copied from, only for a copy.
     copied_from = (node.get("metadata") or {}).get("copiedFrom")
     if lineage and isinstance(copied_from, list) and copied_from:
@@ -1869,7 +1898,8 @@ def execute_read_tool(
             include = params.get("include")
             if isinstance(include, list) and "content" in include:
                 # The pre-dev/67-2 full dump, on request (large; may truncate).
-                return "ok", _truncate(json.dumps(project_agents.strip_agent_state(spec), ensure_ascii=False))
+                return "ok", _truncate(json.dumps(_selections_outlined_in(project_agents.strip_agent_state(spec)),
+                                                  ensure_ascii=False))
             # Fit to the bound by the parts it sheds, never cut.
             return "ok", _graph_text(spec, user_key, project_id, TOOL_RESULT_MAX_CHARS)
         if tool_id == "node.read":
@@ -1880,7 +1910,7 @@ def execute_read_tool(
             node = next((n for n in nodes if isinstance(n, dict) and n.get("id") == node_id), None)
             if node is None:
                 return "error", agent_text.message("tools.node-not-in-spec", node_id=repr(node_id))
-            return "ok", _truncate(json.dumps(node, ensure_ascii=False))
+            return "ok", _truncate(json.dumps(_selections_outlined(node), ensure_ascii=False))
         if tool_id == "node.runtime.read":
             from utk_curio.backend.app.execution import run_text, runtime_journal
 

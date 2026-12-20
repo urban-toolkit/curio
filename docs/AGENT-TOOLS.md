@@ -14,8 +14,8 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 
 | Tool | In an agent's details | What it does | Kind | Used by |
 |---|---|---|---|---|
-| `dataflow.read` | Read the dataflow | Reads the dataflow: its nodes, their connections, each node's last run and the scenarios, with the nodes' code left out unless the agent asks for it | Reads | Researcher, Node Builder, Dataset Finder, Dataflow Builder, View Analyst |
-| `node.read` | Read a node | Reads one node whole, its code included | Reads | Researcher, Node Builder, Dataflow Builder, View Analyst |
+| `dataflow.read` | Read the dataflow | Reads the dataflow: its nodes, their connections, each node's last run and the scenarios, with the nodes' code left out unless the agent asks for it, and how many rows an agent selected in each view but not which | Reads | Researcher, Node Builder, Dataset Finder, Dataflow Builder, View Analyst |
+| `node.read` | Read a node | Reads one node whole, its code included, with how many rows an agent selected in each of its views but not which | Reads | Researcher, Node Builder, Dataflow Builder, View Analyst |
 | `node.runtime.read` | Read a node's last run | Reads how a node's last run ended: its status, the end of its error and of what it printed, and whether its code changed since | Reads | Researcher, Node Builder, Dataflow Builder, View Analyst |
 | `node.history.read` | Read a node's history | Lists a node's runs and edits, newest first, as its Provenance drawer does, and reads one entry's code | Reads | Node Builder, Dataflow Builder |
 | `dashboard.read` | Read the dashboard | Reads the dataflow's dashboard: each tile with its controls and their values, whether a visitor may change each, its place and size, the nodes whose outputs it draws, each saved with the dataflow or computed as the page opens, and why the page cannot carry a tile, when it cannot | Reads | View Analyst |
