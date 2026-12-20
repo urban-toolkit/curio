@@ -151,6 +151,16 @@ class RunSkills:
     loaded: list[str] = field(default_factory=list)
     #: The files ``skill.read`` read this turn, as ``(skill, path)``.
     files_read: list[tuple[str, str]] = field(default_factory=list)
+    #: The category of the run's agent, its manifest's, which a skill's
+    #: ``curio-categories`` is read against (:func:`serving`).
+    category: str | None = None
+    #: The package each package's skill of the catalog comes from,
+    #: ``<packageId>@<major>``, by the skill's name (:func:`templates_served`).
+    packages: Mapping[str, str] = field(default_factory=dict)
+    #: Whether the run is a chat on the canvas, attached to no node, which a
+    #: view tool's result on a node hands that node's skills
+    #: (:func:`handed_on_touch`).
+    on_the_canvas: bool = False
 
     @property
     def names(self) -> list[str]:
@@ -361,22 +371,34 @@ def _named(skill: skill_format.Skill, key: str) -> set[str]:
     return set(str(skill.metadata.get(key) or "").split())
 
 
-def serving(pool: Iterable[skill_format.Skill], *, behaviors: Iterable[str] = (),
+def serving(pool: Iterable[skill_format.Skill], *, category: str | None, behaviors: Iterable[str] = (),
             features: Iterable[str] = (), templates: Iterable[object] = (),
             packages: Mapping[str, str] | None = None) -> tuple[skill_format.Skill, ...]:
     """The skills of *pool*, in its order, whose metadata names one of
     *behaviors* (``curio-behaviors``) or of *features* (``curio-features``),
     or, for a skill a package ships (*packages* names the package of each by
     the skill's name), the template of one of the node types *templates*
-    (:func:`templates_served`)."""
+    (:func:`templates_served`). A skill that names the categories of the
+    agents it is for (``curio-categories``, ``skill_format.categories_of``)
+    serves only a run of an agent of *category*, its manifest's."""
     behaviors, features = set(behaviors), set(features)
     node_types = {packages_services.canonical_template_id(t) for t in templates if isinstance(t, str) and t}
     packages = packages or {}
     return tuple(
         skill for skill in pool
-        if _named(skill, BEHAVIORS_KEY) & behaviors or _named(skill, FEATURES_KEY) & features
-        or templates_served(skill, packages.get(skill.name)) & node_types
+        if for_the_category(skill, category) and (
+            _named(skill, BEHAVIORS_KEY) & behaviors or _named(skill, FEATURES_KEY) & features
+            or templates_served(skill, packages.get(skill.name)) & node_types
+        )
     )
+
+
+def for_the_category(skill: skill_format.Skill, category: str | None) -> bool:
+    """Whether *skill* is for a run of an agent of *category*: one that names
+    no categories is for every agent, and one that names them only for an
+    agent of one of them."""
+    categories = skill_format.categories_of(skill)
+    return categories is None or category in categories
 
 
 def templates_served(skill: skill_format.Skill, package: str | None) -> set[str]:
@@ -393,9 +415,10 @@ def templates_served(skill: skill_format.Skill, package: str | None) -> set[str]
 
 
 def answering(pool: Iterable[skill_format.Skill], kind: str,
-              node_behaviors: Iterable[str] = ()) -> tuple[skill_format.Skill, ...]:
+              node_behaviors: Iterable[str] = (), *, category: str | None) -> tuple[skill_format.Skill, ...]:
     """The skills of *pool*, in its order, that answer the check whose
-    refusal recorded *kind* (their ``curio-refusals`` names it). Of those
+    refusal recorded *kind* (their ``curio-refusals`` names it), for a run of
+    an agent of *category* (:func:`for_the_category`). Of those
     that serve node behaviors, only the ones serving one of *node_behaviors*,
     the behaviors of the node the refused round wrote, when they are known:
     the document check is answered by the Autark skill for an Autark node and
@@ -403,7 +426,7 @@ def answering(pool: Iterable[skill_format.Skill], kind: str,
     node_behaviors = set(node_behaviors)
     found = []
     for skill in pool:
-        if kind not in _named(skill, REFUSALS_KEY):
+        if kind not in _named(skill, REFUSALS_KEY) or not for_the_category(skill, category):
             continue
         serves = _named(skill, BEHAVIORS_KEY)
         if serves and node_behaviors and not serves & node_behaviors:
@@ -521,10 +544,12 @@ def for_chat(user_key: str, project_id: str, manifest, spec, target, preamble: s
     counts only as a message a person wrote (``sessions.a_persons_message``):
     the task the runtime records for a delegate names and asks for none."""
     usable, placed, pool, packages = _pool(user_key, manifest, preamble, spec, project_id=project_id, asker=asker)
+    category = getattr(manifest, "category", None)
     node_id = target.get("targetId") if isinstance(target, dict) and target.get("kind") == "node" else None
     node_type = agents_dataflow_block.node_type_of(spec, node_id) if node_id else None
     handed = list(serving(
-        pool, behaviors=behaviors_of(user_key, project_id, [node_type]), templates=[node_type], packages=packages,
+        pool, category=category, behaviors=behaviors_of(user_key, project_id, [node_type]), templates=[node_type],
+        packages=packages,
     ) if node_type else ())
     handed += _own(_instruction_skills(manifest), usable, placed, handed,
                    f"The instruction of agent {getattr(manifest, 'dir_name', '?')}")
@@ -538,7 +563,8 @@ def for_chat(user_key: str, project_id: str, manifest, spec, target, preamble: s
     named = tuple(by_name[name] for name in skill_format.named_in(persons, by_name) if name not in held)
     held |= {skill.name for skill in named}
     asked = tuple(by_name[name] for name in skill_format.asked_in(persons, by_name.values()) if name not in held)
-    return RunSkills(catalog=pool, handed=tuple(handed), kept=kept, named=named, asked=asked, placed=placed)
+    return RunSkills(catalog=pool, handed=tuple(handed), kept=kept, named=named, asked=asked, placed=placed,
+                     category=category, packages=packages, on_the_canvas=node_id is None)
 
 
 def for_delegated(user_key: str, project_id: str, manifest, capability: str, inputs, spec,
@@ -570,9 +596,12 @@ def for_delegated(user_key: str, project_id: str, manifest, capability: str, inp
         templates = [n.get("type") for n in _dicts(_dataflow(spec).get("nodes"))]
         behaviors |= behaviors_of(user_key, project_id, templates)
         features |= dataflow_features(spec)
-    handed = list(serving(pool, behaviors=behaviors, features=features, templates=templates, packages=packages))
+    category = getattr(manifest, "category", None)
+    handed = list(serving(pool, category=category, behaviors=behaviors, features=features, templates=templates,
+                          packages=packages))
     if isinstance(refused, str) and refused:
-        handed += [skill for skill in answering(pool, refused, node_behaviors) if skill not in handed]
+        handed += [skill for skill in answering(pool, refused, node_behaviors, category=category)
+                   if skill not in handed]
     declared = manifest.capability(capability) if manifest is not None else None
     handed += _own(declared.skills if declared is not None else (), usable, placed, handed,
                    f"Capability {capability}")
