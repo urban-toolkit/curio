@@ -253,8 +253,10 @@ function article(word: string): string {
  * "Added a Python Computation node", "Added CPL branches, a Data Loading
  * node", "Plan: 3 nodes, 2 connections", "Selected 20 buildings in Building
  * heights" (an Autark node's view after its node, "Selected 12 buildings in
- * Loop map, view city"). Without its node, a code, a settings or a
- * selection change says the change's own summary, which the agents read too. */
+ * Loop map, view city"), "Cleared the selection in Building heights" (a
+ * selection taken off, which selects none). Without its node, a code, a
+ * settings or a selection change says the change's own summary, which the
+ * agents read too. */
 export function changeTitle(
   part: PlanDisplay & { kind: string; summary: string; nodeType?: string; view?: string; field?: string; count?: number },
   nodeName: string | null,
@@ -264,6 +266,7 @@ export function changeTitle(
   if (part.kind === "settings" && nodeName) return `Changed the settings of ${nodeName}`;
   if (part.kind === "selection" && nodeName && typeof part.field === "string" && typeof part.count === "number") {
     const where = part.view && part.view !== NODE_VIEW ? `${nodeName}, view ${part.view}` : nodeName;
+    if (part.count === 0) return `Cleared the selection in ${where}`;
     return `Selected ${part.count} ${selectionNoun(part.field, part.count)} in ${where}`;
   }
   if (part.kind === "node") {

@@ -343,8 +343,8 @@ export interface AgentChangePart
    *  "node.create" | "dataflow.plan.write" | "scenario.duplicate" | "view.select". */
   tool: string;
   /** What a node's code reads (a code change, a new node), or where a
-   *  selection took its values from. */
-  source?: AgentProposalSource | AgentSelectionSource;
+   *  selection took its values from; null for a selection taken off. */
+  source?: AgentProposalSource | AgentSelectionSource | null;
   /** A selection's view: `*` for its node's one view, else an Autark view's id. */
   view?: string;
   /** The key field a selection's values are of, and how many values it holds. */

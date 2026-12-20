@@ -1313,6 +1313,22 @@ describe("AgentChangeCard: an agent's selection in a view (view.select)", () => 
     expect(screen.getByText("Selected 20 building_id values in chart")).toBeInTheDocument();
   });
 
+  it("a selection taken off says it cleared it, never that it selected none", () => {
+    const cleared = "The View Analyst's 20 building_id values in Building heights are taken off.";
+    render(
+      <AgentChangeCard
+        part={selection({ summary: "Cleared the selection in chart", count: 0, source: null, lines: [cleared] })}
+        nodeName="Building heights"
+        onUndo={jest.fn()}
+      />,
+    );
+    const card = screen.getByRole("group", { name: "Change: Cleared the selection in chart" });
+    expect(within(card).getByText("Cleared the selection in Building heights")).toBeInTheDocument();
+    expect(within(card).queryByText(/^Selected 0 /)).toBeNull();
+    expect(within(card).getByText(cleared)).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  });
+
   it("its Undo routes the change's id, and an undone selection says so", async () => {
     const onUndo = jest.fn().mockResolvedValue({ status: "undone" });
     const { unmount } = render(<AgentChangeCard part={selection()} nodeName="Building heights" onUndo={onUndo} />);
