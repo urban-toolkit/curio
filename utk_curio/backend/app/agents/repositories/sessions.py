@@ -438,10 +438,11 @@ def _changes_said(turn: dict) -> str:
 
 
 def _pictures_said(turn: dict) -> str:
-    """The pictures *turn* saw (``view.picture``), each in one line: a later
-    turn's request holds the line alone, never the picture."""
+    """The pictures *turn* saw (``view.picture`` or ``node.output.picture``),
+    each in one line: a later turn's request holds the line alone, never the
+    picture."""
     said = [
-        pictures.seen_line(part.get("nodeId"))
+        pictures.seen_line(part.get("nodeId"), part.get("tool"))
         for part in turn.get("content") or []
         if isinstance(part, dict) and part.get("type") == "picture"
     ]

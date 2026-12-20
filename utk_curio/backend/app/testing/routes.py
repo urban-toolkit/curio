@@ -1277,13 +1277,20 @@ def agent_script_push():
 def _captured_as_json(messages: list) -> list:
     """A captured call's *messages* as JSON: each picture a message shows
     (``providers.Picture``) as ``{"picture": {mediaType, bytes, sha256,
-    width, height}}``, its size and its bytes' digest, never the bytes."""
+    width, height}}``, its size, read from a PNG's header or a JPEG's, and
+    its bytes' digest, never the bytes."""
     import hashlib
+
+    from utk_curio.backend.app.discovery.application.media import jpeg_size
 
     def shown(picture):
         if not isinstance(picture, Picture):
             return picture
-        width, height = agent_pictures.png_size(picture.data) or (0, 0)
+        if picture.media_type == agent_pictures.JPEG_TYPE:
+            size = jpeg_size(picture.data)
+        else:
+            size = agent_pictures.png_size(picture.data)
+        width, height = size or (0, 0)
         return {"picture": {"mediaType": picture.media_type, "bytes": len(picture.data),
                             "sha256": hashlib.sha256(picture.data).hexdigest(), "width": width, "height": height}}
 

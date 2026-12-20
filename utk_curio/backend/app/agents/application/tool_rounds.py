@@ -28,6 +28,8 @@ from utk_curio.backend.app.agents.application.proposals import plans as agents_p
 from utk_curio.backend.app.agents.application import dataflow_tries as agents_dataflow_tries
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import node_checks as agents_node_checks
+from utk_curio.backend.app.agents.application import output_pictures as agents_output_pictures
+from utk_curio.backend.app.agents.application import output_rows as agents_output_rows
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.application import view_pictures as agents_view_pictures
 from utk_curio.backend.app.agents.domain import agent_text
@@ -557,6 +559,33 @@ def _show_the_room_its_skills(project_id: str, loop_ctx: dict) -> None:
                     project_id, loop_ctx.get("attachment_id"), exc_info=True)
 
 
+def _with_the_views_skills(user_key: str, project_id: str, loop_ctx: dict, req: dict, text: str) -> str:
+    """*text*, the result of a view tool (``skill_runs.VIEW_TOOLS``), with the
+    skills of the node it reached that the chat on the canvas does not hold
+    yet, as ``skill.read`` loads them (``skill_runs.handed_on_touch``), the
+    room shown them as after a read. A refusal hands them too, since how the
+    node names its views and selections is what the model fixes a call by; a
+    call not run hands none, and a failure to find them is logged and leaves
+    the result as it was."""
+    run = loop_ctx.get("skills")
+    if run is None or isinstance(text, NotRun):
+        return text
+    try:
+        node_id = tools._resolve_node_id(loop_ctx.get("target"), req.get("params") or {})
+        handed = agents_skill_runs.handed_on_touch(
+            user_key, project_id, run, dataflow_docs.read(user_key, project_id), node_id,
+        )
+    except Exception:  # noqa: BLE001 - the call's own result stands
+        log.warning("the skills of the view attachment %s reached could not be read", loop_ctx.get("attachment_id"),
+                    exc_info=True)
+        return text
+    if not handed:
+        return text
+    _show_the_room_its_skills(project_id, loop_ctx)
+    joined = f"{text}\n\n{agents_skill_runs.handed_text(node_id, handed)}"
+    return ParamRefusal(joined) if isinstance(text, ParamRefusal) else joined
+
+
 def _execute_tool_request(
     user_key: str, project_id: str, loop_ctx: dict, req: dict, tool_calls: list, minted: list,
     *, made_again: bool = False,
@@ -652,6 +681,16 @@ def _execute_tool_request(
                 # Checks run on what a node shows the asker, their answers
                 # kept on the turn for its report (node_checks).
                 status, text = agents_node_checks.run(user_key, project_id, loop_ctx, req.get("params") or {})
+            elif tool_id == agents_view_pictures.OUTPUT_TOOL:
+                # A picture of an image a node made, drawn on the server, as
+                # view_pictures.ask readied it, or the file's details instead.
+                status, text = agents_output_pictures.see(user_key, project_id, loop_ctx, minted)
+            elif tool_id == agents_output_rows.TOOL and agents_output_rows.asks_rows(req.get("params") or {}):
+                # Rows of a node's output by a condition; a call that names
+                # none reads the output's summary, as the read tools below.
+                status, text = agents_output_rows.execute(user_key, project_id, loop_ctx, req.get("params") or {})
+                if status == "refused":
+                    text = ParamRefusal(text)
             elif contract.effect == "mutate":
                 # What its mint can change, read before it runs: one that
                 # raises answers with its failure only when none of it moved.
@@ -697,6 +736,8 @@ def _execute_tool_request(
         record.update(_failure_fields(status, text))
         record.update(_failure_record(status, text, req.get("params")))
     tool_calls.append(record)
+    if granted and tool_id in agents_skill_runs.VIEW_TOOLS:
+        text = _with_the_views_skills(user_key, project_id, loop_ctx, req, text)
     return status, text
 
 
@@ -890,13 +931,16 @@ class _RunConversation:
 
     A refusal of a request that carries a picture (``PicturesRefused``) says
     nothing of the tools: the turn's pictures are taken out of both forms,
-    each result that carried one saying none was sent, then the line a later
-    turn's request holds for it, and the rest of the turn's pictures go so too
-    (:meth:`withhold_pictures`). The protocol stays as it was, and nothing is
-    recorded.
+    each result that carried one saying none was sent, and each call of
+    ``view.picture`` or ``node.output.picture`` after answers at once that no
+    picture can be sent in this turn (:meth:`withhold_pictures`). The protocol
+    stays as it was, and nothing is recorded.
     """
 
     def __init__(self, messages: list, loop_ctx: dict):
+        #: The turn's loop context, which marks its pictures withheld
+        #: (:meth:`withhold_pictures`).
+        self._loop_ctx = loop_ctx
         self.native_tools = loop_ctx.get("native_tools") or None
         fenced_system = loop_ctx.get("fenced_system")
         self._native = list(messages) if self.native_tools else None
@@ -912,10 +956,11 @@ class _RunConversation:
         #: (:func:`_call_named`), its place in the fenced form and in the
         #: native one, and whether it was left out.
         self._results: list[dict] = []
-        #: The result that carries the latest picture of each view
-        #: (:meth:`show_picture`), by the view (``pictures.view_key``), with
-        #: what it says of its picture and what it says once the picture is
-        #: withheld (:meth:`withhold_pictures`).
+        #: The result that carries the latest picture of each view or file
+        #: (:meth:`show_picture`), by the view or the file it shows
+        #: (``pictures.view_key``, ``pictures.output_key``), with what it says
+        #: of its picture and what it says once the picture is withheld
+        #: (:meth:`withhold_pictures`).
         self._pictured: dict[str, tuple] = {}
         #: Whether the turn's pictures go as their lines (:meth:`withhold_pictures`).
         self._withholding = False
@@ -1007,11 +1052,13 @@ class _RunConversation:
 
     def show_picture(self, seen) -> None:
         """Send the picture *seen*, ``(view, picture, taken, withheld)`` that
-        the round just added saw (``view_pictures.seen``), with that round's
+        the round just added saw (``view_pictures.seen``), *view* the view
+        ``view.picture`` drew or the file ``node.output.picture`` drew
+        (``pictures.view_key``, ``pictures.output_key``), with that round's
         result, in both forms; each provider puts it where its API takes one
-        (``providers``). An earlier picture of the same view this turn is
-        left out of the request, a line in its result saying a later one
-        replaced it. Once the turn's pictures are withheld
+        (``providers``). An earlier picture of the same view or the same file
+        this turn is left out of the request, a line in its result saying a
+        later one replaced it. Once the turn's pictures are withheld
         (:meth:`withhold_pictures`), the result says *withheld* where it said
         *taken*, and no picture goes. Nothing for None.
 
@@ -1032,14 +1079,16 @@ class _RunConversation:
     def withhold_pictures(self) -> bool:
         """Take every picture out of both forms, the model's server having
         refused a request that carried one (``PicturesRefused``): each result
-        that carried one says that none was sent, then the line a later
-        turn's request holds for it (``view_pictures.seen``), and so does each
-        picture the turn sees after (:meth:`show_picture`). False when no
+        that carried one says that none was sent (``view_pictures.seen``),
+        and each call of ``view.picture`` or ``node.output.picture`` after
+        answers at once that no picture can be sent in this turn, with no tab
+        asked and nothing drawn (``view_pictures.withhold``). False when no
         message carried a picture.
 
         Each result changed is a new message in its place, so a list sent
         before keeps what it sent."""
         self._withholding = True
+        agents_view_pictures.withhold(self._loop_ctx)
         withheld = False
         for result, taken, said in self._pictured.values():
             withheld = self._change(result, _picture_withheld, taken, said) or withheld
@@ -1127,9 +1176,9 @@ def _left_out(message: dict, line: str) -> dict:
 
 
 def _picture_replaced(message: dict) -> dict:
-    """*message*, a call's result that carried a picture of a view a later
-    result of the turn holds a newer picture of, without its picture: a line
-    says it was replaced (``view-picture.replaced``)."""
+    """*message*, a call's result that carried a picture of a view or a file
+    a later result of the turn holds a newer picture of, without its picture:
+    a line says it was replaced (``view-picture.replaced``)."""
     if not message.get("pictures"):
         return message
     kept = {key: value for key, value in message.items() if key != "pictures"}

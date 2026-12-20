@@ -38,6 +38,7 @@ DFB = "agent.curio.dataflow-builder@1"
 READER = "agent.curio.dataflow-reader@1"
 PLANNER = "agent.curio.dataflow-planner@1"
 EVALUATOR = "agent.curio.generated-content-evaluator@1"
+VA = "agent.curio.view-analyst@1"
 CA = "curio.builtin/python-computation"
 VEGA = "curio.builtin/vis-vega"
 AUTK = "curio.builtin/autk-grammar"
@@ -168,13 +169,14 @@ def _run_calls() -> list[list]:
             if not (messages and messages[0].get("content") == titles.title_prompt())]
 
 
-def _user_agent(user, coord: str, *, preamble: str | None = None, skills=None, tools=()) -> str:
-    """A user's agent in the account's store, as an import writes it: one
-    chat, the preamble *preamble* names (``curio:<page>``) or holds, and the
-    skills field only when *skills* is given."""
+def _user_agent(user, coord: str, *, preamble: str | None = None, skills=None, tools=(),
+                category: str = "canvas") -> str:
+    """A user's agent of *category* in the account's store, as an import
+    writes it: one chat, the preamble *preamble* names (``curio:<page>``) or
+    holds, and the skills field only when *skills* is given."""
     agent_id = coord.split("@", 1)[0]
     manifest = {
-        "id": agent_id, "name": "My Helper", "category": "canvas", "version": "1.0.0",
+        "id": agent_id, "name": "My Helper", "category": category, "version": "1.0.0",
         "capabilities": [{"id": "conversation.respond", "contractVersion": "1"}],
         "prompts": {"instruction": {"path": "prompts/chat.md", "variables": []}},
         "compatibleTargets": [{"kind": "canvas", "requires": []}, {"kind": "node", "requires": []}],
@@ -284,7 +286,7 @@ def test_a_user_agent_that_names_no_skills_lists_every_skill_its_preamble_does_n
 
     user, _ = user_and_token
     shipped = [folder.name for folder in skills.shipped_folders()]
-    assert len(shipped) == 23 and set(CORE) <= set(shipped)
+    assert len(shipped) == 26 and set(CORE) <= set(shipped)
     pid = _project(client, scripted)
     for coord, preamble, listed in (
         ("agent.test.curio-preamble@1", "curio:default_preamble.md", [n for n in shipped if n not in CORE]),
@@ -321,7 +323,7 @@ def test_a_native_run_is_offered_skill_read_with_its_skills_as_the_only_names(
         assert len(spec["description"]) <= 1024
     # The registry's own schema names every skill Curio ships; a run gives its own.
     names = tools.REGISTRY["skill.read"].parameters["properties"]["name"]["enum"]
-    assert len(names) == 23 and set(NB_SKILLS) <= set(names)
+    assert len(names) == 26 and set(NB_SKILLS) <= set(names)
 
 
 # --- skill.read ------------------------------------------------------------------------
@@ -620,6 +622,42 @@ def test_a_chat_on_a_node_is_handed_its_nodes_skills_and_still_lists_the_rest(
     record = _turns(client, scripted, pid, att)[-1]["execution"]
     assert record["pins"]["skills"] == {"catalog": NB_SKILLS, "handed": [*VEGA_SKILLS, *NB_INSTRUCTION]}
     assert "skillsLoaded" not in record
+
+
+def test_a_skill_for_some_agent_categories_is_handed_only_to_runs_of_their_agents(
+    client, user_and_token, tmp_curio, scripted,
+):
+    """``vega-lite-views`` names the categories of the agents it is for
+    (``curio-categories``), the view and evaluate categories among them: on
+    the same chart, the View Analyst's chat, which lists it in its manifest,
+    and the chat of an agent of the evaluate category that lists it are each
+    handed it with the chart's other skills, and the Node Builder's, whose
+    account added it to the agent's skills, lists it and is not handed it.
+    ``widgets``, which names no categories, is handed to all three."""
+    from utk_curio.backend.app.agents.application.turns import prepare
+    from utk_curio.backend.app.agents.domain import skills
+
+    user, _ = user_and_token
+    views = skills.parse(skills.shipped_skill_file("vega-lite-views").parent)
+    assert {"view", "evaluate"} <= set(skills.categories_of(views)) and "node" not in skills.categories_of(views)
+    assert "vega" in views.metadata["curio-behaviors"].split()
+    pid = _project(client, scripted, nodes=[{"id": "chart", "type": VEGA, "content": "{}", "x": 0, "y": 0}])
+    checker = _user_agent(user, "agent.test.chart-checker@1", preamble="curio:default_preamble.md",
+                          skills=["widgets", "vega-lite-views"], category="evaluate")
+    added = client.post(f"/api/agents/definitions/{NB}/skills", json={"skill": "vega-lite-views"}, headers=scripted)
+    assert added.status_code == 200, added.get_json()
+    for coord, category, listed, handed in (
+        (VA, "view", ["views", "images", "dashboards", "widgets", "selection-chips", "interaction-edges",
+                      "vega-lite-starter", "vega-lite-maps", "autark", "vega-lite-views", "autark-views"],
+         ["widgets", "selection-chips", "vega-lite-starter", "vega-lite-maps", "vega-lite-views", "views"]),
+        (checker, "evaluate", ["widgets", "vega-lite-views"], ["widgets", "vega-lite-views"]),
+        (NB, "node", [*NB_SKILLS, "vega-lite-views"], [*VEGA_SKILLS, *NB_INSTRUCTION]),
+    ):
+        att = _attach(client, scripted, pid, coord, {"kind": "node", "targetId": "chart"})
+        *_rest, pins, loop_ctx = prepare._prepare_run(_user_dir_key(user), pid, att, "go", ENDPOINT)
+        assert pins["skills"]["catalog"] == listed, coord
+        assert pins["skills"]["handed"] == handed, coord
+        assert loop_ctx["skills"].category == category, coord
 
 
 @pytest.mark.parametrize("coord, capability, inputs, handed", [
@@ -1112,6 +1150,25 @@ def test_every_run_of_the_instruction_is_handed_its_skills_and_a_modes_run_is_no
     assert _names(built.handed) == ["reuse-first"]
     assert _names(mode.handed) == ["research-notes"]
     assert "no-such-skill" in caplog.text and "names a skill Curio does not ship" in caplog.text
+
+
+def test_a_view_tools_result_hands_its_nodes_skills_only_to_a_chat_attached_to_the_canvas(tmp_curio):
+    """A view tool's result on a node whose template declares a view hands
+    the skills serving that node only to a chat attached to the canvas
+    (``on_the_canvas``, ``handed_on_touch``): a chat attached to a node holds
+    its own node's skills from its start, and a chat attached to a connection
+    is handed none."""
+    skill_runs = _skill_runs()
+    spec = {"dataflow": {"nodes": [{"id": "chart", "type": VEGA, "content": "{}"},
+                                   {"id": "other", "type": VEGA, "content": "{}"}],
+                         "edges": [{"id": "e1", "source": "chart", "target": "other"}]}}
+    targets = {"canvas": {"kind": "canvas"}, "node": {"kind": "node", "targetId": "other"},
+               "connection": {"kind": "connection", "targetId": "e1"}}
+    found = {}
+    for kind, target in targets.items():
+        run = skill_runs.for_chat(KEY, PID, _manifest(NB), spec, target, _preamble(NB), [])
+        found[kind] = (run.on_the_canvas, _names(skill_runs.handed_on_touch(KEY, PID, run, spec, "chart")))
+    assert found == {"canvas": (True, VEGA_SKILLS), "node": (False, []), "connection": (False, [])}
 
 
 @pytest.mark.parametrize("skills_field, said", [

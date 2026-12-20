@@ -15,7 +15,7 @@ import { usableCounts } from "../utils/vegaUsableRows";
 import { isActiveSelect, matchSelections, objectRows, selectIndices, type PointValue } from "../utils/selectionMatch";
 import { columnsOfRows, provideViewRows } from "../utils/references/viewSelections";
 import { providePicture, vegaPicture } from "../utils/viewPictures";
-import { rowsHeldBy, selectionSize, tagsOnView } from "../utils/references/selectionTags";
+import { DRAWN_AGAIN, rowsHeldBy, selectionSize, tagsOnView } from "../utils/references/selectionTags";
 import {
   AGENT_CHANGE,
   NODE_VIEW,
@@ -996,16 +996,18 @@ export const useVega = ({
 
     // What the select *select* holds now, *value* (its top-level signal's
     // value), told to the flow: as a click, a hover or a brush in the chart
-    // tells it, and as a selection put back from the tags is told (#884). An
-    // agent's selection put in, or taken off, is told marked (*agentChange*,
+    // tells it, and as a selection put back from the tags is told (#884),
+    // marked as the draw's (*drawnAgain*). An agent's selection put in, or
+    // taken off, is told marked (*agentChange*,
     // utils/references/agentSelections), and so is every other select that
     // still holds one.
-    const report = (select: string, declared: SelectType | undefined, value: any, agentChange?: string | null) => {
+    const report = (select: string, declared: SelectType | undefined, value: any, agentChange?: string | null, drawnAgain = false) => {
       const tell = (all: Record<string, any>) => {
         for (const [key, detail] of Object.entries(all)) {
           const mark = key === select ? agentChange : interactionsRef.current[key]?.[AGENT_CHANGE];
           if (key === select ? mark !== undefined : typeof mark === "string") all[key] = { ...detail, [AGENT_CHANGE]: mark };
         }
+        if (drawnAgain) all[select] = { ...all[select], [DRAWN_AGAIN]: true };
         setInteractions(all);
       };
       // detecting the type of interaction (point/hover or interval (brush))
@@ -1150,11 +1152,11 @@ export const useVega = ({
           if (!mountedRef.current) return;
           if (restored) {
             if (heard.some(([select]) => select === restore.select)) {
-              report(restore.select, "point", view.signal(restore.select));
+              report(restore.select, "point", view.signal(restore.select), undefined, true);
             }
             return;
           }
-          for (const [select, declared] of heard) report(select, declared, {});
+          for (const [select, declared] of heard) report(select, declared, {}, undefined, true);
           clearTags();
         })
         .catch(() => undefined);

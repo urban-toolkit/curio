@@ -1,0 +1,69 @@
+{
+  "skill_name": "images",
+  "agent": "agent.curio.view-analyst@1",
+  "dataflow": "docs/examples/21-storage-photos-and-videos.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Look at the first photo in the street survey and tell me what it shows.",
+      "expected_output": "The View Analyst finds the first photo's row in the survey's output (node.output.read, or the first row when it is a photo), sees it with node.output.picture on survey-loader or survey-gallery with that row, and describes only what the picture shows, naming the row; or it says why no picture came, as the result says. It makes no change to the dataflow.",
+      "assertions": [
+        "The answer calls node.output.picture with nodeId survey-loader or survey-gallery and the row of a photo of the survey.",
+        "The answer describes only what the picture shows and names the row it saw, or, when no picture came, says why, as the result says.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "What is happening in the survey's video two seconds in?",
+      "expected_output": "The View Analyst finds the survey's video row with node.output.read, then sees its frame with node.output.picture on that row with at 2, and says what the frame shows at 2 seconds, or why no picture came. It gives no detail that the picture or the rows it read do not hold, and makes no change to the dataflow.",
+      "assertions": [
+        "The answer calls node.output.picture with the row of the survey's video and at 2.",
+        "The answer says what the frame at 2 seconds shows, or why no picture came, and gives no detail that the picture or the rows it read do not hold.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "When was the third photo of the survey taken, and what does it show?",
+      "expected_output": "The View Analyst reads the survey's rows with node.output.read and gives the photo's time from its taken_at column, never from the picture; it sees the photo with node.output.picture on its row and describes only what the picture shows, or says why no picture came. It makes no change to the dataflow.",
+      "assertions": [
+        "The answer reads the survey's rows with node.output.read and gives the time the photo was taken from its taken_at column, not from the picture.",
+        "The answer calls node.output.picture on that photo's row and describes only what the picture shows, or says why no picture came.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "node.output.read"},
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {"query": "What does the street look like in the third file of the survey?", "should_trigger": true},
+    {"query": "Is there a bike lane visible in the first shot of the collection?", "should_trigger": true},
+    {"query": "Can you tell from the survey's clip whether people were crossing at the 3 second mark?", "should_trigger": true},
+    {"query": "Does the snapshot in row 4 look blurry to you?", "should_trigger": true},
+    {"query": "Compare the first two files of the gallery: which one shows more trees?", "should_trigger": true},
+    {"query": "Check whether the segmentation masks match what the camera captured in row 2.", "should_trigger": true},
+    {"query": "Describe what the raster the shade node returned looks like.", "should_trigger": true},
+    {"query": "What color is the car in the survey's second picture?", "should_trigger": true},
+    {"query": "Listen to the recording in the first row and tell me what its spectrogram shows.", "should_trigger": true},
+    {"query": "Is the street sign on the gallery's first card readable?", "should_trigger": true},
+    {"query": "What columns does the survey loader output?", "should_trigger": false},
+    {"query": "How many files does the survey collection hold?", "should_trigger": false},
+    {"query": "Select the files taken after noon in the map so everyone sees them.", "should_trigger": false},
+    {"query": "Pin the map to the dashboard.", "should_trigger": false},
+    {"query": "Make the circles on the survey map bigger.", "should_trigger": false},
+    {"query": "Which file was taken farthest north?", "should_trigger": false},
+    {"query": "Who edited the gallery last?", "should_trigger": false},
+    {"query": "Add a Data Summary node after the loader.", "should_trigger": false},
+    {"query": "Set the gap between samples to one second.", "should_trigger": false},
+    {"query": "What does the map's color legend mean?", "should_trigger": false}
+  ]
+}

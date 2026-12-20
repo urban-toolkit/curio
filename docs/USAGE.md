@@ -812,6 +812,11 @@ A node that reads an emptied tag needs a new run, which reads `[]`. A run that
 started before the view was drawn again reads the ids the tag held when it
 started.
 
+In a shared dataflow, a view drawn again in your tab leaves a tag as it is when
+another person's selection wrote it and their tab is still open on the
+dataflow, so your view may show part of that selection or none of it. The tabs
+of the shared guest account count as one person here.
+
 ### An agent's selection
 
 Ask the View Analyst to select rows in a Vega-Lite chart or an Autark map, such

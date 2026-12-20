@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 
 
@@ -694,20 +695,99 @@ def media_thumbnail(values, options, folder):
     pixels on a side, written as a JPEG. A file with no such picture is
     refused, 415 ``no-picture``, and one that cannot be drawn, whose bytes
     are not a format its kind may be among them, 415 ``undrawable``, each in
-    words a page shows. A picture drawn that cannot be written, for an error
-    that carries its number, is refused as a read that cannot be made now,
-    503 ``runner-unavailable`` (``media.write_thumbnail``)."""
+    words a page shows (:func:`_a_pictures_refusal`). A picture drawn that
+    cannot be written, for an error that carries its number, is refused as
+    a read that cannot be made now, 503 ``runner-unavailable``
+    (``media.write_thumbnail``)."""
+    from utk_curio.sandbox.reads import media
+
+    with _a_pictures_refusal():
+        media.write_thumbnail(str(options.get("kind") or ""), values[0], os.path.join(folder, media.THUMBNAIL_FILE))
+    return {}, [(media.THUMBNAIL_FILE, "image/jpeg")]
+
+
+def media_picture(values, options, folder):
+    """The picture an agent sees of a collection's file, *values*' one
+    file, of the kind *options* names (``kind``), drawn as its thumbnail is
+    but at most ``media.PICTURE_EDGE`` pixels on a side, and written as a
+    JPEG of at most ``media.PICTURE_BYTES`` (``media.write_picture``): a
+    video's frame is the one shown ``at`` seconds from its start, a number
+    from 0 to its duration, or with no ``at`` its poster's. An ``at`` that
+    is no such number, or that names a file of another kind, is refused,
+    400 ``bad-read``. A raster or a video whose header gives more pixels
+    than ``media.MAX_THUMB_SOURCE_PIXELS`` is refused before any of it is
+    read, as an image larger than that is, and so is a time past the
+    video's end, 415 ``no-picture``; any other refusal is a thumbnail's
+    (:func:`media_thumbnail`)."""
+    from utk_curio.sandbox.reads import ReadRefused, media
+
+    kind, at = str(options.get("kind") or ""), options.get("at")
+    if at is not None and (kind != "video" or not _seconds(at)):
+        raise ReadRefused(400, "bad-read", "a time, in seconds from 0, names a video's frame and no other picture")
+    with _a_pictures_refusal():
+        media.write_picture(kind, values[0], os.path.join(folder, media.PICTURE_FILE), at=at)
+    return {}, [(media.PICTURE_FILE, "image/jpeg")]
+
+
+def _seconds(value) -> bool:
+    """Whether *value* is a time in seconds a read takes: a finite number
+    from 0, no boolean."""
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value) and value >= 0
+
+
+def artifact_raster_picture(values, options, folder):
+    """The picture an agent sees of the raster a stored value is, or holds
+    at ``part``, read as ``artifact.raster`` reads it for ``/raster``
+    (``rasters.raster_part``), and what the route's header says of it
+    (``rasters.raster_meta``): its bands stretched as a raster's thumbnail
+    is (``media.stretched``), at most ``media.PICTURE_EDGE`` pixels on a
+    side, written as a JPEG of at most ``media.PICTURE_BYTES``
+    (``media.fitted_jpeg``). The caller sets ``maxCells`` and ``maxSide``,
+    whole numbers from 1, else the read is refused, 400 ``bad-read``: a
+    raster larger than either is refused with its description before any
+    of it is read, 413 ``too-large``, as ``artifact.raster`` refuses one,
+    and so is one of more cells than ``media.MAX_THUMB_SOURCE_PIXELS``, 415
+    ``no-picture``. A raster that cannot be drawn is refused, 415
+    ``undrawable``; a picture drawn that cannot be written, for an error
+    that carries its number, 503 ``runner-unavailable``
+    (``reads.written_now``)."""
+    from utk_curio.sandbox.reads import ReadRefused, media, written_now
+    from utk_curio.sandbox.util import rasters
+
+    bounds = (options.get("maxCells"), options.get("maxSide"))
+    if not all(type(bound) is int and bound > 0 for bound in bounds):
+        raise ReadRefused(400, "bad-read", "a raster's picture names the most cells and the longest side it draws")
+    dataset = rasters.raster_part(values[0], options.get("part"), options.get("name"))
+    try:
+        meta = rasters.checked_meta(dataset, max_cells=bounds[0], max_side=bounds[1])
+        with _a_pictures_refusal():
+            made = media.fitted_jpeg(
+                media.stretched(dataset, edge=media.PICTURE_EDGE, max_pixels=media.MAX_THUMB_SOURCE_PIXELS)
+            )
+    finally:
+        dataset.close()
+    with written_now("The picture this read drew"), open(os.path.join(folder, media.PICTURE_FILE), "wb") as target:
+        target.write(made)
+    return meta, [(media.PICTURE_FILE, "image/jpeg")]
+
+
+@contextlib.contextmanager
+def _a_pictures_refusal():
+    """A block that draws a picture (``media.drawn``): a file with no such
+    picture is refused, 415 ``no-picture``, and one that cannot be drawn,
+    whose bytes are not a format its kind may be among them, 415
+    ``undrawable``, each in words a page shows. A refusal of the read's own
+    is raised as it is."""
     from utk_curio.sandbox.reads import ReadRefused, media
 
     try:
-        media.write_thumbnail(str(options.get("kind") or ""), values[0], os.path.join(folder, media.THUMBNAIL_FILE))
+        yield
     except ReadRefused:
         raise
     except media.Unavailable as exc:
         raise ReadRefused(415, "no-picture", str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 - a file that cannot be decoded is the read's answer
-        raise ReadRefused(415, "undrawable", (str(exc).strip() or type(exc).__name__)[:200]) from exc
-    return {}, [(media.THUMBNAIL_FILE, "image/jpeg")]
+        raise ReadRefused(415, "undrawable", _words_of(exc)) from exc
 
 
 def collection_probe(values, options, folder):
@@ -740,10 +820,12 @@ def _size_of(source) -> int:
 
 
 # The reads of a collection's files, each file taken open by the read
-# (``reads.held_file``).
+# (``reads.held_file``), and the picture an agent sees of a raster output.
 KINDS.update({
     "media.thumbnail": media_thumbnail,
+    "media.picture": media_picture,
     "collection.probe": collection_probe,
+    "artifact.raster_picture": artifact_raster_picture,
 })
 
 

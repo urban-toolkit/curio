@@ -1,0 +1,62 @@
+{
+  "skill_name": "autark-views",
+  "agent": "agent.curio.view-analyst@1",
+  "dataflow": "skills/interaction-edges/evals/files/buildings-map-and-heights.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Show me how the building heights histogram looks.",
+      "expected_output": "A view.picture call on the Autark node bh-views that names its plot heights as the view; the answer describes the histogram from the picture, or, with no picture, says why and answers from the plot's document, saying it did not see it. Nothing in the dataflow changes.",
+      "assertions": [
+        "The answer calls view.picture on node bh-views with view heights, the plot's id.",
+        "When the call brings no picture, the answer says why and that it did not see the plot, and reads no number off a picture it does not have.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Select the 20 tallest buildings on the buildings map for everyone.",
+      "expected_output": "A view.select call on bh-views that names the map buildings as the view and top: the 20 rows with the largest height, keyed by the pick layer's selectFields, building_id; the answer says which data the rows came from, as the result says, or why the call was refused.",
+      "assertions": [
+        "The answer calls view.select on node bh-views with view buildings, the map's id.",
+        "The call names top over height, n 20 and the largest values.",
+        "The answer says which data the selected rows came from, as the call's result says, or why the call was refused, and claims no selection beyond it."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "In the heights histogram, select every building taller than 50.",
+      "expected_output": "A view.select call on bh-views that names the plot heights as the view and where: height > 50, keyed by the plot's selectFields, building_id; the answer says which data the rows came from, as the result says, or why the call was refused.",
+      "assertions": [
+        "The answer calls view.select on node bh-views with view heights, the plot's id.",
+        "The call names where with column height, op > and value 50.",
+        "The answer says which data the selected rows came from, as the call's result says, or why the call was refused, and claims no selection beyond it."
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {"query": "Show me the buildings map as it looks now.", "should_trigger": true},
+    {"query": "Select the 20 tallest buildings on the map for everyone.", "should_trigger": true},
+    {"query": "Which column does the heights plot use to name the buildings I brush?", "should_trigger": true},
+    {"query": "Look at the heights histogram and tell me whether its bins read well.", "should_trigger": true},
+    {"query": "Pick building 4471 on the map so the histogram lights it too.", "should_trigger": true},
+    {"query": "What does the bh-views node pass on to the nodes after it?", "should_trigger": true},
+    {"query": "Which maps and plots does bh-views draw, and how do I name each one?", "should_trigger": true},
+    {"query": "If I brush the histogram, which views light the same buildings?", "should_trigger": true},
+    {"query": "Take the buildings you selected off the map.", "should_trigger": true},
+    {"query": "Is the color scale of the buildings map readable? Look at it.", "should_trigger": true},
+    {"query": "Add a second map of parks beside the buildings map.", "should_trigger": false},
+    {"query": "Color the buildings by year built instead of height.", "should_trigger": false},
+    {"query": "Make the histogram use 10 bins.", "should_trigger": false},
+    {"query": "Load the OpenStreetMap buildings of Boston.", "should_trigger": false},
+    {"query": "Compute each building's shadow area in a Python node.", "should_trigger": false},
+    {"query": "Pin the map to the dashboard.", "should_trigger": false},
+    {"query": "Link the scatterplot to a new table that lists the picked buildings.", "should_trigger": false},
+    {"query": "Undo the last change to the map node.", "should_trigger": false},
+    {"query": "Which scenarios does this dataflow have?", "should_trigger": false},
+    {"query": "Write the area and height scatterplot as a heatmap.", "should_trigger": false}
+  ]
+}

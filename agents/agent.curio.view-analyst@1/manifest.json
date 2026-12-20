@@ -10,12 +10,16 @@
   },
   "skills": [
     "views",
+    "images",
     "dashboards",
     "widgets",
     "selection-chips",
     "interaction-edges",
     "vega-lite-starter",
-    "autark"
+    "vega-lite-maps",
+    "autark",
+    "vega-lite-views",
+    "autark-views"
   ],
   "roles": [
     "analysis"
@@ -73,6 +77,9 @@
     },
     {
       "id": "view.picture"
+    },
+    {
+      "id": "node.output.picture"
     },
     {
       "id": "view.select"

@@ -142,7 +142,7 @@ def last_results(
 
 def shown_outputs(
     owner, user_key: str, project_id: str, spec: dict, saved: list, *, editor=None, editor_key=None,
-    kept_on=None, kept: bool = True,
+    kept_on=None, kept: bool = True, handing_on: str | None = None,
 ) -> tuple[dict, dict]:
     """``({node id: the output it shows}, {node id: its role})``, the
     dataflow opened as :func:`last_results` opens it, with the same
@@ -154,9 +154,12 @@ def shown_outputs(
     of the node above it or an ``outputs`` bundle of several in circle order.
     Each role is the node's ``run_plan.node_role``, and ``browser`` for a
     node a run forwards whose input a browser makes too: a node only a
-    browser runs (``browser``) shows none. A dataflow that cannot be planned
-    gives the outputs :func:`last_results` gives, and no role. Nothing runs
-    and nothing is written."""
+    browser runs (``browser``) shows none. The node *handing_on* names, when
+    only a browser runs it, shows what reaches its input as a node a run
+    forwards does, with the role ``forward``, unless a node above it is one
+    only a browser runs. A dataflow that cannot be planned gives the outputs
+    :func:`last_results` gives, and no role. Nothing runs and nothing is
+    written."""
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.run_engine import PlanError, node_input, plan_run, reads_no_input
     from utk_curio.backend.app.packages.service import roster_templates
@@ -182,9 +185,13 @@ def shown_outputs(
                 roles.get(upstream) == "browser" for upstream in plan.spec.upstream_nodes(node_id)
             ):
                 roles[node_id] = "browser"
+            if node_id == handing_on and step.role == "browser" and not any(
+                roles.get(upstream) == "browser" for upstream in plan.spec.upstream_nodes(node_id)
+            ):
+                roles[node_id] = "forward"
             if roles[node_id] == "browser":
                 outputs.pop(node_id, None)
-            elif step.role == "forward" and not reads_no_input(step):
+            elif roles[node_id] == "forward" and not reads_no_input(step):
                 given = node_input(plan.spec, node_id, outputs)
                 if given is not None:
                     outputs[node_id] = given

@@ -26,3 +26,5 @@ The node's code places a tag where its ids are used, as its reference: `{{select
 ```
 
 A tag holds at most {{selections.id_cap}} ids: a run that reads one whose view selected more fails. Never place a reference to a tag the node does not have, and never type the ids into the code in its place.
+
+An agent's selection in a view (view.select) is that view's selection too: a tag on the view takes its ids from the asker's tab, as it takes a click's. node.output.read with selected: true reads the rows of an agent's selection; no tool reads a tag's ids.

@@ -468,9 +468,10 @@ def _assert_refused(status, reply, said=REFUSED):
 
 
 def _raster_read(route, folder, monkeypatch):
-    """The keywords of *route*'s request to read a raster: ``/get`` and
-    ``/raster`` of one stored as a Python node's output, ``/read`` of a
-    dataset's extent from a GeoTIFF in the Data Catalog's folder."""
+    """The keywords of *route*'s request to read a raster: ``/get``,
+    ``/raster`` and ``/raster-picture`` of one stored as a Python node's
+    output, ``/read`` of a dataset's extent from a GeoTIFF in the Data
+    Catalog's folder."""
     from .conftest import _raster, _stored_with_rasters
 
     if route == "/read":
@@ -485,7 +486,9 @@ def _raster_read(route, folder, monkeypatch):
             "options": {"format": "geotiff"},
         }}
     dem = _raster(folder, "dem.tif", 4)
-    return {"query_string": {"fileName": _stored_with_rasters(dem, None, dem)}}
+    # A raster's picture names the most cells and the longest side it draws.
+    bounds = {"maxCells": 100_000, "maxSide": 4096} if route == "/raster-picture" else {}
+    return {"query_string": {"fileName": _stored_with_rasters(dem, None, dem), **bounds}}
 
 
 def _within_wait(ask):
@@ -760,11 +763,11 @@ class TestAHostedInstanceRunsNodeCodeOnlyInItsIsolatedRunner:
         assert not mark.exists(), "the node ran in the sandbox's own process"
         assert starts.count == 0, "a run that waited while a start failed started the zygote"
 
-    @pytest.mark.parametrize("route", ["/get", "/raster", "/read"])
+    @pytest.mark.parametrize("route", ["/get", "/raster", "/raster-picture", "/read"])
     def test_a_read_of_a_raster_is_refused_when_the_runner_cannot_start(self, hosted, monkeypatch, route):
-        """``/get`` and ``/raster`` of a stored raster, and ``/read`` of a
-        dataset's extent, read it in a process of their own. When the
-        isolated runner cannot start, the read is refused: 503
+        """``/get``, ``/raster`` and ``/raster-picture`` of a stored raster,
+        and ``/read`` of a dataset's extent, read it in a process of their
+        own. When the isolated runner cannot start, the read is refused: 503
         ``runner-unavailable``, saying why, with no traceback, and nothing is
         read in the sandbox's own process."""
         from utk_curio.sandbox.isolation import lifecycle

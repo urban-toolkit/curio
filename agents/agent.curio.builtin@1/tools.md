@@ -260,11 +260,37 @@ Try the dashboard's controls as a visitor of its page does: run the dataflow wit
 
 ## node.output.read
 
-Read what one node made, as the canvas of the person you work for shows it: their own last result, else the dataflow's saved output. A chart's or a map's output is the data it was given; read its spec with node.read. Params: {"nodeId": "..."} (defaults to the node this agent is attached to). Returns source ("own" for their own last run, "saved" for the dataflow's saved output) and output: its kind, its columns and their types (at most 60), its row count, its coordinate system and its first rows, with saved keys taken out. A node only a browser runs, such as a map that loads its own data, reports status "browser-only"; a node with no output yet, "no-output"; an output whose first rows are too large to read, "too-large". Never guess what an output holds beyond what this returns.
+Read what one node made, as the canvas of the person you work for shows it: their own last result, else the dataflow's saved output. A chart's or a map's output is the data it was given; read its spec with node.read. Params: {"nodeId": "..."} (defaults to the node this agent is attached to). Returns source ("own" for their own last run, "saved" for the dataflow's saved output) and output: its kind, its columns and their types (at most 60), its row count, its coordinate system and its first rows, with saved keys taken out. A node only a browser runs, such as a map that loads its own data, reports status "browser-only"; a node with no output yet, "no-output"; an output whose first rows are too large to read, "too-large". For rows by a condition, add one of "where": {"column": "...", "op": ">", "value": <value>} (op one of =, !=, <, <=, >, >=, in), "top": {"column": "...", "n": <n>, "order": "largest"}, "values": [<value>, ...] with "column", or "selected": true, the rows an agent selected in the node's view; add "part": <n> for one of the inputs a node of several hands on, as a chart or a pool does. Returns count, how many rows match, and rows, at most 50, each its position in the output (row) and its cells, long ones cut; notShown lists the positions of those left out. Never guess what an output holds beyond what this returns.
+
+### Native
+
+Read what one node made, as the canvas of the person you work for shows it: their own last result, else the dataflow's saved output; a chart's or a map's output is the data it was given. Returns source ("own" or "saved") and output: its kind, its columns and their types, its row count, its coordinate system and its first rows, saved keys taken out; or status "browser-only", "no-output" or "too-large". Give one of where, top, values or selected for rows by a condition: count, how many rows match, and rows, at most 50, each its position in the output (row) and its cells, long ones cut; notShown lists the positions of those left out. Never guess what an output holds beyond what this returns.
+
+### Parameters
+
+- where: One condition on a column of the output: column, op and value; for in, a list of values.
+- top: The n rows with the largest or the smallest values of a column: column, n and order.
+- values: Values to find in one column, each as JSON, as the column holds them.
+- column: The column values are found in. On a view, its key field when left out.
+- selected: true reads the rows an agent selected in the node's view, which node.read counts.
+- view: The Autark view whose selection selected reads, by its id, for a node of several views.
+- part: One of the inputs a node of several hands on, as a chart or a pool does, from 0, in their order. A list, a tuple or a dict a node returned is one output.
+
+## node.output.picture
+
+See one image a node made: a photo, a video's frame or a recording's spectrogram that a row of its output names, or a raster the node returned, drawn on the server at most 1,600 pixels on a side; its picture comes with the result. The output is the one node.output.read reads. Params: {"nodeId": "...", "row": <position>} (nodeId defaults to the node this agent is attached to), row being the position node.output.read gives each row, from 0. Add "column" when the row names more than one file, "index" for an item of a cell that holds a list, "at": <seconds> for a video's frame shown at that time (else the frame its poster shows), "part" for one of the inputs a node of several hands on; a raster takes none of them but part. Only a collection's media link names a file, and a file not cached on this machine is not fetched. At most {{pictures.per_turn}} pictures a turn, with view.picture's. A model that takes no pictures gets what the file says of itself instead, and a result that brings no picture says why.
+
+### Parameters
+
+- row: The row's position in the output, from 0, as node.output.read gives it. A raster takes none.
+- column: The column whose file to see, when the row names more than one.
+- index: One item of a cell that holds a list, from 0.
+- at: A video's time in seconds, from 0, for the frame shown at that time. Leave it out for the frame its poster shows.
+- part: One of the inputs a node of several hands on, as a chart or a pool does, from 0, in their order; a raster that is one of them takes it too. A list, a tuple or a dict a node returned is one output.
 
 ## view.select
 
-Select rows in a chart or a map for everyone in the dataflow, by the view's own key field: a Vega-Lite point selection's fields, an Autark view's selectFields. Params: {"nodeId": "...", "view": "<Autark view id>", "layer": "<map layer>"} with exactly one of "values": [<key value>, ...], "where": {"column": "...", "op": "=", "value": <value>} (op one of =, !=, <, <=, >, >=, in), "top": {"column": "...", "n": <n>, "order": "largest"} and "clear": true, which takes the agent's selection off. where and top read the user's own results when the dataflow's owner can read every dataset they read, else its saved output; values must be values that data holds; at most {{selections.id_cap}}. A view whose data only a browser holds takes values alone, from the owner's agent. Returns which data it read, why, and how many the user's view shows. The change lands at once, and the user can undo it from the chat.
+Select rows in a chart, a map or any other view for everyone in the dataflow, by the view's own key field: a Vega-Lite point selection's fields, an Autark view's selectFields, or the field any other view's document names where its template declares, as its node's views skill says. Params: {"nodeId": "...", "view": "<Autark view id>", "layer": "<map layer>"} with exactly one of "values": [<key value>, ...], "where": {"column": "...", "op": "=", "value": <value>} (op one of =, !=, <, <=, >, >=, in), "top": {"column": "...", "n": <n>, "order": "largest"} and "clear": true, which takes the agent's selection off. where and top read the user's own results when the dataflow's owner can read every dataset they read, else its saved output; values must be values that data holds; at most {{selections.id_cap}}. A view whose data only a browser holds takes values alone, from the owner's agent. Returns which data it read, why, and how many the user's view shows. The change lands at once, and the user can undo it from the chat.
 
 ### Parameters
 
@@ -277,11 +303,11 @@ Select rows in a chart or a map for everyone in the dataflow, by the view's own 
 
 ## view.picture
 
-See one chart or map as the person you work for sees it now: their open tab draws the view, and its picture comes with the result. Params: {"nodeId": "..."} (defaults to the node this agent is attached to) for a Vega-Lite chart, or an Autark node's first map; add "view": "<a map's id>" for another map of an Autark node. The picture shows that person's own results, which only they see. At most {{pictures.per_turn}} pictures a turn. A model that takes no pictures gets the view's node as text instead, and a result that brings no picture says why: no tab of theirs open, a view that has drawn nothing yet, or one that is no chart or map.
+See one chart, map or plot as the person you work for sees it now: their open tab draws the view, and its picture comes with the result. Params: {"nodeId": "..."} (defaults to the node this agent is attached to) for a node whose template declares a view, such as a Vega-Lite chart, or an Autark node's first map (its first plot when it draws no map); add "view": "<a view's id>" for another map or plot of an Autark node. The picture shows that person's own results, which only they see. At most {{pictures.per_turn}} pictures a turn. A model that takes no pictures gets the view's node as text instead, and a result that brings no picture says why: no tab of theirs open, a view that has drawn nothing yet, a node that draws no view, or a view its node draws no picture of.
 
 ### Parameters
 
-- view: The id of one map of an Autark node, as its document names it. Leave it out for a chart, or for the node's first map.
+- view: The id of one map or plot of an Autark node, as its document names it. Leave it out for a chart, or for the node's first map (its first plot when it draws no map).
 
 ## dataflow.try
 

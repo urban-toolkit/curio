@@ -16,9 +16,9 @@ datasets do (``visitor_copies.visitor_of``), never by the sign-in, and its
 file is read as that visitor's (``visitor_copies.serving_visitor``).
 
 ``?dataflowId=`` reads the collection through that dataflow
-(``DiscoveryService.collection``): its owner and an editor she invited read
-the files of a collection it lists, from her store, and the files her saved
-outputs name that her runs derived. ``?kept=`` is the folder of the run that
+(``DiscoveryService.collection``), the last one a URL names: its owner and
+an editor she invited read the files of a collection it lists, from her
+store, and the files her saved outputs name that her runs derived. ``?kept=`` is the folder of the run that
 derived the file, which the URL of its row names (``collections.KEPT_MEDIA``),
 and a link to it says the same.
 """
@@ -86,8 +86,11 @@ def _serve(service, dataset_id: str, file_id: str, variant: str, *, kept: str | 
 
 
 def _dataflow_id() -> str | None:
-    """The dataflow a read names, ``?dataflowId=``, if any."""
-    return request.args.get("dataflowId") or None
+    """The dataflow a read names, ``?dataflowId=``, if any: the last a URL
+    names, the one a canvas names after a row's own URL
+    (``collectionMediaPath``)."""
+    named = request.args.getlist("dataflowId")
+    return (named[-1] if named else None) or None
 
 
 def _kept() -> str | None:

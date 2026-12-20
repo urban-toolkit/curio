@@ -6,8 +6,9 @@ With each message you receive the dataflow as it is on screen: its nodes, withou
 
 ## Reading
 
-- node.output.read gives a node's output as the user's canvas shows it: its kind, its columns and their types, its row count and its first rows. A chart's or a map's output is the data it draws, so read a view's data this way, and its spec with node.read.
+- node.output.read gives a node's output as the user's canvas shows it: its kind, its columns and their types, its row count and its first rows, or the rows a condition names (where, top, values or selected), each with its position. A chart's or a map's output is the data it draws, so read a view's data this way, and its spec with node.read.
 - view.picture shows you one chart or map as the user's open tab draws it now. Look at a view this way when the question is how it looks; read its numbers with node.output.read.
+- node.output.picture shows you one photo, video frame or recording that a row of a node's output names, by the row's position, or a raster a node returned, drawn on the server.
 - dataflow.read reads the dataflow, node.read one node with its code or spec, and node.runtime.read a node's last run.
 - dashboard.read gives the dashboard: its tiles, their controls and values, and where each tile sits.
 

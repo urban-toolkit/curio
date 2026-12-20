@@ -25,6 +25,7 @@ GEOMETRY_ACCEPT_HEADER = "X-Curio-Accept-Geometry"
 SANDBOX_GET_TIMEOUT      = 300  # /get (full artifact JSON)
 SANDBOX_PREVIEW_TIMEOUT  = 60   # /get-preview (always small by definition)
 SANDBOX_RASTER_TIMEOUT   = 120  # /raster (a GeoTIFF an Autark map can hold)
+SANDBOX_RASTER_PICTURE_TIMEOUT = 120  # /raster-picture (the picture of a raster an agent sees)
 SANDBOX_OUTPUT_FILE_TIMEOUT = 300  # /output-file (a file a node wrote, to download)
 # /version is a cached constant on the sandbox side, and the version badge is
 # waiting on it, so it gets a short deadline rather than a generous one.
@@ -458,6 +459,97 @@ def relay_raster(file_name, session_id, saved_path=None, *, account=None, owners
     if isinstance(resp, tuple):
         return resp
     return _relay_sandbox_reply(resp, label='/raster', file_name=file_name, t0=t0)
+
+
+class PictureNotDrawn(Exception):
+    """The picture of a raster an agent sees that was not drawn, or that
+    this process does not take (:func:`raster_picture`): the status the
+    sandbox answered, or this process's own, the words that say why, and
+    for a raster larger than its caller's bounds, 413, what the sandbox says
+    of it (*meta*, ``X-Curio-Raster``'s fields)."""
+
+    def __init__(self, status: int, message: str, meta: dict | None = None):
+        super().__init__(message)
+        self.status = status
+        self.meta = meta
+
+
+def raster_picture(file_name, session_id, saved_path=None, *, account, owners=(), part=None,
+                   max_cells: int, max_side: int, picture_side: int, picture_bytes: int):
+    """``(picture, meta)``: the picture an agent sees of the raster
+    *file_name*, or of its part *part*, a JPEG, and what the sandbox says of
+    the raster (``X-Curio-Raster``), read as ``relay_raster`` reads it,
+    under *session_id* or from *saved_path*, for *account* and *owners*,
+    and drawn in the read's process (``/raster-picture``). A raster of more
+    than *max_cells* cells, or with a side longer than *max_side*, is
+    refused, 413, with what the sandbox says of it, and nothing is drawn.
+
+    This process decodes none of it: a picture longer than
+    *picture_bytes*, by the length its answer gives or as it comes, is
+    refused before more of it is read; then one that is not a JPEG, or
+    whose header gives more than *picture_side* pixels on a side
+    (``media.jpeg_size``). Raises :class:`PictureNotDrawn` with the
+    sandbox's status and words, or 503 when the sandbox could not be asked
+    or its answer broke off."""
+    import json
+
+    from utk_curio.backend.app.discovery.application.media import JPEG_START, jpeg_size
+    from utk_curio.sandbox.util.rasters import RASTER_META_HEADER
+
+    params = {**_sandbox_read_params(file_name, session_id, saved_path), "maxCells": max_cells, "maxSide": max_side}
+    if part is not None:
+        params["part"] = part
+    too_long = PictureNotDrawn(415, f"the raster's picture is larger than {picture_bytes} bytes")
+    try:
+        resp = sandbox_request(
+            'get', '/raster-picture', label='/raster-picture', timeout=SANDBOX_RASTER_PICTURE_TIMEOUT,
+            stream=True, params=params, account=account, owners=owners,
+        )
+    except SandboxTransportError as failed:
+        raise PictureNotDrawn(503, f"the raster's picture cannot be drawn now: {failed}") from None
+    try:
+        if not resp.ok:
+            raise _picture_refused(resp)
+        length = resp.headers.get("Content-Length")
+        if length is not None and (not length.isdigit() or int(length) > picture_bytes):
+            raise too_long
+        made = bytearray()
+        for chunk in resp.iter_content(chunk_size=RELAY_CHUNK_BYTES):
+            made += chunk
+            if len(made) > picture_bytes:
+                raise too_long
+        header = resp.headers.get(RASTER_META_HEADER)
+    except requests.RequestException:
+        raise PictureNotDrawn(503, "the raster's picture cannot be drawn now: the sandbox's answer broke off") from None
+    finally:
+        resp.close()
+    made = bytes(made)
+    size = jpeg_size(made)
+    if not made.startswith(JPEG_START) or size is None or max(size) > picture_side:
+        raise PictureNotDrawn(
+            415, f"the raster's picture is no JPEG whose header gives at most {picture_side} pixels on a side",
+        )
+    try:
+        meta = json.loads(header) if header else None
+    except ValueError:
+        meta = None
+    return made, meta if isinstance(meta, dict) else None
+
+
+def _picture_refused(resp) -> PictureNotDrawn:
+    """The sandbox's refusal *resp* of a raster's picture: its status, its
+    words and what it says of the raster (``meta``), from its JSON, else
+    its status alone."""
+    try:
+        body = resp.json()
+    except ValueError:
+        body = None
+    body = body if isinstance(body, dict) else {}
+    meta = body.get("meta")
+    return PictureNotDrawn(
+        resp.status_code, str(body.get("message") or f"the raster's picture was not drawn: HTTP {resp.status_code}"),
+        meta if isinstance(meta, dict) else None,
+    )
 
 
 @bp.route('/output-file', methods=['GET'])

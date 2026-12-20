@@ -48,6 +48,7 @@ class TestRegistry:
             "view.picture",  # a chart or a map as the asker's tab draws it
             "dataflow.try",  # nodes run with other widget values, keeping nothing, for the Evaluator
             "node.check",  # checks from a fixed list on all of what a node made, for the Evaluator
+            "node.output.picture",  # an image a node made, drawn on the server
         }
         assert tools.REGISTRY["dataflow.read"].effect == "read"
         assert tools.REGISTRY["node.read"].effect == "read"
@@ -89,6 +90,7 @@ class TestRegistry:
         assert tools.REGISTRY["dataflow.try"].effect == "read"
         # A check reads what a node shows its asker and changes nothing.
         assert tools.REGISTRY["node.check"].effect == "read"
+        assert tools.REGISTRY["node.output.picture"].effect == "read"
 
     def test_contract_validates_effect(self):
         with pytest.raises(ValueError):

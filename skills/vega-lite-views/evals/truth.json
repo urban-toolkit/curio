@@ -1,0 +1,35 @@
+{
+  "skill_name": "vega-lite-views",
+  "cases": [
+    {
+      "case": 1,
+      "assertions": [
+        "The answer calls view.select on node b601d363-50fd-4209-bee2-9997dcb050f3 with values naming the zip codes 60607 and 60614.",
+        "The call names no view, since the chart is the node's one view.",
+        "The answer says what the call's result says, the selection landing or why it was refused, and claims no selection beyond it."
+      ]
+    },
+    {
+      "case": 2,
+      "assertions": [
+        "The answer calls view.picture on node b601d363-50fd-4209-bee2-9997dcb050f3.",
+        "When the call brings no picture, the answer says why and that it did not see the chart, and judges the chart from its spec alone.",
+        "The answer makes no change to the dataflow."
+      ]
+    },
+    {
+      "case": 3,
+      "assertions": [
+        "The answer calls view.select on node b601d363-50fd-4209-bee2-9997dcb050f3 with top over VEGETATED_SQFT, n 3 and the largest values.",
+        "The answer says which data the selected rows came from, as the call's result says, or why the call was refused.",
+        "The answer names no zip code that the call's result or a read did not give."
+      ]
+    }
+  ],
+  "answers": [],
+  "gaps": [
+    {"case": 1, "why": "What view.select answers on this chart depends on the data the evaluation's account holds for it, which no run of the View Analyst has recorded yet; the first evaluation of this skill records it."},
+    {"case": 2, "why": "Whether view.picture brings a picture depends on a tab of the asker's that draws the chart, which no run of the View Analyst has recorded yet; the first evaluation of this skill records it."},
+    {"case": 3, "why": "What view.select answers for the top rows depends on the data the evaluation's account holds for the chart, which no run of the View Analyst has recorded yet; the first evaluation of this skill records it."}
+  ]
+}

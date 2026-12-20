@@ -19,11 +19,12 @@ review_required/content/done.
 
 A request that carries a picture (``view.picture``) and that its model's
 server refuses with a 400, 413 or 422 (``providers.PicturesRefused``) is no
-refusal of the tools: it is asked again once, on the same protocol, a line in
-place of each picture, the line a later turn's request holds for it, and the
-rest of the turn's pictures go so too, each call's result saying no picture
-was sent (``_RunConversation.withhold_pictures``). Only a refusal of a request
-with no picture falls back to the fenced protocol.
+refusal of the tools: it is asked again once, on the same protocol, each
+call's result that carried a picture saying none was sent, and the rest of
+the turn sends no picture: a later call of ``view.picture`` answers at once
+that none can be sent in this turn, and asks no tab
+(``_RunConversation.withhold_pictures``). Only a refusal of a request with no
+picture falls back to the fenced protocol.
 
 The rounds are the agent's work in the dataflow's room (:meth:`at_work`): it
 joins as they begin, with who asked and the skills its run holds, and leaves
@@ -1340,7 +1341,9 @@ class AttachmentTurn:
         )
 
     def _skills_loaded(self) -> list[str]:
-        """What skill.read loaded this turn, which later turns are handed again."""
+        """What skill.read loaded this turn, and what a view tool's result
+        handed with it (``skill_runs.handed_on_touch``), which later turns
+        are handed again."""
         run_skills = self.loop_ctx.get("skills")
         return list(run_skills.loaded) if run_skills is not None else []
 

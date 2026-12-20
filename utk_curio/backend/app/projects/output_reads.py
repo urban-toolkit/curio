@@ -162,15 +162,20 @@ def shown_to(user, user_key: str, project_id: str) -> ShownTo:
     return ShownTo(owner, dataflow, list(saved), terms)
 
 
-def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str) -> NodeOutput:
+def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str, *,
+                given: bool = False) -> NodeOutput:
     """What *node_id* of *spec*, the dataflow *project_id* that *user_key*
     stores as it is now, shows *user*, as their canvas opens it
     (``reopen.shown_outputs``), from the results :func:`shown_to` names.
-    Nothing runs and nothing is written."""
+    With *given*, a node only a browser runs shows what reaches its input,
+    as a node a run forwards does: a view of another grammar, whose data is
+    what it is given. Nothing runs and nothing is written."""
     from utk_curio.backend.app.runs.reopen import shown_outputs
 
     to = shown_to(user, user_key, project_id)
-    outputs, roles = shown_outputs(to.owner, user_key, to.dataflow, spec, to.saved, **to.terms)
+    handing_on = node_id if given else None
+    outputs, roles = shown_outputs(to.owner, user_key, to.dataflow, spec, to.saved,
+                                   handing_on=handing_on, **to.terms)
     return NodeOutput(node_id, outputs.get(node_id), roles.get(node_id), to.dataflow)
 
 
@@ -260,6 +265,43 @@ def _matched(read: OutputRead, body: dict, *, account: Optional[str]) -> dict:
     )
     try:
         body = response.json()
+    except ValueError:
+        body = None
+    if response.ok and isinstance(body, dict):
+        return body
+    said = body if isinstance(body, dict) else {}
+    raise MatchRefused(response.status_code, said.get("error"), str(said.get("message") or ""), said.get("meta"))
+
+
+def output_rows(read: OutputRead, match: dict, max_bytes: int, *, account: Optional[str]) -> dict:
+    """The rows of the stored table *read* names that *match* names, as the
+    sandbox's ``/output-match`` answers them (``sandbox/reads/matches.py``):
+    with ``rows``, how many match and the first of them, each with its
+    position, ``{count, rows}``; with ``at``, the one row at a position,
+    ``{count, row, cells}``. Read for *account* (:func:`reader_account`), as
+    :func:`output_match` reads; raises :class:`OutputTooLarge` once its
+    answer holds more than *max_bytes*, and :class:`MatchRefused` with the
+    sandbox's words when it refuses."""
+    from utk_curio.backend.app.api.routes import SANDBOX_GET_TIMEOUT
+
+    params = {"fileName": read.file_name, "sessionId": read.session}
+    if read.saved_path:
+        params["savedPath"] = read.saved_path
+    response = sandbox_request(
+        "post", "/output-match", label="/output-match rows", timeout=SANDBOX_GET_TIMEOUT, params=params,
+        json={"match": match}, stream=True, account=account, owners=read.owners,
+    )
+    try:
+        chunks, total = [], 0
+        for chunk in response.iter_content(chunk_size=32_768):
+            total += len(chunk or b"")
+            if total > max_bytes:
+                raise OutputTooLarge(read.file_name)
+            chunks.append(chunk or b"")
+    finally:
+        response.close()
+    try:
+        body = json.loads(b"".join(chunks).decode("utf-8", "replace"))
     except ValueError:
         body = None
     if response.ok and isinstance(body, dict):

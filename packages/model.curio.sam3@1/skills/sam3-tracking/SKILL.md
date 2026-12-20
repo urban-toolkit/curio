@@ -95,6 +95,8 @@ The input's rows, each with the results first, the columns Image Segmentation gi
 - `overlay_url`: the image with each object's mask, box and label drawn, which Simple View shows beside the image;
 - `segment_error`: why a row has no results, such as an image not on this machine; missing otherwise, so `input_0[input_0["segment_error"].isna()]` keeps the rows SAM 3 looked at.
 
+A row names two files, the image and its overlay, so an agent's node.output.picture names the column: `overlay_url` to see the masks SAM 3 drew, `image_url` to see the image alone.
+
 Then come the row's own columns: a frame's `t_s`, its time in the video, and its video's fields. The mean share of each label over the images is a Python Computation node:
 
 ```python

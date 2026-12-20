@@ -30,11 +30,14 @@
  * reads a WebGPU canvas that a 2D canvas draws (`drawImage`) through a copy it
  * makes only while the page composites on the GPU, and draws it transparent
  * where the page composites in software, as headless Chrome on CI's GPU
- * runners does; `toBlob` and `toDataURL` copy the frame's own texture.
+ * runners does; `toBlob` and `toDataURL` copy the frame's own texture. An
+ * agent's picture of a plot is drawn from the SVG autk-plot drew
+ * (`plotPicture`).
  */
 import type { AutkMap } from '@urban-toolkit/autk-map';
 import {
-    drawFailed, drawsSomething, pictureWithinBounds, pngOf, scaledCopy, scaleWithin, type ViewPicture,
+    drawFailed, drawsSomething, pictureWithinBounds, pngOf, scaledCopy, scaleWithin, svgPicture, type ImageLoader,
+    type ViewPicture,
 } from '../../utils/viewPictures';
 
 type KeptMap = Pick<AutkMap, 'requestRender' | 'destroy'>;
@@ -244,6 +247,20 @@ export async function mapPicture(map: unknown): Promise<ViewPicture> {
     return drawFailed(
         `no read of the map showed it: of ${MAP_READS} reads, ${blank} read back blank and ${unread} could not be read${frames}`,
     );
+}
+
+/**
+ * An agent's picture of a plot a grammar drew in *element*, the plot's own
+ * (autkViews `viewElementId`): the SVG autk-plot drew there, as it shows now
+ * (utils/viewPictures `svgPicture`, its image loaded by *load*). A plot
+ * autk-plot drew as HTML alone, such as a table, has no picture; an element
+ * that is gone, or holds nothing yet, has drawn nothing.
+ */
+export async function plotPicture(element: Element | null, load?: ImageLoader): Promise<ViewPicture> {
+    if (!element) return { declined: 'not-drawn' };
+    const svg = Array.from(element.children).find((child) => child.localName === 'svg');
+    if (svg) return svgPicture(svg as SVGSVGElement, load);
+    return { declined: element.children.length > 0 ? 'no-picture' : 'not-drawn' };
 }
 
 // The e2e captures and the map framing check read map canvases through it

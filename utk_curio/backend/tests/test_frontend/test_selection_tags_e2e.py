@@ -14,7 +14,8 @@ signed-in canvas makes:
 3. Brush again, over every point. Running the node below runs the counting
    node again, although its code did not change: a new selection makes it
    stale. It counts five.
-4. Save: the tag and its ids are in the dataflow.
+4. Save: the tag and its ids are in the dataflow, with the tab whose brush
+   wrote them.
 5. Reopen and run everything. The chart is drawn anew, and a brush cannot be
    drawn again from ids, so the tag is emptied rather than kept on a brush the
    chart no longer shows (#884). Run again, the counting node reads no ids.
@@ -311,6 +312,11 @@ def _wait_for_output(page, node_id: str, needle: str, what: str) -> None:
         ) from None
 
 
+# This tab's id in the dataflow's room, which a tag its selection wrote names;
+# null when the canvas is in no room.
+_TAB_JS = "() => window.__curio_awareness ? window.__curio_awareness.clientID : null"
+
+
 def _brush(page, start: tuple[float, float], end: tuple[float, float], what: str) -> None:
     page.mouse.move(*assert_in_view(page, *start, f"{what}'s start"))
     page.mouse.down()
@@ -429,12 +435,15 @@ def test_a_brush_reaches_a_python_node_through_a_selection_tag(
         page, COUNTER_ID, "<<N 5 [1001, 1002, 1003, 1004, 1005]>>", "After a new selection, in the counting node"
     )
 
-    # 4. The tag and its ids are saved with the dataflow.
+    # 4. The tag and its ids are saved with the dataflow, and so is the tab
+    # whose brush wrote them, by its id in the dataflow's room.
     save_dataflow(page)
     saved = api_json(f"{current_server}/api/projects/{project_id}", session["token"])["spec"]
     by_id = {n["id"]: n for n in saved["dataflow"]["nodes"]}
+    tab = page.evaluate(_TAB_JS)
+    assert isinstance(tab, int), "the canvas is in no dataflow's room"
     assert by_id[COUNTER_ID]["metadata"].get("selections") == [
-        {"name": "picked", "node": SCATTER_ID, "column": "osm_id", "ids": [1001, 1002, 1003, 1004, 1005]}
+        {"name": "picked", "node": SCATTER_ID, "column": "osm_id", "ids": [1001, 1002, 1003, 1004, 1005], "tab": tab}
     ], by_id[COUNTER_ID]["metadata"]
     assert "[!! selection picked !!]" in by_id[COUNTER_ID]["content"]
     assert "selections" not in (by_id[READER_ID].get("metadata") or {})
@@ -627,8 +636,10 @@ def test_a_clicked_point_shows_again_when_its_chart_is_drawn_again(
     save_dataflow(page)
     saved = api_json(f"{current_server}/api/projects/{project_id}", session["token"])["spec"]
     counter = next(n for n in saved["dataflow"]["nodes"] if n["id"] == COUNTER_ID)
+    tab = page.evaluate(_TAB_JS)
+    assert isinstance(tab, int), "the canvas is in no dataflow's room"
     assert counter["metadata"].get("selections") == [
-        {"name": "picked", "node": SCATTER_ID, "column": "osm_id", "ids": [1003]}
+        {"name": "picked", "node": SCATTER_ID, "column": "osm_id", "ids": [1003], "tab": tab}
     ], counter["metadata"]
     page.goto(f"{app_frontend.base_url}/projects")
     page.wait_for_load_state("domcontentloaded")

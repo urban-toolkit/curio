@@ -19,7 +19,8 @@ These tests sign two visitors, A and B, in to that account, as
 - a frame A's node derives from the video of a collection every guest reads,
   on a play or in an agent's job, is A's alone: B reads it neither by its id
   nor by a link, B's node deriving the same frame leaves A's as A's node
-  wrote it, and it goes when the server starts;
+  wrote it, and it goes when the server starts; A's agent finds it by the
+  sign-in of A's ask, and B's agent does not;
 - without ``--deploy`` the shared guest is the one local user, whose uploads
   and downloads are the account's, and so is what its nodes derive.
 """
@@ -617,6 +618,41 @@ def test_two_plays_of_one_hosted_guest_keep_a_frame_each_that_another_guest_read
 
     visitor_copies.drop_all()
     assert [os.path.exists(row["path"]) for row in (first, second)] == [False, False]
+
+
+def test_a_frame_a_hosted_guests_node_derives_is_found_for_their_agent_by_the_asks_sign_in(
+    client, example, example_storage, sandbox, monkeypatch,
+):
+    """A's agent finds the frame A's node derived, on A's copy of the
+    example, as the visitor A's ask serves (``askers.as_asked``), as A's
+    canvas reads it. An ask of B's finds nothing, as B's canvas finds
+    nothing, and so does a look made in no ask, which serves no visitor. No
+    look serves a visitor named alone (``visitor_copies.serving_visitor``)."""
+    from utk_curio.backend.app.agents.application import askers, cell_files
+    from utk_curio.backend.app.projects import visitor_copies
+    from utk_curio.backend.app.users.models import User
+
+    workers_finish_first(monkeypatch)
+    collection, clip = _a_video_every_guest_sees(client, monkeypatch, example_storage)[:2]
+    row = _derives_in_a_play(client, sandbox, VISITOR_A, example, collection, clip, _a_frame((200, 30, 30)))
+
+    def named_alone(_visitor):
+        raise AssertionError("a look served a visitor named alone, not the ask's sign-in")
+
+    monkeypatch.setattr(visitor_copies, "serving_visitor", named_alone)
+    guest = User.query.filter_by(username=config.CURIO_SHARED_GUEST_USERNAME).one()
+    with askers.as_asked(askers.Asking(guest.id, VISITOR_A)):
+        mine = cell_files.file_of_cell(guest, _copy_of(VISITOR_A, example), row["thumbnail"])
+    with askers.as_asked(askers.Asking(guest.id, VISITOR_B)):
+        theirs = cell_files.file_of_cell(guest, _copy_of(VISITOR_B, example), row["thumbnail"])
+    unasked = cell_files.file_of_cell(guest, _copy_of(VISITOR_A, example), row["thumbnail"])
+
+    assert isinstance(mine, cell_files.CellFile), mine
+    assert mine.kind == "frame"
+    canvas = _original(client, VISITOR_B, collection, row["file_id"], kept=_run_of(row))
+    assert canvas.status_code == 404, canvas.status_code
+    assert isinstance(theirs, cell_files.CellRefused) and theirs.status == canvas.status_code, theirs
+    assert isinstance(unasked, cell_files.CellRefused) and unasked.status == 404, unasked
 
 
 def test_without_deploy_what_the_local_guests_nodes_derive_is_the_accounts(

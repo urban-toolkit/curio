@@ -17,6 +17,15 @@ and refuses bob's agent, saying why. node.read and dataflow.read tell a
 selection by its count, never its values, and so does view.picture to a
 model that takes no pictures, which gets the view as node.read gives it.
 
+A node is a view when its template declares one. A package's ring chart,
+which draws with a grammar of its own, is selected in by the field its
+document names where its template's ``keyFields`` points, over what reaches
+its input, as for any other view; without the declaration, with a
+declaration of no key fields, or with no field at those paths, nothing
+changes and the call says why. The View Analyst on the canvas is handed a
+node's views skill with its first view.select or node.output.read on the
+node, a refusal's among them, and holds it from then on.
+
 The sandbox is a fake, as in ``test_node_output_read.py``, but for its
 answer to a match, which the sandbox's own read makes
 (``sandbox/reads/matches.py``) on a table each output name stands for. New
@@ -674,3 +683,161 @@ def test_a_call_the_model_can_fix_is_refused_with_what_to_give_and_changes_nothi
 
     assert _message(message_id, **named) in said
     assert _held(flow) == {}
+
+
+# ── a view of another grammar ────────────────────────────────────────────────
+
+#: A package's ring chart: it draws with a grammar of its own, by a behavior
+#: of its own, so only a browser draws it, and its document names the fields
+#: its selections are keyed by where its template's view says.
+RINGS = "acme.rings"
+RING_FIELDS = ["/rings/*/selectFields"]
+
+
+def _ring_chart(flow, view, document) -> None:
+    """alice's store holds the ring chart's package, its template declaring
+    *view* unless it is None, and a ring chart of *document* joins her
+    dataflow, fed by the heights node."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.tests.test_packages.test_available_templates import _write_package
+
+    template = {
+        "id": "ring-chart", "label": "Ring Chart", "category": "vis_grammar", "engine": "javascript",
+        "editor": "grammar", "grammarId": "ring-grammar", "behavior": "ring-chart",
+        "description": "Draws a ring for each row.",
+        "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "1"}],
+        "outputPorts": [{"types": ["DATAFRAME"], "cardinality": "1"}],
+        **({"view": view} if view is not None else {}),
+    }
+    _write_package(flow.key, RINGS, 1, [template])
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    spec["dataflow"]["nodes"].append({"id": "rings", "type": f"{RINGS}/ring-chart", "title": "Rings",
+                                      "content": json.dumps(document)})
+    spec["dataflow"]["edges"].append({"id": "heights-rings", "source": "heights", "target": "rings",
+                                      "targetHandle": "in"})
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+
+
+def test_a_view_of_another_grammar_selects_by_the_key_field_its_template_declares(client, flow, script):
+    """The ring chart's document names ``building_id`` where its template's
+    ``keyFields`` points. Only a browser draws the chart, and its rows are
+    what reaches its input, alice's own result of the heights node: where
+    and values land on ``building_id``, read and checked on those rows. A
+    key field those rows lack is refused as any column's name is."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    _ring_chart(flow, {"keyFields": RING_FIELDS}, {"rings": [{"selectFields": ["building_id", "name"]}]})
+    mine = _alices_result(client, flow)
+
+    card = _card(_ask(client, flow, flow.token, script, {"nodeId": "rings", "where": {"column": "height_m", "op": ">",
+                                                                                      "value": 200}}))
+
+    assert {key: card[key] for key in ("nodeId", "view", "field", "count", "source", "summary")} == {
+        "nodeId": "rings", "view": "*", "field": "building_id", "count": 21, "source": "own",
+        "summary": _message("view-select.summary", count="21", view="Rings")}
+    entry = _held(flow, "rings")["*"]
+    assert entry["field"] == "building_id" and entry["values"] == list(range(10, 31)) and "layer" not in entry
+    [match] = flow.sandbox["matches"]
+    assert (match["name"], match["match"]["field"]) == (mine, "building_id")
+
+    _ask(client, flow, flow.token, script, {"nodeId": "rings", "values": [3, "4"]})
+    assert _held(flow, "rings")["*"]["values"] == [3, 4]
+    own = _message("view-select.source-own", name="Alice")
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "rings", "values": [3, 999]}), script)
+    assert _message("view-select.values-not-held", count="1", field="building_id", source=own,
+                    missing="999") in said
+    assert _held(flow, "rings")["*"]["values"] == [3, 4]
+
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    ring = next(node for node in spec["dataflow"]["nodes"] if node["id"] == "rings")
+    ring["content"] = json.dumps({"rings": [{"selectFields": ["ring_id"]}]})
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "rings", "where": {"column": "height_m",
+                                                                                        "op": ">", "value": 200}}),
+                    script)
+    assert _message("view-select.no-key-column", view="Rings", field="ring_id", source=own) in said
+    assert _held(flow, "rings")["*"]["values"] == [3, 4]
+
+
+@pytest.mark.parametrize("view, document, message_id, named", [
+    (None, {"rings": [{"selectFields": ["building_id"]}]}, "view-select.not-a-view", {"node": "Rings"}),
+    ({}, {"rings": [{"selectFields": ["building_id"]}]}, "view-select.no-key-fields", {"view": "Rings"}),
+    ({"keyFields": []}, {"rings": [{"selectFields": ["building_id"]}]}, "view-select.no-key-fields",
+     {"view": "Rings"}),
+    ({"keyFields": RING_FIELDS}, {"rings": [{"selectFields": []}, {"title": "Tall"}, {"selectFields": "id"}]},
+     "view-select.no-declared-field", {"view": "Rings", "paths": RING_FIELDS[0]}),
+])
+def test_a_view_of_another_grammar_with_no_declared_key_field_takes_no_selection(
+    client, flow, script, view, document, message_id, named,
+):
+    """Without the declaration the ring chart is no view; with one that
+    names no key fields it takes no selection; with no field at the paths it
+    names, it says where the field goes. Nothing is read or changes."""
+    _ring_chart(flow, view, document)
+    _alices_result(client, flow)
+
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "rings", "values": [3]}), script)
+
+    assert _message(message_id, **named) in said
+    assert _held(flow, "rings") == {} and flow.sandbox["matches"] == []
+
+
+# ── the views skills a view tool hands ───────────────────────────────────────
+
+def _call(tool: str, params: dict) -> str:
+    return "```curio.v1\n" + json.dumps({"toolRequest": {"tool": tool, "params": params}}) + "\n```"
+
+
+def _results(script, tool: str) -> list:
+    """What *tool* answered the model in the turn, in order."""
+    _config, messages = script.calls[-1]
+    return [m["content"] for m in messages if m.get("role") == "user"
+            and (m.get("content") or "").startswith(f"[tool result] {tool}:")]
+
+
+def _last_execution(client, flow) -> dict:
+    """What the conversation's last turn recorded of its run."""
+    got = client.get(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/session", headers=_auth(flow.token))
+    assert got.status_code == 200, got.get_data(as_text=True)
+    return got.get_json()["turns"][-1]["execution"]
+
+
+def test_a_view_tools_first_result_on_a_view_hands_the_canvas_chat_its_skills(client, flow, script):
+    """The View Analyst on the canvas holds none of a node's skills. Its
+    first view.select on the parks map, though refused, comes with the map's
+    skills, ``autark-views`` among them, as skill.read loads them, since they
+    say how the map names its selections, and its turn records them as
+    loaded; its next turn holds them from its start, so its selection there
+    comes with none. node.output.read hands them too: a read of the heights
+    node, which draws no view, comes with none, and its first read of the
+    chart with the chart's skills it does not hold yet."""
+    _alices_result(client, flow)
+    on_the_map = ["widgets", "selection-chips", "autark", "autark-views"]
+    handed = _message("skills.handed-with-a-view", node_id=repr("parks"), names=", ".join(on_the_map))
+
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "parks", "top": {"column": "area", "n": 3}}),
+                    script)
+    assert _message("view-select.browser-values-only", view="Parks map") in said
+    assert handed in said
+    assert [said.count(f'<skill_content name="{name}">') for name in on_the_map] == [1, 1, 1, 1]
+    assert '<skill_content name="vega-lite-views">' not in said
+    assert _last_execution(client, flow)["skillsLoaded"] == on_the_map
+
+    _card(_ask(client, flow, flow.token, script, {"nodeId": "parks", "values": ["p1"]}))
+    assert "<skill_content" not in _said(script) and handed not in _said(script)
+    execution = _last_execution(client, flow)
+    assert execution["pins"]["skills"]["kept"] == on_the_map and "skillsLoaded" not in execution
+
+    script.calls.clear()
+    script.replies[:] = [_call("node.output.read", {"nodeId": "heights"}),
+                         _call("node.output.read", {"nodeId": "chart"}), "Done."]
+    ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/run",
+                      json={"message": "What do the heights and the chart hold?"}, headers=_auth(flow.token))
+    assert ran.status_code == 200, ran.get_data(as_text=True)
+    of_heights, of_chart = _results(script, "node.output.read")
+    assert of_heights.startswith("[tool result] node.output.read: ok") and "<skill_content" not in of_heights
+    on_the_chart = ["vega-lite-starter", "vega-lite-maps", "vega-lite-views"]
+    assert _message("skills.handed-with-a-view", node_id=repr("chart"), names=", ".join(on_the_chart)) in of_chart
+    assert [of_chart.count(f'<skill_content name="{name}">') for name in on_the_chart] == [1, 1, 1]
+    assert '<skill_content name="autark-views">' not in of_chart
+    assert _last_execution(client, flow)["skillsLoaded"] == on_the_chart

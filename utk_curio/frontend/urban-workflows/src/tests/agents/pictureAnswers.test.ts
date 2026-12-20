@@ -1,12 +1,14 @@
 /**
- * A turn's view.picture asks the asker's tab for a picture of a chart or a
- * map (providers/agents/pictureAnswers). The tab draws the view and sends its
- * picture at once, or says why it drew none only after a while, so that
- * another tab of the asker's that draws the view answers first. Each request
- * is answered once, though the room and a tab's own stream may both bring
- * it; a draw that throws or takes too long is a draw that failed, and the
- * console says which; and an answer the server refuses (another tab's came
- * first, or the call no longer waits) ends quietly.
+ * A turn's view.picture asks the asker's tab for a picture of a view a node's
+ * template declares (providers/agents/pictureAnswers). The tab draws the view
+ * by the way the behavior the ask names registers, and sends its picture at
+ * once, or says why it drew none only after a while, so that another tab of
+ * the asker's that draws the view answers first; a behavior that registers
+ * no way draws none. Each request is answered once, though the room and a
+ * tab's own stream may both bring it; a draw that throws or takes too long
+ * is a draw that failed, and the console says which; and an answer the
+ * server refuses (another tab's came first, or the call no longer waits)
+ * ends quietly.
  */
 import { MAP_READ_PAUSE_MS, MAP_READS } from "../../adapters/node/autkMapDrawing";
 import { agentsApi } from "../../services/agents";
@@ -19,18 +21,31 @@ import {
   type PictureAnswerWays,
   type PictureAsk,
 } from "../../providers/agents/pictureAnswers";
-import { PICTURE_WARNING, providePicture, type PictureDrawer } from "../../utils/viewPictures";
+import { registerBehavior } from "../../registry/behaviorRegistry";
+import type { NodeBehaviorHook } from "../../registry/types";
+import {
+  PICTURE_WARNING,
+  pictureOfTheMountedView,
+  providePicture,
+  type BehaviorPicture,
+  type PictureDrawer,
+} from "../../utils/viewPictures";
 
 const PNG = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
-const ASK: PictureAsk = { requestId: "r1", nodeId: "chart", view: null, account: "9" };
+const ASK: PictureAsk = { requestId: "r1", nodeId: "chart", view: null, behavior: "vega", account: "9" };
+/** A hook that draws nothing: the tests here use a behavior's other ways alone. */
+const NO_HOOK = (() => ({})) as unknown as NodeBehaviorHook;
 
-/** The ways a test answers with: *drawer* draws the node "chart", and what is
- * sent and waited for is kept. */
+/** The ways a test answers with: the behavior "vega" draws the node "chart"
+ * by *drawer*, as the built-in behavior draws by the drawer its view hands
+ * over, and no other behavior draws; what is sent and waited for is kept. */
 function answering(drawer: PictureDrawer | null, overrides: Partial<PictureAnswerWays> = {}) {
   const sent: unknown[] = [];
   const waits: number[] = [];
+  const vega: BehaviorPicture = async (nodeId, view) =>
+    nodeId === "chart" && drawer ? drawer(view) : { declined: "not-drawn" };
   const ways: PictureAnswerWays = {
-    drawerOf: (nodeId) => (nodeId === "chart" ? drawer : null),
+    pictureOf: (behavior) => (behavior === "vega" ? vega : null),
     send: async (answer) => {
       sent.push(answer);
     },
@@ -50,18 +65,20 @@ beforeEach(() => {
 });
 
 describe("the ask a turn's event holds", () => {
-  test("reads the request, the node, the view and the account of whoever asked", () => {
+  test("reads the request, the node, the view, the node's behavior and the account of whoever asked", () => {
     expect(
-      pictureAskOf({ requestId: "r1", nodeId: "n1", view: "towers", askedBy: { account: "9", name: "Ana" } }),
-    ).toEqual({ requestId: "r1", nodeId: "n1", view: "towers", account: "9" });
+      pictureAskOf({
+        requestId: "r1", nodeId: "n1", view: "towers", behavior: "autk-grammar", askedBy: { account: "9", name: "Ana" },
+      }),
+    ).toEqual({ requestId: "r1", nodeId: "n1", view: "towers", behavior: "autk-grammar", account: "9" });
   });
 
-  test("an event with no request or no node is no ask, and an empty view is none", () => {
+  test("an event with no request or no node is no ask, and an empty view or behavior is none", () => {
     expect(pictureAskOf(null)).toBeNull();
     expect(pictureAskOf({ nodeId: "n1" })).toBeNull();
     expect(pictureAskOf({ requestId: "r1", nodeId: "" })).toBeNull();
-    expect(pictureAskOf({ requestId: "r1", nodeId: "n1", view: " ", askedBy: null })).toEqual({
-      requestId: "r1", nodeId: "n1", view: null, account: null,
+    expect(pictureAskOf({ requestId: "r1", nodeId: "n1", view: " ", behavior: "", askedBy: null })).toEqual({
+      requestId: "r1", nodeId: "n1", view: null, behavior: null, account: null,
     });
   });
 });
@@ -95,10 +112,20 @@ describe("a tab's answer", () => {
   });
 
   test("a view's own reason for drawing none is sent after the same while", async () => {
-    const { ways, sent, waits } = answering(async () => ({ declined: "not-a-map" }));
+    const { ways, sent, waits } = answering(async () => ({ declined: "no-view" }));
     await answerPictureAsk("p1", "a1", "k1", { ...ASK, view: "histogram" }, ways);
     expect(waits).toEqual([DECLINE_AFTER_MS]);
-    expect(sent).toEqual([{ declined: "not-a-map" }]);
+    expect(sent).toEqual([{ declined: "no-view" }]);
+  });
+
+  test("a behavior that registers no way to draw a picture draws none, and says so after the same while", async () => {
+    const drawer = jest.fn(async () => ({ png: PNG, width: 150, height: 110 }));
+    const { ways, sent, waits } = answering(drawer);
+    await answerPictureAsk("p1", "a1", "k1", { ...ASK, behavior: "stand-in-view" }, ways);
+    await answerPictureAsk("p1", "a1", "k1", { ...ASK, requestId: "r2", behavior: null }, ways);
+    expect(drawer).not.toHaveBeenCalled();
+    expect(waits).toEqual([DECLINE_AFTER_MS, DECLINE_AFTER_MS]);
+    expect(sent).toEqual([{ declined: "no-picture" }, { declined: "no-picture" }]);
   });
 
   test("a draw that throws is a draw that failed, and the console says it threw", async () => {
@@ -130,11 +157,14 @@ describe("a tab's answer", () => {
     await expect(answerPictureAsk("p1", "a1", "k1", ASK, ways)).resolves.toBeUndefined();
   });
 
-  test("by default the view's own drawer draws it and the turn's route takes the answer", async () => {
+  test("by default the way the ask's behavior registers draws it, and the turn's route takes the answer", async () => {
+    // As registry/builtinBehaviors registers the Vega-Lite behavior: by the
+    // drawer the node's mounted view hands over.
+    registerBehavior("stand-in-chart", NO_HOOK, { picture: pictureOfTheMountedView });
     const answer = jest.spyOn(agentsApi, "answerPicture").mockResolvedValue({ askId: "k1", requestId: "r1", answered: true });
     const takeBack = providePicture("chart", async () => ({ png: PNG, width: 150, height: 110 }));
     try {
-      await answerPictureAsk("p1", "a1", "k1", ASK);
+      await answerPictureAsk("p1", "a1", "k1", { ...ASK, behavior: "stand-in-chart" });
     } finally {
       takeBack();
     }

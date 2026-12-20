@@ -5,17 +5,22 @@
  * own `toCanvas`, again at a smaller scale when it is larger than the
  * bounds; a picture whose PNG takes too many bytes is encoded again smaller,
  * and one that never fits is a draw that failed, the console saying which
- * check declined it.
+ * check declined it. An Autark node's plot is drawn from the SVG autk-plot
+ * drew in its element, on white, within the same bounds; a plot drawn as
+ * HTML alone has no picture.
  */
+import { plotPicture } from "../../adapters/node/autkMapDrawing";
 import {
   PICTURE_MAX_BYTES,
   PICTURE_MAX_SIDE,
   PICTURE_WARNING,
   pictureDrawerOf,
+  pictureOfTheMountedView,
   pictureWithinBounds,
   providePicture,
   scaleWithin,
   sizeAt,
+  svgPicture,
   vegaPicture,
 } from "../../utils/viewPictures";
 
@@ -27,6 +32,8 @@ function standInCanvases(bytesOf: (width: number, height: number) => number) {
     return {
       imageSmoothingEnabled: false,
       imageSmoothingQuality: "low",
+      fillStyle: "",
+      fillRect: () => undefined,
       drawImage: (_source: unknown, _x: number, _y: number, width: number, height: number) => {
         drawn.push([width, height]);
       },
@@ -61,6 +68,18 @@ describe("what draws each view", () => {
     takeBackSecond();
     expect(pictureDrawerOf("n1")).toBeNull();
     expect(pictureDrawerOf("n2")).toBeNull();
+  });
+
+  test("the built-in behaviors' way draws by the drawer the node's view handed over, and a node with none has drawn nothing", async () => {
+    const drawer = jest.fn(async () => ({ declined: "no-view" as const }));
+    const takeBack = providePicture("n1", drawer);
+    try {
+      expect(await pictureOfTheMountedView("n1", "towers")).toEqual({ declined: "no-view" });
+      expect(drawer).toHaveBeenCalledWith("towers");
+      expect(await pictureOfTheMountedView("n2", null)).toEqual({ declined: "not-drawn" });
+    } finally {
+      takeBack();
+    }
   });
 });
 
@@ -140,5 +159,92 @@ describe("a Vega-Lite chart's picture", () => {
   test("a chart laid out at no size has drawn nothing", async () => {
     standInCanvases(() => 1000);
     expect(await vegaPicture(viewOf(0, 0))).toEqual({ declined: "not-drawn" });
+  });
+});
+
+describe("an Autark plot's picture", () => {
+  const SVG = "http://www.w3.org/2000/svg";
+
+  /** An SVG *width* by *height* as autk-plot draws one: its size in its
+   * attributes, its marks styled inline. */
+  function plotSvg(width: number, height: number): SVGSVGElement {
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("class", "autk-plot");
+    svg.setAttribute("width", String(width));
+    svg.setAttribute("height", String(height));
+    const bar = document.createElementNS(SVG, "rect");
+    bar.setAttribute("width", "10");
+    bar.setAttribute("height", "20");
+    bar.setAttribute("style", "fill: steelblue");
+    svg.appendChild(bar);
+    return svg;
+  }
+
+  /** A plot's element (adapters/node/autkViews), holding *children*. */
+  function plotElement(...children: Element[]): HTMLElement {
+    const element = document.createElement("div");
+    for (const child of children) element.appendChild(child);
+    return element;
+  }
+
+  /** Loads an SVG's data URL as a stand-in image, keeping the markup of each:
+   * jsdom loads no image. */
+  function loader() {
+    const loaded: string[] = [];
+    const load = jest.fn(async (url: string) => {
+      expect(url.startsWith("data:image/svg+xml;charset=utf-8,")).toBe(true);
+      loaded.push(decodeURIComponent(url.slice(url.indexOf(",") + 1)));
+      return canvasOf(1, 1);
+    });
+    return { load, loaded };
+  }
+
+  test("a plot within the bounds is its SVG's markup drawn at its size", async () => {
+    const drawn = standInCanvases(() => 1000);
+    const { load, loaded } = loader();
+    const picture = await plotPicture(plotElement(plotSvg(760, 520)), load);
+    expect(picture).toEqual({ png: expect.any(Blob), width: 760, height: 520 });
+    expect(drawn).toEqual([[760, 520]]);
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0]).toMatch(/^<svg [^>]*xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+    expect(loaded[0]).toContain('width="760"');
+    expect(loaded[0]).toContain("fill: steelblue");
+  });
+
+  test("a larger plot is drawn at the scale that brings it within the side, and encoded again smaller within the bytes", async () => {
+    // A byte a pixel: 1600 × 1200 takes more than the bounds, 1120 × 840 fits.
+    const drawn = standInCanvases((width, height) => width * height);
+    const { load } = loader();
+    const picture = await plotPicture(plotElement(plotSvg(3200, 2400)), load);
+    expect(picture).toEqual({ png: expect.any(Blob), width: 1120, height: 840 });
+    expect(drawn).toEqual([[PICTURE_MAX_SIDE, 1200], [1120, 840]]);
+    expect(1120 * 840).toBeLessThanOrEqual(PICTURE_MAX_BYTES);
+  });
+
+  test("a plot drawn as HTML alone, such as a table, has no picture", async () => {
+    const { load } = loader();
+    const table = document.createElement("div");
+    table.className = "autk-registered-html";
+    expect(await plotPicture(plotElement(table), load)).toEqual({ declined: "no-picture" });
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  test("a plot whose element is gone, holds nothing yet or has no size has drawn nothing", async () => {
+    const { load } = loader();
+    expect(await plotPicture(null, load)).toEqual({ declined: "not-drawn" });
+    expect(await plotPicture(plotElement(), load)).toEqual({ declined: "not-drawn" });
+    expect(await plotPicture(plotElement(plotSvg(0, 520)), load)).toEqual({ declined: "not-drawn" });
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  test("an SVG that does not load as an image is a draw that failed, and the console says so", async () => {
+    standInCanvases(() => 1000);
+    const broken = new Error("the page could not load it");
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const picture = await svgPicture(plotSvg(760, 520), async () => {
+      throw broken;
+    });
+    expect(picture).toEqual({ declined: "draw-failed" });
+    expect(warn.mock.calls).toEqual([[`${PICTURE_WARNING} draw-failed: the 760 x 520 SVG did not load as an image:`, broken]]);
   });
 });

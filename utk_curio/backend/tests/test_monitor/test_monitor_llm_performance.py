@@ -34,8 +34,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from utk_curio.backend.app.agents.domain import pictures
 from utk_curio.backend.app.agents.infrastructure import providers, testing_provider
-from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn, ProviderConfig, ToolCall
+from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn, Picture, ProviderConfig, ToolCall
 from utk_curio.backend.app.monitor import durations
 from utk_curio.backend.app.monitor import history as monitor_history
 from utk_curio.backend.app.monitor import llm_performance
@@ -694,8 +695,9 @@ class TestEachRequestOnCuriosEndpointCountsOnce:
         assert _sums("monitor-tools-refused") == dict.fromkeys(SUMS, 0)
 
     def test_a_server_error_counts_as_failed(self, clock, timer, monkeypatch):
-        """Only a refusal (400 or 422) counts nothing: a server's error, such
-        as a 503 while the model loads, is a failed request with its time."""
+        """Only a refusal (400 or 422, or a 413 of a request that carries a
+        picture) counts nothing: a server's error, such as a 503 while the
+        model loads, is a failed request with its time."""
         config = ProviderConfig(api_key="k", api_type="anthropic", base_url="", model="monitor-unavailable",
                                 on_deployment=True)
 
@@ -713,6 +715,50 @@ class TestEachRequestOnCuriosEndpointCountsOnce:
 
         assert _sums("monitor-unavailable") == {"requests": 1, "failed": 1, "ms": 500, "firstTokenMs": 0,
                                                 "firstTokens": 0, "inputTokens": 0, "outputTokens": 0, "outputMs": 0}
+
+    @pytest.mark.parametrize("path", ["whole", "streamed"])
+    def test_a_request_with_a_picture_refused_as_too_large_counts_nothing(self, clock, timer, monkeypatch, path):
+        """An endpoint that refuses a request carrying a picture as too large
+        (413) raises PicturesRefused, and the turn asks again without its
+        pictures: the refusal counts nothing, as a 400's or a 422's does. The
+        same 413 of a request with no picture is the endpoint's error, a
+        failed request with its time."""
+        model = f"monitor-picture-{path}"
+        config = ProviderConfig(api_key="k", api_type="anthropic", base_url="", model=model, on_deployment=True)
+
+        class TooLarge(Exception):
+            status_code = 413
+
+        def refused():
+            timer.wait(0.5)
+            raise TooLarge("the request is larger than the endpoint takes")
+
+        def one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice, reply_schema):
+            refused()
+
+        def one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choice, finish):
+            # A stream refused before its first piece.
+            yield from refused()
+
+        monkeypatch.setattr(providers, "_one_turn", one_turn)
+        monkeypatch.setattr(providers, "_one_stream", one_stream)
+
+        def asked(messages: list) -> None:
+            if path == "whole":
+                providers.run_chat_turn(config, messages, 4096)
+            else:
+                list(providers.stream_chat_turn(config, messages, 4096))
+
+        seen = [{"role": "user", "content": "What does the chart show?",
+                 "pictures": [Picture(pictures.drawn_number("12"))]}]
+        with pytest.raises(providers.PicturesRefused):
+            asked(seen)
+        assert _sums(model) == dict.fromkeys(SUMS, 0)
+
+        with pytest.raises(TooLarge):
+            asked(ASKED)
+        assert _sums(model) == {"requests": 1, "failed": 1, "ms": 500, "firstTokenMs": 0, "firstTokens": 0,
+                                "inputTokens": 0, "outputTokens": 0, "outputMs": 0}
 
     def test_a_stream_its_caller_stopped_counts_what_its_provider_had_reported_and_did_not_fail(
             self, clock, timer, monkeypatch):

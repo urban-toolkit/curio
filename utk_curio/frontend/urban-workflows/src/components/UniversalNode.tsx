@@ -691,7 +691,9 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
 
       {/* Agents attached to this node render as avatars at its bottom edge,
           below the badge of an agent's selection in one of its views. */}
-      {!dashboardOn && <NodeAgentBadges nodeId={data.nodeId} selections={data.sharedSelections} />}
+      {!dashboardOn && (
+        <NodeAgentBadges nodeId={data.nodeId} selections={data.sharedSelections} behavior={descriptor.behavior} />
+      )}
     </div>
   );
 });

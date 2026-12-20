@@ -702,11 +702,11 @@ def _stored_raster(path) -> str:
 
 
 @pytest.mark.parametrize("named, uid", [("41", 2_000_041), (None, 18_777_215)], ids=["an-account", "no-account"])
-@pytest.mark.parametrize("route", ["/read", "/get", "/raster"])
+@pytest.mark.parametrize("route", ["/read", "/get", "/raster", "/raster-picture"])
 def test_a_read_runs_as_the_account_the_backend_names(two_accounts, monkeypatch, route, named, uid):
-    """``/read``, ``/get`` and ``/raster`` make their read in a process of
-    the system account of the account the backend names, and a read that
-    names none in one of no account's."""
+    """``/read``, ``/get``, ``/raster`` and ``/raster-picture`` make their
+    read in a process of the system account of the account the backend
+    names, and a read that names none in one of no account's."""
     client = _sandbox_of(two_accounts, monkeypatch)
     tif = _geotiff(os.path.join(two_accounts.shared, "cells.tif"))
     headers = {ACCOUNT_HEADER: named} if named else {}
@@ -717,7 +717,9 @@ def test_a_read_runs_as_the_account_the_backend_names(two_accounts, monkeypatch,
             "kind": "dataset.extent", "files": [{"path": tif}], "options": {"format": "geotiff"},
         }, headers=headers)
     else:
-        resp = client.get(route, query_string={"fileName": _stored_raster(tif)}, headers=headers)
+        # A raster's picture names the most cells and the longest side it draws.
+        bounds = {"maxCells": 100, "maxSide": 100} if route == "/raster-picture" else {}
+        resp = client.get(route, query_string={"fileName": _stored_raster(tif), **bounds}, headers=headers)
     status, body = resp.status_code, resp.get_data()
     resp.close()
 

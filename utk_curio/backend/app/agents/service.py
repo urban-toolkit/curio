@@ -163,7 +163,7 @@ from utk_curio.backend.app.agents.application.turns.turn_jobs import (
 )
 from utk_curio.backend.app.agents.application.view_pictures import (
     answer_of as picture_answer_of,
-    picture_png,
+    picture_kept,
     start_sweep as start_picture_sweep,
 )
 
@@ -262,6 +262,6 @@ __all__ = [
     "upload_import",
     "answer_picture",
     "picture_answer_of",
-    "picture_png",
+    "picture_kept",
     "start_picture_sweep",
 ]

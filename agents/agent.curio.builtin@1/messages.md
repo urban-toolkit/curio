@@ -212,6 +212,10 @@ the skill {name} has no file {path}; its files are: {files}
 
 {path} of the skill {name} is already in this conversation, above
 
+## skills.handed-with-a-view
+
+this chat now holds the skills of node {node_id}'s view that it did not hold, as skill.read loads them: {names}
+
 ## mint.dataset-id-required
 
 params.datasetId must be a non-empty dataset id string
@@ -2043,7 +2047,15 @@ top is {"column": a column of the view's data, "n": a whole number from 1 to {mo
 
 ## view-select.not-a-view
 
-{node} is no chart and no map: view.select selects rows in a Vega-Lite chart or an Autark view
+{node} draws no view: view.select selects rows in a node whose template declares the view it draws, such as a Vega-Lite chart or an Autark view
+
+## view-select.no-key-fields
+
+{view} takes no selection, since its template declares no field a selection of it is keyed by, so nothing changed; the rows it draws are its own output, or, for a view drawn in the browser, the output of the node that feeds it, which node.output.read reads
+
+## view-select.no-declared-field
+
+{view} names no field at {paths}, where its selection names the column that names each row, so it takes no selection and nothing changed. Tell the user to name that column there.
 
 ## view-select.spec-unreadable
 
@@ -2353,11 +2365,11 @@ this model takes no pictures, so no picture was sent. The view as its node holds
 
 ## view-picture.view-not-text
 
-params.view must be the id of one map of the node, as text; leave it out for a chart or for the node's first map
+params.view must be the id of one map or plot of the node, as text; leave it out for a chart, or for an Autark node's first map (its first plot when it draws no map)
 
 ## view-picture.not-a-view
 
-node {node_id} is no chart or map: view.picture sees a Vega-Lite chart or an Autark node's map
+node {node_id} draws no view: view.picture sees a node whose template declares a view, such as a Vega-Lite chart or an Autark node's maps and plots
 
 ## view-picture.turn-cap
 
@@ -2371,6 +2383,14 @@ no picture: the person who asked has no tab open on this dataflow to draw the vi
 
 no picture: the person who asked has no tab open on this dataflow to draw the view. These reads tell of it without a picture: {tools}
 
+## view-picture.withheld
+
+not run: no picture can be sent in this turn, since the model's server refused a request that carried one
+
+## view-picture.withheld-read-instead
+
+not run: no picture can be sent in this turn, since the model's server refused a request that carried one. These reads tell of the view without a picture: {tools}
+
 ## view-picture.no-answer
 
 no picture: no tab of the person who asked drew the view within {seconds} seconds
@@ -2383,13 +2403,17 @@ no picture: the turn was stopped while it waited for the asker's tab
 
 no picture: the view has drawn nothing yet in the asker's tab; it draws once its node runs there
 
-## view-picture.not-a-map
-
-no picture: that view of the Autark node is a plot, and only its maps are drawn as pictures
-
 ## view-picture.no-view
 
-no picture: the asker's tab shows no such view of the node; name one of its maps by its id, or leave the view out
+no picture: the asker's tab shows no such view of the node; name one of its maps or plots by its id, or leave the view out
+
+## view-picture.no-picture
+
+no picture: {behavior}, the behavior that draws node {node_id}, draws no picture of that view in the asker's tab
+
+## view-picture.no-picture-read-instead
+
+no picture: {behavior}, the behavior that draws node {node_id}, draws no picture of that view in the asker's tab. These reads tell of it without a picture: {tools}
 
 ## view-picture.draw-failed
 
@@ -2397,7 +2421,7 @@ no picture: the asker's tab could not draw the view
 
 ## view-picture.replaced
 
-[this picture was left out: a later result of this turn holds a newer picture of the same view]
+[this picture was left out: a later result of this turn holds a newer picture of the same view or the same file]
 
 ## view-picture.seen-in-an-earlier-turn
 
@@ -2662,3 +2686,236 @@ the output has more than one column {column}
 ## node-check.why-mixed
 
 {column} mixes values of several kinds
+
+## cell-file.empty
+
+no file: the cell is empty
+
+## cell-file.a-list
+
+no file: the cell holds a list, {count} long; name one of its items by its index, from 0
+
+## cell-file.not-text
+
+no file: the cell holds a number, a dictionary or another value that is no text, so it names no file
+
+## cell-file.server-path
+
+no file: the cell holds a path on the server, which is not read. Only a collection's media link, /api/datasets/<id>/media/<file id>, names a file
+
+## cell-file.data-url
+
+no file: the cell holds a picture written into it as a data: URL, which is not read
+
+## cell-file.base64
+
+no file: the cell holds base64 text, which is not read
+
+## cell-file.signed-link
+
+no file: the cell holds a signed media link, which is not read. Only a collection's media link, /api/datasets/<id>/media/<file id>, names a file
+
+## cell-file.other-api
+
+no file: the cell holds a path of Curio's that is no collection's media link, which is not read
+
+## cell-file.web-address
+
+no file: the cell holds a web address, which is not fetched
+
+## cell-file.not-a-file
+
+no file: the cell holds a media link that names no file of a collection
+
+## cell-file.two-folders
+
+no file: the cell's media link names more than one run's folder
+
+## cell-file.other-text
+
+no file: the cell's text names no file
+
+## cell-file.no-asker
+
+no file: no one is known to have asked for this turn, and a file is read only as the person who asked reads it
+
+## cell-file.not-read
+
+no file: {why}
+
+## output-picture.row-invalid
+
+row must be a whole number from 0: the position of one row of the output, as node.output.read gives each row it lists
+
+## output-picture.no-row-given
+
+row names the row whose file to see: a whole number from 0, the position node.output.read gives each row it lists
+
+## output-picture.index-invalid
+
+index must be a whole number from 0, naming one item of a cell that holds a list
+
+## output-picture.at-invalid
+
+at must be a number of seconds from 0, naming a frame of a video; leave it out for the frame its poster shows
+
+## output-picture.name-not-text
+
+column must be the name of one column of the output, as text
+
+## output-picture.part-invalid
+
+part must be a whole number from 0, naming one of the inputs a node of several hands on
+
+## output-picture.which-part
+
+node {node_id}'s output has {count} parts: name the one to see with part, from 0
+
+## output-picture.no-part
+
+node {node_id}'s output has {count} parts, counted from 0, so it has no part {part}
+
+## output-picture.browser-only
+
+no picture: node {node_id} runs only in a browser, so the server holds none of its output
+
+## output-picture.no-output
+
+no picture: node {node_id} has no output on the server yet; it has one once it runs
+
+## output-picture.not-a-table
+
+no picture: that output is no table and no raster, so it names no file
+
+## output-picture.no-row
+
+no picture: the output has {count} rows, counted from 0, so it has no row {row}
+
+## output-picture.no-column
+
+no picture: the output has no column {column}. Its columns are {columns}
+
+## output-picture.which-column
+
+no picture: row {row} names {count} files, in {columns}; name the one to see with column
+
+## output-picture.no-file
+
+no picture: no cell of row {row} holds a collection's media link; name the column whose file to see with column
+
+## output-picture.no-list
+
+no picture: the cell holds no list, so it takes no index; leave index out
+
+## output-picture.no-item
+
+no picture: the cell's list holds {count} items, counted from 0, so it has no item {index}
+
+## output-picture.too-large
+
+no picture: row {row} of the output holds more than {bytes} bytes, more than a read takes
+
+## output-picture.not-drawn
+
+no picture: {why}
+
+## output-picture.taken
+
+the server drew {what} from {whose}, {width} × {height} pixels, and the picture comes with this result
+
+## output-picture.not-sent
+
+no picture was sent: the model's server refused a request that carried a picture, so the rest of this turn sends none. The server drew {what}, {width} × {height} pixels, and the asker's chat shows it
+
+## output-picture.text-instead
+
+this model takes no pictures, so no picture was sent. What {what} says of itself:
+{details}
+
+## output-picture.withheld-read-instead
+
+not run: no picture can be sent in this turn, since the model's server refused a request that carried one. These reads tell of the output without a picture: {tools}
+
+## output-picture.a-rows-file
+
+row {row}'s file in {column}
+
+## output-picture.a-rows-item
+
+item {index} of row {row}'s {column}
+
+## output-picture.at-a-time
+
+{file}, its frame at {at} seconds
+
+## output-picture.the-raster
+
+the raster node {node_id} returned
+
+## output-picture.own-results
+
+the asker's own results
+
+## output-picture.saved-output
+
+the dataflow's saved output
+
+## output-picture.seen-in-an-earlier-turn
+
+[This turn saw a picture of a file node {node_id}'s output names. A picture stays in the turn that saw it: call node.output.picture again to see it now.]
+
+## output-rows.one-way
+
+give at most one of where, top, values and selected; with none of them, node.output.read gives the output's kind, columns and first rows
+
+## output-rows.where-invalid
+
+where is {"column": a column of the output, "op": one of =, !=, <, <=, >, >= and in, "value": a number, a text, or true or false, and for in a list of at most {most} of them}, such as {"column": "height_m", "op": ">", "value": 200}
+
+## output-rows.top-invalid
+
+top is {"column": a column of the output, "n": a whole number from 1 to {most}, "order": "largest" or "smallest", largest when left out}, such as {"column": "height_m", "n": 20}
+
+## output-rows.values-invalid
+
+values must list the values to find, at most {most} of them, each a number or a text of at most {chars} characters, such as [1142, 1207]
+
+## output-rows.values-column
+
+values are found in one column: name it with column, such as "building_id"
+
+## output-rows.selected-invalid
+
+selected must be true: it reads the rows an agent selected in one view of the node, named by view when the node has several
+
+## output-rows.name-not-text
+
+{name} must be text
+
+## output-rows.part-invalid
+
+part must be a whole number from 0, naming one of the inputs a node of several hands on
+
+## output-rows.which-part
+
+node {node_id}'s output has {count} parts: name the one to read with part, from 0
+
+## output-rows.no-part
+
+node {node_id}'s output has {count} parts, counted from 0, so it has no part {part}
+
+## output-rows.no-selection
+
+no agent has selected rows in {view}: node.read lists each view's selection by its count
+
+## output-rows.not-on-the-server
+
+the rows of {view} are not on the server: its document loads them in the browser
+
+## output-rows.refused
+
+{words}
+
+## output-rows.too-large
+
+the rows asked hold more than {bytes} bytes, more than a read takes: ask for fewer
