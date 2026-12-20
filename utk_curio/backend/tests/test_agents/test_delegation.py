@@ -1503,18 +1503,19 @@ class TestEvaluatorDelegation:
             assert r.outcome == "ok", parent
             assert r.coord == self.EV
 
-    def test_the_internal_evaluator_resolves_without_being_installed(self, client, user_and_token, tmp_curio):
-        # It runs only as a delegate, so it is never installed, and never the
-        # subject of an install proposal.
+    def test_an_evaluator_that_is_not_installed_is_a_missing_specialist(self, client, user_and_token, tmp_curio):
+        # The Evaluator is a card: a dataflow holds it as it holds the others,
+        # and one it was taken out of gets the reviewed install proposal.
         user, token = user_and_token
         key = _user_dir_key(user)
         pid = _project(client, token)
-        r = delegation.resolve(
-            key, pid, builtin.get_builtin_manifest("agent.curio.node-builder@1"),
-            "content.quality.evaluate",
-        )
-        assert r.outcome == "ok"
-        assert r.coord == self.EV
+        assert builtin.is_internal(self.EV) is False
+        for parent in ("agent.curio.node-builder@1", "agent.curio.dataflow-builder@1"):
+            r = delegation.resolve(
+                key, pid, builtin.get_builtin_manifest(parent), "content.quality.evaluate",
+            )
+            assert r.outcome == "not-installed", parent
+            assert r.coord == self.EV
 
     def test_a_card_that_is_not_installed_is_still_a_missing_specialist(self, client, user_and_token, tmp_curio):
         user, token = user_and_token

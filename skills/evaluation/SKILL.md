@@ -1,10 +1,10 @@
 ---
 name: evaluation
 description: >-
-  Use this skill to judge whether what a dataflow made answers its goal: a table, a chart, a map
-  or a dashboard. It says what to judge in each, how to quote the evidence of a finding (rows
-  read, a line of the code or the spec, a picture), which checks to state and which values to
-  try, when a picture is the evidence, and the report's shape: a verdict, findings, checks and
+  Use this skill when you judge whether what a dataflow made answers its goal: a table, a chart,
+  a map or a dashboard. It says what to judge in each, how to quote the evidence of a finding
+  (rows read, a line of the code or the spec, a picture), which checks to state and which values
+  to try, when a picture is the evidence, and the report's shape: a verdict, findings, checks and
   the values tried.
 license: MIT
 compatibility: Written for Curio's agents, their tools and node code.

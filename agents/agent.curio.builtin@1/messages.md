@@ -2125,11 +2125,11 @@ not run: a try runs as the person who asked, and this run was asked by no one
 
 ## dataflow-try.busy
 
-not run: {count} background jobs of this person's agents are running, the most at once (Solves and tries); try again once one ends
+not run: {count} of this person's Solves and tries in the background are running, the most at once; try again once one ends
 
 ## dataflow-try.guests-busy
 
-not run: this Curio's guests' agents are running {count} background jobs, the most at once; try again once one ends
+not run: this Curio's guests have {count} Solves and tries in the background running, the most at once; try again once one ends
 
 ## dataflow-try.not-now
 

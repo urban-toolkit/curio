@@ -33,9 +33,9 @@ KINDS = ("Reads", "Changes", "Proposes")
 
 #: (id, label, kind, used by), one line each, as the page's table has them.
 AGENT_TOOLS = (
-    ("dataflow.read", "Read the dataflow", "Reads", "Researcher, Node Builder, Dataset Finder, Dataflow Builder"),
-    ("node.read", "Read a node", "Reads", "Researcher, Node Builder, Dataflow Builder"),
-    ("node.runtime.read", "Read a node's last run", "Reads", "Researcher, Node Builder, Dataflow Builder"),
+    ("dataflow.read", "Read the dataflow", "Reads", "Researcher, Node Builder, Dataset Finder, Dataflow Builder, Evaluator"),
+    ("node.read", "Read a node", "Reads", "Researcher, Node Builder, Dataflow Builder, Evaluator"),
+    ("node.runtime.read", "Read a node's last run", "Reads", "Researcher, Node Builder, Dataflow Builder, Evaluator"),
     ("node.history.read", "Read a node's history", "Reads", "Node Builder, Dataflow Builder"),
     ("catalog.search", "Search the Data Catalog", "Reads", "Node Builder, Dataset Finder"),
     ("models.search", "Search the Model Catalog", "Reads", "Node Builder"),
@@ -48,7 +48,8 @@ AGENT_TOOLS = (
     ("web.fetch", "Read a web page", "Reads", "Researcher"),
     ("discovery.sources", "List the data portals", "Reads", "Dataset Finder"),
     ("discovery.search", "Search the data portals", "Reads", "Dataset Finder"),
-    ("view.picture", "See a chart or map", "Reads", "An agent you import that asks for it"),
+    ("view.picture", "See a chart or map", "Reads", "Evaluator"),
+    ("dataflow.try", "Try other values", "Reads", "Evaluator"),
     ("node.content.write", "Write a node's content", "Changes", "Node Builder"),
     ("node.settings.write", "Change a node's settings", "Changes", "Node Builder, Dataflow Builder"),
     ("node.create", "Add a node", "Changes", "Researcher, Node Builder, Dataflow Builder"),

@@ -50,9 +50,14 @@ _TOOLS = {
         "Search the Data Catalog", "List the data portals", "Search the data portals",
         "Read the dataflow", "Propose a download", "Propose adding a dataset",
     ],
+    # Every tool it holds reads: its tries keep nothing.
+    "agent.curio.generated-content-evaluator": [
+        "Read a node", "Read a node's last run", "Read the dataflow", "See a chart or map",
+        "Try other values",
+    ],
 }
 
-#: Each card's modes as the docs' four-agent table words them: the label, its
+#: Each card's modes as the docs' agents table words them: the label, its
 #: capability ids, the prompt the mode runs, and who asks for it.
 _MODES = {
     "agent.curio.researcher": [
@@ -78,6 +83,11 @@ _MODES = {
     "agent.curio.dataset-finder": [
         ("Find datasets", ["dataset.discover"],
          "prompts/discovery_instruction.md", ["Node Builder", "Dataflow Builder", "Solve"]),
+    ],
+    # The builders' check of the code they write, in a prompt of its own.
+    "agent.curio.generated-content-evaluator": [
+        ("Check generated node content against its goal", ["content.quality.evaluate"],
+         "prompts/evaluate_generated_content_prompt.md", ["Node Builder", "Dataflow Builder"]),
     ],
 }
 
@@ -106,6 +116,11 @@ _PROMPT_RUNS = {
     "agent.curio.dataset-finder": [
         ("prompts/default_preamble.md", ["every call"]),
         ("prompts/discovery_instruction.md", ["a message you type", "Find datasets"]),
+    ],
+    "agent.curio.generated-content-evaluator": [
+        ("prompts/default_preamble.md", ["every call"]),
+        ("prompts/evaluator_instruction.md", ["a message you type"]),
+        ("prompts/evaluate_generated_content_prompt.md", ["Check generated node content against its goal"]),
     ],
 }
 

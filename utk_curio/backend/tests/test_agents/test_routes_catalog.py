@@ -110,8 +110,8 @@ class TestGlobalCatalog:
         resp = client.get("/api/agents/catalog", headers=_auth(token))
         assert resp.status_code == 200
         agents = resp.get_json()["agents"]
-        # The four catalog cards; the internal built-ins run only as delegates.
-        assert len(agents) == 4
+        # The five catalog cards; the internal built-ins run only as delegates.
+        assert len(agents) == 5
         assert all(a["scope"] == "browse" and a["provenance"]["trust"] == "built-in" for a in agents)
         assert all(a["inCatalog"] is True for a in agents)
         ids = {a["id"] for a in agents}

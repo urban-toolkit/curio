@@ -9,7 +9,8 @@ are built as a dashboard viewer's run builds them (``runs/viewer.py``'s
 runtime journal, keeps or installs an output, and they run as the person who
 asked: their account, sign-in and saved keys, and the datasets their runs
 may read, in a session of its own (``common/kept_sessions.py``). The values
-are laid over a copy of the dataflow (``viewer._with_values``); the nodes
+are laid over a copy of the dataflow as it is now (``dataflow_docs.read``,
+``viewer._with_values``); the nodes
 they do not reach (``viewer._reached``) hand on the outputs the asker's
 canvas shows them (:func:`_shown`), and the rest run.
 
@@ -41,8 +42,8 @@ from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import upstream_schema
 from utk_curio.backend.app.agents.infrastructure import agent_jobs
+from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.common import job_registry
-from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.app.projects import visitor_copies
 
 log = logging.getLogger(__name__)
@@ -429,7 +430,9 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
     asker = loop_ctx.get("asker") or agents_askers.person()
     if asker is None or getattr(asker, "id", None) is None:
         return _not_run(agent_text.message("dataflow-try.no-asker"))
-    spec = projects_storage.read_spec(user_key, project_id)
+    # The dataflow as it is now, its open doc's over the file, as a run on
+    # the server and the agent's reads of it read it.
+    spec = dataflow_docs.read(user_key, project_id)
     if spec is None:
         return "error", agent_text.message("mint.no-saved-spec")
     problems = _problems(spec, named, values)
