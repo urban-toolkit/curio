@@ -78,10 +78,23 @@ export function roleIn(
   return users.find((user) => user.participant_id === participantId)?.role ?? null;
 }
 
-/** What an agent's lock says it writes into its node. */
-export type AgentWrites = "code" | "spec" | "widgets" | "settings";
+/** What an agent's lock or awareness says it writes into its node: its code,
+ *  its spec, its widgets' values or its settings, its pin and tile on the
+ *  dashboard (`pins`), or a selection in one of its views (`selection`),
+ *  which takes no lock, as a click takes none (`agent_peers.WRITES`). */
+export type AgentWrites = "code" | "spec" | "widgets" | "settings" | "pins" | "selection";
 
-const AGENT_WRITES: ReadonlySet<string> = new Set<AgentWrites>(["code", "spec", "widgets", "settings"]);
+const AGENT_WRITES: ReadonlySet<string> = new Set<AgentWrites>([
+  "code", "spec", "widgets", "settings", "pins", "selection",
+]);
+
+/** The words before an agent's name on its chip over a node, by what it
+ *  writes there: "Selecting: View Analyst (asked by Ana)". */
+export function agentChipVerb(writes: AgentWrites | null): string {
+  if (writes === "selection") return "Selecting";
+  if (writes === "pins") return "Pinning";
+  return "Editing";
+}
 
 /** An agent at work on a node, as its lock or its awareness names it. */
 export interface AgentHold {

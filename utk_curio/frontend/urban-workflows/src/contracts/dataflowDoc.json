@@ -67,7 +67,20 @@
     "dataPool": "dataPool",
     "widgets": "@widgets",
     "copiedFrom": "copiedFrom",
-    "selections": "selections"
+    "selections": "selections",
+    "sharedSelections": "@sharedSelections"
+  },
+  "sharedSelection": {
+    "view": "@key",
+    "field": "@whole",
+    "values": "@whole",
+    "layer": "@whole",
+    "agent": "@whole",
+    "coord": "@whole",
+    "attachmentId": "@whole",
+    "changeId": "@whole",
+    "asker": "@whole",
+    "at": "@whole"
   },
   "widget": {
     "name": "@key",

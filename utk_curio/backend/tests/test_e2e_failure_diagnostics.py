@@ -11,7 +11,7 @@ import types
 import pytest
 
 from utk_curio.backend.tests.test_frontend import diagnostics
-from utk_curio.backend.tests.test_frontend.utils import images
+from utk_curio.backend.tests.test_frontend.utils import db_stubs, images
 
 
 class _Tracing:
@@ -37,21 +37,28 @@ class _Tracing:
 class _Page:
     url = "http://localhost:8080/dataflow/abc"
 
-    def __init__(self, *, nodes=(), log=None, screenshot_error=None, closed=False):
+    def __init__(self, *, nodes=(), log=None, screenshot_error=None, closed=False, url=None):
         self.context = types.SimpleNamespace(tracing=_Tracing())
         self._nodes = list(nodes)
         self._screenshot_error = screenshot_error
         self._closed = closed
         self.evaluated = False
+        self.shot = False
+        if url is not None:
+            self.url = url
         if log is not None:
             self._curio_browser_log = log
 
     def is_closed(self):
         return self._closed
 
+    def on(self, _event, _handler):
+        pass
+
     def screenshot(self, path, full_page, timeout):
         if self._screenshot_error:
             raise self._screenshot_error
+        self.shot = True
         with open(path, "wb") as handle:
             handle.write(b"\x89PNG")
 
@@ -69,6 +76,7 @@ def _item(nodeid="tests/test_frontend/test_workflows.py::T::test_node_execution[
 def failure_root(tmp_path, monkeypatch):
     monkeypatch.setenv(diagnostics.DIR_ENV, str(tmp_path))
     monkeypatch.delenv(diagnostics.TRACE_ENV, raising=False)
+    monkeypatch.setattr(diagnostics, "_signed_in", [], raising=False)
     return tmp_path
 
 
@@ -114,6 +122,76 @@ def test_the_workflow_page_is_preferred_and_closed_pages_are_skipped():
     assert diagnostics.page_for(_item(workflow_page=workflow_page, page=page)) is workflow_page
     assert diagnostics.page_for(_item(workflow_page=_Page(closed=True), page=page)) is page
     assert diagnostics.page_for(_item()) is None
+
+
+def _sign_in(monkeypatch, *pages):
+    """Sign someone in on each page as a test does, through stub_db_login, with
+    stand-ins for its HTTP half and the cookie."""
+    monkeypatch.setattr(db_stubs, "stub_db_user", lambda *_args, **_kwargs: {"token": "t"})
+    monkeypatch.setattr(db_stubs, "install_session_cookie", lambda *_args, **_kwargs: None)
+    for page in pages:
+        db_stubs.stub_db_login(page, "http://localhost:8080", "http://localhost:5002",
+                               username="ana", name="Ana")
+
+
+def test_a_test_with_a_window_for_each_person_shows_the_first_it_signed_in(monkeypatch):
+    """The View Analyst's shared-room tests open a window for Ana and one for
+    Bob. Their failure screenshot was the ``page`` fixture's, which they never
+    use: a blank page under the failed test on the CI report."""
+    blank = _Page(url="about:blank")
+    ana, bob = _Page(nodes=[DATA]), _Page(nodes=[POOL])
+    _sign_in(monkeypatch, ana, bob)
+
+    written = diagnostics.finish(_item(page=blank), failed=True)
+
+    assert (ana.shot, bob.shot, blank.shot) == (True, False, False)
+    with open(next(p for p in written if p.endswith("nodes.txt"))) as handle:
+        assert "whatif-data" in handle.read()
+
+
+def test_a_window_the_test_opened_shows_when_it_signed_no_one_in():
+    blank, opened = _Page(url="about:blank"), _Page(nodes=[DATA])
+    browser = types.SimpleNamespace(contexts=[
+        types.SimpleNamespace(pages=[blank]),
+        types.SimpleNamespace(pages=[_Page(url="about:blank"), _Page(closed=True), opened]),
+    ])
+
+    diagnostics.finish(_item(page=blank, browser=browser), failed=True)
+
+    assert (opened.shot, blank.shot) == (True, False)
+
+
+def test_the_tests_own_page_still_shows_once_it_left_about_blank(monkeypatch):
+    page, ana = _Page(), _Page()
+    _sign_in(monkeypatch, ana)
+
+    diagnostics.finish(_item(page=page), failed=True)
+
+    assert (page.shot, ana.shot) == (True, False)
+
+
+def test_the_pages_a_test_signed_in_are_forgotten_at_its_end(monkeypatch):
+    ana = _Page()
+    _sign_in(monkeypatch, ana)
+    diagnostics.finish(_item(page=_Page()), failed=False)
+
+    blank = _Page(url="about:blank")
+    diagnostics.finish(_item(page=blank), failed=True)
+
+    assert (blank.shot, ana.shot) == (True, False)
+
+
+def test_a_page_signed_in_leaves_its_browser_log(monkeypatch):
+    blank, ana = _Page(url="about:blank"), _Page()
+    said = {}
+    ana.on = lambda event, handler: said.setdefault(event, handler)
+    _sign_in(monkeypatch, ana)
+    said["console"](types.SimpleNamespace(type="error", text="boom", location={}))
+
+    written = diagnostics.finish(_item(page=blank), failed=True)
+
+    with open(next(p for p in written if p.endswith("browser-log.txt"))) as handle:
+        assert "boom" in handle.read()
 
 
 def test_a_hung_page_skips_the_node_query():

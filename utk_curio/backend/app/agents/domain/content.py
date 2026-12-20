@@ -288,8 +288,18 @@ _CONTENT_PARAM_REST_MAX_BYTES = TAIL_MAX_BYTES
 _NOTES_PARAM_TOOLS = frozenset({"package.install"})
 _NOTES_PARAM_MAX_BYTES = MAX_NOTES * _NOTE_MAX_BYTES
 
+#: The tools whose params carry lists of key values, each named by its path in
+#: the params: view.select's values, and its where's value, the list an in
+#: compares with. The lists get a budget of their own, the tail's largest, so
+#: a selection reaches the tool's own cap on how many values it holds, whose
+#: refusal names the count; the params beside them keep the classic cap, so a
+#: padded view, layer or column cannot ride it.
+_VALUES_PARAM_PATHS = {"view.select": (("values",), ("where", "value"))}
+_VALUES_PARAM_MAX_BYTES = PLAN_TAIL_MAX_BYTES
+
 #: The tools whose TAIL may exceed TAIL_MAX_BYTES (both gates in parse_parts).
-_BIG_TAIL_TOOLS = frozenset(_TOOL_PARAM_BUDGETS) | frozenset(_CONTENT_PARAM_PATHS) | _NOTES_PARAM_TOOLS
+_BIG_TAIL_TOOLS = (frozenset(_TOOL_PARAM_BUDGETS) | frozenset(_CONTENT_PARAM_PATHS) | _NOTES_PARAM_TOOLS
+                   | frozenset(_VALUES_PARAM_PATHS))
 
 
 def _pop_content_field(params: dict, path: tuple[str, ...]) -> tuple[str | None, dict]:
@@ -304,25 +314,34 @@ def _pop_content_field(params: dict, path: tuple[str, ...]) -> tuple[str | None,
     mint's own "must be a non-empty string" refusal still fires and small
     malformed payloads behave exactly as before.
     """
-    cursor: object = params
-    for key in path[:-1]:
-        if not isinstance(cursor, dict):
-            return None, params
-        cursor = cursor.get(key)
-    if not isinstance(cursor, dict):
-        return None, params
-    value = cursor.get(path[-1])
+    value = _field_at(params, path)
     content_text = value if isinstance(value, str) else document_text(value)
     if content_text is None:
         return None, params
-    # Shallow copies down the path — the caller's params are never mutated.
+    return content_text, _without(params, path)
+
+
+def _field_at(params: dict, path: tuple[str, ...]) -> object:
+    """The value at *path* in *params*, or ``None`` where a step of it is no
+    object."""
+    cursor: object = params
+    for key in path[:-1]:
+        if not isinstance(cursor, dict):
+            return None
+        cursor = cursor.get(key)
+    return cursor.get(path[-1]) if isinstance(cursor, dict) else None
+
+
+def _without(params: dict, path: tuple[str, ...]) -> dict:
+    """*params* without the field at *path*, which :func:`_field_at` found:
+    shallow copies down the path, so the caller's params are never mutated."""
     rest = dict(params)
     branch = rest
     for key in path[:-1]:
         branch[key] = dict(branch[key])
         branch = branch[key]
     branch.pop(path[-1], None)
-    return content_text, rest
+    return rest
 
 
 def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
@@ -381,6 +400,31 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
         if rest_bytes > _TOOL_PARAMS_MAX_BYTES:
             errors.append(agent_text.message(
                 "request.params-beside-notes-too-big", rest_bytes=rest_bytes, max_bytes=_TOOL_PARAMS_MAX_BYTES,
+            ))
+    elif tool in _VALUES_PARAM_PATHS:
+        # Each list is lifted only when it is a list, as the notes are, so a
+        # wrong-typed one stays in the rest, for the tool's own refusal.
+        paths = _VALUES_PARAM_PATHS[tool]
+        rest, lists = params, []
+        for path in paths:
+            listed = _field_at(rest, path)
+            if isinstance(listed, list):
+                lists.append(listed)
+                rest = _without(rest, path)
+        try:
+            values_bytes = sum(len(json.dumps(listed).encode("utf-8")) for listed in lists)
+            rest_bytes = len(json.dumps(rest).encode("utf-8"))
+        except (TypeError, ValueError) as exc:
+            return None, [agent_text.message("request.params-not-json", exc=exc)]
+        named = " and ".join("params." + ".".join(path) for path in paths)
+        if values_bytes > _VALUES_PARAM_MAX_BYTES:
+            errors.append(agent_text.message(
+                "request.values-too-big", lists=named, values_bytes=values_bytes, max_bytes=_VALUES_PARAM_MAX_BYTES,
+            ))
+        if rest_bytes > _TOOL_PARAMS_MAX_BYTES:
+            errors.append(agent_text.message(
+                "request.params-beside-values-too-big", lists=named, rest_bytes=rest_bytes,
+                max_bytes=_TOOL_PARAMS_MAX_BYTES,
             ))
     else:
         budget = _TOOL_PARAM_BUDGETS.get(tool, _TOOL_PARAMS_MAX_BYTES)

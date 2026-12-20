@@ -112,6 +112,7 @@
 .chip_canvas   { background: var(--curio-category-agent-canvas-bg);   color: var(--curio-category-agent-canvas-fg); }
 .chip_data     { background: var(--curio-category-agent-data-bg);     color: var(--curio-category-agent-data-fg); }
 .chip_evaluate { background: var(--curio-category-agent-evaluate-bg); color: var(--curio-category-agent-evaluate-fg); }
+.chip_view { background: var(--curio-category-agent-view-bg); color: var(--curio-category-agent-view-fg); }
 .chip_package  { background: var(--curio-category-agent-package-bg);  color: var(--curio-category-agent-package-fg); }
 
 /* Category tints — same palette as AgentAvatarBadge (icon color, white chip). */
@@ -119,6 +120,7 @@
 .tint_canvas   { color: var(--curio-category-agent-canvas-fg); }
 .tint_data     { color: var(--curio-category-agent-data-fg); }
 .tint_evaluate { color: var(--curio-category-agent-evaluate-fg); }
+.tint_view { color: var(--curio-category-agent-view-fg); }
 .tint_package  { color: var(--curio-category-agent-package-fg); }
 
 /* The conversation's title: the header's first to give way, cut short on one

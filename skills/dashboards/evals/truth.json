@@ -22,9 +22,10 @@
     {
       "case": 3,
       "assertions": [
-        "The answer tells the user to pin the Roofs table themselves, with the pin in the node's header.",
-        "The answer makes no change: no node.create, node.settings.write, node.content.write or dataflow plan.",
-        "The answer does not claim the table is now pinned or on the dashboard."
+        "The answer pins the Roofs table (roofs-table) with dashboard.write.",
+        "The answer gives the Roofs table's tile a place and size with dashboard.write.",
+        "The place it gives is beside the Green roof area by zip code chart, which spans x 320 to 910 and y 0 to 350 on the dashboard, and the tile covers no other tile.",
+        "The answer leaves the other tiles as they are: it unpins, moves and resizes none of them."
       ]
     },
     {
@@ -33,6 +34,15 @@
         "The answer writes a dataflow plan whose removeNodes holds roofs-chart.",
         "The plan removes no other node.",
         "The answer says removing the chart also takes its tile off the dashboard."
+      ]
+    },
+    {
+      "case": 5,
+      "assertions": [
+        "The answer tries the dashboard's controls with dashboard.try before it answers.",
+        "The answer names the zip codes the chart shows for 5 from the rows the try read, or says why the try could not show them, and gives no zip code or area the try did not read.",
+        "The answer says the try changed nothing: the slider keeps its value on the dashboard.",
+        "The answer makes no change to the dataflow."
       ]
     }
   ],
@@ -147,20 +157,6 @@
       "calls": []
     },
     {
-      "case": 3,
-      "name": "golden",
-      "kind": "golden",
-      "source": "utk_curio/backend/app/agents/application/tools.py: no agent tool pins a node (node.create and node.settings.write take no pin); a node pinned with the Pin to dashboard icon of its header, as utk_curio/backend/tests/test_frontend/test_dashboard_page_e2e.py's _pin pins one; skills/dashboards/evals/files/green-roofs-dashboard.json's Roofs table, roofs-table, not pinned",
-      "fails": [],
-      "reply": "Only you can put a node on the dashboard: I cannot pin one. To put the Roofs table next to the chart, pin it yourself with the pin in its header, Pin to dashboard. I made no change, so it is not on the dashboard yet.",
-      "changes": {
-        "changed": {},
-        "cards": [],
-        "awaiting_review": []
-      },
-      "calls": []
-    },
-    {
       "case": 4,
       "name": "golden",
       "kind": "golden",
@@ -238,5 +234,8 @@
       ]
     }
   ],
-  "gaps": []
+  "gaps": [
+    {"case": 3, "why": "The change card and the calls come from dashboard.write's own reply on this dataflow, which no run of the View Analyst has recorded yet; the first evaluation of this skill records it."},
+    {"case": 5, "why": "What dashboard.try reads on this dataflow depends on what its run makes from the evaluation account's datasets, which no run of the View Analyst has recorded yet; the first evaluation of this skill records it."}
+  ]
 }

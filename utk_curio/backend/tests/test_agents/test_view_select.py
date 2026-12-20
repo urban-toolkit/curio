@@ -1,0 +1,676 @@
+"""``view.select``: the View Analyst selects rows in a chart or a map, for everyone in the dataflow.
+
+alice owns a dataflow, a Python node feeding a chart of building heights,
+whose point selection names its rows by ``building_id``, beside a chart that
+selects by position and a map that loads its own parks; she invited bob to
+edit it. Each selection lands at once as the agent's change asked by its
+asker, in the node's ``metadata.sharedSelections``, and its Undo puts back
+what the view held before. While it lands, the agent's state in the room
+names the view's node, writing a selection, and it takes no lock.
+
+``where`` and ``top`` pick from the asker's own results only when alice can
+read every dataset they read, else from the saved output, and say which and
+why; with neither, nothing changes. ``values`` are checked against the same
+data, at most 10,000 in all. A column's name and a value are never SQL. A
+view whose data only the browser holds takes alice's values, not counted,
+and refuses bob's agent, saying why. node.read and dataflow.read tell a
+selection by its count, never its values, and so does view.picture to a
+model that takes no pictures, which gets the view as node.read gives it.
+
+The sandbox is a fake, as in ``test_node_output_read.py``, but for its
+answer to a match, which the sandbox's own read makes
+(``sandbox/reads/matches.py``) on a table each output name stands for. New
+names are imported inside each test, so the module imports on a checkout
+without them and each test fails on its own.
+"""
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests.test_agents.test_editors_drive_agents import _account, _Script
+from utk_curio.backend.tests.test_agents.test_node_output_read import _content, _play, _record_as_saved, _Reply
+
+VA = "agent.curio.view-analyst@1"
+CODE = "curio.builtin/python-computation"
+CHART = "curio.builtin/vis-vega"
+AUTARK = "curio.builtin/autk-grammar"
+BOB_TOKEN = "bob-token-for-view-selects"
+#: The chart's spec: a point selection over the column that names each row.
+HEIGHTS = {"mark": "bar", "params": [{"name": "pick", "select": {"type": "point", "fields": ["building_id"]}}],
+           "encoding": {"x": {"field": "building_id"}, "y": {"field": "height_m"}}}
+#: A chart whose point selection names no fields, so it selects by position.
+BY_POSITION = {"mark": "bar", "params": [{"name": "pick", "select": "point"}]}
+#: A map that loads its parks itself, so only the browser holds its rows.
+PARKS = {"data": [{"name": "parks"}], "map": {"layerRefs": [{"dataRef": "parks", "selectFields": ["park_id"]}]}}
+
+
+class _Refusal(_Reply):
+    ok = False
+
+    def __init__(self, status, payload):
+        super().__init__(payload)
+        self.status_code = status
+
+
+def _buildings(ids, tall) -> "object":
+    """A table of buildings: those of *tall* 250 m high, the rest 150 m; the
+    seventh is named ``1 OR 1=1``."""
+    import pandas as pd
+
+    ids = list(ids)
+    return pd.DataFrame({"building_id": ids, "height_m": [250.0 if i in tall else 150.0 for i in ids],
+                         "name": ["1 OR 1=1" if i == 7 else f"b{i}" for i in ids]})
+
+
+#: The saved output: 30 buildings, the 21 from 10 on over 200 m.
+SAVED = range(1, 31), range(10, 31)
+#: bob's own result: 26 buildings, 17 of the saved output's 21 tall ones
+#: among them, of which only 7 are tall in his.
+BOBS = range(1, 27), range(20, 27)
+
+
+@pytest.fixture()
+def sandbox(monkeypatch, tmp_path):
+    """A play answers an artifact of its own, named after its node and its
+    turn. A match answers what the sandbox's own read finds on the table
+    ``frames`` holds for its output name, or what ``answers`` holds for it, or
+    not found; each is noted in ``matches``."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.app.projects import output_reads
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.sandbox.reads import ReadRefused, matches
+
+    monkeypatch.setattr(config, "CURIO_DEFAULT_SAVE_NODE_OUTPUT", False)
+    state = {"made": {}, "plays": 0, "frames": {}, "answers": {}, "matches": []}
+
+    def run(method, path, **kwargs):
+        body = json.loads(kwargs["data"])
+        node = body["code"].split("# node ", 1)[1].split("\n", 1)[0]
+        state["plays"] += 1
+        made = f"art-{node}-{state['plays']}"
+        state["made"][body["session_id"]] = made
+        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
+
+    def sessions(method, path, **kwargs):
+        named = json.loads(kwargs["data"])["sessionIds"]
+        if path.endswith("/describe"):
+            return _Reply({"sessions": {s: {"bytes": 10, "ids": [state["made"].get(s, "")]} for s in named}})
+        return _Reply({"forgotten": len(named)})
+
+    def read(method, path, *, label, timeout, **kwargs):
+        params = dict(kwargs.get("params") or {})
+        name = params.get("fileName")
+        if path != "/output-match":
+            return _Reply({"dataType": "dataframe", "data": {"made": [name]}, "totalRows": 1})
+        match = kwargs["json"]["match"]
+        state["matches"].append({"name": name, "match": match, "account": kwargs.get("account")})
+        if name in state["answers"]:
+            return _Reply(state["answers"][name])
+        if name not in state["frames"]:
+            return _Refusal(404, {"error": "not-found", "message": "", "fileName": name})
+        try:
+            return _Reply(matches.matched(state["frames"][name], match, str(tmp_path)))
+        except ReadRefused as refused:
+            return _Refusal(refused.status, {"error": refused.code, "message": str(refused), "meta": refused.meta,
+                                             "fileName": name})
+
+    monkeypatch.setattr(node_exec, "sandbox_request", run)
+    monkeypatch.setattr(kept, "sandbox_request", sessions)
+    monkeypatch.setattr(output_reads, "sandbox_request", read)
+    return state
+
+
+def _nodes() -> list:
+    return [
+        {"id": "heights", "type": CODE, "content": _content("heights"), "title": "Heights"},
+        {"id": "chart", "type": CHART, "content": json.dumps(HEIGHTS), "title": "Building heights"},
+        {"id": "position", "type": CHART, "content": json.dumps(BY_POSITION), "title": "By position"},
+        {"id": "parks", "type": AUTARK, "content": json.dumps(PARKS), "title": "Parks map"},
+    ]
+
+
+@pytest.fixture()
+def flow(client, db, user_and_token, tmp_curio, sandbox):
+    """alice's dataflow, its View Analyst on the canvas, and bob invited to edit it."""
+    from utk_curio.backend.app.projects import access
+
+    alice, token = user_and_token
+    bob = _account(db, "bob", "Bob", BOB_TOKEN)
+    edges = [{"id": f"heights-{to}", "source": "heights", "target": to, "targetHandle": "in"}
+             for to in ("chart", "position")]
+    created = client.post("/api/projects", headers=_auth(token), json={
+        "name": "Loop", "spec": {"dataflow": {"nodes": _nodes(), "edges": edges, "packages": []}}, "outputs": [],
+    })
+    assert created.status_code == 201, created.get_data(as_text=True)
+    pid = created.get_json()["id"]
+    installed = client.post(f"/api/agents/projects/{pid}/install", json={"coord": VA}, headers=_auth(token))
+    assert installed.status_code == 201, installed.get_data(as_text=True)
+    attached = client.post(f"/api/agents/projects/{pid}/attachments",
+                           json={"coord": VA, "target": {"kind": "canvas"}}, headers=_auth(token))
+    assert attached.status_code in (200, 201), attached.get_data(as_text=True)
+    access.add_editor(alice, pid, "bob")
+    return SimpleNamespace(pid=pid, att=attached.get_json()["attachmentId"], key=str(alice.id),
+                           alice=alice, token=token, bob=bob, sandbox=sandbox)
+
+
+@pytest.fixture()
+def script(monkeypatch):
+    replies = _Script()
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", replies)
+    return replies
+
+
+def _ask(client, flow, token, script, params, message="Select the tall buildings.") -> dict:
+    """One turn of the View Analyst, asked by *token*'s account, whose model
+    calls view.select with *params*, then answers."""
+    call = "```curio.v1\n" + json.dumps({"toolRequest": {"tool": "view.select", "params": params}}) + "\n```"
+    # The script answers by how many calls it holds: each turn starts from none.
+    script.calls.clear()
+    script.replies[:] = [call, "Done."]
+    ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/run",
+                      json={"message": message}, headers=_auth(token))
+    assert ran.status_code == 200, ran.get_data(as_text=True)
+    return ran.get_json()
+
+
+def _said(script) -> str:
+    """What view.select answered the model."""
+    _config, messages = script.calls[-1]
+    said = [m["content"] for m in messages if m.get("role") == "user"
+            and (m.get("content") or "").startswith("[tool result] view.select:")]
+    assert len(said) == 1, said
+    return said[0]
+
+
+def _card(body) -> dict:
+    [card] = [part for part in body["content"] if part["type"] == "change"]
+    return card
+
+
+def _refused(body, script) -> str:
+    assert [part for part in body["content"] if part["type"] == "change"] == []
+    said = _said(script)
+    assert said.startswith("[tool result] view.select: refused"), said
+    return said
+
+
+def _held(flow, node_id="chart") -> dict:
+    """The agents' selections *node_id* holds now, by view."""
+    from utk_curio.backend.app.collaboration import dataflow_docs, shared_selections
+
+    nodes = dataflow_docs.live(flow.key, flow.pid)["dataflow"]["nodes"]
+    return shared_selections.entries(next(n for n in nodes if n["id"] == node_id).get("metadata"))
+
+
+def _undo(client, flow, token, change_id):
+    return client.post(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/changes/{change_id}/undo",
+                       headers=_auth(token))
+
+
+def _message(message_id, **named) -> str:
+    from utk_curio.backend.app.agents.domain import agent_text
+
+    return agent_text.message(message_id, **named)
+
+
+def _alices_result(client, flow) -> str:
+    """alice's play of the heights node, her own result, as the saved output's table."""
+    name = _play(client, flow.token, flow.pid, "heights")
+    flow.sandbox["frames"][name] = _buildings(*SAVED)
+    return name
+
+
+def _bobs_result(client, db, flow, reads=None) -> str:
+    """bob's play of the heights node, his own result; with *reads*, his run
+    on the server that made it, which records what it read."""
+    from utk_curio.backend.app.runs.models import DataflowRun, DataflowRunStep
+
+    name = _play(client, BOB_TOKEN, flow.pid, "heights")
+    flow.sandbox["frames"][name] = _buildings(*BOBS)
+    if reads is not None:
+        run = DataflowRun(project_id=flow.pid, user_id=flow.bob.id, trigger="manual", status="succeeded")
+        db.session.add(run)
+        db.session.flush()
+        db.session.add(DataflowRunStep(run_id=run.id, node_id="heights", output_path=name, status="succeeded",
+                                       reads=json.dumps({"datasets": reads, "collections": []})))
+        db.session.commit()
+    return name
+
+
+def _saved(flow, name="art-saved") -> str:
+    """The dataflow's saved output of the heights node."""
+    _record_as_saved(flow.key, flow.pid, {"heights": name})
+    flow.sandbox["frames"][name] = _buildings(*SAVED)
+    return name
+
+
+def test_the_owners_where_top_and_values_select_key_values_of_her_own_results(client, flow, script):
+    from utk_curio.backend.app.projects import output_reads
+
+    mine = _alices_result(client, flow)
+
+    body = _ask(client, flow, flow.token, script, {"nodeId": "chart", "where": {"column": "height_m", "op": ">",
+                                                                               "value": 200}})
+
+    card = _card(body)
+    assert {key: card[key] for key in ("type", "kind", "tool", "nodeId", "view", "field", "count", "source",
+                                       "status", "summary")} == {
+        "type": "change", "kind": "selection", "tool": "view.select", "nodeId": "chart", "view": "*",
+        "field": "building_id", "count": 21, "source": "own", "status": "applied",
+        "summary": _message("view-select.summary", count="21", view="Building heights")}
+    own = _message("view-select.source-own", name="Alice")
+    assert card["lines"] == [
+        _message("view-select.picked-where", condition="height_m > 200", source=own, field="building_id",
+                 values=_message("view-select.and-more", values="10, 11, 12", more="18")),
+        _message("view-select.why-owner", name="Alice"),
+        _message("view-select.shown-all", name="Alice", count="21"),
+        _message("view-select.tags-stay", name="Alice"),
+    ]
+    assert _said(script).startswith("[tool result] view.select: applied"), _said(script)
+    entry = _held(flow)["*"]
+    assert entry["field"] == "building_id" and entry["values"] == list(range(10, 31))
+    assert (entry["agent"], entry["coord"], entry["attachmentId"], entry["changeId"]) == (
+        "View Analyst", VA, flow.att, card["changeId"])
+    assert entry["asker"] == {"account": str(flow.alice.id), "name": "Alice"} and entry["at"].endswith("Z")
+    assert [entry["canvas"] for entry in body["changes"]] == [
+        {"kind": "node-selection-applied", "nodeId": "chart", "view": "*", "changeId": card["changeId"]}]
+    [match] = flow.sandbox["matches"]
+    assert match == {"name": mine, "match": {"field": "building_id", "where": {"column": "height_m", "op": ">",
+                                                                               "value": 200}},
+                     "account": output_reads.reader_account(flow.alice, flow.pid)}
+
+    _ask(client, flow, flow.token, script, {"nodeId": "chart", "top": {"column": "height_m", "n": 3}})
+    assert _held(flow)["*"]["values"] == [10, 11, 12]
+
+    _ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [3, "4", 4]})
+    # Each as the key column holds it, once.
+    assert _held(flow)["*"]["values"] == [3, 4]
+
+
+def test_an_editors_selection_lands_as_the_agents_change_named_after_him_and_his_undo_takes_it_off(
+    client, flow, script,
+):
+    from utk_curio.backend.app.collaboration import history
+
+    _saved(flow)
+
+    card = _card(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "chart", "where": {"column": "height_m",
+                                                                                    "op": ">=", "value": 250}}))
+
+    assert (card["source"], card["count"]) == ("saved", 21)
+    assert card["lines"][1:3] == [_message("view-select.why-no-own", name="Bob"),
+                                  _message("view-select.shown-all", name="Bob", count="21")]
+    assert _held(flow)["*"]["asker"] == {"account": str(flow.bob.id), "name": "Bob"}
+    newest = history.points(flow.key, flow.pid)[-1]
+    assert (newest["kind"], newest["by"]) == ("agent", {"kind": "agent", "account": str(flow.bob.id), "agent": VA})
+    versions = client.get(f"/api/projects/{flow.pid}/history", headers=_auth(BOB_TOKEN)).get_json()["versions"]
+    assert versions[-1]["what"] == "View Analyst, asked by Bob"
+
+    undone = _undo(client, flow, BOB_TOKEN, card["changeId"])
+
+    assert undone.status_code == 200, undone.get_data(as_text=True)
+    assert undone.get_json()["status"] == "undone"
+    assert undone.get_json()["canvas"] == [
+        {"kind": "node-selection-applied", "nodeId": "chart", "view": "*", "changeId": card["changeId"]}]
+    assert _held(flow) == {}
+    newest = history.points(flow.key, flow.pid)[-1]
+    assert (newest["kind"], newest["what"], newest["by"]) == (
+        "edit", "Undid View Analyst's change", {"kind": "person", "account": str(flow.bob.id), "name": "Bob"})
+
+
+def test_an_undo_of_a_selection_that_replaced_another_puts_the_earlier_one_back(client, flow, script):
+    _alices_result(client, flow)
+    _saved(flow)
+    first = _card(_ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [1, 2]}))
+    earlier = _held(flow)["*"]
+
+    second = _card(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "chart", "top": {"column": "height_m", "n": 5}}))
+    assert _held(flow)["*"]["values"] == [10, 11, 12, 13, 14]
+
+    assert _undo(client, flow, BOB_TOKEN, second["changeId"]).status_code == 200
+    assert _held(flow) == {"*": earlier} and earlier["changeId"] == first["changeId"]
+
+
+def test_an_undo_is_refused_once_someone_changed_the_selection(client, flow, script):
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    _alices_result(client, flow)
+    card = _card(_ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [1, 2]}))
+    # A person's Clear takes the view's key off the doc.
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    next(node for node in spec["dataflow"]["nodes"] if node["id"] == "chart")["metadata"].pop("sharedSelections")
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+
+    refused = _undo(client, flow, flow.token, card["changeId"])
+
+    assert refused.status_code == 409, refused.get_data(as_text=True)
+    assert "changed this selection after; nothing was undone." in refused.get_json()["error"]
+    assert _held(flow) == {}
+
+
+def test_an_editors_results_the_owner_cannot_read_give_way_to_the_saved_output_saying_why(client, db, flow, script):
+    bobs = _bobs_result(client, db, flow, reads=["survey_heights"])
+    saved = _saved(flow)
+
+    card = _card(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "chart", "where": {"column": "height_m", "op": ">",
+                                                                                    "value": 200}}))
+
+    assert (card["source"], card["count"]) == ("saved", 21)
+    assert card["lines"][1:3] == [
+        _message("view-select.why-unreadable", name="Bob", owner="Alice", datasets='"survey_heights"'),
+        _message("view-select.shown-some", name="Bob", shown="17", count="21"),
+    ]
+    assert _held(flow)["*"]["values"] == list(range(10, 31))
+    # Picked from the saved output, then counted in his own result.
+    assert [(m["name"], sorted(m["match"])) for m in flow.sandbox["matches"]] == [
+        (saved, ["field", "where"]), (bobs, ["field", "values"])]
+
+
+def test_with_no_saved_output_to_give_way_to_nothing_changes_and_it_says_why(client, db, flow, script):
+    _bobs_result(client, db, flow, reads=["survey_heights"])
+
+    said = _refused(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "chart", "top": {"column": "height_m", "n": 3}}),
+                    script)
+
+    assert _message("view-select.own-unreadable-no-saved", name="Bob", view="Building heights",
+                    datasets='"survey_heights"', owner="Alice") in said
+    assert _held(flow) == {} and flow.sandbox["matches"] == []
+
+
+def test_an_editors_results_the_owner_can_read_are_what_he_selects_from(client, db, flow, script):
+    _bobs_result(client, db, flow, reads=[])
+    _saved(flow)
+
+    card = _card(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "chart", "where": {"column": "height_m", "op": ">",
+                                                                                    "value": 200}}))
+
+    assert (card["source"], card["count"]) == ("own", 7)
+    assert card["lines"][1] == _message("view-select.why-readable", name="Bob", owner="Alice")
+    assert _held(flow)["*"]["values"] == list(range(20, 27))
+
+
+def test_an_editors_play_that_records_nothing_it_read_gives_way_to_the_saved_output(client, db, flow, script):
+    _bobs_result(client, db, flow)
+    _saved(flow)
+
+    card = _card(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "chart", "values": [10, 30]}))
+
+    assert (card["source"], card["count"]) == ("saved", 2)
+    assert card["lines"][1:3] == [_message("view-select.why-unknown", name="Bob"),
+                                  _message("view-select.shown-some", name="Bob", shown="1", count="2")]
+
+
+def test_values_the_data_does_not_hold_are_refused(client, flow, script):
+    _alices_result(client, flow)
+
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [1, 999, 998]}), script)
+
+    assert _message("view-select.values-not-held", count="2", field="building_id",
+                    source=_message("view-select.source-own", name="Alice"), missing="999, 998") in said
+    assert _held(flow) == {}
+
+
+def test_at_most_ten_thousand_values_and_no_more_than_an_entry_holds(client, flow, script):
+    mine = _alices_result(client, flow)
+
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "chart", "values": list(range(10_001))}),
+                    script)
+    assert _message("view-select.too-many", count="10,001", most="10,000") in said
+    assert flow.sandbox["matches"] == []
+
+    flow.sandbox["frames"][mine] = _buildings(range(1, 10_003), range(1, 10_002))
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "chart", "where": {"column": "height_m",
+                                                                                        "op": ">", "value": 200}}),
+                    script)
+    assert _message("view-select.too-many", count="10,001", most="10,000") in said
+
+    flow.sandbox["answers"][mine] = {"field": "building_id", "values": list(range(10_001)), "rows": 10_001}
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "chart", "top": {"column": "height_m", "n": 9}}),
+                    script)
+    assert _message("view-select.too-many", count="10,001", most="10,000") in said
+
+    # Within the count, past what an entry holds: the lander's cap refuses it.
+    flow.sandbox["answers"][mine] = {"field": "building_id", "values": [f"{i:0>250}" for i in range(3_000)],
+                                     "rows": 3_000}
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "chart", "top": {"column": "height_m",
+                                                                                      "n": 3_000}}), script)
+    assert _message("view-select.entry-refused", most="10,000", kb=512) in said
+    assert _held(flow) == {}
+
+
+def test_a_view_that_selects_by_position_is_refused_with_the_fix(client, flow, script):
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    _alices_result(client, flow)
+
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "position", "values": [1]}), script)
+    assert _message("view-select.by-position", view="By position") in said
+
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    brush = {"mark": "bar", "params": [{"name": "brush", "select": "interval"}]}
+    next(node for node in spec["dataflow"]["nodes"] if node["id"] == "position")["content"] = json.dumps(brush)
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "position", "values": [1]}), script)
+    assert _message("view-select.no-point-selection", view="By position") in said
+    assert _held(flow, "position") == {} and flow.sandbox["matches"] == []
+
+
+def test_a_columns_name_and_a_value_are_never_read_as_sql(client, flow, script):
+    _alices_result(client, flow)
+    column = 'x"; DROP TABLE t; --'
+
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "chart", "where": {"column": column,
+                                                                                        "op": ">", "value": 3}}),
+                    script)
+    assert _message("view-select.no-column", column=column,
+                    source=_message("view-select.source-own", name="Alice")) in said
+
+    card = _card(_ask(client, flow, flow.token, script, {"nodeId": "chart", "where": {"column": "name", "op": "=",
+                                                                                     "value": "1 OR 1=1"}}))
+    assert card["count"] == 1 and _held(flow)["*"]["values"] == [7]
+
+
+def test_a_view_whose_data_only_the_browser_holds_takes_the_owners_values_uncounted(client, flow, script):
+    card = _card(_ask(client, flow, flow.token, script, {"nodeId": "parks", "values": ["p1", "p2"]}))
+
+    assert (card["source"], card["count"], card["field"]) == ("unchecked", 2, "park_id")
+    assert card["lines"][0] == _message("view-select.picked-unchecked", count="2", field="park_id",
+                                        values='"p1", "p2"', view="Parks map")
+    assert _held(flow, "parks")["*"]["values"] == ["p1", "p2"]
+    assert _held(flow, "parks")["*"]["layer"] == "parks"
+
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "parks", "top": {"column": "area", "n": 3}}),
+                    script)
+    assert _message("view-select.browser-values-only", view="Parks map") in said
+
+    said = _refused(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "parks", "values": ["p3"]}), script)
+    assert _message("view-select.browser-not-owner", view="Parks map", owner="Alice") in said
+    assert _held(flow, "parks")["*"]["values"] == ["p1", "p2"] and flow.sandbox["matches"] == []
+
+
+def test_node_read_and_dataflow_read_tell_a_selection_by_its_count_never_its_values(app, client, flow, script):
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.collaboration import shared_selections
+
+    _alices_result(client, flow)
+    _ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [2, 29, 28]})
+
+    with app.test_request_context(headers={"Authorization": f"Bearer {flow.token}"}):
+        reads = [tools.execute_read_tool(tool, user_key=flow.key, project_id=flow.pid, target=None, params=params)
+                 for tool, params in (("node.read", {"nodeId": "chart"}), ("dataflow.read", {}),
+                                      ("dataflow.read", {"include": ["content"]}))]
+
+    outlined = [{"view": "*", "field": "building_id", "count": 3, "agent": "View Analyst", "askedBy": "Alice"}]
+    read = []
+    for status, text in reads:
+        assert status == "ok", text
+        assert "sharedSelections" not in text and "[2, 29, 28]" not in text, text
+        read.append(json.loads(text))
+        keys, lists = _keys_and_lists(read[-1])
+        assert shared_selections.KEY not in keys, text
+        # No list holds the three values, in any order, as numbers or as text.
+        assert not [held for held in lists
+                    if {"2", "28", "29"} <= {str(v) for v in held if isinstance(v, (int, str))}], text
+    node, graph, whole = read
+    assert node["agentSelections"] == outlined
+    assert next(row for row in graph["nodes"] if row["id"] == "chart")["agentSelections"] == outlined
+    assert next(n for n in whole["dataflow"]["nodes"] if n["id"] == "chart")["agentSelections"] == outlined
+
+
+def test_a_model_that_takes_no_pictures_sees_the_chart_as_node_read_gives_it(app, client, flow, script,
+                                                                             monkeypatch):
+    """The View Analyst looks at the chart on a model that takes no pictures:
+    the call's result holds the chart's node as node.read gives it, its
+    selection told by its count, never its values."""
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.agents.infrastructure import chat_capabilities
+    from utk_curio.backend.app.collaboration import shared_selections
+
+    _alices_result(client, flow)
+    _ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [2, 29, 28]})
+    no_pictures = chat_capabilities.PictureCapability(False, chat_capabilities.SOURCE_TRIAL)
+    monkeypatch.setattr(chat_capabilities, "picture_capability", lambda config, user_key: no_pictures)
+    call = {"toolRequest": {"tool": "view.picture", "params": {"nodeId": "chart"}}}
+    script.calls.clear()
+    script.replies[:] = ["```curio.v1\n" + json.dumps(call) + "\n```", "From its spec, a bar chart of heights."]
+    ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/run",
+                      json={"message": "What does the chart look like?"}, headers=_auth(flow.token))
+    assert ran.status_code == 200, ran.get_data(as_text=True)
+
+    _config, messages = script.calls[-1]
+    [said] = [m["content"] for m in messages if m.get("role") == "user"
+              and (m.get("content") or "").startswith("[tool result] view.picture:")]
+    assert said.startswith("[tool result] view.picture: ok"), said
+    with app.test_request_context(headers={"Authorization": f"Bearer {flow.token}"}):
+        status, text = tools.execute_read_tool("node.read", user_key=flow.key, project_id=flow.pid, target=None,
+                                               params={"nodeId": "chart"})
+    assert status == "ok", text
+    assert _message("view-picture.text-instead", node=text) in said, said
+    node = json.loads(text)
+    keys, lists = _keys_and_lists(node)
+    assert shared_selections.KEY not in keys and "sharedSelections" not in said, said
+    assert not [held for held in lists
+                if {"2", "28", "29"} <= {str(v) for v in held if isinstance(v, (int, str))}], said
+    assert node["agentSelections"] == [
+        {"view": "*", "field": "building_id", "count": 3, "agent": "View Analyst", "askedBy": "Alice"}]
+
+
+def _keys_and_lists(value) -> tuple:
+    """Every key of a dict and every list *value* holds, at any depth."""
+    keys, lists, left = set(), [], [value]
+    while left:
+        item = left.pop()
+        if isinstance(item, dict):
+            keys.update(item)
+            left.extend(item.values())
+        elif isinstance(item, list):
+            lists.append(item)
+            left.extend(item)
+    return keys, lists
+
+
+def test_the_agent_names_the_view_while_it_selects_and_takes_no_lock(client, flow, script, monkeypatch):
+    """While the selection lands, the View Analyst's state in the room names
+    the chart, writing a selection, from just before the write to a second
+    after while a tab is bound, so every tab shows its chip on the view; it
+    takes no lock, as a click takes none. The change's event says the same,
+    for a tab no doc binds."""
+    from utk_curio.backend.app.collaboration import agent_peers, dataflow_docs, room_state, shared_selections
+
+    _alices_result(client, flow)
+    timeline: list = []
+    real_state, real_lock, real_write = dataflow_docs.set_agent_state, room_state.try_lock, dataflow_docs.write
+
+    def set_agent_state(project_id, client_id, fields, *, joining=False):
+        if project_id == flow.pid and "editing" in fields and not joining:
+            timeline.append(("state", fields.get("editing"), fields.get("writes")))
+        return real_state(project_id, client_id, fields, joining=joining)
+
+    def try_lock(room, node_id, user_info):
+        if str(user_info.get("participant_id") or "").startswith("agent-"):
+            timeline.append(("lock", node_id))
+        return real_lock(room, node_id, user_info)
+
+    def write(user_key, project_id, spec, actor, **kwargs):
+        chart = next((n for n in spec["dataflow"]["nodes"] if n.get("id") == "chart"), {})
+        if project_id == flow.pid and shared_selections.entries(chart.get("metadata")):
+            timeline.append(("write",))
+        return real_write(user_key, project_id, spec, actor, **kwargs)
+
+    monkeypatch.setattr(dataflow_docs, "set_agent_state", set_agent_state)
+    monkeypatch.setattr(room_state, "try_lock", try_lock)
+    monkeypatch.setattr(dataflow_docs, "write", write)
+    # A tab is bound to the dataflow's doc: the second after the write is kept.
+    monkeypatch.setattr(dataflow_docs, "has_tabs", lambda project_id: True)
+    monkeypatch.setattr(agent_peers, "_sleep", lambda seconds: timeline.append(("kept", seconds)))
+
+    body = _ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [2, 29, 28]})
+
+    assert _card(body)["status"] == "applied", body["content"]
+    named = timeline.index(("state", "chart", agent_peers.SELECTION))
+    wrote = timeline.index(("write",))
+    kept = timeline.index(("kept", agent_peers.KEEP_AFTER_WRITE_S))
+    cleared = timeline.index(("state", None, None), named)
+    assert named < wrote < kept < cleared, timeline
+    assert [entry for entry in timeline if entry[0] == "lock"] == [], timeline
+    assert room_state.snapshot(room_state.room_for(flow.pid))["locks"] == {}
+    [landed] = body["changes"]
+    writing = landed["writing"]
+    assert (writing["editing"], writing["writes"]) == ("chart", agent_peers.SELECTION), landed
+    assert writing["user"]["name"] == "View Analyst" and writing["user"]["user_id"] is None, writing
+    assert writing["user"]["agent"]["askedBy"] == {"account": str(flow.alice.id), "name": "Alice"}, writing
+
+
+def test_clear_takes_the_agents_selection_off_and_its_undo_puts_it_back(client, flow, script):
+    _alices_result(client, flow)
+    _ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [1, 2]})
+    selected = _held(flow)["*"]
+
+    card = _card(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "chart", "clear": True}))
+
+    assert (card["count"], card["source"], card["field"]) == (0, None, "building_id")
+    assert _held(flow) == {}
+    said = _refused(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "chart", "clear": True}), script)
+    assert _message("view-select.nothing-to-clear", view="Building heights") in said
+
+    assert _undo(client, flow, BOB_TOKEN, card["changeId"]).status_code == 200
+    assert _held(flow) == {"*": selected}
+
+
+def test_with_a_tab_of_the_askers_open_no_line_says_the_tags_stay(client, flow, script):
+    from utk_curio.backend.app.collaboration import room_state
+
+    _alices_result(client, flow)
+    room_state.add_user(room_state.room_for(flow.pid), "alices-tab",
+                        {"user_id": flow.alice.id, "participant_id": "p-alice", "role": "owner"})
+    try:
+        card = _card(_ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [1]}))
+    finally:
+        room_state.remove_user(room_state.room_for(flow.pid), "alices-tab")
+
+    assert _message("view-select.tags-stay", name="Alice") not in card["lines"]
+
+
+@pytest.mark.parametrize("params, message_id, named", [
+    ({"nodeId": "chart"}, "view-select.one-way", {}),
+    ({"nodeId": "chart", "values": [1], "clear": True}, "view-select.one-way", {}),
+    ({"nodeId": "chart", "values": [True]}, "view-select.values-invalid", {"chars": 256}),
+    ({"nodeId": "chart", "where": {"column": "height_m", "op": "like", "value": 1}}, "view-select.where-invalid",
+     {"most": "10,000"}),
+    ({"nodeId": "chart", "top": {"column": "height_m", "n": 0}}, "view-select.top-invalid", {"most": "10,000"}),
+    ({"nodeId": "heights", "values": [1]}, "view-select.not-a-view", {"node": "Heights"}),
+])
+def test_a_call_the_model_can_fix_is_refused_with_what_to_give_and_changes_nothing(
+    client, flow, script, params, message_id, named,
+):
+    _alices_result(client, flow)
+
+    said = _refused(_ask(client, flow, flow.token, script, params), script)
+
+    assert _message(message_id, **named) in said
+    assert _held(flow) == {}

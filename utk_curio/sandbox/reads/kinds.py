@@ -499,6 +499,18 @@ def parquet_first_rows(values, options, folder):
     return None, [(FIRST_ROWS_FILE, "application/json")]
 
 
+def output_match(values, options, folder):
+    """The key values of the rows of the stored table *values* holds that a
+    selection names, as ``matches.matched`` finds them from *options*:
+    written as JSON, ``match.json``."""
+    from utk_curio.sandbox.reads import MATCH_FILE, matches, written_now
+
+    text = json.dumps(matches.matched(values[0], options, folder), ensure_ascii=False, allow_nan=False)
+    with written_now(), open(os.path.join(folder, MATCH_FILE), "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return None, [(MATCH_FILE, "application/json")]
+
+
 def _value_as_json(value):
     """A value of a Parquet file's first rows that JSON does not hold, as
     their JSON writes it: pandas' own missing value as null, else its text,
@@ -652,6 +664,7 @@ KINDS = {
     "json.preview": json_preview,
     "geojson.preview": geojson_preview,
     "parquet.first_rows": parquet_first_rows,
+    "output.match": output_match,
     "geo.geojson": geo_geojson,
     "import.gpkg": import_gpkg,
     "import.osm_pbf": import_osm_pbf,

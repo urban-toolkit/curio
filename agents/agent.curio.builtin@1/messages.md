@@ -369,6 +369,18 @@ node {node_id} now holds your code, for everyone in the dataflow; the user can u
 
 the settings of node {node_id} changed as you gave them, for everyone in the dataflow; the user can undo it from this chat
 
+## change.dashboard-written
+
+the dashboard changed as you gave it, for everyone in the dataflow; the user can undo it from this chat: {tiles}
+
+## change.selection-written
+
+{view} holds this selection now, for everyone in the dataflow; the user can undo it from this chat: {lines}
+
+## change.selection-cleared
+
+{view} holds no agent's selection now, for everyone in the dataflow; the user can undo it from this chat: {lines}
+
 ## change.node-added
 
 a new {label} node, {node_id}, is on the canvas, for everyone in the dataflow; the user can undo it from this chat
@@ -756,6 +768,14 @@ params.notes is {notes_bytes} bytes (max {max_bytes}): give at most {max_notes} 
 ## request.params-beside-notes-too-big
 
 the params other than params.notes are {rest_bytes} bytes (max {max_bytes}): keep dirName and reason short, and put the findings in params.notes
+
+## request.values-too-big
+
+{lists} are {values_bytes} bytes together (max {max_bytes}): give fewer values, or name the rows by where or top
+
+## request.params-beside-values-too-big
+
+the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep nodeId, view, layer and the column short
 
 ## plan.field-not-string
 
@@ -1900,6 +1920,298 @@ Give each area an outline that encloses some area and does not cross or touch it
 ## dashboards.tile-loads-own-data
 
 This node is pinned to the dashboard, which carries only saved outputs, so its spec cannot load its own data. Move the "data" section into a node of its own upstream, and draw that node's output here.
+
+## dashboard-read.loads-own-data
+
+Its spec has data sources of its own, which it would fetch as the page draws, and the dashboard carries only saved outputs, so the page is refused while this tile is pinned. Move the "data" section into a node of its own upstream and draw that node's output here, or unpin the node.
+
+## dashboard-write.unknown-params
+
+dashboard.write takes no {unknown}: it takes {keys}
+
+## dashboard-write.ids-not-list
+
+{where} must list node ids, such as ["chart", "map"]
+
+## dashboard-write.place-not-list
+
+place must list each tile's node id with its place and size, such as [{"node": "chart", "x": 0, "y": 0, "width": 640, "height": 420}]
+
+## dashboard-write.place-invalid
+
+{where} names a tile by its node id and gives its place as x and y and its size as width and height, each pair whole, as numbers, width and height above 0, such as {"node": "chart", "x": 0, "y": 0, "width": 640, "height": 420}
+
+## dashboard-write.place-twice
+
+place names {nodes} more than once: give each tile's place and size in one item
+
+## dashboard-write.nothing-given
+
+params names no tile: give pin, unpin or place
+
+## dashboard-write.pin-and-unpin
+
+{nodes}: one call pins a node or unpins it, and places only a tile it leaves pinned
+
+## dashboard-write.not-in-dataflow
+
+the dataflow has no node {nodes}: read the dataflow and name nodes by their ids
+
+## dashboard-write.place-not-pinned
+
+{nodes} is not pinned: only a tile is placed and sized, so pin it in the same call
+
+## dashboard-write.place-owners
+
+Only {owner}, who owns this dataflow, places and sizes its dashboard's tiles, so nothing changed. Pin or unpin what the user asked, without place, and tell the user that {owner} places and sizes the tiles.
+
+## dashboard-write.loads-own-data
+
+{nodes}: its spec has data sources of its own, which it would fetch as the page draws, and the dashboard carries only saved outputs, so it cannot be a tile and nothing changed. Move the "data" section into a node of its own upstream, and pin the node that draws its output.
+
+## dashboard-write.changes-nothing
+
+params changes nothing: each tile already holds what it gives
+
+## dashboard-try.no-request
+
+dashboard.try runs the dashboard for the person who asked in a chat, and no one asked for this run, so nothing ran.
+
+## dashboard-try.unknown-params
+
+dashboard.try takes no {unknown}: it takes {keys}
+
+## dashboard-try.values-not-map
+
+values must map the node id of each control's tile to its widgets' values, such as {"chart": {"year": 2020}}
+
+## dashboard-try.values-refused
+
+{problems} Try only the controls dashboard.read lists with viewersChange true, each with a value its kind takes. Nothing ran.
+
+## dashboard-try.too-many
+
+The dashboard's tries for this person are spent for now: at most {tries} a minute, and fewer while many people use it. Nothing ran: say what the tries so far showed, or try again in a minute.
+
+## dashboard-try.refused
+
+{why} Nothing ran.
+
+## dashboard-try.nothing-ran
+
+These are the values the dashboard holds, and each tile shows its saved output, so nothing ran: node.output.read reads what a tile's nodes made.
+
+## dashboard-try.out-of-time
+
+The dashboard's run of these values did not end in the time this turn has, so it stopped, and nothing was kept. Tell the user the dashboard takes long to run them.
+
+## view-select.unknown-params
+
+view.select takes no {unknown}: it takes {keys}
+
+## view-select.name-not-text
+
+{where} names a view or a layer by its id or its title, as a text
+
+## view-select.one-way
+
+give exactly one of values, where, top and clear (true), so nothing changed
+
+## view-select.values-invalid
+
+values must list the key values to select, each a number or a text of at most {chars} characters, such as [1142, 1207]
+
+## view-select.too-many
+
+{count} values would be selected, and a selection holds at most {most}, so nothing changed: narrow where, or ask top for fewer
+
+## view-select.where-invalid
+
+where is {"column": a column of the view's data, "op": one of =, !=, <, <=, >, >= and in, "value": a number, a text, or true or false, and for in a list of at most {most} of them}, such as {"column": "height_m", "op": ">", "value": 200}
+
+## view-select.top-invalid
+
+top is {"column": a column of the view's data, "n": a whole number from 1 to {most}, "order": "largest" or "smallest", largest when left out}, such as {"column": "height_m", "n": 20}
+
+## view-select.not-a-view
+
+{node} is no chart and no map: view.select selects rows in a Vega-Lite chart or an Autark view
+
+## view-select.spec-unreadable
+
+the spec of {node} does not read as JSON, so its views are not known and nothing changed
+
+## view-select.no-point-selection
+
+{view} has no point selection, so it takes no selection and nothing changed; view.select never draws a brush. Tell the user to add a point selection over the column that names each row to its params, such as {"name": "pick", "select": {"type": "point", "fields": ["building_id"]}}.
+
+## view-select.by-position
+
+{view} names the rows it selects by their position, since its point selection names no fields, and a selection everyone sees names rows by a column, so nothing changed. Tell the user to give the selection its fields, the column that names each row, such as "fields": ["building_id"].
+
+## view-select.no-views
+
+{node} declares no map and no plot, so it has no view to select in
+
+## view-select.which-view
+
+{node} has several views: name one in view, by its id: {views}
+
+## view-select.views-have-no-ids
+
+{node} has several views and none has an id, so no view can be named and nothing changed. Tell the user to give each view an id.
+
+## view-select.no-select-fields
+
+{view} names no selectFields, the column that names each row, so it takes no selection and nothing changed. Tell the user to give it selectFields, such as ["building_id"].
+
+## view-select.which-layer
+
+{view} has more than one layer that takes a selection: name one in layer, by its title or its table: {layers}
+
+## view-select.no-data
+
+{view} has no data on the server to select from, so nothing changed: once its node runs, select again
+
+## view-select.own-unknown-no-saved
+
+The run that made {name}'s own results of {view} does not say which datasets it read, so they cannot be shown to everyone, and the dataflow has no saved output to select from instead, so nothing changed. Tell {name} that once {owner} runs and saves the dataflow, you can select in its saved output.
+
+## view-select.own-unreadable-no-saved
+
+{name}'s own results of {view} read {datasets}, which {owner}, who owns this dataflow, cannot read, and everyone in it sees a selection; the dataflow has no saved output to select from instead, so nothing changed. Tell {name} that once {owner} runs and saves the dataflow, you can select in its saved output.
+
+## view-select.browser-not-owner
+
+{view} loads its data in the browser, so no selection in it can be checked or counted here, and everyone in this dataflow would see one: only {owner}'s agent selects there, and nothing changed. Tell the user they can click the rows themselves, and their clicks stay in their tab.
+
+## view-select.browser-values-only
+
+{view} loads its data in the browser, so where and top cannot read it and nothing changed: give the key values to select in values, which cannot be checked or counted
+
+## view-select.no-key-column
+
+{view} names its rows by {field}, and there is no column {field} in {source}, so nothing changed: node.output.read shows its columns
+
+## view-select.no-column
+
+there is no column {column} in {source}, so nothing changed: node.output.read shows its columns
+
+## view-select.two-columns
+
+more than one column is named {column} in {source}, so which one to read is not known and nothing changed
+
+## view-select.not-comparable
+
+what you gave does not compare with the column {column} in {source}, so nothing changed: give values of the column's own kind, which node.output.read shows; its geometry is never compared
+
+## view-select.key-not-comparable
+
+{view} names its rows by {field}, which holds neither numbers nor texts in {source}, so no selection can name them and nothing changed
+
+## view-select.key-too-long
+
+a value of {field} in {source} is longer than {chars} characters, which a selection never holds, so nothing changed
+
+## view-select.not-a-table
+
+{source} of {view} is not a table, so it has no rows to select and nothing changed
+
+## view-select.read-failed
+
+{source} of {view} could not be read just now (status {status}), so nothing changed: try again in a moment
+
+## view-select.values-not-held
+
+{count} of the values given are not values of {field} in {source}, such as {missing}, so nothing changed: give only values it holds, which node.output.read shows, or select with where
+
+## view-select.none-match
+
+no row of {source} of {view} matches, so nothing changed
+
+## view-select.nothing-to-clear
+
+{view} holds no agent's selection, so there is nothing to clear
+
+## view-select.entry-refused
+
+the selection is more than one can hold, at most {most} values in {kb} kB, so nothing changed: select fewer rows
+
+## view-select.and-more
+
+{values} and {more} more
+
+## view-select.source-own
+
+{name}'s own results
+
+## view-select.source-saved
+
+the dataflow's saved output
+
+## view-select.picked-where
+
+{condition} in {source}, by {field}: {values}.
+
+## view-select.picked-top
+
+The {n} {order} {column} in {source}, by {field}: {values}.
+
+## view-select.picked-values
+
+{count} given values of {field}, each found in {source}: {values}.
+
+## view-select.picked-unchecked
+
+{count} values of {field} as given: {values}. {view} loads its data in the browser, so they were not checked or counted.
+
+## view-select.why-owner
+
+Picked from {name}'s own results: {name} owns this dataflow.
+
+## view-select.why-readable
+
+Picked from {name}'s own results: {owner}, who owns this dataflow, can read every dataset they read.
+
+## view-select.why-no-own
+
+Picked from the dataflow's saved output: {name} has no results of their own for this view.
+
+## view-select.why-unreadable
+
+Not picked from {name}'s own results: they read {datasets}, which {owner} cannot read, and everyone in this dataflow sees a selection.
+
+## view-select.why-unknown
+
+Not picked from {name}'s own results: the run that made them does not say which datasets it read, and everyone in this dataflow sees a selection.
+
+## view-select.shown-all
+
+{name}'s view shows all {count}.
+
+## view-select.shown-some
+
+{name}'s view shows {shown} of the {count}.
+
+## view-select.shown-unknown
+
+How many of them {name}'s view shows could not be counted.
+
+## view-select.tags-stay
+
+No tab of {name}'s was open, so {name}'s selection tags stay as they are.
+
+## view-select.summary
+
+Selected {count} in {view}
+
+## view-select.summary-cleared
+
+Cleared the selection in {view}
+
+## view-select.cleared
+
+Took {agent}'s selection of {count} values of {field} off {view}; each tab shows the selection it had before.
 
 ## solve.attempt-code-truncated
 

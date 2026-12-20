@@ -72,7 +72,9 @@ from pathlib import Path
 PACKAGE = Path(__file__).resolve().parents[2]
 
 #: The sandbox's routes that read for the account a request names.
-READ_ROUTES = frozenset({"/get", "/raster", "/raster-picture", "/read"})
+READ_ROUTES = frozenset(
+    {"/get", "/raster", "/raster-picture", "/output-match", "/read"}
+)
 
 #: The backend's clients of the sandbox, by name.
 CLIENTS = frozenset({"sandbox_request", "_sandbox_call"})

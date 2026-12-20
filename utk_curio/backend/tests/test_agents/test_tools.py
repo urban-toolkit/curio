@@ -40,7 +40,12 @@ class TestRegistry:
             "scenarios.search",  # the Scenario Catalog
             "scenario.duplicate",  # a scenario on the canvas copied, as its In project card does
             "skill.read",  # a skill a chat lists, loaded when a task needs it
-            "view.picture",  # a chart or a map as the asker's tab draws it, for an agent that asks for it
+            "dashboard.read",  # the dashboard's tiles, as its page shows them
+            "dashboard.write",  # the dashboard's tiles pinned, unpinned, placed and sized
+            "dashboard.try",  # the dashboard run with values the agent picks, which keeps nothing
+            "node.output.read",  # what a node made, as the asker's canvas shows it
+            "view.select",  # rows of a chart or a map selected for everyone in the dataflow
+            "view.picture",  # a chart or a map as the asker's tab draws it
         }
         assert tools.REGISTRY["dataflow.read"].effect == "read"
         assert tools.REGISTRY["node.read"].effect == "read"
@@ -69,6 +74,14 @@ class TestRegistry:
         assert tools.REGISTRY["examples.read"].effect == "read"
         assert tools.REGISTRY["scenarios.search"].effect == "read"
         assert tools.REGISTRY["skill.read"].effect == "read"
+        assert tools.REGISTRY["dashboard.read"].effect == "read"
+        assert tools.REGISTRY["dashboard.write"].effect == "mutate"
+        # A try runs the dashboard and reads what its tiles show, as a visitor's
+        # run does, but keeps and changes nothing.
+        assert tools.REGISTRY["dashboard.try"].effect == "read"
+        assert tools.REGISTRY["node.output.read"].effect == "read"
+        # A selection lands at once as the agent's change, with Undo.
+        assert tools.REGISTRY["view.select"].effect == "mutate"
         assert tools.REGISTRY["view.picture"].effect == "read"
 
     def test_contract_validates_effect(self):

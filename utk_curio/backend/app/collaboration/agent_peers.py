@@ -17,7 +17,8 @@ everyone's. Its fields:
   its asker holds stays the asker's); ``None`` otherwise.
 * ``writes``: with ``editing``, what it writes there (:data:`WRITES`);
   ``None`` otherwise. A tab's code view follows these two, its lock chip the
-  lock.
+  lock, and the agent's chip on a view it selects in, which takes no lock,
+  these two.
 * ``removed``: while a write of its removes nodes, ``{nodes, at}``: those
   nodes, and when it named them in milliseconds since the epoch, as a tab's
   own note says them (``presence.noteRemoval``). It is set just before the
@@ -94,8 +95,15 @@ LEFT_EVENT = "agent_left"
 LOCKED_EVENT = "node_locked"
 UNLOCKED_EVENT = "node_unlocked"
 
-#: What an agent's lock says it writes on the node.
-WRITES = frozenset({"code", "spec", "widgets", "settings"})
+#: What an agent's state says it writes on a node while it pins it, unpins it
+#: or places its tile on the dashboard, and the lock it holds there says too.
+PINS = "pins"
+#: What an agent's state says it writes on a node while it selects in one of
+#: its views: it takes no lock, as a click in a view takes none
+#: (:func:`holding`'s *lock*).
+SELECTION = "selection"
+#: What an agent's lock or state says it writes on the node.
+WRITES = frozenset({"code", "spec", "widgets", "settings", PINS, SELECTION})
 #: The kinds of a canvas drag: a node added, a node moved, a card dropped onto
 #: a node.
 DRAG_KINDS = frozenset({"add", "move", "onto"})
@@ -573,7 +581,7 @@ def _not_under_the_spec_lock(peer: Peer) -> None:
 
 @contextmanager
 def holding(peer: Peer, nodes=(), writes: Optional[str] = None, *,
-            within: Optional[float] = None) -> Iterator[Holding]:
+            within: Optional[float] = None, lock: bool = True) -> Iterator[Holding]:
     """Hold *nodes* for a write the block makes, the peer's one action then:
     wait while someone else holds one (:func:`wait_for_people`), take their
     locks, and name them in the peer's ``editing`` (the node, or the list of
@@ -581,9 +589,11 @@ def holding(peer: Peer, nodes=(), writes: Optional[str] = None, *,
     the locks a second while a tab is bound, then let go. The block writes
     nothing when :attr:`Holding.held_by` names who still held one, and what it
     wrote (:attr:`Holding.did`) counts in what the agent did unless it left
-    :attr:`Holding.keep` off. Started under the dataflow's spec lock, it raises
+    :attr:`Holding.keep` off. With *lock* off it waits for nobody and takes
+    no lock: it only names the nodes, as for a selection in a view
+    (:data:`SELECTION`). Started under the dataflow's spec lock, it raises
     ``RuntimeError``: the block takes that lock for its write."""
-    with _hold(peer, nodes, writes, within) as hold:
+    with _hold(peer, nodes, writes, within, lock) as hold:
         hold.writing()
         yield hold
         if hold._shown and hold.keep:
@@ -591,7 +601,8 @@ def holding(peer: Peer, nodes=(), writes: Optional[str] = None, *,
 
 
 @contextmanager
-def _hold(peer: Peer, nodes, writes: Optional[str], within: Optional[float]) -> Iterator[Holding]:
+def _hold(peer: Peer, nodes, writes: Optional[str], within: Optional[float],
+          lock: bool = True) -> Iterator[Holding]:
     """The hold of :func:`holding` and :func:`act`, which name the node
     (:meth:`Holding.writing`) just before their write."""
     nodes = tuple(dict.fromkeys(nodes))
@@ -602,7 +613,7 @@ def _hold(peer: Peer, nodes, writes: Optional[str], within: Optional[float]) -> 
     _not_under_the_spec_lock(peer)
     with peer.turn:
         held_by, taken = None, []
-        if nodes:
+        if nodes and lock:
             held_by, taken = _wait_and_lock(peer, nodes, writes, LOCK_WAIT_S if within is None else within)
         hold = Holding(peer, held_by, nodes, tuple(taken), writes)
         try:

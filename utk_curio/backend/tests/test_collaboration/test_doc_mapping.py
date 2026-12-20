@@ -253,9 +253,10 @@ def _written_by_generate_trill() -> dict[str, list[str]]:
 
 #: Fewer than these would mean the reading of the sources broke, not the layout.
 #: How many fields of each level generateTrill writes, so a scan that finds
-#: fewer fails: twelve metadata settings since a Spatial Join's operation and
-#: output are its widgets (``metadata.spatialJoin`` is no longer written).
-_AT_LEAST = {"dataflow": 12, "node": 19, "metadata": 12, "edge": 7, "scenario": 8, "widget": 6}
+#: fewer fails: thirteen metadata settings since a Spatial Join's operation and
+#: output are its widgets (``metadata.spatialJoin`` is no longer written) and
+#: the agents' selections came (``metadata.sharedSelections``).
+_AT_LEAST = {"dataflow": 12, "node": 19, "metadata": 13, "edge": 7, "scenario": 8, "widget": 6}
 
 
 def test_every_field_generate_trill_writes_has_its_place_in_the_doc():
@@ -285,8 +286,9 @@ def test_each_place_in_the_layout_reads():
     from utk_curio.backend.app.collaboration import doc_mapping
 
     layout = doc_mapping.LAYOUT
-    structures = {"@key", "@text", "@metadata", "@widgets", "@nodes", "@edges", "@scenarios", "@scenarioSets", "@whole"}
-    for level in ("dataflow", "node", "metadata", "widget", "edge", "scenario", "scenarioSet"):
+    structures = {"@key", "@text", "@metadata", "@widgets", "@sharedSelections", "@nodes", "@edges", "@scenarios",
+                  "@scenarioSets", "@whole"}
+    for level in ("dataflow", "node", "metadata", "sharedSelection", "widget", "edge", "scenario", "scenarioSet"):
         for field, place in layout[level].items():
             assert place in structures or re.fullmatch(r"\w+(\.\w+)?", place), (level, field, place)
     assert set(layout["roots"]) == {"meta", "dataflow", "nodes", "nodeOrder", "edges", "edgeOrder",
@@ -437,3 +439,140 @@ def test_a_value_left_without_its_json_text_is_read_as_written():
     back = doc_mapping.doc_to_dataflow(doc)["nodes"][0]
     assert back["goal"] == 3 and isinstance(back["goal"], int)
     assert back["title"] == "not { json"
+
+
+# ---------------------------------------------------------------------------
+# The agents' selections, a map of the node by view
+# ---------------------------------------------------------------------------
+
+#: An agent's selection in a node's one view, and one in a map of an Autark
+#: node of several views, as a write keeps them (``shared_selections.capped``).
+PICKED = {"field": "building_id", "values": [1142, 1207], "agent": "View Analyst",
+          "coord": "agent.curio.view-analyst@1", "asker": {"account": "12", "name": "Ana"},
+          "at": "2026-12-19T20:15:00Z"}
+ROOFS = {"field": "roof_id", "values": ["r1", "r2"], "layer": "roofs", "agent": "View Analyst"}
+
+
+def _selected(**selections) -> dict:
+    """A dataflow of one node holding *selections*, by view, beside a setting."""
+    return {"nodes": [{"id": "n", "type": "t", "metadata": {"keywords": [], "sharedSelections": selections}}],
+            "edges": [], "name": "selected"}
+
+
+def test_each_views_selection_is_one_value_of_the_nodes_map_and_comes_back_as_written():
+    from pycrdt import Map
+
+    from utk_curio.backend.app.collaboration import doc_mapping
+
+    dataflow = _selected(**{"*": PICKED, "map-1": ROOFS})
+    doc, back = _round_trip(dataflow)
+
+    assert _text(back) == _text(dataflow)
+    node = doc.get("nodes", type=Map)["n"]
+    held = node[doc_mapping.SHARED_SELECTIONS_KEY]
+    assert isinstance(held, Map), "the node holds no map of its agents' selections"
+    assert {view: json.loads(text) for view, text in held.items()} == {"*": PICKED, "map-1": ROOFS}
+    assert doc_mapping.SELECTIONS_FIELD not in set(node["metadata"].keys()), "a selection is held as a setting"
+    assert doc_mapping.selections_held(doc) == {"n": {view: text for view, text in held.items()}}
+
+    # None, an empty map and one that is no object are written as none, the
+    # node's other settings kept.
+    for selections in ({}, [PICKED], "all"):
+        _doc, back = _round_trip({"nodes": [{"id": "n", "type": "t", "metadata": {
+            "keywords": [], "sharedSelections": selections}}], "edges": []})
+        assert back["nodes"] == [{"id": "n", "type": "t", "metadata": {"keywords": []}}], selections
+    _doc, back = _round_trip({"nodes": [{"id": "n", "type": "t", "metadata": {"sharedSelections": {}}}],
+                              "edges": []})
+    assert back["nodes"] == [{"id": "n", "type": "t"}]
+
+
+def test_an_agents_selection_is_read_from_its_nodes_map_alone():
+    """A node, a list of nodes or a metadata held whole, and a setting named
+    as the selections, read with no agent's selection: only the node's map
+    of them is read."""
+    from pycrdt import Map
+
+    from utk_curio.backend.app.collaboration import doc_mapping
+
+    held_whole = {"id": "n", "type": "t", "metadata": {"keywords": [], "sharedSelections": {"*": PICKED}}}
+    without = {"id": "n", "type": "t", "metadata": {"keywords": []}}
+
+    doc, _back = _round_trip({"nodes": [{"id": "n", "type": "t", "metadata": {"keywords": []}}], "edges": []})
+    node = doc.get("nodes", type=Map)["n"]
+    node["metadata"][doc_mapping.SELECTIONS_FIELD] = doc_mapping.encode({"*": PICKED})
+    assert doc_mapping.doc_to_dataflow(doc)["nodes"] == [without], "a setting was read as a selection"
+
+    node["metadata"] = doc_mapping.encode(held_whole["metadata"])
+    assert doc_mapping.doc_to_dataflow(doc)["nodes"] == [without], "a metadata held whole was read with one"
+
+    doc.get("nodes", type=Map)["n"] = doc_mapping.encode(held_whole)
+    assert doc_mapping.doc_to_dataflow(doc)["nodes"] == [without], "a node held whole was read with one"
+
+    # Two nodes of one id: the list is held whole.
+    doc, back = _round_trip({"nodes": [held_whole, {"id": "n", "type": "t"}], "edges": []})
+    assert isinstance(doc.get("dataflow", type=Map)["nodes"], str), "the nodes were not held whole"
+    assert back["nodes"] == [without, {"id": "n", "type": "t"}]
+    assert doc_mapping.selections_held(doc) == {}
+
+    # A value of the map that is no JSON text is read as written, and named
+    # as no text to the door.
+    doc, _back = _round_trip(_selected(**{"*": PICKED}))
+    doc.get("nodes", type=Map)["n"][doc_mapping.SHARED_SELECTIONS_KEY]["map-1"] = 3.0
+    assert doc_mapping.selections_held(doc)["n"]["map-1"] is None
+
+
+def test_a_change_of_one_views_selection_keeps_what_the_doc_changed_in_another():
+    """A writer's change carries view by view: the doc's new entry in another
+    view stays, an entry the change takes out goes, and a node made before
+    its map was gets one when a change sets an entry."""
+    from pycrdt import Map
+
+    from utk_curio.backend.app.collaboration import doc_mapping
+
+    base = _selected(**{"*": PICKED})
+    doc, _back = _round_trip(base)
+    held = doc.get("nodes", type=Map)["n"][doc_mapping.SHARED_SELECTIONS_KEY]
+    held["map-1"] = doc_mapping.encode(ROOFS)
+    target = _selected(**{"*": {**PICKED, "values": [3]}})
+
+    doc_mapping.apply_dataflow(doc, base, target)
+
+    got = doc_mapping.doc_to_dataflow(doc)["nodes"][0]["metadata"]["sharedSelections"]
+    assert got == {"*": {**PICKED, "values": [3]}, "map-1": ROOFS}
+
+    doc_mapping.apply_dataflow(doc, target, {**target, "nodes": [{"id": "n", "type": "t",
+                                                                   "metadata": {"keywords": []}}]})
+    assert doc_mapping.doc_to_dataflow(doc)["nodes"][0]["metadata"] == {"keywords": [], "sharedSelections": {
+        "map-1": ROOFS}}, "the change took out more than its own view"
+
+    doc, _back = _round_trip({"nodes": [{"id": "n", "type": "t", "metadata": {"keywords": []}}], "edges": []})
+    del doc.get("nodes", type=Map)["n"][doc_mapping.SHARED_SELECTIONS_KEY]
+    before = doc_mapping.doc_to_dataflow(doc)
+    doc_mapping.apply_dataflow(doc, before, _selected(**{"*": PICKED}))
+    assert doc_mapping.doc_to_dataflow(doc)["nodes"][0]["metadata"]["sharedSelections"] == {"*": PICKED}
+
+
+def test_put_selections_holds_each_entry_the_door_puts_back():
+    from utk_curio.backend.app.collaboration import doc_mapping
+
+    doc, _back = _round_trip(_selected(**{"*": PICKED, "map-1": ROOFS}))
+    found = doc_mapping.selections_held(doc)
+
+    doc_mapping.put_selections(doc, [("n", "*", None), ("n", "map-1", doc_mapping.encode(PICKED))])
+    assert doc_mapping.doc_to_dataflow(doc)["nodes"][0]["metadata"]["sharedSelections"] == {"map-1": PICKED}
+    doc_mapping.put_selections(doc, [("n", view, text) for view, text in found["n"].items()])
+    assert doc_mapping.doc_to_dataflow(doc)["nodes"][0]["metadata"]["sharedSelections"] == {
+        "*": PICKED, "map-1": ROOFS}
+
+
+def test_the_layouts_selection_section_names_the_view_and_every_field_a_kept_selection_holds():
+    """``dataflowDoc.json``'s section is the entry a write keeps
+    (``shared_selections.capped``), its view the key of the node's map."""
+    from utk_curio.backend.app.collaboration import doc_mapping, shared_selections
+
+    section = doc_mapping.LAYOUT["sharedSelection"]
+    full = {"field": "f", "values": [1], "layer": "l", "agent": "a", "coord": "c", "attachmentId": "t",
+            "changeId": "h", "at": "now", "asker": {"account": "1", "name": "Ana"}}
+    assert section == {"view": "@key", **{name: "@whole" for name in shared_selections.capped(full)}}
+    assert doc_mapping.SELECTIONS_FIELD == shared_selections.KEY
+    assert doc_mapping.LAYOUT["metadata"][shared_selections.KEY] == "@sharedSelections"

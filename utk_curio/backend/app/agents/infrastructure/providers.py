@@ -2125,6 +2125,14 @@ def bounded(ends):
         _let_go(held, ends)
 
 
+def bound_ended() -> bool:
+    """Whether a bound this thread is in says its work ends now
+    (:func:`bounded`): a turn's Stop or clock, which a tool that waits asks
+    between its waits, as ``dashboard.try`` waits for its run. False in no
+    bound."""
+    return any(ends() for ends in tuple(_held("ends")))
+
+
 def _shut(sock) -> None:
     """Shut *sock*'s connection both ways, which wakes a read waiting on it:
     the socket's own shutdown, not an SSL socket's (:class:`_Silence`)."""
