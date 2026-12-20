@@ -16,7 +16,13 @@
  * than `DRAW_WITHIN_MS`, well within the call's wait, is a draw that failed.
  */
 import { agentsApi } from "../../services/agents";
-import { pictureDrawerOf, type PictureDecline, type PictureDrawer, type ViewPicture } from "../../utils/viewPictures";
+import {
+  drawFailed,
+  pictureDrawerOf,
+  type PictureDecline,
+  type PictureDrawer,
+  type ViewPicture,
+} from "../../utils/viewPictures";
 
 /** The event of a turn that asks its asker's tab for a picture. */
 export const PICTURE_ASKED_EVENT = "picture_asked";
@@ -69,7 +75,8 @@ export function forgetPictureAnswers(): void {
   answered.clear();
 }
 
-/** The picture *ask* asks for, drawn by the view's drawer within *withinMs*. */
+/** The picture *ask* asks for, drawn by the view's drawer within *withinMs*;
+ * a draw that throws or ends later failed, and the console says which. */
 async function drawn(ask: PictureAsk, drawerOf: PictureAnswerWays["drawerOf"], withinMs: number): Promise<ViewPicture> {
   const drawer = drawerOf(ask.nodeId);
   if (!drawer) return { declined: "not-drawn" };
@@ -78,9 +85,12 @@ async function drawn(ask: PictureAsk, drawerOf: PictureAnswerWays["drawerOf"], w
     timer = setTimeout(() => resolve(null), withinMs);
   });
   try {
-    return (await Promise.race([drawer(ask.view), late])) ?? { declined: "draw-failed" };
-  } catch {
-    return { declined: "draw-failed" };
+    return (
+      (await Promise.race([drawer(ask.view), late])) ??
+      drawFailed(`node ${ask.nodeId} was not drawn within ${withinMs} ms`)
+    );
+  } catch (error) {
+    return drawFailed(`drawing node ${ask.nodeId} threw:`, error);
   } finally {
     clearTimeout(timer);
   }

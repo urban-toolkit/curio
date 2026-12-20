@@ -10,7 +10,9 @@
  * `mapPicture`). Each picture is at most `PICTURE_MAX_SIDE` pixels on its
  * longer side and `PICTURE_MAX_BYTES` bytes, the bounds the server checks
  * (`contracts/agentPictures.json`): drawn at a smaller scale when the view is
- * larger, and encoded again smaller while its PNG takes more bytes.
+ * larger, and encoded again smaller while its PNG takes more bytes. A tab
+ * that cannot draw a picture says in its console which check declined it
+ * (`drawFailed`).
  */
 import agentPictures from "../contracts/agentPictures.json";
 
@@ -26,6 +28,16 @@ export const PICTURE_DECLINES = agentPictures.declines as readonly PictureDeclin
 
 /** A picture of a view, or why none was drawn. */
 export type ViewPicture = { png: Blob; width: number; height: number } | { declined: PictureDecline };
+
+/** How the console's line begins when a tab could not draw a picture. */
+export const PICTURE_WARNING = "[view.picture]";
+
+/** A picture this tab could not draw (`draw-failed`), the console saying
+ * which check declined it, *why*, so that a browser log tells. */
+export function drawFailed(why: string, ...detail: unknown[]): ViewPicture {
+  console.warn(`${PICTURE_WARNING} draw-failed: ${why}`, ...detail);
+  return { declined: "draw-failed" };
+}
 
 /** What draws a view: *view* names one map of an Autark node by its id; null
  * is a chart, or the node's first map. */
@@ -81,7 +93,7 @@ export function scaledCopy(
 }
 
 /** Whether *canvas* holds one pixel that is not wholly transparent: a WebGPU
- * canvas read when no frame rendered it reads back blank. */
+ * canvas can read back blank, as one read when no frame rendered it does. */
 export function drawsSomething(canvas: HTMLCanvasElement): boolean {
   const context = canvas.getContext("2d");
   if (!context || canvas.width === 0 || canvas.height === 0) return false;
@@ -93,8 +105,9 @@ export function drawsSomething(canvas: HTMLCanvasElement): boolean {
 }
 
 /** The PNG of *canvas*, or null when it cannot be read (a canvas that drew
- * an image of another site's). */
-function pngOf(canvas: HTMLCanvasElement): Promise<Blob | null> {
+ * an image of another site's). The canvas's own `toBlob` takes its picture
+ * as it is called, here, and only encodes it later. */
+export function pngOf(canvas: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((resolve) => {
     try {
       canvas.toBlob((blob) => resolve(blob), "image/png");
@@ -116,13 +129,13 @@ export async function pictureWithinBounds(canvas: HTMLCanvasElement): Promise<Vi
   let current = canvas;
   for (let encoded = 0; encoded < ENCODINGS; encoded++) {
     const png = await pngOf(current);
-    if (!png) return { declined: "draw-failed" };
+    if (!png) return drawFailed(`the PNG of the ${current.width} x ${current.height} picture could not be made`);
     if (png.size <= PICTURE_MAX_BYTES) return { png, width: current.width, height: current.height };
     const smaller = scaledCopy(current, current.width, current.height, SHRINK);
-    if (!smaller) return { declined: "draw-failed" };
+    if (!smaller) return drawFailed("the page gave no 2D canvas to draw the picture smaller on");
     current = smaller;
   }
-  return { declined: "draw-failed" };
+  return drawFailed(`the picture's PNG still took more than ${PICTURE_MAX_BYTES} bytes after ${ENCODINGS} encodings`);
 }
 
 /** What a Vega view gives for its pictures: its own drawing on a canvas, at a scale. */

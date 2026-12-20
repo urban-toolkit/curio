@@ -216,17 +216,29 @@ def room(app_frontend: "FrontendPage", current_server: str, browser):
         opened.close()
 
 
+#: How a tab's console line begins when the tab could not draw a picture, and
+#: says which check declined it (utils/viewPictures ``drawFailed``).
+TAB_SAYS = "[view.picture]"
+
+
 class PictureRequests:
     """The requests a page sends about pictures: its answers to a picture a
-    turn asked (POST), and its reads of a picture kept (GET)."""
+    turn asked (POST), and its reads of a picture kept (GET); and what its
+    console said of a picture it could not draw (``said``)."""
 
     def __init__(self, page):
         self.seen: list[tuple[str, str]] = []
+        self.said: list[str] = []
         page.on("request", self._record)
+        page.on("console", self._console)
 
     def _record(self, request) -> None:
         if "/pictures/" in request.url:
             self.seen.append((request.method, request.url))
+
+    def _console(self, message) -> None:
+        if message.text.startswith(TAB_SAYS):
+            self.said.append(message.text)
 
     def answers(self) -> list[str]:
         return [url for method, url in self.seen if method == "POST" and "/turns/" in url]
@@ -249,10 +261,12 @@ def send(panel, message: str) -> None:
     panel.get_by_role("button", name="Send", exact=True).click()
 
 
-def the_picture_sent(room: Room) -> dict:
+def the_picture_sent(room: Room, said: list[str] | tuple[str, ...] = ()) -> dict:
     """The one picture the model was shown, as the scripted model's capture
     names it (``{mediaType, bytes, sha256, width, height}``): on the result
-    of the call that asked for it, in the request after that call."""
+    of the call that asked for it, in the request after that call. *said*,
+    what the asker's tab said of a picture it could not draw, goes into the
+    failure."""
     captured = captured_agent_prompts(room.backend, dataflow=room.project_id)
     shown = [
         (index, message, picture["picture"])
@@ -263,7 +277,10 @@ def the_picture_sent(room: Room) -> dict:
     # What each call's result said: a tab that drew nothing says why there.
     results = [str(message.get("content"))[:300] for messages in captured for message in messages
                if isinstance(message, dict) and message.get("role") == "tool"]
-    assert len(shown) == 1, f"the model was shown {len(shown)} pictures, not one; the calls' results said {results}"
+    assert len(shown) == 1, (
+        f"the model was shown {len(shown)} pictures, not one; the calls' results said {results}; "
+        f"the asker's tab said {list(said)}"
+    )
     index, message, picture = shown[0]
     assert index >= 1 and message.get("role") == "tool", (
         f"the picture came in request {index}, on a {message.get('role')} message, not on the call's result"

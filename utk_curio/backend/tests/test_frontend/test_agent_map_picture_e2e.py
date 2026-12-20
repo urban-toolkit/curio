@@ -128,8 +128,9 @@ def test_the_askers_tab_reads_the_map_in_the_frame_that_renders_it_for_the_agent
     expect(ana.get_by_text(REPLY)).to_be_visible(timeout=90000)
 
     # The model's request after its call held the picture Ana's tab read, as
-    # large as the map's canvas.
-    picture = the_picture_sent(room)
+    # large as the map's canvas. A tab that drew none said which check
+    # declined it, which the failure prints.
+    picture = the_picture_sent(room, anas.said)
     canvas = owner.evaluate(_MAP_SIZE_JS, MAP)
     assert canvas and abs(canvas[0] - picture["width"]) <= 1 and abs(canvas[1] - picture["height"]) <= 1, (
         f"the picture is {picture['width']} x {picture['height']}, the map's canvas {canvas}"

@@ -4,11 +4,13 @@
  * the bounds the server checks. A Vega-Lite chart draws through its view's
  * own `toCanvas`, again at a smaller scale when it is larger than the
  * bounds; a picture whose PNG takes too many bytes is encoded again smaller,
- * and one that never fits is a draw that failed.
+ * and one that never fits is a draw that failed, the console saying which
+ * check declined it.
  */
 import {
   PICTURE_MAX_BYTES,
   PICTURE_MAX_SIDE,
+  PICTURE_WARNING,
   pictureDrawerOf,
   pictureWithinBounds,
   providePicture,
@@ -22,14 +24,13 @@ import {
 function standInCanvases(bytesOf: (width: number, height: number) => number) {
   const drawn: Array<[number, number]> = [];
   jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
-    const canvas = this;
     return {
       imageSmoothingEnabled: false,
       imageSmoothingQuality: "low",
       drawImage: (_source: unknown, _x: number, _y: number, width: number, height: number) => {
         drawn.push([width, height]);
       },
-      getImageData: () => ({ data: new Uint8ClampedArray(canvas.width * canvas.height * 4).fill(255) }),
+      getImageData: () => ({ data: new Uint8ClampedArray(this.width * this.height * 4).fill(255) }),
     } as unknown as CanvasRenderingContext2D;
   } as never);
   jest.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (this: HTMLCanvasElement, done) {
@@ -89,16 +90,30 @@ describe("a picture within the bounds", () => {
     expect(drawn).toEqual([[1120, 840]]);
   });
 
-  test("a PNG that never fits is a draw that failed", async () => {
+  test("a PNG that never fits is a draw that failed, and the console says it stayed too large", async () => {
     standInCanvases(() => PICTURE_MAX_BYTES + 1);
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
     expect(await pictureWithinBounds(canvasOf(400, 300))).toEqual({ declined: "draw-failed" });
+    expect(warn.mock.calls).toEqual([[
+      `${PICTURE_WARNING} draw-failed: the picture's PNG still took more than ${PICTURE_MAX_BYTES} bytes after 6 encodings`,
+    ]]);
   });
 
-  test("a canvas that cannot be read is a draw that failed", async () => {
+  test("a canvas that cannot be read is a draw that failed, and the console says its PNG could not be made", async () => {
     jest.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(() => {
       throw new DOMException("The canvas has been tainted by cross-origin data.", "SecurityError");
     });
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
     expect(await pictureWithinBounds(canvasOf(400, 300))).toEqual({ declined: "draw-failed" });
+    expect(warn.mock.calls).toEqual([[`${PICTURE_WARNING} draw-failed: the PNG of the 400 x 300 picture could not be made`]]);
+  });
+
+  test("a PNG too large on a page that gives no 2D canvas to draw it smaller is a draw that failed, and the console says so", async () => {
+    standInCanvases(() => PICTURE_MAX_BYTES + 1);
+    jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(await pictureWithinBounds(canvasOf(400, 300))).toEqual({ declined: "draw-failed" });
+    expect(warn.mock.calls).toEqual([[`${PICTURE_WARNING} draw-failed: the page gave no 2D canvas to draw the picture smaller on`]]);
   });
 });
 

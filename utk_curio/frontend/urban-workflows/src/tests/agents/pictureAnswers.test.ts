@@ -4,10 +4,11 @@
  * picture at once, or says why it drew none only after a while, so that
  * another tab of the asker's that draws the view answers first. Each request
  * is answered once, though the room and a tab's own stream may both bring
- * it; a draw that throws or takes too long is a draw that failed; and an
- * answer the server refuses (another tab's came first, or the call no longer
- * waits) ends quietly.
+ * it; a draw that throws or takes too long is a draw that failed, and the
+ * console says which; and an answer the server refuses (another tab's came
+ * first, or the call no longer waits) ends quietly.
  */
+import { MAP_READ_PAUSE_MS, MAP_READS } from "../../adapters/node/autkMapDrawing";
 import { agentsApi } from "../../services/agents";
 import {
   answerPictureAsk,
@@ -18,7 +19,7 @@ import {
   type PictureAnswerWays,
   type PictureAsk,
 } from "../../providers/agents/pictureAnswers";
-import { providePicture, type PictureDrawer } from "../../utils/viewPictures";
+import { PICTURE_WARNING, providePicture, type PictureDrawer } from "../../utils/viewPictures";
 
 const PNG = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
 const ASK: PictureAsk = { requestId: "r1", nodeId: "chart", view: null, account: "9" };
@@ -100,18 +101,23 @@ describe("a tab's answer", () => {
     expect(sent).toEqual([{ declined: "not-a-map" }]);
   });
 
-  test("a draw that throws is a draw that failed", async () => {
+  test("a draw that throws is a draw that failed, and the console says it threw", async () => {
+    const gone = new Error("the canvas is gone");
     const { ways, sent } = answering(async () => {
-      throw new Error("the canvas is gone");
+      throw gone;
     });
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
     await answerPictureAsk("p1", "a1", "k1", ASK, ways);
     expect(sent).toEqual([{ declined: "draw-failed" }]);
+    expect(warn.mock.calls).toEqual([[`${PICTURE_WARNING} draw-failed: drawing node chart threw:`, gone]]);
   });
 
-  test("a draw that takes too long is a draw that failed", async () => {
+  test("a draw that takes too long is a draw that failed, and the console says it was late", async () => {
     const { ways, sent } = answering(() => new Promise(() => undefined), { drawWithinMs: 20 });
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
     await answerPictureAsk("p1", "a1", "k1", ASK, ways);
     expect(sent).toEqual([{ declined: "draw-failed" }]);
+    expect(warn.mock.calls).toEqual([[`${PICTURE_WARNING} draw-failed: node chart was not drawn within 20 ms`]]);
   });
 
   test("an answer the server refuses ends quietly", async () => {
@@ -139,5 +145,11 @@ describe("a tab's answer", () => {
     // The call waits for an answer up to 20 s (agents/domain/pictures.py WAIT_S).
     expect(DECLINE_AFTER_MS).toBeGreaterThan(0);
     expect(DECLINE_AFTER_MS + DRAW_WITHIN_MS).toBeLessThan(20_000);
+  });
+
+  test("a map read again while a read shows nothing waits a small share of the draw time in all", () => {
+    // adapters/node/autkMapDrawing mapPicture: MAP_READS reads, MAP_READ_PAUSE_MS apart.
+    expect(MAP_READS).toBeGreaterThan(1);
+    expect((MAP_READS - 1) * MAP_READ_PAUSE_MS).toBeLessThanOrEqual(DRAW_WITHIN_MS / 4);
   });
 });
