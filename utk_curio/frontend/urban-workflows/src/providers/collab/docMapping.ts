@@ -12,11 +12,18 @@
  * included. A node's `place`, `size` and `pin` are one value each; its
  * `content` is a `Y.Text`; its `metadata` is a map with each setting as its own
  * key; its `widgets` (a map by name of `definition` and `value`) and
- * `widgetOrder` hold `metadata.widgets`.
+ * `widgetOrder` hold `metadata.widgets`; its `sharedSelections` (a map by
+ * view, each an agent's selection whole as one value) holds
+ * `metadata.sharedSelections`.
  *
  * A list whose entries cannot each be keyed is kept whole, as one value under
  * its Trill name. Trill comes out in the layout's order, then the fields the
  * layout does not name, sorted.
+ *
+ * An agent's selection is read from its node's `sharedSelections` map alone:
+ * a node, a list of nodes or a metadata held whole reads without any, and a
+ * `metadata.sharedSelections` that is no object is left out of the doc. The
+ * server puts back what a tab adds to that map or changes in it.
  *
  * Where the two sides differ, by necessity:
  * - places in a text are UTF-16 code units here, as in Yjs; pycrdt counts
@@ -45,6 +52,7 @@ interface Layout {
     dataflow: Record<string, string>;
     node: Record<string, string>;
     metadata: Record<string, string>;
+    sharedSelection: Record<string, string>;
     widget: Record<string, string>;
     edge: Record<string, string>;
     scenario: Record<string, string>;
@@ -73,10 +81,13 @@ const NODES = "@nodes";
 const EDGES = "@edges";
 const SCENARIOS = "@scenarios";
 const SCENARIO_SETS = "@scenarioSets";
+const SHARED_SELECTIONS = "@sharedSelections";
 
 /** A node's keys for its widgets, and a widget's keys. */
 export const WIDGETS_KEY = "widgets";
 export const WIDGET_ORDER_KEY = "widgetOrder";
+/** A node's key for its agents' selections, a map by view. */
+export const SHARED_SELECTIONS_KEY = "sharedSelections";
 const DEFINITION_KEY = "definition";
 const VALUE_KEY = "value";
 
@@ -102,6 +113,8 @@ const WIDGET_NAME = fieldOf(WIDGET_TABLE, KEY);
 export const CONTENT = fieldOf(NODE_TABLE, TEXT);
 const NODE_METADATA = fieldOf(NODE_TABLE, METADATA);
 const WIDGET_VALUE = fieldOf(WIDGET_TABLE, VALUE_KEY);
+/** The metadata setting that holds a node's agents' selections, by view. */
+export const SELECTIONS_FIELD = fieldOf(METADATA_TABLE, SHARED_SELECTIONS);
 
 /** A list whose entries are each a map with each field as its own key, in a
  *  map of its own beside an array that orders it, and the flag of `meta` set
@@ -136,7 +149,7 @@ for (const [name, place] of Object.entries(NODE_TABLE)) {
 export const NODE_DOC_KEYS: ReadonlySet<string> = new Set([
     ...Object.values(NODE_TABLE).filter((place) => !place.startsWith("@") && !place.includes(".")),
     ...Object.keys(GROUPS),
-    CONTENT, NODE_METADATA, WIDGETS_KEY, WIDGET_ORDER_KEY,
+    CONTENT, NODE_METADATA, WIDGETS_KEY, WIDGET_ORDER_KEY, SHARED_SELECTIONS_KEY,
 ]);
 
 /** A Trill the layout has no place for. */
@@ -279,8 +292,8 @@ export function dataflowToDoc(dataflow: Fields, doc: Y.Doc, docId: string): void
     }, TRILL_ORIGIN);
 }
 
-/** A node's map, made whole: its metadata, widgets and widget order with it,
- *  so two tabs never each make one. */
+/** A node's map, made whole: its metadata, widgets, widget order and agents'
+ *  selections with it, so two tabs never each make one. */
 export function nodeMap(node: Fields): Y.Map<unknown> {
     const entries: Array<[string, unknown]> = [];
     const groups: Record<string, Fields> = {};
@@ -309,21 +322,30 @@ export function nodeMap(node: Fields): Y.Map<unknown> {
         }
     }
     for (const [group, members] of Object.entries(groups)) entries.push([group, encode(members)]);
-    const [settings, widgets, order] = metadataParts(metadata);
+    const [settings, widgets, order, selections] = metadataParts(metadata);
     entries.push([NODE_METADATA, settings]);
     entries.push([WIDGETS_KEY, new Y.Map<unknown>(widgets)]);
     entries.push([WIDGET_ORDER_KEY, Y.Array.from(order)]);
+    entries.push([SHARED_SELECTIONS_KEY, new Y.Map<unknown>(selections)]);
     return new Y.Map<unknown>(entries);
 }
 
-function metadataParts(metadata: Json): [unknown, Array<[string, Y.Map<unknown>]>, string[]] {
+/** A node's `metadata` as the doc holds it: its settings (a map, or the JSON
+ *  text of a metadata that is no object, kept whole), its widgets by name,
+ *  their order, and its agents' selections, each view's entry as its JSON
+ *  text. */
+function metadataParts(
+    metadata: Json,
+): [unknown, Array<[string, Y.Map<unknown>]>, string[], Array<[string, string]>] {
     const widgets: Array<[string, Y.Map<unknown>]> = [];
     let order: string[] = [];
-    if (!isObject(metadata)) return [encode(metadata), widgets, order];
+    let selections: Array<[string, string]> = [];
+    if (!isObject(metadata)) return [encode(metadata), widgets, order, selections];
     const settings: Array<[string, unknown]> = [];
     for (const [name, value] of Object.entries(metadata)) {
         if (value === undefined) continue;
-        if (METADATA_TABLE[name] === WIDGETS) {
+        const place = METADATA_TABLE[name];
+        if (place === WIDGETS) {
             const entries = keyed(value, WIDGET_NAME);
             if (entries === null) {
                 settings.push([name, encode(value)]);
@@ -331,11 +353,17 @@ function metadataParts(metadata: Json): [unknown, Array<[string, Y.Map<unknown>]
             }
             for (const [widgetName, widget] of entries) widgets.push([widgetName, widgetMap(widget)]);
             order = entries.map(([widgetName]) => widgetName);
+        } else if (place === SHARED_SELECTIONS) {
+            if (isObject(value)) {
+                selections = Object.entries(value)
+                    .filter(([, entry]) => entry !== undefined)
+                    .map(([view, entry]) => [view, encode(entry)] as [string, string]);
+            }
         } else {
             settings.push([name, encode(value)]);
         }
     }
-    return [new Y.Map<unknown>(settings), widgets, order];
+    return [new Y.Map<unknown>(settings), widgets, order, selections];
 }
 
 function definitionOf(widget: Fields): Fields {
@@ -411,6 +439,7 @@ export function docToDataflow(doc: Y.Doc): Fields {
     for (const [name, place] of Object.entries(LAYOUT.dataflow)) {
         if (present.has(name)) {
             out[name] = decode(fields.get(name));
+            if (place === NODES && Array.isArray(out[name])) out[name] = out[name].map(withoutSelections);
         } else if (place === NODES) {
             const nodes = doc.getMap("nodes");
             out[name] = nodeIds(doc).map((id) => nodeOut(id, nodes.get(id)));
@@ -450,9 +479,26 @@ function withKey(name: string, key: string, value: unknown): Json {
     return decoded;
 }
 
+/** A node held whole as the doc reads it: without the agents' selections its
+ *  metadata names, which the doc holds in a node's own map alone. */
+function withoutSelections(node: Json): Json {
+    const metadata = isObject(node) ? node[NODE_METADATA] : null;
+    if (!isObject(metadata) || !(SELECTIONS_FIELD in metadata)) return node;
+    return { ...node, [NODE_METADATA]: settingsWithoutSelections(metadata) };
+}
+
+/** A metadata held whole as the doc reads it: without the agents'
+ *  selections, which the doc holds in a node's own map alone. */
+function settingsWithoutSelections(metadata: Json): Json {
+    if (!isObject(metadata) || !(SELECTIONS_FIELD in metadata)) return metadata;
+    const out: Fields = {};
+    for (const [name, value] of Object.entries(metadata)) if (name !== SELECTIONS_FIELD) out[name] = value;
+    return out;
+}
+
 /** The Trill of one node of the doc. */
 export function nodeOut(id: string, node: unknown): Json {
-    if (!(node instanceof Y.Map)) return withKey(NODE_ID, id, node);
+    if (!(node instanceof Y.Map)) return withoutSelections(withKey(NODE_ID, id, node));
     const keys = keysOf(node);
     const groups: Record<string, Json> = {};
     for (const group of Object.keys(GROUPS)) if (keys.has(group)) groups[group] = decode(node.get(group));
@@ -482,13 +528,20 @@ export function nodeOut(id: string, node: unknown): Json {
     return out;
 }
 
+/** A node's `metadata`, or MISSING when it has none to write. Its agents'
+ *  selections come from the node's own map alone, never from its settings. */
 function metadataOut(node: Y.Map<unknown>, keys: Set<string>): Maybe {
     const settings = keys.has(NODE_METADATA) ? node.get(NODE_METADATA) : null;
-    if (settings !== null && settings !== undefined && !(settings instanceof Y.Map)) return decode(settings);
+    if (settings !== null && settings !== undefined && !(settings instanceof Y.Map)) {
+        return settingsWithoutSelections(decode(settings));
+    }
     const present = keysOf(settings);
     const out: Fields = {};
     for (const [name, place] of Object.entries(METADATA_TABLE)) {
-        if (present.has(name)) {
+        if (place === SHARED_SELECTIONS) {
+            const selections = selectionsOut(node, keys);
+            if (Object.keys(selections).length > 0) out[name] = selections;
+        } else if (present.has(name)) {
             out[name] = decode((settings as Y.Map<unknown>).get(name));
         } else if (place === WIDGETS) {
             const widgets = widgetsOut(node, keys);
@@ -499,6 +552,15 @@ function metadataOut(node: Y.Map<unknown>, keys: Set<string>): Maybe {
         out[name] = decode((settings as Y.Map<unknown>).get(name));
     }
     return Object.keys(out).length > 0 ? out : MISSING;
+}
+
+/** A node's agents' selections, by view, in the order of their views. */
+function selectionsOut(node: Y.Map<unknown>, keys: Set<string>): Fields {
+    const held = keys.has(SHARED_SELECTIONS_KEY) ? node.get(SHARED_SELECTIONS_KEY) : null;
+    const out: Fields = {};
+    if (!(held instanceof Y.Map)) return out;
+    for (const view of Array.from(held.keys()).sort()) out[view] = decode(held.get(view));
+    return out;
 }
 
 function widgetsOut(node: Y.Map<unknown>, keys: Set<string>): Json[] {
@@ -774,10 +836,11 @@ function changeMetadata(node: Y.Map<unknown>, was: Maybe, now: Maybe): void {
     const settings = node.has(NODE_METADATA) ? node.get(NODE_METADATA) : null;
     if (!isObject(old) || !isObject(next) || !(settings instanceof Y.Map)) {
         // A metadata that is no object, here or in the doc, is held whole.
-        const [parts, widgets, order] = metadataParts(next);
+        const [parts, widgets, order, selections] = metadataParts(next);
         node.set(NODE_METADATA, parts);
         node.set(WIDGETS_KEY, new Y.Map<unknown>(widgets));
         node.set(WIDGET_ORDER_KEY, Y.Array.from(order));
+        node.set(SHARED_SELECTIONS_KEY, new Y.Map<unknown>(selections));
         return;
     }
     if (!node.has(WIDGETS_KEY)) node.set(WIDGETS_KEY, new Y.Map<unknown>());
@@ -786,13 +849,38 @@ function changeMetadata(node: Y.Map<unknown>, was: Maybe, now: Maybe): void {
         const before = field(old, name);
         const after = field(next, name);
         if (same(before, after)) continue;
-        if (METADATA_TABLE[name] === WIDGETS) {
+        const place = METADATA_TABLE[name];
+        if (place === WIDGETS) {
             applyEntries(
                 settings, name, node.get(WIDGETS_KEY) as Y.Map<unknown>, node.get(WIDGET_ORDER_KEY) as Y.Array<string>,
                 before, after, { key: WIDGET_NAME, build: widgetMap, change: changeWidget },
             );
+        } else if (place === SHARED_SELECTIONS) {
+            changeSelections(node, before, after);
         } else {
             setValue(settings, name, after);
         }
+    }
+}
+
+/** The change of a node's agents' selections from *was* to *now*, view by
+ *  view, each entry one value (`merge`): what the doc changed since *was*
+ *  stays where the change leaves it alone. The node's map of them is made
+ *  when the change sets an entry and the node holds none, as a node made
+ *  before the map was does. */
+function changeSelections(node: Y.Map<unknown>, was: Maybe, now: Maybe): void {
+    const old = isObject(was) ? was : {};
+    const next = isObject(now) ? now : {};
+    let held = node.has(SHARED_SELECTIONS_KEY) ? node.get(SHARED_SELECTIONS_KEY) : null;
+    for (const view of new Set([...Object.keys(old), ...Object.keys(next)])) {
+        const before = field(old, view);
+        const after = field(next, view);
+        if (same(before, after)) continue;
+        if (!(held instanceof Y.Map)) {
+            if (after === MISSING) continue;
+            held = new Y.Map<unknown>();
+            node.set(SHARED_SELECTIONS_KEY, held);
+        }
+        setValue(held as Y.Map<unknown>, view, after);
     }
 }
