@@ -1153,10 +1153,13 @@ class TestGeneratedContentEvaluator:
         assert [a.agent_id for a in builtin.list_builtin_manifests()].index(m.agent_id) == 6
         assert m.capability_ids == ["content.quality.evaluate"]
         assert [t.kind for t in m.compatible_targets] == ["node", "canvas"]
-        # Read-only evidence tools, a picture of a view and a try of other
-        # values, which keeps nothing; no mutate contract anywhere near it.
+        # Read-only evidence tools: what nodes made and the checks it runs on
+        # it, the dashboard and a try of its controls, a picture of a view and
+        # a try of other values, which keeps nothing; no mutate contract
+        # anywhere near it.
         assert [t.id for t in m.tools] == [
-            "node.read", "node.runtime.read", "dataflow.read", "view.picture", "dataflow.try",
+            "node.read", "node.runtime.read", "dataflow.read", "node.output.read", "node.check",
+            "dashboard.read", "dashboard.try", "view.picture", "dataflow.try",
         ]
         from utk_curio.backend.app.agents.application import tools
 
@@ -1177,7 +1180,8 @@ class TestGeneratedContentEvaluator:
         assert m.prompts["instruction"].skills == ("evaluation",)
         chat = builtin.read_prompt_text(self.COORD, "instruction")
         assert "{{" not in chat and chat.startswith("# Evaluator")
-        for tool in ("dataflow.read", "node.read", "node.runtime.read", "view.picture", "dataflow.try"):
+        for tool in ("dataflow.read", "node.read", "node.runtime.read", "node.output.read", "node.check",
+                     "dashboard.read", "dashboard.try", "view.picture", "dataflow.try"):
             assert tool in chat, tool
         assert "This is advice: I changed nothing and kept nothing." in chat
         # Its chat is handed the evaluation skill whole, and the report's shape.
@@ -1197,7 +1201,7 @@ class TestGeneratedContentEvaluator:
         assert "## Evaluation" not in held
         text = builtin.read_prompt_text(self.COORD, "content.quality.evaluate")
         assert "never run code" in text
-        assert "dataflow.try" not in held
+        assert "dataflow.try" not in held and "node.check" not in held
 
     def test_net_new_instruction_carries_the_contract(self):
         text = builtin.read_prompt_text(self.COORD, "content.quality.evaluate")

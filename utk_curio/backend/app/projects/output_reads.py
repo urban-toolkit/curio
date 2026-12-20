@@ -187,9 +187,9 @@ def first_rows(read: OutputRead, max_rows: int, max_bytes: int, *, account: Opti
 
 
 class MatchRefused(Exception):
-    """The sandbox's refusal of a match (:func:`output_match`): its HTTP
-    status, its code, its words and its ``meta`` (the column it names, the
-    count past the cap)."""
+    """The sandbox's refusal of a match or of checks (:func:`output_match`,
+    :func:`output_check`): its HTTP status, its code, its words and its
+    ``meta`` (the column it names, the count past the cap)."""
 
     def __init__(self, status: int, code, words: str, meta=None):
         super().__init__(words)
@@ -206,6 +206,24 @@ def output_match(read: OutputRead, match: dict, *, account: Optional[str]) -> di
     ``{field, values, rows}``, with ``missing`` and ``missingCount`` for a
     list of values. Raises :class:`MatchRefused` with the sandbox's words
     when it refuses."""
+    return _matched(read, {"match": match}, account=account)
+
+
+def output_check(read: OutputRead, checks: list, *, account: Optional[str]) -> dict:
+    """What each of *checks* answers on the whole stored table *read* names,
+    read for *account* (:func:`reader_account`) through the same route as a
+    match, as the sandbox runs them (``sandbox/reads/checks.py``):
+    ``{rows, checks}``, each check's ``passed``, with how many rows fail it
+    and the first of them (``failing``, ``rows``), the kind its column holds
+    (``type``), the table's row count (``count``) or why its column could
+    not be read (``reason``). Raises :class:`MatchRefused` with the
+    sandbox's words when it refuses."""
+    return _matched(read, {"checks": checks}, account=account)
+
+
+def _matched(read: OutputRead, body: dict, *, account: Optional[str]) -> dict:
+    """The sandbox's ``/output-match`` answer of *body* on the stored output
+    *read* names, read for *account*."""
     from utk_curio.backend.app.api.routes import SANDBOX_GET_TIMEOUT
 
     params = {"fileName": read.file_name, "sessionId": read.session}
@@ -213,7 +231,7 @@ def output_match(read: OutputRead, match: dict, *, account: Optional[str]) -> di
         params["savedPath"] = read.saved_path
     response = sandbox_request(
         "post", "/output-match", label="/output-match", timeout=SANDBOX_GET_TIMEOUT, params=params,
-        json={"match": match}, account=account, owners=read.owners,
+        json=body, account=account, owners=read.owners,
     )
     try:
         body = response.json()

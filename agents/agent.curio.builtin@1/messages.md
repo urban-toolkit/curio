@@ -2462,3 +2462,175 @@ the try made an output here but could not read it
 ## dataflow-try.kept-nothing
 
 Nothing was kept: the widgets keep their values, and the dataflow and its saved outputs are as they were.
+
+## node-check.unknown-params
+
+not run: node.check takes {keys}, not {unknown}
+
+## node-check.checks-not-list
+
+not run: checks lists 1 to {most} checks, each {"check": "<one of {names}>", ...} with what that check takes
+
+## node-check.part-not-a-number
+
+not run: part names one output of a node that has several, by its place from 0
+
+## node-check.checks-refused
+
+not run, fix these checks and call again: {problems}
+
+## node-check.not-a-check
+
+check {index} names no check of the list; give "check": one of {names}
+
+## node-check.unknown-fields
+
+check {index}, {name}, takes {fields}, not {unknown}
+
+## node-check.rows-bounds
+
+check {index}, rows, gives min, max or both, each a whole number of rows
+
+## node-check.no-column-named
+
+check {index}, {name}, names the column it reads in column
+
+## node-check.no-type
+
+check {index}, type, gives type, one of {types}
+
+## node-check.range-bounds
+
+check {index}, range, gives min (at least) or above (more than), max (at most) or below (less than), or one of each, each a single value
+
+## node-check.among-values
+
+check {index}, among, gives values: a list of 1 to {most} values the column may hold
+
+## node-check.which-part
+
+not run: node {node_id} shows {count} outputs; give part, from 0 to {last}, to name the one to check
+
+## node-check.not-a-table
+
+node {node_id} shows an output that is no table, and the checks read the rows of a table
+
+## node-check.no-longer-stored
+
+the output node {node_id} shows is no longer stored; it is there again once the node runs
+
+## node-check.refused
+
+not run: {said}
+
+## node-check.read-failed
+
+the output of node {node_id} could not be read now (status {status}); try again in a moment
+
+## node-check.said-column
+
+{column} is a column
+
+## node-check.said-type
+
+{column} holds {kind}
+
+## node-check.said-not-empty
+
+{column} has no empty values
+
+## node-check.said-unique
+
+{column} values are unique
+
+## node-check.said-range
+
+{column} {bounds}
+
+## node-check.said-among
+
+{column} values among {values}
+
+## node-check.said-rows-between
+
+Rows between {min} and {max}
+
+## node-check.said-rows-at-least
+
+Rows at least {min}
+
+## node-check.said-rows-at-most
+
+Rows at most {max}
+
+## node-check.bound-between
+
+between {min} and {max}
+
+## node-check.bound-at-least
+
+at least {value}
+
+## node-check.bound-above
+
+above {value}
+
+## node-check.bound-at-most
+
+at most {value}
+
+## node-check.bound-below
+
+below {value}
+
+## node-check.bounds-and
+
+{lower} and {upper}
+
+## node-check.kind-number
+
+numbers
+
+## node-check.kind-text
+
+texts
+
+## node-check.kind-boolean
+
+true or false values
+
+## node-check.kind-date
+
+dates
+
+## node-check.kind-time
+
+times
+
+## node-check.kind-geometry
+
+shapes
+
+## node-check.kind-empty
+
+no values
+
+## node-check.kind-mixed
+
+values of several kinds
+
+## node-check.kind-other
+
+values of another kind
+
+## node-check.why-no-column
+
+the output has no column {column}
+
+## node-check.why-two-columns
+
+the output has more than one column {column}
+
+## node-check.why-mixed
+
+{column} mixes values of several kinds

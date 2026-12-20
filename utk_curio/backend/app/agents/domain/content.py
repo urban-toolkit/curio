@@ -296,11 +296,12 @@ _NOTES_PARAM_MAX_BYTES = MAX_NOTES * _NOTE_MAX_BYTES
 
 #: The tools whose params carry lists of key values, each named by its path in
 #: the params: view.select's values, and its where's value, the list an in
-#: compares with. The lists get a budget of their own, the tail's largest, so
-#: a selection reaches the tool's own cap on how many values it holds, whose
-#: refusal names the count; the params beside them keep the classic cap, so a
-#: padded view, layer or column cannot ride it.
-_VALUES_PARAM_PATHS = {"view.select": (("values",), ("where", "value"))}
+#: compares with; node.check's checks, whose among checks list values too. The
+#: lists get a budget of their own, the tail's largest, so a selection reaches
+#: the tool's own cap on how many values it holds, whose refusal names the
+#: count; the params beside them keep the classic cap, so a padded view,
+#: layer or column cannot ride it.
+_VALUES_PARAM_PATHS = {"view.select": (("values",), ("where", "value")), "node.check": (("checks",),)}
 _VALUES_PARAM_MAX_BYTES = PLAN_TAIL_MAX_BYTES
 
 #: The tools whose TAIL may exceed TAIL_MAX_BYTES (both gates in parse_parts).

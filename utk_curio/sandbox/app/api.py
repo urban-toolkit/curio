@@ -1328,11 +1328,14 @@ def output_match():
     the largest or the smallest values of a column, or those of a list the
     key column holds, with how many rows hold them (``reads/matches.py``).
     The stored output is named as ``/raster`` names its raster, and the
-    body's ``match`` says which rows.
+    body's ``match`` says which rows. A body that names ``checks`` instead,
+    a list, asks what each of an agent's checks answers on the whole table
+    (``reads/checks.py``); a body that names both is refused.
 
-    The read ``output.match`` finds them (``sandbox/reads``): in a process
-    of its own when this sandbox's isolation is on, several at once, else in
-    this process. A refusal is answered with its status, code and words.
+    The read ``output.match``, or ``output.check``, finds them
+    (``sandbox/reads``): in a process of its own when this sandbox's
+    isolation is on, several at once, else in this process. A refusal is
+    answered with its status, code and words.
     """
     import traceback as _tb
 
@@ -1342,15 +1345,21 @@ def output_match():
     if not art_id:
         abort(400, "fileName is required")
     body = request.get_json(silent=True)
-    match = body.get('match') if isinstance(body, dict) else None
-    if not isinstance(match, dict):
-        abort(400, "match is required")
+    if isinstance(body, dict) and 'checks' in body:
+        if 'match' in body or not isinstance(body['checks'], list):
+            abort(400, "a read names its match or its checks, a list")
+        kind, options, answer = "output.check", {"checks": body['checks']}, reads.CHECK_FILE
+    else:
+        match = body.get('match') if isinstance(body, dict) else None
+        if not isinstance(match, dict):
+            abort(400, "match is required")
+        kind, options, answer = "output.match", match, reads.MATCH_FILE
     session_id = _read_session()
     try:
         result = _read(
-            "output.match",
+            kind,
             [reads.artifact(art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None)],
-            match,
+            options,
             _read_isolation(),
         )
     except reads.ReadRefused as refused:
@@ -1376,7 +1385,7 @@ def output_match():
             'message': str(e),
             'fileName': art_id,
         }), 500
-    return _streamed(result, reads.MATCH_FILE, mimetype=app.json.mimetype)
+    return _streamed(result, answer, mimetype=app.json.mimetype)
 
 
 @app.route('/output-file', methods=['GET'])

@@ -250,6 +250,21 @@ def _node_id(say: Say) -> dict:
     return _text(say("nodeId"))
 
 
+def _node_checks(description: str) -> dict:
+    """``node.check``'s list of checks, each named by ``check`` from the
+    tool's own lists (``node_checks``), its bounds and values typed as a
+    widget's value is (:func:`_json_value`)."""
+    from utk_curio.backend.app.agents.application import node_checks
+
+    return {"type": "array", "description": description, "items": _object({
+        "check": {"type": "string", "enum": list(node_checks.CHECKS)},
+        "column": {"type": "string"},
+        "type": {"type": "string", "enum": list(node_checks.TYPES)},
+        **{bound: _json_value() for bound in ("min", "above", "max", "below")},
+        "values": {"type": "array", "items": _json_value()},
+    }, "check")}
+
+
 def _appearance(say: Say) -> dict:
     return _object({"backgroundColor": _text(say("appearance.backgroundColor"))})
 
@@ -869,6 +884,19 @@ REGISTRY: dict[str, ToolContract] = {
             "nodeIds": _texts(say("nodeIds")),
             "values": _values_map(say("values"), depth=2),
         }),
+    ),
+    # Checks from a fixed list run on all of what a node made, as its asker's
+    # canvas shows it, by the sandbox's read beside a selection's (node_checks).
+    "node.check": ToolContract(
+        id="node.check",
+        contract_version="1",
+        effect="read",
+        label="Check a node's output",
+        parameter_schema=lambda say: _object({
+            "nodeId": _node_id(say),
+            "checks": _node_checks(say("checks")),
+            "part": {"type": "integer", "description": say("part")},
+        }, "checks"),
     ),
 }
 

@@ -461,12 +461,10 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
             finally:
                 trial.forget(_exec_key(asker))
     except agent_jobs.JobRefused as exc:
+        if exc.status == 429 and exc.group == agent_jobs.GUESTS:
+            return _not_run(agent_text.message("dataflow-try.guests-busy", count=agent_jobs.MAX_ACTIVE_GUEST_JOBS))
         if exc.status == 429:
-            guests = exc.group == agent_jobs.GUESTS
-            return _not_run(agent_text.message(
-                "dataflow-try.guests-busy" if guests else "dataflow-try.busy",
-                count=agent_jobs.MAX_ACTIVE_GUEST_JOBS if guests else agent_jobs.MAX_ACTIVE_JOBS_PER_USER,
-            ))
+            return _not_run(agent_text.message("dataflow-try.busy", count=agent_jobs.MAX_ACTIVE_JOBS_PER_USER))
         return _not_run(agent_text.message("dataflow-try.not-now"))
     return "ok", tools._truncate(json.dumps(record, ensure_ascii=False))
 

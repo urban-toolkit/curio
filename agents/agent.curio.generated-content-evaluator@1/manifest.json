@@ -82,6 +82,18 @@
       "id": "dataflow.read"
     },
     {
+      "id": "node.output.read"
+    },
+    {
+      "id": "node.check"
+    },
+    {
+      "id": "dashboard.read"
+    },
+    {
+      "id": "dashboard.try"
+    },
+    {
       "id": "view.picture"
     },
     {
