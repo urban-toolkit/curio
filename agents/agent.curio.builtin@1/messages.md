@@ -2043,7 +2043,7 @@ top is {"column": a column of the view's data, "n": a whole number from 1 to {mo
 
 ## view-select.no-key-fields
 
-{view} takes no selection, since its template declares no field a selection of it is keyed by, so nothing changed; the rows it draws are those of the node that feeds it, which node.output.read reads
+{view} takes no selection, since its template declares no field a selection of it is keyed by, so nothing changed; the rows it draws are its own output, or, for a view drawn in the browser, the output of the node that feeds it, which node.output.read reads
 
 ## view-select.no-declared-field
 

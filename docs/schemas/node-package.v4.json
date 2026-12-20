@@ -479,7 +479,7 @@
               "type": "array",
               "uniqueItems": true,
               "items": { "type": "string", "pattern": "^(/[^/]+)+$" },
-              "description": "Where the node's document names the fields a selection of the view is keyed by: paths into the document, each step after a `/`, `*` standing for each item of a list (a value that is no list stands for itself), such as `/params/*/select/fields` for a Vega-Lite point selection's fields. view.select keys a selection by the first field the document names there. Omit it, or leave it empty, for a view whose selections name no fields, which takes no selection."
+              "description": "Where the node's document names the fields a selection of the view is keyed by: paths into the document, each step after a `/`, `*` standing for each item of a list (a value that is no list stands for itself), such as `/params/*/select/fields` for a Vega-Lite point selection's fields. In a view of any grammar but Vega-Lite and Autark, view.select keys a selection by the first field the document names there; a Vega-Lite or Autark node keys it as its grammar's selections name it. Omit it, or leave it empty, for a view whose selections name no fields, which takes no selection."
             }
           },
           "additionalProperties": false
