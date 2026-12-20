@@ -1261,15 +1261,11 @@ def get_raster():
     ``unreadable``, with GDAL's words. The GeoTIFF is streamed from the
     read's folder, which goes as soon as the GeoTIFF is open (``_streamed``).
     """
-    import traceback as _tb
-
     from utk_curio.sandbox import reads
-    from utk_curio.sandbox.util.rasters import RASTER_META_HEADER, RasterRefused
 
     art_id = request.args.get('fileName')
     if not art_id:
         abort(400, "fileName is required")
-    session_id = _read_session()
     try:
         part = request.args.get('part')
         part = int(part) if part not in (None, '') else None
@@ -1277,18 +1273,75 @@ def get_raster():
         max_side = int(request.args.get('maxSide') or 0) or None
     except ValueError:
         abort(400, "part, maxCells and maxSide are whole numbers")
+    return _a_raster_read(
+        '/raster', "artifact.raster", art_id, {"part": part, "maxCells": max_cells, "maxSide": max_side},
+        reads.RASTER_FILE, 'image/tiff', "its GeoTIFF",
+    )
 
+
+@app.route('/raster-picture', methods=['GET'])
+@require_sandbox_token
+@holds_duckdb
+def get_raster_picture():
+    """The picture an agent sees of a raster artifact, a JPEG
+    (``artifact.raster_picture``): the raster ``/raster`` reads, named as
+    it names one (``fileName``, ``part``, ``savedPath``) and read under the
+    same session, drawn in the read's process. ``maxCells`` and ``maxSide``
+    are required, whole numbers from 1, else the request is refused, 400: a
+    larger raster is answered 413 with its description, and nothing is
+    drawn. The description of the raster drawn rides in the
+    ``X-Curio-Raster`` header, and a refusal is answered, as ``/raster``
+    answers them (:func:`_a_raster_read`)."""
+    from utk_curio.sandbox.reads import media
+
+    art_id = request.args.get('fileName')
+    if not art_id:
+        abort(400, "fileName is required")
+    try:
+        part = request.args.get('part')
+        part = int(part) if part not in (None, '') else None
+        max_cells = int(request.args.get('maxCells') or 0)
+        max_side = int(request.args.get('maxSide') or 0)
+    except ValueError:
+        abort(400, "part, maxCells and maxSide are whole numbers")
+    if max_cells < 1 or max_side < 1:
+        abort(400, "maxCells and maxSide are whole numbers from 1")
+    return _a_raster_read(
+        '/raster-picture', "artifact.raster_picture", art_id,
+        {"part": part, "maxCells": max_cells, "maxSide": max_side}, media.PICTURE_FILE, 'image/jpeg', "its picture",
+    )
+
+
+def _a_raster_read(route, kind, art_id, options, name, mimetype, beside):
+    """The answer of *route* to the read *kind* of the raster artifact
+    *art_id*, with *options*, under the session the request names
+    (:func:`_read_session`), or from the saved output's file it names
+    (``savedPath``): the file *name* the read wrote, streamed as *mimetype*
+    from the read's folder, which goes as soon as the file is open
+    (:func:`_streamed`), with what the read says of the raster in the
+    ``X-Curio-Raster`` header, held to one header line the backend reads
+    (:func:`_json_header`), whose refusal says it goes *beside* that file.
+    A refusal is answered with its status and
+    ``{error, message, meta, fileName}``; an artifact that is not there,
+    404 ``not-found``; a read stopped, 500 ``read-stopped``
+    (:func:`_read_stopped`); any other failure, 500 with its words."""
+    import traceback as _tb
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.rasters import RASTER_META_HEADER, RasterRefused
+
+    session_id = _read_session()
     try:
         result = _read(
-            "artifact.raster",
+            kind,
             [reads.artifact(art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None)],
-            {"part": part, "maxCells": max_cells, "maxSide": max_side, "name": art_id},
+            {**options, "name": art_id},
             _read_isolation(),
         )
         try:
             headers = {RASTER_META_HEADER: _json_header(
                 RASTER_META_HEADER, result.json if isinstance(result.json, dict) else {},
-                of="raster", beside="its GeoTIFF", allow_nan=False,
+                of="raster", beside=beside, allow_nan=False,
             )}
         except (ValueError, reads.ReadRefused):
             result.close()
@@ -1307,16 +1360,16 @@ def get_raster():
             'fileName': art_id,
         }), 404
     except reads.ReadStopped as stopped:
-        return _read_stopped(stopped, '/raster', art_id)
+        return _read_stopped(stopped, route, art_id)
     except Exception as e:
-        print(f"[sandbox /raster] failed  fileName={art_id}\n"
+        print(f"[sandbox {route}] failed  fileName={art_id}\n"
               f"{_tb.format_exc()}", file=sys.__stderr__, flush=True)
         return jsonify({
             'error': type(e).__name__,
             'message': str(e),
             'fileName': art_id,
         }), 500
-    return _streamed(result, reads.RASTER_FILE, mimetype='image/tiff', headers=headers)
+    return _streamed(result, name, mimetype=mimetype, headers=headers)
 
 
 @app.route('/output-file', methods=['GET'])
@@ -1597,9 +1650,9 @@ BACKEND_READS = frozenset({
 })
 #: The reads the backend asks this sandbox for of files it takes open, each
 #: named by its path and the folder it is opened below (:func:`_named_file`):
-#: the picture of a collection's file and what a collection's files say of
-#: themselves.
-HELD_READS = frozenset({"media.thumbnail", "collection.probe"})
+#: the picture of a collection's file, a page's thumbnail and the larger one
+#: an agent sees, and what a collection's files say of themselves.
+HELD_READS = frozenset({"media.thumbnail", "media.picture", "collection.probe"})
 #: The header ``/read`` sends a read's answer in, as JSON, when it answers
 #: with the file the read wrote.
 READ_ANSWER_HEADER = "X-Curio-Read"

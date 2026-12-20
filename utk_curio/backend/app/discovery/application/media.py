@@ -19,8 +19,10 @@ derived, is found and opened there by descriptor, following no link
 
 A picture is drawn by the read ``media.thumbnail`` (``reads.read``), in a
 process of its own while isolation is on, else in this one, from the file
-the read takes open (:func:`_held_source`). This process decodes no image,
-video or recording itself.
+the read takes open (:func:`_held_source`), and the larger picture an agent
+sees by the read ``media.picture`` (:func:`picture`). This process decodes
+no image, video or recording itself: of a picture a read drew, it reads
+only its length, its first bytes and its JPEG header (:func:`jpeg_size`).
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
+import math
 import os
 import shutil
 import tempfile
@@ -743,37 +746,95 @@ JPEG_START = b"\xff\xd8\xff"
 #: before it is read (:func:`_draw`).
 MAX_THUMBNAIL_BYTES = 1 << 20
 
+#: The names of the copies this process keeps of a thumbnail and of an
+#: agent's picture a read drew, each in a read inbox folder of its own
+#: (:func:`_drawn_by`).
+THUMBNAIL_COPY = "thumbnail.jpg"
+PICTURE_COPY = "picture.jpg"
+
 
 def _draw(found: Located, variant: str, *, account) -> bytes:
-    """The picture of *found*'s file, a JPEG, which the read
-    ``media.thumbnail`` draws (``reads.read``) from the file it takes open
-    (:func:`_held_source`): an image itself, a raster's bands, a video's
-    frame or a recording's spectrogram, in a process of its own while
-    isolation is on, else in this one, made for *account*, and copied into
-    a read inbox folder of this server's own (:func:`_made_for_its_picture`).
-    A refusal says why in the words a page shows (:func:`_not_drawn`), the
+    """The thumbnail of *found*'s file, a JPEG, which the read
+    ``media.thumbnail`` draws (:func:`_drawn_by`): an image itself, a
+    raster's bands, a video's frame or a recording's spectrogram, made for
+    *account*. A thumbnail larger than :data:`MAX_THUMBNAIL_BYTES` is
+    refused before it is read."""
+    kind = _drawn_kind(found, variant)
+    return _drawn_by(
+        found, "media.thumbnail", {"kind": kind}, account=account, copy=THUMBNAIL_COPY,
+        max_bytes=MAX_THUMBNAIL_BYTES,
+    )
+
+
+def picture(service, found: Located, *, at: float | None = None, max_side: int, max_bytes: int) -> bytes:
+    """The picture an agent sees of *found*'s file, a JPEG, which the read
+    ``media.picture`` draws (:func:`_drawn_by`) as a thumbnail is drawn but
+    larger: an image itself, a raster's bands, a video's frame, the one
+    shown *at* seconds from its start or with no *at* its poster's, or a
+    recording's spectrogram, made for the account its thumbnail is
+    (:func:`_drawn_for`). A file with no picture is refused before it is
+    opened (:func:`_drawn_kind`), and so is a time that is no number of
+    seconds from 0, or that names a file that is no video; a file that is
+    not on this machine is refused, and nothing is fetched
+    (:func:`on_this_machine`). This process decodes none of it: a picture
+    larger than *max_bytes* is refused before it is read, then one that is
+    not a JPEG, or whose header gives more than *max_side* pixels on a side
+    (:func:`jpeg_size`). A refusal says why as a thumbnail's does."""
+    kind = _drawn_kind(found, "thumb")
+    if at is not None and (kind != "video" or isinstance(at, bool) or not isinstance(at, (int, float))
+                           or not math.isfinite(at) or at < 0):
+        raise MediaUnavailable(
+            f"{found.row.relpath} has no frame at {at!r}: "
+            "a time, a number of seconds from 0, names a frame of a video"
+        )
+    on_this_machine(found)
+    options = {"kind": kind} if at is None else {"kind": kind, "at": at}
+    try:
+        drawn = _drawn_by(
+            found, "media.picture", options, account=_drawn_for(service, found), copy=PICTURE_COPY,
+            max_bytes=max_bytes,
+        )
+    except (DiscoveryError, EgressRefused):
+        raise  # each says why with its own status
+    except Exception as exc:  # noqa: BLE001 - a file that cannot be drawn
+        raise MediaUnavailable(f"{found.row.relpath} could not be drawn: {exc}"[:200]) from exc
+    size = jpeg_size(drawn)
+    if size is None or max(size) > max_side:
+        raise MediaUnavailable(
+            f"{found.row.relpath} could not be drawn: the picture drawn has no JPEG header that gives "
+            f"at most {max_side} pixels on a side"
+        )
+    return drawn
+
+
+def _drawn_by(found: Located, read: str, options: dict, *, account, copy: str, max_bytes: int) -> bytes:
+    """The picture of *found*'s file, a JPEG, which the read *read* draws
+    with *options* (``reads.read``) from the file it takes open
+    (:func:`_held_source`), in a process of its own while isolation is on,
+    else in this one, made for *account*, and copied as *copy* into a read
+    inbox folder of this server's own (:func:`_made_for_its_picture`). A
+    refusal says why in the words a page shows (:func:`_not_drawn`), the
     refusal of a picture this process cannot open now to read it back among
     them (``reads.made_file_opened_now``); a picture larger than
-    :data:`MAX_THUMBNAIL_BYTES` is refused before it is read, and one that
-    is not a JPEG is not kept."""
+    *max_bytes* is refused before it is read, and one that is not a JPEG is
+    not kept."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
-    kind = _drawn_kind(found, variant)
     with _held_source(found) as source:
         with _made_for_its_picture(found, "no folder could be made for its read"):
             folder = reads.inbox_folder()
         try:
-            drawn = folder / "thumbnail.jpg"
-            reads.read("media.thumbnail", [source], {"kind": kind}, into=drawn, account=account)
+            drawn = folder / copy
+            reads.read(read, [source], options, into=drawn, account=account)
             with reads.made_file_opened_now():
-                if drawn.stat().st_size > MAX_THUMBNAIL_BYTES:
+                if drawn.stat().st_size > max_bytes:
                     raise MediaUnavailable(
                         f"{found.row.relpath} could not be drawn: the picture drawn is larger than "
-                        f"{MAX_THUMBNAIL_BYTES} bytes"
+                        f"{max_bytes} bytes"
                     )
-                picture = drawn.read_bytes()
+                made = drawn.read_bytes()
         except ReadRefused as refused:
             raise _not_drawn(found, refused) from None
         except ReadFailed as failed:
@@ -782,9 +843,48 @@ def _draw(found: Located, variant: str, *, account) -> bytes:
             raise DrawingUnavailable(f"{found.row.relpath} cannot be drawn now: the sandbox did not answer") from None
         finally:
             shutil.rmtree(folder, onexc=reads.removal_logged)
-    if not picture.startswith(JPEG_START):
+    if not made.startswith(JPEG_START):
         raise MediaUnavailable(f"{found.row.relpath} could not be drawn: the picture drawn is not a JPEG")
-    return picture
+    return made
+
+
+#: The markers of a JPEG's frame header, which gives its size: every start
+#: of frame, C0 to CF but DHT (C4), JPG (C8) and DAC (CC).
+_FRAME_MARKERS = frozenset({0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF})
+
+
+def jpeg_size(jpeg: bytes) -> tuple[int, int] | None:
+    """The width and height a JPEG's frame header gives, found by walking
+    the markers from its start, each segment skipped by the length it
+    gives: None when *jpeg* does not start as a JPEG, or its frame header
+    is not whole, or does not come before its scan or its end. Nothing
+    past the header is read, and nothing is decoded."""
+    if not jpeg.startswith(b"\xff\xd8"):
+        return None
+    at = 2
+    while at + 1 < len(jpeg):
+        if jpeg[at] != 0xFF:
+            return None
+        marker = jpeg[at + 1]
+        if marker == 0xFF:  # a fill byte before a marker
+            at += 1
+            continue
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:  # TEM and RST carry no length
+            at += 2
+            continue
+        if marker in (0xD8, 0xD9, 0xDA) or at + 4 > len(jpeg):
+            return None
+        length = int.from_bytes(jpeg[at + 2:at + 4], "big")
+        if length < 2:
+            return None
+        if marker in _FRAME_MARKERS:
+            if length < 7 or at + 9 > len(jpeg):
+                return None
+            height = int.from_bytes(jpeg[at + 5:at + 7], "big")
+            width = int.from_bytes(jpeg[at + 7:at + 9], "big")
+            return width, height
+        at += 2 + length
+    return None
 
 
 def _not_drawn(found: Located, refused) -> DiscoveryError:

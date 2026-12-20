@@ -1,7 +1,8 @@
 """What a read's process makes of a media file: the picture a thumbnail
 shows, a video's poster or a recording's spectrogram among them
-(``media.thumbnail``), and what a collection's files say of themselves
-(``collection.probe``).
+(``media.thumbnail``), the larger picture an agent sees, a video's frame at
+a time among them (``media.picture``), and what a collection's files say of
+themselves (``collection.probe``).
 
 Each file comes open to read, opened by the server without following a link
 and handed to the read (``reads.held_file``), or by its path in a server
@@ -45,6 +46,26 @@ MAX_THUMB_SOURCE_PIXELS = 64_000_000
 
 #: The file ``media.thumbnail`` writes: the picture, as a JPEG.
 THUMBNAIL_FILE = "thumbnail.jpg"
+
+#: A picture an agent sees (``media.picture``, ``artifact.raster_picture``):
+#: its longest side, in pixels, and the most bytes its JPEG takes. The
+#: sandbox reads no contract file: these are copies of ``maxSide`` and
+#: ``maxBytes`` in ``src/contracts/agentPictures.json``, which
+#: ``test_shared_constants.py`` holds equal.
+PICTURE_EDGE = 1600
+PICTURE_BYTES = 1 << 20
+
+#: The qualities a picture's JPEG is written at, in turn, until one fits
+#: :data:`PICTURE_BYTES` (:func:`fitted_jpeg`).
+PICTURE_QUALITIES = (JPEG_QUALITY, 70, 55, 40)
+
+#: The longest side a picture is made as small as, at most, to fit
+#: :data:`PICTURE_BYTES`; one that fits at no size down to it is refused.
+SMALLEST_PICTURE_EDGE = 100
+
+#: The file ``media.picture`` and ``artifact.raster_picture`` write: the
+#: picture, as a JPEG.
+PICTURE_FILE = "picture.jpg"
 
 #: The details a probe gives as a time, which its JSON holds as ISO text.
 TIMES = ("taken_at", "recorded_at")
@@ -533,43 +554,62 @@ def write_thumbnail(kind: str, source, path) -> None:
         target.write(made.getbuffer())
 
 
-def drawn(kind: str, source):
-    """The picture of a *kind* file, *source* a path or a file open to read:
-    an image itself, a raster's bands, a video's frame, or a recording's
-    spectrogram. Raises :class:`Unavailable` for a file that has none."""
+def drawn(kind: str, source, *, edge: int = THUMB_EDGE, at: float | None = None, max_pixels: int | None = None):
+    """The picture of a *kind* file, *source* a path or a file open to read,
+    for a picture at most *edge* pixels on a side: an image itself, a
+    raster's bands (:func:`stretched`), a video's frame (:func:`_frame`), the
+    one shown *at* seconds from its start or, with no *at*, its poster's, or
+    a recording's spectrogram. An image larger than
+    :data:`MAX_THUMB_SOURCE_PIXELS` has none; with *max_pixels*, neither has
+    a raster or a video whose header gives more pixels than that, and none
+    of it is read. Raises :class:`Unavailable` for a file that has none."""
     if kind in ("image", "frame"):
-        return _image(source, kind)
+        return _image(source, kind, edge=edge)
     if kind == "raster":
-        return _raster(source)
+        with open_raster(source) as src:
+            return stretched(src, edge=edge, max_pixels=max_pixels)
     if kind == "video":
-        return _poster(source)
+        return _frame(source, at=at, max_pixels=max_pixels)
     if kind == "audio":
-        return _spectrogram(source)
+        return _spectrogram(source, edge=edge)
     raise Unavailable(f"no preview for a {kind}")
 
 
-def _image(source, kind: str = "image"):
+def _image(source, kind: str = "image", *, edge: int = THUMB_EDGE):
     from PIL import ImageOps
 
     with open_image(source, kind) as image:
-        image.draft("RGB", (THUMB_EDGE, THUMB_EDGE))
+        image.draft("RGB", (edge, edge))
         if image.width * image.height > MAX_THUMB_SOURCE_PIXELS:
             raise Unavailable("the image is too large to preview")
         return ImageOps.exif_transpose(image).convert("RGB")
 
 
-def _raster(source):
+def _within(width: int, height: int, max_pixels: int | None, what: str) -> None:
+    """Refuse *what*, of *width* by *height* pixels, when it holds more than
+    *max_pixels* (:class:`Unavailable`); with no *max_pixels*, nothing."""
+    if max_pixels is not None and width * height > max_pixels:
+        raise Unavailable(f"{what} is too large to preview: {width} by {height} pixels")
+
+
+def stretched(src, *, edge: int = THUMB_EDGE, max_pixels: int | None = None):
+    """The picture of the open raster *src*: its first three bands, or its
+    one band in grey, read at most *edge* cells on a side with average
+    resampling, each band stretched from its 2nd to its 98th percentile,
+    its no-data cells black. With *max_pixels*, a raster whose header gives
+    more cells than that is refused (:class:`Unavailable`) before any of it
+    is read."""
     import numpy as np
     from PIL import Image
     from rasterio.enums import Resampling
 
-    with open_raster(source) as src:
-        scale = max(src.width, src.height) / THUMB_EDGE
-        width = max(1, int(src.width / max(scale, 1)))
-        height = max(1, int(src.height / max(scale, 1)))
-        bands = list(range(1, min(src.count, 3) + 1))
-        data = src.read(bands, out_shape=(len(bands), height, width), resampling=Resampling.average)
-        nodata = src.nodata
+    _within(src.width, src.height, max_pixels, "the raster")
+    scale = max(src.width, src.height) / edge
+    width = max(1, int(src.width / max(scale, 1)))
+    height = max(1, int(src.height / max(scale, 1)))
+    bands = list(range(1, min(src.count, 3) + 1))
+    data = src.read(bands, out_shape=(len(bands), height, width), resampling=Resampling.average)
+    nodata = src.nodata
     data = data.astype("float64")
     if nodata is not None:
         data = np.where(data == nodata, np.nan, data)
@@ -588,9 +628,19 @@ def _raster(source):
     return Image.fromarray(np.transpose(pixels, (1, 2, 0)), mode="RGB")
 
 
-def _poster(source):
+def _frame(source, *, at: float | None = None, max_pixels: int | None = None):
+    """A video's frame: the one shown *at* seconds from its start
+    (:func:`_frame_at`), or with no *at* its poster's, the first frame
+    decoded from a tenth of the way in. With *max_pixels*, a video whose
+    header gives its frames more pixels than that is refused before any is
+    decoded, and so is a frame decoded larger."""
     with open_container(source, "video") as container:
         stream = container.streams.video[0]
+        if max_pixels is not None:
+            context = stream.codec_context
+            _within(context.width or 0, context.height or 0, max_pixels, "the video")
+        if at is not None:
+            return _frame_at(container, stream, at, max_pixels).to_image()
         duration = None
         if stream.duration is not None and stream.time_base is not None:
             duration = float(stream.duration * stream.time_base)
@@ -599,11 +649,41 @@ def _poster(source):
         if duration:
             container.seek(int(duration * 0.1 / stream.time_base), stream=stream, any_frame=False)
         for frame in container.decode(stream):
+            _within(frame.width, frame.height, max_pixels, "the video")
             return frame.to_image()
     raise Unavailable("the video has no frame to show")
 
 
-def _spectrogram(source, *, seconds: float = 60.0):
+def _frame_at(container, stream, at: float, max_pixels: int | None):
+    """The frame of the video *stream* shown *at* seconds from its start,
+    taken as the tick of the stream's clock nearest it: the last frame whose
+    time is at or before it, decoded forward from the keyframe at or before
+    it. A time past the video's end is refused (:class:`Unavailable`): one
+    past the duration its header gives, before any frame is decoded, or,
+    with none given, one the frames end before."""
+    duration = _duration(container, stream)
+    if duration is not None and at > duration:
+        raise Unavailable(f"the video is {duration:g} seconds long: it has no frame at {at:g} seconds")
+    if stream.time_base is None:
+        raise Unavailable("the video gives its frames no times")
+    target = (stream.start_time or 0) + round(at / stream.time_base)
+    container.seek(target, stream=stream, any_frame=False)
+    shown = None
+    for frame in container.decode(stream):
+        _within(frame.width, frame.height, max_pixels, "the video")
+        if frame.pts is not None and frame.pts > target:
+            return frame if shown is None else shown
+        shown = frame
+        if frame.pts is not None and frame.pts == target:
+            return frame
+    if shown is None:
+        raise Unavailable("the video has no frame to show")
+    if duration is None:
+        raise Unavailable(f"the video ends before {at:g} seconds")
+    return shown
+
+
+def _spectrogram(source, *, seconds: float = 60.0, edge: int = THUMB_EDGE):
     """A log-magnitude spectrogram of the first minute, drawn in viridis-like tones."""
     import av
     import numpy as np
@@ -641,4 +721,47 @@ def _spectrogram(source, *, seconds: float = 60.0):
     frac = (positions - low)[..., None]
     rgb = stops[low] * (1 - frac) + stops[low + 1] * frac
     image = Image.fromarray(rgb.astype("uint8"), mode="RGB")
-    return image.resize((THUMB_EDGE, THUMB_EDGE // 3))
+    return image.resize((edge, edge // 3))
+
+
+# -- the picture an agent sees (media.picture, artifact.raster_picture) -----
+
+
+def write_picture(kind: str, source, path, *, at: float | None = None) -> None:
+    """Write at *path* the picture an agent sees of the *kind* file
+    *source*, a path or a file open to read: drawn as a thumbnail is
+    (:func:`drawn`), but for a picture :data:`PICTURE_EDGE` pixels on a
+    side, a video's frame the one shown *at* seconds from its start, or
+    with no *at* its poster's, and a raster or a video whose header gives
+    more pixels than :data:`MAX_THUMB_SOURCE_PIXELS` refused before any of
+    it is read, as an image larger than that is; then written as a JPEG
+    that fits :data:`PICTURE_BYTES` (:func:`fitted_jpeg`). A file the read
+    makes and cannot open or write is refused as a thumbnail's is
+    (:func:`write_thumbnail`)."""
+    from utk_curio.sandbox.reads import written_now
+
+    made = fitted_jpeg(drawn(kind, source, edge=PICTURE_EDGE, at=at, max_pixels=MAX_THUMB_SOURCE_PIXELS))
+    with written_now("The picture this read drew"), open(path, "wb") as target:
+        target.write(made)
+
+
+def fitted_jpeg(picture) -> bytes:
+    """*picture* as a JPEG at most :data:`PICTURE_EDGE` pixels on a side and
+    :data:`PICTURE_BYTES` long: written at each quality of
+    :data:`PICTURE_QUALITIES` in turn, then, when none fits, at half the
+    size, again and again, down to :data:`SMALLEST_PICTURE_EDGE`. A picture
+    that fits at none of them is refused (:class:`Unavailable`)."""
+    whole = picture.convert("RGB")
+    whole.thumbnail((PICTURE_EDGE, PICTURE_EDGE))
+    edge = max(whole.size)
+    while True:
+        sized = whole.copy()
+        sized.thumbnail((edge, edge))
+        for quality in PICTURE_QUALITIES:
+            made = io.BytesIO()
+            sized.save(made, "JPEG", quality=quality)
+            if made.tell() <= PICTURE_BYTES:
+                return made.getvalue()
+        if edge <= SMALLEST_PICTURE_EDGE:
+            raise Unavailable(f"the picture drawn does not fit in {PICTURE_BYTES} bytes")
+        edge = max(SMALLEST_PICTURE_EDGE, edge // 2)
