@@ -226,6 +226,8 @@ class TestReachability:
             # The settings of Media's, SAM 3's and Weather's nodes.
             "09-heterogeneous-data-linked-views", "21-storage-photos-and-videos", "22-storage-audio-recordings",
             "31-sideseeing-objects-along-a-walk", "33-sideseeing-frames-segments-blocks",
+            # Its Python node's Minimum height, its dashboard's control.
+            "40-loop-tallest-buildings-linked-views",
         }
         for fixture in with_widgets:
             example = _example(fixture)
