@@ -2072,7 +2072,7 @@ def _dashboard_envelope_reader(saved_path_of=_no_saved_path, *, account):
     assembled for anyone other than the person who ran the dataflow.
 
     Each read is made for *account*, the dataflow's owner's, as a dashboard's
-    runs run as hers (``runs/viewer_routes._owner_of``), whoever opens it.
+    runs run as hers (``runs/viewer.page_reader``), whoever opens it.
     """
     from utk_curio.backend.app.api.routes import _sandbox_call, SANDBOX_GET_TIMEOUT
 
@@ -2317,7 +2317,7 @@ def build_standalone_dashboard(
     # outputs are read for her account, as the dashboard's own steps run
     # (``runs/viewer_routes._reader_of``). A dataflow of no row names no
     # owner: its outputs are read for no account, as its viewer's outputs
-    # are then (``runs/viewer_routes._owner_of``).
+    # are then (``runs/viewer.page_reader``).
     project = _dashboard_row(project_id)
     owner_key = _owner_user_dir_key(project) if project is not None else None
     reader = read_account(owner_key, dataflow_id=project_id, viewers_step=True)

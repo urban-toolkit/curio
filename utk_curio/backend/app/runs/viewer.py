@@ -59,6 +59,14 @@ tile's own. The server cannot check what a browser sends, so that output and
 every one made from it are kept for that page alone, for
 ``kept.TAB_OWN_HOURS``.
 
+An agent's try of the dashboard's controls (:class:`Try`, ``dashboard.try``)
+is a viewer's run of the values the agent picks that keeps nothing: it reuses
+what viewers' runs kept, reads each output a tile draws for the agent as its
+step makes it, under that step's own session, and forgets what its steps made
+at its end. Its key is its own, so it joins no run and none joins it; it
+counts for the agent's person rather than an address, and every hosted
+guest's tries together count too (:data:`GUEST_TRIES_PER_MINUTE`).
+
 Limits, constants as a server run's are: a budget per visitor address and
 overall (``common/address_limiter.py``) of the runs of values a visitor tries
 (opening the page costs nothing, nor does the one start that goes on from the
@@ -82,7 +90,7 @@ import secrets
 import threading
 import time
 import uuid
-from typing import Iterator, Optional
+from typing import Callable, Iterator, Optional
 
 from utk_curio.backend.app.common import shared_budgets
 from utk_curio.backend.app.common.address_limiter import AddressLimiter
@@ -99,6 +107,7 @@ from utk_curio.backend.app.runs.kept import (
     forget_unkept,
     keep,
     kept_reply,
+    kept_session,
     packages_fingerprint,
     prune_quietly,
     readable_output,
@@ -152,6 +161,11 @@ REGISTRY = JobRegistry(
 )
 
 _LIMITER = AddressLimiter(RUNS_PER_ADDRESS_PER_MINUTE, RUNS_PER_MINUTE, shared="viewer-runs")
+#: Tries a minute every hosted guest's agents make together (:class:`Try`):
+#: four people's, as every hosted guest's Solves together count as four
+#: people's (``agent_jobs.MAX_ACTIVE_GUEST_JOBS``).
+GUEST_TRIES_PER_MINUTE = 4 * RUNS_PER_ADDRESS_PER_MINUTE
+_GUEST_TRIES = AddressLimiter(GUEST_TRIES_PER_MINUTE, GUEST_TRIES_PER_MINUTE, shared="viewer-guest-tries")
 
 #: Nodes a viewer's runs may have running at once, across the server.
 STEP_SLOTS = max(1, exec_parallelism() // 2)
@@ -168,6 +182,7 @@ def reset() -> None:
     """Test seam: drop every live run, the address budgets and the boot sweep."""
     REGISTRY.reset()
     _LIMITER.reset()
+    _GUEST_TRIES.reset()
     with _RUNS_LOCK:
         _RUNS.clear()
     _pruned_since_start.clear()
@@ -330,6 +345,70 @@ def made_as_saved(user_key: str, project_id: str, spec: dict, copy_spec: dict) -
 
 
 # ---------------------------------------------------------------------------
+# An agent's try: a viewer's run that keeps nothing
+# ---------------------------------------------------------------------------
+
+class Try:
+    """An agent's try of the dashboard's controls (``dashboard.try``,
+    ``agents/application/dashboard_tries.py``): a viewer's run of the values
+    the agent picks that keeps nothing, joins no run and is joined by none.
+
+    *counted_as* is whom its run counts for, as an agent's jobs count
+    (``agent_jobs.counted_as``): a person, a hosted guest's visitor counting
+    as one, with *guest* true for a hosted guest, whose tries also count with
+    every guest's (:data:`GUEST_TRIES_PER_MINUTE`); all of them within the
+    viewers' overall budget and step slots. *read* is called on a step's
+    thread once a step whose output a tile draws has it, with the step's node
+    id, that output, the session it is stored under, and the account a read
+    of it is made for (:func:`page_reader`): a step the run made, which the
+    run forgets at its end, or an output a viewer's run kept, which it
+    reuses. :attr:`settled` holds how each of those steps ended, and
+    :attr:`stop`, once set, stops the run as a cancelled run stops."""
+
+    def __init__(self, counted_as: str, guest: bool, read: Callable[[str, dict, str, Optional[str]], None]):
+        self.counted_as = counted_as
+        self.guest = guest
+        self.read = read
+        self.stop = threading.Event()
+        #: ``{node id: {"status", "said"}}``: how each step a tile draws ended,
+        #: with what it said (the end of its error, or why it was skipped).
+        self.settled: dict = {}
+
+
+def _try_allowed(trial: Try, now: float) -> bool:
+    """Whether *trial* may run now: its person's budget, a visitor's
+    address's own, and the overall one every viewer's run spends
+    (:data:`_LIMITER`), then for a hosted guest every guest's tries together
+    (:data:`_GUEST_TRIES`), which a guest past their own budget never
+    spends."""
+    if not _LIMITER.allow(f"try:{trial.counted_as}", now):
+        return False
+    return not trial.guest or _GUEST_TRIES.allow("guests", now)
+
+
+def page_reader(project_id: str, kept_on: str) -> Optional[str]:
+    """Whom a read of an output a viewer's run of *project_id*'s dashboard
+    made, kept on *kept_on*, is made for: the account its step ran as. A step
+    of a hosted guest's own copy's dashboard, or of their own new dataflow's,
+    which the shared guest account holds, ran as the hosted guests' account,
+    kept on that copy or new dataflow, and the read is made for it too
+    (``exec_collections.read_account``); any other ran as the dataflow's
+    owner. The dashboard's output routes read so
+    (``viewer_routes._reader_of``), and so does an agent's try."""
+    from utk_curio.backend.app.common.user_storage import GUEST_KEY
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
+    from utk_curio.backend.app.projects import visitor_copies
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key
+
+    project = db.session.get(Project, project_id)
+    owner = _owner_user_dir_key(project) if project is not None else None
+    if owner is None and visitor_copies.dashboard_new(project_id) is not None:
+        owner = GUEST_KEY
+    return read_account(owner, dataflow_id=kept_on, viewers_step=True)
+
+
+# ---------------------------------------------------------------------------
 # Starting, joining and following a run
 # ---------------------------------------------------------------------------
 
@@ -358,10 +437,19 @@ def _public(payload: dict) -> dict:
 def start_viewer_run(
     project_id: str, values, *, address: str,
     token: Optional[str] = None, browser_outputs: Optional[dict] = None,
+    trial: Optional[Try] = None,
 ) -> dict:
     """Run *project_id*'s dashboard with *values* (``{nodeId: {widget:
     value}}``) laid over its saved controls, or join the run of the same
     values already going.
+
+    *trial* makes the run an agent's try (:class:`Try`), which keeps
+    nothing: its key is its own, so it joins no run and none joins it; it
+    counts for the try's person rather than an address, whatever values it
+    tries, and its live runs are a dashboard's tries' own, so a try never
+    takes a visitor's place. It reuses what viewers' runs kept, and what its
+    steps make is read for it (``Try.read``), then forgotten at the run's
+    end, as what a run cannot keep is (``kept.forget_unkept``).
 
     A saved result answers whoever made it: the owner's saved output stands in
     for every node the values do not reach, but one the page needs and cannot
@@ -453,7 +541,7 @@ def start_viewer_run(
     if problems:
         raise RunError(" ".join(problems), 422, problems=problems)
     overlaid = _with_values(spec, values or {})
-    tab = _tab_outputs(kept_on, browser_outputs, token) if browser_outputs else {}
+    tab = _tab_outputs(kept_on, browser_outputs, token) if browser_outputs and trial is None else {}
 
     templates = roster_templates(user_key, project_id)
     labels = template_labels(user_key, project_id)
@@ -491,24 +579,33 @@ def start_viewer_run(
     # against their live ones, and no other visitor's join or count against
     # its own. What they keep is kept on *kept_on*: the copy once made, else
     # the dataflow, whose kept outputs anyone's run of the same values reuses.
-    dashboard = f"dashboard:{named or kept_on}"
-    run_key = hashlib.sha256(canonical({
+    # An agent's tries are the dashboard's tries' own, beside its visitors'.
+    dashboard = f"{'try' if trial is not None else 'dashboard'}:{named or kept_on}"
+    keyed = {
         "revision": storage.spec_revision(user_key, kept_on),
         "values": _control_values(dashboard_controls(overlaid)),
         "targets": targets,
         "tab": sorted((node_id, output.get("path")) for node_id, output in tab.items()),
-    }).encode("utf-8")).hexdigest()
+    }
+    if trial is not None:
+        # A try's run is its own: it joins no run, and none joins it.
+        keyed["try"] = secrets.token_hex(16)
+    run_key = hashlib.sha256(canonical(keyed).encode("utf-8")).hexdigest()
     live = REGISTRY.live_job(dashboard, run_key)
     if live is not None:
         with _RUNS_LOCK:
             known = _RUNS.get(live.job_id)
         if known is not None:
             return {"runId": live.job_id, "token": known["token"], "joined": True, "nodeIds": list(plan.steps)}
-    tried = _control_values(dashboard_controls(overlaid)) != _control_values(controls)
-    # Going on from the steps a run left to its page: that run was counted.
-    paid = bool(tab) and _continues_a_run(token)
-    if tried and not paid and not _LIMITER.allow(address or "unknown", time.monotonic()):
-        raise RunError("Too many runs from here at once; wait a minute and change the control again.", 429)
+    if trial is not None:
+        if not _try_allowed(trial, time.monotonic()):
+            raise RunError("Too many tries of this dashboard for now; wait a minute.", 429)
+    else:
+        tried = _control_values(dashboard_controls(overlaid)) != _control_values(controls)
+        # Going on from the steps a run left to its page: that run was counted.
+        paid = bool(tab) and _continues_a_run(token)
+        if tried and not paid and not _LIMITER.allow(address or "unknown", time.monotonic()):
+            raise RunError("Too many runs from here at once; wait a minute and change the control again.", 429)
     try:
         REGISTRY.check_can_start(dashboard, run_key)
     except JobRefused as exc:
@@ -522,6 +619,8 @@ def start_viewer_run(
         app, project_id, project.user_id, plan, user_key,
         kept_on=kept_on, sign_in=sign_in,
         private_to=digest(token) if tab else None, tainted=_below(plan, tab),
+        trial=trial, reads=frozenset(targets) if trial is not None else frozenset(),
+        reader=page_reader(project_id, kept_on) if trial is not None else None,
     )
     browser_steps = [node_id for node_id, step in plan.steps.items() if step.role == "browser"]
     with _RUNS_LOCK:
@@ -564,9 +663,15 @@ def _run_events(
     app, project_id: str, owner_id: int, plan, user_key: str,
     *, kept_on: Optional[str] = None, sign_in: Optional[str] = None,
     private_to: Optional[str] = None, tainted: frozenset = frozenset(),
+    trial: Optional[Try] = None, reads: frozenset = frozenset(), reader: Optional[str] = None,
 ) -> Iterator[tuple[str, dict]]:
     """The run's thread: drive the engine with :func:`execute`, keep what
-    each step makes, pass each event on as a viewer receives it. A step in
+    each step makes, pass each event on as a viewer receives it. An agent's
+    try (*trial*) keeps nothing: each step of *reads*, the nodes whose outputs
+    the tiles draw, is read for it on its own thread, for *reader*, as soon
+    as it has its output (``Try.read``), and what every step made goes at the
+    run's end, as what is too big to keep goes; *trial*'s stop cancels the
+    run. A step in
     *tainted* is built on what a page sent: what it makes is kept for that
     page alone (*private_to*). What a step makes that is too big for the
     dashboard to keep (``kept.keep``) goes at the run's end
@@ -605,6 +710,14 @@ def _run_events(
     unkept: dict = {}
     unkept_lock = threading.Lock()
 
+    def tried(node_id: str, output: dict, session: str) -> None:
+        # What an agent's try reads of a step a tile draws: a read that fails
+        # is the try's to say, never the step's failure.
+        try:
+            trial.read(node_id, output, session, reader)
+        except Exception:  # noqa: BLE001 - the try says it could not read this output
+            log.warning("an agent's try could not read step %s on dataflow %s", node_id, project_id, exc_info=True)
+
     def execute(step, code, input_ref):
         jobs.hold_point()
         owner = db.session.get(User, owner_id)
@@ -620,6 +733,12 @@ def _run_events(
         # as a Run All's step of the owner's does (``service._run_thread``).
         reused = kept_reply(kept_on, key, private)
         if reused is not None:
+            if trial is not None and step.node_id in reads:
+                # Read in the session of the viewer's run that kept it, which
+                # the try never forgets.
+                held_in = kept_session(kept_on, key)
+                if held_in:
+                    tried(step.node_id, reused.get("output") or {}, held_in)
             return reused
         session_id = new_session_id()
         # What the step derives (an overlay, a frame) is its own, in a folder
@@ -642,6 +761,14 @@ def _run_events(
             media_dirs.forget_kept(user_key, [kept_media])
             raise
         output = reply.get("output") if isinstance(reply.get("output"), dict) else {}
+        if output.get("path") and trial is not None:
+            # A try keeps nothing: what it reads of the step is read now, and
+            # the step goes at the run's end, once its later steps read it.
+            if step.node_id in reads:
+                tried(step.node_id, output, session_id)
+            with unkept_lock:
+                unkept[str(output["path"])] = (session_id, kept_media)
+            return reply
         if output.get("path"):
             # Its rows may hand on the rows it read, which name the files
             # earlier steps derived: those folders stay while this output does.
@@ -699,7 +826,12 @@ def _run_events(
     started = time.perf_counter()
     counted = False
     try:
-        for kind, payload in run_events(plan, execute, cancelled=threading.Event(), wrap=wrap, read=read):
+        cancelled = trial.stop if trial is not None else threading.Event()
+        for kind, payload in run_events(plan, execute, cancelled=cancelled, wrap=wrap, read=read):
+            if trial is not None and kind == "step_finished" and payload.get("nodeId") in reads:
+                trial.settled[payload["nodeId"]] = {
+                    "status": payload.get("status"), "said": payload.get("stderrTail") or payload.get("skipReason") or "",
+                }
             if kind == "run_finished":
                 counted = True
                 monitor_usage.record("run", ms=(time.perf_counter() - started) * 1000.0,

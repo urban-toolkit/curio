@@ -76,6 +76,8 @@ REASONS = {
     # agents/
     ('agents/application/askers.py', 'saved_key_values', 'store.resolve(keys_of, [ref.name for ref in store.list(keys_of)], touch=False)'):
         "values used only to take saved keys out of summaries of what runs read",
+    ('agents/application/dashboard_tries.py', 'try_', 'askers.saved_key_values(keys_of)'):
+        "values used only to take saved keys out of the summaries of what a dashboard's try made",
     ('agents/application/delegation.py', '_ask_child._ask', 'providers.run_chat_turn( child.config, [system_message, *turns], usage_out=usage_sink, **extra, )'):
         "sent through providers.run_chat_turn, a choke",
     ('agents/application/node_outputs.py', 'read', 'askers.saved_key_values(askers.keys_account(user_key, reader))'):

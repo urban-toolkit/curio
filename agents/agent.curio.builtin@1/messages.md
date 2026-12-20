@@ -1957,6 +1957,38 @@ Only {owner}, who owns this dataflow, places and sizes its dashboard's tiles, so
 
 params changes nothing: each tile already holds what it gives
 
+## dashboard-try.no-request
+
+dashboard.try runs the dashboard for the person who asked in a chat, and no one asked for this run, so nothing ran.
+
+## dashboard-try.unknown-params
+
+dashboard.try takes no {unknown}: it takes {keys}
+
+## dashboard-try.values-not-map
+
+values must map the node id of each control's tile to its widgets' values, such as {"chart": {"year": 2020}}
+
+## dashboard-try.values-refused
+
+{problems} Try only the controls dashboard.read lists with viewersChange true, each with a value its kind takes. Nothing ran.
+
+## dashboard-try.too-many
+
+The dashboard's tries for this person are spent for now: at most {tries} a minute, and fewer while many people use it. Nothing ran: say what the tries so far showed, or try again in a minute.
+
+## dashboard-try.refused
+
+{why} Nothing ran.
+
+## dashboard-try.nothing-ran
+
+These are the values the dashboard holds, and each tile shows its saved output, so nothing ran: node.output.read reads what a tile's nodes made.
+
+## dashboard-try.out-of-time
+
+The dashboard's run of these values did not end in the time this turn has, so it stopped, and nothing was kept. Tell the user the dashboard takes long to run them.
+
 ## solve.attempt-code-truncated
 
 … [truncated: the attempt's code exceeded the trail's bound]

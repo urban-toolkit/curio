@@ -660,6 +660,15 @@ def kept_reply(project_id: str, key: str, private_to: Optional[str] = None, *,
     }
 
 
+def kept_session(project_id: str, key: str) -> Optional[str]:
+    """The session of the shared output kept under *key* that a dashboard
+    viewer's step reuses (:func:`kept_reply`), which a read of its files is
+    made under: an agent's try of the dashboard reads it so
+    (``runs/viewer.py``, ``Try``). None when no such output is kept."""
+    entry = _kept_entry(project_id, key)
+    return entry.session_id if entry is not None else None
+
+
 def reader_of(made_by: str, user_id) -> Optional[str]:
     """The ``private_to`` a run of *made_by* reads its own kept outputs
     with: the owner's, shared or hers alone (:data:`OWNER_ONLY`); an invited
