@@ -113,22 +113,36 @@ class NodeOutput:
     dataflow: str
 
 
-def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str) -> NodeOutput:
-    """What *node_id* of *spec*, the dataflow *project_id* that *user_key*
-    stores as it is now, shows *user*, as their canvas opens it
-    (``reopen.shown_outputs``): the owner's own results, an invited editor's
-    own, or a hosted guest's, kept on their copy, which has no dataflow row
-    and is read on the dataflow it copies; else the saved output. With no
-    *user*, the saved output alone. Nothing runs and nothing is written."""
+@dataclass(frozen=True)
+class ShownTo:
+    """Whose results the dataflow shows one person, as their canvas opens it
+    (``runs/reopen.py``): *owner*, whose runs' results ``last_results``
+    reads, *dataflow*, the dataflow its stored outputs are read on, *saved*,
+    its saved outputs, and *terms*, what the person opens it with: an
+    invited editor's own results, a hosted guest's, kept on their copy, or
+    ``kept`` false for anyone else, who sees the saved outputs alone."""
+
+    owner: object
+    dataflow: str
+    saved: list
+    terms: dict
+
+
+def shown_to(user, user_key: str, project_id: str) -> ShownTo:
+    """Whose results the dataflow *project_id* that *user_key* stores shows
+    *user* (:class:`ShownTo`): the owner's own, an invited editor's own, or
+    a hosted guest's, kept on their copy, which has no dataflow row and is
+    read on the dataflow it copies; else the saved outputs. With no *user*,
+    the saved outputs alone. Raises ``NotFoundError`` for a dataflow that is
+    not there. ``node.output.read``, ``node.check`` and ``dataflow.try`` ask
+    it, the one rule for whose results an agent's reads and tries start from."""
     from utk_curio.backend.app.projects import access
     from utk_curio.backend.app.projects.models import Project
-    from utk_curio.backend.app.runs.reopen import shown_outputs
     from utk_curio.backend.extensions import db
 
     source = visitor_copies.own_copy_source(user, project_id) if user is not None else None
     if source is not None and visitor_copies.is_new(project_id):
-        outputs, roles = shown_outputs(user, user_key, project_id, spec, [], kept_on=project_id)
-        return NodeOutput(node_id, outputs.get(node_id), roles.get(node_id), project_id)
+        return ShownTo(user, project_id, [], {"kept_on": project_id})
     dataflow = source or project_id
     project = db.session.get(Project, dataflow)
     if project is None:
@@ -145,8 +159,19 @@ def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str) 
         else:
             # Anyone else opens it with its saved outputs (``load_shared_project``).
             terms = {"kept": False}
-    outputs, roles = shown_outputs(owner, user_key, dataflow, spec, saved, **terms)
-    return NodeOutput(node_id, outputs.get(node_id), roles.get(node_id), dataflow)
+    return ShownTo(owner, dataflow, list(saved), terms)
+
+
+def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str) -> NodeOutput:
+    """What *node_id* of *spec*, the dataflow *project_id* that *user_key*
+    stores as it is now, shows *user*, as their canvas opens it
+    (``reopen.shown_outputs``), from the results :func:`shown_to` names.
+    Nothing runs and nothing is written."""
+    from utk_curio.backend.app.runs.reopen import shown_outputs
+
+    to = shown_to(user, user_key, project_id)
+    outputs, roles = shown_outputs(to.owner, user_key, to.dataflow, spec, to.saved, **to.terms)
+    return NodeOutput(node_id, outputs.get(node_id), roles.get(node_id), to.dataflow)
 
 
 class OutputTooLarge(Exception):

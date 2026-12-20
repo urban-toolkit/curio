@@ -777,6 +777,14 @@ the params other than params.notes are {rest_bytes} bytes (max {max_bytes}): kee
 
 the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep nodeId, view, layer and the column short
 
+## request.checks-too-big
+
+{lists} are {values_bytes} bytes together (max {max_bytes}): give fewer checks, or fewer values to an among check
+
+## request.params-beside-checks-too-big
+
+the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep the node ids and the values tried short
+
 ## plan.field-not-string
 
 {where} must be a string
@@ -2463,13 +2471,29 @@ the try made an output here but could not read it
 
 Nothing was kept: the widgets keep their values, and the dataflow and its saved outputs are as they were.
 
+## dataflow-try.checks-not-map
+
+not run: checks must map a node the try names, by its id, to its checks: {"<node id>": [{"check": ...}]}
+
+## dataflow-try.checks-refused
+
+not run, fix the checks of {node_id} and call again: {problems}
+
+## dataflow-try.checks-not-named
+
+not run: checks names {nodes}, which the try does not name; add each to nodeIds
+
+## dataflow-try.checked-first-part
+
+the checks ran on the first of the {count} outputs this node made
+
 ## node-check.unknown-params
 
 not run: node.check takes {keys}, not {unknown}
 
 ## node-check.checks-not-list
 
-not run: checks lists 1 to {most} checks, each {"check": "<one of {names}>", ...} with what that check takes
+checks lists 1 to {most} checks, each {"check": "<one of {names}>", ...} with what that check takes
 
 ## node-check.part-not-a-number
 

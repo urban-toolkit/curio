@@ -296,12 +296,13 @@ _NOTES_PARAM_MAX_BYTES = MAX_NOTES * _NOTE_MAX_BYTES
 
 #: The tools whose params carry lists of key values, each named by its path in
 #: the params: view.select's values, and its where's value, the list an in
-#: compares with; node.check's checks, whose among checks list values too. The
-#: lists get a budget of their own, the tail's largest, so a selection reaches
-#: the tool's own cap on how many values it holds, whose refusal names the
-#: count; the params beside them keep the classic cap, so a padded view,
-#: layer or column cannot ride it.
-_VALUES_PARAM_PATHS = {"view.select": (("values",), ("where", "value")), "node.check": (("checks",),)}
+#: compares with; node.check's checks, whose among checks list values too, and
+#: dataflow.try's, a map of such lists by node. The lists get a budget of
+#: their own, the tail's largest, so a selection reaches the tool's own cap on
+#: how many values it holds, whose refusal names the count; the params beside
+#: them keep the classic cap, so a padded view, layer or column cannot ride it.
+_VALUES_PARAM_PATHS = {"view.select": (("values",), ("where", "value")), "node.check": (("checks",),),
+                       "dataflow.try": (("checks",),)}
 _VALUES_PARAM_MAX_BYTES = PLAN_TAIL_MAX_BYTES
 
 #: The tools whose TAIL may exceed TAIL_MAX_BYTES (both gates in parse_parts).
@@ -409,13 +410,15 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
                 "request.params-beside-notes-too-big", rest_bytes=rest_bytes, max_bytes=_TOOL_PARAMS_MAX_BYTES,
             ))
     elif tool in _VALUES_PARAM_PATHS:
-        # Each list is lifted only when it is a list, as the notes are, so a
-        # wrong-typed one stays in the rest, for the tool's own refusal.
+        # Each list is lifted only when it is a list, or a map of lists, as
+        # the notes are, so a wrong-typed one stays in the rest, for the
+        # tool's own refusal.
         paths = _VALUES_PARAM_PATHS[tool]
         rest, lists = params, []
         for path in paths:
             listed = _field_at(rest, path)
-            if isinstance(listed, list):
+            if isinstance(listed, list) or (
+                    isinstance(listed, dict) and all(isinstance(one, list) for one in listed.values())):
                 lists.append(listed)
                 rest = _without(rest, path)
         try:
@@ -424,15 +427,21 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
         except (TypeError, ValueError) as exc:
             return None, [agent_text.message("request.params-not-json", exc=exc)]
         named = " and ".join("params." + ".".join(path) for path in paths)
-        if values_bytes > _VALUES_PARAM_MAX_BYTES:
-            errors.append(agent_text.message(
-                "request.values-too-big", lists=named, values_bytes=values_bytes, max_bytes=_VALUES_PARAM_MAX_BYTES,
-            ))
-        if rest_bytes > _TOOL_PARAMS_MAX_BYTES:
-            errors.append(agent_text.message(
-                "request.params-beside-values-too-big", lists=named, rest_bytes=rest_bytes,
-                max_bytes=_TOOL_PARAMS_MAX_BYTES,
-            ))
+        selects = tool == "view.select"
+        big, most = values_bytes, _VALUES_PARAM_MAX_BYTES
+        if big > most:
+            errors.append(
+                agent_text.message("request.values-too-big", lists=named, values_bytes=big, max_bytes=most)
+                if selects else
+                agent_text.message("request.checks-too-big", lists=named, values_bytes=big, max_bytes=most))
+        rest_most = _TOOL_PARAMS_MAX_BYTES
+        if rest_bytes > rest_most:
+            errors.append(
+                agent_text.message("request.params-beside-values-too-big", lists=named, rest_bytes=rest_bytes,
+                                   max_bytes=rest_most)
+                if selects else
+                agent_text.message("request.params-beside-checks-too-big", lists=named, rest_bytes=rest_bytes,
+                                   max_bytes=rest_most))
     else:
         budget = _TOOL_PARAM_BUDGETS.get(tool, _TOOL_PARAMS_MAX_BYTES)
         try:

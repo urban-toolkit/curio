@@ -352,9 +352,10 @@ def test_an_output_of_several_parts_is_checked_one_part_at_a_time(app, client, f
 @pytest.mark.parametrize("params, said", [
     ({"checks": [{"check": "rows", "min": 1}], "column": "height_m"},
      lambda: _message("node-check.unknown-params", keys="nodeId, checks, part", unknown="column")),
-    ({"checks": []}, lambda: _message("node-check.checks-not-list", most=10, names=NAMES)),
-    ({"checks": [{"check": "rows", "min": 1}] * 11}, lambda: _message("node-check.checks-not-list", most=10,
-                                                                       names=NAMES)),
+    ({"checks": []}, lambda: _message("node-check.checks-refused", problems=_message(
+        "node-check.checks-not-list", most=10, names=NAMES))),
+    ({"checks": [{"check": "rows", "min": 1}] * 11}, lambda: _message("node-check.checks-refused", problems=_message(
+        "node-check.checks-not-list", most=10, names=NAMES))),
     ({"checks": [{"check": "rows", "min": 1}], "part": -1}, lambda: _message("node-check.part-not-a-number")),
     ({"checks": [{"check": "median", "column": "height_m"},
                  {"check": "unique", "column": "building_id", "values": [1]},

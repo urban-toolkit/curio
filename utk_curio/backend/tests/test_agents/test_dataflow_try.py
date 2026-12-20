@@ -39,8 +39,9 @@ COMPUTE = json.dumps({"compute": [{
     "outputColumnName": "doubled", "wgslFunction": ["return v * 2.0;"],
 }]})
 BOB_TOKEN = "bob-token-for-tries"
-#: A stand-in for a saved key's value; it is no real key.
+#: Stand-ins for saved keys' values; none is a real key.
 ALICES_KEY = "not-a-real-weather-key-of-alices"
+BOBS_KEY = "not-a-real-weather-key-of-bobs"
 TREES = b"tree,species\n1,elm\n2,oak\n"
 SALARIES = b"name,salary\nalice,100\n"
 _SECRET_NAME = re.compile(r"curio_secret\(\"([a-z0-9_-]+)\"\)")
@@ -104,16 +105,20 @@ class FakeSandbox:
     not answer within its time limit, and a node whose code reads a key gets
     it as the sandbox does, from the keys the backend handed it. A read of an
     output's first rows gets a table, which holds the key the run that made
-    it was handed. Each run's body and time limit are in :attr:`runs`, each
-    read in :attr:`reads`, each session forgotten in :attr:`forgotten`.
+    it was handed. Checks of an output are answered by the sandbox's own
+    read (``sandbox/reads/checks.py``) on that table. Each run's body and
+    time limit are in :attr:`runs`, each read in :attr:`reads`, each check's
+    in :attr:`checked`, each session forgotten in :attr:`forgotten`.
     *during* is called as each node runs. Anything else goes to the sandbox
     client as it is."""
 
-    def __init__(self, real):
+    def __init__(self, real, folder):
         self.real = real
+        self.folder = str(folder)
         self.lock = threading.Lock()
         self.runs = []
         self.reads = []
+        self.checked = []
         self.forgotten = []
         self.folders = []
         self.handed = {}
@@ -131,6 +136,8 @@ class FakeSandbox:
             return self._run(json.loads(kwargs["data"]), kwargs["timeout"])
         if path == "/get":
             return self._read(kwargs)
+        if path == "/output-match":
+            return self._check(kwargs)
         if path == "/artifact-sessions/forget":
             ids = json.loads(kwargs["data"])["sessionIds"]
             with self.lock:
@@ -169,15 +176,35 @@ class FakeSandbox:
             self.handed[made] = handed
         return Reply({"stdout": [f"ran {node_id}"], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
 
+    def _table(self, name):
+        """The table the output *name* holds: two trees, and the key its
+        run was handed in each row, when it was handed one."""
+        with self.lock:
+            handed = self.handed.get(name, [])
+        data = {"tree": [1, 2], "species": ["elm", "oak"]}
+        if handed:
+            data["token"] = [handed[0], handed[0]]
+        return data
+
     def _read(self, kwargs):
         params = dict(kwargs["params"])
         with self.lock:
             self.reads.append((params, kwargs.get("account")))
-            handed = self.handed.get(params["fileName"], [])
-        data = {"tree": [1, 2], "species": ["elm", "oak"]}
-        if handed:
-            data["token"] = [handed[0], handed[0]]
-        return Reply({"dataType": "dataframe", "data": data, "totalRows": 2})
+        return Reply({"dataType": "dataframe", "data": self._table(params["fileName"]), "totalRows": 2})
+
+    def _check(self, kwargs):
+        import pandas as pd
+
+        from utk_curio.sandbox.reads import ReadRefused, checks
+
+        params = dict(kwargs["params"])
+        with self.lock:
+            self.checked.append((params, kwargs["json"], kwargs.get("account")))
+        try:
+            return Reply(checks.checked(pd.DataFrame(self._table(params["fileName"])), dict(kwargs["json"]),
+                                        self.folder))
+        except ReadRefused as refused:
+            return Reply({"error": refused.code, "message": str(refused), "meta": refused.meta}, refused.status)
 
 
 @pytest.fixture()
@@ -218,13 +245,16 @@ def people(db, user_and_token):
 
 
 @pytest.fixture()
-def sandbox(monkeypatch):
+def sandbox(monkeypatch, tmp_path):
     from utk_curio.backend.app.execution import sandbox_client
 
-    fake = FakeSandbox(sandbox_client.sandbox_request)
+    folder = tmp_path / "check-reads"
+    folder.mkdir()
+    fake = FakeSandbox(sandbox_client.sandbox_request, folder)
     monkeypatch.setattr("utk_curio.backend.app.execution.node_exec.sandbox_request", fake)
     monkeypatch.setattr("utk_curio.backend.app.execution.sandbox_client.sandbox_request", fake)
     monkeypatch.setattr("utk_curio.backend.app.runs.kept.sandbox_request", fake)
+    monkeypatch.setattr("utk_curio.backend.app.projects.output_reads.sandbox_request", fake)
     return fake
 
 
@@ -413,6 +443,66 @@ def test_after_bobs_try_nothing_of_it_is_left(client, db, people, sandbox, monke
     assert sandbox.folders and not [folder for folder in sandbox.folders if folder.exists()], (
         "a folder a step of the try derived in outlived the try"
     )
+
+
+def test_a_tries_checks_run_on_all_of_what_a_named_node_made(client, people, sandbox):
+    """bob's try of Month for Grid, whose code reads a key bob saved, checks
+    what Grid made in the try: each check is answered as node.check answers
+    it, on all of Grid's output, read under the try's session for bob's
+    account, its failing rows holding none of the key. The try is kept on
+    the turn for its report: its number, the value tried with its widget's
+    label and the value it holds now, and Grid's rows and failed checks."""
+    from utk_curio.backend.app.agents.application import dataflow_tries
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account_for
+    from utk_curio.backend.app.users.connection_keys import default_store, storage_key_for
+
+    default_store().put(storage_key_for(people.bob), "weather", "weather.bob.example", BOBS_KEY, "query:key")
+    pid = _dataflow(client, people, [
+        _node("grid", 'key = curio_secret("weather")\nreturn [!! period !!]', metadata={"widgets": [_period()]}),
+    ])
+    checks = [{"check": "unique", "column": "token"}, {"check": "among", "column": "species", "values": ["elm"]},
+              {"check": "rows", "min": 1}]
+    loop_ctx = {"asker": people.bob, "target": None, "attachment_id": "evaluator-1"}
+
+    answer = _answer(dataflow_tries.run(people.alice_key, pid, loop_ctx, {
+        "nodeIds": ["grid"], "values": {"grid": {"period": "Month"}}, "checks": {"grid": checks}}))
+
+    [grid] = answer["nodes"]
+    assert answer["try"] == 1 and grid["status"] == "ran", answer
+    unique, among, rows = grid["checks"]
+    assert (unique["check"], unique["passed"], unique["failing"]) == (
+        _message("node-check.said-unique", column="token"), False, 2)
+    assert [row["token"] for row in unique["failingRows"]["rows"]] == ["«redacted:weather»"] * 2
+    assert (among["passed"], among["failing"], among["failingRows"]["rows"][0]["species"]) == (False, 1, "oak")
+    assert rows == {"check": _message("node-check.said-rows-at-least", min="1"), "passed": True, "count": 2}
+    assert BOBS_KEY not in json.dumps(answer) and BOBS_KEY not in json.dumps(loop_ctx[dataflow_tries.KEPT])
+    [(params, body, account)] = sandbox.checked
+    assert (params["fileName"], params["sessionId"]) == ("art-grid-1", sandbox.body("grid")["session_id"])
+    assert body == {"checks": checks} and account == read_account_for(people.bob)
+    assert loop_ctx[dataflow_tries.KEPT] == [{
+        "try": 1,
+        "controls": [{"nodeId": "grid", "widget": "period", "label": "Period", "value": "Month", "now": "Date"}],
+        "nodes": [{"nodeId": "grid", "title": grid["title"], "status": "ran", "rows": 2, "checks": 3, "failed": 2}],
+    }]
+
+
+def test_checks_a_try_cannot_run_are_refused_and_nothing_runs(client, people, sandbox):
+    """Checks of a node the try does not name, a check off node.check's
+    list, and checks given as no map of nodes are refused, saying what to
+    change, and nothing runs."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    rows = [{"check": "rows", "min": 1}]
+
+    not_named = _try(people, pid, {"nodeIds": ["after"], "checks": {"grid": rows}})
+    off_the_list = _try(people, pid, {"nodeIds": ["after"], "checks": {"after": [{"check": "median"}]}})
+    no_map = _try(people, pid, {"nodeIds": ["after"], "checks": rows})
+
+    assert not_named == ("refused", _message("dataflow-try.checks-not-named", nodes="grid"))
+    assert off_the_list == ("refused", _message("dataflow-try.checks-refused", node_id="after", problems=_message(
+        "node-check.not-a-check", index=0, names="column, type, notEmpty, unique, range, among, rows")))
+    assert no_map == ("refused", _message("dataflow-try.checks-not-map"))
+    assert sandbox.runs == [] and sandbox.checked == []
 
 
 # ---------------------------------------------------------------------------

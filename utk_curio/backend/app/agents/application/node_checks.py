@@ -90,20 +90,26 @@ def _check_problem(index: int, check) -> Optional[str]:
     return None
 
 
+def check_problems(checks) -> list:
+    """What is wrong with *checks*, a call's list of checks, one line each:
+    none when it lists 1 to :data:`MOST_CHECKS` checks of the list, each with
+    what it takes. ``dataflow.try`` checks its checks so too."""
+    if not isinstance(checks, list) or not 1 <= len(checks) <= MOST_CHECKS:
+        return [agent_text.message("node-check.checks-not-list", most=MOST_CHECKS, names=", ".join(CHECKS))]
+    return [problem for index, check in enumerate(checks) if (problem := _check_problem(index, check))]
+
+
 def _call_problem(params: dict) -> Optional[str]:
     """What the model must give instead of *params*, or None."""
     unknown = sorted(str(key) for key in set(params) - set(PARAMS))
     if unknown:
         return agent_text.message("node-check.unknown-params", keys=", ".join(PARAMS), unknown=", ".join(unknown))
-    checks = params.get("checks")
-    if not isinstance(checks, list) or not 1 <= len(checks) <= MOST_CHECKS:
-        return agent_text.message("node-check.checks-not-list", most=MOST_CHECKS, names=", ".join(CHECKS))
+    problems = check_problems(params.get("checks"))
+    if problems:
+        return agent_text.message("node-check.checks-refused", problems="; ".join(problems))
     part = params.get("part")
     if part is not None and not _whole(part):
         return agent_text.message("node-check.part-not-a-number")
-    problems = [problem for index, check in enumerate(checks) if (problem := _check_problem(index, check))]
-    if problems:
-        return agent_text.message("node-check.checks-refused", problems="; ".join(problems))
     return None
 
 
@@ -218,16 +224,29 @@ def result(check: dict, answer: dict, keys) -> dict:
     return shown
 
 
-def _refusal(refused, node_id: str) -> tuple[str, object]:
-    """The sandbox's refusal of the checks, in the agents' words: a value
-    that does not compare with its column is the call's to fix."""
+def _the_calls_to_fix(refused) -> bool:
+    """Whether the sandbox's refusal *refused* is of something the call
+    gave, such as a value that does not compare with its column."""
+    return refused.code not in ("not-a-table", "not-found") and refused.status == 400 and bool(str(refused))
+
+
+def refusal_words(refused, node_id: str) -> str:
+    """The sandbox's refusal of the checks on what *node_id* made
+    (``output_reads.MatchRefused``), in the agents' words."""
     if refused.code == "not-a-table":
-        return "error", agent_text.message("node-check.not-a-table", node_id=node_id)
+        return agent_text.message("node-check.not-a-table", node_id=node_id)
     if refused.code == "not-found":
-        return "error", agent_text.message("node-check.no-longer-stored", node_id=node_id)
-    if refused.status == 400 and str(refused):
-        return _refused(agent_text.message("node-check.refused", said=str(refused)))
-    return "error", agent_text.message("node-check.read-failed", node_id=node_id, status=refused.status)
+        return agent_text.message("node-check.no-longer-stored", node_id=node_id)
+    if _the_calls_to_fix(refused):
+        return agent_text.message("node-check.refused", said=str(refused))
+    return agent_text.message("node-check.read-failed", node_id=node_id, status=refused.status)
+
+
+def _refusal(refused, node_id: str) -> tuple[str, object]:
+    """The sandbox's refusal of the checks as the call's answer: refused
+    when the call is the one to fix, else an error."""
+    words = refusal_words(refused, node_id)
+    return _refused(words) if _the_calls_to_fix(refused) else ("error", words)
 
 
 # ── the call ─────────────────────────────────────────────────────────────────

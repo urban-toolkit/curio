@@ -21,12 +21,12 @@ try holds a place among its asker's agent jobs while it runs
 (``agent_jobs.holding_a_try``). A step only a browser runs is named, not run.
 The outputs of the named nodes are read and described as
 ``upstream_schema.summarize`` describes an input, holding none of the keys
-the steps were handed; then the session and the folders the steps derived
-in are forgotten: the dataflow, its saved outputs and its widgets are as
-they were.
-
-The checks a try runs on what the nodes make come with ``node.check``: each
-named node's entry (:func:`_entry`) is where they add their results.
+the steps were handed, and the checks the call gives a named node run on the
+whole of its output, as ``node.check`` runs them (``node_checks``); then the
+session and the folders the steps derived in are forgotten: the dataflow,
+its saved outputs and its widgets are as they were. Each try is kept on the
+turn for its report, numbered in the order the turn ran them
+(:data:`KEPT`).
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ import threading
 from typing import Optional
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
+from utk_curio.backend.app.agents.application import node_checks
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.domain import agent_text
@@ -50,8 +51,10 @@ log = logging.getLogger(__name__)
 
 TOOL = "dataflow.try"
 #: What the call takes; one node may be named alone (``nodeId``) too.
-PARAMS = ("nodeIds", "values")
+PARAMS = ("nodeIds", "values", "checks")
 _ONE_NODE = "nodeId"
+#: Where a turn keeps its tries, for its report.
+KEPT = "dataflowTries"
 #: The most bytes of a named node's first rows a try reads, as an agent's
 #: read of an output reads them.
 MAX_BYTES = 512_000
@@ -70,13 +73,15 @@ def _not_run(text: str) -> tuple[str, str]:
     return "error", agents_tool_rounds.NotRun(text)
 
 
-def _call(params: dict, target: Optional[dict]) -> tuple[Optional[list], Optional[dict], Optional[str]]:
-    """The nodes a call names to run, and the values it lays over theirs or
+def _call(params: dict, target: Optional[dict]) -> tuple[Optional[list], Optional[dict], dict, Optional[str]]:
+    """The nodes a call names to run, the values it lays over theirs or
     their ancestors' (``{nodeId: {widget: value}}``, none for a try of the
-    values as they are), or what the model must give instead."""
+    values as they are) and the checks it runs on what named nodes make
+    (``{nodeId: [check, ...]}``, as ``node.check`` takes them), or what the
+    model must give instead."""
     unknown = sorted(str(key) for key in set(params) - set(PARAMS) - {_ONE_NODE})
     if unknown:
-        return None, None, agent_text.message(
+        return None, None, {}, agent_text.message(
             "dataflow-try.unknown-params", unknown=", ".join(unknown), keys=", ".join(PARAMS),
         )
     named = params.get("nodeIds")
@@ -86,14 +91,25 @@ def _call(params: dict, target: Optional[dict]) -> tuple[Optional[list], Optiona
         attached = tools._resolve_node_id(target, {})
         named = [attached] if attached else []
     if not isinstance(named, list) or not all(isinstance(node_id, str) and node_id for node_id in named):
-        return None, None, agent_text.message("dataflow-try.node-ids-not-list")
+        return None, None, {}, agent_text.message("dataflow-try.node-ids-not-list")
     if not named:
-        return None, None, agent_text.message("dataflow-try.nothing-named")
+        return None, None, {}, agent_text.message("dataflow-try.nothing-named")
     values = params.get("values") if params.get("values") is not None else {}
     if not isinstance(values, dict) or not all(
             isinstance(node_id, str) and isinstance(chosen, dict) for node_id, chosen in values.items()):
-        return None, None, agent_text.message("dataflow-try.values-not-map")
-    return list(dict.fromkeys(named)), values, None
+        return None, None, {}, agent_text.message("dataflow-try.values-not-map")
+    checks = params.get("checks") if params.get("checks") is not None else {}
+    if not isinstance(checks, dict):
+        return None, None, {}, agent_text.message("dataflow-try.checks-not-map")
+    for node_id, listed in checks.items():
+        problems = node_checks.check_problems(listed)
+        if problems:
+            return None, None, {}, agent_text.message("dataflow-try.checks-refused", node_id=node_id,
+                                                      problems="; ".join(problems))
+    stray = [node_id for node_id in checks if node_id not in named]
+    if stray:
+        return None, None, {}, agent_text.message("dataflow-try.checks-not-named", nodes=", ".join(stray))
+    return list(dict.fromkeys(named)), values, checks, None
 
 
 def _problems(spec: dict, named: list, values: dict) -> list:
@@ -134,33 +150,18 @@ def _problems(spec: dict, named: list, values: dict) -> list:
 def _shown(asker, user_key: str, project_id: str, spec: dict) -> dict:
     """What each node of *spec*, the dataflow *project_id* that *user_key*
     stores, shows *asker* now, ``{nodeId: {"path", "dataType"}}``, as their
-    canvas opens it (``runs/reopen.py``'s ``last_results``): the newest
-    result the owner's runs kept, an invited editor's own, or a hosted
-    guest's, kept on their copy; else the saved output. Anyone else, the
-    saved outputs alone. Nothing runs and nothing is written."""
-    from utk_curio.backend.app.projects import access, services
-    from utk_curio.backend.app.projects.models import Project
+    canvas opens it (``runs/reopen.py``'s ``last_results``), from the
+    results ``output_reads.shown_to`` names, the rule ``node.output.read``
+    reads by. Nothing runs and nothing is written."""
+    from utk_curio.backend.app.projects import output_reads
     from utk_curio.backend.app.runs.reopen import last_results
-    from utk_curio.backend.extensions import db
 
-    source = visitor_copies.own_copy_source(asker, project_id)
-    if source is not None and visitor_copies.is_new(project_id):
-        refs = last_results(asker, user_key, project_id, spec, [], kept_on=project_id)
+    to = output_reads.shown_to(asker, user_key, project_id)
+    terms = dict(to.terms)
+    if terms.pop("kept", True):
+        refs = last_results(to.owner, user_key, to.dataflow, spec, to.saved, **terms)
     else:
-        dataflow = source or project_id
-        project = db.session.get(Project, dataflow)
-        if project is None:
-            return {}
-        _spec, saved, _missing = services._saved_outputs(user_key, dataflow)
-        if source is not None:
-            refs = last_results(asker, user_key, dataflow, spec, saved, kept_on=project_id)
-        elif project.user_id == getattr(asker, "id", None):
-            refs = last_results(asker, user_key, dataflow, spec, saved)
-        elif access.agents_role(asker, project) == access.EDITOR:
-            refs = last_results(project.owner, user_key, dataflow, spec, saved,
-                                editor=asker, editor_key=services._user_dir_key(asker))
-        else:
-            refs = saved
+        refs = to.saved
     return {
         ref.node_id: {"path": ref.filename, "dataType": ref.data_type or ""}
         for ref in refs if getattr(ref, "filename", None)
@@ -340,9 +341,37 @@ def _output(trial: _Trial, ref: dict, *, account, owners) -> Optional[dict]:
     return parts[0] if len(parts) == 1 else {"kind": "parts", "parts": parts}
 
 
-def _entry(step, event: Optional[dict], output: Optional[dict]) -> dict:
+def _checked(trial: _Trial, node_id: str, ref: dict, checks: list, *, account, owners) -> dict:
+    """What *checks* answer on the whole of the output *ref* the try's step
+    of *node_id* made, read under the try's session for *account*, as
+    ``node.check`` answers them, holding none of the keys the try's steps
+    were handed: ``checks``, with ``checksNote`` when the node made several
+    outputs, of which the first is checked; or ``checksNotRun``, why not."""
+    from utk_curio.backend.app.execution.node_exec import input_names, parse_input_ref
+    from utk_curio.backend.app.projects import output_reads
+
+    names = input_names(parse_input_ref(ref))
+    if not names:
+        return {"checksNotRun": agent_text.message("dataflow-try.output-unread")}
+    read = output_reads.OutputRead(file_name=names[0], session=trial.session, saved_path=None, owners=list(owners))
+    try:
+        answer = output_reads.output_check(read, checks, account=account)
+    except output_reads.MatchRefused as refused:
+        return {"checksNotRun": node_checks.refusal_words(refused, node_id)}
+    except Exception:  # noqa: BLE001 - checks not run are said so
+        log.warning("A try could not check the output %s", names[0], exc_info=True)
+        return {"checksNotRun": agent_text.message("dataflow-try.output-unread")}
+    answers = answer.get("checks") if isinstance(answer.get("checks"), list) else []
+    found = {"checks": [node_checks.result(check, one, trial.keys) for check, one in zip(checks, answers)]}
+    if len(names) > 1:
+        found["checksNote"] = agent_text.message("dataflow-try.checked-first-part", count=len(names))
+    return found
+
+
+def _entry(step, event: Optional[dict], output: Optional[dict], checked: Optional[dict] = None) -> dict:
     """What the answer says of *step*: its title, how its step ended and
-    why, and, for a named node the try ran, its output (*output*)."""
+    why, and, for a named node the try ran, its output (*output*) and what
+    its checks answered (*checked*, :func:`_checked`)."""
     status = (event or {}).get("status") or "cancelled"
     entry = {"nodeId": step.node_id, "title": step.label, "status": _STATUS.get(status, status)}
     if status == "error":
@@ -355,13 +384,14 @@ def _entry(step, event: Optional[dict], output: Optional[dict]) -> dict:
         entry["why"] = agent_text.message("dataflow-try.stopped")
     if output is not None:
         entry["output"] = output
+    entry.update(checked or {})
     return entry
 
 
-def _answer(trial: _Trial, named: list, values: dict, ran: tuple) -> dict:
+def _answer(trial: _Trial, named: list, values: dict, checks: dict, ran: tuple) -> dict:
     """The try's answer: the values tried, then each step's entry in the
-    order the plan runs them, a named node's with its output read once the
-    try made it, or why it holds none of the try's."""
+    order the plan runs them, a named node's with its output read and its
+    checks run once the try made it, or why it holds none of the try's."""
     from utk_curio.backend.app.discovery.application.exec_collections import read_account_for
     from utk_curio.backend.app.execution.node_exec import library_keys_of, owners_packages_for
 
@@ -373,13 +403,52 @@ def _answer(trial: _Trial, named: list, values: dict, ran: tuple) -> dict:
     order += [node_id for node_id in trial.plan.steps if node_id not in order]
     entries = []
     for node_id in order:
-        output = None
+        output = checked = None
         if node_id in named and node_id in made and node_id in outputs:
             output = _output(trial, outputs[node_id], account=account, owners=owners)
             if output is None:
                 output = {"unread": agent_text.message("dataflow-try.output-unread")}
-        entries.append(_entry(trial.plan.steps[node_id], settled.get(node_id), output))
+            if checks.get(node_id):
+                checked = _checked(trial, node_id, outputs[node_id], checks[node_id], account=account,
+                                   owners=owners)
+        entries.append(_entry(trial.plan.steps[node_id], settled.get(node_id), output, checked))
     return {"values": values, "nodes": entries, "kept": agent_text.message("dataflow-try.kept-nothing")}
+
+
+def _kept(loop_ctx: dict, spec: dict, record: dict, named: list) -> dict:
+    """The try *record* answered, kept on the turn for its report
+    (:data:`KEPT`), numbered in the order the turn ran its tries: each value
+    tried with its widget's label and the value it holds now (*spec*, the
+    dataflow as it is now), and each named node with its rows and how many
+    of its checks failed. The record, with its number."""
+    nodes = {node.get("id"): node for node in (spec.get("dataflow") or {}).get("nodes") or []
+             if isinstance(node, dict)}
+    controls = []
+    for node_id, chosen in record["values"].items():
+        widgets = ((nodes.get(node_id) or {}).get("metadata") or {}).get("widgets")
+        by_name = {widget.get("name"): widget for widget in widgets if isinstance(widget, dict)} \
+            if isinstance(widgets, list) else {}
+        for name, value in chosen.items():
+            widget = by_name.get(name) or {}
+            label = widget.get("label") if isinstance(widget.get("label"), str) and widget["label"].strip() else name
+            controls.append({"nodeId": node_id, "widget": name, "label": label, "value": value,
+                             "now": widget.get("value", widget.get("default"))})
+    shown = []
+    for entry in record["nodes"]:
+        if entry["nodeId"] not in named:
+            continue
+        output = entry.get("output") if isinstance(entry.get("output"), dict) else {}
+        one = {"nodeId": entry["nodeId"], "title": entry["title"], "status": entry["status"]}
+        if isinstance(output.get("rowCount"), int):
+            one["rows"] = output["rowCount"]
+        if isinstance(entry.get("checks"), list):
+            one["checks"] = len(entry["checks"])
+            one["failed"] = sum(1 for check in entry["checks"] if not check.get("passed"))
+        shown.append(one)
+    tries = loop_ctx.setdefault(KEPT, [])
+    numbered = {"try": len(tries) + 1, **record}
+    tries.append({"try": numbered["try"], "controls": controls, "nodes": shown})
+    return numbered
 
 
 def _plan(asker, user_key: str, project_id: str, spec: dict, named: list, values: dict):
@@ -424,7 +493,7 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
     from utk_curio.backend.app.execution import runner
     from utk_curio.backend.app.execution.run_engine import PlanError
 
-    named, values, problem = _call(params, loop_ctx.get("target"))
+    named, values, checks, problem = _call(params, loop_ctx.get("target"))
     if problem is not None:
         return _refused(problem)
     asker = loop_ctx.get("asker") or agents_askers.person()
@@ -457,7 +526,7 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
         with agent_jobs.holding_a_try(person, project_id, str(loop_ctx.get("attachment_id") or "")):
             trial = _Trial(asker.id, project_id, plan)
             try:
-                record = _answer(trial, named, values, _driven(trial, stopping))
+                record = _answer(trial, named, values, checks, _driven(trial, stopping))
             finally:
                 trial.forget(_exec_key(asker))
     except agent_jobs.JobRefused as exc:
@@ -466,7 +535,7 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
         if exc.status == 429:
             return _not_run(agent_text.message("dataflow-try.busy", count=agent_jobs.MAX_ACTIVE_JOBS_PER_USER))
         return _not_run(agent_text.message("dataflow-try.not-now"))
-    return "ok", tools._truncate(json.dumps(record, ensure_ascii=False))
+    return "ok", tools._truncate(json.dumps(_kept(loop_ctx, spec, record, named), ensure_ascii=False))
 
 
 def _exec_key(asker) -> str:
