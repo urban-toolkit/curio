@@ -202,6 +202,8 @@ EXAMPLE_08_SCATTER = "niteroi-plot"
 EXAMPLE_08_MAP = "niteroi-map"
 EXAMPLE_11_HISTOGRAM = "pbf-plot"
 EXAMPLE_11_MAP = "pbf-map"
+EXAMPLE_40_CHART = "height-chart"
+EXAMPLE_40_MAP = "building-map"
 
 #: Map Editor (#662) runs the code its edits are written in behind its own play
 #: button, but ``NodeSpec.has_play_button`` is False for it, so the canvas
@@ -321,6 +323,13 @@ INTERACTIONS = {
     "11-autark-pbf-loading.json": (
         Interaction("plot-brush", source=EXAMPLE_11_HISTOGRAM, target=EXAMPLE_11_MAP,
                     gesture="brush", span=((0.02, 0.5), (0.3, 0.5))),
+    ),
+    # A Vega-Lite bar chart of the Loop's tallest buildings and an Autark map
+    # of them in 3D, joined directly and keyed by the buildings' id: a pick on
+    # a building turns its bar red. The chart selects on a click, which no
+    # gesture here makes; example 40's own test clicks a bar.
+    "40-loop-tallest-buildings-linked-views.json": (
+        Interaction("map-pick", source=EXAMPLE_40_MAP, target=EXAMPLE_40_CHART, gesture="pick"),
     ),
 }
 
@@ -476,6 +485,17 @@ MEAN_SEVERITY = "mean severity"
 #: "1 (Low), 2 (Medium), or 3 (High)", or none. The labels hold only those.
 SEVERITY_SCALE = (1, 3)
 
+#: Example 40, the Loop's tallest buildings in a chart and a map linked by
+#: their id, and what its own test reads beside the two views
+#: (EXAMPLE_40_CHART, EXAMPLE_40_MAP): the Python step that keeps the
+#: buildings at its slider's minimum height, the slider, the column both views
+#: select by, and the Data Catalog's file of the buildings the step loads.
+EXAMPLE_40 = "40-loop-tallest-buildings-linked-views.json"
+TALL_BUILDINGS = "tall-buildings"
+MIN_HEIGHT = "min_height"
+BUILDING_ID = "building_id"
+LOOP_BUILDINGS = ("datasets", "data.scout.loop-buildings@1", "data", "loop-buildings.geojson")
+
 #: Example 33, SAM 3 on the same walk's frames and the walk cut into blocks,
 #: and the nodes its own test reads.
 EXAMPLE_33 = "33-sideseeing-frames-segments-blocks.json"
@@ -548,6 +568,63 @@ _MAP_LIT_T_S_JS = """async (id) => {
     if (picks.length !== 1) return { picks: picks.length };
     return { lit: picks[0].lit.map((p) => p.t_s), drawn: picks[0].drawn };
 }"""
+
+# The values of *key* of the rows a Vega-Lite chart lights: its rows flagged
+# `interacted`, which its color condition reads.
+_VEGA_LIT_KEYS_JS = """([id, key]) => {
+    const view = (window.__curioVegaViews || {})["vega" + id];
+    if (!view) return null;
+    return view.data("input_0").filter((t) => t.interacted === "1").map((t) => t[key]);
+}"""
+
+# The values of *key* of the features an Autark map lights on the layer that
+# picks, as autk-map holds the layer (adapters/node/autkMapState.ts).
+_MAP_LIT_KEYS_JS = """async ([id, key]) => {
+    const state = window.__curio_mapState ? await window.__curio_mapState(id) : null;
+    if (!state) return null;
+    const picks = Object.values(state).filter((table) => table.pick);
+    if (picks.length !== 1) return { picks: picks.length };
+    return { lit: picks[0].lit.map((p) => p[key]) };
+}"""
+
+# The middle of the bar of a Vega-Lite chart whose row holds *value* in *key*,
+# in window coordinates, from the chart's view as it lays the chart out now,
+# as _VEGA_POINTER_PATH_JS (utils/node_drawings.py) places a mark: an item's
+# bounds are in its group's coordinates, and the canvas draws the root group
+# at the view's origin plus its padding, scaled as the canvas is. Null while
+# the chart draws no such bar.
+_VEGA_BAR_MIDDLE_JS = """([id, key, value]) => {
+    const view = (window.__curioVegaViews || {})["vega" + id];
+    const canvas = document.querySelector(`#vega${id} canvas`);
+    if (!view || !canvas || !canvas.offsetWidth || !canvas.offsetHeight) return null;
+    const box = canvas.getBoundingClientRect();
+    const sx = box.width / canvas.offsetWidth, sy = box.height / canvas.offsetHeight;
+    const pad = view.padding(), origin = view.origin();
+    let middle = null;
+    const visit = (mark, dx, dy) => {
+        if (!mark || middle) return;
+        if (mark.marktype === "rect" && mark.role === "mark") {
+            const item = (mark.items || []).find((it) => it.datum && String(it.datum[key]) === String(value));
+            const b = item && item.bounds;
+            if (b && b.x2 > b.x1 && b.y2 > b.y1) {
+                middle = [box.left + (pad.left + origin[0] + dx + (b.x1 + b.x2) / 2) * sx,
+                          box.top + (pad.top + origin[1] + dy + (b.y1 + b.y2) / 2) * sy];
+            }
+            return;
+        }
+        if (mark.marktype === "group") {
+            for (const group of mark.items || []) {
+                for (const child of group.items || []) visit(child, dx + (group.x || 0), dy + (group.y || 0));
+            }
+        }
+    };
+    visit(view.scenegraph().root, 0, 0);
+    return middle;
+}"""
+
+# Whether the element at a point of the window is the one *selector* names,
+# so a click there reaches it.
+_ON_TOP_JS = "([selector, x, y]) => document.elementFromPoint(x, y) === document.querySelector(selector)"
 
 # Where the overlay's player stands, and what it plays.
 _PLAYER_JS = """(selector) => {
@@ -2176,6 +2253,100 @@ class TestWorkflowCanvas:
             [place for place, count in zip(places, counts) if count == counts[0]],
             attach_as="the heatmap's greatest cell",
         )
+
+    @pytest.mark.only_workflows(EXAMPLE_40)
+    def test_the_tallest_buildings_light_each_other_in_the_chart_and_on_the_map(
+            self, loaded_workflow, record_property):
+        """Example 40 as it ships: its Python step keeps the Loop's buildings
+        at least as tall as its Minimum height, 100 m to start with, the
+        tallest first and a tie by id, as the Data Catalog's file holds them.
+        The chart draws them, and the map draws them in 3D under its legend,
+        titled as its layer, over its fixed range. The two views are linked
+        both ways by the buildings' id: a click on the tallest building's bar
+        lights that building alone on the map, and a pick on a building of the
+        map lights its bar alone in the chart; each is taken back after. The
+        buildings kept are recorded as the run's properties, which the
+        walkthrough states, as soon as they are read."""
+        from utk_curio.backend.app.execution.code_references import effective_value
+
+        from .utils import REPO_ROOT
+
+        page = self.page
+        self._execute_all_playable_nodes()
+
+        step = next(node for node in self.spec.nodes if node.id == TALL_BUILDINGS)
+        minimum = next(effective_value(widget) for widget in step.widgets if widget["name"] == MIN_HEIGHT)
+        with open(os.path.join(REPO_ROOT, *LOOP_BUILDINGS), encoding="utf-8") as handle:
+            buildings = [feature["properties"] for feature in json.load(handle)["features"]]
+        expected = sorted(
+            ((int(building[BUILDING_ID]), round(float(building["height"]), 6))
+             for building in buildings if float(building["height"]) >= minimum),
+            key=lambda pair: (-pair[1], pair[0]),
+        )
+        kept = [(int(row[BUILDING_ID]), round(float(row["height"]), 6)) for row in _stored_rows(page, TALL_BUILDINGS)]
+        record_property("minimum_height", minimum)
+        record_property("buildings_kept", len(kept))
+        record_property("tallest", json.dumps(kept[:6]))
+        record_property("shortest_kept", json.dumps(kept[-1:]))
+        assert kept and kept == expected, (
+            f"the step kept {kept!r}, not the buildings of {minimum} m or more, the tallest first: {expected!r}"
+        )
+
+        assert_vega_canvas_rendered(page, EXAMPLE_40_CHART)
+        assert_autark_map_drawn(page, EXAMPLE_40_MAP, timeout=60000, attach_as="the tallest buildings in 3D")
+        layer = next(json.loads(node.content) for node in self.spec.nodes
+                     if node.id == EXAMPLE_40_MAP)["map"]["layerRefs"][0]
+        assert_map_legend(page, EXAMPLE_40_MAP, layer["title"], tuple(layer["colorMapRange"]))
+
+        def map_lit():
+            state = page.evaluate(_MAP_LIT_KEYS_JS, [EXAMPLE_40_MAP, BUILDING_ID])
+            return sorted(state["lit"]) if state and "lit" in state else state
+
+        def bars_lit():
+            ids = page.evaluate(_VEGA_LIT_KEYS_JS, [EXAMPLE_40_CHART, BUILDING_ID])
+            return None if ids is None else sorted(ids)
+
+        _wait_until(page, map_lit, [], "the map lights before any click")
+        _wait_until(page, bars_lit, [], "the chart lights before any pick")
+
+        # A click on the tallest building's bar lights that building alone on
+        # the map.
+        tallest = kept[0][0]
+        chart = f"#vega{EXAMPLE_40_CHART} canvas"
+        frame_node(page, EXAMPLE_40_CHART)
+        dismiss_toasts(page)
+        middle = page.evaluate(_VEGA_BAR_MIDDLE_JS, [EXAMPLE_40_CHART, BUILDING_ID, tallest])
+        assert middle, f"the chart draws no bar for building {tallest}"
+        x, y = assert_in_view(page, *middle, f"building {tallest}'s bar")
+        assert page.evaluate(_ON_TOP_JS, [chart, x, y]), f"something covers building {tallest}'s bar"
+        page.mouse.click(x, y)
+        _wait_until(page, map_lit, [tallest], f"the map lights, after a click on building {tallest}'s bar")
+        # Vega-Lite clears a point selection on a double-click in its view.
+        box = page.locator(chart).first.bounding_box()
+        page.mouse.dblclick(*assert_in_view(
+            page, box["x"] + box["width"] - 2, box["y"] + 2, "the corner of the chart"))
+        _wait_until(page, map_lit, [], "the map lights, once the click is taken back")
+
+        # A pick on a building of the map lights its bar alone in the chart.
+        canvas = f"#autk-grammar-map-{EXAMPLE_40_MAP}"
+        frame_node(page, EXAMPLE_40_MAP)
+        dismiss_toasts(page)
+        point = mark_point(page, canvas, (0.5, 0.5))
+        assert point, "the map shows no building to pick"
+        x, y = assert_in_view(page, point["x"], point["y"], "a building of the map")
+        assert page.evaluate(_ON_TOP_JS, [canvas, x, y]), "something covers the building to pick"
+        page.mouse.dblclick(x, y)
+        deadline = time.monotonic() + 30
+        picked = map_lit()
+        while not (isinstance(picked, list) and len(picked) == 1) and time.monotonic() < deadline:
+            page.wait_for_timeout(200)
+            picked = map_lit()
+        assert isinstance(picked, list) and len(picked) == 1, f"a pick on the map lights {picked!r}, not one building"
+        _wait_until(page, bars_lit, picked, f"the chart lights, after a pick on building {picked[0]}")
+        # A pick on the same spot takes it back.
+        page.mouse.dblclick(x, y)
+        _wait_until(page, map_lit, [], "the map lights, once the pick is taken back")
+        _wait_until(page, bars_lit, [], "the chart lights, once the pick is taken back")
 
     @pytest.mark.only_workflows(EXAMPLE_33)
     def test_a_blocks_player_lights_the_frames_from_its_start_to_where_it_stands(self, loaded_workflow):

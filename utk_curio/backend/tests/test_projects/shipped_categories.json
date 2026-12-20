@@ -434,6 +434,16 @@
       "Rasters"
     ]
   },
+  "40-loop-tallest-buildings-linked-views": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "SCOUT"
+    ],
+    "data_type": [
+      "Geometries"
+    ]
+  },
   "dataflows/autk-map": {
     "tags": [
       "Autark",
