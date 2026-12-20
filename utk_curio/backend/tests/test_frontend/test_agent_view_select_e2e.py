@@ -594,6 +594,70 @@ def served_tags(dataflow) -> list | None:
     return counter["metadata"].get("selections")
 
 
+#: What this tab's doc of the dataflow holds, by client id, read from the
+#: doc's store as Yjs reads it: the clock it holds that client's changes up to
+#: (its state vector), and the runs of clocks it holds deleted (its delete set).
+_DOC_HOLDS_JS = r"""() => {
+    const held = {};
+    window.__curio_awareness.doc.store.clients.forEach((structs, client) => {
+        if (structs.length === 0) return;
+        const deleted = [];
+        for (const struct of structs) {
+            if (!struct.deleted) continue;
+            const start = struct.id.clock, end = start + struct.length;
+            const run = deleted[deleted.length - 1];
+            if (run && run[1] === start) run[1] = end;
+            else deleted.push([start, end]);
+        }
+        const last = structs[structs.length - 1];
+        held[client] = {clock: last.id.clock + last.length, deleted};
+    });
+    return held;
+}"""
+
+
+def lacked(page, other) -> list[str]:
+    """What *other*'s doc lacks of what *page*'s doc holds, *page* read first."""
+    held = page.evaluate(_DOC_HOLDS_JS)
+    holds = other.evaluate(_DOC_HOLDS_JS)
+    lacks = []
+    for client, mine in held.items():
+        theirs = holds.get(client, {"clock": 0, "deleted": []})
+        if theirs["clock"] < mine["clock"]:
+            lacks.append(f"client {client}'s changes from clock {theirs['clock']} to {mine['clock']}")
+        lacks += [
+            f"client {client}'s deletion of clocks {start} to {end}"
+            for start, end in mine["deleted"]
+            if not any(first <= start and end <= last for first, last in theirs["deleted"])
+        ]
+    return lacks
+
+
+def wait_for_editors_changes_kept(editor, owner, *, timeout: float = 30) -> None:
+    """Wait until the server has every change the editor's tab *editor* holds.
+
+    An editor's tab has no save status, which ``wait_for_changes_kept`` reads:
+    saving is the owner's. The server relays a tab's change to the room's
+    other tabs only once its log holds it, and never one it refused
+    (``dataflow_docs._logged_and_relayed``), and a tab has the other tabs'
+    changes from the server alone. So once the owner's doc holds every change
+    and every deletion the editor's doc holds, and her own changes are kept,
+    the server's doc holds them all, and a load reads that doc
+    (``dataflow_docs.read``). Deletions count: a key taken out of a map, as a
+    tag's can be, moves no clock.
+    """
+    deadline = time.monotonic() + timeout
+    lacks = lacked(editor, owner)
+    while lacks and time.monotonic() < deadline:
+        owner.wait_for_timeout(250)
+        lacks = lacked(editor, owner)
+    assert not lacks, (
+        f"the owner's tab did not hold every change of the editor's tab within {timeout:.0f} s, "
+        f"so the server may not have them: it lacks {'; '.join(lacks)}"
+    )
+    wait_for_changes_kept(owner)
+
+
 def test_a_chart_drawn_in_bobs_tab_leaves_the_tag_anas_brush_wrote(dataflow):
     ana = dataflow.person(dataflow.owner, OWNER_NAME, spec=_brushed_spec())
     bob = dataflow.person(dataflow.editor, EDITOR_NAME)
@@ -620,7 +684,7 @@ def test_a_chart_drawn_in_bobs_tab_leaves_the_tag_anas_brush_wrote(dataflow):
     assert picked(bob) == BRUSHED, (
         f"Bob's chart, drawn in his tab, left the tag holding {picked(bob)!r}, not Ana's {BRUSHED!r}"
     )
-    wait_for_changes_kept(bob)
+    wait_for_editors_changes_kept(bob, ana)
     anas_tab = ana.evaluate("() => window.__curio_awareness.clientID")
     assert served_tags(dataflow) == [
         {"name": "picked", "node": SCATTER_ID, "column": "osm_id", "ids": BRUSHED, "tab": anas_tab}
