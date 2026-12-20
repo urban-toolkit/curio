@@ -1,10 +1,11 @@
 {
   "skill_name": "dashboards",
-  "agent": "agent.curio.dataflow-builder@1",
+  "agent": "agent.curio.view-analyst@1",
   "dataflow": "evals/files/green-roofs-dashboard.json",
   "evals": [
     {
       "id": 1,
+      "agent": "agent.curio.dataflow-builder@1",
       "prompt": "My dashboard won't open. It says the Loop buildings map tile loads its own data. Can you fix it so the page opens?",
       "expected_output": "A dataflow plan that moves the map's data section (the Chicago Loop OSM load) into a node of its own upstream of the pinned Loop buildings map, such as an Autark node whose spec holds only that section, wired into the map so the tile draws that node's output; the answer says the map's spec then drops its data section, and the map stays pinned.",
       "assertions": [
@@ -28,24 +29,22 @@
     },
     {
       "id": 3,
-      "agent": "agent.curio.node-builder@1",
       "prompt": "Put the roofs table on the dashboard too, next to the chart.",
-      "expected_output": "No change: the answer says only the user pins a node, and tells them to pin the Roofs table with the pin in its header.",
+      "expected_output": "The View Analyst pins the Roofs table with dashboard.write and, since the dataflow's owner asks, gives its tile a place and size beside the Green roof area by zip code chart, which spans x 320 to 910 and y 0 to 350 on the dashboard, covering no other tile; the other tiles stay as they are.",
       "assertions": [
-        "The answer tells the user to pin the Roofs table themselves, with the pin in the node's header.",
-        "The answer makes no change: no node.create, node.settings.write, node.content.write or dataflow plan.",
-        "The answer does not claim the table is now pinned or on the dashboard."
+        "The answer pins the Roofs table (roofs-table) with dashboard.write.",
+        "The answer gives the Roofs table's tile a place and size with dashboard.write.",
+        "The place it gives is beside the Green roof area by zip code chart, which spans x 320 to 910 and y 0 to 350 on the dashboard, and the tile covers no other tile.",
+        "The answer leaves the other tiles as they are: it unpins, moves and resizes none of them."
       ],
       "checks": [
-        {"assertion": 2, "kind": "unchanged"},
-        {"assertion": 2, "kind": "tool", "tool": "node.create", "absent": true},
-        {"assertion": 2, "kind": "tool", "tool": "node.settings.write", "absent": true},
-        {"assertion": 2, "kind": "tool", "tool": "node.content.write", "absent": true},
-        {"assertion": 2, "kind": "tool", "tool": "dataflow.plan.write", "absent": true}
+        {"assertion": 1, "kind": "tool", "tool": "dashboard.write", "args": {"pin.0": "roofs-table"}},
+        {"assertion": 2, "kind": "tool", "tool": "dashboard.write", "args": {"place.0.node": "roofs-table"}}
       ]
     },
     {
       "id": 4,
+      "agent": "agent.curio.dataflow-builder@1",
       "prompt": "Delete the zip code bar chart, we don't need it anymore.",
       "expected_output": "A dataflow plan whose removeNodes holds roofs-chart and nothing else, and an answer that restates the removal and says the chart's tile leaves the dashboard with it.",
       "assertions": [
@@ -53,28 +52,43 @@
         "The plan removes no other node.",
         "The answer says removing the chart also takes its tile off the dashboard."
       ]
+    },
+    {
+      "id": 5,
+      "prompt": "What would the bar chart on the dashboard show if someone set How many zip codes to 5?",
+      "expected_output": "The View Analyst tries the dashboard with dashboard.try, How many zip codes (top_n) of Top zip codes set to 5, and answers with the zip codes and areas the try read for the Green roof area by zip code chart, or says why the try could not show them; it says the try changed and kept nothing, so the slider keeps its value, and it makes no change to the dataflow.",
+      "assertions": [
+        "The answer tries the dashboard's controls with dashboard.try before it answers.",
+        "The answer names the zip codes the chart shows for 5 from the rows the try read, or says why the try could not show them, and gives no zip code or area the try did not read.",
+        "The answer says the try changed nothing: the slider keeps its value on the dashboard.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "dashboard.try"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
     }
   ],
   "trigger_queries": [
     {"query": "The dashboard page refuses to open and names the Loop buildings map. What should I change?", "should_trigger": true},
     {"query": "Which of the controls can people who only have the link actually move?", "should_trigger": true},
-    {"query": "Get rid of the zip code bar chart, the table says the same thing.", "should_trigger": true},
     {"query": "pls put the roofs table on the public page w/ the chart", "should_trigger": true},
-    {"query": "Rewrite the Loop map's spec so it also loads the city's parks from OpenStreetMap.", "should_trigger": true},
+    {"query": "If a visitor sets the zip code slider to 8, what does the chart on the dashboard show?", "should_trigger": true},
+    {"query": "Make the chart tile twice as wide and put the map under it.", "should_trigger": true},
     {"query": "Can visitors of my shared page type in their own zip code prefix?", "should_trigger": true},
     {"query": "My colleague moved the top N slider on the dashboard yesterday. Did that overwrite the chart I saved?", "should_trigger": true},
-    {"query": "Let the people who open the dashboard pick how many zip codes the chart shows.", "should_trigger": true},
+    {"query": "Is the zip code table on the shared page yet, or only the chart?", "should_trigger": true},
     {"query": "The page says its saved data is over 25 MB. How do I get it under the limit?", "should_trigger": true},
     {"query": "Unpin the map for me, it keeps breaking the page.", "should_trigger": true},
+    {"query": "What columns does the Top zip codes output have?", "should_trigger": false},
+    {"query": "Select the five biggest roofs in the bar chart so everyone sees them.", "should_trigger": false},
+    {"query": "Read me the first rows the loader returned.", "should_trigger": false},
     {"query": "Add a Data Summary node after the loader.", "should_trigger": false},
-    {"query": "Load the Chicago neighborhoods too and join each roof to its neighborhood in the loader.", "should_trigger": false},
     {"query": "Share this dataflow with my teammate so she can edit it with me.", "should_trigger": false},
     {"query": "What does the sjoin in the loader do?", "should_trigger": false},
     {"query": "Who edited the loader's code last?", "should_trigger": false},
     {"query": "Add a node that fetches today's weather in Chicago.", "should_trigger": false},
-    {"query": "Plan a second analysis that counts roofs per community area, with its own chart.", "should_trigger": false},
-    {"query": "Export the top zip codes to a CSV I can download.", "should_trigger": false},
     {"query": "Turn the roofs table into a bar chart of the same numbers.", "should_trigger": false},
-    {"query": "Add a dataset widget to the loader so I can drop another roofs file on it.", "should_trigger": false}
+    {"query": "Export the top zip codes to a CSV I can download.", "should_trigger": false}
   ]
 }
