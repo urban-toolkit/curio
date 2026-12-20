@@ -16,7 +16,11 @@ server that refuses a request with a picture, with a 400, a 413 or a 422, is
 asked again once without it, on the same protocol, and nothing is recorded
 of the endpoint; a refusal of a request with no picture still moves the turn
 to the fenced protocol and is recorded. Clearing the chat, detaching the
-agent or deleting the dataflow takes its pictures away.
+agent or deleting the dataflow takes its pictures away. A node draws a view
+when its template declares one, a package's template of another grammar
+too, and the tab is asked to draw it by the template's behavior. A chat on
+the canvas gets the skills of a node's view it does not hold with its first
+picture of the node, as skill.read loads them.
 
 alice owns the dataflow, a chart, and attached to it an agent she imported
 that asks for pictures (no agent Curio ships asks for one yet); bob is an
@@ -210,11 +214,12 @@ class _Tab:
 
 @pytest.fixture()
 def tabs(flow):
-    """The tabs a test opens, closed at its end."""
+    """The tabs a test opens, closed at its end: of the dataflow of
+    :func:`flow`, or of *dataflow* when given."""
     opened: list[_Tab] = []
 
-    def _open(token) -> _Tab:
-        tab = _Tab(flow, token)
+    def _open(token, dataflow=None) -> _Tab:
+        tab = _Tab(dataflow or flow, token)
         opened.append(tab)
         return tab
 
@@ -647,6 +652,172 @@ def test_a_node_that_is_no_chart_or_map_asks_no_tab(flow, tabs):
     assert agent_text.message("view-picture.not-a-view", node_id=repr("rides")) in code["content"]
     assert agent_text.message("tools.node-not-in-spec", node_id=repr("nowhere")) in missing["content"]
     assert _pictures_in(_run_calls()[-1]) == []
+
+
+# ---------------------------------------------------------------------------
+# What draws a view, and the skills a view hands
+# ---------------------------------------------------------------------------
+
+#: The package of a chart that draws with a grammar of its own, neither
+#: Vega-Lite nor Autark's, by a behavior of its own, and a node of it.
+RINGS = "acme.rings"
+RING = "rings"
+#: An Autark node of alice's other dataflow.
+MAP = "buildings"
+#: An agent alice imports that works on the canvas, of the evaluate category:
+#: it sees pictures of views and lists both views skills.
+VIEW_AGENT = "agent.test.view-looker"
+VIEW_COORD = f"{VIEW_AGENT}@1"
+
+
+def _ring_package(flow, *, view: bool) -> None:
+    """alice's store holds the ring chart's package, whose template declares
+    the view its node draws when *view*."""
+    from utk_curio.backend.tests.test_packages.test_available_templates import _write_package
+
+    template = {
+        "id": "ring-chart", "label": "Ring Chart", "category": "vis_grammar", "engine": "javascript",
+        "editor": "grammar", "grammarId": "ring-grammar", "behavior": "ring-chart",
+        "description": "Draws a ring for each row.",
+        "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "1"}],
+        "outputPorts": [{"types": ["DATAFRAME"], "cardinality": "1"}],
+        **({"view": {"keyFields": ["/rings/*/selectFields"]}} if view else {}),
+    }
+    _write_package(_owner_key(flow), RINGS, 1, [template])
+
+
+def _map() -> dict:
+    """An Autark node, whose maps and plots are views."""
+    return {"id": MAP, "type": "curio.builtin/autk-grammar", "title": "Buildings", "goal": "Show the buildings",
+            "content": "{}", "x": 400, "y": 0}
+
+
+def _import_the_view_agent(client, token) -> None:
+    """The account of *token* imports :data:`VIEW_AGENT`, as the Agent
+    Catalog's import does."""
+    manifest = {
+        "id": VIEW_AGENT,
+        "name": "View Looker",
+        "category": "evaluate",
+        "version": "1.0.0",
+        "capabilities": [{"id": "conversation.respond", "contractVersion": "1"}],
+        "compatibleTargets": [{"kind": "canvas", "requires": []}],
+        "prompts": {
+            "system": {"path": "prompts/system.md", "variables": []},
+            "instruction": {"path": "prompts/chat.md", "variables": []},
+        },
+        "inputs": {"reads": ["userMessage", "dataflowContext"], "requiredConfig": []},
+        "tools": [{"id": "dataflow.read"}, {"id": "node.read"}, {"id": pictures.TOOL}],
+        "skills": ["vega-lite-views", "autark-views"],
+        "provenance": {"publisher": "alice", "trust": "imported"},
+    }
+    prompts = {
+        "prompts/system.md": "You are part of a visual analytics dataflow editor.",
+        "prompts/chat.md": "You are View Looker. Look at a view before you say what it shows.",
+    }
+    uploaded = client.post("/api/agents/imports/upload", json={"manifest": manifest, "prompts": prompts},
+                           headers=_auth(token))
+    assert uploaded.status_code == 201, uploaded.get_data(as_text=True)
+
+
+def _another_dataflow(flow, nodes: list, coord: str, target: dict) -> SimpleNamespace:
+    """alice's other dataflow of *nodes*, with the agent *coord* she imported
+    attached to *target*, as the helpers read a flow."""
+    project = _project(flow.client, flow.alice, ALICE, nodes, [])
+    installed = flow.client.post(f"/api/agents/projects/{project}/install", json={"coord": coord},
+                                 headers=_auth(ALICE))
+    assert installed.status_code == 201, installed.get_data(as_text=True)
+    attached = flow.client.post(f"/api/agents/projects/{project}/attachments",
+                                json={"coord": coord, "target": target}, headers=_auth(ALICE))
+    assert attached.status_code in (200, 201), attached.get_data(as_text=True)
+    return SimpleNamespace(app=flow.app, client=flow.client, project=project,
+                           att=attached.get_json()["attachmentId"], alice=flow.alice)
+
+
+def _look_at(node_id: str) -> dict:
+    """The model's native call of the tool on the node *node_id*."""
+    return {"text": "", "toolCalls": [{"name": pictures.TOOL, "arguments": {"nodeId": node_id}}]}
+
+
+def test_a_packages_template_that_declares_a_view_is_asked_of_the_tab_by_its_behavior(flow, tabs):
+    """A package's ring chart draws with a grammar neither Vega-Lite nor
+    Autark's, and its template declares the view its node draws: the turn
+    asks alice's tab for its picture, naming the template's behavior, by
+    whose way the tab draws, and the model sees the picture. The same
+    template without the declaration draws no view: the call says so, and no
+    tab is asked."""
+    _ring_package(flow, view=True)
+    ring = {"id": RING, "type": f"{RINGS}/ring-chart", "title": "Rings", "goal": "Show the rings",
+            "content": "{}", "x": 0, "y": 0}
+    other = _another_dataflow(flow, [ring], COORD, {"kind": "node", "targetId": RING})
+    alices = tabs(ALICE, other)
+    testing_provider.push_replies(_look_at(RING), "Three rings.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(other, ALICE, "What do the rings show?", ask_id=ask_id).status_code == 202
+    (asked,) = alices.asked()
+    assert asked["data"] == {"requestId": asked["data"]["requestId"], "nodeId": RING, "view": None,
+                             "behavior": "ring-chart", "askedBy": {"account": str(flow.alice.id), "name": "Alice"}}
+    taken = _answer(other, ALICE, ask_id, asked["data"]["requestId"])
+    assert taken.status_code == 200, taken.get_data(as_text=True)
+    assert _end(other, ALICE, ask_id)["event"] == "done"
+    (result,) = _results(_run_calls()[1])
+    assert result["pictures"] == [Picture(PNG)]
+
+    _ring_package(flow, view=False)
+    testing_provider.push_replies(_look_at(RING), "It draws no view.")
+    again = uuid.uuid4().hex
+    assert _ask(other, ALICE, "And now?", ask_id=again).status_code == 202
+    assert _end(other, ALICE, again)["event"] == "done"
+    assert len(alices.asked_for_pictures()) == 1, "a tab was asked for a picture of a node that draws no view"
+    refused = _results(_run_calls()[-1])[-1]
+    assert agent_text.message("view-picture.not-a-view", node_id=repr(RING)) in refused["content"]
+    assert "pictures" not in refused
+
+
+def test_a_chat_on_the_canvas_is_handed_a_views_skill_with_its_first_result_on_the_node(flow, tabs):
+    """alice's agent on the canvas, of the evaluate category, lists both
+    views skills and holds neither. Its first picture of the Autark node
+    comes with ``autark-views``, as skill.read loads it, and its turn records
+    the skill as loaded; its second picture of the node in that turn comes
+    with no skill. Its next turn holds the skill from its start, so its
+    picture of the node comes with none either."""
+    _import_the_view_agent(flow.client, ALICE)
+    other = _another_dataflow(flow, [_chart(), _map()], VIEW_COORD, {"kind": "canvas"})
+    alices = tabs(ALICE, other)
+    testing_provider.push_replies(_look_at(MAP), _look_at(MAP), "Tall buildings line the river.")
+    ask_id = uuid.uuid4().hex
+    assert _ask(other, ALICE, "What does the map show?", ask_id=ask_id).status_code == 202
+    first = alices.asked(1)[0]
+    assert (first["data"]["nodeId"], first["data"]["behavior"]) == (MAP, "autk-grammar")
+    assert _answer(other, ALICE, ask_id, first["data"]["requestId"]).status_code == 200
+    second = alices.asked(2)[1]
+    assert _answer(other, ALICE, ask_id, second["data"]["requestId"], data=LATER_PNG).status_code == 200
+    assert _end(other, ALICE, ask_id)["event"] == "done"
+
+    handed = agent_text.message("skills.handed-with-a-view", node_id=repr(MAP), names="autark-views")
+    _first, after_one, after_two = _run_calls()
+    (with_skill,) = _results(after_one)
+    assert agent_text.message("view-picture.taken", width=150, height=110) in with_skill["content"]
+    assert handed in with_skill["content"]
+    assert with_skill["content"].count('<skill_content name="autark-views">') == 1
+    assert '<skill_content name="vega-lite-views">' not in with_skill["content"]
+    _earlier, later = _results(after_two)
+    assert "<skill_content" not in later["content"] and handed not in later["content"]
+    execution = _session(other, ALICE)["turns"][-1]["execution"]
+    assert execution["skillsLoaded"] == ["autark-views"]
+    assert execution["pins"]["skills"] == {"catalog": ["vega-lite-views", "autark-views"]}
+
+    testing_provider.push_replies(_look_at(MAP), "Still tall.")
+    again = uuid.uuid4().hex
+    assert _ask(other, ALICE, "And now?", ask_id=again).status_code == 202
+    third = alices.asked(3)[2]
+    assert _answer(other, ALICE, again, third["data"]["requestId"]).status_code == 200
+    assert _end(other, ALICE, again)["event"] == "done"
+    result = _results(_run_calls()[-1])[-1]
+    assert "<skill_content" not in result["content"] and handed not in result["content"]
+    execution = _session(other, ALICE)["turns"][-1]["execution"]
+    assert execution["pins"]["skills"]["kept"] == ["autark-views"]
+    assert "skillsLoaded" not in execution
 
 
 # ---------------------------------------------------------------------------

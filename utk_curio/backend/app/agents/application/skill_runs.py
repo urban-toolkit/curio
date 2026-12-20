@@ -73,6 +73,17 @@ clients says (https://agentskills.io/client-implementation/adding-skills-support
   the conversation is handed it again (``kept``), so it outlives the trimming
   of older turns and is never loaded twice. A named or asked-for skill is kept
   the same way.
+- **Skills a view hands.** A chat on the canvas, attached to no node, that
+  gets a view tool's result on a node whose template declares a view
+  (:data:`VIEW_TOOLS`) gets with that result the skills of its catalog that
+  serve the node's behavior and template, for its agent's category, and that
+  it does not hold yet, as ``skill.read`` loads them, and they are recorded as
+  loaded (:func:`handed_on_touch`).
+- **For whom.** A skill whose ``curio-categories`` names agent categories
+  serves only runs of agents of those categories (:func:`for_the_category`):
+  only they are handed it for what they work on, for a check's refusal or
+  with a view's result. The catalog of any agent that holds it lists it, so
+  a chat may load it and a message may name it.
 
 A chat run's skills ride its loop context (``skills``), where ``skill.read``
 (:func:`read`) answers from them and records what it loads.
@@ -100,6 +111,7 @@ from utk_curio.backend.app.agents.repositories import user_skills
 from utk_curio.backend.app.collaboration import owner_uses
 from utk_curio.backend.app.execution import run_plan
 from utk_curio.backend.app.packages import service as packages_services
+from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 
 log = logging.getLogger(__name__)
 
@@ -124,6 +136,9 @@ FEATURES = (SCENARIO_BOXES, INTERACTION_EDGES, PINNED_TILES)
 CODE_BEHAVIOR = "code"
 #: What a mode reads when it reads the whole dataflow (a capability's ``reads``).
 DATAFLOW_CONTEXT = "dataflowContext"
+#: The tools whose result on a node hands a chat on the canvas the skills of
+#: that node's view it does not hold yet (:func:`handed_on_touch`).
+VIEW_TOOLS = ("view.picture",)
 #: The sections of ``frames.md`` that hold the catalog's instruction and the
 #: line before a skill's list of files.
 CATALOG_SECTION = "skill-catalog"
@@ -433,6 +448,41 @@ def answering(pool: Iterable[skill_format.Skill], kind: str,
             continue
         found.append(skill)
     return tuple(found)
+
+
+def handed_on_touch(user_key: str, project_id: str, run: RunSkills, spec,
+                    node_id: object) -> tuple[skill_format.Skill, ...]:
+    """The skills a chat on the canvas, *run*, is handed with a view tool's
+    result on the node *node_id* of the dataflow *spec* (:data:`VIEW_TOOLS`):
+    those of its catalog serving the node's behavior and template, for its
+    agent's category, that its conversation does not hold yet, each recorded
+    as loaded, as ``skill.read`` records one, so the turn's later results and
+    the conversation's later turns hold them and none hands them again. None
+    for a chat attached to a node, which holds its node's skills from its
+    start, and for a node whose template declares no view."""
+    if not run.on_the_canvas or not isinstance(node_id, str) or not node_id:
+        return ()
+    node_type = agents_dataflow_block.node_type_of(spec, node_id)
+    if not node_type or TemplateGrammars.for_account(user_key).node(node_type).view is None:
+        return ()
+    found = tuple(
+        skill for skill in serving(run.catalog, category=run.category,
+                                   behaviors=behaviors_of(user_key, project_id, [node_type]),
+                                   templates=[node_type], packages=run.packages)
+        if not run.holds(skill.name)
+    )
+    run.loaded.extend(skill.name for skill in found)
+    return found
+
+
+def handed_text(node_id: str, handed: Iterable[skill_format.Skill]) -> str:
+    """What a view tool's result says after its own words of the skills
+    *handed* with it (:func:`handed_on_touch`): a line naming them, then
+    each as ``skill.read`` loads it (:func:`content`)."""
+    handed = tuple(handed)
+    line = agent_text.message("skills.handed-with-a-view", node_id=repr(node_id),
+                              names=", ".join(skill.name for skill in handed))
+    return "\n\n".join([line, *(content(skill, readable=True) for skill in handed)])
 
 
 def _dataflow(spec) -> dict:

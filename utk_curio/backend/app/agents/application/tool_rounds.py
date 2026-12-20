@@ -553,6 +553,31 @@ def _show_the_room_its_skills(project_id: str, loop_ctx: dict) -> None:
                     project_id, loop_ctx.get("attachment_id"), exc_info=True)
 
 
+def _with_the_views_skills(user_key: str, project_id: str, loop_ctx: dict, req: dict, status: str,
+                           text: str) -> str:
+    """*text*, the result of a view tool (``skill_runs.VIEW_TOOLS``), with the
+    skills of the node it reached that the chat on the canvas does not hold
+    yet, as ``skill.read`` loads them (``skill_runs.handed_on_touch``), the
+    room shown them as after a read. A call refused or not run hands none,
+    and a failure to find them is logged and leaves the result as it was."""
+    run = loop_ctx.get("skills")
+    if run is None or status == "refused" or isinstance(text, NotRun):
+        return text
+    try:
+        node_id = tools._resolve_node_id(loop_ctx.get("target"), req.get("params") or {})
+        handed = agents_skill_runs.handed_on_touch(
+            user_key, project_id, run, dataflow_docs.read(user_key, project_id), node_id,
+        )
+    except Exception:  # noqa: BLE001 - the call's own result stands
+        log.warning("the skills of the view attachment %s reached could not be read", loop_ctx.get("attachment_id"),
+                    exc_info=True)
+        return text
+    if not handed:
+        return text
+    _show_the_room_its_skills(project_id, loop_ctx)
+    return f"{text}\n\n{agents_skill_runs.handed_text(node_id, handed)}"
+
+
 def _execute_tool_request(
     user_key: str, project_id: str, loop_ctx: dict, req: dict, tool_calls: list, minted: list,
     *, made_again: bool = False,
@@ -685,6 +710,8 @@ def _execute_tool_request(
         record.update(_failure_fields(status, text))
         record.update(_failure_record(status, text, req.get("params")))
     tool_calls.append(record)
+    if granted and tool_id in agents_skill_runs.VIEW_TOOLS:
+        text = _with_the_views_skills(user_key, project_id, loop_ctx, req, status, text)
     return status, text
 
 
