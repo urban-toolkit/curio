@@ -18,8 +18,11 @@ writes that end (``JobRegistry.let_go``), as the run finishes and as it stops
 on an error. The job stays live until the thread ends it, so its followers
 still hear its last events and its end.
 
-Each test stops a run's thread right after it wrote its end
-(``runs/repositories.update_run``, :class:`_HeldEnd`) and starts a run then.
+Each test of a run stops its thread right after it wrote its end
+(``runs/repositories.update_run``, :class:`_HeldEnd`), the end of a run that
+finished or of one that stopped on an error, and starts a run then. The last
+tests let a job go on a registry of their own, whose place in its user's cap
+is a fake that counts each give-back (:class:`_Place`).
 
 The sandbox is a fake behind ``node_exec.sandbox_request`` and
 ``kept.sandbox_request``; the database is a file (``test_runs/conftest.py``).
@@ -225,7 +228,10 @@ def test_a_play_right_after_a_run_wrote_its_end_runs_and_reuses_what_that_run_ke
     """The canvas plays a node right after the run before it ended, once
     that run's record says it ended. The play starts a run of its own, of
     its own node, rather than be refused naming the run that ended; the
-    step above its node reuses what that run kept, which stays kept."""
+    step above its node reuses what that run kept, which stays kept. The run
+    that ended is live until its thread ends it: a tab that follows it from
+    before then hears the rest of it, its end last."""
+    from utk_curio.backend.app.runs import jobs
     from utk_curio.backend.app.runs.models import KeptStepOutput
 
     _user, token = user_and_token
@@ -234,7 +240,13 @@ def test_a_play_right_after_a_run_wrote_its_end_runs_and_reuses_what_that_run_ke
     try:
         assert held_end.reached.wait(GATE_SECONDS), "the played run never wrote its end"
         assert held_end.run_id == first
-        assert _record(client, token, first)["status"] == "succeeded"
+        ended = _record(client, token, first)
+        assert ended["status"] == "succeeded"
+        assert ended["live"] is True, "the run was live no more while its thread had its end yet to tell"
+        job = jobs.REGISTRY.get_job(first)
+        # Followed from now: a follower is taken at its first item.
+        follower = jobs.REGISTRY.subscribe(job)
+        heard = [next(follower)]
 
         again = _start(client, token, project_id, target="b")
         assert again.status_code == 202, (
@@ -247,6 +259,10 @@ def test_a_play_right_after_a_run_wrote_its_end_runs_and_reuses_what_that_run_ke
     finally:
         held_end.release()
     assert _ended(client, token, first)["status"] == "succeeded"
+    # Its thread ended: its follower has every item left, then stops.
+    heard += list(follower)
+    assert heard[-1][0] == "run_finished", f"the run's follower heard no end last: {heard}"
+    assert heard == list(job.events), "the run's follower missed some of its events"
 
     assert second["status"] == "succeeded", second
     steps = {step["nodeId"]: step for step in second["steps"]}
@@ -257,6 +273,46 @@ def test_a_play_right_after_a_run_wrote_its_end_runs_and_reuses_what_that_run_ke
     assert [(entry.output_path, entry.replaced_at) for entry in kept] == [("art-a-1", None)], (
         "what the run before the play kept of a is gone or replaced"
     )
+
+
+def test_a_play_right_after_a_run_that_stopped_on_an_error_wrote_its_end_runs(
+    client, user_and_token, sandbox, held_end, monkeypatch,
+):
+    """A run whose thread stops on an error, here as it records a step,
+    writes that it failed. A play right after that record says so starts a
+    run of its own rather than be refused naming the run that failed."""
+    from utk_curio.backend.app.runs import service
+
+    record_step = service._record_step
+    broke: list = []
+
+    def _breaks_once(*args, **kwargs):
+        if not broke:
+            broke.append(True)
+            raise RuntimeError("the step could not be recorded")
+        return record_step(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_record_step", _breaks_once)
+    _user, token = user_and_token
+    project_id = _create(client, token, [_node("a")])
+    first = _started(client, token, project_id)
+    try:
+        assert held_end.reached.wait(GATE_SECONDS), "the run that stopped on an error never wrote its end"
+        assert held_end.run_id == first
+        assert _record(client, token, first)["status"] == "failed"
+
+        again = _start(client, token, project_id)
+        assert again.status_code == 202, (
+            "a play was refused, though the record of the dataflow's last run said it had failed: "
+            f"{again.status_code} {again.get_data(as_text=True)}"
+        )
+        second = _ended(client, token, again.get_json()["id"])
+    finally:
+        held_end.release()
+    failed = _ended(client, token, first)
+    assert failed["status"] == "failed", failed
+    assert "RuntimeError: the step could not be recorded" in (failed["error"] or ""), failed
+    assert second["status"] == "succeeded", second
 
 
 @pytest.mark.parametrize("counted", ["in-this-process", "shared-count"])
@@ -299,3 +355,112 @@ def test_a_run_that_wrote_its_end_counts_no_more_against_its_accounts_cap(
         sandbox.release()
         held_end.release()
     assert [_ended(client, token, run_id)["status"] for run_id in runs] == ["succeeded"] * (cap + 1)
+
+
+class _Place:
+    """A job's place in the bounds it counts in across processes
+    (``shared_budgets.Place``), which counts each give-back, the first one
+    failing when it *fails*, as a write of the places' file can."""
+
+    def __init__(self, fails: bool = False):
+        self.fails = fails
+        self.given_back = 0
+
+    def release(self):
+        self.given_back += 1
+        if self.fails and self.given_back == 1:
+            raise OSError("the places' file could not be written")
+
+
+def _registry():
+    """A registry of its own whose user's cap is one job, so a job counts in
+    its user's group."""
+    from utk_curio.backend.app.common.job_registry import JobRegistry
+
+    return JobRegistry(name="let-go", kinds=("work",), max_active_per_user=1, finished_ttl_seconds=60,
+                       max_events=50, busy_message="busy", cap_message="capped")
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["given-back", "give-back-fails"])
+def test_a_job_that_lets_go_gives_its_place_back_once_and_its_follower_hears_the_rest(caplog, fails):
+    """A job its thread drives lets go (``JobRegistry.let_go``) twice: its
+    key and its place in its user's cap are free at once, the place given
+    back once, as its end gives back only what it still holds, and a
+    give-back that fails is logged. It is live until its thread ends it,
+    and a follower from before hears the rest of it, then its end."""
+    import logging
+
+    registry = _registry()
+    job = registry.register(user_key="u", project_id="p", key="k", kind="work", job_id="lets-go")
+    place = _Place(fails)
+    job.place = place
+    followed, let_go, looked = threading.Event(), threading.Event(), threading.Event()
+
+    def _events():
+        yield "first", {}
+        followed.wait(GATE_SECONDS)
+        registry.let_go(job.job_id)
+        registry.let_go(job.job_id)
+        let_go.set()
+        looked.wait(GATE_SECONDS)
+        yield "last", {}
+
+    caplog.set_level(logging.ERROR)
+    registry.run(job, _events())
+    try:
+        follower = registry.subscribe(job)
+        assert next(follower) == ("first", {})
+        followed.set()
+        assert let_go.wait(GATE_SECONDS), "the job never let go"
+        seen = {
+            "given back": place.given_back,
+            "holding": job.holding,
+            "in its user's cap": [listed.job_id for listed in registry.live_jobs_in("u")],
+            "holding its key": registry.live_job("u", "k"),
+            "live": registry.is_live(job.job_id),
+        }
+        # Neither its key nor its user's cap refuses another job.
+        registry.check_can_start("u", "k")
+    finally:
+        followed.set()
+        looked.set()
+        job.thread.join(timeout=GATE_SECONDS)
+    assert seen == {
+        "given back": 1, "holding": False, "in its user's cap": [], "holding its key": None, "live": True,
+    }, seen
+    assert list(follower) == [("last", {})]
+    assert (job.status, place.given_back, registry.is_live(job.job_id)) == ("done", 1, False)
+    failures = [record for record in caplog.records
+                if "lets-go (work): its places could not be given back" in record.getMessage()]
+    assert len(failures) == (1 if fails else 0), caplog.text
+
+
+def test_a_let_go_of_a_job_the_registry_does_not_hold_or_that_ended_changes_nothing():
+    """``let_go`` of an id the registry holds no job of leaves the job that
+    holds the key as it is, and so does a ``let_go`` of a job that ended."""
+    registry = _registry()
+    job = registry.register(user_key="u", project_id="p", key="k", kind="work", job_id="holds")
+    place = _Place()
+    job.place = place
+    go = threading.Event()
+
+    def _events():
+        go.wait(GATE_SECONDS)
+        yield "done", {}
+
+    registry.run(job, _events())
+    try:
+        for unknown in ("nobody", "", None, 7):
+            registry.let_go(unknown)
+        seen = (
+            registry.live_job("u", "k") is job,
+            [listed.job_id for listed in registry.live_jobs_in("u")],
+            place.given_back,
+        )
+    finally:
+        go.set()
+        job.thread.join(timeout=GATE_SECONDS)
+    assert seen == (True, ["holds"], 0), seen
+    assert (job.status, job.over, place.given_back) == ("done", False, 1)
+    registry.let_go(job.job_id)
+    assert (job.status, job.over, place.given_back) == ("done", False, 1), "a let_go of a job that ended changed it"
