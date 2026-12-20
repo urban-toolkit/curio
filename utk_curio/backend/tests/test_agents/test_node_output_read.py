@@ -198,7 +198,9 @@ def _a_viewers_result(db, project_id, node, name):
 def _ask(app, owner_key, project_id, node_id, user=None, token=None):
     """``(status, text)`` of node.output.read of *node_id*, asked by *user*
     in a request signed in as *token*, as a chat turn's job asks it, or, with
-    no *user*, by no one, outside any request."""
+    no *user*, by no one, signed in to nothing. pytest-flask holds a request
+    through each test, whose ``g`` the requests made in it share: a read
+    takes off the user it put there, and no one's read any user left there."""
     from flask import g
 
     from utk_curio.backend.app.agents.application import tools
@@ -210,10 +212,14 @@ def _ask(app, owner_key, project_id, node_id, user=None, token=None):
         )
 
     if user is None:
+        g.pop("user", None)
         return ask()
     with app.test_request_context(headers={"Authorization": f"Bearer {token}"}):
         g.user = user
-        return ask()
+        try:
+            return ask()
+        finally:
+            g.pop("user", None)
 
 
 def _read(app, owner_key, project_id, node_id, user=None, token=None) -> dict:

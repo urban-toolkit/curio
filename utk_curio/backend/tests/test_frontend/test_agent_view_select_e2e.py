@@ -20,7 +20,9 @@ with its card and Undo in Ana's chat:
    it takes any click. Show brings the agent's selection back in his tab and
    writes no tag.
 4. Ana's chart drawn again, and her dataflow reopened, show it again and
-   leave the tag as it is. The dashboard page shows none.
+   leave the tag as it is. The dashboard page shows none of it: its chart
+   lights what the tag holds, Bob's click, as every draw of a chart puts the
+   tag's selection back (#884).
 5. Undo takes it off in both tabs, and each goes back to what it showed
    before: Ana's chart to nothing, Bob's to his click. Ana's tab writes the
    tag once, from what her chart shows. Selected again, Clear takes it off
@@ -473,14 +475,16 @@ def test_the_view_analyst_selects_in_a_chart_and_every_tab_shows_it(dataflow):
         f"Bob's tab: Ana's dataflow reopened changed the tag {tag_changes(bob)!r}"
     )
 
-    # The dashboard page shows none.
+    # The dashboard page shows none of it: its chart lights what the tag
+    # holds, Bob's click, as every draw puts the tag's selection back (#884).
     board = ana.context.new_page()
     board.goto(f"{dataflow.base}/dashboard/{dataflow.project_id}")
     board.get_by_test_id("open-dataflow-link").wait_for(state="visible", timeout=45000)
     assert_vega_canvas_rendered(board, CHART, timeout=90000)
     drawn = next((ids for ids in (every, BOBS) if board.evaluate(_RED_BARS_JS, [CHART, len(ids)]) is not None), None)
     assert drawn is not None, "the dashboard's chart draws neither Ana's buildings nor Bob's"
-    assert lit(board, CHART, drawn) == [], "the dashboard page shows the agent's selection"
+    wait_for_lit(board, CHART, drawn, clicked,
+                 "the dashboard's chart, which shows the tag's selection and not the agent's")
     expect(board.get_by_role("group", name=BADGE)).to_have_count(0)
     board.close()
 

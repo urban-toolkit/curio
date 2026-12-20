@@ -7,7 +7,7 @@ its ``id`` in an Autark node of several views, else :data:`NODE_VIEW`, the
 node's one view (a Vega-Lite chart, an Autark node of one view)::
 
     {"*": {"field": "building_id", "values": [1142, 1207],
-           "agent": "View Analyst", "coord": "agent.curio.view-analyst@1",
+           "agent": "Heat Risk Summarizer", "coord": "agent.acme.heat-risk-summarizer@1",
            "attachmentId": "...", "changeId": "...",
            "asker": {"account": "12", "name": "Ana"},
            "at": "2026-12-19T20:15:00Z"}}

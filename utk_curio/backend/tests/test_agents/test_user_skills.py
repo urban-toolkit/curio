@@ -368,7 +368,7 @@ def test_every_skill_curio_ships_exports_to_a_folder_skills_ref_validates(client
 
     _, token = user_and_token
     folders = skills.shipped_folders()
-    assert len(folders) == 21
+    assert len(folders) == 22
     for shipped in folders:
         name = shipped.name
         exported = _exported(client, token, name, tmp_path / name)

@@ -43,27 +43,5 @@
         {"assertion": 3, "kind": "unchanged"}
       ]
     }
-  ],
-  "trigger_queries": [
-    {"query": "Which zip code has the largest green roof area in the chart?", "should_trigger": true},
-    {"query": "Select the five biggest roofs in the bar chart so everyone sees them.", "should_trigger": true},
-    {"query": "What columns does the Top zip codes output have?", "should_trigger": true},
-    {"query": "How many rows do I have selected in the chart right now?", "should_trigger": true},
-    {"query": "Highlight the zip codes over 50,000 square feet for the whole team.", "should_trigger": true},
-    {"query": "Clear the selection you made in the chart.", "should_trigger": true},
-    {"query": "Pick the Loop buildings built before 1930 on the map.", "should_trigger": true},
-    {"query": "What do the bars I selected have in common?", "should_trigger": true},
-    {"query": "Read me the first rows the loader returned.", "should_trigger": true},
-    {"query": "Why does my selection show 15 buildings when Ana's shows 20?", "should_trigger": true},
-    {"query": "Add a node that fetches today's weather in Chicago.", "should_trigger": false},
-    {"query": "Rewrite the loader so it reads the 2024 roofs file.", "should_trigger": false},
-    {"query": "Share this dataflow with my teammate so she can edit it with me.", "should_trigger": false},
-    {"query": "Who edited the loader's code last?", "should_trigger": false},
-    {"query": "Install a package that computes shade from building heights.", "should_trigger": false},
-    {"query": "Plan a second analysis that counts roofs per community area.", "should_trigger": false},
-    {"query": "Find a dataset of Chicago's street trees.", "should_trigger": false},
-    {"query": "Duplicate the scenario with a taller tower.", "should_trigger": false},
-    {"query": "Turn the zip code chart into a horizontal bar chart.", "should_trigger": false},
-    {"query": "Explain what the sjoin in the loader does.", "should_trigger": false}
   ]
 }

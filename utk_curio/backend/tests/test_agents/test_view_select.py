@@ -169,6 +169,8 @@ def _ask(client, flow, token, script, params, message="Select the tall buildings
     """One turn of the View Analyst, asked by *token*'s account, whose model
     calls view.select with *params*, then answers."""
     call = "```curio.v1\n" + json.dumps({"toolRequest": {"tool": "view.select", "params": params}}) + "\n```"
+    # The script answers by how many calls it holds: each turn starts from none.
+    script.calls.clear()
     script.replies[:] = [call, "Done."]
     ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/run",
                       json={"message": message}, headers=_auth(token))
@@ -534,6 +536,7 @@ def test_a_model_that_takes_no_pictures_sees_the_chart_as_node_read_gives_it(app
     no_pictures = chat_capabilities.PictureCapability(False, chat_capabilities.SOURCE_TRIAL)
     monkeypatch.setattr(chat_capabilities, "picture_capability", lambda config, user_key: no_pictures)
     call = {"toolRequest": {"tool": "view.picture", "params": {"nodeId": "chart"}}}
+    script.calls.clear()
     script.replies[:] = ["```curio.v1\n" + json.dumps(call) + "\n```", "From its spec, a bar chart of heights."]
     ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/run",
                       json={"message": "What does the chart look like?"}, headers=_auth(flow.token))
