@@ -72,11 +72,11 @@ const COLLECTION_ROWS = {
 
 const nodeState = { setOutput: jest.fn() } as any;
 
-function SimpleView() {
+function SimpleView({ input = COLLECTION_ROWS }: { input?: unknown }) {
   const { contentComponent } = useSimpleVisBehavior(
     {
       nodeId: "sv-1",
-      input: COLLECTION_ROWS,
+      input,
       outputCallback: jest.fn(),
       interactionsCallback: jest.fn(),
     } as any,
@@ -147,5 +147,46 @@ test("a collection's thumbnail and Play read through the dataflow on the owner's
       link: [`${LINK}?dataflowId=${ALICES}`],
     },
     watcher: { thumbnail: [THUMBNAIL], link: [LINK] },
+  });
+});
+
+/** Another clip of alice's survey, and its thumbnail's URL. */
+const OTHER_CLIP = "c".repeat(16);
+const OTHER_THUMBNAIL = `/api/datasets/${SURVEY}/media/${OTHER_CLIP}?variant=thumb`;
+
+/** A dataflow other than the canvas's, which a row's URL names. */
+const BOBS = "bobs-dataflow";
+
+/** Two rows of alice's survey whose thumbnails' URLs each name bob's dataflow. */
+const ROWS_NAMING_A_DATAFLOW = {
+  dataType: "dataframe",
+  data: {
+    name: { 0: "clip_01.mp4", 1: "clip_02.mp4" },
+    kind: { 0: "video", 1: "video" },
+    dataset_id: { 0: SURVEY, 1: SURVEY },
+    file_id: { 0: CLIP, 1: OTHER_CLIP },
+    thumbnail: { 0: `${THUMBNAIL}&dataflowId=${BOBS}`, 1: `${OTHER_THUMBNAIL}&dataflow%49d=${BOBS}` },
+  },
+};
+
+test("a row's thumbnail is read through the canvas's dataflow, whatever dataflow its URL names, and through none on a watcher's canvas", async () => {
+  const seen = {} as Record<Canvas, string[]>;
+  for (const canvas of Object.keys(CANVASES) as Canvas[]) {
+    mockFlow = CANVASES[canvas].flow;
+    mockRole = CANVASES[canvas].role;
+    setCurrentProject(ALICES, []);
+    fetched = [];
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<SimpleView input={ROWS_NAMING_A_DATAFLOW} />);
+    });
+    seen[canvas] = Array.from(new Set(fetched)).sort();
+    view.unmount();
+  }
+
+  expect(seen).toEqual({
+    owner: [`${THUMBNAIL}&dataflowId=${ALICES}`, `${OTHER_THUMBNAIL}&dataflowId=${ALICES}`],
+    editor: [`${THUMBNAIL}&dataflowId=${ALICES}`, `${OTHER_THUMBNAIL}&dataflowId=${ALICES}`],
+    watcher: [THUMBNAIL, OTHER_THUMBNAIL],
   });
 });

@@ -529,6 +529,30 @@ def test_an_editors_canvas_shows_the_files_of_a_collection_the_owners_dataflow_l
     assert _media(client, bob, collection, row.file_id).status_code == 404
 
 
+def test_an_editors_canvas_reads_a_rows_file_through_the_dataflow_the_canvas_names_after_the_rows_own(
+    client, flow, shipped_discovery, tmp_path,
+):
+    """A row's URL that names a dataflow, read by bob's canvas, which names
+    its own after it, alice's, is read through the canvas's: it reads the
+    file of a collection alice's dataflow lists, and a row naming alice's
+    dataflow does not read it for a canvas that names another."""
+    collection = _a_collection(flow.people.alice, tmp_path)
+    _install(client, flow.tokens["alice"], flow.pid, collection)
+    row, _recording = _first_recording()
+    bob = flow.tokens["bob"]
+    file_url = f"/api/datasets/{collection}/media/{row.file_id}?variant=thumb"
+
+    the_canvases = client.get(f"{file_url}&dataflowId=another-dataflow&dataflowId={flow.pid}",
+                              headers=auth_headers(bob))
+    the_rows = client.get(f"{file_url}&dataflowId={flow.pid}&dataflowId=another-dataflow",
+                          headers=auth_headers(bob))
+
+    assert the_canvases.status_code == 200 and the_canvases.mimetype == "image/jpeg", (
+        the_canvases.get_data(as_text=True)[:300]
+    )
+    assert the_rows.status_code == 404, the_rows.get_data(as_text=True)[:300]
+
+
 def test_an_editors_canvas_reads_no_other_media_of_the_owners(client, flow, shipped_discovery, tmp_path):
     """A service's collection keeps its files in the media folder of the store
     that holds it. Through alice's dataflow, bob reads those of the collection
