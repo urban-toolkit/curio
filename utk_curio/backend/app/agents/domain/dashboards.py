@@ -6,9 +6,10 @@ refuses a pinned Autark tile whose spec loads its own data
 (``projects/dashboard_payload.py``). A spec an agent writes for a pinned node
 is held to that refusal by the dashboard's own check,
 ``dashboard_payload.tile_loads_its_own_data``, read with the account's
-packages as the dashboard reads the owner's. Agents never pin a node, so only
-a node the user pinned is checked, and the code it holds already is the
-user's own and is never refused.
+packages as the dashboard reads the owner's. Only a pinned node is checked:
+the View Analyst pins a node only when that check passes on the node as it
+stands (``proposals/dashboard_writes.py``), and the code a node holds already
+is the user's own and is never refused.
 """
 from __future__ import annotations
 

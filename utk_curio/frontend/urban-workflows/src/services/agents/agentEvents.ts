@@ -56,11 +56,30 @@ export type AgentCreatedNode = {
   };
 };
 
+/** A tile of the dashboard an agent's change pinned, unpinned, placed or
+ * sized, or its Undo put back: each field it changed on the node, null where
+ * the Undo took the field out again. */
+export type AgentDashboardTile = {
+  id: string;
+  dashboardPinned?: boolean | null;
+  dashboardX?: number | null;
+  dashboardY?: number | null;
+  dashboardWidth?: number | null;
+  dashboardHeight?: number | null;
+};
+
 /** A canvas mutation. `landed`: an agent's change (or its Undo), which the
- * server wrote into the dataflow's doc, so a canvas the doc binds holds it. */
-export type AgentCanvasMutation = AgentCanvasMutationBody & { landed?: boolean };
+ * server wrote into the dataflow's doc, so a canvas the doc binds holds it.
+ * `asked`: this tab asked for the change, or pressed its Undo. */
+export type AgentCanvasMutation = AgentCanvasMutationBody & { landed?: boolean; asked?: boolean };
 
 type AgentCanvasMutationBody =
+  | {
+      /** The dashboard's tiles, as the pin in a node's header and the
+       * dashboard's Save layout change them. */
+      kind: "dashboard-pins-applied";
+      tiles: AgentDashboardTile[];
+    }
   | { kind: "node-created"; node: AgentCreatedNode }
   | {
       kind: "node-content-applied";
@@ -157,6 +176,7 @@ export function notifyAgentCanvasMutation(mutation: AgentCanvasMutation): void {
 }
 
 const MUTATION_KINDS = new Set([
+  "dashboard-pins-applied",
   "node-created",
   "node-content-applied",
   "node-settings-applied",
@@ -173,12 +193,14 @@ function isMutation(value: unknown): value is AgentCanvasMutation {
  * The canvas mutations of an agent's change that landed, or of its Undo, as a
  * run's `change` event, a blocking run's `changes` and the Undo answer carry
  * them (one mutation or a list): each dispatched marked `landed`, which a
- * canvas no doc binds takes. Anything else is skipped. Returns how many it
- * dispatched.
+ * canvas no doc binds takes, and `asked` when *asked*, this tab's own ask or
+ * Undo. Anything else is skipped. Returns how many it dispatched.
  */
-export function notifyAgentChangesLanded(canvas: unknown): number {
+export function notifyAgentChangesLanded(canvas: unknown, asked = false): number {
   const mutations = (Array.isArray(canvas) ? canvas : [canvas]).filter(isMutation);
-  for (const mutation of mutations) notifyAgentCanvasMutation({ ...mutation, landed: true });
+  for (const mutation of mutations) {
+    notifyAgentCanvasMutation({ ...mutation, landed: true, ...(asked ? { asked: true } : {}) });
+  }
   return mutations.length;
 }
 
@@ -213,12 +235,13 @@ function playNext(): void {
  * each of its `steps` in turn, the agent's drag first when the step had one
  * (`playChangeDrag`), then the step's mutation; and the nodes the agent wrote
  * show what it wrote just before they land, as its state in the room said it
- * (`writing`, `providers/collab/agentHolds`). True when it was one. */
-export function bridgeLandedChangeEvent(name: string, payload: Record<string, unknown>): boolean {
+ * (`writing`, `providers/collab/agentHolds`). *asked*: this tab asked for the
+ * change, which its mutations say (`asked`). True when it was one. */
+export function bridgeLandedChangeEvent(name: string, payload: Record<string, unknown>, asked = false): boolean {
   if (name !== "change") return false;
   if (agentsSeenThroughAwareness()) {
     holdAgentsOfChange(payload.writing);
-    notifyAgentChangesLanded(payload.canvas);
+    notifyAgentChangesLanded(payload.canvas, asked);
     return true;
   }
   const steps = Array.isArray(payload.steps) ? (payload.steps as Array<Record<string, unknown>>) : null;
@@ -228,7 +251,7 @@ export function bridgeLandedChangeEvent(name: string, payload: Record<string, un
         dragged: step?.dragged,
         land: () => {
           if (i === 0) holdAgentsOfChange(payload.writing);
-          notifyAgentChangesLanded(step?.canvas);
+          notifyAgentChangesLanded(step?.canvas, asked);
         },
       }),
     );
@@ -236,7 +259,7 @@ export function bridgeLandedChangeEvent(name: string, payload: Record<string, un
     toPlay.push({
       land: () => {
         holdAgentsOfChange(payload.writing);
-        notifyAgentChangesLanded(payload.canvas);
+        notifyAgentChangesLanded(payload.canvas, asked);
       },
     });
   }

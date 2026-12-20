@@ -448,9 +448,9 @@ export function useAgentSession(
         return;
       }
       // A change the agent made landed on the server: a canvas no doc binds
-      // takes it now, before the reply ends.
+      // takes it now, before the reply ends. This tab's own ask says so.
       if (name === "change") {
-        if (!quiet) bridgeLandedChangeEvent("change", data);
+        if (!quiet) bridgeLandedChangeEvent("change", data, ask.mine === true);
         ask.sawProposal = true;
         return;
       }

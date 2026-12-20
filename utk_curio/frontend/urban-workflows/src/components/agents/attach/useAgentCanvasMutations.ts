@@ -8,6 +8,7 @@ import { fitViewWithMenuOffset } from "../../../utils/fitViewWithMenuOffset";
 import {
   AgentCanvasMutation,
   AgentCreatedNode,
+  AgentDashboardTile,
   subscribeAgentCanvasMutations,
 } from "../../../services/agents";
 import { refreshPackageRegistry } from "../../../registry/packageRegistryBootstrap";
@@ -28,6 +29,15 @@ import type { Scenario } from "../../../utils/scenarios/scenarioModel";
 const NODE_CENTER_X = 175;
 const NODE_CENTER_Y = 100;
 const CENTER_ANIMATION_MS = 400;
+
+/** A tile's place and size, as the dashboard's Save layout writes them. */
+const TILE_PLACE_FIELDS = ["dashboardX", "dashboardY", "dashboardWidth", "dashboardHeight"] as const;
+/** How the tab that asked for an agent's change of the dashboard's pins, or
+ * pressed its Undo, waits for the dataflow's doc to bring them to its nodes
+ * before it records the outputs the tiles read: a look every 100 ms, 50 at
+ * most, then the record all the same. */
+const PINS_SHOWN_POLL_MS = 100;
+const PINS_SHOWN_LOOKS = 50;
 
 /**
  * Canvas-side listener of the canvas bridge (memos dev/48 §3.3, dev/51).
@@ -51,6 +61,12 @@ const CENTER_ANIMATION_MS = 400;
  *   changes names the entry after.
  * - ``node-settings-applied`` → `FlowProvider.applyNodeSettings`, which hands
  *   each setting to the node's own setter (`utils/nodeSettingsWriters`).
+ * - ``dashboard-pins-applied`` → each tile's place and size into its node's
+ *   data, then its pin through `FlowProvider.setPinForDashboard`, as the pin
+ *   in its header takes it. On a canvas the doc binds too, the tab that asked
+ *   for it, or pressed its Undo, records the outputs the tiles read once its
+ *   nodes show the pins, as a pin does (`recordOutputsSoon`, which records
+ *   only on the owner's canvas).
  *
  * Idempotent per node id at two levels (dev/51 defect 3): a processed-ids ref
  * catches re-fired events before the store has synced, and the live-graph
@@ -90,6 +106,7 @@ export function useAgentCanvasMutations(): void {
   const {
     applyNodeContent, applyNodeSettings, onNodesChange, onEdgesChange, handOverAlongEdges, applyReviewedRemovals,
     scenarios, setScenarios, workflowGoal, workflowGoalRef, setWorkflowGoal, dataflowDoc,
+    setPinForDashboard, updateDataNode, markDirty, recordOutputsSoon,
   } = useFlowContext();
   const { agentEditProv } = useProvenanceContext();
   const { reveal } = useNotebookViewContext();
@@ -191,11 +208,59 @@ export function useAgentCanvasMutations(): void {
     }
   };
 
+  // The dashboard's tiles on a canvas no doc binds: each tile's place and
+  // size into its node's data, a field the Undo took out taken out here too,
+  // then its pin as the pin in its header takes it, which records the outputs
+  // the tiles read, on the owner's canvas alone (`setPinForDashboard`).
+  const placeTiles = (tiles: AgentDashboardTile[]) => {
+    const live = new Map(getNodes().map((n) => [n.id, n]));
+    let placed = false;
+    for (const tile of tiles) {
+      const node = live.get(tile.id);
+      if (!node) continue;
+      const fields = TILE_PLACE_FIELDS.filter((field) => field in tile);
+      if (fields.length > 0) {
+        const data: Record<string, unknown> = { ...node.data };
+        for (const field of fields) {
+          const value = tile[field];
+          if (typeof value === "number") data[field] = value;
+          else delete data[field];
+        }
+        updateDataNode(tile.id, data);
+        placed = true;
+      }
+      if ("dashboardPinned" in tile) setPinForDashboard(tile.id, tile.dashboardPinned === true);
+    }
+    if (placed) markDirty();
+  };
+
+  // The tab that asked for a change of the dashboard's pins, on a canvas the
+  // doc binds: once its nodes show the pins, which the doc brings in its own
+  // time, it records the outputs the tiles read, as a pin does.
+  const recordOncePinsShow = (tiles: AgentDashboardTile[]) => {
+    const pins = tiles.filter((tile) => "dashboardPinned" in tile);
+    if (pins.length === 0 || !recordOutputsSoon) return;
+    let looks = 0;
+    const look = () => {
+      const live = new Map(reactFlow.getNodes().map((n) => [n.id, n]));
+      const shown = pins.every((tile) => {
+        const node = live.get(tile.id);
+        return !node || Boolean(node.data?.dashboardPinned) === (tile.dashboardPinned === true);
+      });
+      looks += 1;
+      if (shown || looks >= PINS_SHOWN_LOOKS) recordOutputsSoon();
+      else window.setTimeout(look, PINS_SHOWN_POLL_MS);
+    };
+    look();
+  };
+
   // An agent's change (or its Undo) the server wrote into the dataflow's doc,
   // on a canvas the doc binds: the doc brings it, under the agent's name, so
   // writing it here too would write it again, as this tab's person. Only what
   // the doc does not carry is this tab's: the entry of a node's code in its
-  // history (`applyNodeContent` files only that when bound), and the view.
+  // history (`applyNodeContent` files only that when bound), the view, and
+  // the record of the outputs the dashboard's tiles read, in the tab that
+  // asked for a change of its pins.
   const landedThroughTheDoc = (mutation: AgentCanvasMutation) => {
     if (mutation.kind === "node-content-applied") {
       if (mutation.agent) applyNodeContent(mutation.nodeId, mutation.content, mutation.agent);
@@ -203,6 +268,8 @@ export function useAgentCanvasMutations(): void {
     } else if (mutation.kind === "graph-created" && !processedRef.current.has(mutation.planId)) {
       processedRef.current.add(mutation.planId);
       window.setTimeout(() => fitViewWithMenuOffset(reactFlow, { duration: 400 }), 50);
+    } else if (mutation.kind === "dashboard-pins-applied" && mutation.asked) {
+      recordOncePinsShow(mutation.tiles);
     }
   };
 
@@ -219,6 +286,10 @@ export function useAgentCanvasMutations(): void {
     }
     if (mutation.kind === "node-settings-applied") {
       applyNodeSettings(mutation.nodeId, mutation.settings);
+      return;
+    }
+    if (mutation.kind === "dashboard-pins-applied") {
+      placeTiles(mutation.tiles);
       return;
     }
     if (mutation.kind === "plan-removals") {

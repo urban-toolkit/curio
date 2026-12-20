@@ -369,6 +369,10 @@ node {node_id} now holds your code, for everyone in the dataflow; the user can u
 
 the settings of node {node_id} changed as you gave them, for everyone in the dataflow; the user can undo it from this chat
 
+## change.dashboard-written
+
+the dashboard changed as you gave it, for everyone in the dataflow; the user can undo it from this chat: {tiles}
+
 ## change.node-added
 
 a new {label} node, {node_id}, is on the canvas, for everyone in the dataflow; the user can undo it from this chat
@@ -1900,6 +1904,90 @@ Give each area an outline that encloses some area and does not cross or touch it
 ## dashboards.tile-loads-own-data
 
 This node is pinned to the dashboard, which carries only saved outputs, so its spec cannot load its own data. Move the "data" section into a node of its own upstream, and draw that node's output here.
+
+## dashboard-read.loads-own-data
+
+Its spec has data sources of its own, which it would fetch as the page draws, and the dashboard carries only saved outputs, so the page is refused while this tile is pinned. Move the "data" section into a node of its own upstream and draw that node's output here, or unpin the node.
+
+## dashboard-write.unknown-params
+
+dashboard.write takes no {unknown}: it takes {keys}
+
+## dashboard-write.ids-not-list
+
+{where} must list node ids, such as ["chart", "map"]
+
+## dashboard-write.place-not-list
+
+place must list each tile's node id with its place and size, such as [{"node": "chart", "x": 0, "y": 0, "width": 640, "height": 420}]
+
+## dashboard-write.place-invalid
+
+{where} names a tile by its node id and gives its place as x and y and its size as width and height, each pair whole, as numbers, width and height above 0, such as {"node": "chart", "x": 0, "y": 0, "width": 640, "height": 420}
+
+## dashboard-write.place-twice
+
+place names {nodes} more than once: give each tile's place and size in one item
+
+## dashboard-write.nothing-given
+
+params names no tile: give pin, unpin or place
+
+## dashboard-write.pin-and-unpin
+
+{nodes}: one call pins a node or unpins it, and places only a tile it leaves pinned
+
+## dashboard-write.not-in-dataflow
+
+the dataflow has no node {nodes}: read the dataflow and name nodes by their ids
+
+## dashboard-write.place-not-pinned
+
+{nodes} is not pinned: only a tile is placed and sized, so pin it in the same call
+
+## dashboard-write.place-owners
+
+Only {owner}, who owns this dataflow, places and sizes its dashboard's tiles, so nothing changed. Pin or unpin what the user asked, without place, and tell the user that {owner} places and sizes the tiles.
+
+## dashboard-write.loads-own-data
+
+{nodes}: its spec has data sources of its own, which it would fetch as the page draws, and the dashboard carries only saved outputs, so it cannot be a tile and nothing changed. Move the "data" section into a node of its own upstream, and pin the node that draws its output.
+
+## dashboard-write.changes-nothing
+
+params changes nothing: each tile already holds what it gives
+
+## dashboard-try.no-request
+
+dashboard.try runs the dashboard for the person who asked in a chat, and no one asked for this run, so nothing ran.
+
+## dashboard-try.unknown-params
+
+dashboard.try takes no {unknown}: it takes {keys}
+
+## dashboard-try.values-not-map
+
+values must map the node id of each control's tile to its widgets' values, such as {"chart": {"year": 2020}}
+
+## dashboard-try.values-refused
+
+{problems} Try only the controls dashboard.read lists with viewersChange true, each with a value its kind takes. Nothing ran.
+
+## dashboard-try.too-many
+
+The dashboard's tries for this person are spent for now: at most {tries} a minute, and fewer while many people use it. Nothing ran: say what the tries so far showed, or try again in a minute.
+
+## dashboard-try.refused
+
+{why} Nothing ran.
+
+## dashboard-try.nothing-ran
+
+These are the values the dashboard holds, and each tile shows its saved output, so nothing ran: node.output.read reads what a tile's nodes made.
+
+## dashboard-try.out-of-time
+
+The dashboard's run of these values did not end in the time this turn has, so it stopped, and nothing was kept. Tell the user the dashboard takes long to run them.
 
 ## solve.attempt-code-truncated
 

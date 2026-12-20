@@ -236,6 +236,28 @@ Propose ONE built node package as a reviewed draft, from the typed build request
 - nodes.content: The node's content.
 - justification: The closest existing templates, and why each is inadequate. Needed when the draft adds a template.
 
+## dashboard.read
+
+Read the dataflow's dashboard as it is now: the page anyone with its link opens, where each pinned node is a tile. Params: none. Returns the tiles in the dataflow's order, each with its nodeId, title and kind; its controls, the widgets the tile shows, each with its value and viewersChange, whether a visitor may change it on the page; its place (x, y) and size (width, height), each "automatic" where the page lays the tile out; drawsFrom, the nodes whose outputs it draws, each "saved" with the dataflow, "computed on the server" or "computed in the browser" as the page opens; and cannotCarry, why the page is refused while the tile is pinned, when it is. No tiles means no node is pinned. Never guess what a tile shows beyond what this returns.
+
+## dashboard.write
+
+Change the dataflow's dashboard as the pin in a node's header and the dashboard's Save layout do: pin nodes, each a tile of the page, unpin them, and place and size tiles. Params: {"pin": ["<node id>", ...], "unpin": ["<node id>", ...], "place": [{"node": "<node id>", "x": <number>, "y": <number>, "width": <number>, "height": <number>}, ...]}, each optional, at least one given. A tile with no place or size is laid out by the page, 880 wide and 560 high, and the page scales every tile to fit the window. An unpinned node keeps its place for when it is pinned again. Only the dataflow's owner places and sizes tiles: when someone else asks, pin or unpin what they ask and leave place out. A node whose spec loads its own data cannot be a tile. The change lands at once, for everyone in the dataflow, and the user can undo it from the chat.
+
+### Parameters
+
+- pin: The ids of the nodes to pin, each a tile from then on.
+- unpin: The ids of the nodes to unpin, which leave the dashboard.
+- place: Each tile's place and size, one item per tile: node, its node's id; x and y, its top left corner; width and height; each pair given whole, as dashboard.read gives them. A node placed is pinned already or pinned in the same call.
+
+## dashboard.try
+
+Try the dashboard's controls as a visitor of its page does: run the dataflow with control values you pick, then read what each tile shows. Params: {"values": {"<node id>": {"<widget name>": <value>}}}. Returns the tiles, each with its nodeId, title and drawsFrom: each node whose output the tile draws, with what the run made, as node.output.read gives it, or its status: "unchanged", which the values do not reach, so it shows its saved output; "computed in the browser", which only the page runs, the tile named in needTheBrowser; "failed", with its error; or "skipped", with why. A try changes nothing and keeps nothing: not the controls' values, not the dataflow. It runs as a visitor's run does, with no API key, so a node that reads one fails and says so. Each person has a few tries a minute.
+
+### Parameters
+
+- values: The values to try, {"<node id>": {"<widget name>": <value>}}: each a control dashboard.read lists with viewersChange true, and a value its kind takes, as JSON.
+
 ## node.output.read
 
 Read what one node made, as the canvas of the person you work for shows it: their own last result, else the dataflow's saved output. A chart's or a map's output is the data it was given; read its spec with node.read. Params: {"nodeId": "..."} (defaults to the node this agent is attached to). Returns source ("own" for their own last run, "saved" for the dataflow's saved output) and output: its kind, its columns and their types (at most 60), its row count, its coordinate system and its first rows, with saved keys taken out. A node only a browser runs, such as a map that loads its own data, reports status "browser-only"; a node with no output yet, "no-output"; an output whose first rows are too large to read, "too-large". Never guess what an output holds beyond what this returns.

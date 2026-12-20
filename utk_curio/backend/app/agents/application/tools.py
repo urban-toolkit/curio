@@ -40,6 +40,8 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import Iterable
 
+from utk_curio.backend.app.agents.application import dashboard_reads
+from utk_curio.backend.app.agents.application import dashboard_tries
 from utk_curio.backend.app.agents.application import node_outputs
 from utk_curio.backend.app.agents.application.turns import examples as worked_examples
 from utk_curio.backend.app.agents.domain import (
@@ -453,6 +455,46 @@ REGISTRY: dict[str, ToolContract] = {
             "nodeId": _node_id(say),
             "entryId": {"type": "integer", "description": say("entryId")},
         }),
+    ),
+    # Consumer: the View Analyst. The dataflow's dashboard as its page shows
+    # it: each tile with its controls, place and data (``dashboard_reads.py``).
+    "dashboard.read": ToolContract(
+        id="dashboard.read",
+        contract_version="1",
+        effect="read",
+        label="Read the dashboard",
+        parameter_schema=_no_parameters,
+    ),
+    # Consumer: the View Analyst. The dashboard's tiles pinned, unpinned,
+    # placed and sized, as the agent's change (``proposals/dashboard_writes.py``).
+    "dashboard.write": ToolContract(
+        id="dashboard.write",
+        contract_version="1",
+        effect="mutate",
+        label="Change the dashboard",
+        parameter_schema=lambda say: _object({
+            "pin": _texts(say("pin")),
+            "unpin": _texts(say("unpin")),
+            # A list of objects whose properties name their types, so a parser
+            # that types a call by its schema (vLLM's for Gemma 4) hands over numbers.
+            "place": {
+                "type": "array",
+                "description": say("place"),
+                "items": _object({
+                    "node": {"type": "string"},
+                    **{name: {"type": "number"} for name in ("x", "y", "width", "height")},
+                }, "node"),
+            },
+        }),
+    ),
+    # Consumer: the View Analyst. The dashboard run with control values the
+    # agent picks, as a viewer's run that keeps nothing (``dashboard_tries.py``).
+    "dashboard.try": ToolContract(
+        id="dashboard.try",
+        contract_version="1",
+        effect="read",
+        label="Try the dashboard's controls",
+        parameter_schema=lambda say: _object({"values": _values_map(say("values"), depth=2)}, "values"),
     ),
     # Consumer: the View Analyst. What a node made, as the canvas of the
     # person the run asks for shows it (``node_outputs.py``).
@@ -1709,6 +1751,21 @@ def discovery_sources_contacted(params: dict) -> int:
     )
 
 
+def _execute_dashboard_read(spec: dict, user_key: str, project_id: str, reader) -> tuple[str, str]:
+    """``dashboard.read``: the dashboard's tiles, as its page shows them
+    (``dashboard_reads.read``)."""
+    status, text = dashboard_reads.read(spec, user_key=user_key, project_id=project_id, reader=reader)
+    return status, _truncate(text)
+
+
+def _execute_dashboard_try(spec: dict, params: dict, user_key: str, project_id: str, reader) -> tuple[str, str]:
+    """``dashboard.try``: the dashboard run with the call's control values as
+    a viewer's run that keeps nothing, read tile by tile
+    (``dashboard_tries.try_``)."""
+    status, text = dashboard_tries.try_(spec, params, user_key=user_key, project_id=project_id, reader=reader)
+    return status, _truncate(text)
+
+
 def _execute_node_output_read(spec: dict, target: dict | None, params: dict, user_key: str,
                               project_id: str, reader) -> tuple[str, str]:
     """``node.output.read``: its node's id checked against the dataflow, then
@@ -1834,6 +1891,10 @@ def execute_read_tool(
             return "ok", _truncate(json.dumps(record, ensure_ascii=False))
         if tool_id == "node.history.read":
             return _execute_node_history_read(spec, target, params, user_key, project_id)
+        if tool_id == "dashboard.read":
+            return _execute_dashboard_read(spec, user_key, project_id, reader)
+        if tool_id == "dashboard.try":
+            return _execute_dashboard_try(spec, params, user_key, project_id, reader)
         if tool_id == "node.output.read":
             return _execute_node_output_read(spec, target, params, user_key, project_id, reader)
         if tool_id == "catalog.search":

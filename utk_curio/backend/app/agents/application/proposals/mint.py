@@ -25,6 +25,7 @@ from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_
 from utk_curio.backend.app.agents.application.proposals import acquire as agents_acquire
 from utk_curio.backend.app.agents.application.proposals import cards as agents_cards
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
+from utk_curio.backend.app.agents.application.proposals import dashboard_writes as agents_dashboard_writes
 from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application.proposals import store as agents_store
@@ -549,6 +550,8 @@ def _mint_proposal(
     if not isinstance(session_id, str):
         return "refused", agent_text.message("mint.no-conversation"), None
     tool = req.get("tool")
+    if tool == agents_dashboard_writes.TOOL:
+        return agents_dashboard_writes.mint(user_key, project_id, loop_ctx, req)
     if tool == "node.content.write":
         return _mint_node_content_write(user_key, project_id, loop_ctx, req)
     if tool == "node.settings.write":

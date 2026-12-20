@@ -732,7 +732,7 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
 
   afterEach(() => unsubscribe());
 
-  it("a change that landed during a reply reaches the canvas from its stream event, marked landed", async () => {
+  it("a change that landed during a reply reaches the canvas from its stream event, marked landed and asked here", async () => {
     const canvas = { kind: "node-created", node: { id: "nid", type: "curio.builtin/python-computation", content: "c", x: 1, y: 2 } };
     api.runAttachmentStream.mockImplementation(async (_p, _a, _m, onDelta, onEvent) => {
       onEvent?.("change", { changeId: "c1", attachmentId: "a1", tool: "node.create", canvas });
@@ -746,12 +746,12 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
     await act(async () => {
       fireEvent.click(screen.getByText("send"));
     });
-    expect(events).toEqual([{ ...canvas, landed: true }]);
+    expect(events).toEqual([{ ...canvas, landed: true, asked: true }]);
     // The change moved the attachment's changes and plan: the listing reloads.
     await waitFor(() => expect(api.listAttachments).toHaveBeenCalled());
   });
 
-  it("a change a followed ask lands after the tab follows it reaches the canvas, marked landed", async () => {
+  it("a change a followed ask lands after the tab follows it reaches the canvas, marked landed and asked here", async () => {
     const canvas = { kind: "node-content-applied" as const, nodeId: "n1", content: "print(2)", agent: "Node Builder" };
     api.runAttachmentStream.mockRejectedValue(new Error("stream broke"));
     api.followTurn.mockImplementation(
@@ -767,11 +767,11 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
     await act(async () => {
       fireEvent.click(screen.getByText("send"));
     });
-    expect(events).toEqual([{ ...canvas, landed: true }]);
+    expect(events).toEqual([{ ...canvas, landed: true, asked: true }]);
     expect(api.runAttachment).not.toHaveBeenCalled();
   });
 
-  it("an Undo posts the change, hands its answer's canvas mutations on marked landed, and refreshes", async () => {
+  it("an Undo posts the change, hands its answer's canvas mutations on marked landed and asked here, and refreshes", async () => {
     const restored = { kind: "node-content-applied" as const, nodeId: "n1", content: "print(1)", agent: "Undid Node Builder's change" };
     api.undoChange.mockResolvedValue({ attachmentId: "a1", changeId: "c1", status: "undone", canvas: [restored] });
     renderProvider();
@@ -783,7 +783,7 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
       fireEvent.click(screen.getByText("undo-change"));
     });
     expect(api.undoChange).toHaveBeenCalledWith("p1", "a1", "c1");
-    expect(events).toEqual([{ ...restored, landed: true }]);
+    expect(events).toEqual([{ ...restored, landed: true, asked: true }]);
     // The card says undone, from the transcript and the listing.
     expect(api.getSession).toHaveBeenCalledWith("p1", "a1");
     expect(api.listAttachments).toHaveBeenCalled();
@@ -800,7 +800,7 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
       fireEvent.click(screen.getByText("undo-change"));
     });
     expect(mockNoteRemoval).toHaveBeenCalledWith(["n2"]);
-    expect(events).toEqual([{ ...gone, landed: true }]);
+    expect(events).toEqual([{ ...gone, landed: true, asked: true }]);
   });
 
   it("an Undo that asks first (people typed into the plan's nodes) changes nothing on the canvas, tells no tab of a removal, and still refreshes", async () => {
@@ -833,7 +833,7 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
     });
     expect(api.undoChange).toHaveBeenCalledWith("p1", "a1", "c1", true);
     expect(mockNoteRemoval).toHaveBeenCalledWith(["n2"]);
-    expect(events).toEqual([{ ...gone, landed: true }]);
+    expect(events).toEqual([{ ...gone, landed: true, asked: true }]);
   });
 
   it("an Undo someone refused (they changed it after) changes nothing on the canvas and still refreshes", async () => {

@@ -481,8 +481,8 @@ def test_a_spec_is_kept_as_it_is_and_a_templates_widgets_set_in_a_plan_or_a_node
 _PROPOSES = re.compile(r"\bpropos(?:e|es|ing)\b", re.IGNORECASE)
 #: What a change lands in the dataflow, a word of its tool's id among them:
 #: a note, a node, a plan, its code or content, its settings, a connection,
-#: a scenario.
-_LANDS = re.compile(r"^(?:notes?|nodes?|plans?|content|code|settings?|connections?|edges?|scenarios?)$",
+#: a scenario, the dashboard.
+_LANDS = re.compile(r"^(?:notes?|nodes?|plans?|content|code|settings?|connections?|edges?|scenarios?|dashboards?)$",
                     re.IGNORECASE)
 #: What is still proposed: an install, a download, a package or its draft, a
 #: word of each install tool's id among them, and the dataset candidates a
@@ -529,11 +529,11 @@ def _package_skills() -> list[tuple[str, str]]:
 def test_no_agent_is_told_it_proposes_a_change():
     """A change an agent makes lands at once, as its change with its Undo
     (``changes.CHANGE_TOOLS``: a node's content, its settings, a new node, a
-    note among them, a plan, and a scenario's copy), and only an install waits for a person's
+    note among them, a plan, a scenario's copy and the dashboard's tiles), and only an install waits for a person's
     review (``editors.ACCOUNT_INSTALL_TOOLS``), as
     ``test_agent_changes.py::TestEachFamilyLandsAtOnce`` checks. So no text an
     agent reads tells it that it proposes a note, a node, a plan, code,
-    content, a setting or a connection, or to answer instead of proposing:
+    content, a setting, a connection or the dashboard, or to answer instead of proposing:
     only an install, a download, a package draft and dataset candidates are
     proposed. Every page and prompt is held to it, every skill, a package's
     among them, and every template's description and starter."""
