@@ -120,23 +120,14 @@ class _Sandbox:
 
 @pytest.fixture()
 def app(tmp_curio, tmp_path):
-    """The app on a SQLite file, as ``test_runs``' ``app`` is, so each thread
-    gets a connection of its own, as on a server. The in-memory engine the
-    other agent tests use hands every thread the same connection."""
-    from utk_curio.backend.app import create_app
-    from utk_curio.backend.extensions import db
-    from utk_curio.backend.tests._unit_fixtures import TestConfig
+    """The app on a SQLite file (``_unit_fixtures.app_on_a_file``), as
+    ``test_runs``' ``app`` is, so each thread gets a connection of its own, as
+    on a server. The in-memory engine the other agent tests use hands every
+    thread the same connection."""
+    from utk_curio.backend.tests._unit_fixtures import app_on_a_file
 
-    class FileTestConfig(TestConfig):
-        SQLALCHEMY_DATABASE_URI = f"sqlite:///{tmp_path / 'dashboard-try.db'}"
-
-    application = create_app(FileTestConfig)
-    with application.app_context():
-        db.create_all()
+    with app_on_a_file(tmp_path / "dashboard-try.db") as application:
         yield application
-        db.session.remove()
-        db.drop_all()
-        db.engine.dispose()
 
 
 @pytest.fixture()
