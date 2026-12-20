@@ -25,6 +25,7 @@ from .test_agent_view_select_e2e import (
     OWNER_NAME,
     Dataflow,
     badge_of,
+    frame_badge,
     open_chat,
     select_tail,
     wait_for_lit,
@@ -135,6 +136,10 @@ def test_the_view_analyst_selects_on_an_autark_map_which_lights_its_linked_chart
     wait_for_lit(ana, BARS, every, TALL, "The chart linked to the map, after the agent's selection")
     expect(badge_of(ana, MAP)).to_have_text(re.compile(rf"^{AGENT_NAME}, asked by Ana: 12 buildings\s*Clear$"))
     assert_autark_map_drawn(ana, MAP, timeout=60000)
+    # The chat closed, so nothing of it is over the badge.
+    panel.get_by_role("button", name="Close chat").click()
+    expect(panel).to_be_hidden(timeout=10000)
+    frame_badge(ana, MAP)
     save_workflow_test_screenshot(ana, FRAMES, test_name="map-badge",
                                   clip_selector=f'.react-flow__node[data-id="{MAP}"] [aria-label="{BADGE}"]',
                                   fit_reactflow=False)

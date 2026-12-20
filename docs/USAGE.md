@@ -827,8 +827,9 @@ below the view says who made it, who asked, and how many of its values the view
 holds in your tab: "View Analyst, asked by Ana: 20 buildings, 15 here". The tab
 of the person who asked leaves the count out while the view holds them all.
 
-- A click or a brush of your own replaces it in your tab alone, and the badge
-  offers **Show**, which brings the agent's selection back.
+- A click or a brush of your own replaces it in your tab alone, and the view's
+  selection tags take it, as they take any click. The badge then offers
+  **Show**, which brings the agent's selection back in your tab.
 - **Clear** takes it off the view for everyone. Ctrl+Z does not bring it back.
 - After **Undo** or **Clear**, each tab's view goes back to the selection it
   showed before.

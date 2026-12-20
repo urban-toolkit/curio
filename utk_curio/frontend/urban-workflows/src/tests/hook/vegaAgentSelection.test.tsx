@@ -330,6 +330,25 @@ describe("an agent's selection in a chart", () => {
     expect(agentSelectionStatus("chart", NODE_VIEW)).toEqual(expect.objectContaining({ state: "shown" }));
   });
 
+  test("brought back by Show, then taken off: the chart goes back to the click Show replaced", async () => {
+    const { view, interactionsCallback, bring } = await drawn(PICK_BY_ID, shared([1003]));
+    await act(async () => {
+      await view.click("pick", [row(0)]);
+    });
+    await act(async () => {
+      showAgentSelection("chart", NODE_VIEW);
+    });
+    await settle();
+    expect(storeOf(view)).toEqual(clickedStore([1003]));
+
+    await bring(undefined);
+    expect(storeOf(view)).toEqual(clickedStore([1001]));
+    expect(picksSent(interactionsCallback).at(-1)).toEqual(
+      expect.objectContaining({ data: [{ osm_id: 1001 }], priority: 1, [AGENT_CHANGE]: null }),
+    );
+    expect(agentSelectionStatus("chart", NODE_VIEW)).toBeUndefined();
+  });
+
   test("goes back in each view the chart draws again", async () => {
     const { hook } = await drawn(PICK_BY_ID, shared([1003]));
     await act(async () => {
@@ -425,6 +444,42 @@ describe("the tags on a chart that shows an agent's selection", () => {
     await drawnInFlow(shared([1003]));
     expect(storeOf(lastView())).toEqual(clickedStore([1003]));
     expect(counterTag().ids).toEqual([1001]);
+    expect(setNodes).not.toHaveBeenCalled();
+    expect(stale).not.toHaveBeenCalled();
+  });
+
+  test("drawn again, the chart puts the agent's selection back and leaves them as they are", async () => {
+    // The tag holds 1001, which the chart would put back were there no entry.
+    await drawnInFlow(shared([1003]));
+    await act(async () => {
+      await chart!.handleCompileGrammar(PICK_BY_ID);
+    });
+    await settle();
+    expect(views()).toHaveLength(2);
+    expect(storeOf(lastView())).toEqual(clickedStore([1003]));
+    expect(counterTag().ids).toEqual([1001]);
+    expect(setNodes).not.toHaveBeenCalled();
+    expect(stale).not.toHaveBeenCalled();
+  });
+
+  test("a person's click writes them, as a click does, and Show writes none", async () => {
+    await drawnInFlow(shared([1003]));
+    await act(async () => {
+      await lastView().click("pick", [row(1)]);
+    });
+    await settle();
+    expect(counterTag().ids).toEqual([1002]);
+    expect(stale).toHaveBeenCalledTimes(1);
+    setNodes.mockClear();
+    stale.mockClear();
+
+    await act(async () => {
+      showAgentSelection("chart", NODE_VIEW);
+    });
+    await settle();
+    await wait(150);
+    expect(storeOf(lastView())).toEqual(clickedStore([1003]));
+    expect(counterTag().ids).toEqual([1002]);
     expect(setNodes).not.toHaveBeenCalled();
     expect(stale).not.toHaveBeenCalled();
   });

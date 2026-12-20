@@ -14,14 +14,17 @@ with its card and Undo in Ana's chat:
 1. Both tabs' charts light the agent's buildings, and so does the chart they
    are linked to: Ana's 20, Bob's 15 of them. Bob's badge counts his own
    ("20 buildings, 15 here").
-2. The tag on the chart takes the 20 ids from Ana's tab alone, written once:
-   its reader goes out of date once, in both tabs.
-3. Bob's click replaces it in his tab alone, and Show brings it back.
-4. Ana's chart drawn again, and her dataflow reopened, show it again. The
-   dashboard page shows none.
+2. The tag on the chart takes the 20 ids from Ana's tab alone: it changes
+   once in each tab.
+3. Bob's click replaces it in his tab alone, and the tag takes his click, as
+   it takes any click. Show brings the agent's selection back in his tab and
+   writes no tag.
+4. Ana's chart drawn again, and her dataflow reopened, show it again and
+   leave the tag as it is. The dashboard page shows none.
 5. Undo takes it off in both tabs, and each goes back to what it showed
-   before. Selected again, Clear takes it off for everyone, and Ctrl+Z on the
-   canvas leaves it cleared.
+   before: Ana's chart to nothing, Bob's to his click. Ana's tab writes the
+   tag once, from what her chart shows. Selected again, Clear takes it off
+   for everyone, and Ctrl+Z on the canvas leaves it cleared.
 """
 
 from __future__ import annotations
@@ -309,6 +312,53 @@ def wait_for_tag(page, expected: list[int], what: str, *, timeout: float = 20) -
     assert tag_ids(page) == expected, f"{what}: the tag holds {tag_ids(page)!r}, not {expected!r}"
 
 
+def watch_tag(*pages) -> None:
+    """Keep every change of the tag's ids in each of *pages*, from now on."""
+    for page in pages:
+        page.evaluate(_WATCH_TAG_JS, [COUNTER, "tallest"])
+
+
+def tag_changes(page) -> list[str | None]:
+    """The tag's ids in *page* since watch_tag, each change once, as ids_text writes them."""
+    return page.evaluate("() => window.__curio_tag_changes")
+
+
+def ids_text(ids: list[int]) -> str:
+    """*ids* as the tag watcher keeps them."""
+    return json.dumps(sorted(ids)).replace(" ", "")
+
+
+#: What keeps the badge below *nodeId* from showing whole, or null when each
+#: point read on it is the badge's own: inside the canvas, nothing over it.
+_BADGE_SHOWN_JS = r"""([nodeId, label]) => {
+    const badge = document.querySelector(`.react-flow__node[data-id="${nodeId}"] [aria-label="${label}"]`);
+    if (!badge) return "no badge";
+    const b = badge.getBoundingClientRect();
+    if (b.width < 20 || b.height < 10) return `a box of ${Math.round(b.width)}x${Math.round(b.height)}`;
+    const midX = (b.left + b.right) / 2, midY = (b.top + b.bottom) / 2;
+    const points = [[b.left + 8, midY], [midX, b.top + 3], [midX, midY], [midX, b.bottom - 3], [b.right - 8, midY]];
+    for (const [x, y] of points) {
+        const at = document.elementFromPoint(x, y);
+        if (!at || !badge.contains(at)) {
+            const kind = at && typeof at.className === "string" && at.className ? "." + at.className.split(" ")[0] : "";
+            return `covered at (${Math.round(x)}, ${Math.round(y)}) by ${at ? at.tagName.toLowerCase() + kind : "nothing"}`;
+        }
+    }
+    return null;
+}"""
+
+
+def frame_badge(page, node_id: str) -> None:
+    """Frame *node_id* with room below it, and wait until the badge of the
+    agent's selection there shows whole, nothing over it."""
+    frame_node(page, node_id, zoom=0.8)
+    try:
+        page.wait_for_function(f"(args) => ({_BADGE_SHOWN_JS})(args) === null", arg=[node_id, BADGE], timeout=10000)
+    except Exception:  # noqa: BLE001 - said in the test's words
+        problem = page.evaluate(_BADGE_SHOWN_JS, [node_id, BADGE])
+        raise AssertionError(f"the badge below {node_id} does not show whole: {problem}") from None
+
+
 def test_the_view_analyst_selects_in_a_chart_and_every_tab_shows_it(dataflow):
     assert set(BOBS) < set(TALLEST) and len(BOBS) == 15, "the buildings no longer make Bob's 15 of the 20"
     every = list(HEIGHTS)
@@ -330,7 +380,7 @@ def test_the_view_analyst_selects_in_a_chart_and_every_tab_shows_it(dataflow):
     wait_for_lit(ana, CHART, every, [], "Ana's chart, before anything was selected")
     for page in (ana, bob):
         expect(badge_of(page, CHART)).to_have_count(0)
-        page.evaluate(_WATCH_TAG_JS, [COUNTER, "tallest"])
+    watch_tag(ana, bob)
 
     # Ana asks; the agent selects the 20 tallest from her results.
     top = {"nodeId": CHART, "top": {"column": "height_m", "n": 20, "order": "largest"}}
@@ -350,6 +400,7 @@ def test_the_view_analyst_selects_in_a_chart_and_every_tab_shows_it(dataflow):
     expect(badge_of(bob, CHART)).to_have_text(
         re.compile(rf"^{AGENT_NAME}, asked by Ana: 20 buildings, 15 here\s*Clear$"), timeout=15000,
     )
+    frame_badge(bob, CHART)
     save_workflow_test_screenshot(bob, FRAMES, test_name="bob-counts-his-own",
                                   clip_selector=f'.react-flow__node[data-id="{CHART}"] [aria-label="{BADGE}"]',
                                   fit_reactflow=False)
@@ -357,14 +408,14 @@ def test_the_view_analyst_selects_in_a_chart_and_every_tab_shows_it(dataflow):
     # 2. The tag takes Ana's 20 ids, written once, which both tabs hold.
     for page, who in ((ana, "Ana's tab"), (bob, "Bob's tab")):
         wait_for_tag(page, TALLEST, who)
-    page_changes = {who: page.evaluate("() => window.__curio_tag_changes")
-                    for page, who in ((ana, "Ana's tab"), (bob, "Bob's tab"))}
-    for who, changes in page_changes.items():
-        assert changes == ["[]", json.dumps(TALLEST).replace(" ", "")], (
-            f"{who}: the tag changed {changes!r}; it takes the agent's 20 ids once, from Ana's tab"
+    for page, who in ((ana, "Ana's tab"), (bob, "Bob's tab")):
+        assert tag_changes(page) == [ids_text([]), ids_text(TALLEST)], (
+            f"{who}: the tag changed {tag_changes(page)!r}; it takes the agent's 20 ids once, from Ana's tab"
         )
 
-    # 3. Bob's click replaces it in his tab alone; Show brings it back.
+    # 3. Bob's click replaces it in his tab alone, and the tag takes his click,
+    # as it takes any click. Show brings the agent's back in his tab alone,
+    # and writes no tag.
     bob.evaluate(_UNSCROLL_JS, CHART)
     frame_node(bob, CHART)
     selector = drawing_selector(bob, CHART)
@@ -377,28 +428,50 @@ def test_the_view_analyst_selects_in_a_chart_and_every_tab_shows_it(dataflow):
         bob.wait_for_timeout(250)
     clicked = lit(bob, CHART, BOBS) or []
     assert len(clicked) == 1, f"Bob's click lit {clicked!r} in his chart, not the one bar he clicked"
-    show = badge_of(bob, CHART).get_by_role("button", name="Show")
-    expect(show).to_be_visible(timeout=10000)
+    wait_for_lit(bob, LINKED, BOBS, clicked, "the chart linked to Bob's, after his click")
+    wait_for_lit(ana, CHART, every, TALLEST, "Ana's chart, after Bob's click in his tab")
+    for page, who in ((ana, "Ana's tab"), (bob, "Bob's tab")):
+        wait_for_tag(page, clicked, f"{who}, after Bob's click")
+    expect(badge_of(bob, CHART)).to_have_text(
+        re.compile(rf"^{AGENT_NAME}, asked by Ana: 20 buildings, 15 here\s*Show\s*Clear$"), timeout=10000,
+    )
+    expect(badge_of(ana, CHART).get_by_role("button", name="Show")).to_have_count(0)
+    frame_badge(bob, CHART)
     save_workflow_test_screenshot(bob, FRAMES, test_name="bob-replaced-it",
                                   clip_selector=f'.react-flow__node[data-id="{CHART}"] [aria-label="{BADGE}"]',
                                   fit_reactflow=False)
-    wait_for_lit(ana, CHART, every, TALLEST, "Ana's chart, after Bob's click in his tab")
-    expect(badge_of(ana, CHART).get_by_role("button", name="Show")).to_have_count(0)
+    watch_tag(ana, bob)
+    show = badge_of(bob, CHART).get_by_role("button", name="Show")
     show.click()
     wait_for_lit(bob, CHART, BOBS, BOBS, "Bob's chart, after Show")
+    wait_for_lit(bob, LINKED, BOBS, BOBS, "the chart linked to Bob's, after Show")
     expect(show).to_have_count(0, timeout=10000)
-    assert tag_ids(ana) == TALLEST, "Bob's click wrote the tag Ana's tab holds"
+    bob.wait_for_timeout(1500)
+    for page, who in ((ana, "Ana's tab"), (bob, "Bob's tab")):
+        assert tag_changes(page) == [ids_text(clicked)], f"{who}: Show changed the tag {tag_changes(page)!r}"
 
-    # 4. Ana's chart drawn again, and her dataflow reopened, show it again.
+    # 4. Ana's chart drawn again, and her dataflow reopened, show it again
+    # and leave the tag as it is.
+    watch_tag(ana, bob)
     play_node(ana, CHART)
     wait_for_node_done(ana, CHART, node_type="vis-vega", timeout_ms=180000)
     wait_for_lit(ana, CHART, every, TALLEST, "Ana's chart, drawn again")
+    ana.wait_for_timeout(1500)
+    for page, who in ((ana, "Ana's tab"), (bob, "Bob's tab")):
+        assert tag_changes(page) == [ids_text(clicked)], (
+            f"{who}: drawing Ana's chart again changed the tag {tag_changes(page)!r}"
+        )
     ana.goto(f"{dataflow.base}/projects")
     ana.wait_for_load_state("domcontentloaded")
     dataflow.open(ana, "owner", nodes)
     run_all_and_wait(ana, timeout_ms=180000)
     wait_for_lit(ana, CHART, every, TALLEST, "Ana's chart, in her dataflow reopened")
     expect(badge_of(ana, CHART)).to_be_visible(timeout=15000)
+    ana.wait_for_timeout(1500)
+    assert tag_ids(ana) == clicked, f"Ana's dataflow reopened: the tag holds {tag_ids(ana)!r}, not Bob's click"
+    assert tag_changes(bob) == [ids_text(clicked)], (
+        f"Bob's tab: Ana's dataflow reopened changed the tag {tag_changes(bob)!r}"
+    )
 
     # The dashboard page shows none.
     board = ana.context.new_page()
@@ -411,25 +484,38 @@ def test_the_view_analyst_selects_in_a_chart_and_every_tab_shows_it(dataflow):
     expect(board.get_by_role("group", name=BADGE)).to_have_count(0)
     board.close()
 
-    # 5. Undo takes it off in both tabs; each goes back to what it showed before.
+    # 5. Undo takes it off in both tabs; each goes back to what it showed
+    # before: Ana's chart to nothing, Bob's to his click. Ana's tab writes the
+    # tag once, from what her chart shows.
+    watch_tag(ana, bob)
     panel = open_chat(ana)
     card = panel.get_by_role("group", name=re.compile(r"^Change: ")).first
     card.get_by_role("button", name="Undo").click()
     expect(card.get_by_text("Undone")).to_be_visible(timeout=30000)
-    for page, ids, who in ((ana, every, "Ana's"), (bob, BOBS, "Bob's")):
-        wait_for_lit(page, CHART, ids, [], f"{who} chart, after the Undo")
-        wait_for_lit(page, LINKED, ids, [], f"the chart linked to {who}, after the Undo")
+    for page, ids, before, who in ((ana, every, [], "Ana's"), (bob, BOBS, clicked, "Bob's")):
+        wait_for_lit(page, CHART, ids, before, f"{who} chart, after the Undo")
+        wait_for_lit(page, LINKED, ids, before, f"the chart linked to {who}, after the Undo")
         expect(badge_of(page, CHART)).to_have_count(0, timeout=15000)
-    wait_for_tag(ana, [], "Ana's tab, after the Undo")
+    for page, who in ((ana, "Ana's tab"), (bob, "Bob's tab")):
+        wait_for_tag(page, [], f"{who}, after the Undo")
+        assert tag_changes(page) == [ids_text(clicked), ids_text([])], (
+            f"{who}: the tag changed {tag_changes(page)!r} after the Undo; Ana's tab writes it once"
+        )
 
     # Selected again, Clear takes it off for everyone, and Ctrl+Z leaves it cleared.
-    dataflow.ask(ana, "Select them again.", select_tail(top), "Selected again.")
+    panel = dataflow.ask(ana, "Select them again.", select_tail(top), "Selected again.")
     wait_for_lit(ana, CHART, every, TALLEST, "Ana's chart, selected again")
+    wait_for_lit(bob, CHART, BOBS, BOBS, "Bob's chart, selected again")
     expect(badge_of(bob, CHART)).to_be_visible(timeout=30000)
+    wait_for_tag(ana, TALLEST, "Ana's tab, selected again")
+    # The chat closed, so nothing of it is over the badge.
+    panel.get_by_role("button", name="Close chat").click()
+    frame_badge(ana, CHART)
     badge_of(ana, CHART).get_by_role("button", name="Clear").click()
-    for page, ids, who in ((ana, every, "Ana's"), (bob, BOBS, "Bob's")):
-        wait_for_lit(page, CHART, ids, [], f"{who} chart, after Ana's Clear")
+    for page, ids, before, who in ((ana, every, [], "Ana's"), (bob, BOBS, clicked, "Bob's")):
+        wait_for_lit(page, CHART, ids, before, f"{who} chart, after Ana's Clear")
         expect(badge_of(page, CHART)).to_have_count(0, timeout=15000)
+    wait_for_tag(ana, [], "Ana's tab, after her Clear")
     bare = ana.evaluate(_BARE_PANE_JS)
     assert bare, "no point of Ana's canvas shows the bare pane"
     ana.mouse.click(bare["x"], bare["y"])
