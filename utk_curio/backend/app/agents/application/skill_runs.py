@@ -138,7 +138,7 @@ CODE_BEHAVIOR = "code"
 DATAFLOW_CONTEXT = "dataflowContext"
 #: The tools whose result on a node hands a chat on the canvas the skills of
 #: that node's view it does not hold yet (:func:`handed_on_touch`).
-VIEW_TOOLS = ("view.picture",)
+VIEW_TOOLS = ("node.output.read", "view.picture", "view.select")
 #: The sections of ``frames.md`` that hold the catalog's instruction and the
 #: line before a skill's list of files.
 CATALOG_SECTION = "skill-catalog"

@@ -131,18 +131,20 @@ LISTING = {
     },
     "agent.curio.view-analyst@1": {
         "chat": [*VIEW_ANALYST_OWN, "dashboards", "widgets", "selection-chips", "interaction-edges",
-                 "vega-lite-starter", "autark"],
+                 "vega-lite-starter", "autark", *VIEWS],
         "chat, handed": VIEW_ANALYST_OWN,
         "chat on a node": {
             "curio.builtin/data-loading": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
             "curio.builtin/python-computation": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
             "curio.builtin/js-computation": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
-            "curio.builtin/vis-vega": ["widgets", "selection-chips", "vega-lite-starter", *VIEW_ANALYST_OWN],
-            "curio.builtin/autk-grammar": ["widgets", "selection-chips", "autark", *VIEW_ANALYST_OWN],
+            "curio.builtin/vis-vega": ["widgets", "selection-chips", "vega-lite-starter", "vega-lite-views",
+                                       *VIEW_ANALYST_OWN],
+            "curio.builtin/autk-grammar": ["widgets", "selection-chips", "autark", "autark-views",
+                                           *VIEW_ANALYST_OWN],
             "curio.builtin/data-pool": ["interaction-edges", *VIEW_ANALYST_OWN],
         },
         "view.analyze": ["widgets", "selection-chips", "interaction-edges", "vega-lite-starter", "autark",
-                         *VIEW_ANALYST_OWN],
+                         *VIEWS, *VIEW_ANALYST_OWN],
     },
 }
 #: An agent a user imports with no ``skills`` field, on the default preamble:

@@ -38,6 +38,7 @@ DFB = "agent.curio.dataflow-builder@1"
 READER = "agent.curio.dataflow-reader@1"
 PLANNER = "agent.curio.dataflow-planner@1"
 EVALUATOR = "agent.curio.generated-content-evaluator@1"
+VA = "agent.curio.view-analyst@1"
 CA = "curio.builtin/python-computation"
 VEGA = "curio.builtin/vis-vega"
 AUTK = "curio.builtin/autk-grammar"
@@ -627,17 +628,18 @@ def test_a_skill_for_some_agent_categories_is_handed_only_to_runs_of_their_agent
     client, user_and_token, tmp_curio, scripted,
 ):
     """``vega-lite-views`` names the categories of the agents it is for
-    (``curio-categories``), the evaluate category among them: on the same
-    chart, the chat of an agent of that category that lists it is handed it
-    with the chart's other skills, and the Node Builder's, whose account added
-    it to the agent's skills, lists it and is not handed it. ``widgets``,
-    which names no categories, is handed to both."""
+    (``curio-categories``), the view and evaluate categories among them: on
+    the same chart, the View Analyst's chat, which lists it in its manifest,
+    and the chat of an agent of the evaluate category that lists it are each
+    handed it with the chart's other skills, and the Node Builder's, whose
+    account added it to the agent's skills, lists it and is not handed it.
+    ``widgets``, which names no categories, is handed to all three."""
     from utk_curio.backend.app.agents.application.turns import prepare
     from utk_curio.backend.app.agents.domain import skills
 
     user, _ = user_and_token
     views = skills.parse(skills.shipped_skill_file("vega-lite-views").parent)
-    assert "evaluate" in skills.categories_of(views) and "node" not in skills.categories_of(views)
+    assert {"view", "evaluate"} <= set(skills.categories_of(views)) and "node" not in skills.categories_of(views)
     assert "vega" in views.metadata["curio-behaviors"].split()
     pid = _project(client, scripted, nodes=[{"id": "chart", "type": VEGA, "content": "{}", "x": 0, "y": 0}])
     checker = _user_agent(user, "agent.test.chart-checker@1", preamble="curio:default_preamble.md",
@@ -645,6 +647,9 @@ def test_a_skill_for_some_agent_categories_is_handed_only_to_runs_of_their_agent
     added = client.post(f"/api/agents/definitions/{NB}/skills", json={"skill": "vega-lite-views"}, headers=scripted)
     assert added.status_code == 200, added.get_json()
     for coord, category, listed, handed in (
+        (VA, "view", ["views", "dashboards", "widgets", "selection-chips", "interaction-edges", "vega-lite-starter",
+                      "autark", "vega-lite-views", "autark-views"],
+         ["widgets", "selection-chips", "vega-lite-starter", "vega-lite-views", "views"]),
         (checker, "evaluate", ["widgets", "vega-lite-views"], ["widgets", "vega-lite-views"]),
         (NB, "node", [*NB_SKILLS, "vega-lite-views"], [*VEGA_SKILLS, *NB_INSTRUCTION]),
     ):
