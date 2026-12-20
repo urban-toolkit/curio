@@ -2090,3 +2090,59 @@ no picture: the asker's tab could not draw the view
 ## view-picture.seen-in-an-earlier-turn
 
 [This turn saw a picture of node {node_id}. A picture stays in the turn that saw it: call view.picture again to see the view now.]
+
+## cell-file.empty
+
+no file: the cell is empty
+
+## cell-file.a-list
+
+no file: the cell holds a list, {count} long; name one of its items by its index, from 0
+
+## cell-file.not-text
+
+no file: the cell holds a number, a dictionary or another value that is no text, so it names no file
+
+## cell-file.server-path
+
+no file: the cell holds a path on the server, which is not read. Only a collection's media link, /api/datasets/<id>/media/<file id>, names a file
+
+## cell-file.data-url
+
+no file: the cell holds a picture written into it as a data: URL, which is not read
+
+## cell-file.base64
+
+no file: the cell holds base64 text, which is not read
+
+## cell-file.signed-link
+
+no file: the cell holds a signed media link, which is not read. Only a collection's media link, /api/datasets/<id>/media/<file id>, names a file
+
+## cell-file.other-api
+
+no file: the cell holds a path of Curio's that is no collection's media link, which is not read
+
+## cell-file.web-address
+
+no file: the cell holds a web address, which is not fetched
+
+## cell-file.not-a-file
+
+no file: the cell holds a media link that names no file of a collection
+
+## cell-file.two-folders
+
+no file: the cell's media link names more than one run's folder
+
+## cell-file.other-text
+
+no file: the cell's text names no file
+
+## cell-file.no-asker
+
+no file: no one is known to have asked for this turn, and a file is read only as the person who asked reads it
+
+## cell-file.not-read
+
+no file: {why}

@@ -493,20 +493,30 @@ def original(found: Located):
             handle.close()
 
 
-def _open(found: Located):
-    """The file *found* names, open to read: one in a media folder by
-    descriptor (:func:`_open_held`), a source's by its path. A bucket file
-    that is not on this machine is not opened."""
-    if found.held is not None:
-        return _open_held(found)
-    if found.local is None:
+def on_this_machine(found: Located) -> Located:
+    """*found*, when its file is on this machine: in a media folder
+    (:attr:`Located.held`), or a source's file read in place, a mounted
+    bucket's among them. A bucket's file that is not is refused, and nothing
+    is fetched: 503 while its bucket's mount is down
+    (:attr:`Located.mount_down`), else 415, saying why, or to cache the
+    collection's files first."""
+    if found.held is None and found.local is None:
         if found.mount_down:
             raise DrawingUnavailable(found.problem)
         raise MediaUnavailable(
             found.problem
             or f"{found.row.relpath} is in a bucket and not on this machine; cache the collection's files first"
         )
-    return found.local.open("rb")
+    return found
+
+
+def _open(found: Located):
+    """The file *found* names, open to read: one in a media folder by
+    descriptor (:func:`_open_held`), a source's by its path. A bucket file
+    that is not on this machine is not opened (:func:`on_this_machine`)."""
+    if found.held is not None:
+        return _open_held(found)
+    return on_this_machine(found).local.open("rb")
 
 
 def _open_held(found: Located):

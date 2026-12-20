@@ -14,7 +14,9 @@ The collections the dataflow lists (``curio_load_collection``) load the same
 way: for bob, from alice's store, their files where her store keeps them,
 beside his own collections and the shared ones; for erin and carol, none of
 alice's. bob's canvas reads their files through her dataflow too, as Simple
-View and the details show them, and no other media of hers.
+View and the details show them, and no other media of hers; his agent finds
+the file a cell of an output names as his canvas does, through the turn's
+dataflow, never through her store.
 
 Names main lacks are imported inside the tests, so the module imports there and
 each test fails on its own.
@@ -598,6 +600,101 @@ def test_an_editors_canvas_reads_no_other_media_of_the_owners(client, flow, ship
     assert _media(client, bob, listed, clip, variant="original", dataflow=flow.pid, kept=bobs_run).status_code == 200
     carol = flow.tokens["carol"]
     assert _media(client, carol, listed, row.file_id, variant="original", dataflow=flow.pid).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Their files, as an agent finds the file a cell of an output names
+# ---------------------------------------------------------------------------
+
+def _a_picture(path: Path) -> None:
+    """A small PNG at *path*, as a node that draws a picture of a recording
+    writes one where ``curio_derived_file`` puts it."""
+    from PIL import Image
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (32, 24), (30, 120, 200)).save(path, "PNG")
+
+
+def test_an_editors_agent_finds_no_picture_of_the_owners_unsaved_results_as_his_canvas_finds_none(
+    client, flow, shipped_discovery, tmp_path,
+):
+    """alice's own run drew a picture of a recording of the collection her
+    dataflow lists, in its run's folder, which none of her saved outputs
+    records. A cell of bob's naming that picture and that folder names no
+    file for bob's agent on her dataflow, as his canvas answers 404 for it,
+    though a reader built with her store, the store a read tool is handed in
+    his turn, finds it there. alice's agent finds it, and bob's agent finds
+    the picture his own run drew, as his canvas shows it."""
+    from utk_curio.backend.app.agents.application import cell_files
+    from utk_curio.backend.app.discovery.application import media
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.discovery.service import DiscoveryService
+    from utk_curio.common.kept_sessions import new_session_id
+    from utk_curio.sandbox.util.collections import derived_id, derived_relpath, derived_type, media_url
+
+    alice_key, bob_key = str(flow.people.alice.id), str(flow.people.bob.id)
+    listed = _a_collection(flow.people.alice, tmp_path)
+    _install(client, flow.tokens["alice"], flow.pid, listed)
+    row, _recording = _first_recording()
+    folder, ext, kind, suffix = derived_type(row["kind"], "png")
+    picture = derived_id(row.file_id, 1000, suffix=suffix)
+    where = derived_relpath(folder, listed, row.file_id, 1000, ext)
+    alices_run = media_dirs.kept_media_name(new_session_id())
+    _a_picture(media_dirs.derived_root(alice_key, kept=alices_run) / where)
+    cell = media_url(listed, picture, kept=alices_run)
+    bob = flow.tokens["bob"]
+
+    canvas = _media(client, bob, listed, picture, variant="original", dataflow=flow.pid, kept=alices_run)
+    bobs = cell_files.file_of_cell(flow.people.bob, flow.pid, cell)
+    assert canvas.status_code == 404, canvas.get_data(as_text=True)[:300]
+    assert isinstance(bobs, cell_files.CellRefused) and bobs.status == canvas.status_code, bobs
+    owners_store = DiscoveryService(alice_key, user=flow.people.bob, dataflow_id=flow.pid)
+    assert media.locate(owners_store, listed, picture, kept=alices_run, to_draw=True).held[0] == alice_key
+
+    alices = cell_files.file_of_cell(flow.people.alice, flow.pid, cell)
+    assert isinstance(alices, cell_files.CellFile), alices
+    assert (alices.kind, alices.found.held[0]) == (kind, alice_key)
+
+    bobs_run = media_dirs.kept_media_name(new_session_id())
+    _a_picture(media_dirs.derived_root(bob_key, kept=bobs_run) / where)
+    own = cell_files.file_of_cell(flow.people.bob, flow.pid, media_url(listed, picture, kept=bobs_run))
+    assert isinstance(own, cell_files.CellFile), own
+    assert (own.kind, own.found.held[0]) == (kind, bob_key)
+    shown = _media(client, bob, listed, picture, variant="original", dataflow=flow.pid, kept=bobs_run)
+    assert shown.status_code == 200, shown.get_data(as_text=True)[:300]
+
+
+def test_an_agents_cell_is_read_through_the_turns_dataflow_as_the_kind_its_collections_index_gives(
+    client, flow, shipped_discovery, tmp_path,
+):
+    """A row of bob's names a recording of the collection alice's dataflow
+    lists, with a dataflow and a kind of its own. On her dataflow, bob's agent
+    finds the recording through her dataflow, whatever the link names, as the
+    kind the collection's index gives, whatever the row says. On a turn of
+    another dataflow, a link naming hers finds nothing, as his canvas finds
+    nothing there."""
+    from utk_curio.backend.app.agents.application import cell_files
+    from utk_curio.sandbox.util.collections import media_url
+
+    listed = _a_collection(flow.people.alice, tmp_path)
+    _install(client, flow.tokens["alice"], flow.pid, listed)
+    row, _recording = _first_recording()
+    bobs_row = {
+        "thumbnail": f"{media_url(listed, row.file_id)}&dataflowId=another-dataflow",
+        "kind": "image",
+        "dataflowId": "another-dataflow",
+    }
+
+    found = cell_files.file_of_cell(flow.people.bob, flow.pid, bobs_row["thumbnail"])
+
+    assert isinstance(found, cell_files.CellFile), found
+    assert (found.kind, found.service.dataflow_id) == (row["kind"], flow.pid) and row["kind"] != bobs_row["kind"]
+    elsewhere = cell_files.file_of_cell(
+        flow.people.bob, "another-dataflow", f"{media_url(listed, row.file_id)}&dataflowId={flow.pid}",
+    )
+    canvas = _media(client, flow.tokens["bob"], listed, row.file_id, dataflow="another-dataflow")
+    assert canvas.status_code == 404, canvas.get_data(as_text=True)[:300]
+    assert isinstance(elsewhere, cell_files.CellRefused) and elsewhere.status == canvas.status_code, elsewhere
 
 
 # ---------------------------------------------------------------------------
