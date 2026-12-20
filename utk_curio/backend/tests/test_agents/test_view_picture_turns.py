@@ -14,13 +14,14 @@ request; a later turn's request holds a line for each. A model that takes no
 pictures gets the chart's node instead, and no tab is asked. A model's
 server that refuses a request with a picture, with a 400, a 413 or a 422, is
 asked again once without it, on the same protocol, and nothing is recorded
-of the endpoint; a refusal of a request with no picture still moves the turn
-to the fenced protocol and is recorded. Clearing the chat, detaching the
-agent or deleting the dataflow takes its pictures away. A node draws a view
-when its template declares one, a package's template of another grammar
-too, and the tab is asked to draw it by the template's behavior. A chat on
-the canvas gets the skills of a node's view it does not hold with its first
-picture of the node, as skill.read loads them.
+of the endpoint; a look later in that turn answers at once that no picture
+can be sent, and asks no tab. A refusal of a request with no picture still
+moves the turn to the fenced protocol and is recorded. Clearing the chat,
+detaching the agent or deleting the dataflow takes its pictures away. A node
+draws a view when its template declares one, a package's template of another
+grammar too, and the tab is asked to draw it by the template's behavior. A
+chat on the canvas gets the skills of a node's view it does not hold with
+its first picture of the node, as skill.read loads them.
 
 alice owns the dataflow, a chart, and attached to it an agent she imported
 that asks for pictures, as the View Analyst does; bob is an editor she
@@ -849,12 +850,13 @@ class _ModelServer:
     """The model's server behind Curio's own endpoint, in place of each
     provider's request (``providers._one_turn``, ``providers._one_stream``):
     every request a turn sends it, as the endpoint's request builder writes
-    it, refused with *status* when ``refuses(request)`` says so; else the
-    first is answered, when *looks*, with the model's call of the tool on
-    the chart, natively when the request offered tools, and every other with
-    :data:`SERVER_REPLY`. The conversation's title is answered apart."""
+    it, refused with *status* when ``refuses(request)`` says so; else each
+    request whose number *looks* names (the first by default) is answered
+    with the model's call of the tool on the chart, natively when the
+    request offered tools, and every other with :data:`SERVER_REPLY`. The
+    conversation's title is answered apart."""
 
-    def __init__(self, monkeypatch, status: int, refuses, *, looks: bool = True):
+    def __init__(self, monkeypatch, status: int, refuses, *, looks: tuple = (1,)):
         self.status = status
         self.refuses = refuses
         self.looks = looks
@@ -871,10 +873,11 @@ class _ModelServer:
         self.requests.append(request)
         if self.refuses(request):
             raise _Refusing(f"the model's server took none of this request ({self.status})", self.status)
-        if self.looks and len(self.requests) == 1:
+        if len(self.requests) in self.looks:
             if not tools:
                 return ChatTurn(text=FENCED_LOOK, stop_reason="stop")
-            look = ToolCall(id="look-1", name=tool_names.wire_name(pictures.TOOL), arguments={"nodeId": CHART})
+            look = ToolCall(id=f"look-{len(self.requests)}", name=tool_names.wire_name(pictures.TOOL),
+                            arguments={"nodeId": CHART})
             return ChatTurn(text="", tool_calls=(look,), stop_reason="tool_calls")
         return ChatTurn(text=SERVER_REPLY, stop_reason="stop")
 
@@ -930,18 +933,22 @@ def _refusals_recorded(monkeypatch) -> list:
     return recorded
 
 
-def _drawn_at_once(monkeypatch) -> None:
+def _drawn_at_once(monkeypatch) -> list:
     """Each picture a turn asks for is drawn at once, as an open tab of the
     asker's answers it, with :data:`PNG`: a turn whose request waits for its
-    reply (``/run``) holds the test's one thread while it runs."""
+    reply (``/run``) holds the test's one thread while it runs. Returns the
+    node of each picture asked, as the turn asks it."""
     real = view_pictures.PictureAsks.open
+    asked: list = []
 
     def _drawn(asks, node_id, view):
+        asked.append(node_id)
         waiting = real(asks, node_id, view)
         asks.hand(waiting.request_id, view_pictures.Answer(png=PNG, width=150, height=110))
         return waiting
 
     monkeypatch.setattr(view_pictures.PictureAsks, "open", _drawn)
+    return asked
 
 
 def _asked_on(flow, path: str, message: str) -> str:
@@ -969,8 +976,8 @@ def test_a_refused_request_with_a_picture_is_asked_again_without_it_on_the_same_
     picture with a 400, a 413 or a 422, on each request builder, whole and
     streamed, native and fenced. The turn asks again once, on the same
     protocol: the one message that changed is the call's result, which
-    carries no picture and says none was sent, then the line a later turn's
-    request holds for it; and the turn goes on to its reply. Nothing is
+    carries no picture and says none was sent, with no word that tells the
+    model to look again; and the turn goes on to its reply. Nothing is
     recorded of the endpoint's tools or of its pictures, and the chat shows
     the picture."""
     endpoint = _on_curios_endpoint(flow, monkeypatch, api_type, native)
@@ -993,7 +1000,8 @@ def test_a_refused_request_with_a_picture_is_asked_again_without_it_on_the_same_
     not_sent = agent_text.message("view-picture.not-sent", width=150, height=110)
     assert before["pictures"] == [Picture(PNG)] and taken in before["content"]
     assert "pictures" not in after and taken not in after["content"]
-    assert f"{not_sent}\n{pictures.seen_line(CHART)}" in after["content"]
+    assert after["content"] == before["content"].replace(taken, not_sent, 1)
+    assert pictures.seen_line(CHART) not in after["content"]
     assert recorded == []
     assert model_catalog.remembered_chat_capabilities(key, *endpoint) == tools_before
     assert model_catalog.remembered_picture_capability(key, *endpoint) == pictures_before
@@ -1014,7 +1022,7 @@ def test_a_refused_request_with_no_picture_falls_back_to_the_fenced_protocol_and
     again on the fenced protocol, and once that request is answered the
     refusal is recorded, so the endpoint's next run starts fenced."""
     endpoint = _on_curios_endpoint(flow, monkeypatch, api_type, native=True)
-    server = _ModelServer(monkeypatch, status, lambda request: request["offered"], looks=False)
+    server = _ModelServer(monkeypatch, status, lambda request: request["offered"], looks=())
     recorded = _refusals_recorded(monkeypatch)
 
     assert _asked_on(flow, path, "What does the chart show?") == SERVER_REPLY
@@ -1025,6 +1033,64 @@ def test_a_refused_request_with_no_picture_falls_back_to_the_fenced_protocol_and
     assert (remembered["tools"], remembered["cause"]) == (False, providers.TRIAL_REFUSED)
     pins = _session(flow, ALICE)["turns"][-1]["execution"]["pins"]
     assert (pins["toolProtocol"], pins["nativeToolsRefused"]) == ("fenced", True)
+
+
+@pytest.mark.parametrize("native", [True, False], ids=["native", "fenced"])
+@pytest.mark.parametrize("path", ["run", "turns"])
+def test_after_a_refused_picture_a_later_look_in_the_turn_answers_at_once_and_asks_no_tab(
+        flow, tabs, monkeypatch, path, native):
+    """The model's server refuses the request that carries the chart's
+    picture (413), and the model, asked again without it, looks at the chart
+    again in the same turn: that call answers at once that no picture can be
+    sent in this turn, naming the read the run is granted, asks no tab and
+    adds no card. No request after the refusal tells the model to look
+    again, and the turn goes on to its reply."""
+    _on_curios_endpoint(flow, monkeypatch, "openai_compatible", native)
+    server = _ModelServer(monkeypatch, 413, lambda request: request["picture"], looks=(1, 3))
+    asked = _drawn_at_once(monkeypatch)
+    alices = tabs(ALICE)
+
+    assert _asked_on(flow, path, "What does the chart show?") == SERVER_REPLY
+    assert [request["picture"] for request in server.requests] == [False, True, False, False]
+    assert [request["offered"] for request in server.requests] == [native] * 4
+    assert asked == [CHART], "the look after the refusal asked a tab"
+    alices.asked()
+    assert len(alices.asked_for_pictures()) == 1, "the look after the refusal asked a tab"
+    last = server.requests[-1]["messages"]
+    withheld = agent_text.message("view-picture.withheld-read-instead", tools="node.read")
+    assert withheld in str(last[-1].get("content")), last[-1]
+    for request in server.requests[2:]:
+        said = [str(message.get("content")) for message in request["messages"]]
+        assert not any(pictures.seen_line(CHART) in text for text in said), said
+    assert len(_picture_parts(_session(flow, ALICE)["turns"][-1])) == 1
+
+
+@pytest.mark.parametrize("status", [400, 422])
+@pytest.mark.parametrize("path", ["run", "turns"])
+def test_a_refused_request_asked_again_without_its_picture_and_refused_again_falls_back_to_the_fenced_protocol(
+        flow, tabs, monkeypatch, path, status):
+    """The model's server refuses the request that carries the chart's
+    picture, then the same round asked again without it: that second
+    refusal, of a request with no picture, is what any such refusal is, so
+    the turn asks again on the fenced protocol, with no picture, and once
+    that request is answered the refusal is recorded, once."""
+    endpoint = _on_curios_endpoint(flow, monkeypatch, "openai_compatible", native=True)
+    server = _ModelServer(monkeypatch, status, lambda request: len(server.requests) in (2, 3))
+    recorded = _refusals_recorded(monkeypatch)
+    _drawn_at_once(monkeypatch)
+    tabs(ALICE)
+
+    assert _asked_on(flow, path, "What does the chart show?") == SERVER_REPLY
+    assert [(request["offered"], request["picture"]) for request in server.requests] == [
+        (True, False), (True, True), (True, False), (False, False)]
+    (reason,) = recorded
+    assert "took none of this request" in reason
+    remembered = model_catalog.remembered_chat_capabilities(_owner_key(flow), *endpoint)
+    assert (remembered["tools"], remembered["cause"]) == (False, providers.TRIAL_REFUSED)
+    turn = _session(flow, ALICE)["turns"][-1]
+    assert (turn["execution"]["pins"]["toolProtocol"], turn["execution"]["pins"]["nativeToolsRefused"]) == (
+        "fenced", True)
+    assert len(_picture_parts(turn)) == 1
 
 
 # ---------------------------------------------------------------------------

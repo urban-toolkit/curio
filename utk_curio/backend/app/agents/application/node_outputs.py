@@ -27,11 +27,17 @@ TOO_LARGE = "too-large"
 def output_names(ref: dict) -> list[str]:
     """The stored outputs *ref* names: its own, or each of an ``outputs``
     bundle's, as many as a summary describes."""
+    return [name for name, _part in output_parts(ref)]
+
+
+def output_parts(ref: dict) -> list[tuple[str, dict]]:
+    """Each stored output *ref* names, as :func:`output_names` lists them,
+    with the reference that names it, whose ``dataType`` says what it is."""
     if ref.get("dataType") == "outputs" and isinstance(ref.get("data"), list):
         parts = [part for part in ref["data"] if isinstance(part, dict)][:upstream_schema.MAX_PARTS]
-        return [name for part in parts for name in output_names(part)]
+        return [named for part in parts for named in output_parts(part)]
     name = ref.get("path") or ref.get("filename")
-    return [name] if isinstance(name, str) and name else []
+    return [(name, ref)] if isinstance(name, str) and name else []
 
 
 def first_rows(read, *, account):

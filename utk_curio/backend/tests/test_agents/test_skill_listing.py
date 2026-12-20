@@ -130,26 +130,26 @@ LISTING = {
                                      "curio.builtin/data-pool": []},
     },
     "agent.curio.view-analyst@1": {
-        "chat": [*VIEW_ANALYST_OWN, "dashboards", "widgets", "selection-chips", "interaction-edges",
-                 "vega-lite-starter", "autark", *VIEWS],
+        "chat": [*VIEW_ANALYST_OWN, "images", "dashboards", "widgets", "selection-chips", "interaction-edges",
+                 "vega-lite-starter", "vega-lite-maps", "autark", *VIEWS],
         "chat, handed": VIEW_ANALYST_OWN,
         "chat on a node": {
             "curio.builtin/data-loading": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
             "curio.builtin/python-computation": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
             "curio.builtin/js-computation": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
-            "curio.builtin/vis-vega": ["widgets", "selection-chips", "vega-lite-starter", "vega-lite-views",
-                                       *VIEW_ANALYST_OWN],
+            "curio.builtin/vis-vega": ["widgets", "selection-chips", "vega-lite-starter", "vega-lite-maps",
+                                       "vega-lite-views", *VIEW_ANALYST_OWN],
             "curio.builtin/autk-grammar": ["widgets", "selection-chips", "autark", "autark-views",
                                            *VIEW_ANALYST_OWN],
             "curio.builtin/data-pool": ["interaction-edges", *VIEW_ANALYST_OWN],
         },
-        "view.analyze": ["widgets", "selection-chips", "interaction-edges", "vega-lite-starter", "autark",
-                         *VIEWS, *VIEW_ANALYST_OWN],
+        "view.analyze": ["widgets", "selection-chips", "interaction-edges", "vega-lite-starter", "vega-lite-maps",
+                         "autark", *VIEWS, *VIEW_ANALYST_OWN],
     },
 }
 #: An agent a user imports with no ``skills`` field, on the default preamble:
 #: its chat lists every skill Curio ships but the core three, by name.
-USER_AGENT_CHAT = sorted({*FEATURES, *PROCEDURES, *VIEW_ANALYST_OWN, *VIEWS})
+USER_AGENT_CHAT = sorted({*FEATURES, *PROCEDURES, *VIEW_ANALYST_OWN, "images", *VIEWS})
 #: Where each procedure's text was before it became a skill: by agent, the
 #: file of the prompt that held it, and the skills that took its text. Every
 #: run of that prompt is handed them: the chat, for an instruction, and each
@@ -269,7 +269,7 @@ def test_every_skill_reaches_an_agent():
     from utk_curio.backend.app.agents.domain import builtin, skills
 
     shipped = [folder.name for folder in skills.shipped_folders()]
-    assert len(shipped) == 24
+    assert len(shipped) == 25
     preamble = builtin.read_page("default_preamble.md", wanted_by="the test")
     assert sorted(skill_runs.placed_in(preamble, skill_runs.shipped_skills())) == CORE
     for m in builtin.list_builtin_manifests():
@@ -366,6 +366,9 @@ def test_each_skill_names_what_it_serves_by_names_the_code_knows():
     assert served["selection-chips"] == ([*writes_code, "vega", "autk-grammar"], [])
     assert served["interaction-edges"] == (["data-pool"], ["interaction-edges"])
     assert served["scenarios"] == ([], ["scenario-boxes"]) and served["dashboards"] == ([], ["pinned-tiles"])
+    # The images skill serves the node that shows a row's image, and a chat
+    # message that asks of one (its curio-asks).
+    assert served["images"] == (["simple-vis"], [])
     assert served["vega-lite-views"] == (["vega"], []) and served["autark-views"] == (["autk-grammar"], [])
 
 

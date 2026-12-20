@@ -500,6 +500,7 @@ class TestTheSources:
             "compatibility", "vega-lite-starter", "autark-starter", "vega-lite-maps", "interaction-edges",
             "map-edits", "scenarios", "dashboards", "provenance", "vega-lite-views", "autark-views",
             "reuse-first", "data-sources", "package-contract", "fact-checking", "research-notes", "views",
+            "images",
         ))
         preamble = (BASE / "default_preamble.md").read_text(encoding="utf-8")
         assert sorted(re.findall(r"\{\{skill:([^{}]+)\}\}", preamble)) == ["compatibility", "node-control", "nodes"]

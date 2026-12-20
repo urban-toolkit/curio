@@ -8,13 +8,38 @@ export const PICTURE_GONE = "Picture no longer kept";
 export const PICTURES_GO =
   "Pictures go after 30 days, when this chat is cleared, or when this agent or the dataflow is removed.";
 
+/** The tool whose pictures are of an image a node made, drawn on the server. */
+export const OUTPUT_PICTURE_TOOL = "node.output.picture";
+
+/** Whether the picture of *part* was drawn on the server, not by the asker's tab. */
+function drawnOnTheServer(part: Pick<AgentPicturePart, "tool">): boolean {
+  return part.tool === OUTPUT_PICTURE_TOOL;
+}
+
+/** Which of the node's images a picture shows: the row of its output that
+ * names the file, and a video's time; nothing for a chart, a map or a raster. */
+function whichImage(part: Pick<AgentPicturePart, "row" | "at">): string {
+  const row = typeof part.row === "number" ? `, row ${part.row}` : "";
+  const at = typeof part.at === "number" ? ` at ${part.at} s` : "";
+  return `${row}${at}`;
+}
+
+/** The card's title: the node, and which of its images the picture shows. */
+export function pictureTitle(name: string, part: Pick<AgentPicturePart, "row" | "at">): string {
+  return `Looked at ${name}${whichImage(part)}`;
+}
+
 /** The line under the asker's own picture. */
-export function askersCaption(part: Pick<AgentPicturePart, "width" | "height">): string {
-  return `As your tab showed it, ${part.width} × ${part.height}. Only you see this picture.`;
+export function askersCaption(part: Pick<AgentPicturePart, "width" | "height" | "tool">): string {
+  const how = drawnOnTheServer(part) ? "As the server drew it" : "As your tab showed it";
+  return `${how}, ${part.width} × ${part.height}. Only you see this picture.`;
 }
 
 /** What another member of the dataflow reads in place of the picture. */
-export function othersCaption(name: string): string {
+export function othersCaption(name: string, part: Pick<AgentPicturePart, "tool"> = {}): string {
+  if (drawnOnTheServer(part)) {
+    return `The picture showed the node's output as ${name}'s canvas shows it, so only ${name} sees it.`;
+  }
   return `The picture showed ${name}'s view of their own results, so only ${name} sees it.`;
 }
 
@@ -26,13 +51,14 @@ type Shown =
   | { kind: "unread" };
 
 /**
- * A picture the turn saw of a chart or a map (view.picture), on a card of its
- * own, as the boards draw it: "Looked at" the view, then, in the asker's
- * chat, the picture as their tab drew it, read for them alone
- * (`readPicture`), with its size. Every other member of the dataflow reads
- * that the picture showed the asker's own results, which only the asker sees.
- * A picture no longer kept shows a dashed box that says so and when pictures
- * go.
+ * A picture the turn saw of a chart or a map (view.picture), or of an image a
+ * node made, drawn on the server (node.output.picture), on a card of its
+ * own, as the boards draw it: "Looked at" the view, or the node with the row
+ * and the time of its image, then, in the asker's chat, the picture, read for
+ * them alone (`readPicture`), with its size. Every other member of the
+ * dataflow reads that the picture showed what the asker sees, which only the
+ * asker sees. A picture no longer kept shows a dashed box that says so and
+ * when pictures go.
  */
 export const AgentPictureCard: React.FC<{
   part: AgentPicturePart;
@@ -90,10 +116,10 @@ export const AgentPictureCard: React.FC<{
           />
           <circle cx="7" cy="5" r="1.8" fill="currentColor" />
         </svg>
-        Looked at {name}
+        {pictureTitle(name, part)}
       </span>
       {theirs ? (
-        <span className={styles.caption}>{othersCaption(asker)}</span>
+        <span className={styles.caption}>{othersCaption(asker, part)}</span>
       ) : state.kind === "gone" ? (
         <>
           <div className={styles.gone}>{PICTURE_GONE}</div>
@@ -102,7 +128,15 @@ export const AgentPictureCard: React.FC<{
       ) : (
         <>
           {state.kind === "shown" ? (
-            <img className={styles.thumb} src={state.url} alt={`Picture of ${name} as your tab showed it`} />
+            <img
+              className={styles.thumb}
+              src={state.url}
+              alt={
+                drawnOnTheServer(part)
+                  ? `Picture of ${name}${whichImage(part)} as the server drew it`
+                  : `Picture of ${name} as your tab showed it`
+              }
+            />
           ) : state.kind === "reading" ? (
             <div className={styles.thumb} aria-hidden="true" />
           ) : null}

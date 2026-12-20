@@ -246,6 +246,88 @@ def test_a_value_that_is_no_table_is_refused(here):
     assert (status, body["error"]) == (404, "not-found")
 
 
+def _cells(row: dict, *names) -> dict:
+    return {name: row["cells"][name] for name in names}
+
+
+def test_rows_gives_how_many_match_and_the_first_at_their_positions(here):
+    """With ``rows``, a match gives the rows themselves, as an agent's
+    node.output.read reads them: how many match and at most that many of the
+    first, each with its position in the table and its cells; ``where`` and
+    ``values`` in the table's order, ``top`` in its rank. A name or a value
+    that reads as SQL is only a name or a value."""
+    art_id = _stored(_buildings())
+
+    status, body = _match(art_id, {"where": {"column": "height_m", "op": ">", "value": 200}, "rows": 2})
+    assert status == 200, body
+    assert (body["count"], [row["row"] for row in body["rows"]]) == (3, [0, 1])
+    assert _cells(body["rows"][0], "building_id", "name", "height_m", 'x"; DROP') == {
+        "building_id": 1142, "name": "Loop", "height_m": 250.0, 'x"; DROP': 1}
+    assert "notShown" not in body and "columnsElided" not in body
+
+    status, body = _match(art_id, {"top": {"column": "height_m", "n": 2, "order": "largest"}, "rows": 50})
+    assert (status, body["count"], [row["row"] for row in body["rows"]]) == (200, 2, [4, 0])
+    status, body = _match(art_id, {"field": "building_id", "values": [1142, 9999], "rows": 50})
+    assert (status, body["count"], [row["row"] for row in body["rows"]]) == (200, 2, [0, 4])
+    assert (body["missing"], body["missingCount"]) == ([9999], 1)
+
+    status, body = _match(art_id, {"where": {"column": "name", "op": "=", "value": "1 OR 1=1"}, "rows": 50})
+    assert (status, body["count"], [row["row"] for row in body["rows"]]) == (200, 1, [2])
+    assert body["rows"][0]["cells"]["height_m"] is None
+    status, body = _match(art_id, {"where": {"column": 'x"; DROP', "op": ">=", "value": 4}, "rows": 50})
+    assert (status, [row["row"] for row in body["rows"]]) == (200, [3, 4])
+
+
+def test_rows_cuts_a_long_text_and_answers_a_rows_first_sixty_columns(here):
+    import pandas as pd
+
+    from utk_curio.sandbox.reads import matches
+
+    wide = {"building_id": [1, 2], **{f"c{i}": ["t" * 300, "short"] for i in range(61)}}
+    art_id = _stored(pd.DataFrame(wide))
+
+    status, body = _match(art_id, {"field": "building_id", "values": [1, 2], "rows": 50})
+
+    assert status == 200, body
+    first = body["rows"][0]["cells"]
+    assert first["c0"] == "t" * matches.MAX_CELL_CHARS + matches.CUT
+    assert len(first) == matches.MAX_ROW_COLUMNS and "c59" not in first
+    assert body["columnsElided"] == 2 and body["rows"][1]["cells"]["c0"] == "short"
+
+
+def test_rows_is_a_whole_number_from_1_to_50(here):
+    art_id = _stored(_buildings())
+
+    for rows in (0, 51, True, "5", 2.5):
+        status, body = _match(art_id, {"where": {"column": "height_m", "op": ">", "value": 0}, "rows": rows})
+        assert (status, body["error"]) == (400, "bad-read"), rows
+
+
+def test_at_gives_the_one_row_at_a_position_whole_and_refuses_one_past_the_end(here):
+    """With ``at``, a match gives the row at that position, its cells whole,
+    and how many rows the table holds, as node.output.picture reads the file
+    a row names; a position past the end is refused with the count, and one
+    that is no whole number from 0 is refused."""
+    import pandas as pd
+
+    art_id = _stored(pd.DataFrame({"photo": ["a.jpg", "b.jpg", "c.jpg"], "note": ["n" * 300, "", "c"]}))
+
+    status, body = _match(art_id, {"at": 0})
+    assert status == 200, body
+    assert (body["count"], body["row"]) == (3, 0)
+    assert _cells(body, "photo", "note") == {"photo": "a.jpg", "note": "n" * 300}
+    status, body = _match(art_id, {"at": 2})
+    assert (status, body["row"], body["cells"]["photo"]) == (200, 2, "c.jpg")
+
+    status, body = _match(art_id, {"at": 3})
+    assert (status, body["error"], body["meta"]) == (400, "no-row", {"count": 3})
+    for at in (-1, "0", True, 1.5):
+        status, body = _match(art_id, {"at": at})
+        assert (status, body["error"]) == (400, "bad-read"), at
+    status, body = _match(art_id, {"at": 0, "where": {"column": "photo", "op": "=", "value": "a.jpg"}})
+    assert (status, body["error"]) == (400, "bad-read")
+
+
 @pytest.mark.parametrize("kept", ["in-the-store", "a-saved-output"])
 def test_a_match_is_read_in_a_child(read_children, monkeypatch, kept):
     """``/output-match`` of a table, stored or a dataflow's saved output,

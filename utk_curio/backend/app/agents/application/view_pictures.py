@@ -22,14 +22,15 @@ A picture a tab sent is kept for the asker alone
 (``repositories/view_pictures.py``): the turn's events, its chat and its
 ask carry the picture's id, never its bytes. The model gets it with the
 call's result (:func:`seen`, ``_RunConversation.show_picture``), and a turn
-sees at most ``pictures.MAX_PER_TURN``.
+sees at most ``pictures.MAX_PER_TURN``, ``node.output.picture``'s among them.
 
 A request that carries a picture and that the model's server refuses (a 400,
 413 or 422, ``providers.PicturesRefused``) is asked again, each result that
-carried a picture saying that none was sent, then the line a later turn's
-request holds for it, and the rest of the turn's pictures go so too
-(``_RunConversation.withhold_pictures``). The picture trial's answer stays as
-it was.
+carried a picture saying that none was sent
+(``_RunConversation.withhold_pictures``). From then on the turn's pictures
+are withheld (:func:`withhold`): each call of the tool, and of
+``node.output.picture``, answers at once that no picture can be sent in this
+turn, and no tab is asked. The picture trial's answer stays as it was.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
+from utk_curio.backend.app.agents.application import output_pictures as agents_output_pictures
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
@@ -55,6 +57,9 @@ from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 
 #: The tool that sees a picture of a chart or a map.
 TOOL = pictures.TOOL
+#: The tool that sees a picture of an image a node made, drawn on the
+#: server (``output_pictures.py``); its pictures count with this tool's.
+OUTPUT_TOOL = pictures.OUTPUT_TOOL
 #: The turn's event that asks a tab of the asker's for a picture:
 #: ``{requestId, nodeId, view, behavior, askedBy}``, its bytes never; the
 #: behavior is the one the node's template names, whose way the tab draws by.
@@ -66,11 +71,13 @@ READS_INSTEAD = ("node.read", "node.output.read")
 _LOOK_S = 0.25
 
 #: Where a turn's loop context keeps what this module decided and saw: the
-#: call's plan (:func:`ask`), the picture it saw (:func:`see`), and how many
-#: pictures the turn saw.
+#: call's plan (:func:`ask`), the picture it saw (:func:`see`), how many
+#: pictures the turn saw, and whether its pictures are withheld
+#: (:func:`withhold`).
 _PLAN = "picturePlan"
 _SEEN = "pictureSeen"
 _TAKEN = "picturesTaken"
+_WITHHELD = "picturesWithheld"
 
 
 @dataclass(frozen=True)
@@ -161,8 +168,13 @@ def ask(user_key: str, project_id: str, loop_ctx: dict, req: dict, config) -> Op
     (:data:`EVENT`), or None when no tab is asked. What the call does is
     kept on *loop_ctx* for :func:`see`: wait for the tab's answer, or answer
     at once, as for a model that takes no pictures, with no tab of the
-    asker's open, or past the turn's pictures. Only a granted call of the
-    tool asks."""
+    asker's open, past the turn's pictures, or once they are withheld. Only
+    a granted call of the tool asks. A granted call of
+    ``node.output.picture`` (:data:`OUTPUT_TOOL`) asks no tab: what it does
+    is decided here too, the picture trial among it (``output_pictures.ready``)."""
+    if req.get("tool") == OUTPUT_TOOL and OUTPUT_TOOL in (loop_ctx.get("granted") or ()):
+        agents_output_pictures.ready(user_key, project_id, loop_ctx, req, config)
+        return None
     if req.get("tool") != TOOL or TOOL not in (loop_ctx.get("granted") or ()):
         return None
     try:
@@ -186,11 +198,14 @@ def _answer(status: str, text: str) -> _Plan:
 
 
 def _plan(user_key: str, project_id: str, loop_ctx: dict, params: dict, config) -> _Plan:
-    """What the call with *params* does (:class:`_Plan`): the node it names
-    (or the node the attachment is on) must be a node of the dataflow whose
-    template declares a view; a model that takes no pictures gets the node as text; past the
-    turn's pictures, or with no tab of the asker's open, the call answers so;
-    else it waits for a tab's answer."""
+    """What the call with *params* does (:class:`_Plan`): once the turn's
+    pictures are withheld (:func:`withhold`), the call answers so; the node
+    it names (or the node the attachment is on) must be a node of the
+    dataflow whose template declares a view; a model that takes no pictures
+    gets the node as text; past the turn's pictures, or with no tab of the
+    asker's open, the call answers so; else it waits for a tab's answer."""
+    if loop_ctx.get(_WITHHELD):
+        return _answer("error", agents_tool_rounds.NotRun(_withheld(loop_ctx)))
     view = params.get("view")
     if view is not None and not isinstance(view, str):
         return _answer("refused", agents_tool_rounds.ParamRefusal(agent_text.message("view-picture.view-not-text")))
@@ -224,6 +239,14 @@ def _plan(user_key: str, project_id: str, loop_ctx: dict, params: dict, config) 
     return _Plan(node=node, waiting=waiting)
 
 
+def withhold(loop_ctx: dict) -> None:
+    """Withhold the turn's pictures from now on, the model's server having
+    refused a request that carried one (``_RunConversation.withhold_pictures``):
+    each call of the tool after answers at once that no picture can be sent
+    in this turn, with no tab asked and no card added (:func:`_plan`)."""
+    loop_ctx[_WITHHELD] = True
+
+
 def _a_tab_of_the_asker(project_id: str, loop_ctx: dict) -> bool:
     """Whether a tab of the asker's edits the dataflow in its room: one of
     their account's, and on the guest account one of their sign-in's."""
@@ -240,14 +263,30 @@ def _a_tab_of_the_asker(project_id: str, loop_ctx: dict) -> bool:
     return False
 
 
+def _reads_instead(loop_ctx: dict) -> str:
+    """The reads the run is granted that tell of a view without a picture,
+    as a call's text names them; empty when it is granted none."""
+    granted = loop_ctx.get("granted") or ()
+    return ", ".join(tool_id for tool_id in READS_INSTEAD if tool_id in granted)
+
+
 def _no_tab(loop_ctx: dict) -> str:
     """What a call says with no tab of the asker's open, naming the reads the
     run is granted that tell of the view without a picture."""
-    granted = loop_ctx.get("granted") or ()
-    instead = [tool_id for tool_id in READS_INSTEAD if tool_id in granted]
+    instead = _reads_instead(loop_ctx)
     if not instead:
         return agent_text.message("view-picture.no-tab")
-    return agent_text.message("view-picture.no-tab-read-instead", tools=", ".join(instead))
+    return agent_text.message("view-picture.no-tab-read-instead", tools=instead)
+
+
+def _withheld(loop_ctx: dict) -> str:
+    """What a call says once the turn's pictures are withheld (:func:`withhold`),
+    naming the reads the run is granted that tell of the view without a
+    picture."""
+    instead = _reads_instead(loop_ctx)
+    if not instead:
+        return agent_text.message("view-picture.withheld")
+    return agent_text.message("view-picture.withheld-read-instead", tools=instead)
 
 
 def see(user_key: str, project_id: str, loop_ctx: dict, minted: list) -> tuple[str, str]:
@@ -329,11 +368,9 @@ def _keep(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, answer: A
     })
     taken = agent_text.message("view-picture.taken", width=answer.width, height=answer.height)
     # What the result says instead once the turn's pictures are withheld
-    # (_RunConversation.withhold_pictures): that none was sent, then the line
-    # a later turn's request holds for it.
+    # (_RunConversation.withhold_pictures): that none was sent.
     not_sent = agent_text.message("view-picture.not-sent", width=answer.width, height=answer.height)
-    loop_ctx[_SEEN] = (pictures.view_key(waiting.node_id, waiting.view), Picture(answer.png), taken,
-                       f"{not_sent}\n{pictures.seen_line(waiting.node_id)}")
+    loop_ctx[_SEEN] = (pictures.view_key(waiting.node_id, waiting.view), Picture(answer.png), taken, not_sent)
     return "ok", taken
 
 
@@ -395,14 +432,16 @@ def _read_up_to(read: Callable[[int], bytes], limit: int) -> bytes:
     return b"".join(chunks)
 
 
-def picture_png(user_key: str, project_id: str, attachment_id: str, picture_id: str) -> bytes:
-    """The PNG of a picture a turn of *attachment_id*'s chat saw, for its
-    asker alone, as the request names them (``in_the_room.asker``): 404 for
-    a picture no longer kept, 403 for anyone else."""
+def picture_kept(user_key: str, project_id: str, attachment_id: str, picture_id: str) -> tuple[bytes, str]:
+    """The bytes and the media type of a picture a turn of *attachment_id*'s
+    chat saw, the PNG a tab drew or the JPEG the server drew
+    (``output_pictures``), for its asker alone, as the request names them
+    (``in_the_room.asker``): 404 for a picture no longer kept, 403 for
+    anyone else."""
     who = agents_room.asker()
     try:
-        return picture_store.read(user_key, project_id, picture_id, attachment_id=attachment_id,
-                                  account=(who.asked_by or {}).get("account"), sign_in=who.sign_in)
+        return picture_store.read_kept(user_key, project_id, picture_id, attachment_id=attachment_id,
+                                       account=(who.asked_by or {}).get("account"), sign_in=who.sign_in)
     except picture_store.NotKept:
         raise AgentServiceError("no such picture is kept", 404) from None
     except picture_store.NotYours:

@@ -836,8 +836,8 @@ def test_a_view_tools_first_result_on_a_view_hands_the_canvas_chat_its_skills(cl
     assert ran.status_code == 200, ran.get_data(as_text=True)
     of_heights, of_chart = _results(script, "node.output.read")
     assert of_heights.startswith("[tool result] node.output.read: ok") and "<skill_content" not in of_heights
-    on_the_chart = ["vega-lite-starter", "vega-lite-views"]
+    on_the_chart = ["vega-lite-starter", "vega-lite-maps", "vega-lite-views"]
     assert _message("skills.handed-with-a-view", node_id=repr("chart"), names=", ".join(on_the_chart)) in of_chart
-    assert [of_chart.count(f'<skill_content name="{name}">') for name in on_the_chart] == [1, 1]
+    assert [of_chart.count(f'<skill_content name="{name}">') for name in on_the_chart] == [1, 1, 1]
     assert '<skill_content name="autark-views">' not in of_chart
     assert _last_execution(client, flow)["skillsLoaded"] == on_the_chart

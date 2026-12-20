@@ -133,6 +133,35 @@ describe('ImageCardGrid', () => {
     expect(document.getElementById('imageBox_content_sv-1_0')).toBeInTheDocument();
   });
 
+  it("sends the viewer's sign-in only with Curio's media routes, never with another /api/ path a cell holds", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, blob: () => Promise.resolve(new Blob(['png'])) });
+    (global as any).fetch = fetchMock;
+    (global as any).URL.createObjectURL = jest.fn(() => 'blob:cell');
+    (global as any).URL.revokeObjectURL = jest.fn();
+    const cells = [
+      { overlay_url: '/api/datasets/data.curio.mapillary-sample/media/a.jpg?variant=thumb' },
+      { overlay_url: '/api/media/signed-token?variant=thumb' },
+      { overlay_url: '/api/discovery/sources/source.example.folder@1/thumbnails/0/files' },
+      { overlay_url: '/api/projects/p-1/attachments/a-1/pictures/x-1' },
+      { overlay_url: '/api/auth/me' },
+      { overlay_url: '/api/datasets/data.curio.mapillary-sample/media/a.jpg/link' },
+    ];
+
+    await act(async () => {
+      render(
+        <ImageCardGrid {...defaultProps} rows={cells} imageColumns={['overlay_url']} interacted={cells.map(() => '0')} />,
+      );
+    });
+
+    const signedIn = fetchMock.mock.calls
+      .filter(([, init]) => Boolean(init?.headers?.Authorization))
+      .map(([url]) => String(url).replace('http://backend.test', ''));
+    expect(signedIn.sort()).toEqual([
+      '/api/datasets/data.curio.mapillary-sample/media/a.jpg?variant=thumb',
+      '/api/media/signed-token?variant=thumb',
+    ]);
+  });
+
   it('draws a page of cards at a time', () => {
     const many = Array.from({ length: CARD_PAGE_SIZE + 3 }, (_, i) => ({
       image_url: `https://example.test/${i}.png`,
