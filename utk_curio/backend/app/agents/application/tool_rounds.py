@@ -586,6 +586,39 @@ def _with_the_views_skills(user_key: str, project_id: str, loop_ctx: dict, req: 
     return ParamRefusal(joined) if isinstance(text, ParamRefusal) else joined
 
 
+def _own_tool_result(
+    user_key: str, project_id: str, loop_ctx: dict, req: dict, minted: list,
+) -> tuple[str, str] | None:
+    """The ``(status, text)`` of a call of a tool the turn runs by an
+    executor of its own (:func:`_execute_tool_request`), or ``None`` for any
+    other tool, which the mint and read paths run."""
+    tool_id = req.get("tool", "")
+    params = req.get("params") or {}
+    if tool_id == agents_view_pictures.TOOL:
+        # A picture of a chart or a map, asked of a tab of the asker's
+        # before the call ran (view_pictures.ask), or the text a model
+        # that takes no pictures gets instead.
+        return agents_view_pictures.see(user_key, project_id, loop_ctx, minted)
+    if tool_id == agents_dataflow_tries.TOOL:
+        # Nodes run with other widget values as the asker, in a run of
+        # its own that keeps nothing, inside the turn (dataflow_tries).
+        return agents_dataflow_tries.run(user_key, project_id, loop_ctx, params)
+    if tool_id == agents_node_checks.TOOL:
+        # Checks run on what a node shows the asker, their answers
+        # kept on the turn for its report (node_checks).
+        return agents_node_checks.run(user_key, project_id, loop_ctx, params)
+    if tool_id == agents_view_pictures.OUTPUT_TOOL:
+        # A picture of an image a node made, drawn on the server, as
+        # view_pictures.ask readied it, or the file's details instead.
+        return agents_output_pictures.see(user_key, project_id, loop_ctx, minted)
+    if tool_id == agents_output_rows.TOOL and agents_output_rows.asks_rows(params):
+        # Rows of a node's output by a condition; a call that names
+        # none reads the output's summary, as the read tools do.
+        status, text = agents_output_rows.execute(user_key, project_id, loop_ctx, params)
+        return status, (ParamRefusal(text) if status == "refused" else text)
+    return None
+
+
 def _execute_tool_request(
     user_key: str, project_id: str, loop_ctx: dict, req: dict, tool_calls: list, minted: list,
     *, made_again: bool = False,
@@ -668,29 +701,10 @@ def _execute_tool_request(
                     text = ParamRefusal(text)
                 else:
                     _show_the_room_its_skills(project_id, loop_ctx)
-            elif tool_id == agents_view_pictures.TOOL:
-                # A picture of a chart or a map, asked of a tab of the asker's
-                # before the call ran (view_pictures.ask), or the text a model
-                # that takes no pictures gets instead.
-                status, text = agents_view_pictures.see(user_key, project_id, loop_ctx, minted)
-            elif tool_id == agents_dataflow_tries.TOOL:
-                # Nodes run with other widget values as the asker, in a run of
-                # its own that keeps nothing, inside the turn (dataflow_tries).
-                status, text = agents_dataflow_tries.run(user_key, project_id, loop_ctx, req.get("params") or {})
-            elif tool_id == agents_node_checks.TOOL:
-                # Checks run on what a node shows the asker, their answers
-                # kept on the turn for its report (node_checks).
-                status, text = agents_node_checks.run(user_key, project_id, loop_ctx, req.get("params") or {})
-            elif tool_id == agents_view_pictures.OUTPUT_TOOL:
-                # A picture of an image a node made, drawn on the server, as
-                # view_pictures.ask readied it, or the file's details instead.
-                status, text = agents_output_pictures.see(user_key, project_id, loop_ctx, minted)
-            elif tool_id == agents_output_rows.TOOL and agents_output_rows.asks_rows(req.get("params") or {}):
-                # Rows of a node's output by a condition; a call that names
-                # none reads the output's summary, as the read tools below.
-                status, text = agents_output_rows.execute(user_key, project_id, loop_ctx, req.get("params") or {})
-                if status == "refused":
-                    text = ParamRefusal(text)
+            elif (own := _own_tool_result(user_key, project_id, loop_ctx, req, minted)) is not None:
+                # A picture, a try, a check or rows by a condition, each run
+                # by its own executor (:func:`_own_tool_result`).
+                status, text = own
             elif contract.effect == "mutate":
                 # What its mint can change, read before it runs: one that
                 # raises answers with its failure only when none of it moved.
