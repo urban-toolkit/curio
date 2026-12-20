@@ -2,9 +2,9 @@
 
 A mutate tool that changes the dataflow lands as soon as its checks pass:
 ``dashboard.write``, ``node.content.write``, ``node.settings.write``,
-``node.create``, ``dataflow.plan.write`` and ``scenario.duplicate``, and the
-runtime's own writes of them (a delegated node's code, notes, a validated
-node's code). Each
+``node.create``, ``dataflow.plan.write``, ``scenario.duplicate`` and
+``view.select``, and the runtime's own writes of them (a delegated node's
+code, notes, a validated node's code). Each
 lands through the dataflow's doc (``dataflow_docs.write``), the agent the
 origin of its transaction, so every tab bound to the doc gets it at once and
 the history records it as the agent's (``collaboration/history.py``: "Node
@@ -41,6 +41,9 @@ writes:
   other node (``duplicates.undo``);
 * the dashboard's tiles get their pin, place and size back, as a new point,
   only while each holds what the agent wrote (``dashboard_writes.undo``);
+* a view gets back the agent's selection it held before, or none, as a new
+  point, only while it holds the one the agent wrote
+  (``view_selects.undo``);
 * settings get their old values back, as a new point, only while they hold
   what the agent set;
 * a plan puts back the dataflow as its first write found it
@@ -85,6 +88,7 @@ from utk_curio.backend.app.agents.application.proposals import apply as agents_a
 from utk_curio.backend.app.agents.application.proposals import dashboard_writes as agents_dashboard_writes
 from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
+from utk_curio.backend.app.agents.application.proposals import view_selects as agents_view_selects
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import node_settings
 from utk_curio.backend.app.agents.domain import widget_grammar
@@ -99,6 +103,7 @@ from utk_curio.common import shared_constants
 #: The kinds of change, by the tool that makes each.
 CONTENT, SETTINGS, NODE, PLAN, SCENARIO = "content", "settings", "node", "plan", "scenario"
 DASHBOARD = "dashboard"
+SELECTION = "selection"
 KIND_OF_TOOL = {
     "dashboard.write": DASHBOARD,
     "node.content.write": CONTENT,
@@ -106,6 +111,7 @@ KIND_OF_TOOL = {
     "node.create": NODE,
     "dataflow.plan.write": PLAN,
     "scenario.duplicate": SCENARIO,
+    "view.select": SELECTION,
 }
 #: The tools whose work lands as the agent's change, as
 #: ``src/contracts/agentChanges.json`` names them, which the review card reads
@@ -155,6 +161,8 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     for the model, the change's card)``: :data:`LANDED`, or ``refused`` with
     no card when nothing changed."""
     kind = KIND_OF_TOOL[proposal["tool"]]
+    if kind == SELECTION:
+        return _land_unheld(user_key, project_id, loop_ctx, spec, proposal, part, agents_view_selects.land)
     if kind == DASHBOARD:
         return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_dashboard_writes.land)
     if kind == CONTENT:
@@ -164,6 +172,15 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     lander = {NODE: agents_apply.land_node, PLAN: agents_plans._land_dataflow_plan,
               SCENARIO: agents_duplicates.land}[kind]
     return _land_played(user_key, project_id, loop_ctx, spec, proposal, part, lander)
+
+
+def _land_unheld(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict, lander):
+    """Land a selection in a view as the agent the change is by, at work in
+    the room (joined for the write, or the run's own), with no wait and no
+    lock: it changes no node's code or settings, which a person types in."""
+    who = agents_room.asker_of(loop_ctx)
+    with agents_room.at_work(user_key, project_id, loop_ctx.get("attachment_id"), spec=spec, who=who):
+        return lander(user_key, project_id, loop_ctx, spec, proposal, part)
 
 
 def _land_played(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict, lander):
@@ -441,7 +458,8 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
                     "typed": asks.typed}
     else:
         undo_kind = {DASHBOARD: agents_dashboard_writes.undo, CONTENT: _undo_content, NODE: _undo_node,
-                     SETTINGS: _undo_settings, SCENARIO: agents_duplicates.undo}[change["kind"]]
+                     SETTINGS: _undo_settings, SCENARIO: agents_duplicates.undo,
+                     SELECTION: agents_view_selects.undo}[change["kind"]]
         canvas = undo_kind(user_key, project_id, attachment_id, change, by, label)
     fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
     fresh_record = agents_spec_reads._record_or_404(fresh, attachment_id)

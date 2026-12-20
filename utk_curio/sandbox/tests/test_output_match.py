@@ -186,6 +186,7 @@ def test_a_column_is_found_by_its_name_alone(here):
                                    "where": {"column": 'x"; DROP TABLE t; --', "op": ">", "value": 3}})
     assert (status, body["error"]) == (400, "no-column")
     assert "'height_m'" in body["message"]
+    assert body["meta"] == {"column": 'x"; DROP TABLE t; --'}
     status, body = _match(art_id, {"field": "building_id", "where": {"column": 'x"; DROP', "op": ">", "value": 3}})
     assert (status, body["values"]) == (200, [1500, 1142])
 
@@ -211,6 +212,7 @@ def test_a_value_that_does_not_compare_is_refused(here):
 
     assert (status, body["error"]) == (400, "not-comparable")
     assert "'tall'" in body["message"]
+    assert body["meta"] == {"column": "height_m"}
 
 
 def test_a_key_column_of_another_kind_and_the_geometry_are_refused(here):
@@ -225,9 +227,9 @@ def test_a_key_column_of_another_kind_and_the_geometry_are_refused(here):
                                      geometry=[Point(0, 0), Point(1, 1)], crs="EPSG:4326"))
 
     status, body = _match(times, {"field": "at", "where": {"column": "v", "op": ">", "value": 0}})
-    assert (status, body["error"]) == (422, "key-not-comparable")
+    assert (status, body["error"], body["meta"]) == (422, "key-not-comparable", {"column": "at"})
     status, body = _match(parks, {"field": "park", "where": {"column": "geometry", "op": "=", "value": 1}})
-    assert (status, body["error"]) == (400, "not-comparable")
+    assert (status, body["error"], body["meta"]) == (400, "not-comparable", {"column": "geometry"})
     status, body = _match(parks, {"field": "park", "top": {"column": "area", "n": 1}})
     assert (status, body["values"]) == (200, ["p1"])
 

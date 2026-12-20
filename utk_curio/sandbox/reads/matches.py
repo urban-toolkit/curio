@@ -98,14 +98,15 @@ def _column(frame, name, what: str):
         raise _refused(400, "bad-read", f"a match names its {what} by its name")
     at = [index for index, label in enumerate(frame.columns) if isinstance(label, str) and label == name]
     if not at:
-        raise _refused(400, "no-column", f"This output has no column {_shown(name)}. {_columns_of(frame)}")
+        raise _refused(400, "no-column", f"This output has no column {_shown(name)}. {_columns_of(frame)}",
+                       {"column": name})
     if len(at) > 1:
         raise _refused(422, "two-columns", f"This output has {len(at)} columns named {_shown(name)}, so a "
-                                           "selection cannot tell which one to read.")
+                                           "selection cannot tell which one to read.", {"column": name})
     series = frame.iloc[:, at[0]]
     if _is_geometry(series):
         raise _refused(400, "not-comparable", f"{_shown(name)} is the output's geometry, which a selection "
-                                              "cannot compare.")
+                                              "cannot compare.", {"column": name})
     return series
 
 
@@ -119,7 +120,7 @@ def _arrow(series, name):
         array = pa.array(series, from_pandas=True)
     except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError):
         raise _refused(422, "not-comparable", f"The column {_shown(name)} holds values of more than one kind, "
-                                              "which a selection cannot compare.") from None
+                                              "which a selection cannot compare.", {"column": name}) from None
     if pa.types.is_dictionary(array.type):
         array = array.cast(array.type.value_type)
     return array
@@ -199,9 +200,10 @@ def _compared(value, kind: str, name):
         if isinstance(value, str):
             return value
     else:
-        raise _refused(400, "not-comparable", f"The column {_shown(name)} holds values a selection cannot compare.")
+        raise _refused(400, "not-comparable", f"The column {_shown(name)} holds values a selection cannot compare.",
+                       {"column": name})
     raise _refused(400, "not-comparable", f"{_shown(value)} does not compare with {_shown(name)}, a column of "
-                                          f"{_KIND_WORDS[kind]}.")
+                                          f"{_KIND_WORDS[kind]}.", {"column": name})
 
 
 def _key_value(value, kind: str):
@@ -224,7 +226,7 @@ def _key(frame, name):
     if kind not in ("number", "text", "empty") or _is_decimal(array.type):
         words = _KIND_WORDS.get(kind, "values of another kind")
         raise _refused(422, "key-not-comparable", f"The key column {_shown(name)} holds {words}; a selection "
-                                                  "names rows by numbers or texts.")
+                                                  "names rows by numbers or texts.", {"column": name})
     return array, kind
 
 
@@ -249,7 +251,8 @@ def _keys(rows, name) -> list:
         value = row[0]
         if isinstance(value, str) and len(value) > MAX_KEY_CHARS:
             raise _refused(422, "key-too-long", f"A value of the key column {_shown(name)} is longer than "
-                                                f"{MAX_KEY_CHARS} characters, which a selection cannot hold.")
+                                                f"{MAX_KEY_CHARS} characters, which a selection cannot hold.",
+                           {"column": name})
         seen_as = (isinstance(value, str), value)
         if seen_as not in seen:
             seen.add(seen_as)
@@ -324,7 +327,8 @@ def _top(con, frame, field, top):
     ranked = _arrow(_column(frame, column, "column"), column)
     kind = _kind(ranked.type)
     if kind is None:
-        raise _refused(400, "not-comparable", f"The column {_shown(column)} holds values a selection cannot rank.")
+        raise _refused(400, "not-comparable", f"The column {_shown(column)} holds values a selection cannot rank.",
+                       {"column": column})
     if key_kind == "empty" or kind == "empty":
         return {"field": field, "values": [], "rows": 0}
     con.register("t", pa.table({"k": keys, "c": ranked, "p": pa.array(range(len(frame)), pa.int64())}))
@@ -371,7 +375,7 @@ def _fetch(con, sql, params, name):
         return con.execute(sql, params).fetchall()
     except (duckdb.ConversionException, duckdb.BinderException, duckdb.InvalidInputException) as exc:
         raise _refused(400, "not-comparable", f"A value does not compare with {_shown(name)}: "
-                                              f"{str(exc).splitlines()[0][:200]}") from None
+                                              f"{str(exc).splitlines()[0][:200]}", {"column": name}) from None
 
 
 def matched(value, options, folder) -> dict:

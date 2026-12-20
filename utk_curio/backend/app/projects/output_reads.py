@@ -184,3 +184,42 @@ def first_rows(read: OutputRead, max_rows: int, max_bytes: int, *, account: Opti
     except ValueError:
         return None
     return body if isinstance(body, dict) else None
+
+
+class MatchRefused(Exception):
+    """The sandbox's refusal of a match (:func:`output_match`): its HTTP
+    status, its code, its words and its ``meta`` (the column it names, the
+    count past the cap)."""
+
+    def __init__(self, status: int, code, words: str, meta=None):
+        super().__init__(words)
+        self.status = status
+        self.code = code
+        self.meta = meta if isinstance(meta, dict) else {}
+
+
+def output_match(read: OutputRead, match: dict, *, account: Optional[str]) -> dict:
+    """The key values of the rows of the stored table *read* names that
+    *match* names (``field`` and one of ``where``, ``top`` and ``values``),
+    read for *account* (:func:`reader_account`), as the sandbox's
+    ``/output-match`` finds them (``sandbox/reads/matches.py``):
+    ``{field, values, rows}``, with ``missing`` and ``missingCount`` for a
+    list of values. Raises :class:`MatchRefused` with the sandbox's words
+    when it refuses."""
+    from utk_curio.backend.app.api.routes import SANDBOX_GET_TIMEOUT
+
+    params = {"fileName": read.file_name, "sessionId": read.session}
+    if read.saved_path:
+        params["savedPath"] = read.saved_path
+    response = sandbox_request(
+        "post", "/output-match", label="/output-match", timeout=SANDBOX_GET_TIMEOUT, params=params,
+        json={"match": match}, account=account, owners=read.owners,
+    )
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if response.ok and isinstance(body, dict):
+        return body
+    said = body if isinstance(body, dict) else {}
+    raise MatchRefused(response.status_code, said.get("error"), str(said.get("message") or ""), said.get("meta"))
