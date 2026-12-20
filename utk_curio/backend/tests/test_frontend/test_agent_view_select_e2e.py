@@ -293,7 +293,9 @@ def wait_for_lit(page, node_id: str, ids: list[int], expected: list[int], what: 
     assert now == sorted(expected), f"{what}: {node_id} lights {now!r}, not {sorted(expected)!r}"
 
 
-#: Keeps every change of the tag's ids in this tab, from now on.
+#: Keeps every change of the tag's ids in this tab, from now on: it reads the
+#: tag now, then every 50 ms, and keeps its read on the page
+#: (``__curio_tag_read``), which tag_changes calls before it takes the record.
 _WATCH_TAG_JS = r"""([nodeId, name]) => {
     window.__curio_tag_changes = [];
     let last;
@@ -305,6 +307,7 @@ _WATCH_TAG_JS = r"""([nodeId, name]) => {
         if (ids !== last) { window.__curio_tag_changes.push(ids); last = ids; }
     };
     read();
+    window.__curio_tag_read = read;
     clearInterval(window.__curio_tag_watch);
     window.__curio_tag_watch = setInterval(read, 50);
 }"""
@@ -344,8 +347,16 @@ def watch_tag(*pages) -> None:
 
 
 def tag_changes(page) -> list[str | None]:
-    """The tag's ids in *page* since watch_tag, each change once, as ids_text writes them."""
-    return page.evaluate("() => window.__curio_tag_changes")
+    """The tag's ids in *page* since watch_tag, each change once, as ids_text writes them.
+
+    The watcher reads the tag once more first, so the record ends with the tag
+    as it is now. Its timer reads only every 50 ms, and wait_for_tag reads the
+    tag directly: a change that wait has just seen could still be missing from
+    the record (#1796's run 50678202052, Bob's tab after the Undo).
+    """
+    return page.evaluate(
+        "() => { if (window.__curio_tag_read) window.__curio_tag_read(); return window.__curio_tag_changes; }"
+    )
 
 
 def ids_text(ids: list[int]) -> str:
