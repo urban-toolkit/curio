@@ -94,7 +94,7 @@ def test_each_change_tool_says_it_lands_at_once_and_the_user_can_undo_it():
     from utk_curio.backend.app.agents.application import editors
     from utk_curio.backend.app.agents.application import tools
 
-    for tool_id in ("node.content.write", "node.settings.write", "node.create", "dataflow.plan.write"):
+    for tool_id in ("node.content.write", "node.settings.write", "node.create", "dataflow.plan.write", "view.select"):
         assert tool_id not in editors.ACCOUNT_INSTALL_TOOLS
         text = tools.tool_text(tool_id)
         for told in (text.description, text.native_description or ""):
@@ -481,9 +481,9 @@ def test_a_spec_is_kept_as_it_is_and_a_templates_widgets_set_in_a_plan_or_a_node
 _PROPOSES = re.compile(r"\bpropos(?:e|es|ing)\b", re.IGNORECASE)
 #: What a change lands in the dataflow, a word of its tool's id among them:
 #: a note, a node, a plan, its code or content, its settings, a connection,
-#: a scenario, the dashboard.
-_LANDS = re.compile(r"^(?:notes?|nodes?|plans?|content|code|settings?|connections?|edges?|scenarios?|dashboards?)$",
-                    re.IGNORECASE)
+#: a scenario, the dashboard, a selection in a view.
+_LANDS = re.compile(r"^(?:notes?|nodes?|plans?|content|code|settings?|connections?|edges?|scenarios?|dashboards?|"
+                    r"views?|selections?)$", re.IGNORECASE)
 #: What is still proposed: an install, a download, a package or its draft, a
 #: word of each install tool's id among them, and the dataset candidates a
 #: person picks from.

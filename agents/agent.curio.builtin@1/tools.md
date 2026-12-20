@@ -262,6 +262,19 @@ Try the dashboard's controls as a visitor of its page does: run the dataflow wit
 
 Read what one node made, as the canvas of the person you work for shows it: their own last result, else the dataflow's saved output. A chart's or a map's output is the data it was given; read its spec with node.read. Params: {"nodeId": "..."} (defaults to the node this agent is attached to). Returns source ("own" for their own last run, "saved" for the dataflow's saved output) and output: its kind, its columns and their types (at most 60), its row count, its coordinate system and its first rows, with saved keys taken out. A node only a browser runs, such as a map that loads its own data, reports status "browser-only"; a node with no output yet, "no-output"; an output whose first rows are too large to read, "too-large". Never guess what an output holds beyond what this returns.
 
+## view.select
+
+Select rows in a chart or a map for everyone in the dataflow, by the view's own key field: a Vega-Lite point selection's fields, an Autark view's selectFields. Params: {"nodeId": "...", "view": "<Autark view id>", "layer": "<map layer>"} with exactly one of "values": [<key value>, ...], "where": {"column": "...", "op": "=", "value": <value>} (op one of =, !=, <, <=, >, >=, in), "top": {"column": "...", "n": <n>, "order": "largest"} and "clear": true, which takes the agent's selection off. where and top read the user's own results when the dataflow's owner can read every dataset they read, else its saved output; values must be values that data holds; at most {{selections.id_cap}}. A view whose data only a browser holds takes values alone, from the owner's agent. Returns which data it read, why, and how many the user's view shows. The change lands at once, and the user can undo it from the chat.
+
+### Parameters
+
+- view: The id of the Autark view to select in, for a node of several views.
+- layer: The map's layer to select in, by its title or its table, when more than one takes a selection.
+- values: The key values to select, each as JSON, as the view's key field holds them.
+- where: One condition on a column of the view's data: column, op and value; for in, a list of values.
+- top: The n rows with the largest or the smallest values of a column: column, n and order.
+- clear: true takes the agent's selection off the view.
+
 ## skill.read
 
 Load the full instructions of one of this run's skills, listed in available_skills, before a task its description matches. Params: {"name": "<skill name>"}. Add "path": "<file path>" for one of the files its instructions name. A skill already in this conversation is not loaded again.

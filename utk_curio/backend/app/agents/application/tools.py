@@ -505,6 +505,31 @@ REGISTRY: dict[str, ToolContract] = {
         label="Read a node's output",
         parameter_schema=lambda say: _object({"nodeId": _node_id(say)}),
     ),
+    # Consumer: the View Analyst. Rows of a chart or a map selected for
+    # everyone in the dataflow, as the agent's change (``proposals/view_selects.py``).
+    "view.select": ToolContract(
+        id="view.select",
+        contract_version="1",
+        effect="mutate",
+        label="Select in a chart or map",
+        parameter_schema=lambda say: _object({
+            "nodeId": _node_id(say),
+            "view": _text(say("view")),
+            "layer": _text(say("layer")),
+            "values": {"type": "array", "items": _json_value(), "description": say("values")},
+            "where": {**_object({
+                "column": {"type": "string"},
+                "op": {"type": "string", "enum": ["=", "!=", "<", "<=", ">", ">=", "in"]},
+                "value": _json_value(),
+            }, "column", "op", "value"), "description": say("where")},
+            "top": {**_object({
+                "column": {"type": "string"},
+                "n": {"type": "integer"},
+                "order": {"type": "string", "enum": ["largest", "smallest"]},
+            }, "column", "n"), "description": say("top")},
+            "clear": {"type": "boolean", "description": say("clear")},
+        }),
+    ),
     "node.content.write": ToolContract(
         id="node.content.write",
         contract_version="1",

@@ -1982,6 +1982,7 @@ SAVED_REVIEWS = {
     "dataflow.plan.write": {"plan": {"goal": "replace the loader", "removeNodes": ["load"], "edges": [],
                                      "nodes": [{"ref": "a", "nodeType": CA, "title": "API Fetch"}]}},
     "scenario.duplicate": {"scenario": "Scenario 1"},
+    "view.select": {"nodeId": "sum", "view": "*", "entry": {"field": "id", "values": [1]}},
 }
 
 
