@@ -38,5 +38,9 @@
   "agent.curio.generated-content-evaluator@1 chat": 39300,
   "agent.curio.generated-content-evaluator@1 chat, native tools": 35800,
   "agent.curio.generated-content-evaluator@1 chat, native tool definitions": 6000,
-  "agent.curio.generated-content-evaluator@1 content.quality.evaluate": 24300
+  "agent.curio.generated-content-evaluator@1 content.quality.evaluate": 24300,
+  "agent.curio.view-analyst@1 chat": 41600,
+  "agent.curio.view-analyst@1 chat, native tools": 34400,
+  "agent.curio.view-analyst@1 chat, native tool definitions": 11600,
+  "agent.curio.view-analyst@1 view.analyze": 67600
 }

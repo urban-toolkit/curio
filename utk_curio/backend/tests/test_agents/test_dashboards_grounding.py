@@ -97,7 +97,10 @@ class TestTheDashboardsPage:
         cards = [m for m in builtin.list_builtin_manifests() if m.catalog.listed]
         listing = [m.agent_id for m in cards if SKILL in skill_runs.for_chat(
             KEY, PID, m, {"dataflow": {"nodes": []}}, {"kind": "canvas"}, preamble, []).names]
-        assert listing == ["agent.curio.researcher", "agent.curio.node-builder", "agent.curio.dataflow-builder"]
+        assert listing == [
+            "agent.curio.researcher", "agent.curio.node-builder", "agent.curio.dataflow-builder",
+            "agent.curio.view-analyst",
+        ]
         spec = {"dataflow": {"nodes": [_tile(MAP)], "edges": []}}
         for coord, capability, inputs, refused in (
             ("agent.curio.dataflow-planner@1", "workflow.plan.create", {}, None),

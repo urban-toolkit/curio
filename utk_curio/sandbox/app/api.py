@@ -1319,6 +1319,66 @@ def get_raster():
     return _streamed(result, reads.RASTER_FILE, mimetype='image/tiff', headers=headers)
 
 
+@app.route('/output-match', methods=['POST'])
+@require_sandbox_token
+@holds_duckdb
+def output_match():
+    """The key values of the rows of a stored table a selection names, as
+    JSON: those one condition on a column holds, those of the n rows with
+    the largest or the smallest values of a column, or those of a list the
+    key column holds, with how many rows hold them (``reads/matches.py``).
+    The stored output is named as ``/raster`` names its raster, and the
+    body's ``match`` says which rows.
+
+    The read ``output.match`` finds them (``sandbox/reads``): in a process
+    of its own when this sandbox's isolation is on, several at once, else in
+    this process. A refusal is answered with its status, code and words.
+    """
+    import traceback as _tb
+
+    from utk_curio.sandbox import reads
+
+    art_id = request.args.get('fileName')
+    if not art_id:
+        abort(400, "fileName is required")
+    body = request.get_json(silent=True)
+    match = body.get('match') if isinstance(body, dict) else None
+    if not isinstance(match, dict):
+        abort(400, "match is required")
+    session_id = _read_session()
+    try:
+        result = _read(
+            "output.match",
+            [reads.artifact(art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None)],
+            match,
+            _read_isolation(),
+        )
+    except reads.ReadRefused as refused:
+        return jsonify({
+            'error': refused.code,
+            'message': str(refused),
+            'meta': refused.meta,
+            'fileName': art_id,
+        }), refused.status
+    except KeyError:
+        return jsonify({
+            'error': 'not-found',
+            'message': f'no stored output {art_id}',
+            'fileName': art_id,
+        }), 404
+    except reads.ReadStopped as stopped:
+        return _read_stopped(stopped, '/output-match', art_id)
+    except Exception as e:
+        print(f"[sandbox /output-match] failed  fileName={art_id}\n"
+              f"{_tb.format_exc()}", file=sys.__stderr__, flush=True)
+        return jsonify({
+            'error': type(e).__name__,
+            'message': str(e),
+            'fileName': art_id,
+        }), 500
+    return _streamed(result, reads.MATCH_FILE, mimetype=app.json.mimetype)
+
+
 @app.route('/output-file', methods=['GET'])
 @require_sandbox_token
 @holds_duckdb

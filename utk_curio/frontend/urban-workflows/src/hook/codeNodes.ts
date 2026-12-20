@@ -77,6 +77,8 @@ export type CreateCodeNodeOptions = {
     copiedFrom?: string[];
     // #662: the node's selection tags and the ids they hold (metadata.selections).
     selections?: SelectionTag[];
+    // The agents' selections, an entry by view (metadata.sharedSelections).
+    sharedSelections?: Record<string, unknown>;
     // #407: a node whose saved output a project load restored mounts as having
     // run: the output it shows, and the source that produced it.
     output?: { code: string; content: string };
@@ -200,6 +202,11 @@ export function nodeMetaFromTrill(saved: any, fallbackPosition: () => { x: numbe
     if (node.metadata != undefined && Array.isArray(node.metadata.selections))
         nodeMeta.selections = normalizeSelections(node.metadata.selections);
 
+    // And the agents' selections, an entry by view, as the dataflow holds them.
+    if (node.metadata != undefined && node.metadata.sharedSelections != undefined
+        && typeof node.metadata.sharedSelections === "object" && !Array.isArray(node.metadata.sharedSelections))
+        nodeMeta.sharedSelections = node.metadata.sharedSelections;
+
     // The node's one name, its title.
     const savedTitle = savedNodeTitle(node);
     if (savedTitle)
@@ -281,6 +288,7 @@ export function buildCodeNode(nodeType: string, options: CreateCodeNodeOptions, 
         widgets = undefined,
         copiedFrom = undefined,
         selections = undefined,
+        sharedSelections = undefined,
         output = undefined,
         executedCode = undefined,
     } = options;
@@ -333,6 +341,7 @@ export function buildCodeNode(nodeType: string, options: CreateCodeNodeOptions, 
             widgets,
             copiedFrom,
             selections,
+            sharedSelections,
             saveOutputDataset:
                 saveOutputDataset !== undefined
                     ? saveOutputDataset

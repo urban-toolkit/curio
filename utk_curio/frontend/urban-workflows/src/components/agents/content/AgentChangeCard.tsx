@@ -49,7 +49,9 @@ function askedAbout(answer: unknown): AgentPlanTypedNode[] | null {
  * A node's code or new node shows, each on one line, its source and its
  * check, Verification holding every round and its code, then its code's
  * first lines with Show all. A settings change shows each setting in its
- * node's words. A new node's kind and id are run details.
+ * node's words. A new node's kind and id are run details. A view's
+ * selection, "Selected 20 buildings in Building heights", shows its lines:
+ * the values it picked and the source it picked them from, and why.
  *
  * A plan's card, "Plan: 3 nodes, 2 connections", lists its nodes, one row
  * each with its state, its Solve while it can run and its Run once built
@@ -251,7 +253,7 @@ export const AgentChangeCard: React.FC<{
         </>
       ) : (
         <>
-          {part.source ? <SourceLine source={part.source} /> : null}
+          {part.source && typeof part.source === "object" ? <SourceLine source={part.source} /> : null}
           {lines.map((line, i) => (
             <div key={`line-${i}`} className={styles.meta}>
               {line}

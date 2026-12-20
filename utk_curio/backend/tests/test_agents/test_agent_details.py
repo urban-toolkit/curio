@@ -55,6 +55,10 @@ _TOOLS = {
         "Read a node", "Read a node's last run", "Read the dataflow", "See a chart or map",
         "Try other values",
     ],
+    "agent.curio.view-analyst": [
+        "Read the dataflow", "Read a node", "Read a node's last run", "Read a node's output", "See a chart or map",
+        "Read the dashboard", "Try the dashboard's controls", "Select in a chart or map", "Change the dashboard",
+    ],
 }
 
 #: Each card's modes as the docs' agents table words them: the label, its
@@ -89,6 +93,8 @@ _MODES = {
         ("Check generated node content against its goal", ["content.quality.evaluate"],
          "prompts/evaluate_generated_content_prompt.md", ["Node Builder", "Dataflow Builder"]),
     ],
+    # Nothing asks the View Analyst for anything either: it only chats.
+    "agent.curio.view-analyst": [],
 }
 
 #: When each card's prompt files run: the preamble on every call, the
@@ -121,6 +127,10 @@ _PROMPT_RUNS = {
         ("prompts/default_preamble.md", ["every call"]),
         ("prompts/evaluator_instruction.md", ["a message you type"]),
         ("prompts/evaluate_generated_content_prompt.md", ["Check generated node content against its goal"]),
+    ],
+    "agent.curio.view-analyst": [
+        ("prompts/default_preamble.md", ["every call"]),
+        ("prompts/view_analyst_instruction.md", ["a message you type"]),
     ],
 }
 

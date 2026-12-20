@@ -21,6 +21,7 @@ import {
 export type PlanDisplay = { tool: string; plan?: AgentProposalPart["plan"] };
 import { tryGetNodeDescriptor } from "../../../../registry/nodeRegistry";
 import nodeSettings from "../../../../contracts/nodeSettings.json";
+import { NODE_VIEW, selectionNoun } from "../../../../utils/references/agentSelections";
 
 /** dev/114 (DEC-072): the Source block's kind headline — how the runtime
  * grounded what the agent's code opens or fetches. */
@@ -250,15 +251,24 @@ function article(word: string): string {
  * node its header names (*nodeName*, null when the node is not on the canvas):
  * "Replaced the code of CPL branches", "Changed the settings of Pools",
  * "Added a Python Computation node", "Added CPL branches, a Data Loading
- * node", "Plan: 3 nodes, 2 connections". Without its node, a code or a
- * settings change says the change's own summary, which the agents read too. */
+ * node", "Plan: 3 nodes, 2 connections", "Selected 20 buildings in Building
+ * heights" (an Autark node's view after its node, "Selected 12 buildings in
+ * Loop map, view city"), "Cleared the selection in Building heights" (a
+ * selection taken off, which selects none). Without its node, a code, a
+ * settings or a selection change says the change's own summary, which the
+ * agents read too. */
 export function changeTitle(
-  part: PlanDisplay & { kind: string; summary: string; nodeType?: string },
+  part: PlanDisplay & { kind: string; summary: string; nodeType?: string; view?: string; field?: string; count?: number },
   nodeName: string | null,
 ): string {
   if (part.kind === "plan" && part.plan) return planTitle(part);
   if (part.kind === "content" && nodeName) return `Replaced the code of ${nodeName}`;
   if (part.kind === "settings" && nodeName) return `Changed the settings of ${nodeName}`;
+  if (part.kind === "selection" && nodeName && typeof part.field === "string" && typeof part.count === "number") {
+    const where = part.view && part.view !== NODE_VIEW ? `${nodeName}, view ${part.view}` : nodeName;
+    if (part.count === 0) return `Cleared the selection in ${where}`;
+    return `Selected ${part.count} ${selectionNoun(part.field, part.count)} in ${where}`;
+  }
   if (part.kind === "node") {
     const label = part.nodeType ? tryGetNodeDescriptor(part.nodeType)?.label : undefined;
     if (label) {

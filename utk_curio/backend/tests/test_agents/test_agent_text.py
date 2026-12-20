@@ -139,7 +139,7 @@ def test_the_backend_renders_every_page_and_prompt_when_it_starts(tmp_curio, mon
     rendered = agent_text.rendered()
     on_disk = sorted(path.resolve() for path in AGENTS.rglob("*.md") if path != BASE / "README.md")
     skill_files = sorted(path.resolve() for path in SKILLS.glob("*/SKILL.md"))
-    assert len(skill_files) == 22, skill_files
+    assert len(skill_files) == 23, skill_files
     assert sorted(path.resolve() for path in rendered) == sorted(on_disk + skill_files)
     for file, text in rendered.items():
         assert text and "{{" not in text, file
@@ -167,7 +167,7 @@ def test_every_folder_of_skills_holds_a_skill_and_no_page_sits_outside_one():
     from utk_curio.backend.app.agents.domain import skills
 
     folders = sorted(path for path in SKILLS.iterdir() if path.is_dir() and not path.name.startswith("."))
-    assert len(folders) == 22, folders
+    assert len(folders) == 23, folders
     for folder in folders:
         assert (folder / skills.SKILL_FILE).is_file(), f"skills/{folder.name}/ holds no {skills.SKILL_FILE}"
         skill = skills.parse(folder)
@@ -403,7 +403,7 @@ def test_the_base_entry_is_no_agent_and_no_list_shows_it(tmp_curio):
     name, coord = raw["name"], BASE.name
 
     roster = builtin.list_builtin_manifests()
-    assert len(roster) == 7 and BASE_ID not in {m.agent_id for m in roster}
+    assert len(roster) == 8 and BASE_ID not in {m.agent_id for m in roster}
     assert builtin.get_builtin_manifest(coord) is None
     assert builtin.builtin_coord(BASE_ID) is None
     assert builtin.manifest_dict(coord) is None

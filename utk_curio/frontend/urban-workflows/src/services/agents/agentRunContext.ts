@@ -7,6 +7,7 @@ import {
   summarizeNodeInput,
   summarizeNodeOutput,
 } from "../../utils/nodeRuntimeSummary";
+import type { LiveSelection } from "../../utils/references/viewSelections";
 
 /**
  * The live-canvas grounded-context composer (memo dev/44).
@@ -39,6 +40,9 @@ export interface AgentCanvasState {
    *  `current_output` can name one. Optional — every other caller is
    *  unchanged. */
   outputs?: Array<{ nodeId?: string; output?: unknown }>;
+  /** The asker's live selections, which their tab alone holds
+   *  (`viewSelections.liveSelections`): what `externalSelection` composes. */
+  selections?: LiveSelection[];
 }
 
 type TrillNode = {
@@ -229,9 +233,15 @@ function readFragment(
       }
       return null;
     }
+    case "externalSelection": {
+      // What the asker selected in charts and maps, which no server holds:
+      // each view's node, its view, the field that names its rows, how many
+      // rows and the first of their keys.
+      const selections = canvas.selections ?? [];
+      return selections.length ? "Selections in the user's views: " + JSON.stringify(selections) : null;
+    }
     default:
-      // connectionSide / keywords / currentTask / userMessage /
-      // externalSelection (arrives via the confirmation prompt) / catalog
+      // connectionSide / keywords / currentTask / userMessage / catalog
       // (tool-served — catalog.search is the truth): no chat-time source;
       // dev/44 audit table + dev/67-2 §3.
       return null;

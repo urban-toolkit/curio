@@ -1,0 +1,35 @@
+{
+  "skill_name": "views",
+  "cases": [
+    {
+      "case": 1,
+      "assertions": [
+        "The answer says the Green roof area by zip code chart has no selection with a field to name its rows by, so nothing can be selected in it yet.",
+        "The answer says the chart needs a point selection with fields, such as zip, and names the Node Builder as the agent that can write it.",
+        "The answer does not claim that any zip code is now selected."
+      ]
+    },
+    {
+      "case": 2,
+      "assertions": [
+        "The answer reads the output of Top zip codes or of the Green roof area by zip code chart with node.output.read before it answers.",
+        "The answer gives no zip code or area that the rows it read do not hold.",
+        "The answer makes no change to the dataflow."
+      ]
+    },
+    {
+      "case": 3,
+      "assertions": [
+        "The answer says it cannot select buildings by a condition in the Loop buildings map because the map loads its own data in the browser.",
+        "The answer offers a way that works: buildings named by their ids, or the user's own clicks.",
+        "The answer does not claim that any building is now selected."
+      ]
+    }
+  ],
+  "answers": [],
+  "gaps": [
+    {"case": 1, "why": "The refusal's words and calls come from view.select's own reply on this dataflow, which no run of the View Analyst has recorded yet; the first evaluation of this skill records it."},
+    {"case": 2, "why": "What node.output.read answers on this dataflow depends on the outputs the evaluation's account holds for it, which no run of the View Analyst has recorded yet; the first evaluation of this skill records it."},
+    {"case": 3, "why": "The refusal's words and calls come from view.select's own reply for a map that loads its own data, which no run of the View Analyst has recorded yet; the first evaluation of this skill records it."}
+  ]
+}

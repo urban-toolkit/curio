@@ -76,10 +76,11 @@ _CLIENTS = 2 ** 53
 #: The deepest a value may nest: arrays and objects within one another.
 VALUE_DEPTH = 100
 #: The deepest a struct may lie in the doc's shared types, a root type
-#: counted as one: the layout puts a node in a root map, its code, metadata
-#: and widgets in the node, a widget in the widgets and its fields in the
-#: widget, a text's characters in the text, a few deep (the shipped
-#: dataflows' items four deep at most).
+#: counted as one: the layout puts a node in a root map, its code, metadata,
+#: widgets and agents' selections in the node, a widget in the widgets and
+#: its fields in the widget, an agent's selection in the selections as one
+#: text however many values it holds, a text's characters in the text, a few
+#: deep (the shipped dataflows' items four deep at most).
 TYPE_DEPTH = 16
 #: The id a :class:`Shape` names a root type by, as the type a struct is in.
 _ROOT = (-1, -1)

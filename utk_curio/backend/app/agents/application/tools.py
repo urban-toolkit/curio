@@ -41,6 +41,9 @@ from types import MappingProxyType
 from typing import Iterable
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
+from utk_curio.backend.app.agents.application import dashboard_reads
+from utk_curio.backend.app.agents.application import dashboard_tries
+from utk_curio.backend.app.agents.application import node_outputs
 from utk_curio.backend.app.agents.application.turns import examples as worked_examples
 from utk_curio.backend.app.agents.domain import (
     agent_text,
@@ -61,6 +64,7 @@ from utk_curio.backend.app.agents.domain.manifest import ToolRequirement
 from utk_curio.backend.app.agents.domain import dashboards
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import skills as skill_format
+from utk_curio.backend.app.collaboration import shared_selections
 from utk_curio.backend.app.common import service_checks
 from utk_curio.backend.app.execution.code_references import WIDGET_KINDS
 
@@ -452,6 +456,80 @@ REGISTRY: dict[str, ToolContract] = {
         parameter_schema=lambda say: _object({
             "nodeId": _node_id(say),
             "entryId": {"type": "integer", "description": say("entryId")},
+        }),
+    ),
+    # Consumer: the View Analyst. The dataflow's dashboard as its page shows
+    # it: each tile with its controls, place and data (``dashboard_reads.py``).
+    "dashboard.read": ToolContract(
+        id="dashboard.read",
+        contract_version="1",
+        effect="read",
+        label="Read the dashboard",
+        parameter_schema=_no_parameters,
+    ),
+    # Consumer: the View Analyst. The dashboard's tiles pinned, unpinned,
+    # placed and sized, as the agent's change (``proposals/dashboard_writes.py``).
+    "dashboard.write": ToolContract(
+        id="dashboard.write",
+        contract_version="1",
+        effect="mutate",
+        label="Change the dashboard",
+        parameter_schema=lambda say: _object({
+            "pin": _texts(say("pin")),
+            "unpin": _texts(say("unpin")),
+            # A list of objects whose properties name their types, so a parser
+            # that types a call by its schema (vLLM's for Gemma 4) hands over numbers.
+            "place": {
+                "type": "array",
+                "description": say("place"),
+                "items": _object({
+                    "node": {"type": "string"},
+                    **{name: {"type": "number"} for name in ("x", "y", "width", "height")},
+                }, "node"),
+            },
+        }),
+    ),
+    # Consumer: the View Analyst. The dashboard run with control values the
+    # agent picks, as a viewer's run that keeps nothing (``dashboard_tries.py``).
+    "dashboard.try": ToolContract(
+        id="dashboard.try",
+        contract_version="1",
+        effect="read",
+        label="Try the dashboard's controls",
+        parameter_schema=lambda say: _object({"values": _values_map(say("values"), depth=2)}, "values"),
+    ),
+    # Consumer: the View Analyst. What a node made, as the canvas of the
+    # person the run asks for shows it (``node_outputs.py``).
+    "node.output.read": ToolContract(
+        id="node.output.read",
+        contract_version="1",
+        effect="read",
+        label="Read a node's output",
+        parameter_schema=lambda say: _object({"nodeId": _node_id(say)}),
+    ),
+    # Consumer: the View Analyst. Rows of a chart or a map selected for
+    # everyone in the dataflow, as the agent's change (``proposals/view_selects.py``).
+    "view.select": ToolContract(
+        id="view.select",
+        contract_version="1",
+        effect="mutate",
+        label="Select in a chart or map",
+        parameter_schema=lambda say: _object({
+            "nodeId": _node_id(say),
+            "view": _text(say("view")),
+            "layer": _text(say("layer")),
+            "values": {"type": "array", "items": _json_value(), "description": say("values")},
+            "where": {**_object({
+                "column": {"type": "string"},
+                "op": {"type": "string", "enum": ["=", "!=", "<", "<=", ">", ">=", "in"]},
+                "value": _json_value(),
+            }, "column", "op", "value"), "description": say("where")},
+            "top": {**_object({
+                "column": {"type": "string"},
+                "n": {"type": "integer"},
+                "order": {"type": "string", "enum": ["largest", "smallest"]},
+            }, "column", "n"), "description": say("top")},
+            "clear": {"type": "boolean", "description": say("clear")},
         }),
     ),
     "node.content.write": ToolContract(
@@ -1208,12 +1286,43 @@ def _execute_packages_resolve(
     return "ok", _truncate(json.dumps(report, ensure_ascii=False))
 
 
+def _selections_outlined(node: dict) -> dict:
+    """*node* as a read gives it whole: the selections agents made in its
+    views (``metadata.sharedSelections``) each as its view, field and count,
+    ``agentSelections``, never their values (``shared_selections.outline``)."""
+    metadata = node.get("metadata")
+    if not isinstance(metadata, dict) or shared_selections.KEY not in metadata:
+        return node
+    outlined = shared_selections.outline(metadata)
+    node = {**node, "metadata": {key: value for key, value in metadata.items() if key != shared_selections.KEY}}
+    if outlined:
+        node["agentSelections"] = outlined
+    return node
+
+
+def _selections_outlined_in(spec: dict) -> dict:
+    """*spec* with each of its nodes as :func:`_selections_outlined` gives it."""
+    flow = spec.get("dataflow")
+    if not isinstance(flow, dict) or not isinstance(flow.get("nodes"), list):
+        return spec
+    nodes = [_selections_outlined(node) if isinstance(node, dict) else node for node in flow["nodes"]]
+    return {**spec, "dataflow": {**flow, "nodes": nodes}}
+
+
+def node_as_read(node: dict) -> str:
+    """*node* as node.read gives it: its JSON, with the agents' selections in
+    its views outlined (:func:`_selections_outlined`), cut to the bound of a
+    tool's result. view.picture gives a model that takes no pictures the
+    same text."""
+    return _truncate(json.dumps(_selections_outlined(node), ensure_ascii=False))
+
+
 def _node_row(node: dict, goal_cap: int | None, *, lineage: bool = True, values: bool = True) -> dict:
     """One node as dataflow.read lists it, its goal cut to *goal_cap*
     characters. A read past the tool output bound sheds parts of it
     (:func:`_fit_projection`): with no *goal_cap* its goal, without *lineage*
     the nodes it was copied from, and without *values* its widgets, selection
-    tags and settings."""
+    tags, agents' selections and settings."""
     from utk_curio.backend.app.execution.code_references import (
         effective_value,
         normalize_selections,
@@ -1253,6 +1362,11 @@ def _node_row(node: dict, goal_cap: int | None, *, lineage: bool = True, values:
                  "selected": len(tag["ids"]) if "ids" in tag else tag["count"]}
                 for tag in selections
             ]
+        # The rows agents selected in its views for everyone (view.select):
+        # each view's field and how many, never the values.
+        outlined = shared_selections.outline(node.get("metadata"))
+        if outlined:
+            row["agentSelections"] = outlined
     # The node a copy was copied from, only for a copy.
     copied_from = (node.get("metadata") or {}).get("copiedFrom")
     if lineage and isinstance(copied_from, list) and copied_from:
@@ -1735,6 +1849,35 @@ def discovery_sources_contacted(params: dict) -> int:
     )
 
 
+def _execute_dashboard_read(spec: dict, user_key: str, project_id: str, reader) -> tuple[str, str]:
+    """``dashboard.read``: the dashboard's tiles, as its page shows them
+    (``dashboard_reads.read``)."""
+    status, text = dashboard_reads.read(spec, user_key=user_key, project_id=project_id, reader=reader)
+    return status, _truncate(text)
+
+
+def _execute_dashboard_try(spec: dict, params: dict, user_key: str, project_id: str, reader) -> tuple[str, str]:
+    """``dashboard.try``: the dashboard run with the call's control values as
+    a viewer's run that keeps nothing, read tile by tile
+    (``dashboard_tries.try_``)."""
+    status, text = dashboard_tries.try_(spec, params, user_key=user_key, project_id=project_id, reader=reader)
+    return status, _truncate(text)
+
+
+def _execute_node_output_read(spec: dict, target: dict | None, params: dict, user_key: str,
+                              project_id: str, reader) -> tuple[str, str]:
+    """``node.output.read``: its node's id checked against the dataflow, then
+    what the node made, as its asker's canvas shows it (``node_outputs.read``)."""
+    node_id = _resolve_node_id(target, params)
+    if not node_id:
+        return "error", agent_text.message("tools.no-node-id")
+    nodes = (spec.get("dataflow") or {}).get("nodes") or []
+    if not any(isinstance(n, dict) and n.get("id") == node_id for n in nodes):
+        return "error", agent_text.message("tools.node-not-in-spec", node_id=repr(node_id))
+    status, text = node_outputs.read(spec, node_id, user_key=user_key, project_id=project_id, reader=reader)
+    return status, _truncate(text)
+
+
 def execute_read_tool(
     tool_id: str, *, user_key: str, project_id: str, target: dict | None, params: dict, reader=None,
 ) -> tuple[str, str]:
@@ -1799,7 +1942,8 @@ def execute_read_tool(
             include = params.get("include")
             if isinstance(include, list) and "content" in include:
                 # The pre-dev/67-2 full dump, on request (large; may truncate).
-                return "ok", _truncate(json.dumps(project_agents.strip_agent_state(spec), ensure_ascii=False))
+                return "ok", _truncate(json.dumps(_selections_outlined_in(project_agents.strip_agent_state(spec)),
+                                                  ensure_ascii=False))
             # Fit to the bound by the parts it sheds, never cut.
             return "ok", _graph_text(spec, user_key, project_id, TOOL_RESULT_MAX_CHARS)
         if tool_id == "node.read":
@@ -1810,7 +1954,7 @@ def execute_read_tool(
             node = next((n for n in nodes if isinstance(n, dict) and n.get("id") == node_id), None)
             if node is None:
                 return "error", agent_text.message("tools.node-not-in-spec", node_id=repr(node_id))
-            return "ok", _truncate(json.dumps(node, ensure_ascii=False))
+            return "ok", node_as_read(node)
         if tool_id == "node.runtime.read":
             from utk_curio.backend.app.execution import run_text, runtime_journal
 
@@ -1846,6 +1990,12 @@ def execute_read_tool(
             return "ok", _truncate(json.dumps(record, ensure_ascii=False))
         if tool_id == "node.history.read":
             return _execute_node_history_read(spec, target, params, user_key, project_id)
+        if tool_id == "dashboard.read":
+            return _execute_dashboard_read(spec, user_key, project_id, reader)
+        if tool_id == "dashboard.try":
+            return _execute_dashboard_try(spec, params, user_key, project_id, reader)
+        if tool_id == "node.output.read":
+            return _execute_node_output_read(spec, target, params, user_key, project_id, reader)
         if tool_id == "catalog.search":
             rows = _catalog_listing_rows(user_key, project_id, params)
             return "ok", _truncate(json.dumps(_cut("datasets", rows, _CATALOG_SEARCH_MAX_ROWS), ensure_ascii=False))

@@ -14,7 +14,8 @@
  * another. A canvas the doc binds takes from the mutation only what the
  * doc does not carry: in the tab whose chat asked for the change
  * (`byThisTab`), the automatic run new widget values ask for, as a value set
- * in that tab asks for it.
+ * in that tab asks for it, the record of the outputs a pinned tile reads,
+ * and the tags of a view an agent selected in.
  * The server's answer or stream is the only payload source: the bridge never
  * re-derives it. The catalog and dock refresh signals mirror the dataset
  * catalog's refresh-event convention: dispatched after an install/uninstall or
@@ -60,14 +61,44 @@ export type AgentCreatedNode = {
   };
 };
 
+/** A tile of the dashboard an agent's change pinned, unpinned, placed or
+ * sized, or its Undo put back: each field it changed on the node, null where
+ * the Undo took the field out again. */
+export type AgentDashboardTile = {
+  id: string;
+  dashboardPinned?: boolean | null;
+  dashboardX?: number | null;
+  dashboardY?: number | null;
+  dashboardWidth?: number | null;
+  dashboardHeight?: number | null;
+};
+
 /** A canvas mutation. `landed`: an agent's change (or its Undo), which the
  * server wrote into the dataflow's doc, so a canvas the doc binds holds it.
  * `byThisTab`: a landed change this tab asked for, in its chat, or its Undo
  * clicked here, which this tab runs as a change made here when it gives
- * widgets new values. */
-export type AgentCanvasMutation = AgentCanvasMutationBody & { landed?: boolean; byThisTab?: boolean };
+ * widgets new values, and whose pins' outputs and selection's tags it alone
+ * writes. `undone`: the mutation is the Undo's, clicked here. */
+export type AgentCanvasMutation = AgentCanvasMutationBody & { landed?: boolean; byThisTab?: boolean; undone?: boolean };
 
 type AgentCanvasMutationBody =
+  | {
+      /** The dashboard's tiles, as the pin in a node's header and the
+       * dashboard's Save layout change them. */
+      kind: "dashboard-pins-applied";
+      tiles: AgentDashboardTile[];
+    }
+  | {
+      /** An agent's selection in the view *view* of the node *nodeId* (`*`
+       * for its one view, else an Autark view's `id`), put in, replaced or
+       * taken off by the change *changeId*, or by its Undo. Every tab's view
+       * takes the entry from the dataflow's doc; the tab that asked writes
+       * the view's selection tags once (`writeAgentSelectionTags`). */
+      kind: "node-selection-applied";
+      nodeId: string;
+      view: string;
+      changeId: string;
+    }
   | { kind: "node-created"; node: AgentCreatedNode }
   | {
       kind: "node-content-applied";
@@ -164,6 +195,8 @@ export function notifyAgentCanvasMutation(mutation: AgentCanvasMutation): void {
 }
 
 const MUTATION_KINDS = new Set([
+  "dashboard-pins-applied",
+  "node-selection-applied",
   "node-created",
   "node-content-applied",
   "node-settings-applied",
@@ -181,13 +214,15 @@ function isMutation(value: unknown): value is AgentCanvasMutation {
  * run's `change` event, a blocking run's `changes` and the Undo answer carry
  * them (one mutation or a list): each dispatched marked `landed`, which a
  * canvas no doc binds takes, and `byThisTab` when this tab asked for the
- * change (*byThisTab*). Anything else is skipped. Returns how many it
- * dispatched.
+ * change or clicked its Undo (*byThisTab*), and `undone` when *undone*, the
+ * Undo's. Anything else is skipped. Returns how many it dispatched.
  */
-export function notifyAgentChangesLanded(canvas: unknown, byThisTab = false): number {
+export function notifyAgentChangesLanded(canvas: unknown, byThisTab = false, undone = false): number {
   const mutations = (Array.isArray(canvas) ? canvas : [canvas]).filter(isMutation);
   for (const mutation of mutations) {
-    notifyAgentCanvasMutation({ ...mutation, landed: true, ...(byThisTab ? { byThisTab: true } : {}) });
+    notifyAgentCanvasMutation({
+      ...mutation, landed: true, ...(byThisTab ? { byThisTab: true } : {}), ...(undone ? { undone: true } : {}),
+    });
   }
   return mutations.length;
 }

@@ -184,8 +184,9 @@ describe("composite producers (dev/67-2 — the composites stop running blind)",
       reads: ["nodeIntent", "targetContext", "externalSelection", "connectionSide"],
     });
     // targetContext away from a node is the dataflow's graph, which the server
-    // adds; nodeIntent has no node target; externalSelection rides the prompt;
-    // connectionSide names a side only on a connection target.
+    // adds; nodeIntent has no node target; externalSelection names the asker's
+    // live selections, and this canvas holds none; connectionSide names a side
+    // only on a connection target.
     expect(composeAgentRunContext(att, wiredCanvas)).toBeNull();
   });
 

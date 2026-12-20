@@ -514,6 +514,7 @@ class NotRun(str):
 # on a request for one it could not make shows a card, never a silent drop
 # under the reply's confident prose.
 MUTATE_PROPOSAL_TOOLS = frozenset({
+    "dashboard.write",
     "node.content.write",
     "node.settings.write",
     "node.create",
@@ -523,6 +524,7 @@ MUTATE_PROPOSAL_TOOLS = frozenset({
     "package.draft.apply",  # dev/89
     "dataflow.plan.write",
     "scenario.duplicate",
+    "view.select",
 })
 
 
@@ -587,7 +589,7 @@ def _execute_tool_request(
     ``_page_budget``, which count requests sent) and the outcome of each
     probe it made, whatever came of the call (``_probe_cache``,
     ``_verified_urls``). This holds for the calls run here (skill.read, the
-    nine mints of ``mint._mint_proposal``, the read tools, handed only its
+    mints of ``mint._mint_proposal``, the read tools, handed only its
     ``target`` and ``asker``, which they read) and for a plan's block
     (:func:`_mint_plan_block`). A mint's other writes to *loop_ctx* follow
     its change's landing, after which a raise ends the turn (``_landed``,

@@ -136,6 +136,7 @@ export const METADATA_FIELD_DATA: Record<string, readonly string[]> = {
     widgets: ["widgets"],
     copiedFrom: ["copiedFrom"],
     selections: ["selections"],
+    sharedSelections: ["sharedSelections"],
 };
 
 /** The fields whose change leaves a node out of date: its widgets only when

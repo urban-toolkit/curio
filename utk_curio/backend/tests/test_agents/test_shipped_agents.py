@@ -3,7 +3,7 @@
 Each agent Curio ships is a folder in ``agents/``, ``<id>@<major>/``, with a
 ``manifest.json`` (``docs/schemas/agent-package.v1.json``) and a ``prompts/``
 folder: the layout of an agent a user uploads, read by the same loader
-(``manifest.load_agent_manifest``). Seven ship: five catalog cards and two
+(``manifest.load_agent_manifest``). Eight ship: six catalog cards and two
 helpers that run only as other agents' delegates. Their manifests also carry
 what only Curio's own agents use: ``catalog`` (a card or a helper, and the
 roster's order), ``workedExamples``, a capability's ``label`` and a prompt's
@@ -45,11 +45,12 @@ ROSTER = (
     "agent.curio.dataset-finder",
     "agent.curio.dataflow-builder",
     "agent.curio.generated-content-evaluator",
+    "agent.curio.view-analyst",
 )
 #: The catalog's cards. The rest are helpers.
 CARDS = {
     "agent.curio.researcher", "agent.curio.node-builder", "agent.curio.dataset-finder", "agent.curio.dataflow-builder",
-    "agent.curio.generated-content-evaluator",
+    "agent.curio.generated-content-evaluator", "agent.curio.view-analyst",
 }
 #: The major every shipped agent has: dataflow lockfiles, attachments and
 #: imports hold it in their coordinates, ``<id>@<major>``.
@@ -119,7 +120,7 @@ def _upload_payload(**manifest_over) -> tuple[dict, dict]:
 
 
 class TestTheFolders:
-    def test_seven_agents_ship_each_in_a_folder_of_its_own(self):
+    def test_eight_agents_ship_each_in_a_folder_of_its_own(self):
         # Beside them, the base entry, which holds the pages they share.
         assert [entry.name for entry in _entries()] == sorted([
             *(f"{agent_id}@{MAJOR}" for agent_id in ROSTER), BASE.name,
@@ -140,7 +141,7 @@ class TestTheFolders:
             assert m.provenance.trust == "built-in", folder.name
             assert m.catalog is not None, f"{folder.name} does not say where it stands in the catalog"
 
-    def test_five_cards_two_helpers_in_the_rosters_order(self):
+    def test_six_cards_two_helpers_in_the_rosters_order(self):
         from utk_curio.backend.app.agents.domain import builtin
         from utk_curio.backend.app.agents.domain.manifest import load_agent_manifest
 
@@ -471,8 +472,8 @@ class TestTheSources:
                 assert source.is_file(), (folder.name, asset.path)
                 if "{{" in source.read_text(encoding="utf-8"):
                     marked.add(source.name)
-        # Twelve state facts the code owns, each through a marker.
-        assert len(marked) == 12, sorted(marked)
+        # Thirteen state facts the code owns, each through a marker.
+        assert len(marked) == 13, sorted(marked)
         # The shared preamble, the plan rules the tools include, the text the
         # runtime composes a run's turns from, the words of the dataflow
         # block, the words of the autark skill's Autark section, the messages
@@ -498,7 +499,7 @@ class TestTheSources:
             "nodes", "node-control", "node-functions", "catalogs", "widgets", "selection-chips", "autark",
             "compatibility", "vega-lite-starter", "autark-starter", "vega-lite-maps", "interaction-edges",
             "map-edits", "scenarios", "dashboards", "provenance",
-            "reuse-first", "data-sources", "package-contract", "fact-checking", "research-notes",
+            "reuse-first", "data-sources", "package-contract", "fact-checking", "research-notes", "views",
             "evaluation",
         ))
         preamble = (BASE / "default_preamble.md").read_text(encoding="utf-8")

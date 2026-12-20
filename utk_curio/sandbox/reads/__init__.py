@@ -67,6 +67,9 @@ PREVIEW_FILE = "preview.json"
 #: The file ``parquet.first_rows`` writes: a Parquet file's first rows, as
 #: JSON.
 FIRST_ROWS_FILE = "first_rows.json"
+#: The file ``output.match`` writes: the key values of the rows of a stored
+#: table a selection names, as JSON (``reads/matches.py``).
+MATCH_FILE = "match.json"
 #: The file ``geo.geojson`` writes: a GeoParquet file as GeoJSON.
 GEOJSON_FILE = "export.geojson"
 #: The file ``geo.geojson`` writes of a Parquet file it reads as no geo

@@ -110,7 +110,8 @@ export function overCapText(size: number): string {
   );
 }
 
-const isId = (value: unknown): value is SelectionId =>
+/** Whether *value* can be a row's id: a text, or a finite number. */
+export const isId = (value: unknown): value is SelectionId =>
   typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
 
 /**

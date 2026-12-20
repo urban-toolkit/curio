@@ -60,6 +60,13 @@ class TestSummarize:
         assert s["crs"].endswith("EPSG::4326")
         assert s["sampleRows"][0]["geometry"] == "<MultiPolygon>"
 
+    def test_a_geodataframes_row_count_is_its_total_when_the_preview_gives_one(self):
+        # A preview holds a few features; its totalRows is the table's rows,
+        # as a dataframe's is. Without one, the features are counted.
+        assert us.summarize({**BOUNDARIES, "totalRows": 77})["rowCount"] == 77
+        assert us.summarize(BOUNDARIES)["rowCount"] == 2
+        assert us.summarize({**BOUNDARIES, "totalRows": True})["rowCount"] == 2
+
     def test_several_inputs_are_summarized_part_by_part_in_order(self):
         # This is what a pool with several inputs hands on, in circle order,
         # and what a node's one circle then holds as a list.

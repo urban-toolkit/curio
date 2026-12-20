@@ -69,7 +69,7 @@ jest.mock("../../services/agents/agentsApi", () => ({
   },
 }));
 
-import { agentsApi } from "../../services/agents";
+import { agentsApi, subscribeAgentCanvasMutations } from "../../services/agents";
 import { AgentAttachmentsProvider, useAgentAttachmentsContext } from "../../providers/agents";
 
 const api = agentsApi as jest.Mocked<typeof agentsApi>;
@@ -356,6 +356,29 @@ describe("a turn followed through the room", () => {
     tell({ askId, seq: 0, event: "asked", data: { by: ANA, message: "Mine now.", askedAt: 3, waiting: true } });
     await waitFor(() => expect(screen.getByTestId("waiting").textContent).toBe("Mine now.:waiting"));
     expect(screen.getByTestId("turns").textContent).toBe("user:earlier|user:Bob:What about the map?");
+  });
+
+  it("a change another person's ask lands reaches the canvas as landed, and one of this tab's own ask as asked here too", async () => {
+    const seen: unknown[] = [];
+    const off = subscribeAgentCanvasMutations((mutation) => seen.push(mutation));
+    try {
+      const pinned = { kind: "dashboard-pins-applied", tiles: [{ id: "chart", dashboardPinned: true }] };
+      renderHarness();
+      await openChat();
+      bobsTurnRuns();
+      tell({ askId: "k1", seq: 2, event: "change", data: { changeId: "c1", attachmentId: "a1", tool: "dashboard.write", canvas: pinned } });
+      tell({ askId: "k1", seq: 3, event: "done", data: { reply: "Pinned.", executionId: "e1", usage: null } });
+      await act(async () => {
+        fireEvent.click(screen.getByText("send"));
+      });
+      const askId = api.askTurn.mock.calls[0][2];
+      tell({ askId, seq: 0, event: "asked", data: { by: ANA, message: "Mine now.", askedAt: 4, waiting: false } });
+      tell({ askId, seq: 1, event: "started", data: { startedAt: 5 } });
+      tell({ askId, seq: 2, event: "change", data: { changeId: "c2", attachmentId: "a1", tool: "dashboard.write", canvas: pinned } });
+      expect(seen).toEqual([{ ...pinned, landed: true }, { ...pinned, landed: true, byThisTab: true }]);
+    } finally {
+      off();
+    }
   });
 });
 

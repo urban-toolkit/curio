@@ -17,6 +17,7 @@
 .strip_canvas   { background: var(--curio-category-agent-canvas-fg); }
 .strip_data     { background: var(--curio-category-agent-data-fg); }
 .strip_evaluate { background: var(--curio-category-agent-evaluate-fg); }
+.strip_view { background: var(--curio-category-agent-view-fg); }
 .strip_package  { background: var(--curio-category-agent-package-fg); }
 
 /* Declared here so `.cardActive.card_<key>` below is a valid compound selector
@@ -29,5 +30,6 @@
 .cardActive.card_canvas   { border-color: var(--curio-category-agent-canvas-fg); }
 .cardActive.card_data     { border-color: var(--curio-category-agent-data-fg); }
 .cardActive.card_evaluate { border-color: var(--curio-category-agent-evaluate-fg); }
+.cardActive.card_view { border-color: var(--curio-category-agent-view-fg); }
 .cardActive.card_package  { border-color: var(--curio-category-agent-package-fg); }
 

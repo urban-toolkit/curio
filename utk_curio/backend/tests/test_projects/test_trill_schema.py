@@ -423,6 +423,36 @@ REJECTED = {
     "selection tag named as a reference": lambda d: _node(d)["metadata"].update(
         selections=[{"name": "selection picked", "node": "n2", "column": "osm_id", "ids": []}]
     ),
+    # An agent's selection names its field and holds its values, each a short
+    # text or a number, never more than a selection takes, by the name of its
+    # view.
+    "agent's selection without its field": lambda d: _node(d)["metadata"].update(
+        sharedSelections={"*": {"values": [1]}}
+    ),
+    "agent's selection without its values": lambda d: _node(d)["metadata"].update(
+        sharedSelections={"*": {"field": "id"}}
+    ),
+    "agent's selection holding more values than a selection takes": lambda d: _node(d)["metadata"].update(
+        sharedSelections={"*": {"field": "id", "values": list(range(10001))}}
+    ),
+    "agent's selection holding an object as a value": lambda d: _node(d)["metadata"].update(
+        sharedSelections={"*": {"field": "id", "values": [{"id": 1}]}}
+    ),
+    "agent's selection holding a yes or no as a value": lambda d: _node(d)["metadata"].update(
+        sharedSelections={"*": {"field": "id", "values": [True]}}
+    ),
+    "agent's selection holding a text longer than a value takes": lambda d: _node(d)["metadata"].update(
+        sharedSelections={"*": {"field": "id", "values": ["x" * 257]}}
+    ),
+    "agent's selection with a field it does not have": lambda d: _node(d)["metadata"].update(
+        sharedSelections={"*": {"field": "id", "values": [1], "color": "red"}}
+    ),
+    "agent's selection in a view with no name": lambda d: _node(d)["metadata"].update(
+        sharedSelections={"": {"field": "id", "values": [1]}}
+    ),
+    "agents' selections as a list": lambda d: _node(d)["metadata"].update(
+        sharedSelections=[{"field": "id", "values": [1]}]
+    ),
     # A node's history holds runs and edits (a Map Editor node's actions,
     # entries switched off and entries deleted), and nothing else.
     "node history entry of a kind it does not have": lambda d: d.update(
@@ -476,6 +506,14 @@ ACCEPTED = {
         {"name": "nothing_yet", "node": "n2", "column": "building_id", "ids": []},
         {"name": "many", "node": "n2", "column": "osm_id", "count": 25000},
     ]),
+    # An agent's selection in a node's one view with every field, and one in a
+    # map of an Autark node of several views that picked nothing.
+    "agents' selections in two views": lambda d: _node(d)["metadata"].update(sharedSelections={
+        "*": {"field": "building_id", "values": [101, "w2", 1.5, "x" * 256], "agent": "View Analyst",
+              "coord": "agent.curio.view-analyst@1", "attachmentId": "att-1", "changeId": "c1",
+              "at": "2026-12-19T20:15:00Z", "asker": {"account": "1", "name": "Alice"}},
+        "roofs": {"field": "roof_id", "values": [], "layer": "roofs"},
+    }),
     # A Map Editor node's edit log, saved before its code was its only
     # state: node metadata takes extra keys, so the save loads, with the log
     # ignored.
@@ -1124,6 +1162,23 @@ class TestSchemaMatchesConstants:
         from utk_curio.backend.app.agents.application.attachments import TITLE_MAX_CHARS
 
         assert DEFS["agentAttachment"]["properties"]["title"]["maxLength"] == TITLE_MAX_CHARS
+
+    def test_an_agents_selection_takes_what_a_write_keeps(self):
+        """An agent's selection (``collaboration/shared_selections.py``): the
+        fields a write keeps, as many values as it keeps, each text as long,
+        by view in a node's metadata."""
+        from utk_curio.backend.app.collaboration import shared_selections
+
+        entry = DEFS["sharedSelection"]
+        full = {"field": "f", "values": [1], "layer": "l", "agent": "a", "coord": "c", "attachmentId": "t",
+                "changeId": "h", "at": "now", "asker": {"account": "1", "name": "Ana"}}
+        kept = shared_selections.capped(full)
+        assert set(entry["properties"]) == set(kept)
+        assert set(entry["properties"]["asker"]["properties"]) == set(kept["asker"])
+        assert entry["properties"]["values"]["maxItems"] == shared_selections.MAX_VALUES
+        assert entry["properties"]["values"]["items"]["maxLength"] == shared_selections.MAX_VALUE_CHARS
+        by_view = DEFS["nodeMetadata"]["properties"][shared_selections.KEY]
+        assert by_view["additionalProperties"] == {"$ref": "#/$defs/sharedSelection"}
 
     def test_every_agent_spec_key_is_declared(self):
         from utk_curio.backend.app.agents.repositories.project_agents import _AGENT_SPEC_KEYS
