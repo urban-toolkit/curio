@@ -515,17 +515,19 @@ def test_each_node_of_a_try_runs_within_the_validation_time_limit(client, people
     assert "output" not in entries["after"]
 
 
-def test_a_try_takes_a_place_among_its_askers_background_solves(client, people, sandbox):
-    """While bob's Solves fill his places, his try is refused, saying so,
-    and runs nothing. With a place free it runs, holding that place as it
-    runs, and gives it back as it ends. alice's Solves take none of bob's
-    places."""
+def test_a_try_takes_a_place_among_the_background_solves_of_its_dataflow(client, people, sandbox):
+    """A try counts as a Solve of its dataflow does, under the key that
+    stores the dataflow, whoever asked: while Solves of alice's dataflow
+    fill its places, bob's try on it is refused, saying so, and runs
+    nothing. With a place free it runs, holding that place as it runs, and
+    gives it back as it ends. bob's Solves of a dataflow of his own, which
+    fill his places, take none of its places, and it takes none of his."""
     from utk_curio.backend.app.agents.infrastructure import agent_jobs
 
     pid = _dataflow(client, people, [_node("grid", "return [!! period !!]", metadata={"widgets": [_period()]})])
     held = [
-        agent_jobs.register_job(user_key=people.bob_key, project_id=pid, attachment_id=f"solving-{n}",
-                                kind="solve-batch", job_id=f"bobs-solve-{n}")
+        agent_jobs.register_job(user_key=people.alice_key, project_id=pid, attachment_id=f"solving-{n}",
+                                kind="solve-batch", job_id=f"solve-{n}")
         for n in range(agent_jobs.MAX_ACTIVE_JOBS_PER_USER)
     ]
 
@@ -536,17 +538,20 @@ def test_a_try_takes_a_place_among_its_askers_background_solves(client, people, 
 
     agent_jobs.release_job(held[0])
     for n in range(agent_jobs.MAX_ACTIVE_JOBS_PER_USER):
-        agent_jobs.register_job(user_key=people.alice_key, project_id=pid, attachment_id=f"hers-{n}",
-                                kind="solve-batch", job_id=f"alices-solve-{n}")
+        agent_jobs.register_job(user_key=people.bob_key, project_id="bobs-own-dataflow", attachment_id=f"his-{n}",
+                                kind="solve-batch", job_id=f"bobs-solve-{n}")
     while_it_ran = []
-    sandbox.during = lambda _node: while_it_ran.append(sorted(
-        job.kind for job in agent_jobs.live_jobs() if job.user_key == people.bob_key
-    ))
+
+    def _kinds(key):
+        return sorted(job.kind for job in agent_jobs.live_jobs() if job.user_key == key)
+
+    sandbox.during = lambda _node: while_it_ran.append((_kinds(people.alice_key), _kinds(people.bob_key)))
 
     _answer(_try(people, pid, {"nodeIds": ["grid"]}))
 
-    assert while_it_ran == [sorted(["solve-batch", agent_jobs.TRY])]
-    assert [job.kind for job in agent_jobs.live_jobs() if job.user_key == people.bob_key] == ["solve-batch"]
+    bobs = ["solve-batch"] * agent_jobs.MAX_ACTIVE_JOBS_PER_USER
+    assert while_it_ran == [(sorted(["solve-batch", agent_jobs.TRY]), bobs)]
+    assert (_kinds(people.alice_key), _kinds(people.bob_key)) == (["solve-batch"], bobs)
 
 
 def test_a_step_only_a_browser_runs_is_named_not_run(client, people, sandbox):
