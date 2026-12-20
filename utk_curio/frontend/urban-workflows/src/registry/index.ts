@@ -25,6 +25,15 @@ import { getToken } from '../utils/authApi';
 import { requestHeaders } from '../utils/requestHeaders';
 import * as ReactFlowNS from 'reactflow';
 import { fetchData, storeOutput } from '../services/api';
+import { pictureOfTheMountedView, pictureWithinBounds, providePicture, svgPicture } from '../utils/viewPictures';
+import {
+  AGENT_CHANGE,
+  agentSelectionEntries,
+  onShowAgentSelection,
+  rowsOfAgentSelection,
+  selectionInTheMountedView,
+  setAgentSelectionStatus,
+} from '../utils/references/agentSelections';
 import { registerBehavior } from './behaviorRegistry';
 
 if (typeof window !== 'undefined') {
@@ -62,6 +71,30 @@ if (typeof window !== 'undefined') {
     // stored as an output, whose reference goes downstream, so Python and
     // JavaScript nodes can read them and a save records them.
     storeOutput,
+    // How a package's behavior draws an agent's picture of a view its
+    // template declares, as the built-in ones do (utils/viewPictures): its
+    // hook hands over a drawer per node (`providePicture`), and it registers
+    // `pictureOfTheMountedView` as its `picture` (`registerBehavior`'s third
+    // argument); a drawer draws a canvas or an inline SVG within the bounds.
+    providePicture,
+    pictureOfTheMountedView,
+    pictureWithinBounds,
+    svgPicture,
+    // How a package's behavior puts an agent's selection back in a view its
+    // template declares, as the built-in ones do (utils/references/
+    // agentSelections): its hook reads the entries its node's
+    // `sharedSelections` holds by view (`agentSelectionEntries`), puts each in
+    // over the rows holding its values (`rowsOfAgentSelection`), reports the
+    // view's select marked as the agent's (`AGENT_CHANGE`), tells the badge
+    // what the view shows (`setAgentSelectionStatus`) and hands over how it
+    // shows it again (`onShowAgentSelection`); it registers
+    // `selectionInTheMountedView` as its `select`.
+    AGENT_CHANGE,
+    agentSelectionEntries,
+    rowsOfAgentSelection,
+    setAgentSelectionStatus,
+    onShowAgentSelection,
+    selectionInTheMountedView,
   };
   const pending: Array<(c: { registerBehavior: typeof registerBehavior }) => void> =
     Array.isArray(w.__curioPendingPackages__) ? w.__curioPendingPackages__ : [];
@@ -97,7 +130,11 @@ export {
 export {
   registerBehavior,
   getBehavior,
+  behaviorPicture,
+  behaviorSelection,
 } from './behaviorRegistry';
+
+export type { BehaviorWays } from './behaviorRegistry';
 
 export type {
   NodeDescriptor,

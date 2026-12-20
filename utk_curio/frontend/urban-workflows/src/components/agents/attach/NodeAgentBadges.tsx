@@ -15,11 +15,13 @@ import styles from "./NodeAgentBadges.module.css";
  * selection in one of the node's views (*selections*, the node's
  * `sharedSelections`) has its badge directly below the node, as wide as it,
  * one per view, the avatars below them; every tab shows it, with or without
- * an attachments provider. Renders nothing when there is neither.
+ * an attachments provider, and puts it back by the way the node's behavior
+ * (*behavior*) registers. Renders nothing when there is neither.
  */
-export const NodeAgentBadges: React.FC<{ nodeId: string | undefined; selections?: unknown }> = ({
+export const NodeAgentBadges: React.FC<{ nodeId: string | undefined; selections?: unknown; behavior?: string }> = ({
   nodeId,
   selections,
+  behavior,
 }) => {
   const ctx = useAgentAttachmentsContext();
   if (!nodeId) return null;
@@ -57,7 +59,7 @@ export const NodeAgentBadges: React.FC<{ nodeId: string | undefined; selections?
   return (
     <div className={styles.below}>
       {entries.map(([view, entry]) => (
-        <AgentSelectionBadge key={view} nodeId={nodeId} view={view} entry={entry} />
+        <AgentSelectionBadge key={view} nodeId={nodeId} view={view} entry={entry} behavior={behavior} />
       ))}
       {avatars}
     </div>

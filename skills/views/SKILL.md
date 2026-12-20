@@ -5,7 +5,8 @@ description: >-
   rows they selected, or to select rows in a chart or a map for everyone in the dataflow. It says
   what node.output.read gives and whose output it reads, when to look at a view with view.picture,
   what the selections a message carries hold, how view.select names rows by key values, a
-  condition or the top rows, which data a selection picks from, and what it refuses.
+  condition or the top rows, which data a selection picks from, and what it refuses, for every
+  kind of view.
 license: MIT
 compatibility: Written for Curio's agents, their tools and node code.
 metadata:
@@ -14,13 +15,15 @@ metadata:
 ---
 ## Views
 
+A view is what a node draws: a chart, a map or a plot. Each kind of node that draws one has a skill of its own, handed when you work on such a node: how it names its views and layers, what it hands on, which of its selections take rows by key values, what its picture shows and how its interaction edges carry a selection. What follows holds for every view.
+
 ### Reading what a node made
 
-node.output.read gives a node's output as the asker's canvas shows it: its kind (a table, a geo table, a raster, a list or dict, a collection), its columns and their types, its row count, its coordinate system and its first rows, with saved keys taken out. It reads the asker's own last result of the node, and the dataflow's saved output when the asker has none, and its source says which: one person's agent never reads another's results. Say which one your answer reads when it matters, as in a shared dataflow, where each person's results can differ. A chart's or a map's output is the data it was given, so read a view's data with node.output.read and its spec with node.read. A node only the browser runs, such as an {{template.label:curio.builtin/autk-grammar}} node that loads its own data, has no output on the server, and the tool says so.
+node.output.read gives a node's output as the asker's canvas shows it: its kind (a table, a geo table, a raster, a list or dict, a collection), its columns and their types, its row count, its coordinate system and its first rows, with saved keys taken out. It reads the asker's own last result of the node, and the dataflow's saved output when the asker has none, and its source says which: one person's agent never reads another's results. Say which one your answer reads when it matters, as in a shared dataflow, where each person's results can differ. A view's output is the data it was given, so read a view's data with node.output.read and its spec with node.read. A node only the browser runs, such as a map that loads its own data, has no output on the server, and the tool says so.
 
-### Seeing a chart or a map
+### Seeing a view
 
-view.picture shows you one view as the asker's open tab draws it now: a {{template.label:curio.builtin/vis-vega}} chart, or a map of an {{template.label:curio.builtin/autk-grammar}} node, its first map unless view names another. Use it when the question is how a view looks: the pattern it shows, whether its marks, colors, labels and legend read well, or whether it draws what its data holds. Read numbers with node.output.read, never off a picture. The picture is of the asker's own results, so only they see it on its card in the chat. A turn sees at most {{pictures.per_turn}} pictures, and only the latest of each view stays in it. A result with no picture says why, such as no tab of the asker's open, a view not drawn yet, or a model that takes no pictures, which gets the view's node as node.read gives it: then answer from its spec and its data, and say that you did not see the view.
+view.picture shows you one view as the asker's open tab draws it now: the node's view, or in a node of several views the one view names. Use it when the question is how a view looks: the pattern it shows, whether its marks, colors, labels and legend read well, or whether it draws what its data holds. Read numbers with node.output.read, never off a picture. The picture is of the asker's own results, so only they see it on its card in the chat. A turn sees at most {{pictures.per_turn}} pictures, and only the latest of each view stays in it. A result with no picture says why, such as no tab of the asker's open, a view not drawn yet, a view its node draws no picture of, or a model that takes no pictures, which gets the view's node as node.read gives it: then answer from its spec and its data, and say that you did not see the view.
 
 ### The asker's selections
 
@@ -28,7 +31,7 @@ A message carries what its asker selected in charts and maps: for each view that
 
 ### Selecting in a chart or a map
 
-view.select selects rows of one view for everyone in the dataflow, by the view's key field: the fields of a {{template.label:curio.builtin/vis-vega}} chart's point selection, or the selectFields of an {{template.label:curio.builtin/autk-grammar}} layer. Name the view with view for a node of several views, and the layer with layer when more than one can be selected. Name the rows one way:
+view.select selects rows of one view for everyone in the dataflow, by the view's key field, the column its selections name rows by, which the node's views skill says where to find. Name the view with view for a node of several views, and the layer with layer when more than one can be selected. Name the rows one way:
 
 - values: the key values, such as a list of building_id;
 - where: one condition on one column of the view's data, with one of =, !=, <, <=, >, >= and in;
@@ -41,7 +44,8 @@ where and top pick from the asker's own results only when the dataflow's owner c
 
 It refuses, saying why:
 
-- a view whose selection has no field to name its rows by: the fix is a point selection with fields, which the {{agent.name:agent.curio.node-builder}} can write;
+- a node that draws no view, or a view that takes no selection;
+- a view whose selection has no field to name its rows by: the fix is a selection with fields, as the node's views skill says, which the {{agent.name:agent.curio.node-builder}} can write;
 - more than {{selections.id_cap}} values, or values the data does not hold;
 - where or top in a view whose data the server does not hold, such as a map that loads its own data: such a view takes values alone, and only from the owner's agent, since the server cannot check them.
 

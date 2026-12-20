@@ -15,7 +15,9 @@
     "selection-chips",
     "interaction-edges",
     "vega-lite-starter",
-    "autark"
+    "autark",
+    "vega-lite-views",
+    "autark-views"
   ],
   "roles": [
     "analysis"

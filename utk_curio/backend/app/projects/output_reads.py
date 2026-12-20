@@ -113,21 +113,27 @@ class NodeOutput:
     dataflow: str
 
 
-def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str) -> NodeOutput:
+def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str, *,
+                given: bool = False) -> NodeOutput:
     """What *node_id* of *spec*, the dataflow *project_id* that *user_key*
     stores as it is now, shows *user*, as their canvas opens it
     (``reopen.shown_outputs``): the owner's own results, an invited editor's
     own, or a hosted guest's, kept on their copy, which has no dataflow row
     and is read on the dataflow it copies; else the saved output. With no
-    *user*, the saved output alone. Nothing runs and nothing is written."""
+    *user*, the saved output alone. With *given*, a node only a browser runs
+    shows what reaches its input, as a node a run forwards does: a view of
+    another grammar, whose data is what it is given. Nothing runs and nothing
+    is written."""
     from utk_curio.backend.app.projects import access
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs.reopen import shown_outputs
     from utk_curio.backend.extensions import db
 
+    handing_on = node_id if given else None
     source = visitor_copies.own_copy_source(user, project_id) if user is not None else None
     if source is not None and visitor_copies.is_new(project_id):
-        outputs, roles = shown_outputs(user, user_key, project_id, spec, [], kept_on=project_id)
+        outputs, roles = shown_outputs(user, user_key, project_id, spec, [], kept_on=project_id,
+                                       handing_on=handing_on)
         return NodeOutput(node_id, outputs.get(node_id), roles.get(node_id), project_id)
     dataflow = source or project_id
     project = db.session.get(Project, dataflow)
@@ -145,7 +151,7 @@ def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str) 
         else:
             # Anyone else opens it with its saved outputs (``load_shared_project``).
             terms = {"kept": False}
-    outputs, roles = shown_outputs(owner, user_key, dataflow, spec, saved, **terms)
+    outputs, roles = shown_outputs(owner, user_key, dataflow, spec, saved, handing_on=handing_on, **terms)
     return NodeOutput(node_id, outputs.get(node_id), roles.get(node_id), dataflow)
 
 

@@ -26,8 +26,9 @@ marker filled.
   its fields; a ``name`` of 1 to 64 lowercase letters, digits and single
   hyphens, neither first nor last, that is its folder's name; a
   ``description`` of 1 to 1,024 characters; a ``compatibility`` of 1 to 500;
-  strings in ``metadata``; and a ``SKILL.md`` under 500 lines. Any break of
-  them refuses the skill.
+  strings in ``metadata``; and a ``SKILL.md`` under 500 lines. And Curio's
+  own rule: a ``curio-categories`` in ``metadata`` names agent categories
+  (:data:`CATEGORIES_KEY`). Any break of them refuses the skill.
 - lenient, for a skill brought from elsewhere, follows agentskills.io's
   guide for clients: frontmatter that is no YAML mapping, and a missing or
   empty ``description``, refuse the skill; every other break is a warning on
@@ -46,6 +47,10 @@ A person's chat message hands a chat the skills it names as ``/<name>``
 before its first other word (:func:`named_in`), and those whose
 ``curio-asks`` words or phrases it holds (:data:`ASKS_KEY`,
 :func:`asks_held`, :func:`asked_in`).
+
+A skill whose ``curio-categories`` names agent categories is handed only to
+runs of agents of those categories (:func:`categories_of`,
+``skill_runs.serving``); a skill without it is for every agent.
 """
 
 from __future__ import annotations
@@ -62,6 +67,7 @@ from types import MappingProxyType
 import yaml
 
 from utk_curio import shipped
+from utk_curio.common import shared_constants
 
 #: The folder of the skills Curio ships, by its repository path
 #: (``utk_curio/shipped.py`` finds it).
@@ -91,6 +97,12 @@ EVALS_DIR = "evals"
 #: message that hand the skill to that turn: words or phrases, a comma between
 #: each (:func:`asks_of`, :func:`asked_in`).
 ASKS_KEY = "curio-asks"
+#: The key of a skill's ``metadata`` that names the categories of the agents
+#: whose runs are handed the skill, a space between each: each one of
+#: :data:`AGENT_CATEGORIES` (:func:`categories_of`).
+CATEGORIES_KEY = "curio-categories"
+#: The categories an agent's manifest names (``contracts/agentCategories.json``).
+AGENT_CATEGORIES: tuple[str, ...] = tuple(shared_constants.read("agentCategories")["categories"])
 
 
 class SkillError(ValueError):
@@ -214,6 +226,7 @@ def parse(folder, *, strict: bool = True, text: str | None = None) -> Skill:
     if compatibility is not None and not 1 <= len(compatibility) <= COMPATIBILITY_MAX:
         problems.append(f"its compatibility is {len(compatibility)} characters, not 1 to {COMPATIBILITY_MAX}")
     metadata = _metadata(fields.get("metadata"), problems)
+    _categories(metadata, problems)
     allowed_tools = _allowed_tools(fields.get("allowed-tools"), problems)
     unknown = [str(key) for key in fields if key not in FIELDS]
     if unknown:
@@ -385,6 +398,28 @@ def _metadata(raw, problems: list[str]) -> dict[str, str]:
         if key_text is not None and value_text is not None:
             kept[key_text] = value_text
     return kept
+
+
+def _categories(metadata: Mapping[str, str], problems: list[str]) -> None:
+    """``curio-categories`` (:data:`CATEGORIES_KEY`), when *metadata* holds
+    it: one agent category or more, a space between each, each one of
+    :data:`AGENT_CATEGORIES`."""
+    if CATEGORIES_KEY not in metadata:
+        return
+    names = metadata[CATEGORIES_KEY].split()
+    unknown = [name for name in names if name not in AGENT_CATEGORIES]
+    if not names or unknown:
+        problems.append(f"its {CATEGORIES_KEY} names {', '.join(unknown) if names else 'no category'}, where it "
+                        f"names agent categories: {', '.join(AGENT_CATEGORIES)}")
+
+
+def categories_of(skill: Skill) -> frozenset[str] | None:
+    """The categories of the agents whose runs are handed *skill*, as its
+    ``curio-categories`` names them; None when it names none, so the skill is
+    for every agent."""
+    if CATEGORIES_KEY not in skill.metadata:
+        return None
+    return frozenset(skill.metadata[CATEGORIES_KEY].split())
 
 
 def _allowed_tools(raw, problems: list[str]) -> str | None:

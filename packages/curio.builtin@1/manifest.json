@@ -309,7 +309,13 @@
           ]
         }
       ],
-      "paletteOrder": 7
+      "paletteOrder": 7,
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      }
     },
     {
       "bidirectional": true,
@@ -401,7 +407,13 @@
           ]
         }
       ],
-      "paletteOrder": 6
+      "paletteOrder": 6,
+      "view": {
+        "keyFields": [
+          "/map/*/layerRefs/*/selectFields",
+          "/plot/*/selectFields"
+        ]
+      }
     },
     {
       "category": "data",
