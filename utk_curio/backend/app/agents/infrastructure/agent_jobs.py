@@ -50,8 +50,7 @@ from utk_curio.backend.app.common.job_registry import Bound, Job, JobRefused, Jo
 log = logging.getLogger(__name__)
 
 #: The kind of an agent's try of other values (``dataflow.try``), which holds
-#: a place among the jobs its dataflow's Solves count in while it runs
-#: (:func:`holding_a_try`).
+#: a place among its asker's jobs while it runs (:func:`holding_a_try`).
 TRY = "try"
 JOB_KINDS = ("solve-batch", "solve-node", TRY)
 
@@ -596,12 +595,11 @@ def release_job(job: Job) -> None:
 
 @contextmanager
 def holding_a_try(user_key: str, project_id: str, attachment_id: str):
-    """A place among the background jobs of *user_key*, the key that stores
-    the dataflow *project_id*, for an agent's try of other values on it
+    """A place among the background jobs of the person *user_key* for an
+    agent's try of other values on the dataflow *project_id*
     (``dataflow.try``), held while the block runs and given back as it ends,
-    whatever ends it: a try counts as a Solve of the dataflow does
-    (:func:`_bounds`), whoever asked for it, under a key of its own, so no
-    attachment's job holds it and it holds none.
+    whatever ends it: a try counts as a Solve does (:func:`_bounds`), under
+    a key of its own, so no attachment's job holds it and it holds none.
     Refused as a job's start is (:class:`JobRefused`): in a process that
     does not own the dataflow, while a reset of the test rig holds it, and
     when a bound it counts in is full, the block not run. A reset that

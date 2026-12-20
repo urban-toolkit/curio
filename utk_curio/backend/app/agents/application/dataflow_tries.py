@@ -16,11 +16,9 @@ canvas shows them (:func:`_shown`), and the rest run.
 
 At most the validation's node limit runs (``runner.validation_node_limit``),
 each node within ``--validation-exec-timeout`` (``runner.exec_timeout_s``),
-inside the turn's job, whose Stop cancels the steps not yet started. While
-it runs the try holds a place among the background jobs the dataflow's
-Solves count in, under the key that stores the dataflow, as a Solve of it
-does (``agent_jobs.holding_a_try``). A step only a browser runs is named,
-not run.
+inside the turn's job, whose Stop cancels the steps not yet started. The
+try holds a place among its asker's agent jobs while it runs
+(``agent_jobs.holding_a_try``). A step only a browser runs is named, not run.
 The outputs of the named nodes are read and described as
 ``upstream_schema.summarize`` describes an input, holding none of the keys
 the steps were handed; then the session and the folders the steps derived
@@ -420,9 +418,8 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
     for the person the turn asks for (``loop_ctx["asker"]``, else the
     request's account): the nodes the call names run with its values laid
     over the dataflow's (:func:`_plan`), as a run of its own
-    (:class:`_Trial`), within the node limit and a place among the jobs the
-    dataflow's Solves count in, then answered node by node (:func:`_answer`)
-    and forgotten.
+    (:class:`_Trial`), within the node limit and a place among the asker's
+    agent jobs, then answered node by node (:func:`_answer`) and forgotten.
     A refused call runs nothing."""
     from utk_curio.backend.app.execution import runner
     from utk_curio.backend.app.execution.run_engine import PlanError
@@ -453,10 +450,11 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
     if running > limit:
         return _refused(agent_text.message("dataflow-try.too-many-nodes", count=running, limit=limit))
     stopping = loop_ctx.get("stopping") or (lambda: False)
+    # The try runs as the person who asked, so it counts for them: an
+    # invited editor's try on the owner's dataflow takes a place of his own.
+    person = agents_askers.keys_account(user_key, asker)
     try:
-        # A place among the background jobs the dataflow's Solves count in,
-        # under the key that stores it, as a Solve of it takes one.
-        with agent_jobs.holding_a_try(user_key, project_id, str(loop_ctx.get("attachment_id") or "")):
+        with agent_jobs.holding_a_try(person, project_id, str(loop_ctx.get("attachment_id") or "")):
             trial = _Trial(asker.id, project_id, plan)
             try:
                 record = _answer(trial, named, values, _driven(trial, stopping))
