@@ -21,6 +21,7 @@ import {
   useEditFeaturesBehavior,
   useNoteBehavior,
 } from '../adapters/node';
+import { selectionInTheMountedView } from '../utils/references/agentSelections';
 import { pictureOfTheMountedView } from '../utils/viewPictures';
 import { registerBehavior } from './behaviorRegistry';
 
@@ -29,11 +30,13 @@ registerBehavior('data-export', useDataExportBehavior);
 registerBehavior('data-pool', useDataPoolBehavior);
 registerBehavior('data-summary', useDataSummaryBehavior);
 // The views their templates declare draw an agent's picture by the drawer
-// each mounted view hands over (utils/viewPictures).
-registerBehavior('vega', useVegaBehavior, { picture: pictureOfTheMountedView });
+// each mounted view hands over (utils/viewPictures), and put an agent's
+// selection back by what it hands over (utils/references/agentSelections).
+const viewWays = { picture: pictureOfTheMountedView, select: selectionInTheMountedView };
+registerBehavior('vega', useVegaBehavior, viewWays);
 registerBehavior('simple-vis', useSimpleVisBehavior);
 // The Autark node, whose selection tags are emptied each time it draws (#884).
-registerBehavior('autk-grammar', useAutkViewBehavior, { picture: pictureOfTheMountedView });
+registerBehavior('autk-grammar', useAutkViewBehavior, viewWays);
 // curio.builtin@1 edit-features node: features picked on its map, removed,
 // given a value or restored, as a list its code applies by id (#662).
 registerBehavior('edit-features', useEditFeaturesBehavior);

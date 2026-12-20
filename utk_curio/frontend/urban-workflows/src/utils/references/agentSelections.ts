@@ -249,6 +249,20 @@ export function showAgentSelection(nodeId: string, view: string): void {
   showers.get(keyOf(nodeId, view))?.();
 }
 
+/**
+ * How a behavior puts the agent's selection the dataflow holds for the view
+ * *view* of the node *nodeId* back in that view in this tab, which it
+ * registers beside its hook (registry/behaviorRegistry `registerBehavior`):
+ * the badge's Show goes through it. A behavior that registers none puts no
+ * agent's selection back.
+ */
+export type BehaviorSelection = (nodeId: string, view: string) => void;
+
+/** The way the built-in behaviors register to put an agent's selection back:
+ * by what the node's mounted view handed over (`onShowAgentSelection`). A tab
+ * that holds no view of the node puts nothing back. */
+export const selectionInTheMountedView: BehaviorSelection = (nodeId, view) => showAgentSelection(nodeId, view);
+
 /** Forget every view, between tests. */
 export function resetAgentSelections(): void {
   statuses.clear();
