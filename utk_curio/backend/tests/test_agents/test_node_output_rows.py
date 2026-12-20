@@ -11,7 +11,9 @@ view's key field; ``selected``, the agents' selection in a view. A saved key
 in a cell or in a column's name comes back redacted; the rows past what a
 result holds are named by their positions, and a read past the byte cap
 reads nothing. A column's name and a value are never SQL. A call the model
-can fix is refused with what to give, and asks the sandbox nothing.
+can fix is refused with what to give, and asks the sandbox nothing. The
+View Analyst's chat is on the canvas, so its first result on the chart, an
+error's among them, hands it the chart's skills after the result's words.
 
 The sandbox is ``test_view_select.py``'s fake, whose answer to a match the
 sandbox's own read makes (``sandbox/reads/matches.py``) on a table each
@@ -39,6 +41,9 @@ TOOL = "node.output.read"
 BOB_KEY = ("bobs-maps", "maps.bob.example", "not-a-real-key-bob-0077")
 #: The tall buildings, by a condition.
 TALL = {"nodeId": "heights", "where": {"column": "height_m", "op": ">", "value": 200}}
+#: The skills the View Analyst's chat on the canvas is handed with its first
+#: result on the chart, after the result's own words (``skill_runs.VIEW_TOOLS``).
+ON_THE_CHART = ["widgets", "selection-chips", "vega-lite-starter", "vega-lite-maps", "vega-lite-views"]
 
 
 def _read(client, flow, token, script, params) -> tuple[str, str]:
@@ -64,6 +69,16 @@ def _rows(client, flow, token, script, params) -> dict:
     status, text = _read(client, flow, token, script, params)
     assert status == "ok", text
     return json.loads(text)
+
+
+def _then_the_charts_skills(text: str) -> str:
+    """*text*, the chat's first result on the chart, without the chart's
+    skills it hands after its own words, which must follow them."""
+    said, _gap, handed = text.partition("\n\n")
+    line = _message("skills.handed-with-a-view", node_id=repr("chart"), names=", ".join(ON_THE_CHART))
+    assert handed.startswith(line), handed[:400]
+    assert [handed.count(f'<skill_content name="{name}">') for name in ON_THE_CHART] == [1] * len(ON_THE_CHART)
+    return said
 
 
 def _positions(found: dict) -> list:
@@ -96,8 +111,11 @@ def test_where_top_values_and_selected_each_give_the_count_and_the_rows_at_their
     assert (values["missing"], values["missingCount"]) == ([99], 1)
     assert values["asked"] == {"values": {"column": "building_id", "values": 3}}
 
-    # On a view, values with no column are found in its key field.
-    keyed = _rows(client, flow, flow.token, script, {"nodeId": "chart", "values": [12]})
+    # On a view, values with no column are found in its key field. The
+    # chat's first read of the chart hands it the chart's skills after the rows.
+    status, text = _read(client, flow, flow.token, script, {"nodeId": "chart", "values": [12]})
+    assert status == "ok", text
+    keyed = json.loads(_then_the_charts_skills(text))
     assert (keyed["count"], _positions(keyed)) == (1, [11])
 
     _select(client, flow, flow.token, script, {"nodeId": "chart", "top": {"column": "height_m", "n": 2}})
@@ -221,5 +239,6 @@ def test_a_call_the_model_can_fix_is_refused_with_what_to_give_and_reads_nothing
     assert flow.sandbox["matches"] == []
 
     status, text = _read(client, flow, flow.token, script, {"nodeId": "chart", "selected": True})
-    assert (status, text) == ("error", _message("output-rows.no-selection", view=repr("Building heights")))
+    said = _then_the_charts_skills(text)
+    assert (status, said) == ("error", _message("output-rows.no-selection", view=repr("Building heights")))
     assert flow.sandbox["matches"] == []

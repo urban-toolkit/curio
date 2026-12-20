@@ -1462,9 +1462,11 @@ def normalize_selections(raw) -> list:
     """The well-formed selection tags in *raw* (a spec's
     ``metadata.selections``), one per name, of the :data:`WIDGET_NAME_RE`
     shape matched whole, as the browser matches it: ``{name, node, column,
-    ids}``, or ``count`` in place of ``ids``, and ``view``, the id of the
-    view of an Autark node of several views it reads, when it names one.
-    Kept in sync with ``normalizeSelections`` in ``selectionTags.ts``."""
+    ids}``, or ``count`` in place of ``ids``, ``view``, the id of the view of
+    an Autark node of several views it reads, when it names one, and
+    ``tab``, the tab of the dataflow's room whose selection wrote it, when
+    one did. Kept in sync with ``normalizeSelections`` in
+    ``selectionTags.ts``."""
     if not isinstance(raw, list):
         return []
     out, seen = [], set()
@@ -1490,6 +1492,9 @@ def normalize_selections(raw) -> list:
             tag["count"] = int(count)
         else:
             continue
+        tab = entry.get("tab")
+        if _finite(tab) and tab >= 0 and tab == int(tab):
+            tag["tab"] = int(tab)
         seen.add(name)
         out.append(tag)
     return out

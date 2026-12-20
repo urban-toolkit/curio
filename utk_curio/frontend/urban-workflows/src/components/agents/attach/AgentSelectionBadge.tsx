@@ -2,12 +2,12 @@ import React, { useSyncExternalStore } from "react";
 import { useFlowContext } from "../../../providers/FlowProvider";
 import { useUserContext } from "../../../providers/userContext";
 import { useSharedView } from "../../../hook/useSharedView";
+import { behaviorSelection } from "../../../registry/behaviorRegistry";
 import {
   NODE_VIEW,
   agentSelectionGoneText,
   agentSelectionStatus,
   agentSelectionText,
-  showAgentSelection,
   subscribeAgentSelections,
   type AgentSelectionEntry,
 } from "../../../utils/references/agentSelections";
@@ -24,16 +24,20 @@ export const CLEAR_AGENT_SELECTION_HINT = "Takes the agent's selection off this 
  * values the view holds in this tab, which the view counts. The tab of the
  * person who asked leaves the count out while the view holds them all. Show,
  * once a person's own selection replaced it in this tab, puts it back here
- * alone. Clear takes it off the view for everyone, as this person's change;
- * a watcher has none. A view that no longer has the selection's key field
+ * alone, by the way the node's behavior (*behavior*) registers
+ * (`behaviorSelection`); a behavior that registers none offers no Show.
+ * Clear takes it off the view for everyone, as this person's change; a
+ * watcher has none. A view that no longer has the selection's key field
  * shows none, and the badge says so.
  */
-export const AgentSelectionBadge: React.FC<{ nodeId: string; view: string; entry: AgentSelectionEntry }> = ({
-  nodeId,
-  view,
-  entry,
-}) => {
+export const AgentSelectionBadge: React.FC<{
+  nodeId: string;
+  view: string;
+  entry: AgentSelectionEntry;
+  behavior?: string;
+}> = ({ nodeId, view, entry, behavior }) => {
   const said = useSyncExternalStore(subscribeAgentSelections, () => agentSelectionStatus(nodeId, view));
+  const putBack = behaviorSelection(behavior);
   const readOnly = useSharedView();
   const { clearAgentSelection } = useFlowContext();
   const { user } = useUserContext();
@@ -58,14 +62,14 @@ export const AgentSelectionBadge: React.FC<{ nodeId: string; view: string; entry
         </svg>
       </span>
       <span className={styles.text}>{text}</span>
-      {status?.state === "dismissed" ? (
+      {status?.state === "dismissed" && putBack ? (
         <button
           type="button"
           className={styles.action}
           data-tooltip={SHOW_AGENT_SELECTION_HINT}
           onClick={(e) => {
             e.stopPropagation();
-            showAgentSelection(nodeId, view);
+            putBack(nodeId, view);
           }}
         >
           Show

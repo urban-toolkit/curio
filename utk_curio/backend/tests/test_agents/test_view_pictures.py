@@ -583,7 +583,7 @@ class TestATabsAnswer:
         """The tab and the server read one file: 1,600 pixels on the longer
         side and 1 MB, and the reasons a tab gives for drawing none."""
         assert (pictures.MAX_SIDE, pictures.MAX_BYTES) == (1600, 1024 * 1024)
-        assert pictures.DECLINES == {"not-drawn", "not-a-map", "no-view", "draw-failed"}
+        assert pictures.DECLINES == {"not-drawn", "no-view", "no-picture", "draw-failed"}
 
 
 #: Who asks in the store's tests: bob's account, and a hosted guest's sign-in.

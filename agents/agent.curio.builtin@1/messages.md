@@ -212,6 +212,10 @@ the skill {name} has no file {path}; its files are: {files}
 
 {path} of the skill {name} is already in this conversation, above
 
+## skills.handed-with-a-view
+
+this chat now holds the skills of node {node_id}'s view that it did not hold, as skill.read loads them: {names}
+
 ## mint.dataset-id-required
 
 params.datasetId must be a non-empty dataset id string
@@ -2035,7 +2039,15 @@ top is {"column": a column of the view's data, "n": a whole number from 1 to {mo
 
 ## view-select.not-a-view
 
-{node} is no chart and no map: view.select selects rows in a Vega-Lite chart or an Autark view
+{node} draws no view: view.select selects rows in a node whose template declares the view it draws, such as a Vega-Lite chart or an Autark view
+
+## view-select.no-key-fields
+
+{view} takes no selection, since its template declares no field a selection of it is keyed by, so nothing changed; the rows it draws are its own output, or, for a view drawn in the browser, the output of the node that feeds it, which node.output.read reads
+
+## view-select.no-declared-field
+
+{view} names no field at {paths}, where its selection names the column that names each row, so it takes no selection and nothing changed. Tell the user to name that column there.
 
 ## view-select.spec-unreadable
 
@@ -2345,11 +2357,11 @@ this model takes no pictures, so no picture was sent. The view as its node holds
 
 ## view-picture.view-not-text
 
-params.view must be the id of one map of the node, as text; leave it out for a chart or for the node's first map
+params.view must be the id of one map or plot of the node, as text; leave it out for a chart, or for an Autark node's first map (its first plot when it draws no map)
 
 ## view-picture.not-a-view
 
-node {node_id} is no chart or map: view.picture sees a Vega-Lite chart or an Autark node's map
+node {node_id} draws no view: view.picture sees a node whose template declares a view, such as a Vega-Lite chart or an Autark node's maps and plots
 
 ## view-picture.turn-cap
 
@@ -2383,13 +2395,17 @@ no picture: the turn was stopped while it waited for the asker's tab
 
 no picture: the view has drawn nothing yet in the asker's tab; it draws once its node runs there
 
-## view-picture.not-a-map
-
-no picture: that view of the Autark node is a plot, and only its maps are drawn as pictures
-
 ## view-picture.no-view
 
-no picture: the asker's tab shows no such view of the node; name one of its maps by its id, or leave the view out
+no picture: the asker's tab shows no such view of the node; name one of its maps or plots by its id, or leave the view out
+
+## view-picture.no-picture
+
+no picture: {behavior}, the behavior that draws node {node_id}, draws no picture of that view in the asker's tab
+
+## view-picture.no-picture-read-instead
+
+no picture: {behavior}, the behavior that draws node {node_id}, draws no picture of that view in the asker's tab. These reads tell of it without a picture: {tools}
 
 ## view-picture.draw-failed
 

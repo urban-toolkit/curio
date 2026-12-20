@@ -221,8 +221,9 @@ describe("a chart drawn again with a tag's ids", () => {
 
     // Charlie, row 2, under the id this view gives it.
     expect(view.restored).toEqual([{ data: { pick_store: [{ unit: "", _vgsid_: 13 }] } }]);
+    // Marked as the draw's, so another person's tab keeps a tag it did not write.
     expect(picksSent(interactionsCallback).at(-1)).toEqual(
-      expect.objectContaining({ type: VisInteractionType.POINT, data: [2], priority: 1 }),
+      expect.objectContaining({ type: VisInteractionType.POINT, data: [2], priority: 1, drawnAgain: true }),
     );
     expect(mockClear).not.toHaveBeenCalled();
   });
@@ -300,9 +301,10 @@ describe("a chart drawn again that cannot show its tag's ids empties its tags", 
     const { view, interactionsCallback } = await drawn(PICK_BY_ID, tagHolding([1003]));
     expect(view.restored).toEqual([]);
     expect(mockClear).toHaveBeenCalledWith("chart");
-    // The flow is told the select holds nothing, as the view's first run says.
+    // The flow is told the select holds nothing, as the view's first run says,
+    // marked as the draw's.
     expect(picksSent(interactionsCallback).at(-1)).toEqual(
-      expect.objectContaining({ data: [], priority: 1 }),
+      expect.objectContaining({ data: [], priority: 1, drawnAgain: true }),
     );
   });
 

@@ -20,13 +20,22 @@ import {
   SHOW_AGENT_SELECTION_HINT,
 } from "../../components/agents/attach/AgentSelectionBadge";
 import { UserContext } from "../../providers/userContext";
+import { registerBehavior } from "../../registry/behaviorRegistry";
 import {
   NODE_VIEW,
   onShowAgentSelection,
   resetAgentSelections,
+  selectionInTheMountedView,
   setAgentSelectionStatus,
   type AgentSelectionStatus,
 } from "../../utils/references/agentSelections";
+
+// The chart's behavior puts an agent's selection back as the built-in ones
+// do, by what its mounted view hands over; the plain one registers no way.
+const CHART_BEHAVIOR = "test-chart";
+const PLAIN_BEHAVIOR = "test-plain-chart";
+registerBehavior(CHART_BEHAVIOR, (() => ({})) as never, { select: selectionInTheMountedView });
+registerBehavior(PLAIN_BEHAVIOR, (() => ({})) as never);
 
 /** Ana (account 12) asked the View Analyst for the 20 tallest buildings. */
 const entry = (over: Record<string, unknown> = {}) => ({
@@ -44,11 +53,11 @@ const entry = (over: Record<string, unknown> = {}) => ({
 const told = (status: Partial<AgentSelectionStatus>, view = NODE_VIEW) =>
   setAgentSelectionStatus("chart", view, { changeId: "change-1", state: "shown", here: 20, kind: "chart", ...status });
 
-/** The badges of the node `chart`, in the tab of the account *account*. */
-function badges(selections: unknown, account: number | null = 12) {
+/** The badges of the node `chart`, of the behavior *behavior*, in the tab of the account *account*. */
+function badges(selections: unknown, account: number | null = 12, behavior: string = CHART_BEHAVIOR) {
   return render(
     <UserContext.Provider value={{ user: account === null ? null : { id: account } } as never}>
-      <NodeAgentBadges nodeId="chart" selections={selections} />
+      <NodeAgentBadges nodeId="chart" selections={selections} behavior={behavior} />
     </UserContext.Provider>,
   );
 }
@@ -108,6 +117,16 @@ describe("the badge of an agent's selection, below its view", () => {
     fireEvent.click(button);
     expect(show).toHaveBeenCalledTimes(1);
     expect(mockClearAgentSelection).not.toHaveBeenCalled();
+  });
+
+  it("a view whose behavior registers no way to put a selection back offers no Show, and keeps Clear", () => {
+    const show = jest.fn();
+    onShowAgentSelection("chart", NODE_VIEW, show);
+    told({ state: "dismissed", here: 15 });
+    badges({ [NODE_VIEW]: entry() }, 7, PLAIN_BEHAVIOR);
+    expect(screen.queryByRole("button", { name: "Show" })).toBeNull();
+    expect(within(badge()).getByRole("button", { name: "Clear" })).toBeInTheDocument();
+    expect(show).not.toHaveBeenCalled();
   });
 
   it("Clear takes it off the view for everyone, through the flow", () => {

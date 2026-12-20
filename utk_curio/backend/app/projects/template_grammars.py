@@ -18,6 +18,11 @@ The canvas reads the same declarations off its registered descriptors
 (``registry/declaredNodes.ts``), and ``registry/declaredNodes.cases.json``
 holds the cases both sides run.
 
+A template's ``view`` says its node draws a view the agents see
+(``view.picture``) and select in (``view.select``), and where its document
+names the fields a selection of the view is keyed by (``keyFields``, read by
+:func:`key_fields_at`).
+
 A template's ``grammarId`` says what it draws with. A package template can
 draw with the Vega-Lite node's grammar and behavior, so every rule keyed on
 the Vega-Lite node asks :func:`draws_with_vega_lite`, as the canvas does
@@ -112,6 +117,11 @@ class Declared:
     #: The flags a node's template declares (``TEMPLATE_FLAGS``, such as
     #: ``loadsDataset``), or None when no manifest holds the template.
     flags: Optional[frozenset[str]] = None
+    #: The view a node's template declares its node draws (its ``view``):
+    #: the paths into the node's document where a selection of the view
+    #: names the fields it is keyed by (``keyFields``), none when it names
+    #: none. None when the template declares no view.
+    view: Optional[tuple[str, ...]] = None
 
 
 #: What a node type, a model or a dataset no manifest holds tells.
@@ -136,6 +146,40 @@ def _first_string(values: Iterable[object]) -> Optional[str]:
     return next((value for value in values if isinstance(value, str)), None)
 
 
+def key_fields_at(document: object, paths: Iterable[str]) -> list[list[str]]:
+    """The lists of field names *document*, a node's parsed document, holds
+    at *paths*, the paths a template's ``view.keyFields`` declares: each step
+    after a ``/`` a key of an object, ``*`` each item of a list (a value that
+    is no list stands for itself, as an Autark document's one map does). In
+    the order of the paths, then of the document; a value that is no list of
+    names (non-empty texts, at least one) is left out."""
+    found: list[list[str]] = []
+    for path in paths:
+        values = [document]
+        for step in path.split("/")[1:]:
+            reached = []
+            for value in values:
+                if step == "*":
+                    reached.extend(value if isinstance(value, list) else [value])
+                elif isinstance(value, dict) and step in value:
+                    reached.append(value[step])
+            values = reached
+        found.extend(list(value) for value in values if isinstance(value, list) and value
+                     and all(isinstance(name, str) and name for name in value))
+    return found
+
+
+def _first_view(values: Iterable[object]) -> Optional[tuple[str, ...]]:
+    """The first view of *values*, the templates' ``view`` declarations, as
+    the paths its ``keyFields`` names (each a text); None when none declares
+    one."""
+    view = next((value for value in values if isinstance(value, dict)), None)
+    if view is None:
+        return None
+    paths = view.get("keyFields")
+    return tuple(path for path in paths if isinstance(path, str)) if isinstance(paths, list) else ()
+
+
 def _account_store(user_key: Optional[str]) -> list[Path]:
     """The package store of the account *user_key* names, or none: without a
     key, or with one that names no account's folder (``user_packages_dir``
@@ -157,15 +201,15 @@ class TemplateGrammars:
     Called with a node type, it gives the grammar the node's template draws
     with. :meth:`node` gives that too, with what the node's package and its
     template declare in ``dataflowCategories``, and the template's
-    ``category``, behavior and flags. :meth:`model` gives what the model
+    ``category``, behavior, flags and view. :meth:`model` gives what the model
     package a ``curio_load_model`` call names declares.
 
     A package is read in the account's own store, then in the catalog, as
     ``categories.DatasetKinds`` reads datasets. The account's copy dates from
     when the package was added to the store, so what the two copies declare is
     unioned, a flag either copy declares included, as the agents read flags
-    (``packages.template_flags``), and a grammar, a category or a behavior is
-    the first copy's that names one. Without a major, a node type
+    (``packages.template_flags``), and a grammar, a category, a behavior or a
+    view is the first copy's that names one. Without a major, a node type
     or a model id takes the highest major the places hold. A node type with no
     package in it, or of any other shape than
     ``<package id>/<template id>[@<major>]``, matches nothing. Each manifest is
@@ -262,6 +306,7 @@ class TemplateGrammars:
             flags=frozenset(
                 key for key in TEMPLATE_FLAGS if any(template.get(key) is True for template in templates)
             ) if templates else None,
+            view=_first_view(template.get("view") for template in templates),
         )
 
     def _read_model(self, model_id: str) -> Declared:

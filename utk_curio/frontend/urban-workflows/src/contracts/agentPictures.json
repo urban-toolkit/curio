@@ -1,5 +1,5 @@
 {
   "maxSide": 1600,
   "maxBytes": 1048576,
-  "declines": ["not-drawn", "not-a-map", "no-view", "draw-failed"]
+  "declines": ["not-drawn", "no-view", "no-picture", "draw-failed"]
 }

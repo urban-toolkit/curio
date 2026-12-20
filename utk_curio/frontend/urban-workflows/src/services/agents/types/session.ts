@@ -163,22 +163,24 @@ export interface AgentCandidatesElsewherePart {
   attachmentId: string | null;
 }
 
-/** A picture of a chart or a map the turn saw (view.picture), as the
- * asker's tab drew it: the chat holds its id alone, and its bytes are read
- * for whoever asked for it (`agentsApi.readPicture`) until they go, after 30
- * days or with the chat, the agent or the dataflow. */
+/** A picture the turn saw: of a view (view.picture), such as a chart, a map
+ * or a plot, as the asker's tab drew it, or of an image a node made
+ * (node.output.picture), as the server drew it. The chat holds its id alone,
+ * and its bytes are read for whoever asked for it (`agentsApi.readPicture`)
+ * until they go, after 30 days or with the chat, the agent or the dataflow. */
 export interface AgentPicturePart {
   type: "picture";
   pictureId: string;
   nodeId: string;
-  /** One map of an Autark node, by its id; absent for a chart or the node's first map. */
+  /** One map or plot of an Autark node, by its id; absent for a chart, or the
+   * node's first map (its first plot when it draws no map). */
   view?: string;
   /** The node's name when the picture was drawn. */
   title: string;
   width: number;
   height: number;
   /** "node.output.picture" for an image the node made, drawn on the server;
-   * absent for a chart or a map as the asker's tab drew it (view.picture). */
+   * absent for a view as the asker's tab drew it (view.picture). */
   tool?: string;
   /** The row of the node's output that names the image's file, from 0. */
   row?: number;

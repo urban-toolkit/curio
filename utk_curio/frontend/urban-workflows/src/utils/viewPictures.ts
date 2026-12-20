@@ -3,12 +3,19 @@
  * of it now, with the view's own code, as the person sees it
  * (agents/application/view_pictures.py).
  *
- * A view hands over its drawer here as it mounts (`providePicture`): a
- * Vega-Lite chart draws through its view's own `toCanvas`, which its
- * `toImageURL` draws through too (hook/useVega), and an Autark node draws one
- * of its maps in the frame that renders it (adapters/node/autkMapDrawing
- * `mapPicture`). Each picture is at most `PICTURE_MAX_SIDE` pixels on its
- * longer side and `PICTURE_MAX_BYTES` bytes, the bounds the server checks
+ * A node's view is one its template declares in its manifest (`view`), and
+ * its tab draws it by the way the template's behavior registers beside its
+ * hook (registry/behaviorRegistry `registerBehavior`, a `BehaviorPicture`),
+ * which the ask names; a behavior that registers none draws no picture
+ * (`no-picture`). The built-in behaviors register `pictureOfTheMountedView`,
+ * as a package's `behaviors.js` can through `window.curio`: each view hands
+ * over its drawer here as it mounts (`providePicture`). A Vega-Lite chart
+ * draws through its view's own `toCanvas`, which its `toImageURL` draws
+ * through too (hook/useVega), and an Autark node draws one of its maps in the
+ * frame that renders it (adapters/node/autkMapDrawing `mapPicture`) and one
+ * of its plots from the SVG autk-plot drew (`plotPicture`, `svgPicture`).
+ * Each picture is at most `PICTURE_MAX_SIDE` pixels on its longer side and
+ * `PICTURE_MAX_BYTES` bytes, the bounds the server checks
  * (`contracts/agentPictures.json`): drawn at a smaller scale when the view is
  * larger, and encoded again smaller while its PNG takes more bytes. A tab
  * that cannot draw a picture says in its console which check declined it
@@ -17,7 +24,7 @@
 import agentPictures from "../contracts/agentPictures.json";
 
 /** Why a tab drew no picture of a view, as the server reads it. */
-export type PictureDecline = "not-drawn" | "not-a-map" | "no-view" | "draw-failed";
+export type PictureDecline = "not-drawn" | "no-view" | "no-picture" | "draw-failed";
 
 /** The most pixels a picture has on its longer side. */
 export const PICTURE_MAX_SIDE: number = agentPictures.maxSide;
@@ -39,9 +46,15 @@ export function drawFailed(why: string, ...detail: unknown[]): ViewPicture {
   return { declined: "draw-failed" };
 }
 
-/** What draws a view: *view* names one map of an Autark node by its id; null
- * is a chart, or the node's first map. */
+/** What draws a view: *view* names one map or plot of an Autark node by its
+ * id; null is a chart, or the node's first map (its first plot when it draws
+ * no map). */
 export type PictureDrawer = (view: string | null) => Promise<ViewPicture>;
+
+/** How a behavior draws a picture of a view of node *nodeId* in this tab,
+ * which it registers beside its hook (registry/behaviorRegistry): *view* as
+ * a `PictureDrawer` reads it. */
+export type BehaviorPicture = (nodeId: string, view: string | null) => Promise<ViewPicture>;
 
 const drawers = new Map<string, PictureDrawer>();
 
@@ -57,6 +70,14 @@ export function providePicture(nodeId: string, drawer: PictureDrawer): () => voi
 export function pictureDrawerOf(nodeId: string): PictureDrawer | null {
   return drawers.get(nodeId) ?? null;
 }
+
+/** The way the built-in behaviors register to draw a picture: by the drawer
+ * the node's mounted view handed over (`providePicture`). A tab that holds no
+ * view of the node has drawn nothing. */
+export const pictureOfTheMountedView: BehaviorPicture = async (nodeId, view) => {
+  const drawer = pictureDrawerOf(nodeId);
+  return drawer ? drawer(view) : { declined: "not-drawn" };
+};
 
 /** The scale that brings a picture of *width* by *height* within *maxSide*
  * on its longer side: 1 when it fits. */
@@ -154,4 +175,66 @@ export async function vegaPicture(view: DrawsOnACanvas): Promise<ViewPicture> {
   if (!drawn.width || !drawn.height) return { declined: "not-drawn" };
   const scale = scaleWithin(drawn.width, drawn.height);
   return pictureWithinBounds(scale < 1 ? await view.toCanvas(scale) : drawn);
+}
+
+/** What loads an SVG's markup, as a data URL, into an image a canvas draws. */
+export type ImageLoader = (url: string) => Promise<CanvasImageSource>;
+
+/** The image *url* loads as in this page; it fails when the page cannot load it. */
+export function loadImage(url: string): Promise<CanvasImageSource> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("the page could not load it"));
+    image.src = url;
+  });
+}
+
+/** The CSS an SVG drawn inline takes from the page, which an image of its
+ * markup alone would not. */
+const INHERITED = ["font-family", "font-size", "font-weight", "color"] as const;
+
+/** How long *svg* is along *side*, in whole pixels: as its attribute writes
+ * it in pixels, else as it is laid out; 0 when neither says. */
+function svgLength(svg: SVGSVGElement, side: "width" | "height"): number {
+  const written = (svg.getAttribute(side) ?? "").trim();
+  const pixels = /^\d+(\.\d+)?(px)?$/.test(written) ? Number.parseFloat(written) : 0;
+  return Math.round(pixels || (side === "width" ? svg.clientWidth : svg.clientHeight));
+}
+
+/**
+ * The picture of *svg*, a drawing inline in the page, as it shows now: a
+ * copy of its markup, with the font and color it takes from the page written
+ * on it, loaded as an image (*load*) and drawn on white at the scale that
+ * brings it within the bounds. An SVG of no size has drawn nothing.
+ */
+export async function svgPicture(svg: SVGSVGElement, load: ImageLoader = loadImage): Promise<ViewPicture> {
+  const width = svgLength(svg, "width");
+  const height = svgLength(svg, "height");
+  if (!width || !height) return { declined: "not-drawn" };
+  const copy = svg.cloneNode(true) as SVGSVGElement;
+  copy.setAttribute("width", String(width));
+  copy.setAttribute("height", String(height));
+  const shown = window.getComputedStyle(svg);
+  for (const property of INHERITED) {
+    const value = shown.getPropertyValue(property);
+    if (value && !copy.style.getPropertyValue(property)) copy.style.setProperty(property, value);
+  }
+  const markup = new XMLSerializer().serializeToString(copy);
+  let image: CanvasImageSource;
+  try {
+    image = await load(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`);
+  } catch (error) {
+    return drawFailed(`the ${width} x ${height} SVG did not load as an image:`, error);
+  }
+  const size = sizeAt(width, height, scaleWithin(width, height));
+  const canvas = document.createElement("canvas");
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const context = canvas.getContext("2d");
+  if (!context) return drawFailed("the page gave no 2D canvas to draw the SVG on");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, size.width, size.height);
+  context.drawImage(image, 0, 0, size.width, size.height);
+  return pictureWithinBounds(canvas);
 }

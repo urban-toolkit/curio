@@ -1,7 +1,11 @@
 """Pictures of charts and maps for an agent's turn (``view.picture``): asked of a tab of the asker's, waited for, kept and shown to the model.
 
 No server draws a chart or a map: a tab of the asker's draws the view with
-the view's own code and sends the PNG. The tool asks through the turn's own
+the view's own code and sends the PNG. A node's view is one its template
+declares (its ``view``, read through ``TemplateGrammars``), and its tab draws
+it through the way the template's behavior registers there
+(``registry/behaviorRegistry.ts``), named with the ask; a view whose
+behavior draws no picture of it is refused one. The tool asks through the turn's own
 events (:data:`EVENT`, which every tab of the dataflow's owner and editors
 follows), before its call runs (:func:`ask`); only a tab of the asker's
 answers, through the route beside the turn's follow, and the first answer
@@ -38,7 +42,6 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-from utk_curio.backend.app.agents.application import delegation as agents_delegation
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import output_pictures as agents_output_pictures
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
@@ -50,6 +53,7 @@ from utk_curio.backend.app.agents.infrastructure import chat_capabilities
 from utk_curio.backend.app.agents.infrastructure.providers import Picture
 from utk_curio.backend.app.agents.repositories import view_pictures as picture_store
 from utk_curio.backend.app.collaboration import dataflow_docs, room_state
+from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 
 #: The tool that sees a picture of a chart or a map.
 TOOL = pictures.TOOL
@@ -57,11 +61,9 @@ TOOL = pictures.TOOL
 #: server (``output_pictures.py``); its pictures count with this tool's.
 OUTPUT_TOOL = pictures.OUTPUT_TOOL
 #: The turn's event that asks a tab of the asker's for a picture:
-#: ``{requestId, nodeId, view, askedBy}``, its bytes never.
+#: ``{requestId, nodeId, view, behavior, askedBy}``, its bytes never; the
+#: behavior is the one the node's template names, whose way the tab draws by.
 EVENT = "picture_asked"
-#: The grammars whose views a tab draws as pictures: a Vega-Lite chart and
-#: an Autark node's maps.
-VIEW_GRAMMARS = frozenset({"vega-lite", "autk-grammar"})
 #: The reads that tell of a view without a picture, named to a model no tab
 #: draws for when its run is granted them.
 READS_INSTEAD = ("node.read", "node.output.read")
@@ -98,6 +100,8 @@ class _Waiting:
     view: Optional[str]
     answered: threading.Event = field(default_factory=threading.Event)
     answer: Optional[Answer] = None
+    #: The behavior the node's template names, by whose way the tab draws.
+    behavior: Optional[str] = None
 
 
 class PictureAsks:
@@ -184,6 +188,7 @@ def ask(user_key: str, project_id: str, loop_ctx: dict, req: dict, config) -> Op
         "requestId": plan.waiting.request_id,
         "nodeId": plan.waiting.node_id,
         "view": plan.waiting.view,
+        "behavior": plan.waiting.behavior,
         "askedBy": dict(agents_room.asker_of(loop_ctx).asked_by or {}),
     }
 
@@ -195,10 +200,10 @@ def _answer(status: str, text: str) -> _Plan:
 def _plan(user_key: str, project_id: str, loop_ctx: dict, params: dict, config) -> _Plan:
     """What the call with *params* does (:class:`_Plan`): once the turn's
     pictures are withheld (:func:`withhold`), the call answers so; the node
-    it names (or the node the attachment is on) must be a chart or a map of
-    the dataflow; a model that takes no pictures gets the node as text; past
-    the turn's pictures, or with no tab of the asker's open, the call answers
-    so; else it waits for a tab's answer."""
+    it names (or the node the attachment is on) must be a node of the
+    dataflow whose template declares a view; a model that takes no pictures
+    gets the node as text; past the turn's pictures, or with no tab of the
+    asker's open, the call answers so; else it waits for a tab's answer."""
     if loop_ctx.get(_WITHHELD):
         return _answer("error", agents_tool_rounds.NotRun(_withheld(loop_ctx)))
     view = params.get("view")
@@ -216,7 +221,8 @@ def _plan(user_key: str, project_id: str, loop_ctx: dict, params: dict, config) 
     node = next((n for n in nodes if isinstance(n, dict) and n.get("id") == node_id), None)
     if node is None:
         return _answer("error", agent_text.message("tools.node-not-in-spec", node_id=repr(node_id)))
-    if agents_delegation._document_grammar(user_key, project_id, {"nodeType": node.get("type")}) not in VIEW_GRAMMARS:
+    declared = TemplateGrammars.for_account(user_key).node(node.get("type"))
+    if declared.view is None:
         return _answer("error", agent_text.message("view-picture.not-a-view", node_id=repr(node_id)))
     if not chat_capabilities.picture_capability(config, user_key).pictures:
         # The node as node.read gives it: the agents' selections in its views
@@ -228,7 +234,9 @@ def _plan(user_key: str, project_id: str, loop_ctx: dict, params: dict, config) 
     asks = loop_ctx.get("pictures")
     if asks is None or not (_a_tab_of_the_asker(project_id, loop_ctx) or asks.followed()):
         return _answer("error", _no_tab(loop_ctx))
-    return _Plan(node=node, waiting=asks.open(node_id, view or None))
+    waiting = asks.open(node_id, view or None)
+    waiting.behavior = declared.behavior
+    return _Plan(node=node, waiting=waiting)
 
 
 def withhold(loop_ctx: dict) -> None:
@@ -306,19 +314,34 @@ def see(user_key: str, project_id: str, loop_ctx: dict, minted: list) -> tuple[s
             return "error", agents_tool_rounds.NotRun(agent_text.message("view-picture.stopped"))
         return "error", agent_text.message("view-picture.no-answer", seconds=int(pictures.WAIT_S))
     if answer.declined is not None:
-        return "error", _declined(answer.declined)
+        return "error", _declined(answer.declined, plan.waiting, loop_ctx)
     return _keep(user_key, project_id, loop_ctx, plan, answer, minted)
 
 
-def _declined(why: str) -> str:
-    """What a call says of a tab that drew no picture, for *why*."""
+def _declined(why: str, waiting: _Waiting, loop_ctx: dict) -> str:
+    """What a call says of a tab that drew no picture of *waiting*'s view,
+    for *why*."""
     if why == "not-drawn":
         return agent_text.message("view-picture.not-drawn")
-    if why == "not-a-map":
-        return agent_text.message("view-picture.not-a-map")
     if why == "no-view":
         return agent_text.message("view-picture.no-view")
+    if why == "no-picture":
+        return _no_picture(waiting, loop_ctx)
     return agent_text.message("view-picture.draw-failed")
+
+
+def _no_picture(waiting: _Waiting, loop_ctx: dict) -> str:
+    """What a call says of a view the behavior that draws it draws no picture
+    of in the asker's tab: none registered, or none of that view. It names the
+    behavior, and the reads the run is granted that tell of the view without a
+    picture."""
+    granted = loop_ctx.get("granted") or ()
+    instead = [tool_id for tool_id in READS_INSTEAD if tool_id in granted]
+    node_id, behavior = repr(waiting.node_id), waiting.behavior or "none"
+    if not instead:
+        return agent_text.message("view-picture.no-picture", node_id=node_id, behavior=behavior)
+    return agent_text.message("view-picture.no-picture-read-instead", node_id=node_id, behavior=behavior,
+                              tools=", ".join(instead))
 
 
 def _keep(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, answer: Answer,

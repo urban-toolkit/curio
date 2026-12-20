@@ -41,6 +41,12 @@
       ],
       "label": "Lines with a band",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -127,6 +133,12 @@
       ],
       "label": "Curves by group",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -207,6 +219,12 @@
       ],
       "label": "Bars with error bars",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -281,6 +299,12 @@
       ],
       "label": "Ensemble strips",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -337,6 +361,12 @@
       ],
       "label": "Stacked bars with totals",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -405,6 +435,12 @@
       ],
       "label": "Donuts",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -461,6 +497,12 @@
       ],
       "label": "Weighted matrix",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -511,6 +553,12 @@
       ],
       "label": "Dots with a range",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -573,6 +621,12 @@
       ],
       "label": "Bars",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -639,6 +693,12 @@
       ],
       "label": "Grouped bars",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -717,6 +777,12 @@
       ],
       "label": "Lines",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -809,6 +875,12 @@
       ],
       "label": "Points",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -871,6 +943,12 @@
       ],
       "label": "Pie",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -937,6 +1015,12 @@
       ],
       "label": "Lollipops",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",
@@ -1003,6 +1087,12 @@
       ],
       "label": "Table",
       "behavior": "vega",
+      "view": {
+        "keyFields": [
+          "/params/*/select/fields",
+          "/layer/*/params/*/select/fields"
+        ]
+      },
       "outputPorts": [
         {
           "cardinality": "1",

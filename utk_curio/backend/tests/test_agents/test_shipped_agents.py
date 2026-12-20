@@ -498,7 +498,7 @@ class TestTheSources:
         assert skills == sorted((
             "nodes", "node-control", "node-functions", "catalogs", "widgets", "selection-chips", "autark",
             "compatibility", "vega-lite-starter", "autark-starter", "vega-lite-maps", "interaction-edges",
-            "map-edits", "scenarios", "dashboards", "provenance",
+            "map-edits", "scenarios", "dashboards", "provenance", "vega-lite-views", "autark-views",
             "reuse-first", "data-sources", "package-contract", "fact-checking", "research-notes", "views",
             "images",
         ))

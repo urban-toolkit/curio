@@ -786,6 +786,33 @@ class TestSelectionTags:
         spec = parse_workflow_dict(_spec([_picker("a", "x", [heights])]))
         assert spec.nodes[0].selections == [heights]
 
+    def test_a_tag_keeps_the_tab_that_wrote_it_as_the_browser_keeps_it(self):
+        """In a shared dataflow a tag names the tab whose selection wrote it,
+        by the tab's id in the dataflow's room: a whole number, as
+        ``normalizeSelections`` in ``selectionTags.ts`` keeps it. Any other
+        value names no tab."""
+        from utk_curio.backend.app.execution.code_references import normalize_selections
+
+        named = {**PICKED, "tab": 7}
+        raw = [
+            named,
+            {"name": "zero", "node": "chart", "column": "osm_id", "count": 20000, "tab": 0},
+            {"name": "below", "node": "chart", "column": "osm_id", "ids": [], "tab": -1},
+            {"name": "part", "node": "chart", "column": "osm_id", "ids": [], "tab": 1.5},
+            {"name": "text", "node": "chart", "column": "osm_id", "ids": [], "tab": "7"},
+            {"name": "yes", "node": "chart", "column": "osm_id", "ids": [], "tab": True},
+        ]
+        assert normalize_selections(raw) == [
+            named,
+            raw[1],
+            {"name": "below", "node": "chart", "column": "osm_id", "ids": []},
+            {"name": "part", "node": "chart", "column": "osm_id", "ids": []},
+            {"name": "text", "node": "chart", "column": "osm_id", "ids": []},
+            {"name": "yes", "node": "chart", "column": "osm_id", "ids": []},
+        ]
+        spec = parse_workflow_dict(_spec([_picker("a", "x", [named])]))
+        assert spec.nodes[0].selections == [named]
+
     def test_a_tag_whose_name_ends_in_a_line_break_is_dropped_as_the_browser_drops_it(self):
         """The browser's ``normalizeSelections`` reads the name pattern as
         ECMA-262 does, where ``$`` ends the text. Python's ``re.match`` lets a

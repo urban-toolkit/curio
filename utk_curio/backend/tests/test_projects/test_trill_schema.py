@@ -423,6 +423,13 @@ REJECTED = {
     "selection tag named as a reference": lambda d: _node(d)["metadata"].update(
         selections=[{"name": "selection picked", "node": "n2", "column": "osm_id", "ids": []}]
     ),
+    # The tab that wrote a tag is its id in the dataflow's room, a whole number.
+    "selection tag naming a tab by a negative number": lambda d: _node(d)["metadata"].update(
+        selections=[{"name": "picked", "node": "n2", "column": "osm_id", "ids": [1], "tab": -1}]
+    ),
+    "selection tag naming a tab by text": lambda d: _node(d)["metadata"].update(
+        selections=[{"name": "picked", "node": "n2", "column": "osm_id", "ids": [1], "tab": "7"}]
+    ),
     # An agent's selection names its field and holds its values, each a short
     # text or a number, never more than a selection takes, by the name of its
     # view.
@@ -505,6 +512,11 @@ ACCEPTED = {
         {"name": "picked", "node": "n2", "column": "osm_id", "ids": [101, "w2", 1.5]},
         {"name": "nothing_yet", "node": "n2", "column": "building_id", "ids": []},
         {"name": "many", "node": "n2", "column": "osm_id", "count": 25000},
+    ]),
+    # In a shared dataflow, a tag names the tab whose selection wrote it.
+    "selection tags naming the tabs that wrote them": lambda d: _node(d)["metadata"].update(selections=[
+        {"name": "picked", "node": "n2", "column": "osm_id", "ids": [101], "tab": 1730941012},
+        {"name": "many", "node": "n2", "column": "osm_id", "count": 25000, "tab": 0},
     ]),
     # An agent's selection in a node's one view with every field, and one in a
     # map of an Autark node of several views that picked nothing.

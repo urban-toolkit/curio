@@ -268,6 +268,13 @@ export class DataflowDocProvider {
         return this.refusal === "refused";
     }
 
+    /** Whether the room has told this tab who is in it: it joined the tab and
+     *  answered its sync on this socket, which sends every tab's presence
+     *  before its answer. Not while the socket is down, nor once destroyed. */
+    get inTheRoom(): boolean {
+        return this.joined && this.startAnswered && !this.destroyed;
+    }
+
     /** Say again that no change of this tab's is kept (`onRefused`), as a
      *  save asked of the tab does: nothing while the server keeps them. */
     sayRefused(): void {

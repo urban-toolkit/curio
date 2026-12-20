@@ -271,7 +271,7 @@ Read what one node made, as the canvas of the person you work for shows it: thei
 - where: One condition on a column of the output: column, op and value; for in, a list of values.
 - top: The n rows with the largest or the smallest values of a column: column, n and order.
 - values: Values to find in one column, each as JSON, as the column holds them.
-- column: The column values are found in. On a chart or a map, its key field when left out.
+- column: The column values are found in. On a view, its key field when left out.
 - selected: true reads the rows an agent selected in the node's view, which node.read counts.
 - view: The Autark view whose selection selected reads, by its id, for a node of several views.
 - part: One of the inputs a node of several hands on, as a chart or a pool does, from 0, in their order. A list, a tuple or a dict a node returned is one output.
@@ -290,7 +290,7 @@ See one image a node made: a photo, a video's frame or a recording's spectrogram
 
 ## view.select
 
-Select rows in a chart or a map for everyone in the dataflow, by the view's own key field: a Vega-Lite point selection's fields, an Autark view's selectFields. Params: {"nodeId": "...", "view": "<Autark view id>", "layer": "<map layer>"} with exactly one of "values": [<key value>, ...], "where": {"column": "...", "op": "=", "value": <value>} (op one of =, !=, <, <=, >, >=, in), "top": {"column": "...", "n": <n>, "order": "largest"} and "clear": true, which takes the agent's selection off. where and top read the user's own results when the dataflow's owner can read every dataset they read, else its saved output; values must be values that data holds; at most {{selections.id_cap}}. A view whose data only a browser holds takes values alone, from the owner's agent. Returns which data it read, why, and how many the user's view shows. The change lands at once, and the user can undo it from the chat.
+Select rows in a chart, a map or any other view for everyone in the dataflow, by the view's own key field: a Vega-Lite point selection's fields, an Autark view's selectFields, or the field any other view's document names where its template declares, as its node's views skill says. Params: {"nodeId": "...", "view": "<Autark view id>", "layer": "<map layer>"} with exactly one of "values": [<key value>, ...], "where": {"column": "...", "op": "=", "value": <value>} (op one of =, !=, <, <=, >, >=, in), "top": {"column": "...", "n": <n>, "order": "largest"} and "clear": true, which takes the agent's selection off. where and top read the user's own results when the dataflow's owner can read every dataset they read, else its saved output; values must be values that data holds; at most {{selections.id_cap}}. A view whose data only a browser holds takes values alone, from the owner's agent. Returns which data it read, why, and how many the user's view shows. The change lands at once, and the user can undo it from the chat.
 
 ### Parameters
 
@@ -303,11 +303,11 @@ Select rows in a chart or a map for everyone in the dataflow, by the view's own 
 
 ## view.picture
 
-See one chart or map as the person you work for sees it now: their open tab draws the view, and its picture comes with the result. Params: {"nodeId": "..."} (defaults to the node this agent is attached to) for a Vega-Lite chart, or an Autark node's first map; add "view": "<a map's id>" for another map of an Autark node. The picture shows that person's own results, which only they see. At most {{pictures.per_turn}} pictures a turn. A model that takes no pictures gets the view's node as text instead, and a result that brings no picture says why: no tab of theirs open, a view that has drawn nothing yet, or one that is no chart or map.
+See one chart, map or plot as the person you work for sees it now: their open tab draws the view, and its picture comes with the result. Params: {"nodeId": "..."} (defaults to the node this agent is attached to) for a node whose template declares a view, such as a Vega-Lite chart, or an Autark node's first map (its first plot when it draws no map); add "view": "<a view's id>" for another map or plot of an Autark node. The picture shows that person's own results, which only they see. At most {{pictures.per_turn}} pictures a turn. A model that takes no pictures gets the view's node as text instead, and a result that brings no picture says why: no tab of theirs open, a view that has drawn nothing yet, a node that draws no view, or a view its node draws no picture of.
 
 ### Parameters
 
-- view: The id of one map of an Autark node, as its document names it. Leave it out for a chart, or for the node's first map.
+- view: The id of one map or plot of an Autark node, as its document names it. Leave it out for a chart, or for the node's first map (its first plot when it draws no map).
 
 ## skill.read
 

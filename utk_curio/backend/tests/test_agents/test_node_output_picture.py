@@ -16,7 +16,9 @@ refused, and nothing is drawn. A model that takes no pictures gets what the
 file says of itself, and nothing is drawn. A turn draws at most six
 pictures, with view.picture's; after a refused picture a call answers at
 once. The tool asks no tab, and no turn's answer, event or ask and no
-stored chat holds a picture's bytes.
+stored chat holds a picture's bytes. The View Analyst's chat is on the
+canvas, so its first picture of a file the chart's rows name hands it the
+chart's skills, as its first result on any view does.
 
 The sandbox is ``test_view_select.py``'s fake, whose answer to a match the
 sandbox's own read makes, a row by its position among them. The file a cell
@@ -38,6 +40,7 @@ from utk_curio.backend.tests.test_agents.test_node_output_read import _dataflow,
 from utk_curio.backend.tests.test_agents.test_view_select import (  # noqa: F401 - fixtures
     BOB_TOKEN,
     CODE,
+    _last_execution,
     _message,
     flow,
     sandbox,
@@ -401,3 +404,34 @@ def test_after_a_refused_picture_a_call_answers_at_once_and_draws_nothing(app, f
     assert (status, text) == ("error", _message("output-picture.withheld-read-instead", tools="node.output.read"))
     assert isinstance(text, tool_rounds.NotRun)
     assert minted == [] and seen["cells"] == [] and seen["draws"] == []
+
+
+def test_a_chat_on_the_canvas_is_handed_a_views_skills_with_its_first_picture_of_the_views_output(
+    client, flow, script, seen,
+):
+    """The View Analyst's chat is on the canvas and holds none of a node's
+    skills. A picture of a file the Python node's rows name comes with none,
+    since that node draws no view; its first picture of a file the chart's
+    rows name, the rows the chart is given, comes with the chart's skills
+    after its own words, as skill.read loads them, and its turn records them
+    as loaded; its next picture of the chart's comes with none."""
+    _photos_of(client, flow, "alice")
+    on_the_chart = ["widgets", "selection-chips", "vega-lite-starter", "vega-lite-maps", "vega-lite-views"]
+    handed = _message("skills.handed-with-a-view", node_id=repr("chart"), names=", ".join(on_the_chart))
+
+    body = _turn(client, flow, flow.token, script,
+                 (TOOL, {"nodeId": "heights", "row": 0, "column": "photo"}),
+                 (TOOL, {"nodeId": "chart", "row": 1, "column": "photo"}),
+                 (TOOL, {"nodeId": "chart", "row": 2, "column": "photo"}))
+
+    of_heights, first, second = _results(script)
+    assert "<skill_content" not in of_heights["content"] and handed not in of_heights["content"]
+    status, said = _said(first)
+    what = _message("output-picture.a-rows-file", row=1, column=repr("photo"))
+    taken = _message("output-picture.taken", what=what, width=40, height=30,
+                     whose=_message("output-picture.own-results"))
+    assert status == "ok" and said.startswith(f"{taken}\n\n{handed}"), said[:400]
+    assert [said.count(f'<skill_content name="{name}">') for name in on_the_chart] == [1] * len(on_the_chart)
+    assert "<skill_content" not in second["content"] and handed not in second["content"]
+    assert len(_parts(body)) == 3 and all(result.get("pictures") for result in (of_heights, first, second))
+    assert _last_execution(client, flow)["skillsLoaded"] == on_the_chart

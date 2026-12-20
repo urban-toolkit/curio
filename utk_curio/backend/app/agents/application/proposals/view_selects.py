@@ -3,10 +3,13 @@
 A selection is a list of values of the view's own key field, kept in the
 node's ``metadata.sharedSelections`` under the view
 (``collaboration/shared_selections.py``): the ``fields`` of a Vega-Lite
-chart's point selection (#847), or the ``selectFields`` of an Autark view
-(#874). A view whose selection names rows by their position is refused. Each
-tab puts the entry into the view over its own rows; only the asker's tab
-writes its tags, once.
+chart's point selection (#847), the ``selectFields`` of an Autark view
+(#874), or the first field a view of another grammar names at a path its
+template declares (``view.keyFields``). A node is a view when its template
+declares one (``projects/template_grammars``); one that declares no key
+fields takes no selection. A view whose selection names rows by their
+position is refused. Each tab puts the entry into the view over its own rows;
+only the asker's tab writes its tags, once.
 
 The values come from the call (``values``), or from a condition read on the
 view's data (``where``, ``top``) by the sandbox's read ``output.match``
@@ -89,13 +92,16 @@ class _Way:
 class _View:
     """The view a selection goes into: its key in the node's selections, its
     name in words, its key field, the input its rows come from (None when only
-    a browser holds them) and a map's layer, by its table."""
+    a browser holds them), a map's layer, by its table, and whether its rows
+    are read as what reaches the node's input (a view of another grammar,
+    whose node only a browser may draw)."""
 
     key: str
     name: str
     field: str
     part: Optional[int]
     layer: Optional[str] = None
+    given: bool = False
 
 
 @dataclass(frozen=True)
@@ -311,17 +317,37 @@ def _autark_view(spec: dict, name: str, params: dict) -> _View:
     return _View(key, view_name, _select_fields(layer)[0], _part_of(table), table)
 
 
+def _declared_view(spec: dict, name: str, paths: tuple[str, ...]) -> _View:
+    """A view of another grammar: the first field of the first list of
+    fields its document holds at a path its template declares, over the rows
+    of the node's first input."""
+    from utk_curio.backend.app.projects.template_grammars import key_fields_at
+
+    found = key_fields_at(spec, paths)
+    if not found:
+        raise _Refused(agent_text.message("view-select.no-declared-field", view=name, paths=", ".join(paths)))
+    return _View(shared_selections.NODE_VIEW, name, found[0][0], 0, given=True)
+
+
 def _view(user_key: str, node: dict, name: str, params: dict) -> _View:
-    """The view of *node* the call selects in."""
+    """The view of *node* the call selects in: one its template declares
+    (``view``), a Vega-Lite chart's and an Autark node's read as their
+    grammars name their selections, any other's at the paths its declaration
+    names. A declaration that names no key fields takes no selection."""
     from utk_curio.backend.app.projects import dashboard_payload
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars, draws_with_vega_lite
 
     packages = TemplateGrammars.for_account(user_key)
+    declared = packages.node(node.get("type")).view
+    if declared is None:
+        raise _Refused(agent_text.message("view-select.not-a-view", node=name), params=True)
+    if not declared:
+        raise _Refused(agent_text.message("view-select.no-key-fields", view=name))
     if draws_with_vega_lite(node.get("type"), packages):
         return _vega_view(_spec_of(node, name), name)
     if dashboard_payload._is_autark_node(node, packages):
         return _autark_view(_spec_of(node, name), name, params)
-    raise _Refused(agent_text.message("view-select.not-a-view", node=name), params=True)
+    return _declared_view(_spec_of(node, name), name, declared)
 
 
 # ── whose data ───────────────────────────────────────────────────────────────
@@ -396,7 +422,7 @@ def _source(user_key: str, project_id: str, spec: dict, node_id: str, view: _Vie
 
     asker = who["asker"]
     try:
-        shown = output_reads.node_output(asker, user_key, project_id, spec, node_id)
+        shown = output_reads.node_output(asker, user_key, project_id, spec, node_id, given=view.given)
     except NotFoundError:
         raise _Refused(agent_text.message("mint.no-saved-spec")) from None
     if shown.role == "browser" or view.part is None:
@@ -413,7 +439,7 @@ def _source(user_key: str, project_id: str, spec: dict, node_id: str, view: _Vie
     if readable:
         return _Source(OWN, read, shown.dataflow, why="readable")
     why = "unknown" if readable is None else "unreadable"
-    saved = output_reads.node_output(None, user_key, project_id, spec, node_id)
+    saved = output_reads.node_output(None, user_key, project_id, spec, node_id, given=view.given)
     saved_name = _part_name(saved.ref, view.part) if saved.role != "browser" else None
     if saved_name is None:
         if why == "unknown":

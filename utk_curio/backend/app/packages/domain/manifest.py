@@ -156,6 +156,31 @@ def _parse_dataflow_categories(raw: object, *, where: str) -> dict[str, list[str
         raise ManifestError(str(exc)) from exc
 
 
+#: A path a template's ``view.keyFields`` names into the node's document: each
+#: step after a ``/``, ``*`` standing for each item of a list.
+VIEW_KEY_FIELDS_RE = re.compile(r"(?:/[^/]+)+")
+
+
+def _parse_view(raw: dict, *, where: str) -> tuple[str, ...] | None:
+    """A template's ``view``, the view its node draws: the paths into the
+    node's document its ``keyFields`` names (none when it names none), or
+    None when the template declares no view. Any other shape is refused."""
+    if "view" not in raw:
+        return None
+    view = raw["view"]
+    if not isinstance(view, dict):
+        raise ManifestError(f"{where}.view must be an object when present")
+    others = sorted(str(key) for key in view if key != "keyFields")
+    if others:
+        raise ManifestError(f"{where}.view holds {', '.join(others)}, where it holds keyFields alone")
+    paths = view.get("keyFields", [])
+    if not (isinstance(paths, list) and len(set(map(str, paths))) == len(paths) and all(
+            isinstance(path, str) and VIEW_KEY_FIELDS_RE.fullmatch(path) for path in paths)):
+        raise ManifestError(f"{where}.view.keyFields must be a list of different paths into the node's document, "
+                            "such as /params/*/select/fields")
+    return tuple(paths)
+
+
 def _parse_created_at_from_manifest(raw: object, *, where: str) -> tuple[str | None, int]:
     """Parse optional top-level ``createdAt`` ISO 8601 instant.
 
@@ -353,6 +378,11 @@ class TemplateManifest:
     # there while its code reads one of its widgets; its code stays on the
     # Code tab.
     opens_on_controls: bool = False
+    # ``view``: a node of this template draws a view the agents see
+    # (``view.picture``), and these are the paths into the node's document
+    # where a selection of it names the fields it is keyed by (``keyFields``).
+    # None when the template declares no view.
+    view: tuple[str, ...] | None = None
 
     @classmethod
     def from_json(cls, raw: object, *, where: str) -> "TemplateManifest":
@@ -420,6 +450,7 @@ class TemplateManifest:
         if not isinstance(opens_on_controls_raw, bool):
             raise ManifestError(f"{where}.opensOnControls must be a boolean when present")
         dataflow_categories = _parse_dataflow_categories(raw.get(DATAFLOW_CATEGORIES), where=where)
+        view = _parse_view(raw, where=where)
         return cls(
             template_id=template_id,
             label=str(raw.get("label", template_id)),
@@ -452,6 +483,7 @@ class TemplateManifest:
             starter_is_content=starter_is_content_raw,
             loads_dataset=loads_dataset_raw,
             opens_on_controls=opens_on_controls_raw,
+            view=view,
         )
 
 

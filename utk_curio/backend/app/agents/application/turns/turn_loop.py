@@ -1340,7 +1340,9 @@ class AttachmentTurn:
         )
 
     def _skills_loaded(self) -> list[str]:
-        """What skill.read loaded this turn, which later turns are handed again."""
+        """What skill.read loaded this turn, and what a view tool's result
+        handed with it (``skill_runs.handed_on_touch``), which later turns
+        are handed again."""
         run_skills = self.loop_ctx.get("skills")
         return list(run_skills.loaded) if run_skills is not None else []
 
