@@ -2,7 +2,7 @@
   "sha256": {
     "README.md": "c1041a4fa908d08e902140f91d8a53c9d395b0379b7ca0be019e02ac6f34129b",
     "manifest.json": "7826b981430812bd230c1eee1f0babbe7e5f6ac8ecb9b178699ffa05f94c51d2",
-    "skills/rasterization/SKILL.md": "573b4fd1f032add6bc71c5afca8e873bad0f4fd813441151958ec4bc5b939cfc",
+    "skills/rasterization/SKILL.md": "274fdfb17409f58bf91a1c66c759f95ea683b2fefe8d8ae5d728e1ff943baa0b",
     "skills/rasterization/evals/evals.json": "b135c8ed0e060b8fa8d63eb5a6f2c60e9912a251e752dedfe09c949a3eee2729",
     "skills/rasterization/evals/truth.json": "bfe8a3b5737b3fc04c6bde0afd7b03e57880637dc05b85a727ca1646cca36431",
     "sources/raster-calculator.py": "463a522521da2453290c6a06525edf97f305eb4082dc304b85c8fbe9e28761dc",

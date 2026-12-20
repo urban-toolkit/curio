@@ -65,6 +65,8 @@ return [!! input_0:tracks !!]
 
 A swimlane of that table, one bar per object, is a Vega-Lite `bar` with `start_s` on `x`, `end_s` on `x2`, `object_id` on `y` and `label` on `color`.
 
+An agent sees one frame of an overlay with node.output.picture on its row of `videos`, part naming that table as node.output.read lists the output's parts, `at` its time in seconds from the overlay's start, so the video's own time `t_s` plus `at`, and checks the masks it shows against the row's counts and the objects' tracks.
+
 ### When it stops
 
 - *Curio could not download ... of the weights of model.curio.sam3*, or *The weights of model 'model.curio.sam3' are not on this Curio*: the first run downloads the weights, and that download failed for the reason the message gives. Whoever runs this Curio can fetch them once, with `python scripts/fetch_model_weights.py model.curio.sam3`. No change to the dataflow helps: say so, and change no node.
@@ -94,6 +96,8 @@ The input's rows, each with the results first, the columns Image Segmentation gi
 - for each label of `labels`, `<label>_pct`, the share of the image its objects cover together, in percent, the label spelled as written (`curb ramp_pct`), and `<label>_objects`, how many objects of it SAM 3 found, a space written as `_` (`curb_ramp_objects`);
 - `overlay_url`: the image with each object's mask, box and label drawn, which Simple View shows beside the image;
 - `segment_error`: why a row has no results, such as an image not on this machine; missing otherwise, so `input_0[input_0["segment_error"].isna()]` keeps the rows SAM 3 looked at.
+
+A row names two files, the image and its overlay, so an agent's node.output.picture names the column: `overlay_url` to see the masks SAM 3 drew, `image_url` to see the image alone.
 
 Then come the row's own columns: a frame's `t_s`, its time in the video, and its video's fields. The mean share of each label over the images is a Python Computation node:
 

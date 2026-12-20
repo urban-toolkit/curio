@@ -41,6 +41,7 @@ AGENT_TOOLS = (
     ("dashboard.try", "Try the dashboard's controls", "Reads", "View Analyst"),
     ("node.output.read", "Read a node's output", "Reads", "View Analyst"),
     ("view.picture", "See a chart or map", "Reads", "View Analyst"),
+    ("node.output.picture", "See an image a node made", "Reads", "View Analyst"),
     ("catalog.search", "Search the Data Catalog", "Reads", "Node Builder, Dataset Finder"),
     ("models.search", "Search the Model Catalog", "Reads", "Node Builder"),
     ("scenarios.search", "Search the Scenario Catalog", "Reads", "Dataflow Builder"),

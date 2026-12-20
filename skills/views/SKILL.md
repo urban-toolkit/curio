@@ -3,7 +3,8 @@ name: views
 description: >-
   Use this skill when a user asks what a chart, a map or a table shows, how a view looks, which
   rows they selected, or to select rows in a chart or a map for everyone in the dataflow. It says
-  what node.output.read gives and whose output it reads, when to look at a view with view.picture,
+  what node.output.read gives and whose output it reads, how it finds rows by a condition, when to
+  look at a view with view.picture and when at an image a node made with node.output.picture,
   what the selections a message carries hold, how view.select names rows by key values, a
   condition or the top rows, which data a selection picks from, and what it refuses.
 license: MIT
@@ -18,9 +19,20 @@ metadata:
 
 node.output.read gives a node's output as the asker's canvas shows it: its kind (a table, a geo table, a raster, a list or dict, a collection), its columns and their types, its row count, its coordinate system and its first rows, with saved keys taken out. It reads the asker's own last result of the node, and the dataflow's saved output when the asker has none, and its source says which: one person's agent never reads another's results. Say which one your answer reads when it matters, as in a shared dataflow, where each person's results can differ. A chart's or a map's output is the data it was given, so read a view's data with node.output.read and its spec with node.read. A node only the browser runs, such as an {{template.label:curio.builtin/autk-grammar}} node that loads its own data, has no output on the server, and the tool says so.
 
+To read rows past the first ones, name them one way:
+
+- where: one condition on one column, with one of =, !=, <, <=, >, >= and in;
+- top: the n rows with the largest or the smallest values of a column;
+- values: the rows that hold any of a list of values in one column, named by column; on a chart or a map, its key field when column is left out;
+- selected: true, the rows an agent selected in the node's view, named by view on a node of several views.
+
+It answers how many rows match and at most 50 of them, each with its position in the output and its cells, long texts cut; notShown names the positions of the rows it left out. An output of several parts takes part, from 0. Quote counts and values from these rows, never from the first rows alone.
+
 ### Seeing a chart or a map
 
 view.picture shows you one view as the asker's open tab draws it now: a {{template.label:curio.builtin/vis-vega}} chart, or a map of an {{template.label:curio.builtin/autk-grammar}} node, its first map unless view names another. Use it when the question is how a view looks: the pattern it shows, whether its marks, colors, labels and legend read well, or whether it draws what its data holds. Read numbers with node.output.read, never off a picture. The picture is of the asker's own results, so only they see it on its card in the chat. A turn sees at most {{pictures.per_turn}} pictures, and only the latest of each view stays in it. A result with no picture says why, such as no tab of the asker's open, a view not drawn yet, or a model that takes no pictures, which gets the view's node as node.read gives it: then answer from its spec and its data, and say that you did not see the view.
+
+view.picture sees a chart or a map as the asker's tab draws it. A photo, a video's frame, a recording or a raster that a node's output holds is node.output.picture's: Curio's server draws it from the row node.output.read gives its position, with no tab, and the images skill says how to name it.
 
 ### The asker's selections
 

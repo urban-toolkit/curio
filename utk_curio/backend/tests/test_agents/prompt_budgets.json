@@ -36,8 +36,8 @@
   "agent.curio.dataflow-builder@1 chat, native tool definitions": 23400,
   "agent.curio.dataflow-builder@1 dataflow.orchestrate": 46300,
   "agent.curio.generated-content-evaluator@1 content.quality.evaluate": 24300,
-  "agent.curio.view-analyst@1 chat": 41600,
-  "agent.curio.view-analyst@1 chat, native tools": 34400,
-  "agent.curio.view-analyst@1 chat, native tool definitions": 11600,
-  "agent.curio.view-analyst@1 view.analyze": 67600
+  "agent.curio.view-analyst@1 chat": 45700,
+  "agent.curio.view-analyst@1 chat, native tools": 37000,
+  "agent.curio.view-analyst@1 chat, native tool definitions": 14700,
+  "agent.curio.view-analyst@1 view.analyze": 71300
 }
