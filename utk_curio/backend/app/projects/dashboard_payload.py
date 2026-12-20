@@ -269,9 +269,22 @@ def passes_through(node: dict, packages: Optional["TemplateGrammars"] = None) ->
 
 
 def dashboard_source_node_ids(spec: dict, packages: Optional["TemplateGrammars"] = None) -> Set[str]:
-    """Node ids whose saved output a pinned tile needs in order to draw.
+    """Node ids whose saved output a pinned tile needs in order to draw: the
+    producers feeding every pinned node (:func:`producers_feeding`).
+    *packages* reads the manifests (``TemplateGrammars.for_account()`` when
+    None).
+    """
+    nodes = ((spec or {}).get("dataflow") or {}).get("nodes") or []
+    pinned = [node["id"] for node in nodes if node.get("id") and is_pinned(node)]
+    return producers_feeding(spec, pinned, packages)
 
-    Walks upward from every pinned node through the nodes that pass what
+
+def producers_feeding(spec: dict, node_ids: Iterable[str],
+                      packages: Optional["TemplateGrammars"] = None) -> Set[str]:
+    """Node ids whose output the nodes *node_ids* of *spec* draw: one tile's
+    sources, or every tile's.
+
+    Walks upward from each of *node_ids* through the nodes that pass what
     reaches them through (:func:`passes_through`) and stops at the first node
     on each path that actually produces rows. Breadth-first with a visited
     set, so a cycle or a diamond terminates. *packages* reads the manifests
@@ -285,7 +298,7 @@ def dashboard_source_node_ids(spec: dict, packages: Optional["TemplateGrammars"]
     edges = dataflow.get("edges") or []
 
     by_id = {node.get("id"): node for node in nodes if node.get("id")}
-    pinned = [node["id"] for node in nodes if node.get("id") and is_pinned(node)]
+    pinned = list(node_ids)
     sources: Set[str] = set()
     if not pinned:
         return sources

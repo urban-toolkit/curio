@@ -37,6 +37,18 @@ import {
 import { type GrammarInput } from '../../utils/grammarInput';
 import { featureRows, matchSelections, type IncomingSelection } from '../../utils/selectionMatch';
 import { EDIT_SELECTION, type SentSelection } from '../../utils/editFeatures/mapEditSelection';
+import {
+    AGENT_CHANGE,
+    NODE_VIEW,
+    agentChangeOfSelect,
+    agentSelectionEntries,
+    agentSelectionStatus,
+    onShowAgentSelection,
+    rowsOfAgentSelection,
+    setAgentSelectionStatus,
+    valuesHere,
+    type AgentSelectionEntry,
+} from '../../utils/references/agentSelections';
 import { AUTK_SELECTION, autkSelectionKey, byAutkLayer, type AutkSelect } from '../../utils/autkSelects';
 import { provideViewRows } from '../../utils/references/viewSelections';
 import { providePicture } from '../../utils/viewPictures';
@@ -684,9 +696,234 @@ export const useAutkGrammarBehavior = (
     // A pick a Map Editor node's tools make on the map they lie over: the map
     // the node edits, whose select it is.
     const sendEditSelection = useCallback((selection: SentSelection) => {
-        sendOwnSelection(selection, { kind: 'map', index: editIndexOf(panesRef.current) });
+        const view = { kind: 'map' as const, index: editIndexOf(panesRef.current) };
+        personPicked(view);
+        sendOwnSelection(selection, view);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [sendOwnSelection]);
+
+    // An agent's selection in this node's views (an agent's `view.select`):
+    // the entries the dataflow holds by view, `*` for a node of one view,
+    // else the view's `id`. Each goes into its view over the rows this tab's
+    // input holds, on the layer whose key columns (`selectFields`) name the
+    // entry's field: lit as a pick on those rows lights (`syncHighlights`),
+    // and sent as the view's own selection, as the pick would send it, marked
+    // as the agent's (utils/references/agentSelections). A person's pick in
+    // the view takes its place in this tab alone, until Show; taken off, the
+    // view goes back to what its select held before. None on the dashboard.
+    const agentEntriesRef = useRef<Record<string, AgentSelectionEntry>>({});
+    agentEntriesRef.current = dashboardOn ? {} : agentSelectionEntries((data as any).sharedSelections);
+    // By entry key: the change whose selection the view shows, the change a
+    // person's pick took the place of in this tab, what the view's select
+    // held before it showed an agent's, and the select it went back to, which
+    // its rows light until a person picks or the node draws again.
+    const agentShownRef = useRef(new Map<string, string>());
+    const agentDismissedRef = useRef(new Map<string, string>());
+    const agentBeforeRef = useRef(new Map<string, AutkSelect | undefined>());
+    const agentRestoredRef = useRef(new Map<string, AutkSelect>());
+    // The entry keys this node told a status of.
+    const agentToldRef = useRef(new Set<string>());
+    const tellAgentStatus = (key: string, status: Parameters<typeof setAgentSelectionStatus>[2]) => {
+        if (status) agentToldRef.current.add(key);
+        else agentToldRef.current.delete(key);
+        setAgentSelectionStatus(data.nodeId, key, status);
+    };
+    const agentMark = (change: string | null) => ({ [AGENT_CHANGE]: change }) as Record<string, string | null>;
+
+    /** The entry key of *view*: `*` for a node of one view, else the view's `id`; null for a view without one. */
+    const agentKeyOfView = (view: Pick<DrawnView, 'kind' | 'index'>): string | null => {
+        const panes = panesRef.current ?? [];
+        if (panes.length <= 1) return NODE_VIEW;
+        const pane = panes.find((p) => p.kind === view.kind && p.index === view.index);
+        return typeof pane?.id === 'string' && pane.id !== '' ? pane.id : null;
+    };
+    /** The view of the last draw the entry key *key* names, its document entry and its workspace. */
+    const agentViewOf = (key: string): (DrawnView & { workspace: string | undefined }) | null => {
+        const spec = specRef.current;
+        if (!spec) return null;
+        const panes = panesRef.current ?? [];
+        let where: Pick<DrawnView, 'kind' | 'index'> | null = null;
+        if (key === NODE_VIEW) {
+            if (panes.length > 1) return null;
+            if (panes.length === 1) where = { kind: panes[0].kind, index: panes[0].index };
+            else if (mapEntries(spec).length > 0) where = { kind: 'map', index: 0 };
+            else if (plotEntries(spec).length > 0) where = { kind: 'plot', index: 0 };
+        } else {
+            const pane = panes.find((p) => p.id === key);
+            if (pane) where = { kind: pane.kind, index: pane.index };
+        }
+        if (!where) return null;
+        const entry = where.kind === 'map' ? mapEntries(spec)[where.index] : plotEntries(spec)[where.index];
+        return entry ? { ...where, entry, workspace: autkWorkspaceOf(entry) } : null;
+    };
+    /** The table *entry* is on in *view* (its layer, else the map's picking layer, or the plot's), and that table's key columns when they name the entry's field. */
+    const agentLayerOf = (view: DrawnView, entry: AgentSelectionEntry): { layer: string; fields: string[] } | null => {
+        const layer = view.kind === 'plot' ? view.entry?.dataRef : (entry.layer ?? pickLayerOf(view.entry));
+        if (typeof layer !== 'string' || (view.kind === 'plot' && entry.layer !== undefined && entry.layer !== layer)) return null;
+        const keyed = view.kind === 'plot'
+            ? view.entry
+            : (Array.isArray(view.entry?.layerRefs) ? view.entry.layerRefs : []).find((l: any) => l?.dataRef === layer);
+        const fields = keyed ? selectFieldsOf(keyed) : null;
+        return fields?.includes(entry.field) ? { layer, fields } : null;
+    };
+    /** The rows of the input table *layer* of *workspace* holding *entry*'s values, as a pick reads them, and how many values they hold. */
+    const agentRowsOf = (entry: AgentSelectionEntry, layer: string, workspace: string | undefined) => {
+        const features = inputFeaturesRef.current[autkTableKey(workspace, layer)] ?? [];
+        const rows = featureRows({ features: features as any[] });
+        const picked = rowsOfAgentSelection(entry, rows);
+        return { features, picked, here: valuesHere(entry, rows, picked) };
+    };
+    /** A person's own pick or brush in *view*: it takes the agent's place there, in this tab alone. */
+    const personPicked = (view: Pick<DrawnView, 'kind' | 'index'>) => {
+        const key = agentKeyOfView(view);
+        if (key === null) return;
+        agentRestoredRef.current.delete(key);
+        const changeId = agentShownRef.current.get(key);
+        if (changeId === undefined) return;
+        agentShownRef.current.delete(key);
+        agentBeforeRef.current.delete(key);
+        agentDismissedRef.current.set(key, changeId);
+        const status = agentSelectionStatus(data.nodeId, key);
+        if (status) tellAgentStatus(key, { ...status, state: 'dismissed' });
+    };
+    /** Takes the agent's selection out of *view*: its select goes back to what it held before, told marked. */
+    const takeAgentOff = (key: string, view: DrawnView) => {
+        const before = agentBeforeRef.current.get(key);
+        const held = heldSelectsRef.current.get(selectionKeyOf(panesRef.current, view));
+        agentShownRef.current.delete(key);
+        agentBeforeRef.current.delete(key);
+        if (before && holdsSelection(before)) agentRestoredRef.current.set(key, before);
+        const select: AutkSelect = before && holdsSelection(before)
+            ? { ...before, priority: 1 }
+            : { type: VisInteractionType.UNDETERMINED, data: [], priority: 1, source: NodeType.AUTK_GRAMMAR, layerRef: held?.layerRef };
+        sendOwnSelection({ [EDIT_SELECTION]: { ...select, ...agentMark(null) } }, view);
+    };
+    /** Puts *entry*'s selection, the input rows *picked* of *layer*, into *view*, sent as a pick on them sends it, marked. */
+    const putAgentIn = (
+        key: string, view: DrawnView & { workspace: string | undefined }, entry: AgentSelectionEntry,
+        layer: { layer: string; fields: string[] }, features: readonly any[], picked: number[],
+    ) => {
+        if (!agentShownRef.current.has(key)) {
+            agentBeforeRef.current.set(key, heldSelectsRef.current.get(selectionKeyOf(panesRef.current, view)));
+        }
+        agentShownRef.current.set(key, entry.changeId);
+        agentDismissedRef.current.delete(key);
+        agentRestoredRef.current.delete(key);
+        const values = keyValues(picked, features, layer.fields);
+        sendOwnSelection({
+            [EDIT_SELECTION]: {
+                type: values.length > 0 ? VisInteractionType.POINT : VisInteractionType.UNDETERMINED,
+                data: values,
+                priority: 1,
+                source: NodeType.AUTK_GRAMMAR,
+                layerRef: rowsTableOf(layer.layer, view.workspace),
+                ...agentMark(entry.changeId),
+            },
+        }, view);
+    };
+    /**
+     * Brings each view of the last draw to the entries the dataflow holds now:
+     * an entry's selection put in, replaced or taken off, a view whose layer
+     * no longer names the entry's field said to have lost it; then the views
+     * light again.
+     */
+    const settleAgentSelections = () => {
+        if (!grammarRef.current || !specRef.current) return;
+        const entries = agentEntriesRef.current;
+        let relight = false;
+        const keys = new Set([...Object.keys(entries), ...agentShownRef.current.keys(), ...agentToldRef.current]);
+        for (const key of keys) {
+            const entry = entries[key];
+            const view = agentViewOf(key);
+            const kind = view?.kind === 'plot' ? 'chart' as const : 'map' as const;
+            if (!entry) {
+                agentDismissedRef.current.delete(key);
+                if (agentShownRef.current.has(key) && view) {
+                    takeAgentOff(key, view);
+                    relight = true;
+                }
+                agentShownRef.current.delete(key);
+                tellAgentStatus(key, null);
+                continue;
+            }
+            const layer = view ? agentLayerOf(view, entry) : null;
+            if (!view || !layer) {
+                if (agentShownRef.current.has(key) && view) takeAgentOff(key, view);
+                agentShownRef.current.delete(key);
+                relight = true;
+                tellAgentStatus(key, { changeId: entry.changeId, state: 'gone', here: null, kind });
+                continue;
+            }
+            const { features, picked, here } = agentRowsOf(entry, layer.layer, view.workspace);
+            if (agentDismissedRef.current.get(key) === entry.changeId) {
+                tellAgentStatus(key, { changeId: entry.changeId, state: 'dismissed', here, kind });
+                continue;
+            }
+            if (agentShownRef.current.get(key) !== entry.changeId) {
+                putAgentIn(key, view, entry, layer, features, picked);
+                relight = true;
+            }
+            tellAgentStatus(key, { changeId: entry.changeId, state: 'shown', here, kind });
+        }
+        if (relight) syncHighlightsNow();
+    };
+    const settleAgentRef = useRef(settleAgentSelections);
+    settleAgentRef.current = settleAgentSelections;
+    /**
+     * The rows each view lights of an agent's selection it shows, or of the
+     * select it went back to when one was taken off, by the view
+     * (`map:<index>`, `plot:<index>`) and the key of the table they land on:
+     * rows of the input table *layers* holds for it.
+     */
+    const agentLitRows = (layers: readonly any[]): Map<string, Map<string, number[]>> => {
+        const lit = new Map<string, Map<string, number[]>>();
+        const add = (view: DrawnView & { workspace: string | undefined }, table: string, rows: (fc: any) => number[]) => {
+            const key = autkTableKey(view.workspace, table);
+            const fc = layers.find((l) => tableKeyOf(l) === (writtenFromRef.current[key] ?? key))?.geojsonObject;
+            if (!fc) return;
+            const pane = `${view.kind}:${view.index}`;
+            const byTable = lit.get(pane) ?? new Map<string, number[]>();
+            byTable.set(key, [...new Set([...(byTable.get(key) ?? []), ...rows(fc)])]);
+            lit.set(pane, byTable);
+        };
+        for (const [key, changeId] of agentShownRef.current) {
+            const entry = agentEntriesRef.current[key];
+            const view = agentViewOf(key);
+            const layer = view && entry?.changeId === changeId ? agentLayerOf(view, entry) : null;
+            if (view && entry && layer) add(view, layer.layer, (fc) => rowsOfAgentSelection(entry, featureRows(fc)));
+        }
+        for (const [key, select] of agentRestoredRef.current) {
+            const view = agentViewOf(key);
+            if (!view) continue;
+            const tables: string[] = view.kind === 'plot'
+                ? [view.entry?.dataRef]
+                : (Array.isArray(view.entry?.layerRefs) ? view.entry.layerRefs : []).map((l: any) => l?.dataRef);
+            const table = tables.find((t) => typeof t === 'string' && rowsTableOf(t, view.workspace) === select.layerRef);
+            if (table) add(view, table, (fc) => matchSelections([{ details: { [EDIT_SELECTION]: select }, priority: 1 }], featureRows(fc)));
+        }
+        return lit;
+    };
+
+    // The entries put in, replaced or taken off as the dataflow's doc brings
+    // them; a node still to be drawn takes them as it draws.
+    const agentChanges = Object.entries(agentEntriesRef.current)
+        .map(([key, entry]) => `${key}=${entry.changeId}`).sort().join('\n');
+    useEffect(() => {
+        settleAgentRef.current();
+    }, [agentChanges]);
+    // The badge's Show: an entry's selection back in this tab's view.
+    useEffect(() => {
+        const stops = Object.keys(agentEntriesRef.current).map((key) => onShowAgentSelection(data.nodeId, key, () => {
+            agentDismissedRef.current.delete(key);
+            settleAgentRef.current();
+        }));
+        return () => stops.forEach((stop) => stop());
+    }, [data.nodeId, agentChanges]);
+    useEffect(() => () => {
+        for (const key of agentToldRef.current) setAgentSelectionStatus(data.nodeId, key, null);
+        agentToldRef.current.clear();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [data.nodeId]);
 
     // The dots of the node's views (contracts/interactionEdges `in/out@<id>`):
     // a node of several views has one per view with an `id`, beside its own,
@@ -1897,6 +2134,7 @@ export const useAutkGrammarBehavior = (
                         const data = fields && layerRef
                             ? keyValues(rows, inputFeaturesRef.current[autkTableKey(workspace, layerRef)] ?? [], fields)
                             : rows;
+                        personPicked(view);
                         sendOwnSelection({
                             [EDIT_SELECTION]: {
                                 type: data.length > 0 ? VisInteractionType.POINT : VisInteractionType.UNDETERMINED,
@@ -1963,6 +2201,8 @@ export const useAutkGrammarBehavior = (
                 // on the new map below.
                 // Each view's: every select that held a selection is sent
                 // empty, under the key it was sent under.
+                // An agent's selection one held is told so marked, as no
+                // person's: the draw puts it back below (settleAgentSelections).
                 const lost = preview ? [] : [...heldSelectsRef.current].filter(([, select]) => holdsSelection(select));
                 if (!preview) heldSelectsRef.current = new Map();
                 if (lost.length > 0) {
@@ -1973,8 +2213,19 @@ export const useAutkGrammarBehavior = (
                         priority: 1,
                         source: NodeType.AUTK_GRAMMAR,
                         layerRef: select.layerRef,
+                        ...(agentChangeOfSelect(select) !== null ? agentMark(null) : {}),
                     }])), d.nodeId);
                 }
+                // The new views show no agent's selection yet, nor the select
+                // one went back to: each entry goes back in them, and a
+                // person's pick that took its place is gone with the draw.
+                if (!preview) {
+                    agentShownRef.current.clear();
+                    agentBeforeRef.current.clear();
+                    agentDismissedRef.current.clear();
+                    agentRestoredRef.current.clear();
+                }
+                settleAgentRef.current();
 
                 // A node that only draws its input hands on what it was fed, as
                 // it came: the edits a Map Editor node feeding it made, as its
@@ -2572,7 +2823,11 @@ export const useAutkGrammarBehavior = (
                 own === undefined ? undefined : autkTableKey(workspace, own),
             );
         });
-        const mapRows = mapRefs.map(({ index, key }) => joined(rowsByLayer.get(key), mapReceived[index]?.get(key)));
+        // And the rows of an agent's selection a view shows, or of the select
+        // it went back to, on that view alone.
+        const agentLit = agentLitRows(layers);
+        const mapRows = mapRefs.map(({ index, key }) =>
+            joined(joined(rowsByLayer.get(key), mapReceived[index]?.get(key)), agentLit.get(`map:${index}`)?.get(key)));
         const drawnOrders = await Promise.all(mapRefs.map(({ index, ref, workspace }, at) =>
             (mapRows[at].length > 0 ? drawnRowsOf(grammar, workspace, ref.dataRef, index) : null)));
         if (grammarRef.current !== grammar) return;
@@ -2590,8 +2845,11 @@ export const useAutkGrammarBehavior = (
             // A plot of a table a pass wrote holds the rows the pass kept.
             const plotTable = autkTableKey(autkWorkspaceOf(plotSpec), plotSpec.dataRef);
             const rows = joined(
-                rowsByLayer.get(plotTable),
-                receivedRows(`plot:${index}`, [{ name: plotSpec.dataRef, key: plotTable }], plotTable).get(plotTable),
+                joined(
+                    rowsByLayer.get(plotTable),
+                    receivedRows(`plot:${index}`, [{ name: plotSpec.dataRef, key: plotTable }], plotTable).get(plotTable),
+                ),
+                agentLit.get(`plot:${index}`)?.get(plotTable),
             );
             const written = writtenRowsOf(grammar, plotSpec.dataRef, autkWorkspaceOf(plotSpec));
             const kept = written ? await written : null;

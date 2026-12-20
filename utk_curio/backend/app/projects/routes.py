@@ -336,52 +336,28 @@ def remove_editor(project_id: str, user_id: int):
 # GET /api/projects/:id/outputs/{get,get-preview,raster} - a canvas's reads
 # ---------------------------------------------------------------------------
 def _output_read(project_id: str):
-    """``(fileName, session, saved path or None)`` for a read on this
-    dataflow's canvas, or the error to answer. The sandbox reads the name from
-    the store under that session first; a name the dataflow saved is then
-    read from the file its owner's store holds, in place.
-
-    The session is the caller's, but for the read of an output the caller's
-    runs of this dataflow kept (``runs/kept.py``): the owner's, an invited
-    editor's own, or a hosted guest's, kept on their own copy of it
-    (visitor_copies.py), which is read under the session that made it. No one
-    reads another's kept output here. A hosted guest's own new dataflow has
-    no saved output, and its plays keep theirs on it."""
-    from utk_curio.backend.app.projects.models import Project
-    from utk_curio.backend.app.runs import kept
-    from utk_curio.backend.extensions import db
+    """``(the read, None)`` of the output the request names on this
+    dataflow's canvas, as the caller reads it (``output_reads.output_read``),
+    or ``(None, the error to answer)``."""
+    from utk_curio.backend.app.projects import output_reads
 
     file_name = request.args.get("fileName")
     if not file_name:
-        return None, None, None, ("No artifact id specified", 400)
-    project = db.session.get(Project, project_id)
-    if project is None and visitor_copies.own_new(g.user, project_id) is not None:
-        entry = kept.owner_entry(project_id, file_name)
-        return file_name, (entry.session_id if entry is not None else get_current_token()), None, None
-    if project is None:
-        return None, None, None, _error("Project not found", 404)
-    saved = services.saved_output_of(project_id, file_name)
-    saved_path = saved.path if saved is not None else None
-    user_id = getattr(g.user, "id", None)
-    if project.user_id == user_id:
-        entry = kept.owner_entry(visitor_copies.for_request(g.user, project_id, make=False), file_name)
-    else:
-        entry = kept.editor_entry(project_id, user_id, file_name)
-    if entry is not None:
-        return file_name, entry.session_id, saved_path, None
-    return file_name, get_current_token(), saved_path, None
+        return None, ("No artifact id specified", 400)
+    try:
+        return output_reads.output_read(g.user, project_id, file_name, sign_in=get_current_token()), None
+    except NotFoundError:
+        return None, _error("Project not found", 404)
 
 
-def _output_reader(project_id: str) -> dict:
-    """Whom a read on this dataflow's canvas is made for, as a run of the
-    caller's on it is: the caller's account, the hosted guests' own for a
-    hosted guest (``routes.signed_in_reader``), and for an editor its owner
-    invited, the owner's after it (``node_exec.library_keys_of``)."""
+def _relayed(read) -> dict:
+    """What a relay of *read* names beside its file: its saved output's file
+    and whom it is made for, the caller's account, the hosted guests' own
+    for a hosted guest (``api/routes.signed_in_reader``), and for an editor
+    its owner invited, the owner's after it."""
     from utk_curio.backend.app.api.routes import signed_in_reader
-    from utk_curio.backend.app.execution.node_exec import library_keys_of, owners_packages_for
 
-    owners = library_keys_of(owners_packages_for(g.user, project_id)).get("library_keys", [])
-    return {"account": signed_in_reader(), "owners": owners}
+    return {"saved_path": read.saved_path, "account": signed_in_reader(), "owners": read.owners}
 
 
 @projects_bp.route("/<project_id>/outputs/get", methods=["GET"])
@@ -390,8 +366,8 @@ def get_output(project_id: str):
     """``/get`` for an output on this dataflow's canvas."""
     from utk_curio.backend.app.api.routes import relay_artifact
 
-    file_name, session, saved_path, error = _output_read(project_id)
-    return error or relay_artifact(file_name, session, saved_path=saved_path, **_output_reader(project_id))
+    read, error = _output_read(project_id)
+    return error or relay_artifact(read.file_name, read.session, **_relayed(read))
 
 
 @projects_bp.route("/<project_id>/outputs/get-preview", methods=["GET"])
@@ -400,8 +376,8 @@ def get_output_preview(project_id: str):
     """``/get-preview`` for an output on this dataflow's canvas."""
     from utk_curio.backend.app.api.routes import relay_preview
 
-    file_name, session, saved_path, error = _output_read(project_id)
-    return error or relay_preview(file_name, session, saved_path=saved_path, **_output_reader(project_id))
+    read, error = _output_read(project_id)
+    return error or relay_preview(read.file_name, read.session, **_relayed(read))
 
 
 @projects_bp.route("/<project_id>/outputs/raster", methods=["GET"])
@@ -410,8 +386,8 @@ def get_output_raster(project_id: str):
     """``/raster`` for a raster on this dataflow's canvas."""
     from utk_curio.backend.app.api.routes import relay_raster
 
-    file_name, session, saved_path, error = _output_read(project_id)
-    return error or relay_raster(file_name, session, saved_path=saved_path, **_output_reader(project_id))
+    read, error = _output_read(project_id)
+    return error or relay_raster(read.file_name, read.session, **_relayed(read))
 
 
 # ---------------------------------------------------------------------------

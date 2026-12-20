@@ -23,9 +23,8 @@ the canvas gets the skills of a node's view it does not hold with its first
 picture of the node, as skill.read loads them.
 
 alice owns the dataflow, a chart, and attached to it an agent she imported
-that asks for pictures (no agent Curio ships asks for one yet); bob is an
-editor she invited, and carol is signed in and invited to nothing, so she
-watches. The model is Curio's scripted one, on alice's settings, which calls
+that asks for pictures, as the View Analyst does; bob is an editor she
+invited, and carol is signed in and invited to nothing, so she watches. The model is Curio's scripted one, on alice's settings, which calls
 tools natively and takes pictures; for a server's refusals, alice's turns
 run on Curio's own endpoint instead, through each provider's request
 builder, the model's server answering in place of each provider's request.

@@ -460,9 +460,10 @@ export function useAgentSession(
       }
       // A change the agent made landed on the server: a canvas no doc binds
       // takes it now, before the reply ends. The tab that sent the ask runs
-      // what its new widget values change, as a value set there runs it; any
-      // other tab, the asker's own others among them, shows the node out of
-      // date (`useAgentCanvasMutations`).
+      // what its new widget values change, as a value set there runs it, and
+      // writes the tags of a view the agent selected in; any other tab, the
+      // asker's own others among them, shows the node out of date and writes
+      // no tags (`useAgentCanvasMutations`).
       if (name === "change") {
         if (!quiet) bridgeLandedChangeEvent("change", data, ask.mine === true);
         ask.sawProposal = true;

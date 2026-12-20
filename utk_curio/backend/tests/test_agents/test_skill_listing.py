@@ -67,6 +67,8 @@ BY_KIND = {
 #: of either is handed these, after the skills of the node it is on.
 NODE_BUILDER_OWN = ["reuse-first", "data-sources"]
 RESEARCHER_OWN = ["reuse-first", "fact-checking", "research-notes"]
+#: What the View Analyst's instruction names.
+VIEW_ANALYST_OWN = ["views"]
 #: What a delegated run reads when it writes or checks a node.
 NODE_CAPABILITIES = ("node.content.generate", "content.quality.evaluate")
 
@@ -127,10 +129,25 @@ LISTING = {
         "content.quality.evaluate": {**{kind: skills for kind, skills in BY_KIND.items()},
                                      "curio.builtin/data-pool": []},
     },
+    "agent.curio.view-analyst@1": {
+        "chat": [*VIEW_ANALYST_OWN, "dashboards", "widgets", "selection-chips", "interaction-edges",
+                 "vega-lite-starter", "autark"],
+        "chat, handed": VIEW_ANALYST_OWN,
+        "chat on a node": {
+            "curio.builtin/data-loading": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
+            "curio.builtin/python-computation": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
+            "curio.builtin/js-computation": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
+            "curio.builtin/vis-vega": ["widgets", "selection-chips", "vega-lite-starter", *VIEW_ANALYST_OWN],
+            "curio.builtin/autk-grammar": ["widgets", "selection-chips", "autark", *VIEW_ANALYST_OWN],
+            "curio.builtin/data-pool": ["interaction-edges", *VIEW_ANALYST_OWN],
+        },
+        "view.analyze": ["widgets", "selection-chips", "interaction-edges", "vega-lite-starter", "autark",
+                         *VIEW_ANALYST_OWN],
+    },
 }
 #: An agent a user imports with no ``skills`` field, on the default preamble:
 #: its chat lists every skill Curio ships but the core three, by name.
-USER_AGENT_CHAT = sorted({*FEATURES, *PROCEDURES, *VIEWS})
+USER_AGENT_CHAT = sorted({*FEATURES, *PROCEDURES, *VIEW_ANALYST_OWN, *VIEWS})
 #: Where each procedure's text was before it became a skill: by agent, the
 #: file of the prompt that held it, and the skills that took its text. Every
 #: run of that prompt is handed them: the chat, for an instruction, and each
@@ -250,7 +267,7 @@ def test_every_skill_reaches_an_agent():
     from utk_curio.backend.app.agents.domain import builtin, skills
 
     shipped = [folder.name for folder in skills.shipped_folders()]
-    assert len(shipped) == 23
+    assert len(shipped) == 24
     preamble = builtin.read_page("default_preamble.md", wanted_by="the test")
     assert sorted(skill_runs.placed_in(preamble, skill_runs.shipped_skills())) == CORE
     for m in builtin.list_builtin_manifests():
@@ -303,6 +320,7 @@ def test_each_agent_names_only_skills_curio_ships_and_each_card_chat_loads_them(
     assert instructions == {
         "agent.curio.node-builder@1": NODE_BUILDER_OWN,
         "agent.curio.researcher@1": RESEARCHER_OWN,
+        "agent.curio.view-analyst@1": VIEW_ANALYST_OWN,
     }
     for m in builtin.list_builtin_manifests():
         assert "skill.read" not in [tool.id for tool in m.tools], "skill.read is granted by the catalog, not asked for"
@@ -316,8 +334,9 @@ def test_each_skill_names_what_it_serves_by_names_the_code_knows():
     """``curio-behaviors`` names behaviors the templates Curio ships declare;
     ``curio-features`` the features ``skill_runs`` reads of a dataflow. The
     core skills, always in the preamble, the history skill, loaded in chat
-    when needed, and the procedures, handed by name to the runs whose prompts
-    they left, serve nothing."""
+    when needed, the procedures, handed by name to the runs whose prompts
+    they left, and the views skill, handed by name to every run of the View
+    Analyst, serve nothing."""
     from utk_curio.backend.app.agents.application import skill_runs
     from utk_curio.backend.app.agents.domain import skills
 
@@ -334,7 +353,9 @@ def test_each_skill_names_what_it_serves_by_names_the_code_knows():
         assert set(named_features) <= set(skill_runs.FEATURES), (skill.name, named_features)
         assert len(named_behaviors) == len(set(named_behaviors)), skill.name
         served[skill.name] = (named_behaviors, named_features)
-    assert {name for name, (b, f) in served.items() if not b and not f} == {*CORE, "provenance", *PROCEDURES}
+    assert {name for name, (b, f) in served.items() if not b and not f} == {
+        *CORE, "provenance", *PROCEDURES, *VIEW_ANALYST_OWN,
+    }
     for name in PROCEDURES:
         assert "curio-refusals" not in skills.parse(skills.skills_dir() / name).metadata, name
     writes_code = ["code", "data-export", "data-summary", "edit-features"]

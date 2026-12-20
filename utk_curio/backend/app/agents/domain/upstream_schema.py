@@ -101,9 +101,10 @@ def _from_column_dict(data: dict, *, row_count: object = None, keys: Mapping[str
     return out
 
 
-def _from_geojson(data: dict, *, keys: Mapping[str, str] | None = None) -> dict:
+def _from_geojson(data: dict, *, row_count: object = None, keys: Mapping[str, str] | None = None) -> dict:
     """A ``geodataframe`` preview: a GeoJSON FeatureCollection, holding none
-    of *keys* (:func:`_kept`)."""
+    of *keys* (:func:`_kept`). Its row count is *row_count*, the rows the
+    table has, when the preview gives it, else its features."""
     features = data.get("features")
     features = features if isinstance(features, list) else []
     props = {}
@@ -129,7 +130,7 @@ def _from_geojson(data: dict, *, keys: Mapping[str, str] | None = None) -> dict:
         "kind": "geotable",
         "columns": columns,
         "sampleRows": sample,
-        "rowCount": len(features),
+        "rowCount": row_count if isinstance(row_count, int) and not isinstance(row_count, bool) else len(features),
     }
     crs = data.get("crs")
     if isinstance(crs, dict):
@@ -162,7 +163,7 @@ def summarize(preview: object, keys: Mapping[str, str] | None = None) -> dict | 
         if data_type == "dataframe" and isinstance(data, dict):
             return _from_column_dict(data, row_count=total_rows, keys=keys)
         if data_type == "geodataframe" and isinstance(data, dict):
-            return _from_geojson(data, keys=keys)
+            return _from_geojson(data, row_count=total_rows, keys=keys)
         if data_type in ("outputs", "list", "tuple") and isinstance(data, list):
             parts = [summarize(part, keys) for part in data[:MAX_PARTS]]
             parts = [p for p in parts if p]

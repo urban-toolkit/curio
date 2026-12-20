@@ -27,7 +27,9 @@ order of its keys, which a Yjs map does not keep either.
   ``content`` is a ``Text``; ``metadata`` is a map with each setting as its own
   key; ``widgets`` (map by name, each a map of ``definition``, the widget but
   its name and value, and ``value``) and ``widgetOrder`` hold
-  ``metadata.widgets``; every other field is its own key.
+  ``metadata.widgets``; ``sharedSelections`` (map by view, each an agent's
+  selection whole as one value) holds ``metadata.sharedSelections``; every
+  other field is its own key.
 * ``edges`` (map by id, each edge whole as one value) and ``edgeOrder``.
 * ``scenarios`` (map by id, each a map with each field as its own key) and
   ``scenarioOrder``; ``scenarioSets`` and ``scenarioSetOrder`` the same for the
@@ -35,10 +37,17 @@ order of its keys, which a Yjs map does not keep either.
 
 A list whose entries cannot each be keyed (an entry that is not an object, or a
 missing or repeated id or name) is kept whole, as one value under its Trill
-name in the map that would hold its entries. A node's ``metadata``, ``widgets``
-and ``widgetOrder`` are made with the node, so two tabs never each make one; an
-empty ``metadata``, or an empty ``metadata.widgets``, is written as none, as
-``generateTrill`` writes neither.
+name in the map that would hold its entries. A node's ``metadata``, ``widgets``,
+``widgetOrder`` and ``sharedSelections`` are made with the node, so two tabs
+never each make one; an empty ``metadata``, ``metadata.widgets`` or
+``metadata.sharedSelections`` is written as none, as ``generateTrill`` writes
+none of them.
+
+An agent's selection is read from its node's ``sharedSelections`` map alone:
+a node, a list of nodes or a metadata held whole reads without any, and a
+``metadata.sharedSelections`` that is no object is left out of the doc. The
+doc's door puts back what a tab adds to that map or changes in it
+(``dataflow_docs``).
 
 Trill comes out in the table's order, then the fields the table does not name,
 sorted: a Yjs map has no order of its own, so the same doc always gives the
@@ -81,11 +90,14 @@ NODES = "@nodes"
 EDGES = "@edges"
 SCENARIOS = "@scenarios"
 SCENARIO_SETS = "@scenarioSets"
+SHARED_SELECTIONS = "@sharedSelections"
 WHOLE = "@whole"
 
 #: A node's keys for its widgets.
 WIDGETS_KEY = "widgets"
 WIDGET_ORDER_KEY = "widgetOrder"
+#: A node's key for its agents' selections, a map by view.
+SHARED_SELECTIONS_KEY = "sharedSelections"
 #: A widget's keys.
 DEFINITION_KEY = "definition"
 VALUE_KEY = "value"
@@ -118,6 +130,8 @@ CONTENT = _CONTENT
 _NODE_METADATA = _field_of(_NODE, METADATA)
 _METADATA_WIDGETS = _field_of(_METADATA, WIDGETS)
 _WIDGET_VALUE = _field_of(_WIDGET, VALUE_KEY)
+#: The metadata setting that holds a node's agents' selections, by view.
+SELECTIONS_FIELD = _field_of(_METADATA, SHARED_SELECTIONS)
 
 #: A node's grouped values: group -> {member: Trill field}.
 _GROUPS: dict[str, dict[str, str]] = {}
@@ -130,7 +144,7 @@ for _name, _place in _NODE.items():
 #: not name takes its own key, which must not be one of these.
 NODE_DOC_KEYS = frozenset(
     {place for place in _NODE.values() if not place.startswith("@") and "." not in place}
-    | set(_GROUPS) | {_CONTENT, _NODE_METADATA, WIDGETS_KEY, WIDGET_ORDER_KEY}
+    | set(_GROUPS) | {_CONTENT, _NODE_METADATA, WIDGETS_KEY, WIDGET_ORDER_KEY, SHARED_SELECTIONS_KEY}
 )
 
 #: The Trill ``dataflow`` lists the doc holds entry by entry, and the field
@@ -401,24 +415,28 @@ def _node_map(node: dict) -> Map:
             entries[place] = encode(value)
     for group, members in groups.items():
         entries[group] = encode(members)
-    settings, widgets, order = _metadata_parts(metadata)
+    settings, widgets, order, selections = _metadata_parts(metadata)
     entries[_NODE_METADATA] = settings
     entries[WIDGETS_KEY] = Map(widgets)
     entries[WIDGET_ORDER_KEY] = Array(order)
+    entries[SHARED_SELECTIONS_KEY] = Map(selections)
     return Map(entries)
 
 
-def _metadata_parts(metadata: Any) -> tuple[Any, dict, list]:
+def _metadata_parts(metadata: Any) -> tuple[Any, dict, list, dict]:
     """A node's ``metadata`` as the doc holds it: its settings (a map, or the
     JSON text of a metadata that is no object, kept whole), its widgets by
-    name, and their order."""
+    name, their order, and its agents' selections, each view's entry as its
+    JSON text."""
     widgets: dict[str, Map] = {}
     order: list[str] = []
+    selections: dict[str, str] = {}
     if not isinstance(metadata, dict):
-        return encode(metadata), widgets, order
+        return encode(metadata), widgets, order, selections
     settings: dict[str, Any] = {}
     for name, value in metadata.items():
-        if _METADATA.get(name) == WIDGETS:
+        place = _METADATA.get(name)
+        if place == WIDGETS:
             keyed = _keyed(value, _WIDGET_NAME)
             if keyed is None:
                 settings[name] = encode(value)
@@ -426,9 +444,12 @@ def _metadata_parts(metadata: Any) -> tuple[Any, dict, list]:
             for widget_name, widget in keyed:
                 widgets[widget_name] = _widget_map(widget)
             order = [widget_name for widget_name, _ in keyed]
+        elif place == SHARED_SELECTIONS:
+            if isinstance(value, dict):
+                selections = {view: encode(entry) for view, entry in value.items() if isinstance(view, str)}
         else:
             settings[name] = encode(value)
-    return Map(settings), widgets, order
+    return Map(settings), widgets, order, selections
 
 
 def _widget_map(widget: dict) -> Map:
@@ -480,6 +501,8 @@ def doc_to_dataflow(doc: Doc) -> dict:
     for name, place in _DATAFLOW.items():
         if name in present:
             out[name] = decode(fields[name])
+            if place == NODES and isinstance(out[name], list):
+                out[name] = [_without_selections(node) for node in out[name]]
         elif place == NODES:
             nodes = doc.get("nodes", type=Map)
             out[name] = [
@@ -533,9 +556,26 @@ def _with_key(field: str, key: str, value: Any) -> Any:
     return value
 
 
+def _without_selections(node: Any) -> Any:
+    """A node held whole as the doc reads it: without the agents' selections
+    its metadata names, which the doc holds in a node's own map alone."""
+    metadata = node.get(_NODE_METADATA) if isinstance(node, dict) else None
+    if not isinstance(metadata, dict) or SELECTIONS_FIELD not in metadata:
+        return node
+    return {**node, _NODE_METADATA: _settings_without_selections(metadata)}
+
+
+def _settings_without_selections(metadata: Any) -> Any:
+    """A metadata held whole as the doc reads it: without the agents'
+    selections, which the doc holds in a node's own map alone."""
+    if not isinstance(metadata, dict) or SELECTIONS_FIELD not in metadata:
+        return metadata
+    return {name: value for name, value in metadata.items() if name != SELECTIONS_FIELD}
+
+
 def _node_out(node_id: str, node: Any) -> Any:
     if not isinstance(node, Map):
-        return _with_key(_NODE_ID, node_id, node)
+        return _without_selections(_with_key(_NODE_ID, node_id, node))
     keys = _keys(node)
     groups = {group: decode(node[group]) for group in _GROUPS if group in keys}
     out: dict[str, Any] = {}
@@ -563,14 +603,20 @@ def _node_out(node_id: str, node: Any) -> Any:
 
 
 def _metadata_out(node: Map, keys: set[str]) -> Any:
-    """A node's ``metadata``, or ``None`` when it has none to write."""
+    """A node's ``metadata``, or ``None`` when it has none to write. Its
+    agents' selections come from the node's own map alone, never from its
+    settings."""
     settings = node[_NODE_METADATA] if _NODE_METADATA in keys else None
     if settings is not None and not isinstance(settings, Map):
-        return decode(settings)
+        return _settings_without_selections(decode(settings))
     present = _keys(settings)
     out: dict[str, Any] = {}
     for name, place in _METADATA.items():
-        if name in present:
+        if place == SHARED_SELECTIONS:
+            selections = _selections_out(node, keys)
+            if selections:
+                out[name] = selections
+        elif name in present:
             out[name] = decode(settings[name])
         elif place == WIDGETS:
             widgets = _widgets_out(node, keys)
@@ -579,6 +625,14 @@ def _metadata_out(node: Map, keys: set[str]) -> Any:
     for name in sorted(present - set(_METADATA)):
         out[name] = decode(settings[name])
     return out or None
+
+
+def _selections_out(node: Map, keys: set[str]) -> dict:
+    """A node's agents' selections, by view, in the order of their views."""
+    held = node[SHARED_SELECTIONS_KEY] if SHARED_SELECTIONS_KEY in keys else None
+    if not isinstance(held, Map):
+        return {}
+    return {view: decode(held[view]) for view in sorted(held.keys())}
 
 
 def _widgets_out(node: Map, keys: set[str]) -> list:
@@ -950,9 +1004,10 @@ def _change_metadata(node: Map, was: Any, now: Any) -> None:
     settings = node[_NODE_METADATA] if _NODE_METADATA in node else None
     if not isinstance(old, dict) or not isinstance(new, dict) or not isinstance(settings, Map):
         # A metadata that is no object, here or in the doc, is held whole.
-        node[_NODE_METADATA], widgets, order = _metadata_parts(new)
+        node[_NODE_METADATA], widgets, order, selections = _metadata_parts(new)
         node[WIDGETS_KEY] = Map(widgets)
         node[WIDGET_ORDER_KEY] = Array(order)
+        node[SHARED_SELECTIONS_KEY] = Map(selections)
         return
     if WIDGETS_KEY not in node:
         node[WIDGETS_KEY] = Map()
@@ -962,10 +1017,66 @@ def _change_metadata(node: Map, was: Any, now: Any) -> None:
         before, after = _field(old, name), _field(new, name)
         if same(before, after):
             continue
-        if _METADATA.get(name) == WIDGETS:
+        place = _METADATA.get(name)
+        if place == WIDGETS:
             _apply_entries(
                 settings, name, node[WIDGETS_KEY], node[WIDGET_ORDER_KEY], before, after,
                 key=_WIDGET_NAME, build=_widget_map, change=_change_widget,
             )
+        elif place == SHARED_SELECTIONS:
+            _change_selections(node, before, after)
         else:
             _set(settings, name, after)
+
+
+def _change_selections(node: Map, was: Any, now: Any) -> None:
+    """The change of a node's agents' selections from *was* to *now*, view by
+    view, each entry one value (:func:`_merge`): what the doc changed since
+    *was* stays where the change leaves it alone. The node's map of them is
+    made when the change sets an entry and the node holds none, as a node
+    made before the map was does."""
+    old = was if isinstance(was, dict) else {}
+    new = now if isinstance(now, dict) else {}
+    held = node[SHARED_SELECTIONS_KEY] if SHARED_SELECTIONS_KEY in node else None
+    for view in dict.fromkeys([*old, *new]):
+        before, after = _field(old, view), _field(new, view)
+        if not isinstance(view, str) or same(before, after):
+            continue
+        if not isinstance(held, Map):
+            if after is MISSING:
+                continue
+            node[SHARED_SELECTIONS_KEY] = Map()
+            held = node[SHARED_SELECTIONS_KEY]
+        _set(held, view, after)
+
+
+# ---------------------------------------------------------------------------
+# The agents' selections at the doc's door
+# ---------------------------------------------------------------------------
+
+def selections_held(doc: Doc) -> dict[str, dict[str, Optional[str]]]:
+    """The agents' selections each node of *doc* holds in its map, the one
+    place a read takes them from, by node id and view: each entry's JSON
+    text, or ``None`` for a value held there without it."""
+    out: dict[str, dict[str, Optional[str]]] = {}
+    nodes = doc.get("nodes", type=Map)
+    for node_id in list(nodes.keys()):
+        node = nodes[node_id]
+        held = node[SHARED_SELECTIONS_KEY] if isinstance(node, Map) and SHARED_SELECTIONS_KEY in node else None
+        if isinstance(held, Map) and len(held):
+            out[str(node_id)] = {str(view): value if isinstance(value, str) else None
+                                 for view, value in held.items()}
+    return out
+
+
+def put_selections(doc: Doc, back: Iterable[tuple[str, str, Optional[str]]]) -> None:
+    """Hold each ``(node id, view, text)`` of *back* in that node's map of
+    its agents' selections, as :func:`selections_held` read the doc: *text*
+    at *view*, or, for ``None``, no entry there."""
+    nodes = doc.get("nodes", type=Map)
+    for node_id, view, text in back:
+        held = nodes[node_id][SHARED_SELECTIONS_KEY]
+        if text is not None:
+            held[view] = text
+        elif view in held:
+            del held[view]

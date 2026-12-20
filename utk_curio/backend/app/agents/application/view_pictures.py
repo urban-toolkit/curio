@@ -210,8 +210,9 @@ def _plan(user_key: str, project_id: str, loop_ctx: dict, params: dict, config) 
     if declared.view is None:
         return _answer("error", agent_text.message("view-picture.not-a-view", node_id=repr(node_id)))
     if not chat_capabilities.picture_capability(config, user_key).pictures:
-        node_text = tools._truncate(json.dumps(node, ensure_ascii=False))
-        return _answer("ok", agent_text.message("view-picture.text-instead", node=node_text))
+        # The node as node.read gives it: the agents' selections in its views
+        # by their counts, never their values.
+        return _answer("ok", agent_text.message("view-picture.text-instead", node=tools.node_as_read(node)))
     if loop_ctx.get(_TAKEN, 0) >= pictures.MAX_PER_TURN:
         return _answer("error", agents_tool_rounds.NotRun(
             agent_text.message("view-picture.turn-cap", count=pictures.MAX_PER_TURN)))

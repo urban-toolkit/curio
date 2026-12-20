@@ -33,10 +33,14 @@ KINDS = ("Reads", "Changes", "Proposes")
 
 #: (id, label, kind, used by), one line each, as the page's table has them.
 AGENT_TOOLS = (
-    ("dataflow.read", "Read the dataflow", "Reads", "Researcher, Node Builder, Dataset Finder, Dataflow Builder"),
-    ("node.read", "Read a node", "Reads", "Researcher, Node Builder, Dataflow Builder"),
-    ("node.runtime.read", "Read a node's last run", "Reads", "Researcher, Node Builder, Dataflow Builder"),
+    ("dataflow.read", "Read the dataflow", "Reads", "Researcher, Node Builder, Dataset Finder, Dataflow Builder, View Analyst"),
+    ("node.read", "Read a node", "Reads", "Researcher, Node Builder, Dataflow Builder, View Analyst"),
+    ("node.runtime.read", "Read a node's last run", "Reads", "Researcher, Node Builder, Dataflow Builder, View Analyst"),
     ("node.history.read", "Read a node's history", "Reads", "Node Builder, Dataflow Builder"),
+    ("dashboard.read", "Read the dashboard", "Reads", "View Analyst"),
+    ("dashboard.try", "Try the dashboard's controls", "Reads", "View Analyst"),
+    ("node.output.read", "Read a node's output", "Reads", "View Analyst"),
+    ("view.picture", "See a chart or map", "Reads", "View Analyst"),
     ("catalog.search", "Search the Data Catalog", "Reads", "Node Builder, Dataset Finder"),
     ("models.search", "Search the Model Catalog", "Reads", "Node Builder"),
     ("scenarios.search", "Search the Scenario Catalog", "Reads", "Dataflow Builder"),
@@ -48,7 +52,8 @@ AGENT_TOOLS = (
     ("web.fetch", "Read a web page", "Reads", "Researcher"),
     ("discovery.sources", "List the data portals", "Reads", "Dataset Finder"),
     ("discovery.search", "Search the data portals", "Reads", "Dataset Finder"),
-    ("view.picture", "See a chart or map", "Reads", "An agent you import that asks for it"),
+    ("dashboard.write", "Change the dashboard", "Changes", "View Analyst"),
+    ("view.select", "Select in a chart or map", "Changes", "View Analyst"),
     ("node.content.write", "Write a node's content", "Changes", "Node Builder"),
     ("node.settings.write", "Change a node's settings", "Changes", "Node Builder, Dataflow Builder"),
     ("node.create", "Add a node", "Changes", "Researcher, Node Builder, Dataflow Builder"),
