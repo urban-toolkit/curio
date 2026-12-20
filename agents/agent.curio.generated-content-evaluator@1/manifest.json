@@ -18,6 +18,9 @@
     "autark-starter",
     "vega-lite-maps",
     "map-edits",
+    "images",
+    "vega-lite-views",
+    "autark-views",
     "evaluation"
   ],
   "roles": [
@@ -95,6 +98,9 @@
     },
     {
       "id": "view.picture"
+    },
+    {
+      "id": "node.output.picture"
     },
     {
       "id": "dataflow.try"

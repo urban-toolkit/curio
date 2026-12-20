@@ -216,6 +216,28 @@ describe("the report's card", () => {
     expect(readPicture).not.toHaveBeenCalled();
   });
 
+  test("a finding's picture of an image the node made reads as that picture's own card does", async () => {
+    const frame = {
+      pictureId: "pic-2", nodeId: "frames", tool: "node.output.picture", row: 4, at: 2.5, title: "Frames",
+      width: 640, height: 360,
+    };
+    const findings = [{ kind: "problem" as const, title: "Row 4 counts 3 cars where its frame shows 5.", picture: frame }];
+    const readPicture = jest.fn(async () => PNG);
+    const asker = render(<AgentReportCard part={report({ findings })} viewerAccount="9" readPicture={readPicture} />);
+
+    const picture = await screen.findByRole("img", { name: "Picture of Frames, row 4 at 2.5 s as the server drew it" });
+    expect(picture).toHaveAttribute("src", "blob:picture-1");
+    expect(readPicture).toHaveBeenCalledWith("pic-2");
+    asker.unmount();
+
+    render(<AgentReportCard part={report({ findings })} viewerAccount="7" readPicture={readPicture} />);
+    expect(
+      screen.getByText("The picture showed the node's output as Ana's canvas shows it, so only Ana sees it."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(readPicture).toHaveBeenCalledTimes(1);
+  });
+
   test("a node with nothing to check says why, and a report of one control's tries names no current value for it", () => {
     const unread = report({
       checks: [{ nodeId: "parks", title: "Parks map", status: "browser-only", checks: [] }],

@@ -686,7 +686,8 @@ def test_a_skill_for_some_agent_categories_is_handed_only_to_runs_of_their_agent
                                        "vega-lite-maps", "interaction-edges", "scenarios", "dashboards"]),
     (PLANNER, "workflow.plan.create", {}, ["interaction-edges", "scenarios", "dashboards"]),
     (PLANNER, "workflow.keywords.extract", {"workflowGoal": "count"}, []),
-    (EVALUATOR, "content.quality.evaluate", {"nodeContext": {"nodeType": VEGA}}, VEGA_SKILLS),
+    (EVALUATOR, "content.quality.evaluate", {"nodeContext": {"nodeType": VEGA}}, [*VEGA_SKILLS, "vega-lite-views"]),
+    (EVALUATOR, "content.quality.evaluate", {"nodeContext": {"nodeType": AUTK}}, [*AUTK_SKILLS, "autark-views"]),
     (EVALUATOR, "content.quality.evaluate", {}, []),
 ])
 def test_a_run_with_no_tools_is_handed_the_skills_its_task_needs(tmp_curio, coord, capability, inputs, handed):

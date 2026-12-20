@@ -201,6 +201,25 @@ def test_a_finding_whose_node_the_turn_saw_no_picture_of_shows_none():
     assert (report["checks"], report["tries"]) == ([], [])
 
 
+def test_a_finding_shows_an_image_the_node_made_with_the_row_and_the_time_its_card_names():
+    """A picture node.output.picture drew of a frame the node's output names
+    keeps the tool, the row and the time, as the picture's own card names
+    them; the chart's picture stays the chart's."""
+    finding = {"kind": "problem", "title": "Row 4 counts 3 cars where its frame shows 5.",
+               "evidence": "Row 4 at 2.5 s: `cars` is 3.", "picture": "frames"}
+    written = content.parse_parts(json.dumps({"report": {"verdict": VERDICT, "findings": [finding]}}))
+    frame = {"type": "picture", "pictureId": "frame-4", "nodeId": "frames", "tool": "node.output.picture",
+             "row": 4, "at": 2.5, "title": "Frames", "width": 640, "height": 360, "askedBy": dict(ANA)}
+
+    [report] = report_turns.completed(written, [frame, _picture("chart", 300)],
+                                      {"room_asker": in_the_room.Asker(dict(ANA))})
+
+    assert report["findings"] == [{**finding, "picture": {
+        "pictureId": "frame-4", "nodeId": "frames", "tool": "node.output.picture", "row": 4, "at": 2.5,
+        "title": "Frames", "width": 640, "height": 360,
+    }}]
+
+
 def test_a_turn_that_ran_checks_or_tries_gets_its_report_with_no_block_and_one_that_did_neither_none():
     prompts = [{"type": "suggestedPrompts", "primary": "Try 0 m", "alternatives": []}]
     tried = {"room_asker": in_the_room.Asker(dict(ANA)), "dataflowTries": json.loads(json.dumps(TRIES))}

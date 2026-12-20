@@ -197,7 +197,10 @@ export interface AgentReportFinding {
   title: string;
   /** The rows, a line of the code or the spec in backticks, what a picture shows. */
   evidence?: string;
-  picture?: Pick<AgentPicturePart, "pictureId" | "nodeId" | "view" | "title" | "width" | "height">;
+  picture?: Pick<
+    AgentPicturePart,
+    "pictureId" | "nodeId" | "view" | "tool" | "row" | "at" | "title" | "width" | "height"
+  >;
 }
 
 /** A check a report shows, as `node.check` answered it: what it checked,

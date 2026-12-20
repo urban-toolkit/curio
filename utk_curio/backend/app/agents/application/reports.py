@@ -10,8 +10,10 @@ see them, as ``view.select`` picks rows for everyone
 (``node_outputs.shown_to_everyone``); elsewhere the card says how many fail.
 Each try is one ``dataflow.try`` kept (``dataflow_tries.KEPT``), with the
 model's note on it. A finding that names a node shows the newest picture the
-turn saw of it (``view.picture``), which only the asker sees, as on the
-picture's own card, and the card names who asked (``askedBy``).
+turn saw of it, of a view (``view.picture``) or of an image the node made
+(``node.output.picture``, with the row and the time its card names), which
+only the asker sees, as on the picture's own card, and the card names who
+asked (``askedBy``).
 """
 
 from __future__ import annotations
@@ -24,6 +26,9 @@ from utk_curio.backend.app.agents.domain import reports
 #: The most nodes a report gives the checks of, and the most tries it shows.
 MAX_NODES = 10
 MAX_TRIES = 20
+#: What a finding keeps of the picture that shows it: a picture's card's
+#: words, ``tool``, ``row`` and ``at`` for an image a node made.
+PICTURE_KEYS = ("pictureId", "nodeId", "view", "tool", "row", "at", "title", "width", "height")
 
 
 def _checks(kept: list) -> list:
@@ -72,8 +77,7 @@ def _pictured(finding: dict, pictures: list) -> dict:
     shown.pop("picture")
     picture = next((one for one in reversed(pictures) if one.get("nodeId") == named), None)
     if picture is not None:
-        shown["picture"] = {key: picture[key] for key in ("pictureId", "nodeId", "view", "title", "width", "height")
-                            if key in picture}
+        shown["picture"] = {key: picture[key] for key in PICTURE_KEYS if key in picture}
     return shown
 
 

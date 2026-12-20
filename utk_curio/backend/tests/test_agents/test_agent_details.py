@@ -54,7 +54,7 @@ _TOOLS = {
     "agent.curio.generated-content-evaluator": [
         "Read a node", "Read a node's last run", "Read the dataflow", "Read a node's output",
         "Check a node's output", "Read the dashboard", "Try the dashboard's controls", "See a chart or map",
-        "Try other values",
+        "See an image a node made", "Try other values",
     ],
     "agent.curio.view-analyst": [
         "Read the dataflow", "Read a node", "Read a node's last run", "Read a node's output", "See a chart or map",

@@ -128,14 +128,25 @@ LISTING = {
         "dataflow.orchestrate": [],
     },
     # Its chat is handed how to judge; the builders' check of the code they
-    # write is handed the skills of the node it checks, and no more.
+    # write is handed the skills of the node it checks, and no more: on a
+    # chart or a map, its views skill too, whose categories name the
+    # Evaluator's.
     "agent.curio.generated-content-evaluator@1": {
-        "chat": [*CODE, "autark", "vega-lite-starter", "autark-starter", "vega-lite-maps", "map-edits",
-                 *JUDGING],
+        "chat": [*CODE, "autark", "vega-lite-starter", "autark-starter", "vega-lite-maps", "map-edits", "images",
+                 *VIEWS, *JUDGING],
         "chat, handed": JUDGING,
-        "chat on a node": {**_then(JUDGING), "curio.builtin/data-pool": JUDGING},
-        "content.quality.evaluate": {**{kind: skills for kind, skills in BY_KIND.items()},
-                                     "curio.builtin/data-pool": []},
+        "chat on a node": {
+            **_then(JUDGING),
+            "curio.builtin/vis-vega": [*VEGA, "vega-lite-views", *JUDGING],
+            "curio.builtin/autk-grammar": [*AUTK, "autark-views", *JUDGING],
+            "curio.builtin/data-pool": JUDGING,
+        },
+        "content.quality.evaluate": {
+            **{kind: skills for kind, skills in BY_KIND.items()},
+            "curio.builtin/vis-vega": [*VEGA, "vega-lite-views"],
+            "curio.builtin/autk-grammar": [*AUTK, "autark-views"],
+            "curio.builtin/data-pool": [],
+        },
     },
     "agent.curio.view-analyst@1": {
         "chat": [*VIEW_ANALYST_OWN, "images", "dashboards", "widgets", "selection-chips", "interaction-edges",

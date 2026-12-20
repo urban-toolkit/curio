@@ -473,8 +473,9 @@ REGISTRY: dict[str, ToolContract] = {
             "entryId": {"type": "integer", "description": say("entryId")},
         }),
     ),
-    # Consumer: the View Analyst. The dataflow's dashboard as its page shows
-    # it: each tile with its controls, place and data (``dashboard_reads.py``).
+    # Consumers: the View Analyst and the Evaluator. The dataflow's dashboard
+    # as its page shows it: each tile with its controls, place and data
+    # (``dashboard_reads.py``).
     "dashboard.read": ToolContract(
         id="dashboard.read",
         contract_version="1",
@@ -504,8 +505,9 @@ REGISTRY: dict[str, ToolContract] = {
             },
         }),
     ),
-    # Consumer: the View Analyst. The dashboard run with control values the
-    # agent picks, as a viewer's run that keeps nothing (``dashboard_tries.py``).
+    # Consumers: the View Analyst and the Evaluator. The dashboard run with
+    # control values the agent picks, as a viewer's run that keeps nothing
+    # (``dashboard_tries.py``).
     "dashboard.try": ToolContract(
         id="dashboard.try",
         contract_version="1",
@@ -513,9 +515,9 @@ REGISTRY: dict[str, ToolContract] = {
         label="Try the dashboard's controls",
         parameter_schema=lambda say: _object({"values": _values_map(say("values"), depth=2)}, "values"),
     ),
-    # Consumer: the View Analyst. What a node made, as the canvas of the
-    # person the run asks for shows it (``node_outputs.py``), or its rows by
-    # a condition (``output_rows.py``).
+    # Consumers: the View Analyst and the Evaluator. What a node made, as the
+    # canvas of the person the run asks for shows it (``node_outputs.py``), or
+    # its rows by a condition (``output_rows.py``).
     "node.output.read": ToolContract(
         id="node.output.read",
         contract_version="1",
@@ -540,8 +542,9 @@ REGISTRY: dict[str, ToolContract] = {
             "part": {"type": "integer", "description": say("part")},
         }),
     ),
-    # Consumer: the View Analyst. A picture of a file a node's output names,
-    # or of a raster it returned, drawn on the server (``output_pictures.py``).
+    # Consumers: the View Analyst and the Evaluator. A picture of a file a
+    # node's output names, or of a raster it returned, drawn on the server
+    # (``output_pictures.py``).
     "node.output.picture": ToolContract(
         id="node.output.picture",
         contract_version="1",

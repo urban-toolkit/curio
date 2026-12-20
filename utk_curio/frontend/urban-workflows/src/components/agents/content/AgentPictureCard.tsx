@@ -29,6 +29,13 @@ export function pictureTitle(name: string, part: Pick<AgentPicturePart, "row" | 
   return `Looked at ${name}${whichImage(part)}`;
 }
 
+/** What a picture is, for a reader that cannot see it: the node, and how it was drawn. */
+export function pictureAlt(name: string, part: Pick<AgentPicturePart, "tool" | "row" | "at">): string {
+  return drawnOnTheServer(part)
+    ? `Picture of ${name}${whichImage(part)} as the server drew it`
+    : `Picture of ${name} as your tab showed it`;
+}
+
 /** The line under the asker's own picture. */
 export function askersCaption(part: Pick<AgentPicturePart, "width" | "height" | "tool">): string {
   const how = drawnOnTheServer(part) ? "As the server drew it" : "As your tab showed it";
@@ -144,15 +151,7 @@ export const AgentPictureCard: React.FC<{
       ) : (
         <>
           {state.kind === "shown" ? (
-            <img
-              className={styles.thumb}
-              src={state.url}
-              alt={
-                drawnOnTheServer(part)
-                  ? `Picture of ${name}${whichImage(part)} as the server drew it`
-                  : `Picture of ${name} as your tab showed it`
-              }
-            />
+            <img className={styles.thumb} src={state.url} alt={pictureAlt(name, part)} />
           ) : state.kind === "reading" ? (
             <div className={styles.thumb} aria-hidden="true" />
           ) : null}

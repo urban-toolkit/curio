@@ -7,7 +7,7 @@ import type {
   AgentReportPart,
   AgentReportTry,
 } from "../../../services/agents";
-import { othersCaption, PICTURE_GONE, useAskersPicture } from "./AgentPictureCard";
+import { othersCaption, PICTURE_GONE, pictureAlt, useAskersPicture } from "./AgentPictureCard";
 import styles from "./AgentReportCard.module.css";
 
 /** What the chip under a report's reply sends in the same chat. */
@@ -136,7 +136,7 @@ const PicturedFinding: React.FC<
     <img
       className={styles.thumb}
       src={state.url}
-      alt={`Picture of ${name} as your tab showed it`}
+      alt={pictureAlt(name, picture)}
       data-curio-picture={picture.pictureId}
     />
   ) : state.kind === "gone" ? (
@@ -144,7 +144,8 @@ const PicturedFinding: React.FC<
   ) : state.kind === "reading" ? (
     <div className={styles.thumb} aria-hidden="true" />
   ) : null;
-  return <FindingBox finding={finding} aside={aside} note={theirs ? othersCaption(askedBy?.name || "whoever asked") : null} />;
+  const note = theirs ? othersCaption(askedBy?.name || "whoever asked", picture) : null;
+  return <FindingBox finding={finding} aside={aside} note={note} />;
 };
 
 const FailingRows: React.FC<{ rows: NonNullable<AgentReportCheck["failingRows"]> }> = ({ rows }) => (
