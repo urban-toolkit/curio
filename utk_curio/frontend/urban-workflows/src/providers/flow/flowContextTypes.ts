@@ -23,6 +23,13 @@ export interface FlowContextProps {
     /** Empty the selection tags that read the view *viewId*, drawn again
      * without the selection they hold (#884): their nodes go stale. */
     clearSelectionTagsOf?: (viewId: string) => void;
+    /** In the tab that asked an agent for a selection in the view *view* of
+     * the node *nodeId*, or pressed its Undo (*undone*): the tags on the node
+     * written once from what the view shows after the change *changeId*. */
+    writeAgentSelectionTags?: (nodeId: string, view: string, changeId: string, undone?: boolean) => void;
+    /** The badge's Clear: the agent's selection in that view taken out of the
+     * dataflow, as this tab's person's change. */
+    clearAgentSelection?: (nodeId: string, view: string) => void;
     applyNewPropagation: (propagation: IPropagation) => void;
     addNode: (node: Node, customWorkflowName?: string, provenance?: boolean) => void;
     onNodesChange: (changes: NodeChange[]) => void;

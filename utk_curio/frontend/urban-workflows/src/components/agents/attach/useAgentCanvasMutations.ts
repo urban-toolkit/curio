@@ -67,6 +67,10 @@ const PINS_SHOWN_LOOKS = 50;
  *   for it, or pressed its Undo, records the outputs the tiles read once its
  *   nodes show the pins, as a pin does (`recordOutputsSoon`, which records
  *   only on the owner's canvas).
+ * - ``node-selection-applied`` → nothing on the canvas, whose views take an
+ *   agent's selection from the dataflow's doc; the tab that asked for it, or
+ *   pressed its Undo, writes the view's tags once
+ *   (`FlowProvider.writeAgentSelectionTags`).
  *
  * Idempotent per node id at two levels (dev/51 defect 3): a processed-ids ref
  * catches re-fired events before the store has synced, and the live-graph
@@ -106,7 +110,7 @@ export function useAgentCanvasMutations(): void {
   const {
     applyNodeContent, applyNodeSettings, onNodesChange, onEdgesChange, handOverAlongEdges, applyReviewedRemovals,
     scenarios, setScenarios, workflowGoal, workflowGoalRef, setWorkflowGoal, dataflowDoc,
-    setPinForDashboard, updateDataNode, markDirty, recordOutputsSoon,
+    setPinForDashboard, updateDataNode, markDirty, recordOutputsSoon, writeAgentSelectionTags,
   } = useFlowContext();
   const { agentEditProv } = useProvenanceContext();
   const { reveal } = useNotebookViewContext();
@@ -254,15 +258,28 @@ export function useAgentCanvasMutations(): void {
     look();
   };
 
+  // An agent's selection in a view, or its Undo: every tab's view takes the
+  // entry from the dataflow's doc (`node.data.sharedSelections`), which the
+  // mutation does not carry. Only the tab that asked for it, or pressed its
+  // Undo, writes the view's tags, once its view shows what the doc holds
+  // after it (`writeAgentSelectionTags`); no tab writes them from the entry.
+  const tagsOfAgentSelection = (mutation: Extract<AgentCanvasMutation, { kind: "node-selection-applied" }>) => {
+    if (!mutation.asked) return;
+    writeAgentSelectionTags?.(mutation.nodeId, mutation.view, mutation.changeId, mutation.undone === true);
+  };
+
   // An agent's change (or its Undo) the server wrote into the dataflow's doc,
   // on a canvas the doc binds: the doc brings it, under the agent's name, so
   // writing it here too would write it again, as this tab's person. Only what
   // the doc does not carry is this tab's: the entry of a node's code in its
-  // history (`applyNodeContent` files only that when bound), the view, and
-  // the record of the outputs the dashboard's tiles read, in the tab that
-  // asked for a change of its pins.
+  // history (`applyNodeContent` files only that when bound), the view, the
+  // record of the outputs the dashboard's tiles read, in the tab that asked
+  // for a change of its pins, and the tags of a view an agent selected in,
+  // in the tab that asked for it or pressed its Undo.
   const landedThroughTheDoc = (mutation: AgentCanvasMutation) => {
-    if (mutation.kind === "node-content-applied") {
+    if (mutation.kind === "node-selection-applied") {
+      tagsOfAgentSelection(mutation);
+    } else if (mutation.kind === "node-content-applied") {
       if (mutation.agent) applyNodeContent(mutation.nodeId, mutation.content, mutation.agent);
       else applyNodeContent(mutation.nodeId, mutation.content);
     } else if (mutation.kind === "graph-created" && !processedRef.current.has(mutation.planId)) {
@@ -290,6 +307,10 @@ export function useAgentCanvasMutations(): void {
     }
     if (mutation.kind === "dashboard-pins-applied") {
       placeTiles(mutation.tiles);
+      return;
+    }
+    if (mutation.kind === "node-selection-applied") {
+      tagsOfAgentSelection(mutation);
       return;
     }
     if (mutation.kind === "plan-removals") {

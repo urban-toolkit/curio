@@ -22,6 +22,7 @@ import {
   type SelectionState,
   type SelectionTag,
 } from "./selectionTags";
+import { agentChangeOfSelect } from "./agentSelections";
 
 /** A view's rows: how to read them, and the columns they have. */
 export interface ViewRows {
@@ -196,12 +197,14 @@ function keysAt(rows: SelectionRows, picked: number[], field: string, limit: num
  * selection each view made (`recordViewSelection`), read over the rows the
  * view holds: its key field is the field its points name, a point selection
  * over fields, else the column a new tag starts on (`idColumns`). A view that
- * holds no rows, such as one no longer on the canvas, has none.
+ * holds no rows, such as one no longer on the canvas, has none. An agent's
+ * selection a view shows is no selection of the person's: it is left out.
  */
 export async function liveSelections(limit = LIVE_SELECTION_KEYS): Promise<LiveSelection[]> {
   const found: LiveSelection[] = [];
   for (const [node, details] of [...latest]) {
     for (const held of heldSelections(details)) {
+      if (agentChangeOfSelect(held.select) !== null) continue;
       const view = await viewRowsOf(node, held.layer);
       if (!view) continue;
       const picked = [...new Set(matchSelections([{ details: held.details, priority: 1 }], view.rows))]

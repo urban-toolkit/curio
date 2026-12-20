@@ -326,6 +326,8 @@
   --curio-category-agent-view-fg: #11796D;
   --curio-category-agent-view-bg: #DDF2EE;
   --curio-category-agent-view-on-tint: #0B5A51;
+  /* The edge of an agent's selection below a view, and of its buttons. */
+  --curio-agent-selection-border: #B5E0D8;
 
   /* ── Catalog kind palette ──────────────────────────────────────────────
      One colour per *kind* of catalog item, for the places that identify a

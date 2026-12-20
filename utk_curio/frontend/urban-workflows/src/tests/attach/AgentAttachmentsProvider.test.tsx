@@ -771,7 +771,7 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
     expect(api.runAttachment).not.toHaveBeenCalled();
   });
 
-  it("an Undo posts the change, hands its answer's canvas mutations on marked landed and asked here, and refreshes", async () => {
+  it("an Undo posts the change, hands its answer's canvas mutations on marked landed, asked here and undone, and refreshes", async () => {
     const restored = { kind: "node-content-applied" as const, nodeId: "n1", content: "print(1)", agent: "Undid Node Builder's change" };
     api.undoChange.mockResolvedValue({ attachmentId: "a1", changeId: "c1", status: "undone", canvas: [restored] });
     renderProvider();
@@ -783,7 +783,7 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
       fireEvent.click(screen.getByText("undo-change"));
     });
     expect(api.undoChange).toHaveBeenCalledWith("p1", "a1", "c1");
-    expect(events).toEqual([{ ...restored, landed: true, asked: true }]);
+    expect(events).toEqual([{ ...restored, landed: true, asked: true, undone: true }]);
     // The card says undone, from the transcript and the listing.
     expect(api.getSession).toHaveBeenCalledWith("p1", "a1");
     expect(api.listAttachments).toHaveBeenCalled();
@@ -800,7 +800,7 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
       fireEvent.click(screen.getByText("undo-change"));
     });
     expect(mockNoteRemoval).toHaveBeenCalledWith(["n2"]);
-    expect(events).toEqual([{ ...gone, landed: true, asked: true }]);
+    expect(events).toEqual([{ ...gone, landed: true, asked: true, undone: true }]);
   });
 
   it("an Undo that asks first (people typed into the plan's nodes) changes nothing on the canvas, tells no tab of a removal, and still refreshes", async () => {
@@ -833,7 +833,7 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
     });
     expect(api.undoChange).toHaveBeenCalledWith("p1", "a1", "c1", true);
     expect(mockNoteRemoval).toHaveBeenCalledWith(["n2"]);
-    expect(events).toEqual([{ ...gone, landed: true, asked: true }]);
+    expect(events).toEqual([{ ...gone, landed: true, asked: true, undone: true }]);
   });
 
   it("an Undo someone refused (they changed it after) changes nothing on the canvas and still refreshes", async () => {

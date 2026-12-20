@@ -4,7 +4,8 @@
 // same ones. A new selection in the view writes new ids into every tag on it,
 // and the nodes holding them go stale: their run key covers the ids. A view
 // drawn again without the selection its tags hold empties them (#884,
-// clearViewTags).
+// clearViewTags). An agent's selection a view shows writes them only in the
+// tab that asked for it, once (writeAgentSelectionTags).
 import React, { useCallback, useEffect, useRef } from "react";
 import type { Node, ReactFlowInstance } from "reactflow";
 import type { IInteraction } from "./flowTypes";
@@ -18,10 +19,24 @@ import {
 } from "../../utils/references/selectionTags";
 import {
     forgetViewSelection,
+    latestViewSelection,
     recordViewSelection,
     selectionStateOf,
     type ViewDetails,
 } from "../../utils/references/viewSelections";
+import {
+    agentChangeShown,
+    agentChangeWasShown,
+    agentSelectionOf,
+    isAgentReport,
+    withoutAgentSelection,
+} from "../../utils/references/agentSelections";
+
+/** How the tab that asked for an agent's selection, pressed its Undo or its
+ * Clear waits for its view to show what the dataflow holds after it: a look
+ * every 100 ms, 50 at most. */
+export const AGENT_TAGS_POLL_MS = 100;
+export const AGENT_TAGS_LOOKS = 50;
 
 type NodeLike = { id: string; data?: any };
 
@@ -103,39 +118,112 @@ export function useSelectionTags({
     const seen = useRef(new Map<string, unknown>());
     const asked = useRef(new Map<string, number>());
 
+    /** Write the tags on the view *viewId* from the selection *details* it
+     * holds; the nodes holding a tag whose ids changed go stale. */
+    const writeTags = useCallback((viewId: string, details: unknown) => {
+        const nodes = reactFlow.getNodes?.() ?? [];
+        if (tagColumnsOn(nodes, viewId).length === 0) return;
+        const turn = (asked.current.get(viewId) ?? 0) + 1;
+        asked.current.set(viewId, turn);
+        void viewStates(nodes, viewId, details as ViewDetails).then((states) => {
+            if (asked.current.get(viewId) !== turn || states.size === 0) return;
+            const changed = (reactFlow.getNodes?.() ?? [])
+                .filter((node) => withViewStates(node.data?.selections, viewId, states) !== null)
+                .map((node) => node.id);
+            if (changed.length === 0) return;
+            setNodes((nds) =>
+                nds.map((node) => {
+                    const next = withViewStates(node.data?.selections, viewId, states);
+                    return next === null ? node : { ...node, data: { ...node.data, selections: next } };
+                }),
+            );
+            changed.forEach((id) => markNodeStaleRef.current(id));
+            markDirtyRef.current();
+        });
+    }, [reactFlow, setNodes]);
+
     useEffect(() => {
         for (const { nodeId: viewId, details } of interactions) {
             const previous = seen.current.get(viewId);
             if (previous === details) continue;
             seen.current.set(viewId, details);
             recordViewSelection(viewId, details);
+            // An agent's selection a view put in, or the one it went back to
+            // when that was taken off, writes no tag here: every tab's view
+            // shows it, and only the tab that asked for it writes them, once
+            // (writeAgentSelectionTags).
+            if (isAgentReport(details)) continue;
             // Only a selection the user made, or cleared: a chart declaring its
             // selects as it compiles, or reporting them empty as it first
             // draws, changes nothing here. A view drawn again puts its tags'
             // selection back, which it reports as a click does, or empties
             // them through clearViewTags (#884).
             if (!changesSelection(previous, details)) continue;
-            const nodes = reactFlow.getNodes?.() ?? [];
-            if (tagColumnsOn(nodes, viewId).length === 0) continue;
-            const turn = (asked.current.get(viewId) ?? 0) + 1;
-            asked.current.set(viewId, turn);
-            void viewStates(nodes, viewId, details as ViewDetails).then((states) => {
-                if (asked.current.get(viewId) !== turn || states.size === 0) return;
-                const changed = (reactFlow.getNodes?.() ?? [])
-                    .filter((node) => withViewStates(node.data?.selections, viewId, states) !== null)
-                    .map((node) => node.id);
-                if (changed.length === 0) return;
-                setNodes((nds) =>
-                    nds.map((node) => {
-                        const next = withViewStates(node.data?.selections, viewId, states);
-                        return next === null ? node : { ...node, data: { ...node.data, selections: next } };
-                    }),
-                );
-                changed.forEach((id) => markNodeStaleRef.current(id));
-                markDirtyRef.current();
-            });
+            writeTags(viewId, details);
         }
     }, [interactions]);
+
+    /**
+     * In the tab that asked an agent for a selection in the view *view* of
+     * the node *nodeId* (the change *changeId*), pressed its Undo
+     * (*undone*), or pressed the badge's Clear: once the view shows what the
+     * dataflow's doc holds after it, which the doc brings in its own time, the
+     * tags on the node are written from what the view shows, once, never from
+     * the entry's own fields. After the change, the view shows its selection;
+     * after an Undo, a Clear or an agent's own clear (a change whose id no
+     * entry holds), what it showed before. An Undo of a change the view
+     * never showed here is the Undo of an agent's clear, which brings back the
+     * selection the clear took off. When the view does not show it by the
+     * last look, no tag is written, but where nothing is left to show.
+     */
+    const writeAgentSelectionTags = useCallback((nodeId: string, view: string, changeId: string, undone = false) => {
+        const entryNow = () => {
+            const node = (reactFlow.getNodes?.() ?? []).find((n) => n.id === nodeId);
+            return agentSelectionOf(node?.data?.sharedSelections, view)?.changeId ?? null;
+        };
+        const shownNow = () => agentChangeShown(latestViewSelection(nodeId), view);
+        const first = entryNow();
+        let showedIt = first === changeId || agentChangeWasShown(nodeId, view, changeId);
+        let looks = 0;
+        const look = () => {
+            looks += 1;
+            const entry = entryNow();
+            const shown = shownNow();
+            if (entry === changeId) showedIt = true;
+            const cleared = entry === null && shown === null;
+            const settled = undone
+                ? entry !== changeId && shown === entry && (entry !== null || showedIt)
+                : (entry === changeId && shown === changeId) || (first !== null && first !== changeId && cleared);
+            if (settled || (looks >= AGENT_TAGS_LOOKS && cleared)) {
+                const details = latestViewSelection(nodeId);
+                if (details) writeTags(nodeId, details);
+                return;
+            }
+            if (looks < AGENT_TAGS_LOOKS) window.setTimeout(look, AGENT_TAGS_POLL_MS);
+        };
+        look();
+    }, [reactFlow, writeTags]);
+
+    /**
+     * The badge's Clear: the agent's selection in the view *view* of the node
+     * *nodeId* taken out of the dataflow, as this tab's person's change, which
+     * every tab's view takes off. This tab writes the view's tags once, from
+     * what it goes back to.
+     */
+    const clearAgentSelection = useCallback((nodeId: string, view: string) => {
+        const node = (reactFlow.getNodes?.() ?? []).find((n) => n.id === nodeId);
+        const entry = agentSelectionOf(node?.data?.sharedSelections, view);
+        if (!entry) return;
+        setNodes((nds) =>
+            nds.map((n) =>
+                n.id === nodeId
+                    ? { ...n, data: { ...n.data, sharedSelections: withoutAgentSelection(n.data?.sharedSelections, view) } }
+                    : n,
+            ),
+        );
+        markDirtyRef.current();
+        writeAgentSelectionTags(nodeId, view, entry.changeId, true);
+    }, [reactFlow, setNodes, writeAgentSelectionTags]);
 
     /**
      * Empty every tag on the view *viewId*: it was drawn again without the
@@ -167,5 +255,5 @@ export function useSelectionTags({
         markDirtyRef.current();
     }, [reactFlow, setNodes]);
 
-    return { clearViewTags };
+    return { clearViewTags, writeAgentSelectionTags, clearAgentSelection };
 }

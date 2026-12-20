@@ -70,8 +70,9 @@ export type AgentDashboardTile = {
 
 /** A canvas mutation. `landed`: an agent's change (or its Undo), which the
  * server wrote into the dataflow's doc, so a canvas the doc binds holds it.
- * `asked`: this tab asked for the change, or pressed its Undo. */
-export type AgentCanvasMutation = AgentCanvasMutationBody & { landed?: boolean; asked?: boolean };
+ * `asked`: this tab asked for the change, or pressed its Undo. `undone`: the
+ * mutation is the Undo's, which this tab pressed. */
+export type AgentCanvasMutation = AgentCanvasMutationBody & { landed?: boolean; asked?: boolean; undone?: boolean };
 
 type AgentCanvasMutationBody =
   | {
@@ -79,6 +80,17 @@ type AgentCanvasMutationBody =
        * dashboard's Save layout change them. */
       kind: "dashboard-pins-applied";
       tiles: AgentDashboardTile[];
+    }
+  | {
+      /** An agent's selection in the view *view* of the node *nodeId* (`*`
+       * for its one view, else an Autark view's `id`), put in, replaced or
+       * taken off by the change *changeId*, or by its Undo. Every tab's view
+       * takes the entry from the dataflow's doc; the tab that asked writes
+       * the view's selection tags once (`writeAgentSelectionTags`). */
+      kind: "node-selection-applied";
+      nodeId: string;
+      view: string;
+      changeId: string;
     }
   | { kind: "node-created"; node: AgentCreatedNode }
   | {
@@ -177,6 +189,7 @@ export function notifyAgentCanvasMutation(mutation: AgentCanvasMutation): void {
 
 const MUTATION_KINDS = new Set([
   "dashboard-pins-applied",
+  "node-selection-applied",
   "node-created",
   "node-content-applied",
   "node-settings-applied",
@@ -194,12 +207,15 @@ function isMutation(value: unknown): value is AgentCanvasMutation {
  * run's `change` event, a blocking run's `changes` and the Undo answer carry
  * them (one mutation or a list): each dispatched marked `landed`, which a
  * canvas no doc binds takes, and `asked` when *asked*, this tab's own ask or
- * Undo. Anything else is skipped. Returns how many it dispatched.
+ * Undo, and `undone` when *undone*, the Undo's. Anything else is skipped.
+ * Returns how many it dispatched.
  */
-export function notifyAgentChangesLanded(canvas: unknown, asked = false): number {
+export function notifyAgentChangesLanded(canvas: unknown, asked = false, undone = false): number {
   const mutations = (Array.isArray(canvas) ? canvas : [canvas]).filter(isMutation);
   for (const mutation of mutations) {
-    notifyAgentCanvasMutation({ ...mutation, landed: true, ...(asked ? { asked: true } : {}) });
+    notifyAgentCanvasMutation({
+      ...mutation, landed: true, ...(asked ? { asked: true } : {}), ...(undone ? { undone: true } : {}),
+    });
   }
   return mutations.length;
 }

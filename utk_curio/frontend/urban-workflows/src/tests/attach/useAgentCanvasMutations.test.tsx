@@ -26,6 +26,8 @@ const mockSetPinForDashboard = jest.fn();
 const mockUpdateDataNode = jest.fn();
 const mockMarkDirty = jest.fn();
 const mockRecordOutputsSoon = jest.fn();
+// The tags of a view an agent selected in, which the tab that asked writes.
+const mockWriteAgentSelectionTags = jest.fn();
 jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => ({
     applyNodeContent: mockApplyNodeContent,
@@ -41,6 +43,7 @@ jest.mock("../../providers/FlowProvider", () => ({
     updateDataNode: mockUpdateDataNode,
     markDirty: mockMarkDirty,
     recordOutputsSoon: mockRecordOutputsSoon,
+    writeAgentSelectionTags: mockWriteAgentSelectionTags,
   }),
 }));
 
@@ -136,8 +139,41 @@ describe("agentCanvasEvents", () => {
     const tiles = { kind: "dashboard-pins-applied", tiles: [{ id: "chart", dashboardPinned: true }] };
     expect(notifyAgentChangesLanded(tiles, true)).toBe(1);
     expect(notifyAgentChangesLanded(tiles)).toBe(1);
+    expect(notifyAgentChangesLanded(tiles, true, true)).toBe(1);
     off();
-    expect(seen).toEqual([{ ...tiles, landed: true, asked: true }, { ...tiles, landed: true }]);
+    expect(seen).toEqual([
+      { ...tiles, landed: true, asked: true },
+      { ...tiles, landed: true },
+      { ...tiles, landed: true, asked: true, undone: true },
+    ]);
+  });
+});
+
+describe("node-selection-applied (the View Analyst's view.select, and its Undo)", () => {
+  const SELECTED = { kind: "node-selection-applied" as const, nodeId: "chart", view: "*", changeId: "change-1" };
+
+  it.each([true, false])("only the tab that asked writes the view's tags, once (a canvas the doc binds: %s)", (bound) => {
+    mockBound.current = bound;
+    render(<Host />);
+    act(() => {
+      // Another member's ask, then this tab's.
+      notifyAgentChangesLanded(SELECTED);
+      notifyAgentChangesLanded(SELECTED, true);
+    });
+    expect(mockWriteAgentSelectionTags.mock.calls).toEqual([["chart", "*", "change-1", false]]);
+    // The views take the entry from the doc: nothing is written on the canvas.
+    expect(mockUpdateDataNode).not.toHaveBeenCalled();
+    expect(mockApplyNodeSettings).not.toHaveBeenCalled();
+    expect(mockMarkDirty).not.toHaveBeenCalled();
+  });
+
+  it("the Undo this tab pressed writes the tags as an Undo's, of the view it names", () => {
+    mockBound.current = true;
+    render(<Host />);
+    act(() => {
+      notifyAgentChangesLanded({ ...SELECTED, view: "city" }, true, true);
+    });
+    expect(mockWriteAgentSelectionTags.mock.calls).toEqual([["chart", "city", "change-1", true]]);
   });
 });
 

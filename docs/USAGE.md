@@ -812,6 +812,34 @@ A node that reads an emptied tag needs a new run, which reads `[]`. A run that
 started before the view was drawn again reads the ids the tag held when it
 started.
 
+### An agent's selection
+
+Ask the View Analyst to select rows in a Vega-Lite chart or an Autark map, such
+as "Select the 20 tallest buildings in the chart", and it selects them for
+everyone in the dataflow. The view needs a key field: a point selection over
+`fields` in a Vega-Lite chart (`"select": {"type": "point", "fields":
+["building_id"]}`), or `selectFields` in an Autark map's layer. Its chat shows
+the change, "Selected 20 buildings in Building heights", with **Undo**.
+
+Every tab shows the selection in that view as the view's own, over the rows the
+view holds in that tab, and the views linked to it light the same rows. A badge
+below the view says who made it, who asked, and how many of its values the view
+holds in your tab: "View Analyst, asked by Ana: 20 buildings, 15 here". The tab
+of the person who asked leaves the count out while the view holds them all.
+
+- A click or a brush of your own replaces it in your tab alone, and the view's
+  selection tags take your click, for everyone, as they take any click. The
+  badge then offers **Show**, which brings the agent's selection back in your
+  tab.
+- **Clear** takes it off the view for everyone. Ctrl+Z does not bring it back.
+- After **Undo** or **Clear**, each tab's view goes back to the selection it
+  showed before.
+- The view's selection tags take its ids in the tab of the person who asked,
+  once, and the nodes that read them need a new run.
+- A view drawn again, and the dataflow opened again, show it again.
+- A view that no longer has the key field shows none, and its badge says so.
+- The dashboard page shows none.
+
 ## Several inputs
 
 Data Loading, Python Computation, JS Computation, Data Pool, Vega-Lite and

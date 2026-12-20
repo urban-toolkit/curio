@@ -679,8 +679,9 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
         {!dashboardOn && !notebookOn && adapter.outputIconType && <OutputIcon type={adapter.outputIconType as TIconCardinality} />}
       </NodeContainer>
 
-      {/* Agents attached to this node render as avatars at its bottom edge. */}
-      {!dashboardOn && <NodeAgentBadges nodeId={data.nodeId} />}
+      {/* Agents attached to this node render as avatars at its bottom edge,
+          below the badge of an agent's selection in one of its views. */}
+      {!dashboardOn && <NodeAgentBadges nodeId={data.nodeId} selections={data.sharedSelections} />}
     </div>
   );
 });
