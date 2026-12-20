@@ -21,9 +21,9 @@ metadata:
 node.output.picture sees one image a node made. Curio's server draws it, at most 1,600 pixels on a side, from the output node.output.read reads: the asker's own last result, else the dataflow's saved output. No tab needs to be open. The outputs that hold pictures:
 
 - a collection's photos, videos and recordings, which `curio_load_collection` loads, and the output of every node that keeps its rows;
-- the frames a node samples from a video, and the frames a tracker follows objects through, each a row of its own;
+- the frames a node samples from a video, each a row of its own;
 - a segmentation's masks and the photos they were made from;
-- a raster a node returned, which no row names: name the node alone, and a picture shows its bands as a thumbnail stretches them.
+- a raster a node returned, which no row names: name the node, and part when the raster is one of the inputs a node of several hands on; a picture shows its bands as a thumbnail stretches them.
 
 A row's file is the one a collection's media link in its cells names: the file the asker's {{template.label:curio.builtin/vis-simple}} shows for that row. When a cell holds anything else, the tool says what it holds and draws nothing.
 
@@ -33,8 +33,8 @@ A row's file is the one a collection's media link in its cells names: the file t
 - row: the row's position in the output, from 0, as node.output.read gives each row. Read the rows first: its first rows, or for a row further down, its rows by a condition (where, top or values), each of which carries its position.
 - column: only when the row names more than one file. A collection's row names its one file in several columns, such as its thumbnail's and its file's links, and those are one file.
 - index: one item, from 0, of a cell that holds a list.
-- at: a video's time in seconds, from 0 to its duration, for its frame then. Without it, the picture is the frame the video's poster shows. To see several moments, call again with another at.
-- part: one part of an output of several, from 0.
+- at: a video's time in seconds, from 0 to its duration, for the frame shown at that time. Without it, the picture is the frame the video's poster shows. To see several moments, call again with another at.
+- part: one of the inputs a node of several hands on, as a chart or a pool does, from 0, in their order. A list, a tuple or a dict a node returned is one output, and part reaches no item of it.
 
 A recording's picture is the spectrogram of its first minute: time runs left to right and pitch upward, and louder sound is brighter, from dark purple to yellow. Only a video takes at.
 

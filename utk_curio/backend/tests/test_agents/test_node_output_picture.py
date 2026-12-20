@@ -15,7 +15,8 @@ with no index, an item past its end and a time that is no number are
 refused, and nothing is drawn. A model that takes no pictures gets what the
 file says of itself, and nothing is drawn. A turn draws at most six
 pictures, with view.picture's; after a refused picture a call answers at
-once. No turn's answer and no stored chat holds a picture's bytes.
+once. The tool asks no tab, and no turn's answer, event or ask and no
+stored chat holds a picture's bytes.
 
 The sandbox is ``test_view_select.py``'s fake, whose answer to a match the
 sandbox's own read makes, a row by its position among them. The file a cell
@@ -330,21 +331,53 @@ def test_a_turn_draws_at_most_six_pictures_with_view_pictures(client, flow, scri
     assert len(_parts(body)) == 6
 
 
-def test_no_answer_and_no_stored_chat_holds_a_pictures_bytes(client, flow, script, seen):
+def test_no_answer_event_ask_or_stored_chat_holds_a_pictures_bytes(client, flow, script, seen, monkeypatch):
+    """The tool asks no tab: the turn tells no picture ask, and its ask, as a
+    tab that opens while it runs reads it (``turn_jobs.asks_of``), holds the
+    call's result and no picture ask. The turn's answer, its events, its ask
+    and the stored chat name the picture by its id, never its bytes."""
+    from utk_curio.backend.app.agents.application import view_pictures
+    from utk_curio.backend.app.agents.application.turns import titles, turn_jobs
+    from utk_curio.backend.app.agents.infrastructure import providers
     from utk_curio.backend.app.agents.repositories import view_pictures as picture_store
+    from utk_curio.backend.app.collaboration import roles
 
     _photos_of(client, flow, "alice")
+    # Each event the turn tells the room, and the asks as they stand at each of its model's requests.
+    told, asks = [], []
+    telling = roles.tell_editors
+
+    def tell_editors(project_id, event, payload, *, app=None):
+        if event == turn_jobs.EVENT and project_id == flow.pid:
+            told.append(payload)
+        return telling(project_id, event, payload, app=app)
+
+    def asked_then_scripted(config, messages, **kwargs):
+        if not (messages and messages[0].get("content") == titles.title_prompt()):
+            asks.append(turn_jobs.asks_of(flow.key, flow.pid, flow.att))
+        return script(config, messages, **kwargs)
+
+    monkeypatch.setattr(roles, "tell_editors", tell_editors)
+    monkeypatch.setattr(providers, "run_chat_turn", asked_then_scripted)
 
     body = _turn(client, flow, flow.token, script, (TOOL, {"nodeId": "heights", "row": 0}))
 
     (part,) = _parts(body)
+    # The request after the call's: the ask still runs, its call answered, and no tab was asked.
+    (running,) = asks[-1]
+    held = [(event["event"], event["data"]) for event in running["events"]]
+    assert running["state"] == turn_jobs.RUNNING
+    assert [data for name, data in held if name == "tool_result"] == [{"tool": TOOL, "status": "ok"}]
+    events = [envelope["event"] for envelope in told]
+    assert "tool_result" in events and events[-1] == "done"
+    assert view_pictures.EVENT not in events and view_pictures.EVENT not in [name for name, _data in held]
     session = client.get(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/session",
                          headers=_auth(flow.token))
     assert session.status_code == 200, session.get_data(as_text=True)
-    said = json.dumps({"turn": body, "session": session.get_json()})
+    said = json.dumps({"turn": body, "events": told, "asks": asks, "session": session.get_json()})
     # How every JPEG starts in base64, as a data URL or a JSON field would hold it.
     jpeg_in_base64 = base64.b64encode(seen["jpeg"][:3]).decode("ascii")
-    assert part["pictureId"] in said and jpeg_in_base64 not in said
+    assert part["pictureId"] in said and part["pictureId"] in json.dumps(told) and jpeg_in_base64 not in said
     folder = picture_store.pictures_dir(flow.key, flow.pid)
     assert (folder / f"{part['pictureId']}.jpg").read_bytes() == seen["jpeg"]
     record = (folder / f"{part['pictureId']}.json").read_bytes()

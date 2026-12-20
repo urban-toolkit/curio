@@ -65,8 +65,6 @@ return [!! input_0:tracks !!]
 
 A swimlane of that table, one bar per object, is a Vega-Lite `bar` with `start_s` on `x`, `end_s` on `x2`, `object_id` on `y` and `label` on `color`.
 
-An agent sees one frame of an overlay with node.output.picture on its row of `videos`, part naming that table as node.output.read lists the output's parts, `at` its time in seconds from the overlay's start, so the video's own time `t_s` plus `at`, and checks the masks it shows against the row's counts and the objects' tracks.
-
 ### When it stops
 
 - *Curio could not download ... of the weights of model.curio.sam3*, or *The weights of model 'model.curio.sam3' are not on this Curio*: the first run downloads the weights, and that download failed for the reason the message gives. Whoever runs this Curio can fetch them once, with `python scripts/fetch_model_weights.py model.curio.sam3`. No change to the dataflow helps: say so, and change no node.

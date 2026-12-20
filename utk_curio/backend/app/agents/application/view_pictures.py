@@ -18,15 +18,15 @@ A picture a tab sent is kept for the asker alone
 (``repositories/view_pictures.py``): the turn's events, its chat and its
 ask carry the picture's id, never its bytes. The model gets it with the
 call's result (:func:`seen`, ``_RunConversation.show_picture``), and a turn
-sees at most ``pictures.MAX_PER_TURN``.
+sees at most ``pictures.MAX_PER_TURN``, ``node.output.picture``'s among them.
 
 A request that carries a picture and that the model's server refuses (a 400,
 413 or 422, ``providers.PicturesRefused``) is asked again, each result that
 carried a picture saying that none was sent
 (``_RunConversation.withhold_pictures``). From then on the turn's pictures
-are withheld (:func:`withhold`): each call of the tool answers at once that
-no picture can be sent in this turn, and no tab is asked. The picture
-trial's answer stays as it was.
+are withheld (:func:`withhold`): each call of the tool, and of
+``node.output.picture``, answers at once that no picture can be sent in this
+turn, and no tab is asked. The picture trial's answer stays as it was.
 """
 
 from __future__ import annotations

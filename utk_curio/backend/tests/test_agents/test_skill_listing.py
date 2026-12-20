@@ -264,7 +264,7 @@ def test_every_skill_reaches_an_agent():
     from utk_curio.backend.app.agents.domain import builtin, skills
 
     shipped = [folder.name for folder in skills.shipped_folders()]
-    assert len(shipped) == 22
+    assert len(shipped) == 23
     preamble = builtin.read_page("default_preamble.md", wanted_by="the test")
     assert sorted(skill_runs.placed_in(preamble, skill_runs.shipped_skills())) == CORE
     for m in builtin.list_builtin_manifests():

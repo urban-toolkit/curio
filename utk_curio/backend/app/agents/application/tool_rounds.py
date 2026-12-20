@@ -893,9 +893,9 @@ class _RunConversation:
     A refusal of a request that carries a picture (``PicturesRefused``) says
     nothing of the tools: the turn's pictures are taken out of both forms,
     each result that carried one saying none was sent, and each call of
-    ``view.picture`` after answers at once that no picture can be sent in this
-    turn (:meth:`withhold_pictures`). The protocol stays as it was, and nothing
-    is recorded.
+    ``view.picture`` or ``node.output.picture`` after answers at once that no
+    picture can be sent in this turn (:meth:`withhold_pictures`). The protocol
+    stays as it was, and nothing is recorded.
     """
 
     def __init__(self, messages: list, loop_ctx: dict):
@@ -917,10 +917,11 @@ class _RunConversation:
         #: (:func:`_call_named`), its place in the fenced form and in the
         #: native one, and whether it was left out.
         self._results: list[dict] = []
-        #: The result that carries the latest picture of each view
-        #: (:meth:`show_picture`), by the view (``pictures.view_key``), with
-        #: what it says of its picture and what it says once the picture is
-        #: withheld (:meth:`withhold_pictures`).
+        #: The result that carries the latest picture of each view or file
+        #: (:meth:`show_picture`), by the view or the file it shows
+        #: (``pictures.view_key``, ``pictures.output_key``), with what it says
+        #: of its picture and what it says once the picture is withheld
+        #: (:meth:`withhold_pictures`).
         self._pictured: dict[str, tuple] = {}
         #: Whether the turn's pictures go as their lines (:meth:`withhold_pictures`).
         self._withholding = False
@@ -1012,11 +1013,13 @@ class _RunConversation:
 
     def show_picture(self, seen) -> None:
         """Send the picture *seen*, ``(view, picture, taken, withheld)`` that
-        the round just added saw (``view_pictures.seen``), with that round's
+        the round just added saw (``view_pictures.seen``), *view* the view
+        ``view.picture`` drew or the file ``node.output.picture`` drew
+        (``pictures.view_key``, ``pictures.output_key``), with that round's
         result, in both forms; each provider puts it where its API takes one
-        (``providers``). An earlier picture of the same view this turn is
-        left out of the request, a line in its result saying a later one
-        replaced it. Once the turn's pictures are withheld
+        (``providers``). An earlier picture of the same view or the same file
+        this turn is left out of the request, a line in its result saying a
+        later one replaced it. Once the turn's pictures are withheld
         (:meth:`withhold_pictures`), the result says *withheld* where it said
         *taken*, and no picture goes. Nothing for None.
 
@@ -1038,10 +1041,10 @@ class _RunConversation:
         """Take every picture out of both forms, the model's server having
         refused a request that carried one (``PicturesRefused``): each result
         that carried one says that none was sent (``view_pictures.seen``),
-        and each call of ``view.picture`` after answers at once that no
-        picture can be sent in this turn, with no tab asked
-        (``view_pictures.withhold``). False when no message carried a
-        picture.
+        and each call of ``view.picture`` or ``node.output.picture`` after
+        answers at once that no picture can be sent in this turn, with no tab
+        asked and nothing drawn (``view_pictures.withhold``). False when no
+        message carried a picture.
 
         Each result changed is a new message in its place, so a list sent
         before keeps what it sent."""
@@ -1134,9 +1137,9 @@ def _left_out(message: dict, line: str) -> dict:
 
 
 def _picture_replaced(message: dict) -> dict:
-    """*message*, a call's result that carried a picture of a view a later
-    result of the turn holds a newer picture of, without its picture: a line
-    says it was replaced (``view-picture.replaced``)."""
+    """*message*, a call's result that carried a picture of a view or a file
+    a later result of the turn holds a newer picture of, without its picture:
+    a line says it was replaced (``view-picture.replaced``)."""
     if not message.get("pictures"):
         return message
     kept = {key: value for key, value in message.items() if key != "pictures"}

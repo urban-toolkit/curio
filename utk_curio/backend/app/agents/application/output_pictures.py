@@ -224,12 +224,12 @@ def _look(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, minted: l
     part = _part(node_id, len(parts), plan.asked.part)
     name, ref = parts[part or 0]
     read = output_reads.output_read(reader, shown.dataflow, name, sign_in=None)
-    source = output_rows.Source(read, output_reads.reader_account(reader, shown.dataflow), part)
+    source = output_rows.Source(read, reader, shown.dataflow, part)
     whose = (agent_text.message("output-picture.own-results") if read.own
              else agent_text.message("output-picture.saved-output"))
     if ref.get("dataType") == "raster":
         return _raster(user_key, project_id, loop_ctx, plan, source, whose, minted)
-    return _row_file(user_key, project_id, loop_ctx, plan, source, reader, whose, minted)
+    return _row_file(user_key, project_id, loop_ctx, plan, source, whose, minted)
 
 
 def _raster(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, source, whose: str,
@@ -241,8 +241,9 @@ def _raster(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, source,
 
     node_id = str(plan.node.get("id"))
     what = agent_text.message("output-picture.the-raster", node_id=repr(node_id))
+    account = output_rows.account_of(source)
     if not plan.pictures:
-        envelope = node_outputs.first_rows(source.read, account=source.account)
+        envelope = node_outputs.first_rows(source.read, account=account)
         meta = envelope.get("meta") if isinstance(envelope, dict) else None
         return "ok", agent_text.message("output-picture.text-instead", what=what,
                                         details=json.dumps(meta or {}, ensure_ascii=False, default=str))
@@ -250,7 +251,7 @@ def _raster(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, source,
     read = source.read
     try:
         jpeg, _meta = api_routes.raster_picture(
-            read.file_name, read.session, read.saved_path, account=source.account, owners=read.owners,
+            read.file_name, read.session, read.saved_path, account=account, owners=read.owners,
             max_cells=pictures.RASTER_MAX_CELLS, max_side=pictures.RASTER_MAX_SIDE,
             picture_side=pictures.MAX_SIDE, picture_bytes=pictures.MAX_BYTES,
         )
@@ -260,7 +261,7 @@ def _raster(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, source,
     return _keep(user_key, project_id, loop_ctx, plan, jpeg, key, (what, whose), minted)
 
 
-def _row_file(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, source, reader, whose: str,
+def _row_file(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, source, whose: str,
               minted: list) -> tuple[str, str]:
     """The file a cell of the row the call names holds a media link to, found
     as the asker's canvas finds it, then drawn; for a model that takes no
@@ -272,9 +273,9 @@ def _row_file(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, sourc
     asked, node_id = plan.asked, str(plan.node.get("id"))
     if asked.row is None:
         raise _refused(agent_text.message("output-picture.no-row-given"))
-    keys = askers.saved_key_values(askers.keys_account(user_key, reader))
+    keys = askers.saved_key_values(askers.keys_account(user_key, source.reader))
     column, cell = _cell(_row_cells(source, asked.row), asked, keys)
-    named = cell_files.file_of_cell(reader, project_id, cell)
+    named = cell_files.file_of_cell(source.reader, project_id, cell)
     if isinstance(named, cell_files.CellRefused):
         return "error", named.text
     what = _what(asked, column, keys)

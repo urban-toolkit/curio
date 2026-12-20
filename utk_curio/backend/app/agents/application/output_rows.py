@@ -61,12 +61,24 @@ class Refused(Exception):
 @dataclass(frozen=True)
 class Source:
     """The stored output rows are read from: how the asker reads it
-    (``output_reads.OutputRead``), for which account, its part of an output
-    of several, or None for an output of one."""
+    (``output_reads.OutputRead``), who reads it (``run_text.reader_of``) and
+    the dataflow whose output it is, by which each read names its account
+    (:func:`account_of`), and its part of an output of several inputs, or
+    None for an output of one."""
 
     read: object
-    account: Optional[str]
+    reader: object
+    dataflow: str
     part: Optional[int]
+
+
+def account_of(source: Source) -> Optional[str]:
+    """The account each read of *source* is made for, by the rule for every
+    read of an output (``output_reads.reader_account``): a hosted guest's
+    read is the visitor's own, whose ask the turn serves (``askers.as_asked``)."""
+    from utk_curio.backend.app.projects import output_reads
+
+    return output_reads.reader_account(source.reader, source.dataflow)
 
 
 # ── what the call asks ───────────────────────────────────────────────────────
@@ -141,7 +153,8 @@ def match_of(way: str, params: dict) -> dict:
 
 
 def part_of(params: dict) -> Optional[int]:
-    """The part of an output of several that *params* names, from 0, or None."""
+    """The part *params* names, from 0, or None: one of the inputs a node of
+    several hands on (``node_outputs.output_parts``)."""
     part = params.get("part")
     if isinstance(part, float) and part.is_integer():
         part = int(part)
@@ -261,7 +274,7 @@ def read(spec: dict, node: dict, params: dict, way: str, *, user_key: str, proje
         else:
             name, part = _named_part(node_id, names, part)
         one = output_reads.output_read(reader, shown.dataflow, name, sign_in=None)
-        source = Source(one, output_reads.reader_account(reader, shown.dataflow), part)
+        source = Source(one, reader, shown.dataflow, part)
         keys = askers.saved_key_values(askers.keys_account(user_key, reader))
         found = _rows(source, match, keys)
     except Refused as refused:
@@ -288,7 +301,7 @@ def _rows(source: Source, match: dict, keys) -> dict:
 
     try:
         answer = output_reads.output_rows(source.read, {**match, "rows": MAX_ROWS}, node_outputs.MAX_BYTES,
-                                          account=source.account)
+                                          account=account_of(source))
     except output_reads.OutputTooLarge:
         raise Refused(agent_text.message("output-rows.too-large", bytes=f"{node_outputs.MAX_BYTES:,}")) from None
     except output_reads.MatchRefused as refused:
@@ -325,4 +338,4 @@ def row_at(source: Source, row: int) -> dict:
     ``node_outputs.MAX_BYTES``."""
     from utk_curio.backend.app.projects import output_reads
 
-    return output_reads.output_rows(source.read, {"at": row}, node_outputs.MAX_BYTES, account=source.account)
+    return output_reads.output_rows(source.read, {"at": row}, node_outputs.MAX_BYTES, account=account_of(source))

@@ -111,6 +111,7 @@ def test_at_most_50_rows_and_the_rest_past_what_a_result_holds_named_by_their_po
 
     from utk_curio.backend.app.agents.application import output_rows
     from utk_curio.backend.app.agents.domain import upstream_schema
+    from utk_curio.sandbox.reads import matches
 
     name = _alices_result(client, flow)
     flow.sandbox["frames"][name] = pd.DataFrame({"building_id": list(range(120)), "height_m": [100.0] * 120})
@@ -118,8 +119,10 @@ def test_at_most_50_rows_and_the_rest_past_what_a_result_holds_named_by_their_po
                  {"nodeId": "heights", "where": {"column": "height_m", "op": ">=", "value": 0}})
     assert (many["count"], _positions(many)) == (120, list(range(50)))
 
-    # Sixty-one columns of long texts: each row holds sixty of them, each cut.
-    notes = {f"note_{i}": ["n" * 300] * 10 for i in range(60)}
+    # Sixty-one columns of long texts: each row holds sixty of them, each cut
+    # at a space, but one with no white space to cut at.
+    notes = {f"note_{i}": ["a long note " * 25] * 10 for i in range(60)}
+    notes["note_1"] = ["n" * 300] * 10
     flow.sandbox["frames"][name] = pd.DataFrame({"building_id": list(range(10)), **notes})
     long = _rows(client, flow, flow.token, script,
                  {"nodeId": "heights", "values": list(range(10)), "column": "building_id"})
@@ -128,6 +131,9 @@ def test_at_most_50_rows_and_the_rest_past_what_a_result_holds_named_by_their_po
     assert len(json.dumps(long["rows"], ensure_ascii=False)) <= output_rows.MAX_ROWS_CHARS
     cell = long["rows"][0]["cells"]["note_0"]
     assert cell.endswith("…") and len(cell) <= upstream_schema.MAX_VALUE_CHARS + 1
+    # The sandbox's cell, 256 characters and its mark, is reported as a summary reports it.
+    unbroken = matches.MAX_CELL_CHARS + len(matches.CUT)
+    assert long["rows"][0]["cells"]["note_1"] == _message("kept-text.unbroken", chars=unbroken)
     assert "note_59" not in long["rows"][0]["cells"]
 
 

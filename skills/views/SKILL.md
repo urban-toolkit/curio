@@ -26,7 +26,7 @@ To read rows past the first ones, name them one way:
 - values: the rows that hold any of a list of values in one column, named by column; on a chart or a map, its key field when column is left out;
 - selected: true, the rows an agent selected in the node's view, named by view on a node of several views.
 
-It answers how many rows match and at most 50 of them, each with its position in the output and its cells, long texts cut; notShown names the positions of the rows it left out. An output of several parts takes part, from 0. Quote counts and values from these rows, never from the first rows alone.
+It answers how many rows match and at most 50 of them, each with its position in the output and its cells, long texts cut; notShown names the positions of the rows it left out. For one of the inputs a node of several hands on, as a chart or a pool does, add part, from 0; a list, a tuple or a dict a node returned is one output. Quote counts and values from these rows, never from the first rows alone.
 
 ### Seeing a chart or a map
 

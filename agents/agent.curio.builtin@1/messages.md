@@ -2481,7 +2481,7 @@ column must be the name of one column of the output, as text
 
 ## output-picture.part-invalid
 
-part must be a whole number from 0, naming one part of an output of several
+part must be a whole number from 0, naming one of the inputs a node of several hands on
 
 ## output-picture.which-part
 
@@ -2610,7 +2610,7 @@ selected must be true: it reads the rows an agent selected in one view of the no
 
 ## output-rows.part-invalid
 
-part must be a whole number from 0, naming one part of an output of several
+part must be a whole number from 0, naming one of the inputs a node of several hands on
 
 ## output-rows.which-part
 

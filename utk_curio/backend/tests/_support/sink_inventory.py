@@ -82,6 +82,10 @@ REASONS = {
         "sent through providers.run_chat_turn, a choke",
     ('agents/application/node_outputs.py', 'read', 'askers.saved_key_values(askers.keys_account(user_key, reader))'):
         "values used only to take saved keys out of a node output's summary",
+    ('agents/application/output_pictures.py', '_row_file', 'askers.saved_key_values(askers.keys_account(user_key, source.reader))'):
+        "values used only to take saved keys out of the column names node.output.picture's answer names",
+    ('agents/application/output_rows.py', 'read', 'askers.saved_key_values(askers.keys_account(user_key, reader))'):
+        "values used only to take saved keys out of the rows node.output.read answers",
     ('agents/application/skill_lifecycle.py', '_zip_members', 'safe_archive.copy_member(archive, info, dest, budget)'):
         "unpacks a skill zip a person uploads, to read it; no agent or model text",
     ('agents/application/skill_lifecycle.py', '_staged', 'target.write_bytes(data)'):
