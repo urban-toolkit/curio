@@ -470,6 +470,19 @@
           "type": "boolean",
           "default": false,
           "description": "When true, a node of this template loads a dataset into the dataflow. An agent whose node target requires `loadsDataset`, such as the Dataset Finder, attaches to it, and Solve finds the node a source before it writes its code. The Data Catalog counts the nodes after it as the consumers of the dataset it names."
+        },
+        "view": {
+          "type": "object",
+          "description": "Declares that a node of this template draws a view, a chart, a map or a plot, which the agents see with view.picture: the node's tab draws its picture through the way its behavior registers (`window.curio.registerBehavior`). A template that declares a view ships a views skill for it. Omit it for a node that draws no view.",
+          "properties": {
+            "keyFields": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "type": "string", "pattern": "^(/[^/]+)+$" },
+              "description": "Where the node's document names the fields a selection of the view is keyed by: paths into the document, each step after a `/`, `*` standing for each item of a list (a value that is no list stands for itself), such as `/params/*/select/fields` for a Vega-Lite point selection's fields. Omit it, or leave it empty, for a view whose selections name no fields."
+            }
+          },
+          "additionalProperties": false
         }
       },
       "dependentRequired": { "starterIsContent": ["source"] },

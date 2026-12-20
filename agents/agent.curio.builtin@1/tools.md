@@ -238,11 +238,11 @@ Propose ONE built node package as a reviewed draft, from the typed build request
 
 ## view.picture
 
-See one chart or map as the person you work for sees it now: their open tab draws the view, and its picture comes with the result. Params: {"nodeId": "..."} (defaults to the node this agent is attached to) for a Vega-Lite chart, or an Autark node's first map; add "view": "<a map's id>" for another map of an Autark node. The picture shows that person's own results, which only they see. At most {{pictures.per_turn}} pictures a turn. A model that takes no pictures gets the view's node as text instead, and a result that brings no picture says why: no tab of theirs open, a view that has drawn nothing yet, or one that is no chart or map.
+See one chart, map or plot as the person you work for sees it now: their open tab draws the view, and its picture comes with the result. Params: {"nodeId": "..."} (defaults to the node this agent is attached to) for a node whose template declares a view, such as a Vega-Lite chart, or an Autark node's first map (its first plot when it draws no map); add "view": "<a view's id>" for another map or plot of an Autark node. The picture shows that person's own results, which only they see. At most {{pictures.per_turn}} pictures a turn. A model that takes no pictures gets the view's node as text instead, and a result that brings no picture says why: no tab of theirs open, a view that has drawn nothing yet, a node that draws no view, or a view its node draws no picture of.
 
 ### Parameters
 
-- view: The id of one map of an Autark node, as its document names it. Leave it out for a chart, or for the node's first map.
+- view: The id of one map or plot of an Autark node, as its document names it. Leave it out for a chart, or for the node's first map (its first plot when it draws no map).
 
 ## skill.read
 

@@ -325,7 +325,7 @@ def test_the_askers_tab_answers_and_the_model_sees_the_picture_with_the_calls_re
     (asked,) = bobs.asked()
     request_id = asked["data"]["requestId"]
     assert asked["askId"] == ask_id
-    assert asked["data"] == {"requestId": request_id, "nodeId": CHART, "view": None,
+    assert asked["data"] == {"requestId": request_id, "nodeId": CHART, "view": None, "behavior": "vega",
                              "askedBy": {"account": str(flow.bob.id), "name": "Bob"}}
     assert [envelope["data"] for envelope in alices.asked()] == [asked["data"]]
     # A tab that opens while the call waits finds the ask among the turn's events.

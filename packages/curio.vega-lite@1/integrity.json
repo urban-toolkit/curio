@@ -1,7 +1,7 @@
 {
   "sha256": {
     "README.md": "b9104f07225ad65e0ebfa08c088e7b87c05f64e6c02ee70dc4b034290d6e8516",
-    "manifest.json": "f2a55125a35e2a82c1a1a00d44316e8615be0dd35f7ee4755f004f714e291c90",
+    "manifest.json": "91b05d5e49696b90e7c2264d323a1990ad5925d6060f72fd2a7d18f6b5cac661",
     "skills/vega-lite-charts/SKILL.md": "39b96c8edbeb92845139bc7ea87d7dce3a44836d1bce193db00bafdff13f54af",
     "skills/vega-lite-charts/evals/evals.json": "c340a32f8525050b50139140b2e48c3575c752bbecaeaa017380168f8bd4d17c",
     "skills/vega-lite-charts/evals/truth.json": "1c24c2401e574ea55f247f4ce56f271f51595fcd27870ea6875a6deca7c75132",
