@@ -6,7 +6,9 @@
  *
  * - the run is of the source project, on the nodes the plan lists to run;
  * - a run that fails, or the two-runs limit, says why and adds nothing;
- * - a run already going in the source is followed;
+ * - a run already going in the source is waited out, then the context runs
+ *   itself, as the canvas's play starts again (`runStarts.ts`), in at most
+ *   three starts;
  * - a run that ends with the output still unsaved adds nothing.
  */
 import { act, renderHook } from "@testing-library/react";
@@ -204,17 +206,31 @@ it("the two-runs limit says so and copies nothing", async () => {
   expect(errors()).toEqual([expect.stringContaining("You already have two dataflows running.")]);
 });
 
-it("follows a run already going in the scenario's project, then copies", async () => {
+it("waits for a run of the same nodes already going in the scenario's project, then runs them itself, and copies", async () => {
   catalog.getCopyPlan.mockResolvedValueOnce(TO_RUN).mockResolvedValueOnce(READY);
-  runs.start.mockRejectedValue(refused(409, "This dataflow is already running.", { runId: "r9" }));
+  runs.start
+    .mockRejectedValueOnce(refused(409, "This dataflow is already running.", { runId: "r9" }))
+    .mockResolvedValueOnce(run("r1"));
+  runs.get.mockImplementation(async (runId: string) => ({ ...run(runId), status: "succeeded" }));
   streams(FINISHED_OK);
 
   const dropped = await drop();
 
-  expect(runs.start).toHaveBeenCalledTimes(1);
-  expect(runs.follow.mock.calls.map(([runId]) => runId)).toEqual(["r9"]);
+  expect(runs.start).toHaveBeenCalledTimes(2);
+  expect(runs.start).toHaveBeenLastCalledWith("src", { targets: ["buildings"] });
+  expect(runs.follow.mock.calls.map(([runId]) => runId)).toEqual(["r9", "r1"]);
+  expect(runs.get).toHaveBeenCalledWith("r9");
+  expect(mockShowToast).toHaveBeenCalledWith(
+    "Chicago Loop shadow with towers removed or edited is already running: \"Existing\" waits for that run to end.",
+    "info");
+  // In that order: the refused start, the run it names followed to its end, then the drop's own start.
+  const [refusedAt, startedAt] = runs.start.mock.invocationCallOrder;
+  const [followedAt] = runs.follow.mock.invocationCallOrder;
+  const [endReadAt] = runs.get.mock.invocationCallOrder;
+  expect(refusedAt < followedAt && followedAt < endReadAt && endReadAt < startedAt).toBe(true);
   expect(catalog.copyInto).toHaveBeenCalledTimes(1);
   expect(dropped).toEqual({ nodes: ["loader-1"], scenario: "dropped", set: "set-dropped" });
+  expect(errors()).toEqual([]);
 });
 
 it("waits for a run of other nodes already going in the scenario's project, then runs the context itself, and copies", async () => {
