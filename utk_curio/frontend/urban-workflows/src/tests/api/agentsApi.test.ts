@@ -280,6 +280,23 @@ describe("agentsApi", () => {
       expect(seen[1][1]).toEqual({ changeId: "c1", attachmentId: "att-1", tool: "node.content.write", canvas });
     });
 
+    it("routes the picture a turn asks of the asker's tab to onEvent", async () => {
+      const asked = { requestId: "r1", nodeId: "chart", view: null, askedBy: { account: "9", name: "Ana" } };
+      global.fetch = jest.fn().mockResolvedValue(
+        streamResponse([
+          'event: tool_requested\ndata: {"tool": "view.picture"}\n\n',
+          `event: picture_asked\ndata: ${JSON.stringify(asked)}\n\n`,
+          'event: delta\ndata: {"text": "seen"}\n\nevent: done\ndata: {"reply": "seen"}\n\n',
+        ]),
+      );
+      const seen: Array<[string, unknown]> = [];
+      await agentsApi.runAttachmentStream(
+        "p1", "att-1", "hi", () => undefined, (name, payload) => seen.push([name, payload]),
+      );
+      expect(seen.map(([n]) => n)).toEqual(["tool_requested", "picture_asked"]);
+      expect(seen[1][1]).toEqual(asked);
+    });
+
     it("skips unknown event names (forward tolerance)", async () => {
       global.fetch = jest.fn().mockResolvedValue(
         streamResponse([
@@ -479,6 +496,49 @@ describe("agentsApi", () => {
       "/api/agents/projects/p1/attachments/att%201/changes/c%2F1/undo",
       { method: "POST", body: JSON.stringify({ anyway: true }) },
     );
+  });
+
+  it("answerPicture() posts the PNG a tab drew as image/png to the turn's picture route", () => {
+    const png = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
+    agentsApi.answerPicture("p1", "att 1", "k/1", "r 1", png);
+    expect(mockFetch).toHaveBeenCalledWith(
+      "/api/agents/projects/p1/attachments/att%201/turns/k%2F1/pictures/r%201",
+      { method: "POST", body: png, headers: { "Content-Type": "image/png" } },
+    );
+  });
+
+  it("answerPicture() posts why a tab drew no picture as JSON", () => {
+    agentsApi.answerPicture("p1", "att-1", "k1", "r1", { declined: "not-drawn" });
+    expect(mockFetch).toHaveBeenCalledWith(
+      "/api/agents/projects/p1/attachments/att-1/turns/k1/pictures/r1",
+      { method: "POST", body: JSON.stringify({ declined: "not-drawn" }) },
+    );
+  });
+
+  describe("readPicture()", () => {
+    const realFetch = global.fetch;
+    afterEach(() => {
+      global.fetch = realFetch;
+    });
+
+    it("reads the picture's bytes on the attachment's picture route", async () => {
+      const png = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
+      global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, blob: () => Promise.resolve(png) });
+      await expect(agentsApi.readPicture("p1", "att 1", "pic/1")).resolves.toBe(png);
+      expect(global.fetch).toHaveBeenCalledWith(
+        expect.stringMatching(/\/api\/agents\/projects\/p1\/attachments\/att%201\/pictures\/pic%2F1$/),
+        expect.objectContaining({ headers: expect.any(Object) }),
+      );
+    });
+
+    it("fails with the response's status: 404 once the picture is no longer kept, 403 for anyone but the asker", async () => {
+      for (const status of [404, 403]) {
+        global.fetch = jest.fn().mockResolvedValue({
+          ok: false, status, json: () => Promise.resolve({ error: "refused" }),
+        });
+        await expect(agentsApi.readPicture("p1", "att-1", "pic-1")).rejects.toMatchObject({ status, message: "refused" });
+      }
+    });
   });
 });
 describe("dev/115 — per-node Solve and background-job re-attach streams", () => {

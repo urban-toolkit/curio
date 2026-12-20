@@ -248,6 +248,9 @@ export const AgentChatPanel: React.FC<{
   /** The skills this chat's next run lists, which `/` in the composer offers;
    * read each time that list opens. Omitted → `/` is a plain character. */
   loadSkills?: () => Promise<RunSkill[]>;
+  /** Reads a picture a turn of this chat saw (view.picture), for whoever
+   * asked for it alone. Omitted, the asker's card shows no picture. */
+  readPicture?: (pictureId: string) => Promise<Blob>;
 }> = ({
   attachment,
   turns,
@@ -309,6 +312,7 @@ export const AgentChatPanel: React.FC<{
   onSaveGoal,
   onClearConversation,
   loadSkills,
+  readPicture,
 }) => {
   // A link the agent writes to another Curio page leaves this dataflow, so it
   // asks first when there is unsaved work, like every other way out of it.
@@ -636,6 +640,8 @@ export const AgentChatPanel: React.FC<{
     onSolvePlanNode,
     onRunPlanNode,
     installsWaitForOwner,
+    // A picture a turn saw shows on its card in the asker's chat alone.
+    readPicture,
   };
 
   return (

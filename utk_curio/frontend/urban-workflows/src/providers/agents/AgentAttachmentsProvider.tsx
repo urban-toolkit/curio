@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useEffect, useMemo } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo } from "react";
 
-import { useAgentAttachments, type AgentAttachmentsState } from "../../services/agents";
+import { agentsApi, useAgentAttachments, type AgentAttachmentsState } from "../../services/agents";
 import { useAgentsDataflowId } from "./useAgentsDataflowId";
+import { usePictureAnswers } from "./usePictureAnswers";
 import { useAgentSession, type AgentSessionSlice } from "./useAgentSession";
 import { useAgentProposals, type AgentProposalsSlice } from "./useAgentProposals";
 import { useAgentSolve, type AgentSolveSlice } from "./useAgentSolve";
@@ -41,6 +42,10 @@ export interface AgentAttachmentsContextValue
   /** The dataflow these agents work on (`useAgentsDataflowId`), or null when
    * the hook is disabled or there is none. */
   dataflowId?: string | null;
+  /** A picture a turn of *attachmentId*'s chat saw (view.picture), for
+   * whoever asked for it alone: it fails with status 403 for anyone else, and
+   * 404 once the picture is no longer kept. */
+  readPicture?: (attachmentId: string, pictureId: string) => Promise<Blob>;
 }
 
 const AgentAttachmentsContext = createContext<AgentAttachmentsContextValue | null>(null);
@@ -61,6 +66,16 @@ export const AgentAttachmentsProvider: React.FC<{
   useAttachmentsInTheRoom(effectiveProjectId, state.reload);
   const session = useAgentSession(effectiveProjectId, state);
   const { projectRef, refreshAfterMutation, setSelectedId, ...sessionValue } = session;
+  // The pictures the turns ask of this account's tabs, drawn and sent from
+  // here, whichever chat is open.
+  usePictureAnswers(effectiveProjectId);
+  const readPicture = useCallback(
+    (attachmentId: string, pictureId: string) => {
+      const pid = projectRef.current;
+      return pid ? agentsApi.readPicture(pid, attachmentId, pictureId) : Promise.reject(new Error("no project"));
+    },
+    [projectRef],
+  );
   const proposals = useAgentProposals({
     effectiveProjectId, projectRef, refreshAfterMutation, transcripts: session.transcripts,
   });
@@ -97,10 +112,11 @@ export const AgentAttachmentsProvider: React.FC<{
       ...nodeRuns,
       installsWaitForOwner,
       dataflowId: effectiveProjectId,
+      readPicture,
     }),
     // `sessionValue` is a rest of `session`, whose identity already tracks its fields.
     [state, session, setSelectedId, proposals, recordDatasetSelection, solve, simulation, nodeRuns,
-     installsWaitForOwner, effectiveProjectId],
+     installsWaitForOwner, effectiveProjectId, readPicture],
   );
 
   return <AgentAttachmentsContext.Provider value={value}>{children}</AgentAttachmentsContext.Provider>;

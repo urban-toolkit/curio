@@ -11,7 +11,9 @@
  * Import (account) and Install (project) are separate commands; neither chains.
  */
 
-import { apiFetch } from "../../utils/authApi";
+import { apiFetch, getToken } from "../../utils/authApi";
+import { backendUrl } from "../../utils/backendUrl";
+import { requestHeaders } from "../../utils/requestHeaders";
 
 import { postSseStream } from "../../utils/sseStream";
 import type {
@@ -384,7 +386,9 @@ export const agentsApi = {
           event === "delegate_result" ||
           event === "plan_revision" ||
           // dev/80: interim provider-reported usage sums, once per loop round.
-          event === "usage"
+          event === "usage" ||
+          // A picture the turn's view.picture asks of this tab, the asker's.
+          event === "picture_asked"
         )
           onEvent?.(event, payload as Record<string, unknown>);
         else if (event === "done") {
@@ -460,6 +464,43 @@ export const agentsApi = {
       `/api/agents/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}/turns/${encodeURIComponent(askId)}/stop`,
       { method: "POST" }
     );
+  },
+
+  /** A tab of the asker's answers the picture a turn's view.picture waits
+   * for (its `picture_asked` event): the PNG it drew of the view, or why it
+   * drew none. 403 for anyone but whoever asked; 409 once the call no longer
+   * waits, or another tab answered first. */
+  answerPicture(
+    projectId: string,
+    attachmentId: string,
+    askId: string,
+    requestId: string,
+    answer: Blob | { declined: string }
+  ): Promise<{ askId: string; requestId: string; answered: boolean }> {
+    const path =
+      `/api/agents/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}` +
+      `/turns/${encodeURIComponent(askId)}/pictures/${encodeURIComponent(requestId)}`;
+    return answer instanceof Blob
+      ? apiFetch(path, { method: "POST", body: answer, headers: { "Content-Type": "image/png" } })
+      : apiFetch(path, { method: "POST", body: JSON.stringify(answer) });
+  },
+
+  /** A picture a turn of the attachment's chat saw, as the asker's tab drew
+   * it, for whoever asked for it alone. It fails with the response's status:
+   * 403 for anyone else, 404 once the picture is no longer kept. */
+  async readPicture(projectId: string, attachmentId: string, pictureId: string): Promise<Blob> {
+    const res = await fetch(
+      `${backendUrl()}/api/agents/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}` +
+        `/pictures/${encodeURIComponent(pictureId)}`,
+      { headers: requestHeaders(getToken()) }
+    );
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      const err = new Error(body.error || `HTTP ${res.status}`);
+      (err as { status?: number }).status = res.status;
+      throw err;
+    }
+    return res.blob();
   },
 
   /** Withdraw a waiting ask, for whoever asked it alone. 409 once its turn

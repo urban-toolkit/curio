@@ -1,0 +1,114 @@
+import React, { useEffect, useRef, useState } from "react";
+
+import type { AgentPicturePart } from "../../../services/agents";
+import styles from "./AgentPictureCard.module.css";
+
+/** What the dashed box of a picture no longer kept says, and the line under it. */
+export const PICTURE_GONE = "Picture no longer kept";
+export const PICTURES_GO =
+  "Pictures go after 30 days, when this chat is cleared, or when this agent or the dataflow is removed.";
+
+/** The line under the asker's own picture. */
+export function askersCaption(part: Pick<AgentPicturePart, "width" | "height">): string {
+  return `As your tab showed it, ${part.width} × ${part.height}. Only you see this picture.`;
+}
+
+/** What another member of the dataflow reads in place of the picture. */
+export function othersCaption(name: string): string {
+  return `The picture showed ${name}'s view of their own results, so only ${name} sees it.`;
+}
+
+type Shown =
+  | { kind: "reading" }
+  | { kind: "shown"; url: string }
+  | { kind: "gone" }
+  | { kind: "theirs" }
+  | { kind: "unread" };
+
+/**
+ * A picture the turn saw of a chart or a map (view.picture), on a card of its
+ * own, as the boards draw it: "Looked at" the view, then, in the asker's
+ * chat, the picture as their tab drew it, read for them alone
+ * (`readPicture`), with its size. Every other member of the dataflow reads
+ * that the picture showed the asker's own results, which only the asker sees.
+ * A picture no longer kept shows a dashed box that says so and when pictures
+ * go.
+ */
+export const AgentPictureCard: React.FC<{
+  part: AgentPicturePart;
+  /** The viewer's account: only whoever asked sees the picture. */
+  viewerAccount: string | null;
+  /** The name the node's header shows now, null when it is not on the canvas. */
+  nodeName?: string | null;
+  /** Reads the picture's bytes; it fails with status 403 for anyone but the
+   * asker, and 404 once the picture is no longer kept. */
+  readPicture?: (pictureId: string) => Promise<Blob>;
+}> = ({ part, viewerAccount, nodeName = null, readPicture }) => {
+  const mine = viewerAccount !== null && part.askedBy?.account === viewerAccount;
+  const [shown, setShown] = useState<Shown>({ kind: "reading" });
+  // The reader is drawn anew with its chat; the picture is read once per card.
+  const readRef = useRef(readPicture);
+  readRef.current = readPicture;
+  useEffect(() => {
+    const read = readRef.current;
+    if (!mine || !read) return;
+    let live = true;
+    let url: string | null = null;
+    setShown({ kind: "reading" });
+    read(part.pictureId).then(
+      (blob) => {
+        if (!live) return;
+        url = URL.createObjectURL(blob);
+        setShown({ kind: "shown", url });
+      },
+      (error: unknown) => {
+        if (!live) return;
+        const status = (error as { status?: number } | null)?.status;
+        setShown({ kind: status === 404 ? "gone" : status === 403 ? "theirs" : "unread" });
+      },
+    );
+    return () => {
+      live = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [mine, part.pictureId]);
+
+  const name = nodeName ?? (part.title || part.nodeId);
+  const asker = part.askedBy?.name || "whoever asked";
+  // With nothing to read it through, the asker's card says what it showed.
+  const state: Shown = !readPicture && shown.kind === "reading" ? { kind: "unread" } : shown;
+  const theirs = !mine || state.kind === "theirs";
+  return (
+    <div className={styles.card} data-curio-picture={part.pictureId}>
+      <span className={styles.title}>
+        <svg className={styles.eye} width="14" height="10" viewBox="0 0 14 10" aria-hidden="true">
+          <path
+            d="M1 5c1.6-2.6 3.6-4 6-4s4.4 1.4 6 4c-1.6 2.6-3.6 4-6 4S2.6 7.6 1 5z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+          />
+          <circle cx="7" cy="5" r="1.8" fill="currentColor" />
+        </svg>
+        Looked at {name}
+      </span>
+      {theirs ? (
+        <span className={styles.caption}>{othersCaption(asker)}</span>
+      ) : state.kind === "gone" ? (
+        <>
+          <div className={styles.gone}>{PICTURE_GONE}</div>
+          <span className={styles.caption}>{PICTURES_GO}</span>
+        </>
+      ) : (
+        <>
+          {state.kind === "shown" ? (
+            <img className={styles.thumb} src={state.url} alt={`Picture of ${name} as your tab showed it`} />
+          ) : state.kind === "reading" ? (
+            <div className={styles.thumb} aria-hidden="true" />
+          ) : null}
+          <span className={styles.caption}>{askersCaption(part)}</span>
+        </>
+      )}
+    </div>
+  );
+};

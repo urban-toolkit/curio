@@ -115,11 +115,19 @@ class TestPush:
 
     def test_capabilities_are_scripted_until_the_next_reset(self, client):
         client.post(SCRIPT_URL, json={"chatCapabilities": {"tools": True}})
-        assert testing_provider.scripted_chat_capabilities() == {"tools": True, "structuredOutput": False}
+        assert testing_provider.scripted_chat_capabilities() == {
+            "tools": True, "structuredOutput": False, "pictures": False}
         client.post(SCRIPT_URL, json={})
         assert testing_provider.scripted_chat_capabilities()["tools"] is False
 
-    @pytest.mark.parametrize("capabilities", [{"tools": "yes"}, {"native": True}, ["tools"]])
+    def test_seeing_pictures_is_scripted_until_the_next_reset(self, client):
+        client.post(SCRIPT_URL, json={"chatCapabilities": {"tools": True, "pictures": True}})
+        assert testing_provider.scripted_chat_capabilities() == {
+            "tools": True, "structuredOutput": False, "pictures": True}
+        client.post(SCRIPT_URL, json={})
+        assert testing_provider.scripted_chat_capabilities()["pictures"] is False
+
+    @pytest.mark.parametrize("capabilities", [{"tools": "yes"}, {"pictures": "yes"}, {"native": True}, ["tools"]])
     def test_malformed_capabilities_are_refused(self, client, capabilities):
         assert client.post(SCRIPT_URL, json={"chatCapabilities": capabilities}).status_code == 400
 

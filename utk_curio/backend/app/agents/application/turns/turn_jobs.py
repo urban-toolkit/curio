@@ -36,7 +36,8 @@ Whoever asked can withdraw a waiting ask (:func:`withdraw`). Whoever asked,
 the owner or any editor can stop a running turn (:func:`stop`): it stops at
 its next step (``turn_loop.Stop``), and what it said and landed until then
 stays. An attachment that leaves the dataflow ends its asks with it
-(:func:`end_asks_of`).
+(:func:`end_asks_of`). A tab of whoever asked answers for the pictures the
+turn asks of it (:func:`answer_picture`, ``view_pictures``).
 
 Asks live in this process, as every job does: a restart drops the waiting
 ones and ends the running ones.
@@ -57,6 +58,7 @@ from typing import Iterator, Optional
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
+from utk_curio.backend.app.agents.application import view_pictures as agents_view_pictures
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application.turns import prepare as agents_prepare
 from utk_curio.backend.app.agents.application.turns import turn_loop
@@ -152,6 +154,9 @@ class Ask:
     #: thread may hold it around telling one (:func:`ask`).
     lock: object = field(default_factory=threading.RLock, repr=False)
     followers: list = field(default_factory=list, repr=False)
+    #: The pictures its turn asks of a tab of the asker's, once it started
+    #: (``view_pictures``): the route hands each its first answer.
+    pictures: Optional[agents_view_pictures.PictureAsks] = field(default=None, repr=False)
 
     @property
     def line(self) -> tuple:
@@ -374,6 +379,28 @@ def withdraw(user_key: str, project_id: str, attachment_id: str, ask_id: str) ->
     return {"askId": ask_id, "attachmentId": attachment_id, "withdrawn": True}
 
 
+def answer_picture(user_key: str, project_id: str, attachment_id: str, ask_id: str, request_id: str,
+                   read_answer) -> dict:
+    """Hand the turn of *ask_id* the answer to the picture *request_id* its
+    call waits for (``view_pictures``), as the request's account: whoever
+    asked it alone, by the check :func:`withdraw` makes (403 for anyone
+    else), one answer, only while the call waits (409 for any other).
+    *read_answer* reads the answer from the request once those checks passed
+    (``view_pictures.answer_of``). Only the process that owns the dataflow
+    holds its turns (421 in any other)."""
+    owner_guard.refuse(project_id, what="a picture for an agent's turn")
+    found = _find(user_key, project_id, attachment_id, ask_id)
+    if not _same_asker(found.who, agents_room.asker()):
+        raise AgentServiceError("only whoever asked can answer for its pictures", 403)
+    asks = found.pictures
+    if asks is None or not asks.waits_for(request_id):
+        raise AgentServiceError("no picture of this ask waits for an answer by this id", 409)
+    answer = read_answer()
+    if not asks.hand(request_id, answer):
+        raise AgentServiceError("the picture was answered already, or no longer waits", 409)
+    return {"askId": ask_id, "requestId": request_id, "answered": True}
+
+
 def stop_all() -> list:
     """End every ask, as a reset between tests does: the scripted model's
     holds released, every waiting ask withdrawn, so no turn starts after,
@@ -502,10 +529,13 @@ def _turn(asked: Ask) -> Iterator[tuple]:
 
 
 def _turn_events(asked: Ask) -> Iterator[tuple]:
+    # A streaming ask's followers are tabs that follow its events over HTTP,
+    # each of which can draw a picture; a blocking ask's is its own request.
+    asked.pictures = agents_view_pictures.PictureAsks(followed=lambda: asked.streaming and bool(asked.followers))
     try:
         turn = turn_loop.AttachmentTurn(
             asked.user_key, asked.project_id, asked.attachment_id, asked.message, asked.config,
-            asked.context, streaming=asked.streaming, stop=asked.stop,
+            asked.context, streaming=asked.streaming, stop=asked.stop, pictures=asked.pictures,
         )
     except AgentServiceError as exc:
         yield "error", _publish(asked, "error", {"error": str(exc)}, status=exc.status)

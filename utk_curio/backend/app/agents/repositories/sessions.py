@@ -39,6 +39,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from utk_curio.backend.app.agents.domain import pictures
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.common.file_locks import exclusive_lock
 from utk_curio.backend.app.projects import storage as projects_storage
@@ -302,16 +303,41 @@ def _finders_told_of(turns: list) -> set:
     }
 
 
+#: What else goes with a cleared chat: each called with the dataflow's key,
+#: its id and the attachment's id, after the chat's file is emptied. The
+#: pictures its turns saw register theirs (``repositories/view_pictures.py``).
+_clear_hooks: list = []
+
+
+def when_cleared(hook) -> None:
+    """Call *hook* with ``(user_key, project_id, attachment_id)`` each time a
+    chat is cleared (:func:`clear_turns`)."""
+    if hook not in _clear_hooks:
+        _clear_hooks.append(hook)
+
+
+def _cleared(user_key: str, project_id: str, attachment_id) -> None:
+    """Tell :func:`when_cleared`'s hooks that the chat of *attachment_id* was
+    cleared. A hook that fails never fails the clear, which stands."""
+    for hook in list(_clear_hooks):
+        try:
+            hook(user_key, project_id, attachment_id)
+        except Exception:  # noqa: BLE001 - the clear stands whether or not what goes with it went
+            log.exception("what goes with chat %s of %s when it is cleared failed", attachment_id, project_id)
+
+
 def clear_turns(user_key: str, project_id: str, session_id: str, attachment_id: str) -> int:
     """Empty the transcript but keep the session file/id, and count the
-    clear; returns the times the chat was cleared. Told
-    (:func:`when_changed`), and so is each Finder's chat whose line said
-    the card of its candidates was in this one."""
+    clear; returns the times the chat was cleared. What goes with the chat
+    goes (:func:`when_cleared`). Told (:func:`when_changed`), and so is each
+    Finder's chat whose line said the card of its candidates was in this
+    one."""
     path = _session_path(user_key, project_id, session_id)
     with _writing(user_key, project_id):
         finders = _finders_told_of(read_turns(user_key, project_id, session_id))
         clears = _clears_of(_read(path)) + 1
         _write(path, session_id, attachment_id, [], clears)
+    _cleared(user_key, project_id, attachment_id)
     _changed(user_key, project_id, attachment_id)
     for finder in finders - {attachment_id}:
         _changed(user_key, project_id, finder)
@@ -392,7 +418,8 @@ def context_messages(turns: list[dict], limit: int = CONTEXT_WINDOW_TURNS) -> li
         and not t.get("error")
     ]
     role_map = {"user": "user", "agent": "assistant"}
-    return [{"role": role_map[t["role"]], "content": t["text"] + _changes_said(t)} for t in usable[-limit:]]
+    return [{"role": role_map[t["role"]], "content": t["text"] + _changes_said(t) + _pictures_said(t)}
+            for t in usable[-limit:]]
 
 
 def _changes_said(turn: dict) -> str:
@@ -404,4 +431,15 @@ def _changes_said(turn: dict) -> str:
         lines = "; ".join(str(line) for line in part.get("lines") or [])
         undone = " (undone)" if part.get("status") == "undone" else ""
         said.append(f"[{part.get('summary')}{undone}{': ' + lines if lines else ''}]")
+    return ("\n\n" + "\n".join(said)) if said else ""
+
+
+def _pictures_said(turn: dict) -> str:
+    """The pictures *turn* saw (``view.picture``), each in one line: a later
+    turn's request holds the line alone, never the picture."""
+    said = [
+        pictures.seen_line(part.get("nodeId"))
+        for part in turn.get("content") or []
+        if isinstance(part, dict) and part.get("type") == "picture"
+    ]
     return ("\n\n" + "\n".join(said)) if said else ""

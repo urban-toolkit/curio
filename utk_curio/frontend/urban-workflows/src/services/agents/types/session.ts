@@ -163,9 +163,28 @@ export interface AgentCandidatesElsewherePart {
   attachmentId: string | null;
 }
 
+/** A picture of a chart or a map the turn saw (view.picture), as the
+ * asker's tab drew it: the chat holds its id alone, and its bytes are read
+ * for whoever asked for it (`agentsApi.readPicture`) until they go, after 30
+ * days or with the chat, the agent or the dataflow. */
+export interface AgentPicturePart {
+  type: "picture";
+  pictureId: string;
+  nodeId: string;
+  /** One map of an Autark node, by its id; absent for a chart or the node's first map. */
+  view?: string;
+  /** The node's name when the picture was drawn. */
+  title: string;
+  width: number;
+  height: number;
+  /** Whoever asked, whose tab drew it and who alone sees it. */
+  askedBy: { account?: string; name?: string };
+}
+
 export type AgentContentPart =
   | AgentSuggestedPromptsPart
   | AgentCallNotRunPart
+  | AgentPicturePart
   | AgentCandidatesElsewherePart
   | AgentCardPart
   | AgentProposalPart

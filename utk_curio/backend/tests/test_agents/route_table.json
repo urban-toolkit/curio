@@ -182,6 +182,13 @@
   "endpoint": "agents_api.attach_job_stream"
  },
  {
+  "rule": "/api/agents/projects/<project_id>/attachments/<attachment_id>/pictures/<picture_id>",
+  "methods": [
+   "GET"
+  ],
+  "endpoint": "agents_api.read_turn_picture"
+ },
+ {
   "rule": "/api/agents/projects/<project_id>/attachments/<attachment_id>/proposals/<proposal_id>",
   "methods": [
    "DELETE"
@@ -292,6 +299,13 @@
    "DELETE"
   ],
   "endpoint": "agents_api.withdraw_turn"
+ },
+ {
+  "rule": "/api/agents/projects/<project_id>/attachments/<attachment_id>/turns/<ask_id>/pictures/<request_id>",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "agents_api.answer_turn_picture"
  },
  {
   "rule": "/api/agents/projects/<project_id>/attachments/<attachment_id>/turns/<ask_id>/stop",
