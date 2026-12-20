@@ -8,7 +8,10 @@ every test, and on failure this writes, per test, into
 ``$CURIO_E2E_FAILURE_DIR/<test id>/``:
 
 - ``screenshot.png``   the whole page at the moment of failure, its Autark maps
-                       painted in as a frame capture paints them
+                       painted in as a frame capture paints them; when the
+                       test's page never left about:blank, as in a test that
+                       opens a window for each person, the first page it
+                       signed someone in on, else a page of a window it opened
 - ``nodes.txt``        every canvas node's id, ``data-curio-node-status``,
                       its ``data-curio-node-error`` when it failed, and
                        visible text, which is what shows *which* node was
@@ -42,6 +45,10 @@ DEFAULT_DIR = os.path.join(_REPO_ROOT, ".curio", "playwright", "failures")
 
 # Fixtures that hold a page, in the order to prefer them.
 _PAGE_FIXTURES = ("workflow_page", "page")
+
+# The pages the running test signed someone in on (utils/db_stubs.py's
+# stub_db_login), in that order, until its finish.
+_signed_in = []
 
 _NODE_STATES_JS = """() => [...document.querySelectorAll('.react-flow__node')].map(el => {
     const status = el.querySelector('[data-curio-node-status]');
@@ -99,6 +106,49 @@ def page_for(item):
         except Exception:
             continue
     return None
+
+
+def signed_in(page):
+    """Note *page*, which the test signed someone in on, for
+    :func:`page_shown`, and collect its browser log from now on."""
+    _signed_in.append(page)
+    watch_browser_log(page)
+
+
+def page_shown(item):
+    """The page a failure's screenshot shows: the test's page, unless it never
+    left about:blank. A test that opens a window for each person leaves it so,
+    and the first page it signed someone in on that shows something stands for
+    it, else such a page of any window it opened."""
+    page = page_for(item)
+    if page is not None and not _blank(page):
+        return page
+    funcargs = getattr(item, "funcargs", None) or {}
+    for other in _signed_in + _pages_of(funcargs.get("browser")):
+        if _open(other) and not _blank(other):
+            return other
+    return page
+
+
+def _open(page):
+    try:
+        return page is not None and not page.is_closed()
+    except Exception:
+        return False
+
+
+def _blank(page):
+    try:
+        return page.url == "about:blank"
+    except Exception:
+        return False
+
+
+def _pages_of(browser):
+    try:
+        return [page for context in browser.contexts for page in context.pages]
+    except Exception:
+        return []
 
 
 def watch_browser_log(page):
@@ -164,10 +214,10 @@ def finish(item, *, failed):
         except Exception as exc:
             print(f"[e2e-diagnostics] could not save the trace: {exc}")
 
-    if failed:
-        page = page_for(item)
-        if page is not None:
-            written = capture(page, out_dir, title=item.nodeid) + written
+    page = page_shown(item) if failed else None
+    _signed_in.clear()
+    if page is not None:
+        written = capture(page, out_dir, title=item.nodeid) + written
 
     for path in written:
         _attach(path)
