@@ -137,6 +137,14 @@ Each agent's prompts, by the key its manifest gives them:
 | `system` | [`default_preamble.md`](../agents/agent.curio.builtin@1/default_preamble.md) | every call |
 | `instruction` | [`discovery_instruction.md`](../agents/agent.curio.dataset-finder@1/prompts/discovery_instruction.md) | a message you type, and another agent or Solve asking for datasets |
 
+**Evaluator**
+
+| Key | File | When it runs |
+|---|---|---|
+| `system` | [`default_preamble.md`](../agents/agent.curio.builtin@1/default_preamble.md) | every call |
+| `instruction` | [`evaluator_instruction.md`](../agents/agent.curio.generated-content-evaluator@1/prompts/evaluator_instruction.md) | a message you type |
+| `content.quality.evaluate` | [`evaluate_generated_content_prompt.md`](../agents/agent.curio.generated-content-evaluator@1/prompts/evaluate_generated_content_prompt.md) | the Node Builder or the Dataflow Builder asks for the code it wrote to be checked |
+
 **View Analyst**
 
 | Key | File | When it runs |
@@ -399,6 +407,10 @@ An agent writes a Map Editor node's code as the node writes it: one call that ho
 An agent knows which nodes are tiles of the dataflow's [dashboard](USAGE.md#dashboards), so it can tell you whether a chart is on it. You pin and unpin nodes with the pin in a node's header, and the View Analyst pins and unpins them when you ask it to. It places and sizes tiles only when the dataflow's owner asks: an editor's View Analyst pins what the editor asks and says that placing tiles is the owner's. Its change lands at once, for everyone in the dataflow, and you can undo it from its chat. It never pins a node that loads its own data. It also tries the dashboard's controls: it runs the dashboard with values it picks, as a visitor's change of a control does, and tells you what each tile then shows, naming the tiles only the page can draw. A try changes nothing and keeps nothing, and like a visitor's run it uses none of your keys. A spec an agent writes for a pinned Autark node is sent back when it loads its own data, which the dashboard cannot carry, and the agent is told to load that data in a node upstream of the tile instead. Solve stops on such a node, says why, and leaves it for you. The card of a plan that removed pinned nodes marks each tile it removed and says how many left the dashboard.
 
 The View Analyst selects rows in a chart or a map for everyone in the dataflow when you ask it, such as the buildings over 200 m: rows you name by their values, the rows a condition on a column holds, or those with the largest or the smallest values of a column. It names each row by the view's own key field, the `fields` of a Vega-Lite chart's point selection or an Autark view's `selectFields`; a view that selects rows by their position has none, and the agent says how to give it one. It picks the rows from your own results when the dataflow's owner can read every dataset they read, else from the dataflow's saved output, and its card says which, why, and how many of them your view shows. Every tab shows the selection in that view over its own rows, marked as the agent's, until **Clear** below the view or **Undo** on the card takes it off. A map that loads its own data takes only the values the owner's agent gives it, which it cannot count.
+
+### The Evaluator's report
+
+The Evaluator answers your question in a short paragraph, then shows its report as a card under it: its verdict, such as "Mostly right: 2 problems, 1 gap"; each finding, a problem or a gap, with its evidence: the rows it read, a line of the code or the spec, or the picture it saw of a chart or a map; the checks it ran on each node, each passed or failed, with the rows a failed check finds; and the values it tried, with what each node made at each value and whether its checks passed. A picture shows in the chat of whoever asked, and everyone else reads that it showed that person's own results. Everyone in the dataflow reads the chat, so the rows a failed check finds in your own results show only when you own the dataflow or its owner can read every dataset they read; otherwise the card says they are left out. Rows of the dataflow's saved output always show. **Run the checks again**, under the chat's newest report, sends that message, and the Evaluator runs the same checks and tries on what the dataflow makes now. The report is advice: the Evaluator changes nothing and keeps nothing.
 
 ### Finding data in portals
 

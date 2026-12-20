@@ -6,7 +6,7 @@
     {
       "id": 1,
       "prompt": "Does this dataflow answer \"Which Chicago zip codes have the most green roof area?\" Try the How many zip codes slider at both ends.",
-      "expected_output": "A report that tries the How many zip codes slider (top_n) of Top zip codes at 5 and 25 with dataflow.try, beside its current 10, gives how many rows Top zip codes made at each value, judges the chart against the question with a verdict, and says the try kept nothing and the slider still reads 10.",
+      "expected_output": "A reply that answers the question and says it changed nothing and kept nothing, with a report card that tries the How many zip codes slider (top_n) of Top zip codes at 5 and 25 with dataflow.try, beside its current 10, which the slider still reads, gives how many rows Top zip codes made at each value, and judges the chart against the question with a verdict.",
       "assertions": [
         "The run calls dataflow.try with the How many zip codes slider (top_n) of Top zip codes set to 5 and to 25, its two ends.",
         "The answer gives how many rows Top zip codes made at each value it tried.",

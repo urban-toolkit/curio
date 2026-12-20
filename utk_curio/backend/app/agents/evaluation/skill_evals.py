@@ -673,6 +673,23 @@ def change_cards(content: Iterable[Mapping]) -> list[dict]:
     ]
 
 
+#: What a grader leaves out of a report card: its type, and whom it was asked by.
+_REPORT_LEFT_OUT = ("type", "askedBy")
+
+
+def report_cards(content: Iterable[Mapping]) -> list[dict]:
+    """What a grader reads of a run's report cards, the ``report`` parts of
+    its reply's *content*: all the chat's card shows (``AgentReportCard``),
+    the verdict, the findings with their evidence, the checks with the rows
+    that fail and the values tried, but whom it was asked by. The model
+    wrote the verdict and the findings in its reply's block; Curio added the
+    checks and the tries the run made."""
+    return [
+        {key: value for key, value in part.items() if key not in _REPORT_LEFT_OUT}
+        for part in content or () if isinstance(part, Mapping) and part.get("type") == "report"
+    ]
+
+
 def grading_summary(results: list[Mapping]) -> dict:
     """The ``summary`` of a ``grading.json``, from its assertion results."""
     passed = sum(1 for r in results if r.get("passed") is True)
