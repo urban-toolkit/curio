@@ -3,7 +3,9 @@
  * its own, in the boards' words: in the asker's chat the picture as their
  * tab drew it, read for them alone, with its size; in every other member's
  * chat what it showed, with no picture and no read; and once the picture is
- * no longer kept, the dashed box that says so and when pictures go.
+ * no longer kept, the dashed box that says so and when pictures go. A
+ * picture of an image a node made (node.output.picture) shows on the same
+ * card, titled with its row and a video's time, drawn by the server.
  */
 import fs from "fs";
 import path from "path";
@@ -16,6 +18,7 @@ import {
   PICTURES_GO,
   askersCaption,
   othersCaption,
+  pictureTitle,
 } from "../../components/agents/content/AgentPictureCard";
 import type { AgentPicturePart } from "../../services/agents";
 
@@ -120,6 +123,40 @@ describe("the picture's card", () => {
     expect(screen.getByText("As your tab showed it, 760 × 520. Only you see this picture.")).toBeInTheDocument();
     expect(screen.queryByRole("img")).toBeNull();
     expect(screen.queryByText("Picture no longer kept")).toBeNull();
+  });
+
+  test("an image a node made is titled with its row and a video's time, and its caption says the server drew it", async () => {
+    const photo = part({ pictureId: "pic-2", nodeId: "photos", title: "Street photos", tool: "node.output.picture",
+      row: 3, width: 1600, height: 1200 });
+    const frame = { ...photo, pictureId: "pic-3", at: 12.5 };
+    expect(pictureTitle("Street photos", photo)).toBe("Looked at Street photos, row 3");
+    expect(pictureTitle("Street photos", frame)).toBe("Looked at Street photos, row 3 at 12.5 s");
+    expect(pictureTitle("Heat raster", part({ tool: "node.output.picture" }))).toBe("Looked at Heat raster");
+    expect(askersCaption(photo)).toBe("As the server drew it, 1600 × 1200. Only you see this picture.");
+    expect(othersCaption("Ana", photo)).toBe(
+      "The picture showed the node's output as Ana's canvas shows it, so only Ana sees it.",
+    );
+
+    const readPicture = jest.fn(async () => PNG);
+    const { unmount } = render(<AgentPictureCard part={frame} viewerAccount="9" readPicture={readPicture} />);
+    expect(screen.getByText("Looked at Street photos, row 3 at 12.5 s")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("img", { name: "Picture of Street photos, row 3 at 12.5 s as the server drew it" }),
+    ).toHaveAttribute("src", "blob:picture-1");
+    expect(readPicture).toHaveBeenCalledWith("pic-3");
+    expect(screen.getByText("As the server drew it, 1600 × 1200. Only you see this picture.")).toBeInTheDocument();
+    expect(screen.queryByText(/your tab/)).toBeNull();
+    unmount();
+
+    // Another member reads which image it was and whose canvas it was drawn for, with no read.
+    const othersRead = jest.fn(async () => PNG);
+    render(<AgentPictureCard part={photo} viewerAccount="7" readPicture={othersRead} />);
+    expect(screen.getByText("Looked at Street photos, row 3")).toBeInTheDocument();
+    expect(
+      screen.getByText("The picture showed the node's output as Ana's canvas shows it, so only Ana sees it."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(othersRead).not.toHaveBeenCalled();
   });
 
   test("its look is the boards': the card, the title, the picture's box and the dashed box, in the palette's tokens", () => {

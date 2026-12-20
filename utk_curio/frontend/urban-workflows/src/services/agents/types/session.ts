@@ -177,7 +177,14 @@ export interface AgentPicturePart {
   title: string;
   width: number;
   height: number;
-  /** Whoever asked, whose tab drew it and who alone sees it. */
+  /** "node.output.picture" for an image the node made, drawn on the server;
+   * absent for a chart or a map as the asker's tab drew it (view.picture). */
+  tool?: string;
+  /** The row of the node's output that names the image's file, from 0. */
+  row?: number;
+  /** A video's time in seconds, for its frame then. */
+  at?: number;
+  /** Whoever asked, for whom it was drawn and who alone sees it. */
   askedBy: { account?: string; name?: string };
 }
 
