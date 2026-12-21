@@ -23,18 +23,6 @@ export interface IOutput extends OutputOptions {
     output: unknown;
 }
 
-/**
- * When the selection of one view of a node last changed, as a count all
- * nodes share, the larger the newer (`at`), and, once a draw emptied a view
- * that held a selection, the count it had before (`cleared`), which the
- * selection a chart puts back after a run takes again
- * (providers/flow/interactionRoutes `stampReport`).
- */
-export interface SelectStamp {
-    at: number;
-    cleared?: number;
-}
-
 export interface IInteraction {
     nodeId: string;
     details: any;
@@ -49,27 +37,6 @@ export interface IInteraction {
      * for, when the edge reaches that view's dot; none, the whole node.
      */
     toView?: string;
-    /**
-     * On a node's own selection, as the flow keeps it: the stamp of each of
-     * its views' selects, by the view (interactionRoutes `selectView`): a
-     * Vega-Lite chart's selects are one view, and each Autark view's select is
-     * its own. A selection a node received holds none.
-     */
-    stamps?: Record<string, SelectStamp>;
-    /**
-     * On an Autark node's own selection, as the flow keeps it: the select of
-     * each view with an id that an earlier report held and this one leaves
-     * out, as last told, such as the empty one a redraw sent before it forgot
-     * the view (interactionRoutes `keptSelects`). Only the resolver reads it,
-     * for a route out of that view's dot; `details` stays as the node sent it.
-     */
-    kept?: Record<string, any>;
-    /**
-     * On a node's own selection, as the flow keeps it: the newest stamp given
-     * by the time it came, its own among them, so the count only grows,
-     * though a selection put back takes an older stamp again.
-     */
-    newest?: number;
 }
 
 // propagating interactions between pools at different resolutions

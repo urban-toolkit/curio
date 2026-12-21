@@ -233,14 +233,13 @@ class TestThePromptFacts:
         assert chip == reference_text(STACKED_DATASET) == "[!! inputs !!]"
         assert f'"data": {{"name": "{chip}"}}' in prompt_text("scenarios/SKILL.md")
 
-    def test_the_orchestration_rule_links_two_views_directly_and_names_the_three_pool_cases(self):
+    def test_the_orchestration_rule_links_two_views_directly_and_names_the_four_pool_cases(self):
         """An interaction edge carries selections, never data. Two views link
         directly, and a Data Pool goes between them only when a Simple View
-        shows the selection, when selections are merged, or when a Vega-Lite
-        chart colors its own selection through ``interacted`` (owner, 10-21),
-        and, since our #1806 (owner, 12-21, issue #1329 case 4), a chain of
-        views shares one selection without a pool. The node names are the
-        manifest's labels."""
+        shows the selection, when selections are merged, when a Vega-Lite
+        chart colors its own selection through ``interacted``, or when three
+        or more views share one selection (owner, 10-21). The node names are
+        the manifest's labels."""
         def label(template_id: str) -> str:
             return contracts.render_template("{{template.label:curio.builtin/" + template_id + "}}")
 
@@ -252,14 +251,9 @@ class TestThePromptFacts:
             f"a {label('vis-simple')} must show the selection",
             "selections are merged (AND or OR)",
             f"a {label('vis-vega')} chart colors its own selection",
+            "three or more views share one selection",
         ):
             assert case in rule, case
-        assert "three or more views share one selection" not in rule
-        assert (
-            "A selection goes on along a chain of views linked by interaction edges, "
-            "so views linked in a chain share one selection without a pool"
-        ) in rule
-        assert f"the chain stops at a {label('vis-simple')} and at a pool" in rule
         assert "never valid into a transformation or analysis node" in rule
         assert "ONE legitimate feedback link" not in rule
         assert "feed back into the pool" not in rule

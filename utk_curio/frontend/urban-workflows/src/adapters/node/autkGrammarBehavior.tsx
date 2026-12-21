@@ -2738,13 +2738,11 @@ export const useAutkGrammarBehavior = (
     // each lighting the rows it draws of the table the selection lands on. One
     // delivered on a view's dot (`toView`, providers/flow/interactionRoutes)
     // reaches that view alone, on the table it names when the view draws it,
-    // else on the view's own: a map's picking layer, a plot's table. A view
-    // that receives a selection alone, one that picks nothing included,
-    // lights that one and none of the whole node's. The view then acts as if
-    // the selection were made in it: the grammar's call for it carries it on
-    // to the views the node's `links` join it to. So the grammar is asked
-    // only for the views whose rows changed, every clear before any light
-    // (autkViews `lightViews`).
+    // else on the view's own: a map's picking layer, a plot's table. The view
+    // then acts as if the selection were made in it: the grammar's call for it
+    // carries it on to the views the node's `links` join it to. So the grammar
+    // is asked only for the views whose rows changed, every clear before any
+    // light (autkViews `lightViews`).
     const syncHighlights = async () => {
         const grammar = grammarRef.current;
         const spec    = specRef.current;
@@ -2791,36 +2789,23 @@ export const useAutkGrammarBehavior = (
         const joined = (a: readonly number[] | undefined, b: readonly number[] | undefined) =>
             [...new Set([...(a ?? []), ...(b ?? [])])];
 
-        // Input rows per layer; each target turns them into its own positions:
-        // the rows the input flags (a Data Pool's echo), which every view
-        // lights, and the rows the selections to the whole node pick.
-        const flaggedByLayer = new Map<string, number[]>();
-        const wholeByLayer = new Map<string, number[]>();
+        // Input rows per layer; each target turns them into its own positions.
+        const rowsByLayer = new Map<string, number[]>();
         for (const layer of layers) {
             const fc = layer.geojsonObject;
             const key = tableKeyOf(layer);
-            flaggedByLayer.set(key, ((fc.features ?? []) as any[]).reduce<number[]>((acc, f, i) => {
+            const flagged = ((fc.features ?? []) as any[]).reduce<number[]>((acc, f, i) => {
                 if (f.properties?.interacted === '1') acc.push(i);
                 return acc;
-            }, []));
-            wholeByLayer.set(key, direct.has(key) ? matchSelections(direct.get(key)!, featureRows(fc)) : []);
+            }, []);
+            const selected = direct.has(key) ? matchSelections(direct.get(key)!, featureRows(fc)) : [];
+            rowsByLayer.set(key, [...new Set([...flagged, ...selected])]);
         }
         // A table a pass wrote lights the rows of the table it holds the rows
         // of, both by key.
         for (const [key, root] of Object.entries(writtenFromRef.current)) {
-            flaggedByLayer.set(key, flaggedByLayer.get(root) ?? []);
-            wholeByLayer.set(key, wholeByLayer.get(root) ?? []);
+            rowsByLayer.set(key, rowsByLayer.get(root) ?? []);
         }
-        // The rows of the table *key* the pane *pane* lights besides those it
-        // receives alone: the flagged ones, and those the selections to the
-        // whole node pick unless selections for it alone reach it, an empty
-        // one among them. A view lights its own selection when it has one,
-        // else the whole node's, never both (providers/flow/interactionRoutes
-        // `resolveDeliveries` hands each view with a dot its own whenever the
-        // views differ, and the whole node's newest once more for the views
-        // with none).
-        const rowsByLayer = (pane: string, key: string) =>
-            joined(flaggedByLayer.get(key), byView.has(pane) ? undefined : wholeByLayer.get(key));
         // A map layer names the rows it lights by the positions its map drew
         // them at, read back once a draw (`drawnRowsOf`), in its map's
         // workspace, and lights them on its own map alone, so two maps of one
@@ -2842,7 +2827,7 @@ export const useAutkGrammarBehavior = (
         // it went back to, on that view alone.
         const agentLit = agentLitRows(layers);
         const mapRows = mapRefs.map(({ index, key }) =>
-            joined(joined(rowsByLayer(`map:${index}`, key), mapReceived[index]?.get(key)), agentLit.get(`map:${index}`)?.get(key)));
+            joined(joined(rowsByLayer.get(key), mapReceived[index]?.get(key)), agentLit.get(`map:${index}`)?.get(key)));
         const drawnOrders = await Promise.all(mapRefs.map(({ index, ref, workspace }, at) =>
             (mapRows[at].length > 0 ? drawnRowsOf(grammar, workspace, ref.dataRef, index) : null)));
         if (grammarRef.current !== grammar) return;
@@ -2861,7 +2846,7 @@ export const useAutkGrammarBehavior = (
             const plotTable = autkTableKey(autkWorkspaceOf(plotSpec), plotSpec.dataRef);
             const rows = joined(
                 joined(
-                    rowsByLayer(`plot:${index}`, plotTable),
+                    rowsByLayer.get(plotTable),
                     receivedRows(`plot:${index}`, [{ name: plotSpec.dataRef, key: plotTable }], plotTable).get(plotTable),
                 ),
                 agentLit.get(`plot:${index}`)?.get(plotTable),

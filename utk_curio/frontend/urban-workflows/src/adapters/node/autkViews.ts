@@ -225,9 +225,7 @@ export function mapLayerRefs(spec: any): MapLayerRef[] {
  * those delivered on a view's dot (`toView`, providers/flow/interactionRoutes),
  * for that view alone, by its pane (`<kind>:<index>`). A node of one view
  * takes a delivery on any dot as its own; a node of several drops one for a
- * view it does not have. A view lights those for it alone when it has any,
- * one that picks nothing among them, else those for every view
- * (adapters/node/autkGrammarBehavior `syncHighlights`).
+ * view it does not have.
  */
 export function receivedByView<T extends { toView?: unknown }>(
     incoming: readonly T[],

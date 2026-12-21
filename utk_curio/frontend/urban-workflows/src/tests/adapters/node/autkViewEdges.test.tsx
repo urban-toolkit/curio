@@ -1,11 +1,10 @@
 /**
  * What an Autark node of several views does with the selections its
  * interaction edges deliver (adapters/node/autkGrammarBehavior,
- * `syncHighlights`). A delivery on the node's own dot reaches every view that
- * receives none alone: each view lights the rows it draws of the table the
- * selection names. A delivery on a view's dot names the view (`toView`) and
- * reaches that view alone, which then lights it and none of the deliveries on
- * the node's own dot, and acts as if the selection were made in it: the grammar's
+ * `syncHighlights`). A delivery on the node's own dot reaches every view, as
+ * before: each view lights the rows it draws of the table the selection names.
+ * A delivery on a view's dot names the view (`toView`) and reaches that view
+ * alone, which then acts as if the selection were made in it: the grammar's
  * call for that view carries it on to the views the node's `links` join it to.
  * So the node calls the grammar only for the views whose rows changed, every
  * clear before any light, so no clear of one view undoes what another view's
@@ -104,25 +103,6 @@ test("guard: a selection delivered to the node's own dot lights every view, maps
   await node.receive(delivered(1));
 
   await callsFrom(run, from, [['map', 'input_0', [1], 0], ['plot', 'heights', [1]]]);
-});
-
-// The routing hands a node whose views light different selections the whole
-// node's newest first, for its views with no selection of their own, then each
-// view's own (providers/flow/interactionRoutes `resolveDeliveries`). A view
-// with its own lights that one alone, an empty one too.
-test("a view that receives a selection alone lights that one and none of the whole node's, an empty one too, and the other view lights the whole node's", async () => {
-  const { node, run } = await drawn(VIEWS);
-  const from = run.calls.length;
-
-  await node.receive([...delivered(1), ...delivered(2, 'heights')]);
-
-  await callsFrom(run, from, [['map', 'input_0', [1], 0], ['plot', 'heights', [2]]]);
-  const next = run.calls.length;
-
-  const emptied = { ...delivered(2, 'heights')[0], details: { pick: { type: 'POINT', data: [], priority: 1 } } };
-  await node.receive([...delivered(1), emptied]);
-
-  await callsFrom(run, next, [['plot', 'heights', []]]);
 });
 
 test('a selection that moves from one view to another clears the first before it lights the second', async () => {
