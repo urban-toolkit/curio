@@ -506,7 +506,8 @@ def test_a_tries_checks_run_on_all_of_what_a_named_node_made(client, people, san
     it, on all of Grid's output, read under the try's session for bob's
     account, its failing rows holding none of the key. The try is kept on
     the turn for its report: its number, the value tried with its widget's
-    label and the value it holds now, and Grid's rows and failed checks."""
+    label and the value it holds now, the checks it ran as the call gave
+    them, and Grid's rows and failed checks."""
     from utk_curio.backend.app.agents.application import dataflow_tries
     from utk_curio.backend.app.discovery.application.exec_collections import read_account_for
     from utk_curio.backend.app.users.connection_keys import default_store, storage_key_for
@@ -538,6 +539,7 @@ def test_a_tries_checks_run_on_all_of_what_a_named_node_made(client, people, san
         "try": 1,
         "controls": [{"nodeId": "grid", "widget": "period", "label": "Period", "value": "Month", "now": "Date"}],
         "nodes": [{"nodeId": "grid", "title": grid["title"], "status": "ran", "rows": 2, "checks": 3, "failed": 2}],
+        "checks": {"grid": checks},
     }]
 
 

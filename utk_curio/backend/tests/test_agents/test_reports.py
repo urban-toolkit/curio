@@ -6,10 +6,13 @@ The model's block holds its verdict, its findings and its notes on the
 tries. What ran is the runtime's to add: each node's checks, the newest
 answer of each, with the rows they fail only where everyone in the
 dataflow may see them, and each try. A finding that names a node shows the
-newest picture the turn saw of it. A block that writes what ran, or passes
-its bounds, is no block, and a block that only mentions a report rides no
-budget of the report's. A run that can check or try is told the block's
-form, and a later turn reads the report as one line that holds no row.
+newest picture the turn saw of it. A block that writes what ran, or is no
+report (a part of the wrong shape), is no block; a report past its bounds
+is kept, each text cut at its bound with an ellipsis and the findings and
+notes past their counts left out. A block that only mentions a report
+rides no budget of the report's. A run that can check or try is told the
+block's form, each bound as the parser holds it, and a later turn reads the
+report as one line that holds no row.
 
 The turn's case runs on ``test_view_picture_turns.py``'s dataflow: alice's
 chart, an agent that sees pictures, bob invited to edit, on Curio's
@@ -108,20 +111,17 @@ def test_a_report_block_is_its_verdict_findings_and_notes_on_the_tries():
     {**REPORT, "tries": [{"try": 1}]},
     {**REPORT, "askedBy": dict(ANA)},
     {key: value for key, value in REPORT.items() if key != "verdict"},
-    {**REPORT, "verdict": "v" * (reports.VERDICT_CHARS + 1)},
-    {**REPORT, "findings": [{"kind": "gap", "title": "A gap."}] * (reports.MAX_FINDINGS + 1)},
     {**REPORT, "findings": [{"kind": "note", "title": "A note."}]},
     {**REPORT, "findings": [{"kind": "gap", "title": " "}]},
-    {**REPORT, "findings": [{"kind": "gap", "title": "A gap.", "evidence": "e" * (reports.EVIDENCE_CHARS + 1)}]},
     {**REPORT, "findings": [{"kind": "gap", "title": "A gap.", "picture": 7}]},
     {**REPORT, "tried": {"notes": {"first": "Draw"}}},
     {**REPORT, "tried": {"notes": {"²": "Draw"}}},
-    {**REPORT, "tried": {"notes": {"1": "n" * (reports.NOTE_CHARS + 1)}}},
     {**REPORT, "tried": {"notes": {}}},
-], ids=["checks", "tries", "asked-by", "no-verdict", "long-verdict", "too-many-findings", "not-a-kind",
-        "blank-title", "long-evidence", "picture-not-a-node", "note-not-a-try", "superscript-try", "long-note",
-        "no-notes"])
-def test_a_report_that_writes_what_ran_or_passes_its_bounds_is_no_block(report):
+], ids=["checks", "tries", "asked-by", "no-verdict", "not-a-kind", "blank-title", "picture-not-a-node",
+        "note-not-a-try", "superscript-try", "no-notes"])
+def test_a_report_that_writes_what_ran_or_is_no_report_is_no_block(report):
+    # A report past its bounds is kept, cut at them:
+    # test_a_report_past_its_bounds_is_kept_with_each_text_cut_at_its_bound.
     assert content.parse_parts(json.dumps({"report": report})) is None
 
 

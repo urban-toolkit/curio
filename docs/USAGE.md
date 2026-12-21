@@ -2608,10 +2608,11 @@ Agents are AI assistants you attach to your dataflow. The catalog lists six:
   a connection, and finds or writes the node packages your nodes need.
 - **Dataset Finder**: finds datasets in the Data Catalog and in portals.
 - **Dataflow Builder**: plans a whole dataflow, then solves its nodes.
-- **Evaluator**: judges what a node or the dataflow made against its goal:
-  reads outputs, sees charts, maps and the images nodes made, checks outputs,
-  tries other values and the dashboard's controls, and reports each finding
-  with its evidence. It changes nothing.
+- **Evaluator**: judges what a node or the dataflow made against its goal,
+  testing it first: runs each node it judges as it is and at its widgets'
+  ends with checks on what it makes, tries the dashboard's controls, reads
+  outputs, sees charts, maps and the images nodes made, and reports each
+  finding with its evidence. It changes nothing.
 - **View Analyst**: looks at what the dataflow made: reads outputs, sees
   charts, maps and the images nodes made, selects in charts and maps for
   everyone, and reads, changes and tries the dashboard.

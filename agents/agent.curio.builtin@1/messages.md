@@ -2477,7 +2477,7 @@ no picture: the asker's tab could not draw the view
 
 ## report.said
 
-[This turn ended with this report, shown as a card under the reply, here without the rows its failed checks found. To run its checks or tries again, call node.check and dataflow.try again: {report}]
+[This turn ended with this report, shown as a card under the reply, here without the rows its failed checks found. To run its checks or tries again, call node.check and dataflow.try again, each try with the values and the checks it gives: {report}]
 
 ## dataflow-try.unknown-params
 
@@ -2542,6 +2542,10 @@ the turn was stopped before this node ran
 ## dataflow-try.output-unread
 
 the try made an output here but could not read it
+
+## dataflow-try.shown-unread
+
+this node hands on what the canvas shows of the nodes above it, which the try could not read
 
 ## dataflow-try.kept-nothing
 

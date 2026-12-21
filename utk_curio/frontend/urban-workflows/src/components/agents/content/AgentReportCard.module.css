@@ -161,6 +161,15 @@
   color: var(--curio-text-secondary);
 }
 
+/* The values tried break their lines only between words: the chat's
+   word-break: break-word, which the cells inherit, let a column shrink
+   below its longest word and split it. */
+.tried th,
+.tried td {
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
 .passed {
   font-weight: 600;
   color: var(--curio-success-text);

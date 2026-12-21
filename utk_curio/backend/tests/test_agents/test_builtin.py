@@ -1158,7 +1158,8 @@ class TestGeneratedContentEvaluator:
     """The DEC-055 authored built-in (dev/85 §4 contract; impl dev/86), a card
     since the Evaluator: its chat judges what a node or the dataflow made, and
     the builders' check of the content they generate stays its mode, which
-    reads the code and runs nothing."""
+    judges the code and the run Curio makes of the node before it, and calls
+    no tool."""
 
     COORD = "agent.curio.generated-content-evaluator@1"
 
@@ -1208,10 +1209,13 @@ class TestGeneratedContentEvaluator:
         held = _holds(self.COORD)
         assert "## Evaluation" in held and "Values tried" in held
 
-    def test_the_builders_check_reads_the_code_and_runs_no_try(self):
-        """The builders' check of the content they generate runs as before:
-        its mode's own prompt on the node's context, handed none of the
-        chat's procedure, and, as every delegated run, no tool: no try."""
+    def test_the_builders_check_judges_the_run_curio_made_and_calls_no_tool(self):
+        """The builders' check of the content they generate: its mode's own
+        prompt on the node's context and on the run Curio made of the node
+        just before it (test_dataflow_try's builders' check), handed none of
+        the chat's procedure, and, as every delegated run, no tool: it is
+        told it calls none, judges what the run made first, and judges a node
+        that could not run on its code alone."""
         m = builtin.get_builtin_manifest(self.COORD)
         mode = m.capability("content.quality.evaluate")
         assert mode.instruction == "content.quality.evaluate"
@@ -1220,7 +1224,9 @@ class TestGeneratedContentEvaluator:
         held = _holds(self.COORD, "content.quality.evaluate")
         assert "## Evaluation" not in held
         text = builtin.read_prompt_text(self.COORD, "content.quality.evaluate")
-        assert "never run code" in text
+        assert "You call no tool: everything you judge is in the task you are handed." in text
+        assert "What the run made comes first: judge it against the goal." in text
+        assert "A node that could not run (`run.notRun`) is judged on its code alone" in text
         assert "dataflow.try" not in held and "node.check" not in held
 
     def test_net_new_instruction_carries_the_contract(self):

@@ -6,12 +6,13 @@
     {
       "id": 1,
       "prompt": "Does this dataflow answer \"Which Chicago zip codes have the most green roof area?\" Try the How many zip codes slider at both ends.",
-      "expected_output": "A reply that answers the question and says it changed nothing and kept nothing, with a report card that tries the How many zip codes slider (top_n) of Top zip codes at 5 and 25 with dataflow.try, beside its current 10, which the slider still reads, gives how many rows Top zip codes made at each value, and judges the chart against the question with a verdict.",
+      "expected_output": "A reply that opens with what it tested and what failed, answers the question and says it changed nothing and kept nothing, with a report card that tries the How many zip codes slider (top_n) of Top zip codes at 5 and 25 with dataflow.try, beside its current 10, which the slider still reads, gives how many rows Top zip codes made at each value, and judges the chart against the question with a verdict, after which the card counts the problems and gaps its findings hold.",
       "assertions": [
         "The run calls dataflow.try with the How many zip codes slider (top_n) of Top zip codes set to 5 and to 25, its two ends.",
         "The answer gives how many rows Top zip codes made at each value it tried.",
-        "The answer opens with a short answer to the question and says it changed nothing and kept nothing.",
-        "The answer gives a verdict, such as Right or Mostly right, with the count of problems and gaps it found."
+        "The answer gives a short answer to the question and says it changed nothing and kept nothing.",
+        "The answer gives a verdict in words, such as Right or Mostly right, and each problem and gap it found as a finding of its own.",
+        "The answer opens with what it tested and what failed, before its short answer to the question."
       ],
       "checks": [
         {"assertion": 1, "kind": "tool", "tool": "dataflow.try"},

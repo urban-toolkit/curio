@@ -51,6 +51,32 @@ function rowsWords(count: number): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? "row" : "rows"}`;
 }
 
+/** A count of findings as a verdict may write it, such as "2 problems". */
+const FINDINGS_COUNT = String.raw`(?:\d+|no|one|two|three|four|five|six|seven|eight)\s+(?:problems?|gaps?)`;
+/** The two dashes a verdict may write before its counts (U+2013, U+2014). */
+const DASHES = String.fromCharCode(0x2013, 0x2014);
+/** The counts a verdict ends with, such as ": 2 problems, 1 gap", after a
+ * colon, a comma, a parenthesis, a hyphen or a dash. */
+const TRAILING_COUNTS = new RegExp(
+  String.raw`[\s:;,.(${DASHES}-]*${FINDINGS_COUNT}(?:\s*(?:,|;|and|&)\s*${FINDINGS_COUNT})*\s*\)?\s*\.?\s*$`,
+  "i",
+);
+
+function findingsCount(findings: AgentReportFinding[], kind: AgentReportFinding["kind"]): string | null {
+  const count = findings.filter((finding) => finding.kind === kind).length;
+  return count === 0 ? null : `${count} ${kind}${count === 1 ? "" : "s"}`;
+}
+
+/** The verdict as the card shows it: the model's own word, such as "Mostly
+ * right", then the problems and gaps the report's findings hold, which the
+ * card counts itself, in place of any count the model wrote after its word. */
+export function verdictWords(verdict: string, findings: AgentReportFinding[]): string {
+  const word = verdict.replace(TRAILING_COUNTS, "").trim();
+  const counts = [findingsCount(findings, "problem"), findingsCount(findings, "gap")].filter(Boolean).join(", ");
+  if (!counts) return word || verdict;
+  return word ? `${word}: ${counts}` : counts;
+}
+
 /** A check's answer: Passed or Failed, with the rows it fails, or the
  * table's rows for a check of its rows. */
 export function checkWords(check: AgentReportCheck): string {
@@ -251,7 +277,7 @@ const ValuesTried: React.FC<{
   return (
     <div className={styles.section} data-curio-report-tries="">
       <span className={styles.heading}>Values tried</span>
-      <table className={styles.table}>
+      <table className={`${styles.table} ${styles.tried}`}>
         <thead>
           <tr>
             {controls.map((control) => (
@@ -331,7 +357,7 @@ export const AgentReportCard: React.FC<{
       {part.verdict ? (
         <span className={styles.verdict}>
           <span className={styles.dot} aria-hidden="true" />
-          {part.verdict}
+          {verdictWords(part.verdict, part.findings)}
         </span>
       ) : null}
       {part.findings.length > 0 ? (
