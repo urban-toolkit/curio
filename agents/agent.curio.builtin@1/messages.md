@@ -2259,7 +2259,7 @@ How many of them {name}'s view shows could not be counted.
 
 ## view-select.tags-stay
 
-No tab of {name}'s was open, so {name}'s selection tags stay as they are.
+No tab of {name}'s that edits this dataflow was open, so {name}'s selection tags stay as they are.
 
 ## view-select.summary
 
