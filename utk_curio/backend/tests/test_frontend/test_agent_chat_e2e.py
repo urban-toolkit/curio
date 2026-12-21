@@ -36,6 +36,7 @@ from playwright.sync_api import expect
 from utk_curio.backend.app.agents.domain import builtin
 from utk_curio.backend.app.agents.domain.manifest import AgentManifest, parse_agent_manifest
 
+from .test_agent_evaluator_report_e2e import _BROKEN_WORDS_JS
 from .test_agent_runs_e2e import (
     CODE_NODE_ID,
     CREATED_CONTENT,
@@ -57,6 +58,7 @@ from .utils import (
     NODE_ONLY_AGENT_NAME,
     _wait_for_reactflow_ready,
     api_json,
+    boxes_at_once,
     captured_agent_offers,
     captured_agent_prompts,
     read_node_code,
@@ -652,6 +654,123 @@ class TestEscapeOnMoreLeavesTheChatOpen:
         # With the menu gone, the next Escape is the chat's.
         page.keyboard.press("Escape")
         expect(chat).to_have_count(0, timeout=10000)
+
+
+# A reply that compares five buildings in a table of six columns, numbers, a
+# date and a sentence among them, together wider than the chat.
+TABLE_HEADINGS = ["Building", "Neighborhood", "Height (m)", "Floors", "Checked", "What stands out"]
+TABLE_ROWS = [
+    ["B-104", "The Loop", "212", "54", "2026-12-18", "Tallest of the five, and twice the height of its block."],
+    ["B-087", "River North", "187", "46", "2026-12-18", "Casts the longest shadow on the park at noon."],
+    ["B-231", "The Loop", "164", "41", "2026-12-17", "Its height is worked out from its floors, so check it."],
+    ["B-019", "Streeterville", "151", "38", "2026-12-17", "As tall as the one beside it."],
+    ["B-142", "River North", "149", "37", "2026-12-16", "The newest of the five."],
+]
+TABLE_LAST_WORDS = "Ask me about any of them."
+TABLE_REPLY = "\n".join([
+    "The five tallest buildings:",
+    "",
+    f"| {' | '.join(TABLE_HEADINGS)} |",
+    "|---|---|---:|---:|---|---|",
+    *(f"| {' | '.join(row)} |" for row in TABLE_ROWS),
+    "",
+    TABLE_LAST_WORDS,
+])
+
+# A reply's table as the browser laid it out, read in one call. For its box, and
+# for the conversation, the closest box above it that scrolls up and down: how
+# wide what it holds is, how much of that shows, and how far it is scrolled.
+# For each cell of its rows: the side its words keep to, and how many lines
+# they take, read from the words, since a cell is as tall as its row.
+_REPLY_TABLE_JS = """(box) => {
+    let chat = box.parentElement;
+    while (chat && !['auto', 'scroll'].includes(getComputedStyle(chat).overflowY)) chat = chat.parentElement;
+    const sideways = (element) => ({
+        holds: element.scrollWidth, shows: element.clientWidth, scrolled: element.scrollLeft,
+    });
+    const lines = (cell) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return new Set([...range.getClientRects()].filter((rect) => rect.width > 0)
+            .map((rect) => Math.round(rect.top))).size;
+    };
+    const rows = [...box.querySelectorAll('tbody tr')].map((row) => [...row.cells]);
+    return {
+        box: sideways(box),
+        chat: chat && sideways(chat),
+        sides: rows.map((cells) => cells.map((cell) => getComputedStyle(cell).textAlign)),
+        lines: rows.map((cells) => cells.map(lines)),
+    };
+}"""
+
+
+class TestATableInAReply:
+    """An agent asked to compare a few things often answers with a Markdown
+    table. The chat draws it as a table, and one wider than the chat scrolls
+    sideways in a box of its own, with the arrow keys too: the chat never does.
+
+    What becomes of a table's words is in ``SafeAgentContent.test.tsx``. This
+    is what only a browser can tell: how many lines a date takes, which rule
+    decides a cell's side, and which box scrolls.
+    """
+
+    COORD = "agent.curio.researcher@1"
+
+    def test_a_table_wider_than_the_chat_scrolls_in_its_own_box(self, agent_chat_session):
+        spec = next((m for m in builtin.list_builtin_manifests() if m.dir_name == self.COORD), None)
+        assert spec is not None, f"no built-in agent {self.COORD}"
+        page = agent_chat_session["page"]
+        _open_dataflow_with_agent(
+            agent_chat_session, spec, project_name="A table in a reply", replies=(TABLE_REPLY,),
+        )
+        panel = _open_chat(page, spec)
+        _send(panel, "Compare the five tallest buildings.")
+        # The whole reply is in, and its turn is over: Send is back in Stop's place.
+        expect(panel.get_by_text(TABLE_LAST_WORDS, exact=True)).to_be_visible(timeout=30000)
+        expect(panel.get_by_role("button", name="Send", exact=True)).to_be_visible(timeout=30000)
+
+        box = panel.get_by_role("group", name="Table", exact=True)
+        expect(box.get_by_role("columnheader")).to_have_text(TABLE_HEADINGS)
+        expect(box.locator("tbody td")).to_have_text([cell for row in TABLE_ROWS for cell in row])
+
+        dismiss_toasts(page)
+        save_workflow_test_screenshot(
+            page, "agent-reply-table", test_name="wide", clip_selector=CHAT_PANEL_SELECTOR,
+        )
+
+        # The table's box scrolls sideways, inside the reply's bubble. The
+        # conversation does not.
+        shown = box.evaluate(_REPLY_TABLE_JS)
+        assert shown["box"]["holds"] > shown["box"]["shows"], (
+            f"the table fits its box ({shown['box']}), so this test would mean nothing"
+        )
+        assert shown["chat"] is not None and shown["chat"]["holds"] <= shown["chat"]["shows"], (
+            f"the chat scrolls sideways: {shown['chat']}"
+        )
+        bubble, around = boxes_at_once(box.locator(".."), box)
+        assert bubble["left"] <= around["left"] and around["right"] <= bubble["right"], (
+            f"the table's box runs from {around['left']} to {around['right']}, past the bubble's sides at "
+            f"{bubble['left']} and {bubble['right']}"
+        )
+
+        # A name, a number or a date keeps its line, a long sentence wraps,
+        # and no word breaks in two.
+        sentence = TABLE_HEADINGS.index("What stands out")
+        for row, lines in zip(TABLE_ROWS, shown["lines"]):
+            assert lines[:sentence] == [1] * sentence, f"{row[:sentence]} take {lines[:sentence]} lines"
+        assert shown["lines"][0][sentence] > 1, (
+            f"{TABLE_ROWS[0][sentence]!r} takes {shown['lines'][0][sentence]} line"
+        )
+        broken = box.evaluate(_BROKEN_WORDS_JS)
+        assert broken == [], f"the table breaks these words across lines: {broken}"
+        # The numbers keep to the right, as the agent wrote their columns.
+        assert shown["sides"] == [["left", "left", "right", "right", "left", "left"]] * len(TABLE_ROWS), shown["sides"]
+
+        # The keyboard reaches the box and scrolls it, and it alone.
+        box.focus()
+        page.keyboard.press("ArrowRight")
+        page.wait_for_function("(box) => box.scrollLeft > 0", arg=box.element_handle(), timeout=10000)
+        assert box.evaluate(_REPLY_TABLE_JS)["chat"]["scrolled"] == 0, "the arrow key scrolled the chat sideways"
 
 
 class TestNativeToolCall:
