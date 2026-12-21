@@ -1,0 +1,46 @@
+{
+  "skill_name": "tile2net",
+  "cases": [
+    {
+      "case": 1,
+      "assertions": [
+        "The answer sets the widgets of the Extract Sidewalks node west-loop-sidewalks with node.settings.write.",
+        "The widgets it writes set max_windows to 63 or more.",
+        "The answer adds no node."
+      ]
+    },
+    {
+      "case": 2,
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes reads the pedestrian_network table by its key of input_0: the chip [!! input_0:pedestrian_network !!], curio_layer(input_0, \"pedestrian_network\") or input_0[\"pedestrian_network\"].",
+        "The code sums length_m by f_type.",
+        "The answer connects the Extract Sidewalks node west-loop-sidewalks to the new node, or tells the user to."
+      ]
+    },
+    {
+      "case": 3,
+      "assertions": [
+        "The answer makes one node.create of type model.curio.tile2net/screen-tiles.",
+        "The answer adds no Python Computation node.",
+        "The new node's excluded widget holds 19/134493/194847 and 19/134494/194847.",
+        "The answer connects west-loop-photo to the new node's first circle and west-loop-sidewalks to its second, or tells the user to."
+      ]
+    }
+  ],
+  "answers": [],
+  "gaps": [
+    {
+      "case": 1,
+      "why": "No shipped example or test dataflow holds an Extract Sidewalks node whose widgets an agent's run changed, and no run of the tools on this case's dataflow is recorded, so no answer's node.settings.write and change card can be written from a source."
+    },
+    {
+      "case": 2,
+      "why": "No shipped example or test dataflow holds a node that reads Extract Sidewalks' pedestrian_network, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, connection and change card can be written from a source."
+    },
+    {
+      "case": 3,
+      "why": "No shipped example or test dataflow holds a Screen Tiles node, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, its widgets, its connections and its change card can be written from a source."
+    }
+  ]
+}

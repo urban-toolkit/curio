@@ -207,7 +207,7 @@ def _runner(model):
         return _OnnxRunner(model.path, model.manifest)
     if runtime == "transformers":
         return _TransformersRunner(model.path, model.manifest)
-    raise RuntimeError(f"Curio does not run {runtime!r} models")
+    raise RuntimeError(f"Image Segmentation runs only ONNX and Transformers models, and this one's runtime is {runtime!r}")
 
 
 def _overlay_source(row):

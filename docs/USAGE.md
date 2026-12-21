@@ -848,8 +848,8 @@ of the person who asked leaves the count out while the view holds them all.
 
 ## Several inputs
 
-Data Loading, Python Computation, JS Computation, Data Pool, Vega-Lite and
-Autark nodes take several input edges, and so does a package node whose
+Data Loading, Python Computation, JS Computation, Data Pool, Simple View,
+Vega-Lite and Autark nodes take several input edges, and so does a package node whose
 input port allows more than one. Connect an edge to the node's input circle and a new
 empty circle appears below it; each new edge takes the next circle. Circles are
 numbered from 0, top to bottom. A Data Loading node needs no input: wire a node into
@@ -861,9 +861,11 @@ named after its key, and an Autark node's table after its name. A raster's tab
 says it is a raster, then, as an input chip's hover says them, its size in
 cells, its bands and its CRS, for a raster an Autark node hands on or one a
 Python node's tuple, list or dict holds; the pool passes the raster on as it
-came. A Simple View shows a dict of frames as tabs too, each named after its
-key and shown as a Simple View shows a table, the first one open: Track
-Objects' `videos` tab plays its overlays and its `tracks` tab lists the objects.
+came. A Simple View shows the same tabs, the first one open, and no strip when
+there is only one. A frame's tab is a table, or a card per row when its rows
+carry images: Track Objects' `videos` tab plays its overlays and its `tracks`
+tab lists the objects. A raster's tab says what it is, as the pool's does, and
+any other value shows as its text.
 
 In code and in a Vega-Lite or Autark spec, each input is a chip:
 
@@ -2612,16 +2614,26 @@ Agents are AI assistants you attach to your dataflow. The catalog lists six:
   a connection, and finds or writes the node packages your nodes need.
 - **Dataset Finder**: finds datasets in the Data Catalog and in portals.
 - **Dataflow Builder**: plans a whole dataflow, then solves its nodes.
-- **Evaluator**: judges what a node or the dataflow made against its goal:
-  reads outputs, sees charts, maps and the images nodes made, checks outputs,
-  tries other values and the dashboard's controls, and reports each finding
-  with its evidence. It changes nothing.
+- **Evaluator**: judges what a node or the dataflow made against its goal,
+  testing it first: runs each node it judges as it is and at its widgets'
+  ends with checks on what it makes, tries the dashboard's controls, reads
+  outputs, sees charts, maps and the images nodes made, and reports each
+  finding with its evidence. It changes nothing.
 - **View Analyst**: looks at what the dataflow made: reads outputs, sees
   charts, maps and the images nodes made, selects in charts and maps for
   everyone, and reads, changes and tries the dashboard.
 
 Every dataflow you have or make starts with all six, in the left Tools panel's
 **Agent Catalog** dropdown.
+
+When the Node Builder or the Dataflow Builder hands the Evaluator the code it
+wrote for a node, Curio first runs that node's own code once, as you, on what
+its inputs show on your canvas, and keeps nothing; no node above it runs. The
+check judges what the run made, then the code. A chart's or a map's spec is
+not run: the check judges it against the columns its inputs hand it. When an
+input shows no output yet, or the code handed to the check is not the node's
+code on the canvas, nothing runs, and the check judges the code alone and says
+why.
 
 What each does in chat, the tools it uses, the modes other agents ask it for
 and the skills it reads are in [AGENT-CATALOG.md](AGENT-CATALOG.md#the-agents).

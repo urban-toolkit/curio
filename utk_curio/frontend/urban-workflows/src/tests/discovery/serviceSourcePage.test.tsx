@@ -12,6 +12,7 @@ import { resetDiscoveryAcquisitions } from '../../services/discoveryCatalog/disc
 import { DatasetDetailsProvider } from '../../components/datasets/catalog/DatasetDetailsProvider';
 import {
   DISCOVERY_PROVIDER_LABEL,
+  SERVICE_PROVIDER_TYPES,
   downloadBody,
   isServiceSource,
   type DiscoverySourceRow,
@@ -163,6 +164,12 @@ test('a service is its own kind of source, with a label and a filter chip', () =
   expect(isServiceSource({ kind: 'storage' })).toBe(false);
   expect(DISCOVERY_PROVIDER_LABEL['autark-osm']).toBe('OpenStreetMap (Autark)');
   expect(PROVIDER_FILTERS.map((f) => f.value)).toContain('autark-osm');
+});
+
+test('a request source is a service labelled Request, with a filter chip', () => {
+  expect(SERVICE_PROVIDER_TYPES).toContain('request');
+  expect(DISCOVERY_PROVIDER_LABEL.request).toBe('Request');
+  expect(PROVIDER_FILTERS.find((f) => f.value === 'request')?.label).toBe('Request');
 });
 
 test('a download is named after the row for a portal, and after the place for a service', () => {

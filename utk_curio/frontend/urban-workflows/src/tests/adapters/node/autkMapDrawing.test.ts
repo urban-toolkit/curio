@@ -418,7 +418,7 @@ describe("renderMapsForReading", () => {
 describe("mapPicture", () => {
     // Loaded in each test, so a page that lacks the module fails the test, not the file.
     let trackMaps: (grammar: unknown) => () => void;
-    let mapPicture: (map: unknown) => Promise<unknown>;
+    let mapPicture: (map: unknown, load?: (url: string) => Promise<unknown>) => Promise<unknown>;
     let MAP_READS: number;
     let MAP_READ_PAUSE_MS: number;
     let frames: ReturnType<typeof framesByHand>;
@@ -441,6 +441,8 @@ describe("mapPicture", () => {
 
     /** The decoded pictures, to see each was let go. */
     let decodedPictures: Array<{ close: jest.Mock }>;
+    /** Where each copy drew what it drew: "x,y WxH". */
+    let placements: string[];
 
     /**
      * The page reads pictures on stand-ins, which jsdom lacks. *map*'s own
@@ -452,10 +454,12 @@ describe("mapPicture", () => {
      * back that picture's pixels, opaque or wholly transparent, and a copy of
      * the map's canvas itself reads back blank, as Chrome draws a WebGPU canvas
      * where the page composites in software. A PNG of a copy takes a few bytes.
+     * Where each copy draws is kept in `placements`.
      */
     function standIns(map: HTMLCanvasElement, log: string[], reads: Read[] = []) {
         const opaque = new WeakMap<object, boolean>();
         decodedPictures = [];
+        placements = [];
         jest.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (this: HTMLCanvasElement, done) {
             if (this !== map) {
                 done(new Blob(["png"], { type: "image/png" }));
@@ -479,8 +483,9 @@ describe("mapPicture", () => {
         });
         jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
             return {
-                drawImage: (source: object, _x: number, _y: number, width: number, height: number) => {
+                drawImage: (source: object, x: number, y: number, width: number, height: number) => {
                     log.push(`copied ${width}x${height}`);
+                    placements.push(`${x},${y} ${width}x${height}`);
                     opaque.set(this, opaque.get(source) ?? false);
                 },
                 getImageData: () => ({
@@ -522,6 +527,186 @@ describe("mapPicture", () => {
         await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
         expect(framesOf(log)).toEqual(["map rendered", "read the map", "frame end"]);
         expect(log.filter((line) => line.startsWith("copied"))).toEqual(["copied 300x150"]);
+        expect(decodedPictures).toHaveLength(1);
+        expect(decodedPictures[0].close).toHaveBeenCalled();
+    });
+
+    test("the picture holds the legend autk-map shows over the map, read in the frame the map is read in and drawn where the tab shows it", async () => {
+        // The Evaluator's dev check: the tab showed the legend over the map,
+        // and the picture was the map's canvas alone.
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log);
+        const legend = document.createElement("div");
+        legend.id = "autkMapLegend-1";
+        legend.style.cssText = "position: absolute; visibility: visible; background-color: rgb(255, 255, 255); "
+            + "border-radius: 10px; font-family: system-ui, sans-serif; font-size: 14px;";
+        const title = document.createElement("div");
+        title.style.cssText = "font-weight: 600; font-size: 13px; color: rgb(34, 34, 34);";
+        title.textContent = "Building height (m)";
+        const ramp = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        ramp.setAttribute("viewBox", "0 0 250 40");
+        ramp.innerHTML = '<rect x="0" y="8" width="2.5" height="12" style="fill: rgb(68, 1, 84)"></rect>'
+            + '<text x="0" y="33" style="font-size: 12px; fill: #333">0.00</text>';
+        legend.append(title, ramp);
+        started.canvas.parentElement!.appendChild(legend);
+        // autk-map keeps it on its map's UI, which shows it over the canvas.
+        started.map.ui._legend = legend;
+        const box = (left: number, top: number, width: number, height: number) => ({
+            left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}),
+        }) as DOMRect;
+        // The canvas shows at half its pixels; the legend sits at its lower right.
+        jest.spyOn(started.canvas, "getBoundingClientRect").mockReturnValue(box(0, 0, 150, 75));
+        jest.spyOn(legend, "getBoundingClientRect").mockImplementation(() => {
+            log.push("read the legend");
+            return box(90, 40, 50, 30);
+        });
+        const realWords = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
+        Object.defineProperty(Range.prototype, "getClientRects", {
+            configurable: true, value: () => [box(100, 44, 30, 16)],
+        });
+        const markups: string[] = [];
+        const load = jest.fn(async (url: string) => {
+            markups.push(decodeURIComponent(url.slice(url.indexOf(",") + 1)));
+            return { legend: "drawn" };
+        });
+        try {
+            const picture = mapPicture(started.map, load);
+            await frames.run(log);
+            await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        } finally {
+            if (realWords) Object.defineProperty(Range.prototype, "getClientRects", realWords);
+            else delete (Range.prototype as any).getClientRects;
+        }
+        // Read beside the map, in the frame that renders it.
+        const once = (lines: string[]) => lines.filter((line, i) => line !== lines[i - 1]);
+        expect(once(framesOf(log))).toEqual(["map rendered", "read the map", "read the legend", "frame end"]);
+        // Drawn over the map's copy where the tab shows it, at the canvas's own pixels.
+        expect(placements).toEqual(["0,0 300x150", "180,80 100x60"]);
+        // As plain SVG, which a canvas reads back: its words and its ramp.
+        expect(load).toHaveBeenCalledTimes(1);
+        const [markup] = markups;
+        expect(markup).toContain(">Building</text>");
+        expect(markup).toContain(">height</text>");
+        expect(markup).toContain('viewBox="0 0 250 40"');
+        expect(markup).toContain("fill: rgb(68, 1, 84)");
+        expect(markup).not.toContain("foreignObject");
+    });
+
+    const box = (left: number, top: number, width: number, height: number) => ({
+        left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}),
+    }) as DOMRect;
+
+    /**
+     * A legend titled *title*, in *style* besides autk-map's own, that the
+     * map's UI keeps and the page shows over *started*'s canvas, at its lower
+     * right, the canvas shown at half its pixels; each word of it where the
+     * page lays it out until `done` is called.
+     */
+    function legendOver(started: Started, title: string, style = ""): { done: () => void } {
+        const legend = document.createElement("div");
+        legend.id = "autkMapLegend-1";
+        legend.style.cssText = "position: absolute; visibility: visible; background-color: rgb(255, 255, 255); "
+            + `border-radius: 10px; font-family: system-ui, sans-serif; font-size: 14px; ${style}`;
+        const heading = document.createElement("div");
+        heading.textContent = title;
+        legend.append(heading);
+        started.canvas.parentElement!.appendChild(legend);
+        started.map.ui._legend = legend;
+        jest.spyOn(started.canvas, "getBoundingClientRect").mockReturnValue(box(0, 0, 150, 75));
+        jest.spyOn(legend, "getBoundingClientRect").mockReturnValue(box(90, 40, 50, 30));
+        const realWords = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
+        Object.defineProperty(Range.prototype, "getClientRects", {
+            configurable: true, value: () => [box(100, 44, 30, 16)],
+        });
+        return {
+            done: () => {
+                if (realWords) Object.defineProperty(Range.prototype, "getClientRects", realWords);
+                else delete (Range.prototype as any).getClientRects;
+            },
+        };
+    }
+
+    test("a legend the map's UI hides is left out of the picture: the map alone, its markup never loaded", async () => {
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log);
+        const legend = legendOver(started, "Building height (m)", "visibility: hidden;");
+        const load = jest.fn(async () => ({ legend: "drawn" }));
+        try {
+            const picture = mapPicture(started.map, load);
+            await frames.run(log);
+            await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        } finally {
+            legend.done();
+        }
+        expect(load).not.toHaveBeenCalled();
+        expect(placements).toEqual(["0,0 300x150"]);
+    });
+
+    test("a legend whose markup does not load leaves the map's picture as it is, and the console says so", async () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log);
+        const legend = legendOver(started, "Building height (m)");
+        const load = jest.fn(async () => {
+            throw new Error("the image did not load");
+        });
+        try {
+            const picture = mapPicture(started.map, load);
+            await frames.run(log);
+            await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        } finally {
+            legend.done();
+        }
+        expect(load).toHaveBeenCalledTimes(1);
+        expect(placements).toEqual(["0,0 300x150"]);
+        const said = saidOfPictures(warn);
+        expect(said).toHaveLength(1);
+        expect(String(said[0][0])).toContain("the map's legend could not be drawn into its picture");
+    });
+
+    test("a legend whose title holds < and & is drawn from markup that loads, its words as the tab shows them", async () => {
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log);
+        const legend = legendOver(started, "Height < 10 m & rising");
+        const markups: string[] = [];
+        const load = jest.fn(async (url: string) => {
+            markups.push(decodeURIComponent(url.slice(url.indexOf(",") + 1)));
+            return { legend: "drawn" };
+        });
+        try {
+            const picture = mapPicture(started.map, load);
+            await frames.run(log);
+            await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        } finally {
+            legend.done();
+        }
+        expect(placements).toEqual(["0,0 300x150", "180,80 100x60"]);
+        const [markup] = markups;
+        expect(markup).toContain(">&lt;</text>");
+        expect(markup).toContain(">&amp;</text>");
+        const parsed = new DOMParser().parseFromString(markup, "image/svg+xml");
+        expect(parsed.getElementsByTagName("parsererror")).toHaveLength(0);
+        expect(Array.from(parsed.getElementsByTagName("text"), (word) => word.textContent)).toEqual(
+            ["Height", "<", "10", "m", "&", "rising"],
+        );
+    });
+
+    test("a map with no legend is pictured as it was before legends: its canvas alone, nothing loaded", async () => {
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log);
+        expect(started.map.ui._legend ?? null).toBeNull();
+        const load = jest.fn(async () => ({ legend: "drawn" }));
+        const picture = mapPicture(started.map, load);
+        await frames.run(log);
+        await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        expect(load).not.toHaveBeenCalled();
+        expect(framesOf(log)).toEqual(["map rendered", "read the map", "frame end"]);
+        expect(placements).toEqual(["0,0 300x150"]);
         expect(decodedPictures).toHaveLength(1);
         expect(decodedPictures[0].close).toHaveBeenCalled();
     });

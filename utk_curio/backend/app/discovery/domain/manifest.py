@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from utk_curio.backend.app.discovery.domain import parameters as P
+from utk_curio.backend.app.discovery.domain import request_form
 from utk_curio.backend.app.discovery.domain.limits import max_download_bytes
 from utk_curio.backend.app.discovery.domain.source_id import SourceId
 from utk_curio.backend.app.discovery.domain.templates import (
@@ -51,7 +52,9 @@ STORAGE_PROVIDER_TYPES = ("folder", "s3", "huggingface")
 
 #: Services: told where and what, they answer with one download. Nothing to
 #: browse, so their ``resources`` are declared, like storage's, with no path.
-SERVICE_PROVIDER_TYPES = ("autark-osm", "mapillary", "google-streetview", "overture")
+#: A ``request`` source's resource describes the request it sends
+#: (``domain/request_form.py``), so a service of that kind needs no code.
+SERVICE_PROVIDER_TYPES = ("autark-osm", "mapillary", "google-streetview", "overture", "request")
 
 #: Models: searched like a portal, added to the Model Catalog rather than the
 #: Data Catalog.
@@ -67,6 +70,8 @@ PROVIDER_TYPES = (
 #: The parameter ids each provider reads, by provider type. A manifest may
 #: declare only these, so a declared question can never be silently ignored.
 #: ``providers/__init__.py`` asserts each module's ``PARAMETER_IDS`` agrees.
+#: A ``request`` source reads the parameters its requests' placeholders
+#: name, whatever their ids (``request_form.check_parameters``).
 PROVIDER_PARAMETER_IDS: dict[str, tuple[str, ...]] = {
     "socrata": ("area",),
     "wfs": ("area",),
@@ -89,6 +94,7 @@ PROVIDER_AREA_FORMS: dict[str, tuple[str, ...]] = {
     "mapillary": ("box",),
     "google-streetview": ("box",),
     "overture": ("box",),
+    "request": ("box",),
     "direct": ("box",),
     "s3": ("box",),
     "huggingface": ("box",),
@@ -105,11 +111,11 @@ AUTARK_OVERPASS_BASE = "https://overpass-api.de"
 #: What a service resource can be, and the file format it lands as.
 SERVICE_RESOURCE_KINDS: dict[str, tuple[str, ...]] = {
     "autark-osm": ("table",), "mapillary": ("images", "table"), "google-streetview": ("images",),
-    "overture": ("table",),
+    "overture": ("table",), "request": ("rasters",),
 }
 SERVICE_FORMATS: dict[str, tuple[str, ...]] = {
     "autark-osm": ("geojson",), "mapillary": ("geojson",), "google-streetview": (),
-    "overture": ("parquet",),
+    "overture": ("parquet",), "request": (),
 }
 
 #: The Mapillary API endpoint each kind of resource asks.
@@ -321,7 +327,8 @@ class ResourceSpec:
     """One declared resource of a storage or a service source.
 
     A service resource has no ``path`` or ``template``: it names what to ask
-    the service for, in ``options``.
+    the service for, in ``options``, or, a ``request`` source's, the request
+    it sends, in ``request``.
     """
 
     id: str
@@ -352,6 +359,8 @@ class ResourceSpec:
     #: What a person answers before adding this resource. Replaces the
     #: source's entry with the same id; see ``domain/parameters.py``.
     parameters: tuple[P.ParameterSpec, ...] = ()
+    #: A ``request`` source's resource: the request it sends.
+    request: request_form.RequestSpec | None = None
 
     @property
     def is_collection(self) -> bool:
@@ -716,7 +725,9 @@ def _parse_parameters(raw: object, *, where: str) -> tuple[P.ParameterSpec, ...]
 
 def _check_parameter_ids(provider_type: str, specs, where: str) -> None:
     allowed = PROVIDER_PARAMETER_IDS.get(provider_type, ())
-    unread = sorted(spec.id for spec in specs if spec.id not in allowed)
+    # A request source reads what its requests' placeholders name, checked
+    # with each request (:func:`_check_request`).
+    unread = [] if provider_type == "request" else sorted(spec.id for spec in specs if spec.id not in allowed)
     if unread:
         raise ManifestError(
             f"{where}: a {provider_type} source reads no parameter named {', '.join(unread)}"
@@ -778,6 +789,13 @@ def _parse_service_resource(raw: object, *, where: str, provider_type: str) -> R
         _check_autark_osm_resource(options, parameters, where)
     if provider_type == "overture":
         _check_overture_resource(options, where)
+    request = None
+    if provider_type == "request":
+        if options:
+            raise ManifestError(f"manifest.{where}.options: a request resource says what it sends in request")
+        request = _parse_request(raw.get("request"), f"manifest.{where}.request")
+    elif "request" in raw:
+        raise ManifestError(f"manifest.{where}.request only applies to a request source")
     return ResourceSpec(
         id=resource_id,
         name=_require_str(raw.get("name"), f"{where}.name"),
@@ -786,7 +804,24 @@ def _parse_service_resource(raw: object, *, where: str, provider_type: str) -> R
         format=fmt,
         options=options,
         parameters=parameters,
+        request=request,
     )
+
+
+def _parse_request(raw: object, where: str) -> request_form.RequestSpec:
+    try:
+        return request_form.parse_request(raw, where=where)
+    except request_form.RequestFormError as exc:
+        raise ManifestError(str(exc)) from exc
+
+
+def _check_request(spec: ResourceSpec, parameters: tuple[P.ParameterSpec, ...]) -> None:
+    """A request source's resource: each placeholder of its request filled
+    by one of *parameters*, the source's and its own, and each read."""
+    try:
+        request_form.check_parameters(spec.request, parameters, where=f"manifest.resources[{spec.id}].request")
+    except request_form.RequestFormError as exc:
+        raise ManifestError(str(exc)) from exc
 
 
 def _check_overture_resource(options: dict[str, Any], where: str) -> None:
@@ -859,6 +894,8 @@ def _parse_resource(raw: object, *, where: str) -> ResourceSpec:
         raise ManifestError(
             f"manifest.{where}.id must be lowercase letters, digits and dashes, got {resource_id!r}"
         )
+    if "request" in raw:
+        raise ManifestError(f"manifest.{where}.request only applies to a request source")
     kind = _require_str(raw.get("kind"), f"{where}.kind").lower()
     if kind not in RESOURCE_KINDS:
         raise ManifestError(f"manifest.{where}.kind must be one of {sorted(RESOURCE_KINDS)}")
@@ -1167,6 +1204,8 @@ def _parse_manifest(raw: dict[str, Any], *, where: str) -> DiscoverySourceManife
         raise ManifestError("manifest.parameters: tags is declared on the resource that asks for it")
     for spec in resources:
         _check_parameter_ids(provider.type, spec.parameters, f"manifest.resources[{spec.id}].parameters")
+        if spec.request is not None:
+            _check_request(spec, P.merge(source_parameters, spec.parameters))
     if provider.is_storage or provider.is_service:
         capabilities = _storage_capabilities(raw.get("capabilities"), resources)
     elif provider.is_model:
@@ -1267,6 +1306,8 @@ def _resource_dict(spec: ResourceSpec) -> dict[str, Any]:
             "format": spec.format,
             "options": dict(spec.options),
         }
+        if spec.request is not None:
+            service["request"] = request_form.as_dict(spec.request)
         if spec.parameters:
             service["parameters"] = [P.declaration_dict(p) for p in spec.parameters]
         return service

@@ -3,32 +3,41 @@
 
 A model package whose weights stay out of git and the pip package names them
 in its manifest's ``model.fetch`` (``utk_curio/backend/app/packages/domain/
-model_fetch.py``): files of a Hugging Face repository at one commit. Curio
-downloads them the first time a node runs the model. This fetches them ahead,
-on the machine that keeps the files, with a token for a repository that asks
-for one:
+model_fetch.py``): files of a Hugging Face repository at one commit, or files
+each at a URL of its own with its size. Curio downloads them the first time a
+node runs the model. This fetches them ahead, on the machine that keeps the
+files, with a token for a Hugging Face repository that asks for one:
 
     python scripts/fetch_model_weights.py <package id>
     HF_TOKEN=<token> python scripts/fetch_model_weights.py <package id> --into <dir>
 
 It reads the shipped package's manifest (``utk_curio/shipped.py``) and
 downloads each file from ``https://huggingface.co/<repo>/resolve/<revision>/
-<path>`` into the package's entry folder, ``packages/<id>@<major>/models/
-<name>/``; with ``--into <dir>``, into ``<dir>/<id>@<major>/<revision>/models/
-<name>/``, the folder ``curio.py start --model-weights-dir <dir>`` reads them
-from: a folder per revision, so stacks that share ``<dir>`` and run other
-versions of the package keep their own files. There a file that another
-folder of the package holds with the digest the manifest names, another
-revision's or the one an older Curio placed in ``<dir>/<id>@<major>/models/
-<name>/``, is linked in rather than fetched again.
+<path>``, or from the URL the manifest names for it, into the package's entry
+folder, ``packages/<id>@<major>/models/<name>/``; with ``--into <dir>``, into
+``<dir>/<id>@<major>/<key>/models/<name>/``, the folder ``curio.py start
+--model-weights-dir <dir>`` reads them from, ``<key>`` being the revision or
+the digest of the files a URL form names (``model_fetch.ModelFetch.key``): a
+folder per key, so stacks that share ``<dir>`` and run other versions of the
+package keep their own files. There a file that another folder of the package
+holds with the digest the manifest names, another key's or the one an older
+Curio placed in ``<dir>/<id>@<major>/models/<name>/``, is linked in rather
+than fetched again.
 
-- The token is read from ``HF_TOKEN`` alone. It goes to Hugging Face's own
-  host, never to the host it redirects a large file to, and is never printed
-  or written.
+- The token is read from ``HF_TOKEN`` alone. It goes only to a request whose
+  URL is on Hugging Face's own origin, never to the host it redirects a large
+  file to nor to a URL a manifest names elsewhere, and is never printed or
+  written.
+- Each request, and each one a redirect leads to, is checked first by Curio's
+  egress policy (``egress_policy.check_url``): a host whose name resolves to
+  an address that is not public is not asked. At most ``MAX_REDIRECTS``
+  redirects are followed.
 - Each file streams to a temporary file beside its place, is checked against
   the digest the manifest names (``sha256``, or ``gitSha1``, the git blob hash
   of a file that is not in Git LFS), is made readable by every account, and
-  is then moved into place. A file that does not match is not placed.
+  is then moved into place. A file a URL names streams up to the size the
+  manifest names, no further, and is checked by its size before its digest.
+  A file that does not match is not placed.
 - Each placed file is stamped with that digest beside it (``.<name>.digest``),
   as Curio's own download stamps it. A file whose stamp names the digest the
   manifest names is skipped, unread. A file with no stamp, placed by hand or
@@ -40,8 +49,9 @@ It imports nothing but the standard library and three modules of Curio that
 do the same, read by their paths, so it runs with the host's own Python,
 outside Curio's environment. The second, ``model_fetch``, holds the file's
 URL, its digests, its stamp and the modes, which Curio's own download on
-first use shares. The third, ``egress_policy``, reads where a redirect leads
-as every HTTP client reads it, which decides whether the token goes along.
+first use shares. The third, ``egress_policy``, reads a URL's origin as every
+HTTP client reads it, which decides whether the token goes along, and checks
+the address each request goes to.
 """
 
 from __future__ import annotations
@@ -153,6 +163,7 @@ def _read_manifest(folder: Path, model_fetch):
     try:
         model_fetch.check_fetched_entry(str(model.get("entry") or ""), str(model.get("runtime") or ""))
         fetch = model_fetch.parse_fetch(model["fetch"])
+        model_fetch.check_fetched_size(fetch, model.get("sizeBytes"))
     except model_fetch.ModelFetchError as exc:
         raise SystemExit(f"{folder.name}'s model.fetch cannot be read: {exc}") from exc
     return str(raw.get("id")), model, fetch
@@ -171,74 +182,166 @@ def _make_folder(folder: Path, mode: int) -> None:
         os.chmod(path, mode)
 
 
+def _on_hugging_face(url: str) -> bool:
+    """Whether *url* is on Hugging Face's own origin, as every HTTP client
+    reads it (``egress_policy.url_origin``): the one origin the token goes to."""
+    policy = _egress_policy()
+    origin = policy.url_origin(url)
+    return origin is not None and origin == policy.url_origin(HUGGING_FACE)
+
+
 def _request(url: str, credential: str) -> urllib.request.Request:
     request = urllib.request.Request(url, headers={"User-Agent": "curio-fetch-model-weights"})
-    if credential:
+    if credential and _on_hugging_face(url):
         # Unredirected: urllib carries a header added with add_header to the
         # host a redirect names (Hugging Face sends large files from another
-        # host), and this one to none.
+        # host), and this one to none. Decided by the URL alone: a URL a
+        # manifest names on another host never gets it.
         request.add_unredirected_header("Authorization", f"Bearer {credential}")
     return request
 
 
+class HopsInPolicy(urllib.request.BaseHandler):
+    """Checks the URL of each request before it is sent, the first and each
+    one a redirect leads to, with Curio's egress policy
+    (``egress_policy.check_url``), as Curio's own download checks each hop: a
+    URL with no single reading, or whose host resolves to an address that is
+    not public, is not asked, and the words name the host and the reason.
+    *resolver* looks a host up, ``socket.getaddrinfo`` by default."""
+
+    handler_order = 100
+
+    def __init__(self, resolver=None):
+        self._resolver = resolver
+
+    def http_request(self, request):
+        ok, reason = _egress_policy().check_url(request.full_url, resolver=self._resolver)
+        if not ok:
+            raise urllib.error.URLError(reason)
+        return request
+
+    https_request = http_request
+
+
 class TokenOnHuggingFace(urllib.request.HTTPRedirectHandler):
-    """Follows a redirect as urllib does, and sends the token again only when
-    it leads back to Hugging Face's own origin, as every HTTP client reads
-    the URL (``egress_policy.url_origin``), never to the host that serves its
+    """Follows a redirect as urllib does, at most ``MAX_REDIRECTS`` of them,
+    as Curio's own download does, and sends the token again only when it
+    leads back to Hugging Face's own origin, as every HTTP client reads the
+    URL (``egress_policy.url_origin``), never to the host that serves its
     large files."""
 
     def __init__(self, credential: str):
         super().__init__()
         self._credential = credential
+        self.max_redirections = _egress_policy().MAX_REDIRECTS
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
-        policy = _egress_policy()
-        if (
-            redirected is not None and self._credential
-            and policy.url_origin(redirected.full_url) == policy.url_origin(HUGGING_FACE)
-        ):
+        if redirected is not None and self._credential and _on_hugging_face(redirected.full_url):
             redirected.add_unredirected_header("Authorization", f"Bearer {self._credential}")
         return redirected
 
 
+def opener_for(credential: str, *handlers, resolver=None):
+    """The opener the script fetches with, when it is given none: urllib's,
+    each request checked by the egress policy first (:class:`HopsInPolicy`,
+    which looks hosts up with *resolver*), and each redirect followed by
+    :class:`TokenOnHuggingFace`. *handlers* join it, as a test's stand-in for
+    the network does."""
+    return urllib.request.build_opener(HopsInPolicy(resolver), TokenOnHuggingFace(credential), *handlers)
+
+
+def _sender(fetch, url: str) -> str:
+    """Who sends a file of *fetch* from *url*, as the script's words name it:
+    Hugging Face, or the host of the URL a file of the URL form names."""
+    return (_egress_policy().url_host(url) or url) if fetch.by_url else "Hugging Face"
+
+
+def _declared_size(response) -> int | None:
+    """The size *response*'s ``Content-Length`` declares, or None."""
+    headers = getattr(response, "headers", None)
+    try:
+        return int(headers.get("Content-Length")) if headers is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _refused(exc, item, fetch, url: str, token_given: bool) -> FetchError:
+    """Why *url* did not send *item*, from the HTTP error *exc*: for a file a
+    URL names, its host and the status alone; for Hugging Face, whether the
+    repository is gated or holds no such file."""
+    sender = _sender(fetch, url)
+    if 300 <= exc.code < 400:
+        limit = _egress_policy().MAX_REDIRECTS
+        return FetchError(f"Could not download {item.path} from {sender}: more than {limit} redirects.")
+    if fetch.by_url:
+        return FetchError(f"{sender} answered HTTP {exc.code} for {item.path}.")
+    if exc.code in (401, 403):
+        return FetchError(GATED.format(
+            path=item.path, repo=fetch.huggingface, status=exc.code,
+            page=f"{HUGGING_FACE}/{fetch.huggingface}", variable=TOKEN_VARIABLE,
+            tokens=f"{HUGGING_FACE}/settings/tokens",
+            given="" if token_given else f"; {TOKEN_VARIABLE} is not set",
+        ))
+    if exc.code == 404:
+        return FetchError(f"Hugging Face has no {item.path} in {fetch.huggingface} at {fetch.revision} (HTTP 404).")
+    return FetchError(f"Hugging Face answered HTTP {exc.code} for {item.path}.")
+
+
+def _stream(response, sink, item, sender: str) -> None:
+    """Write *response*'s body to *sink*. A file of the URL form is bounded by
+    the size the manifest names: refused before its body when its
+    ``Content-Length`` says more, and at the chunk that would pass it when
+    it sends more."""
+    bound = item.size
+    declared = _declared_size(response) if bound is not None else None
+    if declared is not None and declared > bound:
+        raise FetchError(
+            f"{item.path}: {sender} declares {declared:,} bytes, more than the {bound:,} the manifest names, "
+            "so it was not placed."
+        )
+    written = 0
+    for chunk in iter(lambda: response.read(CHUNK), b""):
+        written += len(chunk)
+        if bound is not None and written > bound:
+            raise FetchError(
+                f"{item.path}: {sender} sent more than the {bound:,} bytes the manifest names, so it was not placed."
+            )
+        sink.write(chunk)
+
+
 def _download(opener, url: str, credential: str, target: Path, item, fetch, token_given: bool, model_fetch) -> int:
-    """Stream *url* into a temporary file beside *target*, check it against
-    *item*'s digest, move it into place and stamp it. What was at *target*,
-    not *item*'s file, is removed first. Returns its size."""
+    """Stream *url* into a temporary file beside *target*, check it, a file of
+    the URL form by its size first, against *item*'s digest, move it into
+    place and stamp it. What was at *target*, not *item*'s file, is removed
+    first. Returns its size."""
     _make_folder(target.parent, model_fetch.FOLDER_MODE)
     model_fetch.discard(target)
+    sender = _sender(fetch, url)
     try:
         response = opener.open(_request(url, credential), timeout=TIMEOUT_S)
     except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
-            raise FetchError(GATED.format(
-                path=item.path, repo=fetch.huggingface, status=exc.code,
-                page=f"{HUGGING_FACE}/{fetch.huggingface}", variable=TOKEN_VARIABLE,
-                tokens=f"{HUGGING_FACE}/settings/tokens",
-                given="" if token_given else f"; {TOKEN_VARIABLE} is not set",
-            )) from None
-        if exc.code == 404:
-            raise FetchError(
-                f"Hugging Face has no {item.path} in {fetch.huggingface} at {fetch.revision} (HTTP 404)."
-            ) from None
-        raise FetchError(f"Hugging Face answered HTTP {exc.code} for {item.path}.") from None
+        raise _refused(exc, item, fetch, url, token_given) from None
     except (urllib.error.URLError, OSError) as exc:
         reason = getattr(exc, "reason", None) or exc.__class__.__name__
-        raise FetchError(f"Could not download {item.path} from Hugging Face: {reason}.") from None
+        raise FetchError(f"Could not download {item.path} from {sender}: {reason}.") from None
     handle, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".part")
     partial = Path(name)
     try:
         with os.fdopen(handle, "wb") as sink, response:
-            for chunk in iter(lambda: response.read(CHUNK), b""):
-                sink.write(chunk)
+            _stream(response, sink, item, sender)
             sink.flush()
             os.fsync(sink.fileno())
         size = partial.stat().st_size
+        if item.size is not None and size != item.size:
+            raise FetchError(
+                f"{item.path}: {sender} sent {size:,} bytes, not the {item.size:,} the manifest names, "
+                "so it was not placed."
+            )
         kind, actual, expected = model_fetch.digest_of(partial, item)
         if actual != expected:
             raise FetchError(
-                f"{item.path}: Hugging Face sent {size_text(size)} whose {kind} is {actual}, not the "
+                f"{item.path}: {sender} sent {size_text(size)} whose {kind} is {actual}, not the "
                 f"{expected} the manifest names, so it was not placed."
             )
         os.chmod(partial, model_fetch.FILE_MODE)
@@ -271,20 +374,22 @@ def _readable_by_all(folder: Path) -> bool:
 
 def main(argv=None, *, opener=None, environ=None, shipped_root=None, out=None, err=None) -> int:
     """Fetch the files of the package *argv* names. *opener* opens each
-    request (``urllib.request.build_opener()``'s by default), *environ* is
-    where the token is read (``os.environ``), and *shipped_root* the folder
-    that holds ``packages/`` (Curio's own, through ``utk_curio/shipped.py``)."""
+    request (:func:`opener_for`'s by default), *environ* is where the token
+    is read (``os.environ``), and *shipped_root* the folder that holds
+    ``packages/`` (Curio's own, through ``utk_curio/shipped.py``)."""
     out = out or sys.stdout
     err = err or sys.stderr
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser(
-        description="Fetch the weights a model package names in its manifest's model.fetch, from Hugging Face.",
+        description="Fetch the weights a model package names in its manifest's model.fetch, from Hugging Face "
+                    "or from the URL it names for each file.",
     )
     parser.add_argument("package", help="the package id, such as model.example.name, or with its major, @1")
     parser.add_argument(
         "--into", metavar="DIR",
-        help="write <DIR>/<package id>@<major>/<revision>/<entry> instead of the package's own folder: "
-             "the folder curio.py start --model-weights-dir DIR reads",
+        help="write <DIR>/<package id>@<major>/<key>/<entry> instead of the package's own folder, <key> being "
+             "the revision or a digest of the files the manifest names: the folder curio.py start "
+             "--model-weights-dir DIR reads",
     )
     args = parser.parse_args(argv)
     shipped, model_fetch = _modules()
@@ -298,16 +403,20 @@ def main(argv=None, *, opener=None, environ=None, shipped_root=None, out=None, e
         if not _readable_by_all(into):
             print(f"Note: {into} is not open to every account, and an isolated node reads the weights "
                   f"there: run chmod 755 {into}.", file=err)
-        root = model_fetch.fetched_root(into, package_id, major, fetch.revision)
+        root = model_fetch.fetched_root(into, package_id, major, fetch.key)
     else:
         root = folder
     entry = root / str(model["entry"])
     credential = str(environ.get(TOKEN_VARIABLE) or "").strip()
     token_given = TOKEN_VARIABLE in environ
-    opener = opener or urllib.request.build_opener(TokenOnHuggingFace(credential))
+    opener = opener or opener_for(credential)
 
-    print(f"{package_id}@{major}: {len(fetch.files)} files of {fetch.huggingface} at {fetch.revision}, "
-          f"into {entry}", file=out)
+    if fetch.by_url:
+        hosts = ", ".join(sorted({_sender(fetch, item.url) for item in fetch.files}))
+        source = f"from {hosts}"
+    else:
+        source = f"of {fetch.huggingface} at {fetch.revision}"
+    print(f"{package_id}@{major}: {len(fetch.files)} files {source}, into {entry}", file=out)
     fetched = present = 0
     for item in fetch.files:
         target = entry / item.path

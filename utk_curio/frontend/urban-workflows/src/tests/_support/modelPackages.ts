@@ -205,6 +205,47 @@ export function fetchedModelPackage(over: Record<string, unknown> = {}): Package
   });
 }
 
+/** A PyTorch model whose fetch names the URL each file of its weights
+ *  downloads from, with its size, which this Curio has not downloaded yet:
+ *  a model type of its own, and no labels. */
+export function torchModelPackage(over: Record<string, unknown> = {}): PackagePayload {
+  return row({
+    packageId: "model.test.sidewalks",
+    dirName: "model.test.sidewalks@1",
+    name: "Sidewalk finder",
+    publisher: "Test",
+    description: "Finds sidewalks and crosswalks in an aerial picture.",
+    kind: "model",
+    readOnly: true,
+    templates: [
+      template({
+        id: "model.test.sidewalks/find-sidewalks@1",
+        templateId: "find-sidewalks",
+        label: "Find Sidewalks",
+        source: "sources/find-sidewalks.py",
+      }),
+    ],
+    model: {
+      type: "sidewalk-segmentation",
+      runtime: "torch",
+      entry: "models/sidewalks",
+      labels: [],
+      sizeBytes: 889_077_269,
+      license: "Not stated by its authors",
+      publisher: "Its authors",
+      fetch: {
+        files: [
+          { path: "network.pth", url: "https://downloads.example.org/files/1", size: 578_433_769, sha256: "0".repeat(64) },
+          { path: "backbone.pth", url: "https://downloads.example.org/files/2", size: 310_643_500, sha256: "1".repeat(64) },
+        ],
+      },
+      downloadsOnFirstUse: true,
+    },
+    createdAt: "2026-12-21T00:00:00Z",
+    ...over,
+  });
+}
+
 /** A node package that ships a module of its own. */
 export function rasterizationPackage(over: Record<string, unknown> = {}): PackagePayload {
   return row({

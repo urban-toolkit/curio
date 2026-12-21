@@ -4,6 +4,7 @@
 # Written by scripts/ci_requirements.py; a unit test checks it is current.
 astral>=3.2.0
 av>=15.0.0
+centerline>=1.1.0
 dask>=2026.8.0
 datashader>=0.19.1
 duckdb>=1.5.0
@@ -29,5 +30,6 @@ spatialpandas>=0.5.0
 suntime>=1.4.0
 torch
 torchvision
+tqdm>=4.67.3
 transformers>=5.0.0,<6.0.0
 xarray>=2026.1.0

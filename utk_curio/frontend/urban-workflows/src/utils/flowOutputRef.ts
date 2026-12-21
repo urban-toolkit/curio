@@ -82,8 +82,7 @@ export function normalizeFlowInput(raw: unknown): FlowNodeInput | Record<string,
   // envelope, `filename` included, with the `interacted` flags set): reduced to
   // a reference, every chart it feeds re-fetched the original rows, so a
   // selection never reached them.
-  const hasPath = typeof r.path === "string" && r.path.trim() !== "";
-  if (r.data !== undefined && !hasPath && typeof r.dataType === "string" && r.dataType.trim()) {
+  if (carriesItsRows(raw)) {
     return { ...r };
   }
 
@@ -127,6 +126,19 @@ export function executionInputRef<T>(input: T): T | Record<string, unknown> {
     if (r[key] !== undefined) ref[key] = r[key];
   }
   return ref;
+}
+
+/**
+ * Whether *raw* carries its rows inline, as a typed payload with no `path`,
+ * whether or not it also names the artifact they were read from (`filename`):
+ * a Data Pool's output, with the `interacted` flags it set on them. Such rows
+ * travel inline (`normalizeFlowInput`).
+ */
+export function carriesItsRows(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object") return false;
+  const r = raw as { path?: unknown; data?: unknown; dataType?: unknown };
+  const hasPath = typeof r.path === "string" && r.path.trim() !== "";
+  return r.data !== undefined && !hasPath && typeof r.dataType === "string" && r.dataType.trim() !== "";
 }
 
 export function sandboxArtifactId(raw: unknown): string | null {

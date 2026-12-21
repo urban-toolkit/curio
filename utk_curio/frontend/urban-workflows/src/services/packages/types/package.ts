@@ -85,20 +85,27 @@ export interface PackageDependencies {
 export type PackageKind = "node" | "model";
 
 /** Weights a model package ships without, which Curio downloads the first
- *  time a node runs the model: files of a Hugging Face repository at one
- *  commit, each with its digest. */
-export interface ModelFetchPayload {
-  huggingface: string;
-  revision: string;
-  files: Array<{ path: string; sha256?: string; gitSha1?: string }>;
-}
+ *  time a node runs the model, each file checked against its digest: files
+ *  of a Hugging Face repository at one commit, or files each at a URL of its
+ *  own, with its size. */
+export type ModelFetchPayload =
+  | {
+      huggingface: string;
+      revision: string;
+      files: Array<{ path: string; sha256?: string; gitSha1?: string }>;
+    }
+  | {
+      files: Array<{ path: string; url: string; size: number; sha256: string }>;
+    };
 
 /** How a model package's weights run: its manifest's `model` block. */
 export interface ModelBlockPayload {
   /** What the model does, any lowercase name its manifest gives, such as
    *  `semantic-segmentation`: a model swaps a node's only of its own type. */
   type: string;
-  runtime: "onnx" | "transformers";
+  /** `torch`: PyTorch weights the package's own code loads, which its
+   *  `fetch` names. */
+  runtime: "onnx" | "transformers" | "torch";
   /** The weights under `models/`. */
   entry: string;
   labels: string[];

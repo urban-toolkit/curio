@@ -2,20 +2,25 @@
 
 A model package whose weights stay out of git and the pip package names them in
 its model block's ``fetch`` (``domain/model_fetch.py``): files of a Hugging Face
-repository at one commit, each with its digest. The first run of a node that
-loads the model downloads them (:func:`download`), as a pip install downloads
-the files its package leaves out, through the same code
-(``datasets/infrastructure/left_out_files.py``: ``download_checked``,
-``one_download_at_a_time``, ``remove_stale_partials``, ``unavailable``):
+repository at one commit, or files each at a URL of its own with its size, each
+with its digest. The first run of a node that loads the model downloads them
+(:func:`download`), as a pip install downloads the files its package leaves
+out, through the same code (``datasets/infrastructure/left_out_files.py``:
+``download_checked``, ``one_download_at_a_time``, ``remove_stale_partials``,
+``unavailable``):
 
 - on the server, while the backend resolves the node's models and before the
   sandbox runs the node: an isolated child has no network, and the node's time
   limit starts after the download;
-- from :func:`model_fetch.source_url`, the block's repository at its revision,
-  with no token, through the egress policy;
-- each file streamed to a partial file in the entry folder, checked against the
-  digest the block names, made readable by every account and renamed into
-  place; a file that does not match is never placed. A download that stops,
+- from :func:`model_fetch.source_url`, the block's repository at its revision
+  or the file's own URL, with no token, through the egress policy, which
+  checks every hop of it; each file bounded by the block's ``sizeBytes``, or
+  in the URL form by its own ``size``;
+- each file streamed to a partial file in the entry folder, checked, a file of
+  the URL form by its size and then its digest, against what the block names
+  before it is placed where a node reads it, made readable by every account
+  and renamed into place; a file that does not match is never placed. A
+  download that stops,
   its connection dropped or its process killed by a restart, leaves its
   partial file, and the next goes on from where it ends, checking the whole
   file; each says how far it has come (``left_out_files.reporting``), which
@@ -36,10 +41,11 @@ the files its package leaves out, through the same code
   its folders :data:`model_fetch.FOLDER_MODE`, which an isolated node enters to
   read them in place, and in the catalog's own copy its ``models/`` closed to
   its owner, as the sandbox's isolation leaves it. Under
-  ``--model-weights-dir`` that is the folder of the block's revision
+  ``--model-weights-dir`` that is the folder of the block's key, its
+  revision or the digest of the files a URL form names
   (``model_fetch.fetched_root``), so stacks that share the folder and run
   other versions of the package keep their own files; a file another folder
-  of the package holds with the digest the block names, another revision's
+  of the package holds with the digest the block names, another key's
   or the entry a Curio before folders per revision placed it in, is linked
   in rather than downloaded again (``model_fetch.placed_elsewhere``);
 - a failure raises ``LeftOutFileUnavailable``, which the node's run reports
@@ -57,6 +63,7 @@ import logging
 import os
 from pathlib import Path
 
+from utk_curio.backend.app.common.egress_policy import url_host
 from utk_curio.backend.app.packages.domain.manifest import PackageManifest
 from utk_curio.backend.app.packages.domain.model_fetch import (
     FOLDER_MODE,
@@ -217,29 +224,43 @@ def _make_folders(entry: Path, *, closed: Path | None) -> None:
             os.chmod(closed, 0o700)
 
 
+def _sender(fetch: ModelFetch, url: str) -> str:
+    """Who sends a file of *fetch* from *url*, as a failure names it: Hugging
+    Face, or the host of the URL a file of the URL form names."""
+    return (url_host(url) or url) if fetch.by_url else "Hugging Face"
+
+
 def _download(left_out_files, manifest: PackageManifest, item: FetchedFile, entry: Path) -> None:
-    """Download *item* into *entry*, checked against its digest
-    (``left_out_files.download_checked``)."""
+    """Download *item* into *entry*, bounded by the block's ``sizeBytes``, or
+    in the URL form by its own ``size``, and checked, in the URL form by its
+    size first, against its digest (``left_out_files.download_checked``)."""
     block = manifest.model
     package = f"{manifest.package_id}@{manifest.major}"
     target = entry / item.path
     url = source_url(block.fetch, item.path)
     here = _here(manifest, entry)
-    if block.size_bytes <= 0:
+    bound = item.size if block.fetch.by_url else block.size_bytes
+    if not bound or bound <= 0:
         raise left_out_files.unavailable(package, _could_not_download(
             manifest, item, url, "its manifest gives no sizeBytes to bound the download", gated=False,
         ), here=here)
+    sender = _sender(block.fetch, url)
     gated = False
 
     def check(result, partial: Path) -> str | None:
         nonlocal gated
         if result.status != 200:
-            reason, gated = _refused(block.fetch, item, result.status, result.headers)
+            reason, gated = _refused(block.fetch, item, url, result.status, result.headers)
             return reason
+        if item.size is not None and result.bytes_written != item.size:
+            return (
+                f"the file {sender} sent is {result.bytes_written:,} bytes, not the {item.size:,} bytes the "
+                "package's manifest names, so it was not placed"
+            )
         kind, actual, expected = digest_of(partial, item, sha256=result.sha256)
         if actual != expected:
             return (
-                f"the file Hugging Face sent ({result.bytes_written:,} bytes, {kind} {actual}) is not "
+                f"the file {sender} sent ({result.bytes_written:,} bytes, {kind} {actual}) is not "
                 f"the one the package's manifest names ({kind} {expected}), so it was not placed"
             )
         return None
@@ -254,7 +275,7 @@ def _download(left_out_files, manifest: PackageManifest, item: FetchedFile, entr
         raise left_out_files.unavailable(package, _cannot_write(manifest, entry, exc), here=here) from exc
     log.info("Downloading %s of %s from %s", item.path, package, url)
     left_out_files.download_checked(
-        url, target, partial_dir=entry, max_bytes=block.size_bytes, check=check,
+        url, target, partial_dir=entry, max_bytes=bound, check=check,
         failed=lambda reason: left_out_files.unavailable(
             package, _could_not_download(manifest, item, url, reason, gated=gated), here=here,
         ),
@@ -272,9 +293,13 @@ def _download(left_out_files, manifest: PackageManifest, item: FetchedFile, entr
     log.info("Placed %s of %s at %s", item.path, package, target)
 
 
-def _refused(fetch: ModelFetch, item: FetchedFile, status: int, headers: dict) -> tuple[str, bool]:
-    """Why Hugging Face did not send *item*, and whether its repository is
-    gated, from the answer's status and its ``X-Error-Code``."""
+def _refused(fetch: ModelFetch, item: FetchedFile, url: str, status: int, headers: dict) -> tuple[str, bool]:
+    """Why *item* was not sent from *url*, and whether its Hugging Face
+    repository is gated, from the answer's status and its ``X-Error-Code``.
+    A file of the URL form is never gated: no token is asked for it, and the
+    words name its URL's host and the status alone."""
+    if fetch.by_url:
+        return f"{_sender(fetch, url)} answered HTTP {status}", False
     code = (headers or {}).get("X-Error-Code") or (headers or {}).get("x-error-code")
     if code in _GONE or (status == 404 and code != "GatedRepo"):
         return (
@@ -291,18 +316,21 @@ def _refused(fetch: ModelFetch, item: FetchedFile, status: int, headers: dict) -
 
 def _fetch_ahead(manifest: PackageManifest, *, gated: bool) -> str:
     """The command that fetches *manifest*'s weights where this Curio reads
-    them, with a token when the repository is gated."""
+    them, with a token when the Hugging Face repository is gated."""
     weights_dir = packages_catalog_dir.model_weights_dir()
     into = f" --into {weights_dir}" if weights_dir is not None else ""
-    token = "HF_TOKEN=<a token that may read it> " if gated else ""
+    token = "HF_TOKEN=<a token that may read it> " if gated and not manifest.model.fetch.by_url else ""
     return f"{token}python {SCRIPT} {manifest.package_id}{into}"
 
 
 def _could_not_download(manifest: PackageManifest, item: FetchedFile, url: str, reason: str, *, gated: bool) -> str:
     fetch = manifest.model.fetch
+    source = (
+        "the URL its manifest names for each file" if fetch.by_url else f"{HUGGING_FACE}/{fetch.huggingface}"
+    )
     return (
         f"Curio could not download {item.path}, a file of the weights of {manifest.package_id}, "
-        f"from {url}: {reason}. Curio downloads them from {HUGGING_FACE}/{fetch.huggingface} the first "
+        f"from {url}: {reason}. Curio downloads them from {source} the first "
         f"time a node runs the model. Whoever runs this Curio can fetch them once with: "
         f"{_fetch_ahead(manifest, gated=gated)}"
     )

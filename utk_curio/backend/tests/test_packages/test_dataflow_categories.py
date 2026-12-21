@@ -56,10 +56,14 @@ SHIPPED = {
     ("curio.weather@1", "weather-load"): {"tags": ["Pandas"], "dataTypes": ["Tables"]},
     ("curio.weather@1", "census-load"): {"tags": ["GeoPandas"], "dataTypes": ["Geometries"]},
     # The segmentation models: what their type gave from the category table
-    # until the table named no model type. SAM 3 runs torch in its package's
-    # module, which no import in node code shows.
+    # until the table named no model type. SAM 3 and Tile2Net run torch in
+    # their package's module, which no import in node code shows; Tile2Net
+    # reads a raster and draws lines and polygons.
     ("model.curio.ddrnet23-slim@1", None): {"tags": ["Computer vision"], "dataTypes": ["Imagery"]},
     ("model.curio.sam3@1", None): {"tags": ["PyTorch", "Computer vision"], "dataTypes": ["Imagery"]},
+    ("model.curio.tile2net@1", None): {
+        "tags": ["PyTorch", "Computer vision", "Sidewalks"], "dataTypes": ["Imagery", "Rasters", "Geometries"],
+    },
     ("model.scout.deep-umbra@1", None): {"tags": ["SCOUT"]},
     ("model.scout.weather-gnn@1", None): {"tags": ["SCOUT"]},
 }

@@ -1,8 +1,8 @@
 /**
- * What a tab of a Data Pool holds (hook/useTableData): a table, whose rows it
- * shows and flags; a raster, which it says it is, in the words an input chip's
- * preview says it in; or any other value, which is not tabular. The pool hands
- * every tab on.
+ * What a tab of a Data Pool or a Simple View holds (utils/inputTabs): a table,
+ * whose rows it shows, and a pool flags; a raster, which it says it is, in the
+ * words an input chip's preview says it in; or any other value, which is not
+ * tabular, and which Simple View shows as its text. The pool hands every tab on.
  */
 import { isTabularPayload } from "./nodeEmptyState";
 import { RASTER_DATA_TYPE } from "./raster/rasterWire";

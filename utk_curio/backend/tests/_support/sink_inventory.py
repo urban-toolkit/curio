@@ -78,8 +78,10 @@ REASONS = {
         "values used only to take saved keys out of summaries of what runs read",
     ('agents/application/dashboard_tries.py', 'try_', 'askers.saved_key_values(keys_of)'):
         "values used only to take saved keys out of the summaries of what a dashboard's try made",
-    ('agents/application/dataflow_tries.py', 'run', 'agents_askers.saved_key_values(person)'):
-        "values used only to take saved keys out of what a try of other values answers",
+    ('agents/application/dataflow_tries.py', 'for_a_check', 'agents_askers.saved_key_values(person)'):
+        "values used only to take saved keys out of the run the builders' check is handed",
+    ('agents/application/dataflow_tries.py', '_tried', 'agents_askers.saved_key_values(person)'):
+        "values used only to take saved keys out of what a try answers",
     ('agents/application/delegation.py', '_ask_child._ask', 'providers.run_chat_turn( child.config, [system_message, *turns], usage_out=usage_sink, **extra, )'):
         "sent through providers.run_chat_turn, a choke",
     ('agents/application/node_outputs.py', 'to_read', 'askers.saved_key_values(askers.keys_account(user_key, reader))'):
@@ -257,6 +259,8 @@ REASONS = {
         "image bytes through CredentialedTransport.download, a choke",
     ('discovery/providers/mapillary.py', 'MapillaryService._features', 'path.write_text( json.dumps({"type": "FeatureCollection", "features": features}, separators=(",", ":")), encoding="utf-8", )'):
         "map features answered through CredentialedTransport.json_get, a choke",
+    ('discovery/providers/request.py', 'RequestService.load', 'part.open("wb")'):
+        "the file a request answers, through CredentialedTransport.download, a choke",
     ('discovery/service.py', 'DiscoveryService._credential_for', 'credentials.credential_header(self.user, manifest)'):
         "handed to CredentialedTransport.for_source, which alone sends it",
     ('discovery/service.py', 'DiscoveryService.start_acquire._run', 'job.stage_message = ( "Reading the files…" if manifest.is_storage else f"Contacting {manifest.name}…" if manifest.is_service or manifest.is_model else "Contacting the portal…" )'):
@@ -383,6 +387,8 @@ REASONS = {
         "opens a lock file to lock it, on Windows; writes no text",
     ('common/file_locks.py', 'is_held', 'open(lock_path, "r+b")'):
         "opens a lock file to test it, on Windows; writes no text",
+    ('common/file_locks.py', '_turnstile', 'open(_turnstile_of(lock_path), "ab")'):
+        "opens a lock's turnstile to lock it, made where it is missing; writes no text",
     ('common/file_locks.py', '_interprocess_lock_if_free', 'open(lock_path, "w")'):
         "opens a lock file to lock it where it is free; writes no text",
     ('common/file_locks.py', '_interprocess_lock_if_free', 'open(lock_path, "a+")'):

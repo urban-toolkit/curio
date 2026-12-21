@@ -2477,7 +2477,7 @@ no picture: the asker's tab could not draw the view
 
 ## report.said
 
-[This turn ended with this report, shown as a card under the reply, here without the rows its failed checks found. To run its checks or tries again, call node.check and dataflow.try again: {report}]
+[This turn ended with this report, shown as a card under the reply, here without the rows its failed checks found. To run its checks or tries again, call node.check and dataflow.try again, each try with the values and the checks it gives: {report}]
 
 ## dataflow-try.unknown-params
 
@@ -2543,6 +2543,10 @@ the turn was stopped before this node ran
 
 the try made an output here but could not read it
 
+## dataflow-try.shown-unread
+
+this node hands on what the canvas shows of the nodes above it, which the try could not read
+
 ## dataflow-try.kept-nothing
 
 Nothing was kept: the widgets keep their values, and the dataflow and its saved outputs are as they were.
@@ -2562,6 +2566,30 @@ not run: checks names {nodes}, which the try does not name; add each to nodeIds
 ## dataflow-try.checked-first-part
 
 the checks ran on the first of the {count} outputs this node made
+
+## builders-check.busy
+
+not run: no place for Solves and tries in the background was free for the person who asked, their own or one hosted guests share, so Curio did not run the node before this check
+
+## builders-check.input-not-shown
+
+not run: a run on the server reads no output yet of what feeds this node ({inputs}), and Curio runs no node above the one this check is about
+
+## builders-check.keys-unread
+
+not run: Curio could not read the saved keys of the person who asked, which it takes out of what a run shows, so it did not run the node
+
+## builders-check.server-error
+
+not run: an error on the server kept Curio from running the node before this check
+
+## builders-check.not-the-nodes-code
+
+not run: the code handed to this check is not the node's code on the canvas, so no run of the node tells what the handed code makes, and the handed code is judged on its lines alone
+
+## builders-check.spec-not-run
+
+not run: Curio runs no chart's or map's spec, nor a node only a browser runs, before a check; inputs gives the columns, their types and the row count of what each of the node's inputs hands it, as the canvas shows them
 
 ## node-check.unknown-params
 
