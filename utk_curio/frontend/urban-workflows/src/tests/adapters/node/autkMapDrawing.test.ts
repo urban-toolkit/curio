@@ -593,6 +593,124 @@ describe("mapPicture", () => {
         expect(markup).not.toContain("foreignObject");
     });
 
+    const box = (left: number, top: number, width: number, height: number) => ({
+        left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}),
+    }) as DOMRect;
+
+    /**
+     * A legend titled *title*, in *style* besides autk-map's own, that the
+     * map's UI keeps and the page shows over *started*'s canvas, at its lower
+     * right, the canvas shown at half its pixels; each word of it where the
+     * page lays it out until `done` is called.
+     */
+    function legendOver(started: Started, title: string, style = ""): { done: () => void } {
+        const legend = document.createElement("div");
+        legend.id = "autkMapLegend-1";
+        legend.style.cssText = "position: absolute; visibility: visible; background-color: rgb(255, 255, 255); "
+            + `border-radius: 10px; font-family: system-ui, sans-serif; font-size: 14px; ${style}`;
+        const heading = document.createElement("div");
+        heading.textContent = title;
+        legend.append(heading);
+        started.canvas.parentElement!.appendChild(legend);
+        started.map.ui._legend = legend;
+        jest.spyOn(started.canvas, "getBoundingClientRect").mockReturnValue(box(0, 0, 150, 75));
+        jest.spyOn(legend, "getBoundingClientRect").mockReturnValue(box(90, 40, 50, 30));
+        const realWords = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
+        Object.defineProperty(Range.prototype, "getClientRects", {
+            configurable: true, value: () => [box(100, 44, 30, 16)],
+        });
+        return {
+            done: () => {
+                if (realWords) Object.defineProperty(Range.prototype, "getClientRects", realWords);
+                else delete (Range.prototype as any).getClientRects;
+            },
+        };
+    }
+
+    test("a legend the map's UI hides is left out of the picture: the map alone, its markup never loaded", async () => {
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log);
+        const legend = legendOver(started, "Building height (m)", "visibility: hidden;");
+        const load = jest.fn(async () => ({ legend: "drawn" }));
+        try {
+            const picture = mapPicture(started.map, load);
+            await frames.run(log);
+            await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        } finally {
+            legend.done();
+        }
+        expect(load).not.toHaveBeenCalled();
+        expect(placements).toEqual(["0,0 300x150"]);
+    });
+
+    test("a legend whose markup does not load leaves the map's picture as it is, and the console says so", async () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log);
+        const legend = legendOver(started, "Building height (m)");
+        const load = jest.fn(async () => {
+            throw new Error("the image did not load");
+        });
+        try {
+            const picture = mapPicture(started.map, load);
+            await frames.run(log);
+            await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        } finally {
+            legend.done();
+        }
+        expect(load).toHaveBeenCalledTimes(1);
+        expect(placements).toEqual(["0,0 300x150"]);
+        const said = saidOfPictures(warn);
+        expect(said).toHaveLength(1);
+        expect(String(said[0][0])).toContain("the map's legend could not be drawn into its picture");
+    });
+
+    test("a legend whose title holds < and & is drawn from markup that loads, its words as the tab shows them", async () => {
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log);
+        const legend = legendOver(started, "Height < 10 m & rising");
+        const markups: string[] = [];
+        const load = jest.fn(async (url: string) => {
+            markups.push(decodeURIComponent(url.slice(url.indexOf(",") + 1)));
+            return { legend: "drawn" };
+        });
+        try {
+            const picture = mapPicture(started.map, load);
+            await frames.run(log);
+            await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        } finally {
+            legend.done();
+        }
+        expect(placements).toEqual(["0,0 300x150", "180,80 100x60"]);
+        const [markup] = markups;
+        expect(markup).toContain(">&lt;</text>");
+        expect(markup).toContain(">&amp;</text>");
+        const parsed = new DOMParser().parseFromString(markup, "image/svg+xml");
+        expect(parsed.getElementsByTagName("parsererror")).toHaveLength(0);
+        expect(Array.from(parsed.getElementsByTagName("text"), (word) => word.textContent)).toEqual(
+            ["Height", "<", "10", "m", "&", "rising"],
+        );
+    });
+
+    test("a map with no legend is pictured as it was before legends: its canvas alone, nothing loaded", async () => {
+        const log: string[] = [];
+        const started = await readyMap(log);
+        standIns(started.canvas, log);
+        expect(started.map.ui._legend ?? null).toBeNull();
+        const load = jest.fn(async () => ({ legend: "drawn" }));
+        const picture = mapPicture(started.map, load);
+        await frames.run(log);
+        await expect(picture).resolves.toEqual({ png: expect.any(Blob), width: 300, height: 150 });
+        expect(load).not.toHaveBeenCalled();
+        expect(framesOf(log)).toEqual(["map rendered", "read the map", "frame end"]);
+        expect(placements).toEqual(["0,0 300x150"]);
+        expect(decodedPictures).toHaveLength(1);
+        expect(decodedPictures[0].close).toHaveBeenCalled();
+    });
+
     test("a map larger than the picture's bounds is copied at the scale that brings it within them", async () => {
         const log: string[] = [];
         const started = await readyMap(log, 3200, 1000);
