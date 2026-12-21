@@ -83,6 +83,7 @@
             "huggingface-models",
             "mapillary",
             "overture",
+            "request",
             "s3",
             "socrata",
             "wfs"
@@ -90,7 +91,7 @@
         },
         "baseUrl": {
           "type": "string",
-          "description": "https, no trailing slash. Required for every type except 'direct', which has no portal of its own (a 'direct' resource id IS the URL), and 'folder', which has a root instead. An 'autark-osm' source names https://overpass-api.de, where autk-db sends its queries."
+          "description": "https, no trailing slash. Required for every type except 'direct', which has no portal of its own (a 'direct' resource id IS the URL), and 'folder', which has a root instead. An 'autark-osm' source names https://overpass-api.de, where autk-db sends its queries. A 'request' source's requests go to it, or to a path under it."
         },
         "options": {
           "type": "object",
@@ -157,6 +158,7 @@
                   "huggingface-models",
                   "mapillary",
                   "overture",
+                  "request",
                   "s3",
                   "socrata",
                   "wfs"
@@ -531,7 +533,7 @@
       "type": "array",
       "minItems": 1,
       "maxItems": 64,
-      "description": "What a storage or service source offers. Required for 'folder', 's3', 'huggingface', 'autark-osm', 'mapillary', 'google-streetview' and 'overture'; refused for a portal. A storage resource's path is a template relative to the root whose captures become columns; a service resource has no path, and names what to ask for in its options.",
+      "description": "What a storage or service source offers. Required for 'folder', 's3', 'huggingface', 'autark-osm', 'mapillary', 'google-streetview', 'overture' and 'request'; refused for a portal. A storage resource's path is a template relative to the root whose captures become columns; a service resource has no path, and names what to ask for in its options, or a 'request' source's, the request it sends in its request.",
       "items": {
         "type": "object",
         "required": [
@@ -772,6 +774,9 @@
               "$ref": "#/$defs/parameter"
             },
             "description": "This resource's own parameters, replacing the source's entries with the same id."
+          },
+          "request": {
+            "$ref": "#/$defs/request"
           }
         }
       }
@@ -1060,6 +1065,74 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "provider": {
+            "properties": {
+              "type": {
+                "const": "request"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          }
+        },
+        "required": [
+          "provider"
+        ]
+      },
+      "then": {
+        "required": [
+          "resources"
+        ],
+        "properties": {
+          "resources": {
+            "items": {
+              "required": [
+                "request"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "path"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "format"
+                    ]
+                  }
+                ]
+              },
+              "properties": {
+                "kind": {
+                  "const": "rasters"
+                },
+                "options": {
+                  "maxProperties": 0
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "resources": {
+            "items": {
+              "not": {
+                "required": [
+                  "request"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -1191,6 +1264,51 @@
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_:.\\-]{0,63}$"
           },
           "description": "tags: OpenStreetMap keys the field suggests, such as amenity or shop."
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "required": [
+        "query",
+        "returns"
+      ],
+      "additionalProperties": false,
+      "description": "A 'request' source's resource: the request it sends, to the source's baseUrl joined with path, and the one file the service answers it with, which lands in the Data Catalog as a collection of one raster. A query value may hold placeholders, each filled with an answer: {area.west}, {area.south}, {area.east} and {area.north}, the area's box in degrees (EPSG:4326); {width} and {height}, the box's ground size in pixels at the pixelSize parameter's metres a pixel; and {<id>}, the answer to any other parameter of the resource. Each placeholder is filled by a parameter, each parameter fills one, and each parameter a placeholder reads is required or has a default.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_~-][A-Za-z0-9._~-]*(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*$",
+          "description": "Under baseUrl, such as exportImage: names of letters, digits and ._~- joined by /, none starting with a dot. Left out, the request goes to baseUrl itself."
+        },
+        "query": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "description": "The query's names and values, sent in this order, each percent-encoded. A value is text, which may be empty, with placeholders in braces; a brace that is no placeholder is refused."
+        },
+        "returns": {
+          "enum": [
+            "geotiff"
+          ],
+          "description": "What the answer must be, read from its first bytes. Any other answer, an error page or a JSON error sent with a 200 among them, is refused in the service's own words."
+        },
+        "largestImage": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "[width, height]: the largest image the service sends, in pixels. Required with {width} or {height}, and only then: a box larger than this at the pixel size asked is refused, saying the largest box the source takes at that size."
         }
       }
     },
