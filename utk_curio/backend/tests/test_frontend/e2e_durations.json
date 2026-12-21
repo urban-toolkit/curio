@@ -1023,6 +1023,7 @@
  "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-dataflow-goal-is-readable]": 25.8,
  "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-empty-nodes-say-why]": 13.4,
  "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-examples-are-seeded-for-a-new-account]": 13.5,
+ "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-loop-tallest-judges-the-views]": 75.0,
  "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-loop-tallest-pins-and-tries]": 75.0,
  "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-loop-tallest-reads-the-chart]": 45.0,
  "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-loop-tallest-selects-the-tallest]": 60.0,

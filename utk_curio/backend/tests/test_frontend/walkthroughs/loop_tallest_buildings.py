@@ -1,4 +1,4 @@
-"""Example 40, the Loop's tallest buildings, with the agents: the four scenes
+"""Example 40, the Loop's tallest buildings, with the agents: the five scenes
 its walkthrough's agents' part tells.
 
 ``docs/examples/40-loop-tallest-buildings-linked-views.json`` keeps SCOUT's
@@ -16,7 +16,12 @@ clip starts:
    tries the Minimum height at 230 m and at 0 m there, which keeps nothing;
 4. with Run stale nodes automatically on, the Node Builder, dropped on the
    Python node, sets the Minimum height to 200 m, and the asker's tab runs the
-   node, the chart and the map again.
+   node, the chart and the map again;
+5. the Evaluator, on the canvas, judges the chart and the map against the
+   dataflow's goal: it reads both and sees them as the asker's tab draws them,
+   checks the heights, no empty values and all above 0, and tries the Minimum
+   height at its two ends, 0 m and 230 m, which keeps nothing; its report card
+   shows the verdict, the checks and the values tried.
 
 The agents' replies are scripted (``utils/scripted_llm.py``), and each scene
 checks the calls its agent made and what its tools gave it. What a clip
@@ -25,7 +30,9 @@ leaves out, the waits on the turns and the runs, is marked as a cut
 """
 from __future__ import annotations
 
+import base64
 import copy
+import hashlib
 import json
 import re
 import time
@@ -73,6 +80,7 @@ NAME = "Linked views: the Loop's tallest buildings"
 TALL_BUILDINGS, HEIGHT_CHART, BUILDING_MAP = "tall-buildings", "height-chart", "building-map"
 MIN_HEIGHT, BUILDING_ID = "min_height", "building_id"
 VIEW_ANALYST, NODE_BUILDER = "agent.curio.view-analyst", "agent.curio.node-builder"
+EVALUATOR = "agent.curio.generated-content-evaluator"
 
 #: How long a Run All of the example, or the run a control's change starts,
 #: may take on a busy GPU runner.
@@ -128,6 +136,31 @@ SET_REPLY = (
 )
 SET_TITLE = "A higher minimum height"
 
+#: The ends of the Minimum height's slider, which scene 5 tries.
+ENDS = (0, 230)
+#: The checks scene 5 runs on the heights the chart draws, and the words its
+#: report card says them in.
+HEIGHT_CHECKS = [{"check": "notEmpty", "column": "height"}, {"check": "range", "column": "height", "above": 0}]
+CHECKED = ("height has no empty values", "height above 0")
+JUDGE_PROMPT = "Do the chart and the map show where the Loop's tallest buildings stand?"
+JUDGE_WORDS = (
+    "Yes. The chart and the map draw the 37 buildings of 100 m or more, and the chart puts the "
+    "tallest first: buildings 3 and 68, at 234 m, then 23, at 230 m. Every height is there and "
+    "above 0, and both ends of the Minimum height leave buildings to draw: all 123 at 0 m, the 4 "
+    "tallest at 230 m. This is advice: I changed nothing and kept nothing."
+)
+VERDICT = "Right"
+#: The Evaluator's note on each try, by its number, judged from the rows the
+#: try gave, as the evaluation skill asks, and the title of their column.
+NOTES = {"1": "123 rows, so both draw all 123 buildings", "2": "4 rows, so both draw the 4 tallest"}
+NOTES_TITLE = "Chart and map"
+JUDGE_REPLY = JUDGE_WORDS + "\n\n```curio.v1\n" + json.dumps({"report": {
+    "verdict": VERDICT,
+    "findings": [],
+    "tried": {"title": NOTES_TITLE, "notes": NOTES},
+}}) + "\n```"
+JUDGE_TITLE = "The chart and the map, judged"
+
 
 # ---------------------------------------------------------------------------
 # The example and its data
@@ -144,6 +177,12 @@ def _nodes(spec: dict) -> dict[str, dict]:
 def _node_of(dataflow: dict, node_id: str) -> dict:
     """The node *node_id* of a saved dataflow."""
     return next(node for node in dataflow["nodes"] if node["id"] == node_id)
+
+
+def _saved_output(ctx: Ctx, token: str, project_id: str, node_id: str) -> str | None:
+    """The file of the output the dataflow keeps of *node_id*, if it keeps one."""
+    outputs = api_json(f"{ctx.backend}/api/projects/{project_id}", token)["outputs"]
+    return next((output["filename"] for output in outputs if output["node_id"] == node_id), None)
 
 
 def _unpinned(spec: dict) -> dict:
@@ -213,7 +252,10 @@ def _native_results(ctx: Ctx, project_id: str, tool: str) -> list[dict]:
             if message.get("tool_call_id") in seen:
                 continue
             seen.add(message.get("tool_call_id"))
-            results.append(json.loads(message["content"]))
+            try:
+                results.append(json.loads(message["content"]))
+            except ValueError as exc:
+                raise AssertionError(f"{tool} answered no JSON: {str(message['content'])[:500]}") from exc
     return results
 
 
@@ -229,6 +271,38 @@ def _fenced_results(ctx: Ctx, project_id: str, tool: str) -> list[dict]:
                     and content.startswith(frame) and content not in texts):
                 texts.append(content)
     return [json.loads(text[len(frame):]) for text in texts]
+
+
+def _pictures_sent(ctx: Ctx, project_id: str) -> list[dict]:
+    """Each picture the model was shown, once each, in the order of the
+    view.picture calls that took them: on the result of its call, which the
+    later requests of the turn hold again, as the scripted model's capture
+    names it (``{mediaType, bytes, sha256, width, height}``)."""
+    from utk_curio.backend.app.agents.application import tools
+
+    from ..test_agent_view_pictures_e2e import MAX_BYTES, MAX_SIDE
+
+    native = tools.wire_name("view.picture")
+    seen: set = set()
+    pictures = []
+    for messages in captured_agent_prompts(ctx.backend, dataflow=project_id):
+        for message in messages:
+            if not (isinstance(message, dict) and message.get("role") == "tool" and message.get("name") == native):
+                continue
+            if message.get("tool_call_id") in seen:
+                continue
+            seen.add(message.get("tool_call_id"))
+            carried = [one["picture"] for one in message.get("pictures") or ()
+                       if isinstance(one, dict) and "picture" in one]
+            assert len(carried) == 1, (
+                f"a view.picture call's result carried {len(carried)} pictures: {str(message.get('content'))[:300]}"
+            )
+            pictures.append(carried[0])
+    for picture in pictures:
+        assert picture["mediaType"] == "image/png", picture
+        assert 0 < picture["width"] <= MAX_SIDE and 0 < picture["height"] <= MAX_SIDE, picture
+        assert 0 < picture["bytes"] <= MAX_BYTES, picture
+    return pictures
 
 
 def _calls_made(ctx: Ctx, project_id: str, count: int, what: str) -> None:
@@ -325,6 +399,52 @@ def _open_second_tab(tab, frontend: str, project_id: str) -> None:
         tab.wait_for_function("() => !!window.__curio_awareness", timeout=30000)
     except Exception as exc:  # noqa: BLE001 - said in the scene's words
         raise AssertionError("the dataflow's room never named the second tab the owner's, with its doc bound") from exc
+
+
+def _askers_pictures(panel, seen: list[tuple[str, dict]]) -> None:
+    """The asker's card of each picture the model saw, *seen* as the title of
+    its node and the picture: it names the node, shows the picture (the same
+    bytes, decoded at its size) and says only she sees it."""
+    from ..test_agent_view_pictures_e2e import IMAGE_JS, TIMES
+
+    cards = panel.locator("[data-curio-picture]")
+    expect(cards).to_have_count(len(seen), timeout=30000)
+    for title, picture in seen:
+        card = cards.filter(has_text=f"Looked at {title}")
+        expect(card).to_have_count(1)
+        image = card.locator("img")
+        expect(image).to_be_visible(timeout=30000)
+        width, height = picture["width"], picture["height"]
+        expect(card).to_contain_text(f"As your tab showed it, {width} {TIMES} {height}. Only you see this picture.")
+        drawn = image.evaluate(IMAGE_JS)
+        held = hashlib.sha256(base64.b64decode(drawn["base64"])).hexdigest()
+        assert (drawn["width"], drawn["height"], drawn["type"], held) == (width, height, "image/png", picture["sha256"]), (
+            f"the card of {title} shows a {drawn['width']} x {drawn['height']} {drawn['type']}, not the model's "
+            f"{width} x {height} picture of it"
+        )
+
+
+# The rows of a report card's Values tried: each try's number, and its cells
+# by the headings of their columns.
+_TRIES_JS = """(section) => {
+    const table = section.querySelector("table");
+    const head = [...table.tHead.rows[0].cells].map((th) => th.textContent);
+    return [...table.tBodies[0].rows].map((tr) => ({
+        try: tr.getAttribute("data-curio-try"),
+        cells: Object.fromEntries([...tr.cells].map((td, i) => [head[i], td.textContent])),
+    }));
+}"""
+
+
+# Scrolls the chat's transcript, the nearest box around the element that
+# scrolls, until the element's top stands at the transcript's top.
+_TO_THE_TOP_JS = """(el) => {
+    let box = el.parentElement;
+    while (box && !(box.scrollHeight > box.clientHeight && /(auto|scroll)/.test(getComputedStyle(box).overflowY))) {
+        box = box.parentElement;
+    }
+    if (box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
+}"""
 
 
 def _run(page) -> None:
@@ -704,3 +824,200 @@ def loop_tallest_sets_the_control(ctx: Ctx) -> None:
     assert effective_value(widget) == SET_TO, widget
     # The setting, the answer and the title.
     _calls_made(ctx, project_id, 3, "Asked to set the minimum height")
+
+
+@walkthrough(
+    slug="loop-tallest-judges-the-views",
+    title="The Loop's tallest buildings: an agent judges the chart and the map",
+    premise="The Evaluator, on the canvas, judges whether the chart and the map show where the "
+            "Loop's tallest buildings stand. It reads both views' data and sees each as the "
+            "asker's tab draws it, checks that every height is there and above 0, and tries the "
+            "Minimum height at its two ends, 0 m and 230 m, which keeps nothing. Its report card "
+            "says Right, with both checks passed and what the chart and the map get at each end: "
+            "all 123 buildings, then 4.",
+    tests=["test_frontend/test_agent_evaluator_report_e2e.py",
+           "test_frontend/test_agent_map_picture_e2e.py",
+           "test_agents/test_dataflow_try.py"],
+    example=EXAMPLE,
+    dataflow_name=NAME,
+)
+def loop_tallest_judges_the_views(ctx: Ctx) -> None:
+    from utk_curio.backend.app.execution.code_references import effective_value
+
+    from ..test_auto_run_e2e import _runs
+    from ..test_dashboard_page_e2e import _catalog_ids
+    from ..test_loop_tallest_buildings_dashboard_e2e import _buildings_at_least, _slider, _tiles_show
+
+    page = ctx.page
+    require_webgpu(page)
+    token, project_id = _session(page)
+    evaluator = _agent(EVALUATOR)
+    shipped = _nodes(_example())
+    titles = (shipped[HEIGHT_CHART]["title"], shipped[BUILDING_MAP]["title"])
+    slider = _slider(_example())
+    units = slider["options"]["units"]
+    minimum = _starting_minimum()
+    kept = _kept_at(minimum)
+    at_ends = [_kept_at(end) for end in ENDS]
+    # The slider's two ends, and what the reply and the notes say of the data.
+    assert (slider["options"]["min"], slider["options"]["max"]) == ENDS, slider
+    assert len(kept) == 37 and kept[:3] == [(3, 234.0), (68, 234.0), (23, 230.0)], kept[:3]
+    assert [len(rows) for rows in at_ends] == [123, 4], [len(rows) for rows in at_ends]
+    assert all(height > 0 for _, height in at_ends[0]), "a building of the Data Catalog is not above 0 m"
+    use_scripted_llm(ctx.backend, token)
+    _install(ctx, token, project_id, evaluator)
+    base = f"{ctx.backend}/api/agents/projects/{project_id}"
+    attachment = api_json(f"{base}/attachments", token, method="POST",
+                          payload={"coord": evaluator.dir_name, "target": {"kind": "canvas"}})["attachmentId"]
+    # Both views' data, a picture of each, the checks on the chart's heights,
+    # a try at each end of the slider with the same checks, the answer with
+    # its report, and the chat's title.
+    tries = [
+        _native_call("dataflow.try", {"nodeIds": [HEIGHT_CHART, BUILDING_MAP],
+                                      "values": {TALL_BUILDINGS: {MIN_HEIGHT: end}},
+                                      "checks": {HEIGHT_CHART: HEIGHT_CHECKS}})
+        for end in ENDS
+    ]
+    script_agent_replies(
+        ctx.backend,
+        _native_call("node.output.read", {"nodeId": HEIGHT_CHART}),
+        _native_call("node.output.read", {"nodeId": BUILDING_MAP}),
+        _native_call("view.picture", {"nodeId": HEIGHT_CHART}),
+        _native_call("view.picture", {"nodeId": BUILDING_MAP}),
+        _native_call("node.check", {"nodeId": HEIGHT_CHART, "checks": HEIGHT_CHECKS}),
+        *tries,
+        JUDGE_REPLY,
+        JUDGE_TITLE,
+        dataflow=project_id, native_tools=True, pictures=True,
+    )
+    page.context.add_init_script(KEEP_VEGA_VIEWS_INIT)
+    _reload(page)
+    _run(page)
+    # What the tries leave as it is: the runs on the server, the step's output
+    # the asker's tab keeps once its run ends, and the Data Catalog.
+    runs = len(_runs(ctx.backend, token, project_id))
+    output = _until(lambda: _saved_output(ctx, token, project_id, TALL_BUILDINGS),
+                    "the asker's tab never kept the output the pinned tiles draw", timeout_s=60)
+    catalog = _catalog_ids(ctx.backend, token, project_id)
+    _frame_all(ctx)
+
+    ctx.mark("clip", "start")
+    panel = _open_chat(ctx, evaluator)
+    _send(ctx, panel, JUDGE_PROMPT)
+    answer = panel.get_by_text(JUDGE_WORDS)
+    ctx.mark("cut", "start")
+    expect(answer).to_be_visible(timeout=RUN_MS)
+    report = panel.locator("[data-curio-report]")
+    expect(report).to_have_count(1, timeout=30000)
+    # node.output.read gave each view's data, the step's rows: their count and
+    # the first of them, the tallest.
+    reads = _native_results(ctx, project_id, "node.output.read")
+    assert [read.get("nodeId") for read in reads] == [HEIGHT_CHART, BUILDING_MAP], reads
+    for read in reads:
+        got = read.get("output") or {}
+        first = [int(row[BUILDING_ID]) for row in got.get("sampleRows") or []]
+        assert got.get("rowCount") == len(kept) and first and first == [b for b, _ in kept[:len(first)]], (
+            f"the agent read {got.get('rowCount')} rows of {read.get('nodeId')}, first {first}: {read}"
+        )
+    # node.check ran both checks on every row of the chart's data, and both passed.
+    checked = _native_results(ctx, project_id, "node.check")
+    assert len(checked) == 1 and checked[0].get("nodeId") == HEIGHT_CHART, checked
+    assert checked[0].get("rows") == len(kept), checked
+    assert [(one.get("check"), one.get("passed"), one.get("failing")) for one in checked[0].get("checks") or []] == [
+        (words, True, 0) for words in CHECKED], checked
+    # Each try ran the step at its end of the slider, and the chart and the map
+    # got the rows it kept, on which both checks passed.
+    tried = _native_results(ctx, project_id, "dataflow.try")
+    assert [one.get("try") for one in tried] == [1, 2], tried
+    for one, end, rows in zip(tried, ENDS, at_ends):
+        assert one.get("values") == {TALL_BUILDINGS: {MIN_HEIGHT: end}}, one
+        nodes = {entry.get("nodeId"): entry for entry in one.get("nodes") or []}
+        assert (nodes.get(TALL_BUILDINGS) or {}).get("status") == "ran", f"at {end} m the step did not run: {one}"
+        for node_id in (HEIGHT_CHART, BUILDING_MAP):
+            entry = nodes.get(node_id) or {}
+            got = entry.get("output") or {}
+            first = [int(row[BUILDING_ID]) for row in got.get("sampleRows") or []]
+            assert (entry.get("status") == "ran" and got.get("rowCount") == len(rows)
+                    and first and first == [b for b, _ in rows[:len(first)]]), (
+                f"at {end} m, {node_id} got {got.get('rowCount')} rows, first {first}, not the "
+                f"{len(rows)} buildings that tall: {one}"
+            )
+        assert [(check.get("check"), check.get("passed")) for check in nodes[HEIGHT_CHART].get("checks") or []] == [
+            (words, True) for words in CHECKED], one
+        assert str(one.get("kept") or "").startswith("Nothing was kept"), one
+    # The model was shown the chart and the map as the asker's tab drew them,
+    # and her chat shows her both pictures, each on its card.
+    pictures = _pictures_sent(ctx, project_id)
+    assert len(pictures) == 2, f"the model was shown {len(pictures)} pictures, not one of each view"
+    _askers_pictures(panel, list(zip(titles, pictures)))
+    # The card: the verdict, the two checks on the chart's heights at the
+    # current Minimum height, both passed, and a row for each end tried.
+    expect(report.get_by_text(VERDICT, exact=True)).to_have_count(1)
+    expect(report.locator("[data-curio-finding]")).to_have_count(0)
+    checks = report.locator(f'[data-curio-report-checks="{HEIGHT_CHART}"]')
+    expect(checks).to_contain_text(f"Checks on {titles[0]}, at the current {minimum:g} {units}")
+    passed = checks.locator('[data-curio-check="passed"]')
+    expect(passed).to_have_count(len(CHECKED))
+    for row, words in enumerate(CHECKED):
+        expect(passed.nth(row)).to_contain_text(words)
+        expect(passed.nth(row)).to_contain_text("Passed")
+    expect(checks.locator('[data-curio-check="failed"]')).to_have_count(0)
+    values = report.locator("[data-curio-report-tries]")
+    shown = values.evaluate(_TRIES_JS)
+    assert shown == [
+        {"try": str(number), "cells": {
+            slider["label"]: f"{end:g} {units}",
+            titles[0]: f"{len(rows)} rows",
+            titles[1]: f"{len(rows)} rows",
+            "Checks": "All passed",
+            NOTES_TITLE: NOTES[str(number)],
+        }}
+        for number, (end, rows) in enumerate(zip(ENDS, at_ends), start=1)
+    ], f"the card's Values tried reads {shown}"
+    expect(values).to_contain_text(f"Nothing was kept, and the control still reads {minimum:g} {units}.")
+    # The reply's block shows nowhere, and the chip under it runs the checks again.
+    expect(panel.get_by_text("curio.v1")).to_have_count(0)
+    expect(panel.get_by_text('"verdict"')).to_have_count(0)
+    expect(panel.get_by_role("button", name="Run the checks again", exact=True)).to_have_count(1)
+    ctx.mark("cut", "end")
+    for title in titles:
+        card = panel.locator("[data-curio-picture]").filter(has_text=f"Looked at {title}")
+        card.scroll_into_view_if_needed()
+        ctx.focus(card, hold=1800)
+    report.evaluate(_TO_THE_TOP_JS)
+    ctx.beat(400)
+    ctx.focus(report, hold=2500)
+    ctx.focus(values, hold=2500)
+    ctx.capture("report", fit_reactflow=False)
+    _said_only_what_was_scripted(panel)
+    _close_chat(ctx, panel)
+    ctx.beat(2500)
+    ctx.mark("clip", "end")
+
+    # The chat keeps the report its card shows: no finding, the checks on the
+    # chart, each try with its note, who asked, and the two pictures it saw.
+    session = api_json(f"{base}/attachments/{attachment}/session", token)
+    parts = [part for turn in session["turns"] for part in turn.get("content") or []]
+    reports = [part for part in parts if part.get("type") == "report"]
+    assert len(reports) == 1, f"the chat keeps {len(reports)} reports"
+    said = reports[0]
+    assert said.get("verdict") == VERDICT and said.get("findings") == [], said
+    assert (said.get("askedBy") or {}).get("name"), said
+    assert [node.get("nodeId") for node in said.get("checks") or []] == [HEIGHT_CHART], said
+    assert [(one.get("try"), one.get("note")) for one in said.get("tries") or []] == [
+        (int(number), note) for number, note in NOTES.items()], said
+    assert said.get("notesTitle") == NOTES_TITLE, said
+    assert [part.get("nodeId") for part in parts if part.get("type") == "picture"] == [HEIGHT_CHART, BUILDING_MAP], parts
+    # The tries kept nothing: no run started, the Minimum height is the
+    # example's, the step's saved output is the one the asker's run made, the
+    # Data Catalog holds what it held, and her tab still draws the 37 buildings.
+    now = _runs(ctx.backend, token, project_id)
+    assert len(now) == runs, f"the tries started {len(now) - runs} runs: {now[:3]}"
+    step = _node_of(_saved(ctx, token, project_id), TALL_BUILDINGS)
+    widget = next(w for w in step["metadata"]["widgets"] if w["name"] == MIN_HEIGHT)
+    assert effective_value(widget) == minimum, widget
+    assert _saved_output(ctx, token, project_id, TALL_BUILDINGS) == output, "a try replaced the step's saved output"
+    assert _catalog_ids(ctx.backend, token, project_id) == catalog, "a try added to the Data Catalog"
+    _tiles_show(page, _buildings_at_least(minimum))
+    # Seven calls, the answer and the title.
+    _calls_made(ctx, project_id, 9, "Asked whether the chart and the map show where the tallest stand")
