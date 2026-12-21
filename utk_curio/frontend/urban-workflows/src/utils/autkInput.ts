@@ -99,7 +99,8 @@ function asList<T>(value: T | T[] | undefined | null): T[] {
 
 /**
  * Every table the document reads in the browser, by key (`autkTableKey`): map
- * layers and the raster a map's `terrain` raises its ground to, plots (and the
+ * layers, the raster a map's `terrain` raises its ground to and the table of
+ * trips its `flowData` draws, plots (and the
  * map a plot links to), and compute passes: a GPGPU, windows or clusters
  * pass's table and a GPGPU pass's `fromFeature` uniforms, a render pass's
  * viewpoints and the tables of its layers, each in the workspace of the map,
@@ -116,6 +117,7 @@ export function documentTableRefs(spec: any): string[] {
   for (const map of asList(spec?.map)) {
     for (const ref of asList((map as any)?.layerRefs)) add(map, (ref as any)?.dataRef);
     add(map, (map as any)?.terrain?.dataRef);
+    add(map, (map as any)?.flowData?.dataRef);
   }
   for (const plot of asList(spec?.plot)) {
     add(plot, (plot as any)?.dataRef);
