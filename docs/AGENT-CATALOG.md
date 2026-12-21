@@ -123,19 +123,19 @@ Each agent's prompts, by the key its manifest gives them:
 | `package.recommend` | [`package_recommendation_instruction.md`](../agents/agent.curio.node-builder@1/prompts/package_recommendation_instruction.md) | the Dataflow Builder asks which packages a task needs |
 | `package.build`, `package.extend`, `node.kind.author` | [`package_build_instruction.md`](../agents/agent.curio.node-builder@1/prompts/package_build_instruction.md) | someone asks for a package to be written |
 
-**Dataflow Builder**
-
-| Key | File | When it runs |
-|---|---|---|
-| `system` | [`default_preamble.md`](../agents/agent.curio.builtin@1/default_preamble.md) | every call |
-| `instruction` | [`orchestration_instruction.md`](../agents/agent.curio.dataflow-builder@1/prompts/orchestration_instruction.md) | a message you type |
-
 **Dataset Finder**
 
 | Key | File | When it runs |
 |---|---|---|
 | `system` | [`default_preamble.md`](../agents/agent.curio.builtin@1/default_preamble.md) | every call |
 | `instruction` | [`discovery_instruction.md`](../agents/agent.curio.dataset-finder@1/prompts/discovery_instruction.md) | a message you type, and another agent or Solve asking for datasets |
+
+**Dataflow Builder**
+
+| Key | File | When it runs |
+|---|---|---|
+| `system` | [`default_preamble.md`](../agents/agent.curio.builtin@1/default_preamble.md) | every call |
+| `instruction` | [`orchestration_instruction.md`](../agents/agent.curio.dataflow-builder@1/prompts/orchestration_instruction.md) | a message you type |
 
 **Evaluator**
 
@@ -636,6 +636,7 @@ The modes of the agents Curio ships, each with its capability id and its prompt 
 | Node Builder: recommend packages | `package.recommend` | `package_recommendation_instruction.md` |
 | Node Builder: write a package | `package.build`, `package.extend`, `node.kind.author` | `package_build_instruction.md` |
 | Dataset Finder: find datasets | `dataset.discover` | its own `discovery_instruction.md`, with no separate prompt |
+| Evaluator: check generated content | `content.quality.evaluate` | `evaluate_generated_content_prompt.md` |
 | Dataflow Planner: plan a dataflow's tasks | `workflow.plan.create` | `new_subtasks_prompt.md` |
 | Dataflow Planner: plan a follow-up from a node's run | `execution.followup.plan` | `new_subtask_from_exec_prompt.md` |
 | Dataflow Planner: refresh a task | `workflow.plan.refresh` | `task_refresh_prompt.md` |
@@ -644,7 +645,6 @@ The modes of the agents Curio ships, each with its capability id and its prompt 
 | Dataflow Planner: extract keywords | `workflow.keywords.extract` | `syntax_analysis_prompt.md` |
 | Dataflow Reader: explain the dataflow | `dataflow.explain` | `explanation_prompt.md` |
 | Dataflow Reader: suggest next steps | `workflow.suggest` | `workflow_suggestions_prompt.md` |
-| Evaluator: check generated content | `content.quality.evaluate` | `evaluate_generated_content_prompt.md` |
 
 Once written, import the package with the drawer's **Import agent** button ([part 5](#5-importing-publishing-and-sharing)).
 
