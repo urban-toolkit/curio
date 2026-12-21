@@ -261,6 +261,23 @@ def test_the_autark_skill_names_no_family_or_kind_a_node_refuses():
     assert '- "join":' in text
 
 
+def test_the_autark_skill_says_which_links_a_node_does_not_run_yet():
+    """autk-grammar 5.7.4's words on ``links`` tell of links between plots and
+    of links that filter, which a node refuses (``plotToPlotLink`` and the
+    ``notRunYet`` rule of ``"action": "filter"``), so the skill's line on a
+    node's views names both."""
+    from utk_curio.backend.app.agents.domain import contracts
+    from utk_curio.backend.tests._support.prompt_files import prompt_text
+
+    assert {"in": "links[]", "key": "action", "value": "filter"}.items() <= next(
+        rule for rule in contracts.AUTK_NOT_RUN_YET if rule["in"] == "links[]"
+    ).items()
+    lines = prompt_text("autark/SKILL.md").splitlines()
+    [views] = [line for line in lines if line.startswith("- A node draws every map and plot of its document")]
+    assert "a node does not run yet a link from one plot to another" in views, views
+    assert '"action" is "filter"' in views, views
+
+
 #: A map whose buildings layer writes ``buildingsZeroHeight``, which a node
 #: runs: autk-map raises the parts of its buildings that have no height at
 #: random.

@@ -1103,7 +1103,9 @@ def _view_lines(schema: dict) -> list[str]:
 #: The keys of a map, and of each of its layers, whose schema's words the
 #: ``autark`` skill gives below the map's line, one line each.
 AUTK_MAP_KEYS = ("style", "highlightColor", "invalidValueColor", "showUi", "terrain")
-AUTK_LAYER_KEYS = ("layerType", "widthBy", "legend", "skippedComps", "pickedComps", "buildingsZeroHeight")
+AUTK_LAYER_KEYS = (
+    "layerType", "widthBy", "widthScale", "legend", "skippedComps", "pickedComps", "buildingsZeroHeight", "rgbBands",
+)
 
 
 def _map_key_lines(schema: dict) -> list[str]:
