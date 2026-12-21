@@ -4,7 +4,8 @@ the n rows with the largest or the smallest values of a column (``top``), or
 the values of a list the key column holds, with how many rows hold them
 (``values``). A ``top`` whose cut falls in a tie, rows past it holding the
 value of the last row it took, says so (``tie``): that value, how many of
-them, and the first :data:`TIED_NAMED`.
+them and the first :data:`TIED_NAMED`, and for key values whether a
+``where`` on that value takes exactly the top and the tie (:func:`_tie`).
 
 With ``rows``, a match answers the rows themselves instead, as an agent's
 ``node.output.read`` reads them: how many rows match and the first of them,
@@ -25,6 +26,7 @@ count.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 
@@ -44,6 +46,12 @@ MISSING_NAMED = 20
 #: How many of what ties past a ``top``'s cut its answer names, the key
 #: values or with ``rows`` the positions; it counts the rest.
 TIED_NAMED = 20
+#: How many rows of the key values past a ``top``'s cut are read at a time,
+#: until more than :data:`MOST` of them are found (:func:`_tied_keys`).
+TIED_READ_ROWS = 10_000
+#: The value of the last row a ``top`` takes, as the SQL reads it: kept in
+#: the read's connection (:func:`_cut_at`), never brought into Python.
+_CUT_VALUE = "getvariable('tie_cut').c"
 
 #: The most rows a match with ``rows`` answers.
 MAX_ROWS = 50
@@ -398,36 +406,117 @@ def _top(con, frame, field, top):
     finite = " AND isfinite(k)" if _is_floating(keys.type) else ""
     held = f"c IS NOT NULL AND k IS NOT NULL{finite}"
     rows = _fetch(con, f"SELECT k FROM t WHERE {held} ORDER BY c {ORDERS[order]}, p LIMIT ?", [n], column)
-    return {"field": field, "values": _keys(rows, field), "rows": len(rows), **_tie(con, held, order, n, column, "k")}
+    values = _keys(rows, field)
+    tie = _tie(con, frame, held=held, n=n, order=order, column=column, kind=kind, taken=values)
+    return {"field": field, "values": values, "rows": len(rows), **tie}
 
 
-def _tie(con, held: str, order: str, n: int, column, by: str) -> dict:
+def _tie(con, frame, *, held: str, n: int, order: str, column: str, kind: str, taken=None) -> dict:
     """``{"tie": ...}`` when rows of the table ``t`` past the cut of a top
-    *n*, the rows *held* holds ranked as :func:`_top` ranks them, hold the
-    value ``c`` of the last row it took, so only their order left them out:
-    that value (``at``), how many of them (``count``) and the first
-    :data:`TIED_NAMED`; else ``{}``. By ``k``, they are the key values of
-    those rows the top took none of, each once in their order (``values``);
-    by ``p``, the rows themselves, by their positions (``positions``). Each
-    value stays in the SQL, never bound back."""
-    rank = f"FROM t WHERE {held} ORDER BY c {ORDERS[order]}, p"
-    last = f"{rank} LIMIT 1 OFFSET {int(n) - 1}"
-    at = _fetch(con, f"SELECT c {last}", [], column)
-    if not at:
+    *n* of *order* by *column*, of *kind*, the rows *held* holds ranked as
+    :func:`_top` ranks them, hold the value of the last row it took, so only
+    their order left them out; else ``{}``. It says that value as that row's
+    cell in *frame* reads (``at``, :func:`_tie_value`), how many of them
+    (``count``) and the first :data:`TIED_NAMED`. With *taken*, the key
+    values the top took, they are the key values of those rows the top took
+    none of (``values``, :func:`_tied_keys`), counted to :data:`MOST` + 1
+    at most, and ``exact`` says whether a ``where`` on ``at`` takes exactly
+    the top's rows and theirs (:func:`_where_takes_it`); else they are the
+    rows themselves, by their positions (``positions``). The cut is found
+    once, and its value stays in the SQL (:func:`_cut_at`).
+
+    Which rows tie is a test of each row the scan hands on, never a filter
+    of the scan itself: DuckDB gives such a filter to Arrow's scan of the
+    table, whose memory then grows with the rows it passes."""
+    cut = _cut_at(con, held, n, order, column)
+    if cut is None:
         return {}
-    past = f"FROM t WHERE {held} AND c = (SELECT c {last}) AND p > (SELECT p {last})"
-    if by == "k":
-        past += f" AND k NOT IN (SELECT k {rank} LIMIT {int(n)})"
-        count = _fetch(con, f"SELECT count(DISTINCT k) {past}", [], column)[0][0]
-        found = _fetch(con, f"SELECT k {past} GROUP BY k ORDER BY min(p) LIMIT {TIED_NAMED}", [], column)
-        named = {"values": [key for (key,) in found if not (isinstance(key, str) and len(key) > MAX_KEY_CHARS)]}
+    tied = f"{held} AND c = {_CUT_VALUE} AND p > {int(cut)}"
+    if taken is None:
+        count, first = _fetch(con, f"SELECT count(*) FILTER (WHERE {tied}), "
+                                   f"min(p, {TIED_NAMED}) FILTER (WHERE {tied}) FROM t", [], column)[0]
+        named = {"positions": sorted(first or [])}
     else:
-        count = _fetch(con, f"SELECT count(*) {past}", [], column)[0][0]
-        found = _fetch(con, f"SELECT p {past} ORDER BY p LIMIT {TIED_NAMED}", [], column)
-        named = {"positions": [position for (position,) in found]}
+        count, values, all_held = _tied_keys(con, tied, column, taken)
+        named = {"values": values}
     if not count:
         return {}
-    return {"tie": {"at": _cell(at[0][0], cut=True), "count": count, **named}}
+    at = _tie_value(frame, column, cut)
+    if taken is not None:
+        named["exact"] = all_held and _where_takes_it(con, held, order, column, kind, at)
+    return {"tie": {"at": at, "count": count, **named}}
+
+
+def _cut_at(con, held: str, n: int, order: str, column) -> int | None:
+    """The position of the last row a top *n* of *order* takes of the rows
+    of the table ``t`` *held* holds, ranked as :func:`_top` ranks them, its
+    value kept in the connection as :data:`_CUT_VALUE`, both from one
+    ranking; None when fewer rows than *n* are held."""
+    _fetch(con, f"SET VARIABLE tie_cut = (SELECT {{'c': c, 'p': p}} FROM t WHERE {held} "
+                f"ORDER BY c {ORDERS[order]}, p LIMIT 1 OFFSET {int(n) - 1})", [], column)
+    return _fetch(con, "SELECT getvariable('tie_cut').p", [], column)[0][0]
+
+
+def _tie_value(frame, column: str, position: int):
+    """The value of *column* in the row of *frame* at *position*, as a row's
+    cell reads it (:func:`_cell`, cut past :data:`MAX_CELL_CHARS`), but a
+    number that is not finite, which a cell reads as null, as its text:
+    ``inf`` or ``-inf``."""
+    import numpy as np
+
+    value = _column(frame, column, "column").iat[int(position)]
+    if isinstance(value, (float, np.floating)) and not math.isfinite(value):
+        return str(float(value))
+    return _cell(value, cut=True)
+
+
+def _tied_keys(con, tied: str, column, taken: list) -> tuple[int, list, bool]:
+    """The key values of the rows of the table ``t`` that *tied* holds and
+    *taken* holds none of, each once in the order of its first row: how
+    many, at most :data:`MOST` + 1, the first :data:`TIED_NAMED` of those a
+    selection can hold (a text of at most :data:`MAX_KEY_CHARS` characters,
+    or a number), and whether it can hold each. They are read
+    :data:`TIED_READ_ROWS` rows at a time, in the table's order, which
+    DuckDB keeps, until more than :data:`MOST` are found, so no more of them
+    are held at once."""
+    import pyarrow.compute as pc
+
+    took = {(isinstance(key, str), key) for key in taken}
+    found: dict = {}
+    with _comparing(column):
+        reader = con.execute(f"SELECT k FROM (SELECT CASE WHEN {tied} THEN k END AS k FROM t) "
+                             f"WHERE k IS NOT NULL").to_arrow_reader(TIED_READ_ROWS)
+        try:
+            for batch in reader:
+                for key in pc.unique(batch.column(0)).to_pylist():
+                    seen_as = (isinstance(key, str), key)
+                    if seen_as not in took:
+                        found.setdefault(seen_as, key)
+                if len(found) > MOST:
+                    break
+        finally:
+            reader.close()
+    held = [key for key in found.values() if not (isinstance(key, str) and len(key) > MAX_KEY_CHARS)]
+    return min(len(found), MOST + 1), held[:TIED_NAMED], len(held) == len(found)
+
+
+def _where_takes_it(con, held: str, order: str, column, kind: str, at) -> bool:
+    """Whether a ``where`` on *column* of *kind* with the value *at*, ``>=``
+    for the largest or ``<=`` for the smallest, read as :func:`_where` reads
+    it, holds each row of the table ``t`` *held* holds that the cut's own
+    value (:data:`_CUT_VALUE`) holds, and no other. A value cut short, a
+    time past its microseconds, which ``where`` reads to the microsecond, or
+    a number that is not finite, which it does not compare, does not."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    op = ">=" if order == "largest" else "<="
+    try:
+        condition, params = _condition(con, {"value": at}, op, kind, column)
+        off = _fetch(con, f"SELECT count(*) FROM (SELECT 1 FROM t WHERE {held} "
+                          f"AND (c {op} {_CUT_VALUE}) <> ({condition}) LIMIT 1)", params, column)
+    except ReadRefused:
+        return False
+    return off[0][0] == 0
 
 
 def _held_values(con, frame, field, values):
@@ -468,11 +557,19 @@ def _values(con, frame, field, values):
 
 def _fetch(con, sql, params, name):
     """The rows *sql* answers with *params* bound. A value DuckDB cannot
-    compare with the column *name* is refused 400."""
+    compare with the column *name* is refused 400 (:func:`_comparing`)."""
+    with _comparing(name):
+        return con.execute(sql, params).fetchall()
+
+
+@contextlib.contextmanager
+def _comparing(name):
+    """A read of the block, in which a value DuckDB cannot compare with the
+    column *name* is refused 400."""
     import duckdb
 
     try:
-        return con.execute(sql, params).fetchall()
+        yield
     except (duckdb.ConversionException, duckdb.BinderException, duckdb.InvalidInputException) as exc:
         raise _refused(400, "not-comparable", f"A value does not compare with {_shown(name)}: "
                                               f"{str(exc).splitlines()[0][:200]}", {"column": name}) from None
@@ -518,7 +615,8 @@ def _rows_top(con, frame, top, rows) -> tuple[int, list, dict]:
     held = _fetch(con, "SELECT count(*) FROM t WHERE c IS NOT NULL", [], column)[0][0]
     found = _fetch(con, f"SELECT p FROM t WHERE c IS NOT NULL ORDER BY c {ORDERS[order]}, p LIMIT ?",
                    [min(n, rows)], column)
-    return min(n, held), [position for (position,) in found], _tie(con, "c IS NOT NULL", order, n, column, "p")
+    tie = _tie(con, frame, held="c IS NOT NULL", n=n, order=order, column=column, kind=kind)
+    return min(n, held), [position for (position,) in found], tie
 
 
 def _cut(text: str) -> str:
