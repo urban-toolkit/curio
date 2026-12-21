@@ -9,7 +9,7 @@ objects and from the grammar's (``window.__curio_mapDrawing``):
   start in the west and end in the east are held, before the ``limit`` of two
   the map draws of their ends as points. It draws the same lines as roads
   twice, once at autk-map's widths and once at twice them (``widthScale``),
-  and the same stops twice, ``pointSize`` 12 in ground meters and in the
+  and the same stops twice, ``pointSize`` 120 in ground meters and in the
   map's planar units (``pointSizeUnits``). It shows autk-map's selection
   editor (``showUi.selection``), and its camera fits it on its layers
   (``camera.fitBounds``), which keeps the node's framing;
@@ -30,8 +30,9 @@ objects and from the grammar's (``window.__curio_mapDrawing``):
   (``eyeHeight``, ``lookAhead``), and ends looking down on the middle of its
   box (``bbox``) from its south, as the grammar's drive ends;
 - a map whose ground rises on the elevation tiles of ``terrain.tileSource``,
-  which the test answers from a tile of its own, as autk-grammar's own test
-  does: the map asks for them and loads them, and none fails;
+  which the test answers itself, level ground with a hill in the middle of
+  the map: the map asks for them and loads them, none fails, and its ground
+  rises from the level ground's height to that of the hill's top;
 - a map of two heatmaps of the same three readings, one smoothed
   (``smoothingSigma``): the plain one counts them in one cell, and the
   smoothed one spreads them over the cells around it, no cell as high.
@@ -94,9 +95,13 @@ def _geojson(name: str, features: list[dict], **more) -> dict:
 
 #: Loaded first: autk-db keeps in a workspace what lies in its first table's box.
 AREA = _geojson("area", [_feature({"type": "Polygon", "coordinates": [_ring(-87.645, 41.870, -87.595, 41.890)]})])
+#: The area as the flat maps draw it. autk-map draws surfaces, parks, water and roads under every other layer, in that
+#: order, so a plain polygon of the area would hide the roads.
+AREA_SURFACE = {"dataRef": "area", "layerType": "surface"}
+#: Two roads across the area, as wide as autk-map draws a motorway.
 LANES = _geojson("lanes", [
-    _feature({"type": "LineString", "coordinates": [[-87.640, 41.874], [-87.600, 41.874]]}, name="south"),
-    _feature({"type": "LineString", "coordinates": [[-87.640, 41.886], [-87.600, 41.886]]}, name="north"),
+    _feature({"type": "LineString", "coordinates": [[-87.640, lat], [-87.600, lat]]}, name=name, highway="motorway")
+    for name, lat in (("south", 41.874), ("north", 41.886))
 ])
 STOPS = _geojson("stops", [_feature({"type": "Point", "coordinates": [lon, 41.880]}, stop=i)
                            for i, lon in enumerate((-87.635, -87.620, -87.605))])
@@ -115,6 +120,7 @@ TRIPS = [
 ]
 WEST_TO_EAST = [0, 2, 5]
 LIMIT = 2
+STOP_SIZE = 120
 FLOW_MAP = {
     "data": [AREA, LANES, STOPS,
              {"type": "csv", "outputTableName": "trips", "csvObject": [["ox", "oy", "dx", "dy"], *map(list, TRIPS)]}],
@@ -125,11 +131,12 @@ FLOW_MAP = {
         "flows": FLOWS,
         "flowData": {"dataRef": "trips", "origin": ["ox", "oy"], "destination": ["dx", "dy"], "limit": LIMIT},
         "layerRefs": [
-            {"dataRef": "area", "color": "#e8e8e8"},
+            AREA_SURFACE,
+            {"dataRef": "lanes", "title": "Wide roads", "layerType": "roads", "widthScale": 2, "color": "#5f7482"},
             {"dataRef": "lanes", "title": "Roads", "layerType": "roads"},
-            {"dataRef": "lanes", "title": "Wide roads", "layerType": "roads", "widthScale": 2},
-            {"dataRef": "stops", "title": "Stops", "pointSize": 12},
-            {"dataRef": "stops", "title": "Planar stops", "pointSize": 12, "pointSizeUnits": "planar"},
+            {"dataRef": "stops", "title": "Stops", "pointSize": STOP_SIZE, "color": "#7a5c00"},
+            {"dataRef": "stops", "title": "Planar stops", "pointSize": STOP_SIZE, "pointSizeUnits": "planar",
+             "color": "#f0c419"},
         ],
     },
 }
@@ -140,12 +147,13 @@ ARROW_DATA = {"data": [AREA, LANES]}
 ARROW_MAP = {"map": {
     "regions": REGIONS,
     "flows": FLOWS,
-    "layerRefs": [{"dataRef": "area", "color": "#e8e8e8"}, {"dataRef": "lanes", "title": "Roads", "layerType": "roads"}],
+    "layerRefs": [AREA_SURFACE, {"dataRef": "lanes", "title": "Roads", "layerType": "roads"}],
 }}
 #: The canvas zooms the arrow is read at: the one its map is drawn at, and the one it is shown at next.
 DRAWN_AT, SHOWN_AT = 0.6, 0.85
-#: A tile larger than the page, which a dashboard then shrinks to fit.
-LARGE_TILE = {"width": 1700, "height": 900}
+#: A dashboard tile larger than the page, which the dashboard then shrinks to fit. A tile takes this size alone, not
+#: its node's on the canvas.
+LARGE_TILE = {"dashboardWidth": 1700, "dashboardHeight": 900}
 #: How far the arrow may lie from its places on the page, in pixels.
 ARROW_SLACK = 1.5
 #: How much of a map a view straight down shows from top to bottom, in degrees: autk-core's camera.
@@ -171,7 +179,7 @@ def _towers(picked: list[int], analysis: dict, *more_layers: dict) -> dict:
     return {"data": TOWER_DATA, "map": {
         "buildingAnalysis": analysis,
         "layerRefs": [
-            {"dataRef": "site", "color": "#e8e8e8"},
+            {"dataRef": "site", "layerType": "surface"},
             {"dataRef": "towers", "title": "Towers", "layerType": "buildings", "isPick": True, "pickedComps": picked},
             *more_layers,
         ],
@@ -188,26 +196,31 @@ VIEW_SCORE_MAP = _towers(
 #: The layer autk-grammar draws the windows a viewScore measured on.
 WINDOWS_LAYER = "selected_building_windows"
 
-#: The drive's box, west, south, east and north, and the map that drives it.
+#: The drive's box, west, south, east and north, and the map that drives it. Its last view, down on the box, shows the
+#: regions, where the area and its roads alone would leave a canvas of a few colors.
 ROUTE_BOX = [-87.640, 41.876, -87.620, 41.884]
 ROUTE_MAP = {"data": [AREA, LANES], "map": {
     "camera": {"route": {
         "path": [[-87.638, 41.878], [-87.630, 41.880], [-87.622, 41.882]], "bbox": ROUTE_BOX,
         "driveSeconds": 2, "turnSeconds": 1, "riseSeconds": 1, "eyeHeight": 25, "lookAhead": 80,
     }},
-    "layerRefs": [{"dataRef": "area", "color": "#e8e8e8"}, {"dataRef": "lanes", "title": "Roads", "layerType": "roads"}],
+    "regions": REGIONS,
+    "layerRefs": [AREA_SURFACE, {"dataRef": "lanes", "title": "Roads", "layerType": "roads"}],
 }}
 #: How far south of the point the drive ends looking at its eye stands, and how high, for each unit of the height
 #: of the view that fits the box: its pitch from straight down is the angle of the two.
 ROUTE_END_PITCH = math.degrees(math.atan2(0.55, 1.05))
 
-#: The elevation tiles terrain.tileSource asks for, which the test answers, every tile 100 m high: Terrarium
-#: tiles give red * 256 + green + blue / 256 - 32768 meters.
+#: The elevation tiles terrain.tileSource asks for, and the ground the test answers them with, in meters: level, with a
+#: hill at the middle of the area, a bell that rises HILL_RISE over it and spreads HILL_SPREAD around its top.
 TERRARIUM = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/"
-TERRARIUM_COLOR = (128, 100, 0)
+LEVEL_GROUND, HILL_RISE, HILL_SPREAD, HILL_TOP = 100, 1000, 500, (-87.620, 41.880)
+#: The area and the lanes over it, lying on that ground, seen from the south.
 TILED_MAP = {"data": [AREA, LANES], "map": {
+    "camera": {"zoom": 13.3, "pitch": 60},
     "terrain": {"tileSource": "awsTerrarium"},
-    "layerRefs": [{"dataRef": "area", "color": "#e8e8e8"}, {"dataRef": "lanes", "title": "Roads", "layerType": "roads"}],
+    "layerRefs": [{"dataRef": "area", "color": "#cfe3d4", "stroke": False},
+                  {"dataRef": "lanes", "title": "Roads", "color": "#ad501f", "width": 60}],
 }}
 
 #: An area of 2 km in EPSG:3395 metres, three readings near the middle of its
@@ -373,12 +386,22 @@ def _pan(page, node_id: str) -> None:
         page.wait_for_timeout(250)
 
 
-def _terrarium_tile() -> bytes:
-    """A 256-pixel Terrarium tile, all of it 100 m high, as a PNG."""
+def _terrarium_tile(zoom: int, column: int, row: int) -> bytes:
+    """The Terrarium tile *zoom*/*column*/*row* of the ground the test answers with, a PNG of 256 by 256 pixels, each
+    red * 256 + green + blue / 256 - 32768 meters high."""
+    import numpy as np
     from PIL import Image
 
+    radius, across = 6378137.0, 256 * 2 ** zoom
+    lon = 360 * (256 * column + np.arange(256) + 0.5) / across - 180
+    lat = np.degrees(np.arctan(np.sinh(np.pi * (1 - 2 * (256 * row + np.arange(256) + 0.5) / across))))
+    east = np.radians(lon - HILL_TOP[0]) * radius * math.cos(math.radians(HILL_TOP[1]))
+    north = np.radians(lat - HILL_TOP[1]) * radius
+    away = east[None, :] ** 2 + north[:, None] ** 2
+    heights = LEVEL_GROUND + HILL_RISE * np.exp(-away / (2 * HILL_SPREAD ** 2))
+    held = np.round((heights + 32768) * 256).astype(np.uint32)
     out = BytesIO()
-    Image.new("RGB", (256, 256), TERRARIUM_COLOR).save(out, format="PNG")
+    Image.fromarray(np.stack([held >> 16, held >> 8 & 255, held & 255], axis=-1).astype(np.uint8)).save(out, format="PNG")
     return out.getvalue()
 
 
@@ -421,11 +444,11 @@ def test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_
     assert all(abs(w - 2 * p) <= 1e-6 * p for p, w in zip(plain, wide)), (
         f"the wide roads are {wide} wide, not twice the roads' {plain} (widthScale)"
     )
-    # The same stops sized 12 in ground meters, which Mercator stretches at the Loop, and 12 in planar units.
+    # The same stops, one size in ground meters, which Mercator stretches at the Loop, and in planar units.
     meters, planar = _layer(drawn, "Stops").get("pointSize"), _layer(drawn, "Planar stops").get("pointSize")
-    assert planar == 12 and meters is not None and meters > 14, (
-        f"the stops are sized {meters} and the planar stops {planar}, not 12 ground meters, larger in planar "
-        "units at the Loop, and 12 planar units (pointSizeUnits)"
+    assert planar == STOP_SIZE and meters is not None and meters > 1.2 * STOP_SIZE, (
+        f"the stops are sized {meters} and the planar stops {planar}, not {STOP_SIZE} ground meters, larger in planar "
+        f"units at the Loop, and {STOP_SIZE} planar units (pointSizeUnits)"
     )
     # autk-map's selection editor, beside the map.
     assert drawn["selectionEditor"] is True, "the map does not show autk-map's selection editor (showUi.selection)"
@@ -466,7 +489,7 @@ def test_a_flows_arrow_runs_between_its_places_on_a_dashboard_that_shrinks_its_t
                    [_node(data, 120, 1100, ARROW_DATA), {**_node(arrow, 120, 40, ARROW_MAP), **LARGE_TILE}],
                    [_edge(data, arrow)])
     project_id = page.url.rsplit("/", 1)[-1]
-    _drawn(page, arrow, "a large map of regions and the flow between them")
+    _drawn(page, arrow, "a map of regions and the flow between them")
     _pin(page, arrow)
     _save(page)
 
@@ -562,12 +585,13 @@ def test_a_map_raises_its_ground_on_elevation_tiles_the_test_answers(
     current_server: str,
     page,
 ):
-    tile = _terrarium_tile()
     asked: list[str] = []
 
     def answer(route) -> None:
         asked.append(route.request.url)
-        route.fulfill(status=200, content_type="image/png", body=tile, headers={"access-control-allow-origin": "*"})
+        zoom, column, row = map(int, route.request.url[len(TERRARIUM):-len(".png")].split("/"))
+        route.fulfill(status=200, content_type="image/png", body=_terrarium_tile(zoom, column, row),
+                      headers={"access-control-allow-origin": "*"})
 
     page.route(TERRARIUM + "**", answer)
     tiled = "terrain-tiles-map"
@@ -581,6 +605,13 @@ def test_a_map_raises_its_ground_on_elevation_tiles_the_test_answers(
     assert drawn["terrainTiles"]["failedTiles"] == 0, f"elevation tiles failed: {drawn['terrainTiles']}"
     assert asked and all(url.startswith(TERRARIUM) and url.endswith(".png") for url in asked), (
         f"the map asked for {asked[:5]}, not the Terrarium tiles of terrain.tileSource"
+    )
+    # The ground those tiles hold, from its level part to the hill's top, which the coarser tiles fall short of.
+    top = LEVEL_GROUND + HILL_RISE
+    ground = _drawing(page, tiled, lambda d: ((d.get("terrain") or {}).get("maxHeight") or 0) > top - 1,
+                      f"the ground raised to the hill's top, {top} m", timeout=60000)["terrain"]
+    assert abs(ground["minHeight"] - LEVEL_GROUND) < 1 and abs(ground["maxHeight"] - top) < 1, (
+        f"the ground rises from {ground['minHeight']} to {ground['maxHeight']} m, not from {LEVEL_GROUND} to {top} m"
     )
     _no_node_error(errors)
     save_node_closeup(page, CLOSEUP_STEM, tiled, test_name="terrain_tiles", sweep_toasts=True, still=True)
