@@ -534,21 +534,27 @@ def left_behind() -> list[str]:
 
 def spent(monkeypatch) -> list[str]:
     """What adds take, in the order they take it: a download slot and a job
-    as one starts, and a token of the source's rate limit as its job asks."""
+    as one starts, and a token of the source's rate limit as its job asks.
+
+    Each is counted on the object an add calls, not on its class, where an
+    attribute of the object's own would hide the count: the ``app`` fixture
+    records a test's jobs on ``job_store.jobs`` itself
+    (``_end_the_tests_downloads``), and a test that patched
+    ``ratelimit.limiter.check`` leaves the limiter a ``check`` of its own."""
     taken: list[str] = []
 
-    def counted(cls, name: str, what: str) -> None:
-        real = getattr(cls, name)
+    def counted(owner, name: str, what: str) -> None:
+        real = getattr(owner, name)
 
-        def take(self, *args, **kwargs):
+        def take(*args, **kwargs):
             taken.append(what)
-            return real(self, *args, **kwargs)
+            return real(*args, **kwargs)
 
-        monkeypatch.setattr(cls, name, take)
+        monkeypatch.setattr(owner, name, take)
 
-    counted(ratelimit.DownloadSlots, "acquire", "a download slot")
-    counted(job_store.JobStore, "create", "a job")
-    counted(ratelimit.RateLimiter, "check", "a token")
+    counted(ratelimit.download_slots, "acquire", "a download slot")
+    counted(job_store.jobs, "create", "a job")
+    counted(ratelimit.limiter, "check", "a token")
     return taken
 
 
