@@ -124,6 +124,23 @@ def test_where_top_values_and_selected_each_give_the_count_and_the_rows_at_their
     assert selected["asked"] == {"selected": {"column": "building_id", "values": 2}}
 
 
+def test_a_top_whose_cut_falls_in_a_tie_says_how_many_rows_past_it_tie_and_where(client, flow, script):
+    """alice's own result holds 9 buildings 150 m high: the 3 smallest are 3
+    of them, and the 6 past the cut, as high, are left out by their order
+    alone. The read says so: the value, how many rows past the cut hold it,
+    and their positions. A cut between two values says nothing more."""
+    _alices_result(client, flow)
+
+    top = _rows(client, flow, flow.token, script,
+                {"nodeId": "heights", "top": {"column": "height_m", "n": 3, "order": "smallest"}})
+
+    assert (top["count"], _positions(top)) == (3, [0, 1, 2])
+    assert top.get("tie") == {"at": 150.0, "count": 6, "positions": [3, 4, 5, 6, 7, 8]}, top
+    cut = _rows(client, flow, flow.token, script,
+                {"nodeId": "heights", "top": {"column": "height_m", "n": 9, "order": "smallest"}})
+    assert cut["count"] == 9 and "tie" not in cut
+
+
 def test_at_most_50_rows_and_the_rest_past_what_a_result_holds_named_by_their_positions(client, flow, script):
     import pandas as pd
 

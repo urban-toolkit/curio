@@ -860,6 +860,12 @@ def _mint_node_settings_write(
         "settingLines": lines,
         "summary": summary,
     }
+    # New widget values on a node whose code or document reads them leave it
+    # and the nodes below it out of date, as the canvas judges a change
+    # (``settingsChangeOutput``): what the model is told says whether they
+    # run again by themselves (``apply.land_settings``).
+    if "widgets" in change and (entry is None or entry.get("hasCode") or entry.get("hasGrammar")):
+        landing["leavesStale"] = True
     # The template's widgets the change sets that the node holds none of yet:
     # the node takes each as it lands (``apply.land_settings``).
     held_names = {widget["name"] for widget in held}

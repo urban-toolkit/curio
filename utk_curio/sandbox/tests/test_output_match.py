@@ -6,13 +6,18 @@ A condition on one column (``where``) and the rows with the largest or the
 smallest values of a column (``top``) give the key column's values, each
 once, as JSON keeps them (a number as a number, a text as a text); a list of
 key values (``values``) gives those the column holds, as it holds them, and
-those it does not. At most 10,000: more is refused with the count. A column
+those it does not. A ``top`` whose cut falls in a tie names what ties past
+it, and whether a ``where`` on its value takes exactly the top and the tie.
+At most 10,000: more is refused with the count. A column
 is found by its name alone and a value is compared as a value, so a name or
 a value that reads as SQL is only a name or a value. The tests from
 :func:`test_where_gives_each_key_of_the_rows_it_holds_once` to
 :func:`test_a_value_that_is_no_table_is_refused` make the read with
-isolation off; :func:`test_a_match_is_read_in_a_child` makes it in a
-process of its own, as a hosted sandbox does.
+isolation off, but
+:func:`test_a_top_by_a_time_with_a_time_zone_is_read_with_no_pytz`, which
+makes it in a Python process where pytz cannot be imported;
+:func:`test_a_match_is_read_in_a_child` makes it in a process of its own,
+as a hosted sandbox does.
 """
 from __future__ import annotations
 
@@ -105,6 +110,198 @@ def test_top_ranks_rows_and_names_each_key_once(here):
     assert body == {"field": "building_id", "values": [1142, 1207], "rows": 3}
     status, body = _match(art_id, {"field": "building_id", "top": {"column": "height_m", "n": 1, "order": "smallest"}})
     assert (status, body["values"]) == (200, [1500])
+
+
+def test_a_top_whose_cut_falls_in_a_tie_names_what_ties_past_it(here):
+    """When rows past a ``top``'s cut hold the value of the last row it took,
+    only their order in the table left them out, and the match says so
+    (``tie``): that value, how many key values of those rows it did not take,
+    and the first of them; with ``rows``, how many of those rows and their
+    positions. A cut that falls between two values says nothing more."""
+    import pandas as pd
+
+    from utk_curio.sandbox.reads import matches
+
+    art_id = _stored(pd.DataFrame({"building_id": [11, 36, 22, 78, 36, 64],
+                                   "height_m": [200.0, 140.8, 90.0, 140.8, 140.8, 140.8]}))
+    top = {"column": "height_m", "n": 2, "order": "largest"}
+
+    status, body = _match(art_id, {"field": "building_id", "top": top})
+    assert status == 200, body
+    # 36 ties past the cut too, and was taken: it is no value left out.
+    assert body == {"field": "building_id", "values": [11, 36], "rows": 2,
+                    "tie": {"at": 140.8, "count": 2, "values": [78, 64], "exact": True}}
+    status, body = _match(art_id, {"top": top, "rows": 50})
+    assert status == 200, body
+    assert (body["count"], [row["row"] for row in body["rows"]]) == (2, [0, 1])
+    assert body["tie"] == {"at": 140.8, "count": 3, "positions": [3, 4, 5]}
+
+    status, body = _match(art_id, {"field": "building_id", "top": {**top, "n": 1}})
+    assert (status, body) == (200, {"field": "building_id", "values": [11], "rows": 1})
+    status, body = _match(art_id, {"top": {**top, "n": 5}, "rows": 50})
+    assert (status, body["count"]) == (200, 5) and "tie" not in body
+
+    level = _stored(pd.DataFrame({"building_id": list(range(30)), "height_m": [100.0] * 30}))
+    status, body = _match(level, {"field": "building_id", "top": {"column": "height_m", "n": 3}})
+    assert (status, body["values"]) == (200, [0, 1, 2])
+    assert body["tie"] == {"at": 100.0, "count": 27, "values": list(range(3, 3 + matches.TIED_NAMED)), "exact": True}
+    status, body = _match(level, {"top": {"column": "height_m", "n": 3}, "rows": 50})
+    assert body["tie"] == {"at": 100.0, "count": 27, "positions": list(range(3, 3 + matches.TIED_NAMED))}
+
+
+def test_a_tie_reads_alike_for_the_smallest_with_rows_of_no_value_in_it_and_a_top_past_them(here):
+    """The smallest's tie reads as the largest's. A row with no key past the
+    cut is a row of the tie but no key value of it, and a row with no value
+    is never ranked, so a top of more rows than hold a value takes them all
+    and says no tie."""
+    import pandas as pd
+
+    art_id = _stored(pd.DataFrame({"building_id": pd.array([11, 36, None, 78, 64, 90], dtype="Int64"),
+                                   "height_m": [140.8, 90.0, 90.0, None, 90.0, 300.0]}))
+    smallest = {"column": "height_m", "n": 1, "order": "smallest"}
+
+    status, body = _match(art_id, {"field": "building_id", "top": smallest})
+    assert status == 200, body
+    assert body == {"field": "building_id", "values": [36], "rows": 1,
+                    "tie": {"at": 90.0, "count": 1, "values": [64], "exact": True}}
+    status, body = _match(art_id, {"field": "building_id", "where": {"column": "height_m", "op": "<=", "value": 90.0}})
+    assert (status, body["values"]) == (200, [36, 64])
+    status, body = _match(art_id, {"top": smallest, "rows": 50})
+    assert (status, body["count"], body["tie"]) == (200, 1, {"at": 90.0, "count": 2, "positions": [2, 4]}), body
+
+    status, body = _match(art_id, {"field": "building_id", "top": {"column": "height_m", "n": 6}})
+    assert (status, body) == (200, {"field": "building_id", "values": [90, 11, 36, 64], "rows": 4})
+    status, body = _match(art_id, {"top": {"column": "height_m", "n": 6}, "rows": 50})
+    assert (status, body["count"]) == (200, 5) and "tie" not in body, body
+
+
+#: A read of a top by a time with a time zone, in a process of its own with
+#: pytz unimportable, printing each answer, or the refusal, as JSON.
+_TIMES_WITH_A_ZONE = """
+import json, sys, tempfile
+sys.modules["pytz"] = None
+try:
+    import pytz  # noqa: F401
+except ImportError:
+    pass
+else:
+    raise SystemExit("pytz imported")
+import pandas as pd
+from utk_curio.sandbox.reads import matches
+
+seen = pd.to_datetime(["2024-05-01 12:00:00", "2024-05-03 09:30:00", "2024-05-02 08:00:00",
+                       "2024-05-03 09:30:00", None], utc=True)
+frame = pd.DataFrame({"building_id": [11, 36, 22, 78, 64], "seen": seen})
+asked = [
+    {"field": "building_id", "top": {"column": "seen", "n": 1}},
+    {"top": {"column": "seen", "n": 1}, "rows": 50},
+    {"field": "building_id", "top": {"column": "seen", "n": 1, "order": "smallest"}},
+    {"field": "building_id", "top": {"column": "seen", "n": 5}},
+    {"field": "building_id", "where": {"column": "seen", "op": ">=", "value": "2024-05-03 09:30:00+00:00"}},
+]
+answers = []
+with tempfile.TemporaryDirectory() as folder:
+    for match in asked:
+        try:
+            answers.append(matches.matched(frame, match, folder))
+        except Exception as exc:
+            answers.append({"refused": f"{type(exc).__name__}: {exc}"})
+print(json.dumps(answers))
+"""
+
+
+def test_a_top_by_a_time_with_a_time_zone_is_read_with_no_pytz():
+    """A time with a time zone is ranked, and the tie at its cut told, with
+    no module DuckDB needs to hand such a time to Python (pytz, which nothing
+    Curio installs brings): the tie's value is its row's cell, as a row's
+    answer reads it, and a ``where`` on it takes the top and the tie. The
+    read runs in a process of its own, since DuckDB keeps a module it
+    imported once for the rest of its process."""
+    import os
+    import subprocess
+    import sys
+
+    import utk_curio
+
+    env = dict(os.environ)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(utk_curio.__file__)))
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (root, env.get("PYTHONPATH")) if p)
+    result = subprocess.run([sys.executable, "-c", _TIMES_WITH_A_ZONE], env=env, capture_output=True, text=True,
+                            timeout=120)
+    assert result.returncode == 0, result.stderr[-3000:]
+    keys, rows, smallest, past, where = json.loads(result.stdout.strip().splitlines()[-1])
+
+    at = "2024-05-03 09:30:00+00:00"
+    assert keys == {"field": "building_id", "values": [36], "rows": 1,
+                    "tie": {"at": at, "count": 1, "values": [78], "exact": True}}
+    assert (rows.get("count"), rows.get("tie")) == (1, {"at": at, "count": 1, "positions": [3]}), rows
+    assert rows["rows"][0]["cells"]["seen"] == at
+    assert smallest == {"field": "building_id", "values": [11], "rows": 1}
+    # The row with no time is left out: a top of all five ranks four.
+    assert past == {"field": "building_id", "values": [36, 78, 22, 11], "rows": 4}
+    assert where == {"field": "building_id", "values": [36, 78], "rows": 2}
+
+
+def test_a_tie_says_whether_a_where_on_its_value_takes_exactly_the_top_and_the_tie(here):
+    """``exact`` says whether a ``where`` on the tie's value, ``>=`` for the
+    largest and ``<=`` for the smallest, holds the rows of the top and of
+    the tie and no other, and a selection can hold each of their key values.
+    A time to the microsecond and a text of 256 characters do. A number that
+    is not finite, which no ``where`` compares, does not; nor does a time
+    past its microseconds, which a ``where`` reads to the microsecond, when
+    that leaves the tie out or takes a row past it; nor a text cut past 256
+    characters; nor a tie of a key value longer than a selection holds,
+    which the tie does not name."""
+    import numpy as np
+    import pandas as pd
+
+    from utk_curio.sandbox.reads import matches
+
+    def tie(frame, column, order="largest"):
+        status, body = _match(_stored(frame), {"field": "k", "top": {"column": column, "n": 1, "order": order}})
+        assert status == 200, body
+        return body.get("tie")
+
+    def times(*texts):
+        return pd.to_datetime(list(texts), format="ISO8601")
+
+    ns = "2024-05-01 12:00:00.123456789"
+    us = "2024-05-01 12:00:00.123456"
+    assert tie(pd.DataFrame({"k": [1, 2, 3], "t": times(us, us, "2024-01-01")}), "t") == {
+        "at": us, "count": 1, "values": [2], "exact": True}
+    assert tie(pd.DataFrame({"k": [1, 2, 3], "s": ["z" * 256, "z" * 256, "a"]}), "s") == {
+        "at": "z" * 256, "count": 1, "values": [2], "exact": True}
+
+    assert tie(pd.DataFrame({"k": [1, 2, 3], "h": [np.inf, np.inf, 1.0]}), "h") == {
+        "at": "inf", "count": 1, "values": [2], "exact": False}
+    assert tie(pd.DataFrame({"k": [1, 2, 3], "t": times(ns, ns, "2024-09-01")}), "t", "smallest") == {
+        "at": ns, "count": 1, "values": [2], "exact": False}
+    # A row 788 nanoseconds earlier, which a where to the microsecond takes too.
+    assert tie(pd.DataFrame({"k": [1, 2, 3, 4], "t": times(ns, ns, "2024-05-01 12:00:00.123456001", "2024-01-01")}),
+               "t") == {"at": ns, "count": 1, "values": [2], "exact": False}
+    cut = tie(pd.DataFrame({"k": [1, 2, 3], "s": ["z" * 300, "z" * 300, "a"]}), "s")
+    assert cut == {"at": "z" * matches.MAX_CELL_CHARS + matches.CUT, "count": 1, "values": [2], "exact": False}
+    assert tie(pd.DataFrame({"k": ["a", "b" * 300, "c"], "h": [5.0, 5.0, 5.0]}), "h") == {
+        "at": 5.0, "count": 2, "values": ["c"], "exact": False}
+
+
+def test_a_ties_key_values_are_counted_to_one_past_ten_thousand_and_its_rows_all(here):
+    """A tie's key values are read a part at a time until more than 10,000
+    are found, so its count stops at 10,001, more than a selection holds,
+    and the read holds no more of them; its rows are counted whole."""
+    import pandas as pd
+
+    from utk_curio.sandbox.reads import matches
+
+    art_id = _stored(pd.DataFrame({"k": range(10_050), "h": [250.0] * 10_050}))
+    top = {"column": "h", "n": 20}
+
+    status, body = _match(art_id, {"field": "k", "top": top})
+    assert (status, body["values"]) == (200, list(range(20))), body
+    assert body["tie"] == {"at": 250.0, "count": matches.MOST + 1, "values": list(range(20, 20 + matches.TIED_NAMED)),
+                           "exact": True}
+    status, body = _match(art_id, {"top": top, "rows": 50})
+    assert (status, body["tie"]["count"]) == (200, 10_030)
 
 
 def test_values_gives_those_the_key_column_holds_and_those_it_does_not(here):

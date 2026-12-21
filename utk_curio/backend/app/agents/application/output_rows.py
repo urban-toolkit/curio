@@ -296,7 +296,9 @@ def _asked(way: str, match: dict) -> dict:
 def _rows(source: Source, match: dict, keys) -> dict:
     """The rows *match* names of *source*'s table (``output_reads.output_rows``),
     each cell and column name holding none of *keys* as a summary keeps them
-    (``upstream_schema._kept``), as many as fit :data:`MAX_ROWS_CHARS`."""
+    (``upstream_schema._kept``), as many as fit :data:`MAX_ROWS_CHARS`; for
+    a ``top`` whose cut falls in a tie, the value the rows past it hold too,
+    how many they are and their first positions (``tie``, ``matches.py``)."""
     from utk_curio.backend.app.projects import output_reads
 
     try:
@@ -327,6 +329,10 @@ def _rows(source: Source, match: dict, keys) -> dict:
             found[name] = answer[name]
     if isinstance(answer.get("missing"), list):
         found["missing"] = [upstream_schema._kept(value, keys) for value in answer["missing"]]
+    tie = answer.get("tie")
+    if isinstance(tie, dict) and isinstance(tie.get("count"), int):
+        found["tie"] = {"at": upstream_schema._kept(tie.get("at"), keys), "count": tie["count"],
+                        "positions": [at for at in tie.get("positions") or [] if isinstance(at, int)]}
     return found
 
 
