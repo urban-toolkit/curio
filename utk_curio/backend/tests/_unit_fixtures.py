@@ -20,6 +20,8 @@ with the shared accessors.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import pytest
 
 from utk_curio.backend.app import create_app
@@ -57,6 +59,25 @@ def app(tmp_curio):
         yield application
         _db.session.remove()
         _db.drop_all()
+
+
+@contextmanager
+def app_on_a_file(path):
+    """The app on the SQLite file *path*, with its tables, while the block
+    runs: each thread gets a database connection of its own, as on a server.
+    The in-memory ``app`` hands every thread the same connection, which
+    CPython's sqlite3 lets no two threads use at once, so a test module whose
+    threads use the database together defines its ``app`` with this."""
+    class FileTestConfig(TestConfig):
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{path}"
+
+    application = create_app(FileTestConfig)
+    with application.app_context():
+        _db.create_all()
+        yield application
+        _db.session.remove()
+        _db.drop_all()
+        _db.engine.dispose()
 
 
 @pytest.fixture()

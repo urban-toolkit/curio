@@ -34,6 +34,10 @@ made. A call made under a bound that answered closes the HTTP client it was
 sent with as it returns, as an ended call does. Each wait is bounded
 (``BOUND_S``), and every hold is let go as its test ends, so a checkout
 whose calls do not end fails at its bound and leaves nothing waiting.
+
+The app runs on a SQLite file, as on a server, ``flow``'s and the one the
+Solve, build and Finder tests take alike, so a Stop's request and the job it
+ends each use a database connection of their own.
 """
 
 from __future__ import annotations
@@ -100,6 +104,18 @@ OWN, DELEGATE = "its own call", "a delegate's call"
 #: The native-tools trial as Curio asks it, read as the module is imported,
 #: before the suite's conftest puts its stand-in in its place for each test.
 REAL_TRIAL = providers.probe_native_tools
+
+
+@pytest.fixture()
+def app(tmp_curio, tmp_path):
+    """The app the Solve, build and Finder tests take, on a SQLite file
+    (``_unit_fixtures.app_on_a_file``), as ``flow``'s is, so each thread gets
+    a connection of its own, as on a server. The in-memory engine the other
+    agent tests use hands every thread the same connection."""
+    from utk_curio.backend.tests._unit_fixtures import app_on_a_file
+
+    with app_on_a_file(tmp_path / "stop-and-clock.db") as application:
+        yield application
 
 
 @pytest.fixture()
