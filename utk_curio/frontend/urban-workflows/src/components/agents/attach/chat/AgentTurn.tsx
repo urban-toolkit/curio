@@ -435,6 +435,9 @@ export const AgentTurn: React.FC<{
             <AgentRunStatusLine display={shownMeta} tintClassName={tint} />
           </div>
         ) : null}
+        {/* A turn stopped while its builders' check ran a node: nothing the
+            run made is kept, and the node's code stays as written. */}
+        {t.execution?.stoppedNote ? <div className={styles.turnNote}>{t.execution.stoppedNote}</div> : null}
         {/* With Show run details, what the reply's run used, on one line
             (board S02-details): the skills it held or loaded, each saying on
             hover how the run came to hold it; its time and tokens; and the

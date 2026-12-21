@@ -50,7 +50,8 @@ from utk_curio.backend.app.common.job_registry import Bound, Job, JobRefused, Jo
 log = logging.getLogger(__name__)
 
 #: The kind of an agent's try of other values (``dataflow.try``), which holds
-#: a place among its asker's jobs while it runs (:func:`holding_a_try`).
+#: a place among its asker's jobs while it runs (:func:`a_try_place`,
+#: :func:`run_a_try`).
 TRY = "try"
 JOB_KINDS = ("solve-batch", "solve-node", TRY)
 
@@ -602,27 +603,72 @@ def release_job(job: Job) -> None:
     _REGISTRY.release(job)
 
 
-@contextmanager
-def holding_a_try(user_key: str, project_id: str, attachment_id: str):
+def a_try_place(user_key: str, project_id: str, attachment_id: str) -> Job:
     """A place among the background jobs of the person *user_key* for an
     agent's try of other values on the dataflow *project_id*
-    (``dataflow.try``), held while the block runs and given back as it ends,
-    whatever ends it: a try counts as a Solve does (:func:`_bounds`), under
-    a key of its own, so no attachment's job holds it and it holds none.
+    (``dataflow.try``), the builders' check's run of a node among them: a try
+    counts as a Solve does (:func:`_bounds`). Each try has a key of its own,
+    its attachment's with its job's id, so no other job holds it back,
+    another try of the same chat among them, and it holds back none: a try
+    whose turn was stopped while its step runs on holds only its own place.
     Refused as a job's start is (:class:`JobRefused`): in a process that
     does not own the dataflow, while a reset of the test rig holds it, and
-    when a bound it counts in is full, the block not run. A reset that
-    takes the try back (:func:`take_back_unstarted`) frees its place at once."""
+    when a bound it counts in is full. The try runs on a thread of its own
+    (:func:`run_a_try`), or where it is asked for when its turn is stopping
+    already, and gives the place back as it ends, its key with it
+    (:func:`try_place_back`). A reset that takes the try back before its
+    thread started (:func:`take_back_unstarted`) frees its place at once."""
     owner_guard.refuse(project_id, what="an agent's try")
     _refused_while_a_reset_holds()
+    job_id = f"{TRY}-{uuid.uuid4().hex}"
     job = _REGISTRY.register(
-        user_key=user_key, project_id=project_id, key=f"{_key(project_id, attachment_id)}#{TRY}",
-        kind=TRY, job_id=f"{TRY}-{uuid.uuid4().hex}",
+        user_key=user_key, project_id=project_id, key=f"{_key(project_id, attachment_id)}#{job_id}",
+        kind=TRY, job_id=job_id,
     )
     _refused_once_a_reset_began(job)
+    return job
+
+
+@contextmanager
+def holding_a_try(user_key: str, project_id: str, attachment_id: str):
+    """A place for a try (:func:`a_try_place`), held while the block runs
+    and given back as it ends, whatever ends it; refused, the block not run."""
+    job = a_try_place(user_key, project_id, attachment_id)
     try:
         yield job
     finally:
+        try_place_back(job)
+
+
+def run_a_try(job: Job, work: Callable[[], None]) -> threading.Thread:
+    """Run *work*, a try that holds the place *job* (:func:`a_try_place`),
+    on a daemon thread of its own, which starts under :data:`_STARTS` as a
+    job's does (:func:`_driven`): a reset of the test rig that lists the
+    jobs then waits for it (``job.thread``), and one that holds starts
+    refuses it, *work* not run, its place given back (:class:`JobRefused`,
+    503). *work* gives the place back as it ends (:func:`try_place_back`),
+    on that thread: a try a turn stops waiting for keeps its place until its
+    step ends."""
+    thread = threading.Thread(target=work, name=f"curio-{job.job_id}", daemon=True)
+    with _STARTS:
+        if job.live and not _held():
+            job.thread = thread
+            try:
+                thread.start()
+            except BaseException:
+                # No thread runs *work*: its place goes back here.
+                job.thread = None
+                try_place_back(job)
+                raise
+            return thread
+    try_place_back(job)
+    raise JobRefused(RESET_REFUSAL, 503)
+
+
+def try_place_back(job: Job) -> None:
+    """Give back the place a try holds (:func:`a_try_place`), once: a place
+    a reset of the test rig took back already is not given back again."""
+    if job.live:
         _REGISTRY.release(job)
 
 

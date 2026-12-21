@@ -10,6 +10,7 @@ import {
   declaresCapability,
   NODE_BUILD_CAPABILITY,
   ORCHESTRATE_CAPABILITY,
+  runningDisplay,
   turnStatusDisplay,
   type AgentAttachment,
   type AgentChangePart,
@@ -276,7 +277,7 @@ export function turnMetaFor(
   const { turns, runStatus, runInFlight } = ctx;
   const isLast = i === turns.length - 1;
   if (runInFlight && isLast && t.role === "agent" && !t.error && runStatus)
-    return { kind: "running", startedAt: runStatus.startedAt };
+    return runningDisplay(runStatus);
   const derived = turnStatusDisplay(t);
   if (derived) {
     // The just-failed reply's elapsed-at-failure lives on the run record

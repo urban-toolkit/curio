@@ -16,6 +16,7 @@ import type {
   AgentTurnWriter,
   AgentUsage,
 } from "../../services/agents/types";
+import { formatDuration } from "../../services/agents/agentRunStatus";
 
 /** The room's event that carries an ask's events to the tabs that edit the
  * dataflow, each in an `AgentTurnEnvelope`. */
@@ -142,23 +143,60 @@ export function toolCallOf(payload: Record<string, unknown>): AgentToolCall {
 /** Transient system lines (dev/41 tools; dev/48 delegates; dev/54 plan
  * revisions): live during the run, gone on finalize; the durable record is
  * the execution. dev/72: the delegate event names the delegate. A tool that
- * did not succeed shows its reason, the line the reply keeps (#447). */
+ * did not succeed shows its reason, the line the reply keeps (#447). A
+ * hand-off names the agent it asks in words (`agentAsNamed`), and a builder's
+ * check the node it runs once before the agent reads its code
+ * (`checkRunLine`). */
 export function toolActivityLine(name: string, payload: Record<string, unknown>): string | null {
   const tool = typeof payload.tool === "string" ? payload.tool : "";
   const capability = typeof payload.capability === "string" ? payload.capability : "";
   const coord = typeof payload.coord === "string" ? payload.coord : "";
   const reason = typeof payload.reason === "string" && payload.reason ? payload.reason : null;
+  const agent = typeof payload.name === "string" && payload.name ? payload.name : null;
+  const checkOf = typeof payload.checkOf === "string" && payload.checkOf ? payload.checkOf : null;
   return name === "tool_requested"
     ? `${tool} …`
     : name === "tool_result"
       ? `${tool} · ${reason ?? payload.status ?? ""}`
-      : name === "delegate_requested"
-        ? `delegating ${capability} …`
-        : name === "delegate_result"
-          ? `${(typeof payload.name === "string" && payload.name) || coord || capability} · ${payload.status ?? ""}`
-          : name === "plan_revision"
-            ? `revising the plan (attempt ${payload.attempt ?? "?"}) …`
-            : null;
+      : name === "delegate_started"
+        ? agent
+          ? checkOf
+            ? `Asking ${agentAsNamed(agent, payload)} to check ${checkOf}'s code …`
+            : `Asking ${agentAsNamed(agent, payload)} …`
+          : null
+        : name === "check_run_started" || name === "check_run_ended"
+          ? checkRunLine(name, payload)
+          : name === "delegate_result"
+            ? `${agent || coord || capability} · ${payload.status ?? ""}`
+            : name === "plan_revision"
+              ? `revising the plan (attempt ${payload.attempt ?? "?"}) …`
+              : null;
+}
+
+/** *agent*, the name of the agent a hand-off asks, as its lines say it: an
+ * agent Curio ships (the event's `shipped`) with "the", as "the Evaluator",
+ * or "The" at the start of a sentence (*starts*), and an agent of the
+ * account's own by its name alone, as "Ana's cleaner". */
+function agentAsNamed(agent: string, payload: Record<string, unknown>, starts = false): string {
+  return payload.shipped === true ? `${starts ? "The" : "the"} ${agent}` : agent;
+}
+
+/** A builder's check that runs its node once, as its line says it: the run
+ * that starts, keeping nothing it makes, then how it ended and what the agent
+ * reads next. A run its turn's Stop ended says nothing here: the turn ends. */
+function checkRunLine(name: string, payload: Record<string, unknown>): string | null {
+  const agent = typeof payload.name === "string" && payload.name ? payload.name : null;
+  const node = typeof payload.nodeTitle === "string" && payload.nodeTitle ? payload.nodeTitle : null;
+  if (!agent || !node) return null;
+  if (name === "check_run_started")
+    return `Running ${node} once for ${agentAsNamed(agent, payload)}'s check. Nothing it makes is kept.`;
+  const took = formatDuration(typeof payload.durationMs === "number" ? payload.durationMs : 0);
+  const checker = agentAsNamed(agent, payload, true);
+  return payload.outcome === "ran"
+    ? `${node} ran in ${took}. ${checker} checks what it made, then its code …`
+    : payload.outcome === "failed"
+      ? `${node}'s run failed after ${took}. ${checker} reads the error, then checks its code …`
+      : null;
 }
 
 /** The usage an event carries, when it is a `usage` event's. */
