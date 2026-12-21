@@ -1,5 +1,6 @@
 from flask import request, abort, jsonify, Response
 from functools import wraps
+import re
 import sys
 from utk_curio.common import open_files
 from utk_curio.sandbox import metrics, run_place
@@ -1480,14 +1481,22 @@ def get_output_file():
     )
 
 
-def _reply_when_run(route, node_type, run):
+def _reply_when_run(route, node_type, run, key=None):
     """Answer a node run at once and keep the connection busy while it waits
     for its place (#889, ``sandbox/run_place.py``). The run holds the DuckDB
-    connection itself, as ``holds_duckdb`` would: the route returns first."""
+    connection itself, as ``holds_duckdb`` would: the route returns first.
+    *key*, when its request names one, is what ``/stop`` ends it by."""
     return Response(
-        run_place.reply_when_run(run, _json_body, route=route, node_type=str(node_type)),
+        run_place.reply_when_run(run, _json_body, route=route, node_type=str(node_type), key=key),
         mimetype='application/json',
     )
+
+
+def _stop_key(value):
+    """*value* when it is a key a run can be stopped by, as the backend makes
+    one (``execution/run_stop.py``): 32 lowercase hexadecimal digits. None for
+    any other value."""
+    return value if isinstance(value, str) and re.fullmatch(r'[0-9a-f]{32}', value) else None
 
 
 def _json_body(result):
@@ -1601,6 +1610,8 @@ def exec():
     # backend like dataset_paths. Read so when the store has no row for them
     # that this session may read.
     saved_paths = shape_saved_paths(request.json.get('saved_paths'))
+    # The key /stop ends the run by, for a run that can be stopped.
+    stop_key = _stop_key(request.json.get('stop_key'))
     launch_dir = os.environ.get('CURIO_LAUNCH_CWD', os.getcwd())
 
     print(f"[sandbox /exec] received  node={node_type}", file=sys.__stderr__, flush=True)
@@ -1645,7 +1656,7 @@ def exec():
             **({"model_weights": model_weights} if model_weights else {}),
         )
 
-    return _reply_when_run('/exec', node_type, run)
+    return _reply_when_run('/exec', node_type, run, key=stop_key)
 
 @app.route('/execJs', methods=['POST'])
 @require_sandbox_token
@@ -1678,6 +1689,8 @@ def exec_js():
     # And a hosted guest's run, as /exec takes it: Node runs as the hosted
     # guests' own system account, and its input is read for it.
     visitor = _hosted_guests_run(user_key)
+    # The key /stop ends the run by, as /exec takes it.
+    stop_key = _stop_key(request.json.get('stop_key'))
     launch_dir = os.environ.get('CURIO_LAUNCH_CWD', os.getcwd())
 
     print(f"[sandbox /execJs] received  node={node_type}", file=sys.__stderr__, flush=True)
@@ -1696,7 +1709,24 @@ def exec_js():
             user_key=user_key, library_keys=library_keys, visitor=visitor,
         )
 
-    return _reply_when_run('/execJs', node_type, run)
+    return _reply_when_run('/execJs', node_type, run, key=stop_key)
+
+
+@app.route('/stop', methods=['POST'])
+@require_sandbox_token
+def stop_the_runs():
+    """End every run the backend sent under one key, the ``stop_key`` of its
+    ``/exec`` or ``/execJs`` request: body ``{key}``.
+
+    Answers ``{"stopped": <count>}``, how many runs this call stopped, at
+    once: each run's own reply says when it has ended (``run_place.stop``). A
+    key no run goes under stops none, now, and a run that comes under it after
+    this never starts its code. Anything that is no key is refused, 400."""
+    body = request.get_json(silent=True)
+    key = _stop_key(body.get('key')) if isinstance(body, dict) else None
+    if key is None:
+        return jsonify({'error': 'bad-key', 'message': 'a stop names the key of its runs'}), 400
+    return jsonify({'stopped': run_place.stop(key)})
 
 
 def _hosted_guests_run(user_key) -> bool:
