@@ -1,7 +1,7 @@
 {
   "sha256": {
     "README.md": "4952c43f2c685f21606ff34c4367c99d25b6e7e5f720407ff5ddb0b711576656",
-    "manifest.json": "d25fddb5c97bc893495306d8a2d435113f97349413a68741ba1a8b471dcc556f",
+    "manifest.json": "8086d3a43e575d4101a07c6ce59cd71535dddb9dce52b19d2eb565bb5fa7c1ae",
     "skills/tile2net/SKILL.md": "3eade7358eec6b760c6000c6a09cf56a7c49e076c2438e5f0bdcb209f64d3b70",
     "skills/tile2net/evals/evals.json": "ecf747dea9765a6706024dad55dea7abcb8d505fe6553c021a620c95017c70b8",
     "skills/tile2net/evals/files/west-loop.json": "582d8ec4ba3be12161047ddd25c111b2a3241302de7a38ab5556741864804f3e",
