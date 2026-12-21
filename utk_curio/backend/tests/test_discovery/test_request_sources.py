@@ -18,11 +18,13 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 
 from utk_curio.backend.app.common.user_storage import users_base
+from utk_curio.backend.app.discovery.application import jobs as job_store
 from utk_curio.backend.app.discovery.domain import manifest as M
 from utk_curio.backend.app.discovery.domain import parameters as P
 from utk_curio.backend.app.discovery.domain import request_form
 from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge, ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import ManifestError, load_source_manifest
+from utk_curio.backend.app.discovery.infrastructure import ratelimit
 from utk_curio.backend.app.discovery.infrastructure import transport as T
 from utk_curio.backend.app.discovery.providers import build_service
 from utk_curio.backend.app.discovery.providers import request as R
@@ -43,6 +45,12 @@ LOOP_URL = (
 OVER_ITS_LIMIT = (
     b'{"error":{"code":400,"extendedCode":-2147024809,"message":"Invalid or missing input parameters.",'
     b'"details":["The requested image exceeds the size limit."]}}'
+)
+#: What Cook County's source says of WEST_LOOP at its default 0.3 m a pixel.
+TOO_LARGE = (
+    "At 0.3 m a pixel, Cook County Aerial Imagery 2025 takes a box of at most 4.50 km west to east "
+    "and 1.23 km south to north (15,000 by 4,100 pixels); this box is 4.98 km by 3.33 km "
+    "(16,600 by 11,107 pixels). Draw a smaller box or choose a larger pixel size."
 )
 
 AREA = {"id": "area", "type": "area", "label": "Area", "required": True, "accepts": ["box"]}
@@ -199,11 +207,7 @@ class TestCookCountysRequest:
         wire = Wire()
         with pytest.raises(P.ParameterError) as caught:
             load_cook(wire, out, area=WEST_LOOP)
-        assert str(caught.value) == (
-            "At 0.3 m a pixel, Cook County Aerial Imagery 2025 takes a box of at most 4.50 km west to east "
-            "and 1.23 km south to north (15,000 by 4,100 pixels); this box is 4.98 km by 3.33 km "
-            "(16,600 by 11,107 pixels). Draw a smaller box or choose a larger pixel size."
-        )
+        assert str(caught.value) == TOO_LARGE
         assert wire.asked == [] and list(out.iterdir()) == []
 
     def test_the_same_box_at_a_larger_pixel_size_is_asked(self, out, tiny_tif):
@@ -507,6 +511,26 @@ def left_behind() -> list[str]:
     return [str(path) for path in users_base().rglob("*") if path.name.startswith("svc") or path.name.endswith(".part")]
 
 
+def spent(monkeypatch) -> list[str]:
+    """What adds take, in the order they take it: a download slot and a job
+    as one starts, and a token of the source's rate limit as its job asks."""
+    taken: list[str] = []
+
+    def counted(cls, name: str, what: str) -> None:
+        real = getattr(cls, name)
+
+        def take(self, *args, **kwargs):
+            taken.append(what)
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(cls, name, take)
+
+    counted(ratelimit.DownloadSlots, "acquire", "a download slot")
+    counted(job_store.JobStore, "create", "a job")
+    counted(ratelimit.RateLimiter, "check", "a token")
+    return taken
+
+
 class TestAnAdd:
     def test_the_photo_is_a_collection_of_one_raster(self, client, auth, live, monkeypatch, tiny_tif):
         asked = answer_with(monkeypatch, {LOOP_URL: tiny_tif})
@@ -542,10 +566,15 @@ class TestAnAdd:
         assert {item["id"] for item in catalog_items(client, auth)} == before
         assert left_behind() == []
 
-    def test_a_box_too_large_fails_the_add_unasked(self, client, auth, live, monkeypatch):
-        asked = answer_with(monkeypatch, {})
-        job = add(client, auth, WEST_LOOP)
-        assert job["status"] == "failed", job
-        assert "takes a box of at most 4.50 km west to east and 1.23 km south to north" in job["error"]
-        assert asked == []
-        assert left_behind() == []
+    def test_a_box_too_large_is_refused_before_a_job_a_slot_or_a_token(
+        self, client, auth, live, monkeypatch, tiny_tif,
+    ):
+        asked = answer_with(monkeypatch, {LOOP_URL: tiny_tif})
+        taken = spent(monkeypatch)
+        res = acquire(client, auth, SOURCE, "orthophotos", parameters={"area": WEST_LOOP})
+        assert res.status_code == 400, res.get_data(as_text=True)
+        assert res.get_json()["error"] == TOO_LARGE
+        assert (taken, asked, left_behind()) == ([], [], [])
+        # A box it takes spends each of them, so none was spent above.
+        assert add(client, auth, LOOP)["status"] == "completed"
+        assert (taken, asked) == (["a download slot", "a job", "a token"], [LOOP_URL])
