@@ -298,7 +298,9 @@ describe("agentsApi", () => {
     });
 
     it("routes a builders' check's run to onEvent, and a stopped turn's note to its result", async () => {
-      const check = { capability: "content.quality.evaluate", name: "Evaluator", nodeId: "grid", nodeTitle: "Grid" };
+      const check = {
+        capability: "content.quality.evaluate", name: "Evaluator", shipped: true, nodeId: "grid", nodeTitle: "Grid",
+      };
       const note =
         "Stopped while Grid ran for the check. Nothing the run makes is kept, and Grid's code stays as the builder wrote it.";
       const stopped = { by: { kind: "person", account: "3", name: "Ana" } };

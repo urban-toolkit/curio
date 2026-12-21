@@ -50,7 +50,8 @@ from utk_curio.backend.app.common.job_registry import Bound, Job, JobRefused, Jo
 log = logging.getLogger(__name__)
 
 #: The kind of an agent's try of other values (``dataflow.try``), which holds
-#: a place among its asker's jobs while it runs (:func:`holding_a_try`).
+#: a place among its asker's jobs while it runs (:func:`a_try_place`,
+#: :func:`run_a_try`).
 TRY = "try"
 JOB_KINDS = ("solve-batch", "solve-node", TRY)
 
@@ -606,19 +607,23 @@ def a_try_place(user_key: str, project_id: str, attachment_id: str) -> Job:
     """A place among the background jobs of the person *user_key* for an
     agent's try of other values on the dataflow *project_id*
     (``dataflow.try``), the builders' check's run of a node among them: a try
-    counts as a Solve does (:func:`_bounds`), under a key of its own, so no
-    attachment's job holds it and it holds none. Refused as a job's start is
-    (:class:`JobRefused`): in a process that does not own the dataflow, while
-    a reset of the test rig holds it, and when a bound it counts in is full.
-    The try runs here (:func:`holding_a_try`) or on a thread of its own
-    (:func:`run_a_try`), and gives the place back as it ends
+    counts as a Solve does (:func:`_bounds`). Each try has a key of its own,
+    its attachment's with its job's id, so no other job holds it back,
+    another try of the same chat among them, and it holds back none: a try
+    whose turn was stopped while its step runs on holds only its own place.
+    Refused as a job's start is (:class:`JobRefused`): in a process that
+    does not own the dataflow, while a reset of the test rig holds it, and
+    when a bound it counts in is full. The try runs on a thread of its own
+    (:func:`run_a_try`), or where it is asked for when its turn is stopping
+    already, and gives the place back as it ends, its key with it
     (:func:`try_place_back`). A reset that takes the try back before its
     thread started (:func:`take_back_unstarted`) frees its place at once."""
     owner_guard.refuse(project_id, what="an agent's try")
     _refused_while_a_reset_holds()
+    job_id = f"{TRY}-{uuid.uuid4().hex}"
     job = _REGISTRY.register(
-        user_key=user_key, project_id=project_id, key=f"{_key(project_id, attachment_id)}#{TRY}",
-        kind=TRY, job_id=f"{TRY}-{uuid.uuid4().hex}",
+        user_key=user_key, project_id=project_id, key=f"{_key(project_id, attachment_id)}#{job_id}",
+        kind=TRY, job_id=job_id,
     )
     _refused_once_a_reset_began(job)
     return job

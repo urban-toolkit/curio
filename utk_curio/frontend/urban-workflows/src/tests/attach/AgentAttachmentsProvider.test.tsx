@@ -985,7 +985,9 @@ describe("AgentAttachmentsProvider delegate activity lines (memo dev/48)", () =>
     const seen: string[][] = [];
     api.runAttachmentStream.mockImplementation(async (_p, _a, _m, onDelta, onEvent) => {
       onEvent?.("delegate_requested", { capability: "node.content.generate" });
-      onEvent?.("delegate_started", { capability: "node.content.generate", coord: "agent.curio.node-builder@1", name: "Node Builder" });
+      onEvent?.("delegate_started", {
+        capability: "node.content.generate", coord: "agent.curio.node-builder@1", name: "Node Builder", shipped: true,
+      });
       onEvent?.("delegate_result", { capability: "node.content.generate", coord: "agent.curio.node-builder@1", status: "ok", durationMs: 12 });
       onDelta("done");
       return { reply: "done", executionId: "e9", usage: null };
@@ -1029,12 +1031,14 @@ describe("AgentAttachmentsProvider delegate activity lines (memo dev/48)", () =>
       const opened = new Promise<void>((resolve) => { open = resolve; });
       return { open, opened };
     });
-    const check = { capability: "content.quality.evaluate", name: "Evaluator", nodeId: "grid", nodeTitle: "Grid" };
+    const check = {
+      capability: "content.quality.evaluate", name: "Evaluator", shipped: true, nodeId: "grid", nodeTitle: "Grid",
+    };
     api.runAttachmentStream.mockImplementation(async (_p, _a, _m, onDelta, onEvent) => {
       onEvent?.("delegate_requested", { capability: "content.quality.evaluate" });
       onEvent?.("delegate_started", {
         capability: "content.quality.evaluate", coord: "agent.curio.generated-content-evaluator@1",
-        name: "Evaluator", checkOf: "Grid",
+        name: "Evaluator", shipped: true, checkOf: "Grid",
       });
       onEvent?.("check_run_started", { ...check, startedAt: runStartedAt });
       await gates[0].opened;
@@ -1068,6 +1072,57 @@ describe("AgentAttachmentsProvider delegate activity lines (memo dev/48)", () =>
     expect(seen[seen.length - 1].checkRun).toBeNull();
     await act(async () => gates[1].open());
     expect(seen[seen.length - 1].lines).toEqual([]);
+  });
+
+  // An agent of the account's own, not one Curio ships, is named alone and
+  // never with "the": a hand-off to it, one that asks it to check a node, and
+  // that check's run.
+  it.each([
+    ["ran", "Grid ran in 58s. Ana's cleaner checks what it made, then its code …"],
+    ["failed", "Grid's run failed after 58s. Ana's cleaner reads the error, then checks its code …"],
+  ])("an agent of the account's own is named alone, in its hand-offs and its check whose node %s", async (
+    outcome, endedLine,
+  ) => {
+    const seen: string[][] = [];
+    let open: () => void = () => undefined;
+    const opened = new Promise<void>((resolve) => { open = resolve; });
+    const cleaner = { coord: "agent.ana.cleaner@1", name: "Ana's cleaner", shipped: false };
+    const check = {
+      capability: "content.quality.evaluate", name: "Ana's cleaner", shipped: false, nodeId: "grid", nodeTitle: "Grid",
+    };
+    api.runAttachmentStream.mockImplementation(async (_p, _a, _m, onDelta, onEvent) => {
+      onEvent?.("delegate_started", { capability: "node.content.generate", ...cleaner });
+      onEvent?.("delegate_result", { capability: "node.content.generate", ...cleaner, status: "ok" });
+      onEvent?.("delegate_started", { capability: "content.quality.evaluate", ...cleaner, checkOf: "Grid" });
+      onEvent?.("check_run_started", { ...check, startedAt: Math.floor(Date.now() / 1000) });
+      onEvent?.("check_run_ended", { ...check, outcome, durationMs: 58000 });
+      await opened;
+      onDelta("done");
+      return { reply: "done", executionId: "e-own-agent", usage: null };
+    });
+    const Probe: React.FC = () => {
+      const ctx = useAgentAttachmentsContext();
+      if (!ctx) return null;
+      seen.push(ctx.toolActivity["a1"] ?? []);
+      return <button onClick={() => void ctx.sendMessage("a1", "Clean Grid's rows, then check its code")}>send-own</button>;
+    };
+    render(
+      <AgentAttachmentsProvider>
+        <Probe />
+      </AgentAttachmentsProvider>,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByText("send-own"));
+    });
+    expect(seen[seen.length - 1]).toEqual([
+      "Asking Ana's cleaner …",
+      "Ana's cleaner · ok",
+      "Asking Ana's cleaner to check Grid's code …",
+      "Running Grid once for Ana's cleaner's check. Nothing it makes is kept.",
+      endedLine,
+    ]);
+    await act(async () => open());
+    expect(seen[seen.length - 1]).toEqual([]);
   });
 });
 

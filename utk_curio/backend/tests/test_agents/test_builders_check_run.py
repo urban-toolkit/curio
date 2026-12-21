@@ -239,10 +239,12 @@ def test_the_turn_says_the_check_runs_its_node_and_how_long_the_run_took(builder
         "delegate_requested", "delegate_started", "check_run_started", "check_run_ended", "delegate_result",
     ], told
     started, run_started, run_ended = told[1][1], told[2][1], told[3][1]
-    assert (started.get("name"), started.get("checkOf")) == ("Evaluator", "Grid"), started
-    assert (run_started.get("name"), run_started.get("nodeTitle")) == ("Evaluator", "Grid"), run_started
-    assert (run_ended.get("name"), run_ended.get("nodeTitle"), run_ended.get("outcome")) == (
-        "Evaluator", "Grid", outcome), run_ended
+    # Each names the Evaluator, which Curio ships, so its lines say "the".
+    assert (started.get("name"), started.get("shipped"), started.get("checkOf")) == ("Evaluator", True, "Grid"), started
+    assert (run_started.get("name"), run_started.get("shipped"), run_started.get("nodeTitle")) == (
+        "Evaluator", True, "Grid"), run_started
+    assert (run_ended.get("name"), run_ended.get("shipped"), run_ended.get("nodeTitle"), run_ended.get("outcome")) == (
+        "Evaluator", True, "Grid", outcome), run_ended
     [when] = ran_at
     assert run_started["startedAt"] <= when <= run_started["startedAt"] + run_ended["durationMs"] / 1000 + 0.01, (
         when, run_started, run_ended)
@@ -263,7 +265,7 @@ def test_a_check_that_runs_nothing_names_its_agent_and_node_and_says_nothing_of_
     told = _hand_off(_events(builder, _asked(builder)))
 
     started = dict(told).get("delegate_started") or {}
-    assert (started.get("name"), started.get("checkOf")) == ("Evaluator", "Grid"), told
+    assert (started.get("name"), started.get("shipped"), started.get("checkOf")) == ("Evaluator", True, "Grid"), told
     assert [name for name, _data in told] == ["delegate_requested", "delegate_started", "delegate_result"], told
     assert builder.sandbox.runs == []
 
@@ -345,29 +347,35 @@ def test_stop_or_the_clock_ends_the_turn_while_the_checks_run_goes_on_holding_it
 def test_a_chats_try_stopped_while_its_step_runs_ends_at_once_and_holds_its_place_until_the_step_ends(
         client, people, sandbox, shown):
     """bob's chat's try of Grid: the turn's Stop comes while Grid's step runs
-    in the sandbox. The try answers within BOUND_S that it was stopped and
-    nothing it made was read or kept, while the step goes on, holding its
-    place among bob's agent jobs. Once the step ends, its place is given back
-    and the try forgotten, and nothing of it is read."""
+    in the sandbox. The try answers within BOUND_S of the Stop that it was
+    stopped and nothing it made was read or kept, while the step goes on,
+    holding its place among bob's agent jobs. Once the step ends, its place
+    is given back and the try forgotten, and nothing of it is read."""
     nodes, edges = _street_trees()
     pid = _dataflow(client, people, nodes, edges)
     shown["load"] = "saved-load"
-    stop, go = threading.Event(), threading.Event()
+    stop, go, step_ended = threading.Event(), threading.Event(), threading.Event()
+    stopped_at = []
 
     def held(_node_id):
+        stopped_at.append(time.monotonic())
         stop.set()
         go.wait(HOLD_S)
+        step_ended.set()
 
     sandbox.during = held
-    began = time.monotonic()
     try:
         status, text = _try(people, pid, {"nodeIds": ["grid"]}, stopping=stop.is_set)
-        took = time.monotonic() - began
+        answered_at = time.monotonic()
+        step_ran_on = not step_ended.is_set()
         holding = _tries(people.bob_key)
         forgotten = list(sandbox.forgotten)
     finally:
         go.set()
+    [stopped] = stopped_at
+    took = answered_at - stopped
     assert took < BOUND_S, f"the try went on {took:.1f} s past its turn's Stop while Grid's step ran"
+    assert step_ran_on, "the try answered only once Grid's step had ended"
     assert holding, "the try gave its place back before its step ended"
     assert forgotten == [], "the try was forgotten before its step ended"
     assert (status, str(text)) == ("error", _message("dataflow-try.stopped-while-running"))
@@ -645,6 +653,11 @@ SEVERAL_LINES = (_PYTHONS_FRAMES + '  File "<string>", line 2, in userCode\n'
                  "ValueError: the period column holds values the Period widget does not offer:\n"
                  "  Week\n"
                  "  Fortnight\n")
+#: A Python node that wrote a row to stderr as it read it, then failed a
+#: bare ``assert``, whose error has no words: what its code wrote, then
+#: Python's traceback (``worker.execute_code``).
+WROTE_THEN_ASSERTED = ("Status: oak, 31 Elm Street\n" + _PYTHONS_FRAMES
+                       + '  File "<string>", line 4, in userCode\nAssertionError\n')
 
 
 def _binder_error(module: str) -> str:
@@ -670,16 +683,18 @@ def _binder_error(module: str) -> str:
                  id="duckdb-binder-named-duckdb-duckdb"),
     pytest.param(SEVERAL_LINES, "ValueError: the period column holds values the Period widget does not offer:",
                  id="python-message-of-several-lines"),
+    pytest.param(WROTE_THEN_ASSERTED, "AssertionError", id="python-error-of-no-words-under-a-written-row"),
 ])
 def test_an_editors_check_of_a_failed_step_holds_the_line_that_names_its_error(
         client, people, sandbox, shown, monkeypatch, printed, line):
     """I2: Grid fails, printing what the sandbox writes for a failed step:
     a JavaScript error with its stack, a JavaScript node Node could not
-    parse, a DuckDB binder error under Python's traceback, or a Python error
-    whose message runs over several lines. bob, an editor alice invited,
-    asks for the check, which runs Grid as him: it holds the line that
-    names Grid's error, never a frame of a stack, a caret line, a query's
-    line, Node's version or the message's later lines."""
+    parse, a DuckDB binder error under Python's traceback, a Python error
+    whose message runs over several lines, or one of no words under a row
+    its code wrote to stderr. bob, an editor alice invited, asks for the
+    check, which runs Grid as him: it holds the line that names Grid's
+    error, never a frame of a stack, a caret line, a query's line, Node's
+    version, the message's later lines or a line the code wrote."""
     ran = sandbox._run
 
     def printing(body, timeout):

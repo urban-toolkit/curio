@@ -49,10 +49,11 @@ record (``endedBy``, beside the model's replies, ``rounds``):
   (``providers.bounded``), the native-tools trial its preparation or a
   delegate's asks among them, which then keeps no answer, so the next turn
   asks again. So does a try it waits for (``dataflow_tries.TryRun``), the
-  builders' check's run of its node among them: the delegate is not asked,
-  the step that runs ends on its own, and nothing it makes is kept, which
-  the record says (``stoppedNote``, :meth:`AttachmentTurn._check_run`). Its
-  record names who stopped it (``stoppedBy``).
+  builders' check's run of its node among them: the step that runs ends on
+  its own and nothing it makes is kept, and, for the builders' check, the
+  delegate is not asked and the record says so (``stoppedNote``,
+  :meth:`AttachmentTurn._check_run`). Its record names who stopped it
+  (``stoppedBy``).
 - The clock (``policy.TURN_DEADLINE_S``, 15 minutes from the turn's start,
   its delegates' runs counted): the turn ends as at Stop, at its next step
   or within seconds of a call it waits for, with ``turn.ended-at-deadline``.
@@ -119,6 +120,7 @@ from contextlib import ExitStack
 
 from utk_curio.backend.app.agents.application.tool_rounds import _RunConversation
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import builtin
 from utk_curio.backend.app.agents.domain import content
 from utk_curio.backend.app.agents.domain import tool_names
 from utk_curio.backend.app.agents.domain.counts import count_label
@@ -1106,6 +1108,9 @@ class AttachmentTurn:
             )
         if resolution is not None:
             name = getattr(resolution.manifest, "name", None) if resolution.manifest else None
+            # Whether Curio ships the agent asked: its lines name it with
+            # "the", and an agent of the account's own by its name alone.
+            shipped = builtin.is_shipped(resolution.coord)
             # The builders' check, decided before anything runs: the node it
             # is about, and the run of that node it waits for.
             check = agents_builders_check.decided(
@@ -1113,10 +1118,10 @@ class AttachmentTurn:
                 agents_delegates._delegate_target_node_id(self.loop_ctx, req.get("inputs") or {}),
             ) if req["capability"] == agents_builders_check.CAPABILITY else None
             yield from self._emit("delegate_started", {
-                "capability": req["capability"], "coord": resolution.coord, "name": name,
+                "capability": req["capability"], "coord": resolution.coord, "name": name, "shipped": shipped,
                 **({"checkOf": check.title} if check is not None and check.title else {}),
             })
-            if check is not None and not (yield from self._check_run(check, name)):
+            if check is not None and not (yield from self._check_run(check, name, shipped)):
                 # Stop, or the clock, came first: the delegate is not asked,
                 # and nothing of the run is kept.
                 self.delegated = "stopped"
@@ -1152,11 +1157,12 @@ class AttachmentTurn:
         self._re_prompt(result, native_calls, req, status, text, result_msg=result_msg)
         return self._changed_by(req, status, text)
 
-    def _check_run(self, check, name):
+    def _check_run(self, check, name, shipped):
         """Run the node the builders' check *check* is about before the
         delegate *name* reads a word, and say so as it happens: its start,
         with the time it started, and its end, with how it ended and how
-        long it ran. A run that does not happen says nothing. Stop, or the
+        long it ran, each naming the delegate and whether Curio ships it
+        (*shipped*). A run that does not happen says nothing. Stop, or the
         clock, ends the wait at once (``dataflow_tries.TryRun``): the run
         ends on its own, and the turn's record says that nothing of it is
         kept (``stoppedNote``). Whether the turn goes on."""
@@ -1164,8 +1170,8 @@ class AttachmentTurn:
             return False
         if not check.start(self._stopping):
             return True
-        said = {"capability": agents_builders_check.CAPABILITY, "name": name, "nodeId": check.node_id,
-                "nodeTitle": check.title}
+        said = {"capability": agents_builders_check.CAPABILITY, "name": name, "shipped": shipped,
+                "nodeId": check.node_id, "nodeTitle": check.title}
         yield from self._emit("check_run_started", {**said, "startedAt": check.started_at})
         stopped = not check.wait(self._stopping)
         yield from self._emit("check_run_ended", {

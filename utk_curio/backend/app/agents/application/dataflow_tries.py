@@ -44,16 +44,19 @@ with no values, as the person who asked, on what its inputs show on that
 person's canvas, so no node above it runs, kept on no turn, the node's
 output read with each column's empty values counted as ``node.check``
 counts them. What only the asker may see of it, its output's first rows and
-all but the last line of what a failed step printed, comes to the check
-only when everyone in the dataflow may see the asker's own results
-(:func:`_rows_for_everyone`). A chart's or a map's spec is not run: the
-check is told what its inputs hand it.
+what a failed step printed, comes to the check whole only when everyone in
+the dataflow may see the asker's own results (:func:`_rows_for_everyone`);
+else the rows are left out, and of what the step printed the check holds
+only the line that names its error, which can quote a value the step read
+(:func:`_for_everyone`). A chart's or a map's spec is not run: the check is
+told what its inputs hand it.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from typing import Callable, Optional
@@ -828,9 +831,10 @@ def for_a_check(user_key: str, project_id: str, loop_ctx: dict, node_id: str, sp
     returned not yet started (:class:`TryRun`), its place among the asker's
     agent jobs taken as it starts; its answer is ``{"nodes": [its entry]}``,
     as a try answers it, each column of its output counted for its empty
-    values, its first rows and all but the last line of what a failed step
-    printed left out unless everyone in the dataflow may see them
-    (:func:`_rows_for_everyone`, :func:`_for_everyone`).
+    values. Unless everyone in the dataflow may see the asker's own results
+    (:func:`_rows_for_everyone`), its first rows are left out, and of what a
+    failed step printed it holds only the line that names its error
+    (:func:`_for_everyone`), which can quote a value the step read.
 
     Else ``{"notRun": why}``, in words written for the check: a chart, a map
     or a node only a browser runs, whose spec is not run, with ``inputs``,
@@ -961,14 +965,51 @@ def _rows_for_everyone(trial: _Trial, ref: Optional[dict], *, user_key: str, pro
 def _for_everyone(entries: list, keys: dict) -> None:
     """Take out of *entries*, a try's answer of the asker's own results,
     what not everyone in the dataflow may see: each output's first rows
-    (:func:`_without_rows`), and all but the last line of what a failed
-    step printed, that line cut as a failure's words are
-    (``job_registry.failure_text``), holding none of *keys*."""
+    (:func:`_without_rows`), and of what a failed step printed all but the
+    line that names its error (:func:`_error_line`), that line cut as a
+    failure's words are (``job_registry.failure_text``), holding none of
+    *keys*. That line is the error's own words, which can quote a value the
+    step read, as ``ValueError: could not convert string to float: '31 Elm
+    Street'`` quotes a cell of its input."""
     for entry in entries:
         _without_rows(entry.get("output"))
         if isinstance(entry.get("error"), str):
-            lines = [line.strip() for line in entry["error"].splitlines() if line.strip()]
-            entry["error"] = job_registry.failure_text(lines[-1] if lines else "", keys)
+            entry["error"] = job_registry.failure_text(_error_line(entry["error"]), keys)
+
+
+#: A line that names an error: the error's name, bare as ``TypeError`` or
+#: dotted as ``_duckdb.BinderException``, then a colon, a space and its words.
+_NAMES_AN_ERROR = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*: \S")
+#: A line that only points at a place in the line above it: carets, tildes
+#: and spaces, as Python, Node and DuckDB print under code or a query.
+_POINTS_AT = re.compile(r"[\^~ ]+")
+#: The line of a query a database's error quotes, as DuckDB's ``LINE 1:``.
+_QUOTES_A_QUERY = re.compile(r"LINE \d+:")
+#: The line Python's traceback starts with, under what the step's code
+#: wrote to stderr before it raised.
+_TRACEBACK = "Traceback (most recent call last):"
+
+
+def _error_line(printed: str) -> str:
+    """The line of *printed*, what a failed step printed, that names its
+    error: the last line that holds an error's name and its words, as
+    Python's ``ValueError: ...``, Node's ``TypeError: ...`` or DuckDB's
+    ``_duckdb.BinderException: ...``, stripped. A frame of Node's stack (a
+    line that starts ``at``), a line that only points at the line above it
+    and the line of a query an error quotes are never kept: with no line
+    that names an error, the last line of another kind is, else the last
+    line. Of a text that holds Python's traceback only the lines under its
+    last start are read, so a line the code wrote before it raised is never
+    kept, as when its error has no words (``AssertionError``). Empty only
+    when *printed* holds nothing but white space."""
+    lines = [line.strip() for line in printed.splitlines() if line.strip()]
+    starts = [number for number, line in enumerate(lines) if line == _TRACEBACK]
+    if starts and starts[-1] < len(lines) - 1:
+        lines = lines[starts[-1] + 1:]
+    kept = [line for line in lines
+            if not (line.startswith("at ") or _POINTS_AT.fullmatch(line) or _QUOTES_A_QUERY.match(line))]
+    named = [line for line in kept if _NAMES_AN_ERROR.match(line)]
+    return (named or kept or lines or [""])[-1]
 
 
 def _without_rows(output) -> None:
