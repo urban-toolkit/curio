@@ -2252,6 +2252,56 @@ describe("AgentChatPanel per-reply run status (memo dev/80)", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Stopped by Ana after 8s");
   });
 
+  // A builder's check runs its node before the Evaluator reads a word: the
+  // status names the node, and its clock counts the run's own time, not the
+  // turn's (95 s so far, 50 s of them the run's).
+  const checkRunning = () => {
+    const now = Date.now();
+    return { phase: "running" as const, startedAt: now - 95_000, checkRun: { title: "Grid", startedAt: now - 50_000 } };
+  };
+
+  it("while a check runs its node before the first delta, the pending row names the node and counts the run's time", () => {
+    renderPanel({ runStatus: checkRunning(), turns: [{ role: "user", text: "Check the code you wrote for Grid" }] });
+    expect(screen.getByRole("status")).toHaveTextContent("Running Grid for the check… · 0:50");
+  });
+
+  it("while a check runs its node, the streaming reply's line names the node and counts the run's time", () => {
+    renderPanel({
+      runStatus: checkRunning(),
+      turns: [
+        { role: "user", text: "Check the code you wrote for Grid" },
+        { role: "agent", text: "I will check it." },
+      ],
+    });
+    const statuses = screen.getAllByRole("status");
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0]).toHaveTextContent("Running Grid for the check… · 0:50");
+  });
+
+  it("a reply stopped while a check ran its node says so under who stopped it", () => {
+    const note =
+      "Stopped while Grid ran for the check. Nothing the run makes is kept, and Grid's code stays as the builder wrote it.";
+    renderPanel({
+      turns: [
+        { role: "user", text: "Check the code you wrote for Grid" },
+        {
+          role: "agent",
+          text: "",
+          execution: {
+            executionId: "e-stopped-check",
+            usage: null,
+            status: "stopped",
+            durationMs: 48000,
+            stoppedBy: { kind: "person", account: "7", name: "Ana" },
+            stoppedNote: note,
+          },
+        },
+      ],
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Stopped by Ana after 48s");
+    expect(screen.getByText(note)).toBeInTheDocument();
+  });
+
   it("the asks waiting their turn follow the transcript, each named by its writer, and its asker may withdraw their own", async () => {
     const onWithdrawAsk = jest.fn().mockResolvedValue(undefined);
     renderPanel({

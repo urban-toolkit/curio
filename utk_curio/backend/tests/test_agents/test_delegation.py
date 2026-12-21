@@ -771,6 +771,9 @@ class TestDelegateStreamEvents:
         )
         requested = next(p for k, p in events if k == "delegate_requested")
         assert requested["capability"] == "node.content.generate"
+        # The hand-off's line names the agent it asks by its manifest's name.
+        started = next(p for k, p in events if k == "delegate_started")
+        assert started.get("name") == "Node Builder" and "checkOf" not in started, started
         result = next(p for k, p in events if k == "delegate_result")
         assert result["coord"] == NB and result["status"] == "ok"
 

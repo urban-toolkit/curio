@@ -602,6 +602,25 @@ class TestCancel:
         assert finished["b"]["status"] == "cancelled"
         assert outcome(events)["status"] == "cancelled"
 
+    def test_a_stop_as_a_step_is_told_it_starts_runs_none_of_it(self):
+        """A Stop that comes as the run says a step starts, before the step
+        is handed to its executor, runs none of it: the step ends cancelled,
+        and nothing after it starts."""
+        from utk_curio.backend.app.execution.run_engine import plan_run, run_events
+
+        cancelled = threading.Event()
+        recorder = Recorder()
+        events = []
+        for kind, payload in run_events(plan_run(spec([node("a"), node("b")], [edge("a", "b")])), recorder,
+                                        cancelled=cancelled):
+            events.append((kind, payload))
+            if kind == "step_started":
+                cancelled.set()
+        finished = {p["nodeId"]: p for kind, p in events if kind == "step_finished"}
+        assert recorder.calls == {}
+        assert (finished["a"]["status"], finished["b"]["status"]) == ("cancelled", "cancelled")
+        assert outcome(events)["status"] == "cancelled"
+
 
 class TestStepTimes:
     """A step's start and end are stamped on the record clock

@@ -297,6 +297,30 @@ describe("agentsApi", () => {
       expect(seen[1][1]).toEqual(asked);
     });
 
+    it("routes a builders' check's run to onEvent, and a stopped turn's note to its result", async () => {
+      const check = { capability: "content.quality.evaluate", name: "Evaluator", nodeId: "grid", nodeTitle: "Grid" };
+      const note =
+        "Stopped while Grid ran for the check. Nothing the run makes is kept, and Grid's code stays as the builder wrote it.";
+      const stopped = { by: { kind: "person", account: "3", name: "Ana" } };
+      global.fetch = jest.fn().mockResolvedValue(
+        streamResponse([
+          `event: check_run_started\ndata: ${JSON.stringify({ ...check, startedAt: 1700000000 })}\n\n`,
+          `event: check_run_ended\ndata: ${JSON.stringify({ ...check, outcome: "stopped", durationMs: 48000 })}\n\n`,
+          `event: done\ndata: ${JSON.stringify({ reply: "", stopped, stoppedNote: note })}\n\n`,
+        ]),
+      );
+      const seen: Array<[string, unknown]> = [];
+      const result = await agentsApi.runAttachmentStream(
+        "p1", "att-1", "Check the code you wrote for Grid", () => undefined, (name, payload) => seen.push([name, payload]),
+      );
+      expect(seen).toEqual([
+        ["check_run_started", { ...check, startedAt: 1700000000 }],
+        ["check_run_ended", { ...check, outcome: "stopped", durationMs: 48000 }],
+      ]);
+      expect(result.stopped).toEqual(stopped);
+      expect(result.stoppedNote).toBe(note);
+    });
+
     it("skips unknown event names (forward tolerance)", async () => {
       global.fetch = jest.fn().mockResolvedValue(
         streamResponse([
