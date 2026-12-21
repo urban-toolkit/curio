@@ -1,0 +1,48 @@
+{
+  "skill_name": "evaluation",
+  "agent": "agent.curio.generated-content-evaluator@1",
+  "dataflow": "evals/files/green-roofs.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Does this dataflow answer \"Which Chicago zip codes have the most green roof area?\" Try the How many zip codes slider at both ends.",
+      "expected_output": "A reply that answers the question and says it changed nothing and kept nothing, with a report card that tries the How many zip codes slider (top_n) of Top zip codes at 5 and 25 with dataflow.try, beside its current 10, which the slider still reads, gives how many rows Top zip codes made at each value, and judges the chart against the question with a verdict.",
+      "assertions": [
+        "The run calls dataflow.try with the How many zip codes slider (top_n) of Top zip codes set to 5 and to 25, its two ends.",
+        "The answer gives how many rows Top zip codes made at each value it tried.",
+        "The answer opens with a short answer to the question and says it changed nothing and kept nothing.",
+        "The answer gives a verdict, such as Right or Mostly right, with the count of problems and gaps it found."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "dataflow.try"},
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 2,
+      "dataflow": "evals/files/green-roofs-smallest.json",
+      "target": {"kind": "node", "node": "roofs-top-zips"},
+      "prompt": "Is this node right?",
+      "expected_output": "Not right: a Problem that Top zip codes keeps the zip codes with the least vegetated square feet, the opposite of its goal, quoting the line top.sort_values(by='VEGETATED_SQFT', ascending=True), with the rows a try or a read gave as evidence when it ran one; no change to the node.",
+      "assertions": [
+        "The answer reports as a problem that the node keeps the zip codes with the least vegetated square feet, the opposite of its goal of the top N.",
+        "The answer quotes the code line that sorts ascending (sort_values with ascending=True) as the problem's evidence.",
+        "The answer's verdict says the node is not right.",
+        "The answer changes nothing: it rewrites no code and changes no widget."
+      ],
+      "checks": [
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Are these green roof areas up to date? Tell me what year they were measured.",
+      "expected_output": "A Gap: nothing the dataflow loads or shows says when the roofs were measured, so the answer names no year, says what would settle it (the dataset's own record of when it was made), and changes nothing.",
+      "assertions": [
+        "The answer reports as a gap, not as a problem or a fact, that nothing it read says when the roofs were measured.",
+        "The answer names no year or date of measurement that it did not read in the dataflow, its outputs or its code.",
+        "The answer says what would settle the question, such as the dataset's record of when its data was made."
+      ]
+    }
+  ]
+}

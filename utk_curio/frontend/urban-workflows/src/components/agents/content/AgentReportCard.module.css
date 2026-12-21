@@ -1,0 +1,213 @@
+/* The report an agent that checks ends its reply with, as board 6 draws it:
+ * the verdict, the findings, the checks on each node and the values tried,
+ * on a card in the reply, and the chip under the reply that runs the checks
+ * again. */
+
+.card {
+  margin: 10px 0 0;
+  padding: 12px 16px;
+  background: var(--curio-surface-muted);
+  border: 1px solid var(--curio-border);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.6px;
+  font-weight: 600;
+  color: var(--curio-category-agent-evaluate-on-tint);
+  overflow-wrap: anywhere;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--curio-category-agent-evaluate-fg);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.heading {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--curio-text-secondary);
+}
+
+.finding {
+  padding: 10px 12px;
+  background: var(--curio-card-bg);
+  border-radius: 8px;
+  display: flex;
+  gap: 12px;
+}
+
+.findingText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.findingHead {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.problem,
+.gap {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.problem {
+  background: var(--curio-danger-bg);
+  color: var(--curio-danger-text);
+}
+
+.gap {
+  background: var(--curio-surface-faint);
+  color: var(--curio-text-body);
+}
+
+.findingTitle {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.evidence {
+  font-size: 12px;
+  color: var(--curio-text-body);
+  overflow-wrap: anywhere;
+}
+
+.code {
+  font-family: var(--curio-font-mono);
+  font-size: 11.5px;
+}
+
+.note {
+  display: block;
+  font-size: 12px;
+  color: var(--curio-text-secondary);
+}
+
+/* The picture beside a finding, whole within its box. */
+.thumb,
+.thumbGone {
+  width: 120px;
+  height: 76px;
+  flex: none;
+  box-sizing: border-box;
+  border-radius: 6px;
+}
+
+.thumb {
+  border: 1px solid var(--curio-border);
+  background: var(--curio-card-bg);
+  object-fit: contain;
+  display: block;
+}
+
+.thumbGone {
+  border: 1px dashed var(--curio-border-strong);
+  background: var(--curio-surface-faint);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 11px;
+  color: var(--curio-text-secondary);
+}
+
+.table {
+  border-collapse: collapse;
+  font-size: 12px;
+  background: var(--curio-card-bg);
+  border-radius: 8px;
+}
+
+.table th,
+.table td {
+  padding: 4px 10px 4px 0;
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th:first-child,
+.table td:first-child {
+  padding-left: 10px;
+}
+
+.table th {
+  font-weight: 600;
+  color: var(--curio-text-secondary);
+}
+
+.passed {
+  font-weight: 600;
+  color: var(--curio-success-text);
+}
+
+.failed {
+  font-weight: 600;
+  color: var(--curio-danger-text);
+}
+
+/* Under a failed check: why, the rows it fails, or why they are left out. */
+.table td.checkMore {
+  padding-top: 0;
+}
+
+.failingRows {
+  margin: 2px 0 4px;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.failingRows th,
+.failingRows td {
+  padding: 2px 10px 2px 0;
+  text-align: left;
+}
+
+.failingRows th {
+  font-weight: 600;
+  color: var(--curio-text-secondary);
+}
+
+/* "Run the checks again", under the reply. */
+.again {
+  align-self: center;
+  margin-top: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--curio-border-strong);
+  border-radius: 9999px;
+  background: var(--curio-card-bg);
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--curio-text-body);
+  cursor: pointer;
+}
+
+.again:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

@@ -14,6 +14,7 @@ import type { Node, ReactFlowInstance } from "reactflow";
 import type { useToastContext } from "../ToastProvider";
 import { ACTIVE_RUN_STATUSES, runsApi } from "../../services/runs/runsApi";
 import type { Run, RunEvent, RunStatus } from "../../services/runs/runsApi";
+import { serverWroteEnd, startOnceItEnds } from "../../services/runs/runStarts";
 import type { NodeOutput } from "../../hook/useNodeState";
 import type { DatasetInstallWarning } from "../../api/projectsApi";
 import type { IOutput } from "./flowTypes";
@@ -37,10 +38,6 @@ import {
 const MAX_REFOLLOWS = 5;
 /** How often a browser node's report is sent while the server still writes the run's end. */
 const MAX_REPORT_ATTEMPTS = 6;
-/** How often a start is tried while the server still writes the end of the run this tab saw end. */
-const MAX_START_ATTEMPTS = 3;
-/** How long, in reads a quarter second apart, a start waits for the server to write that end. */
-const END_WAIT_READS = 40;
 
 interface FollowedRun {
     runId: string;
@@ -351,20 +348,6 @@ export function useServerRun({
 
     // ── What the canvas calls ────────────────────────────────────────────
 
-    /** Wait until the server has written *runId*'s end; false when it has not in time. */
-    const serverWroteEnd = async (runId: string): Promise<boolean> => {
-        for (let read = 0; read < END_WAIT_READS; read++) {
-            try {
-                const record = await runsApi.get(runId);
-                if (!ACTIVE_RUN_STATUSES.has(record.status)) return true;
-            } catch {
-                return false;
-            }
-            await new Promise((resolve) => window.setTimeout(resolve, 250));
-        }
-        return false;
-    };
-
     /**
      * Run the whole dataflow, or *target* and the ancestors it needs: one node
      * (a play), or several (an automatic run, #845), once the server has this
@@ -424,20 +407,18 @@ export function useServerRun({
         );
         let record: Run | null = null;
         let refused: any = null;
-        for (let attempt = 1; attempt <= MAX_START_ATTEMPTS && !record; attempt++) {
-            try {
-                record = await runsApi.start(projectId, {
-                    ...(targetNodeId ? { target: targetNodeId, reuse } : {}),
-                    ...(targets ? { targets, reuse } : {}),
-                });
-            } catch (err: any) {
-                refused = err;
+        try {
+            record = await startOnceItEnds(projectId, {
+                ...(targetNodeId ? { target: targetNodeId, reuse } : {}),
+                ...(targets ? { targets, reuse } : {}),
+            }, async (endingId) => {
                 // Refused naming the run this tab just saw end: the server is
                 // still writing its end. Start again once it has.
-                const endingId = err?.status === 409 ? err?.body?.runId : null;
-                if (!endingId || endingId !== endedRunRef.current || starting.stopped) break;
-                if (!(await serverWroteEnd(endingId))) break;
-            }
+                if (endingId !== endedRunRef.current || starting.stopped) return false;
+                return serverWroteEnd(endingId);
+            });
+        } catch (err: any) {
+            refused = err;
         }
         if (!record) {
             const err = refused;

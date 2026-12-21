@@ -351,19 +351,10 @@ def _view(user_key: str, node: dict, name: str, params: dict) -> _View:
 
 
 # ── whose data ───────────────────────────────────────────────────────────────
-
-def _owner_of(asker, project_id: str):
-    """Whether *asker* owns the dataflow, and its owner: a hosted guest's own
-    copy, which has no dataflow row, is the guest's."""
-    from utk_curio.backend.app.projects import access
-    from utk_curio.backend.app.projects.models import Project
-    from utk_curio.backend.extensions import db
-
-    project = db.session.get(Project, project_id)
-    if project is None:
-        return True, asker
-    return access.agents_role(asker, project) == access.OWNER, project.owner
-
+#
+# Whether the asker owns the dataflow, and whether its owner reads what the
+# asker's own results read, are ``node_outputs.owner_of`` and
+# ``node_outputs.owner_reads``, which the Evaluator's report asks too.
 
 def _name_of(user) -> str:
     return str(getattr(user, "name", None) or getattr(user, "username", None) or "")
@@ -381,37 +372,6 @@ def _part_name(ref, index: int) -> Optional[str]:
     else:
         names = node_outputs.output_names(ref) if index == 0 else []
     return names[0] if len(names) == 1 else None
-
-
-def _owner_reads(asker, owner, user_key: str, dataflow: str, name: str):
-    """Whether the dataflow's owner reads every dataset and collection the
-    asker's run that made *name* read, as ``run_text`` lets a member read a
-    run's text: True, False with those the owner does not read, or None when
-    no run of the asker's on the server recorded what it read."""
-    from utk_curio.backend.app.execution import run_text
-    from utk_curio.backend.app.runs.models import DataflowRun, DataflowRunStep
-    from utk_curio.backend.extensions import db
-
-    step = (db.session.query(DataflowRunStep).join(DataflowRun, DataflowRun.id == DataflowRunStep.run_id)
-            .filter(DataflowRun.project_id == dataflow, DataflowRun.user_id == getattr(asker, "id", None),
-                    DataflowRunStep.output_path == name)
-            .order_by(DataflowRun.created_at.desc()).first())
-    try:
-        read = json.loads(step.reads) if step is not None and step.reads else None
-    except ValueError:
-        read = None
-    if not isinstance(read, dict) or not isinstance(read.get("datasets"), list) or not isinstance(
-            read.get("collections"), list):
-        return None, ()
-    text = run_text.RunText(owner, store_key=user_key, dataflow_id=dataflow)
-    ran_by = run_text.key_of(asker)
-    if text.may_read({"reads": read}, ran_by=ran_by):
-        return True, ()
-    unread = [str(i) for i in read["datasets"]
-              if not text.may_read({"reads": {"datasets": [i], "collections": []}}, ran_by=ran_by)]
-    unread += [str(i) for i in read["collections"]
-               if not text.may_read({"reads": {"datasets": [], "collections": [i]}}, ran_by=ran_by)]
-    return False, tuple(unread)
 
 
 def _source(user_key: str, project_id: str, spec: dict, node_id: str, view: _View, who: dict) -> _Source:
@@ -435,7 +395,7 @@ def _source(user_key: str, project_id: str, spec: dict, node_id: str, view: _Vie
         return _Source(SAVED, read, shown.dataflow, why="no-own")
     if who["owns"]:
         return _Source(OWN, read, shown.dataflow, why="owner")
-    readable, datasets = _owner_reads(asker, who["owner"], user_key, shown.dataflow, name)
+    readable, datasets = node_outputs.owner_reads(asker, who["owner"], user_key, shown.dataflow, name)
     if readable:
         return _Source(OWN, read, shown.dataflow, why="readable")
     why = "unknown" if readable is None else "unreadable"
@@ -635,7 +595,7 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
         return _mint_clear(user_key, project_id, loop_ctx, spec, node, name, params)
     view = _view(user_key, node, name, params)
     asker = loop_ctx.get("asker") or askers.person()
-    owns, owner = _owner_of(asker, project_id)
+    owns, owner = node_outputs.owner_of(asker, project_id)
     who = {"asker": asker, "owns": owns, "owner": owner, "name": _name_of(asker), "owner_name": _name_of(owner)}
     source = _source(user_key, project_id, spec, node_id, view, who)
     if source.kind == UNCHECKED:

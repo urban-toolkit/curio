@@ -247,6 +247,8 @@ const CALL_WORDS: Record<string, string> = {
   "dataflow.plan.write": "Landing the plan",
   "view.picture": "Looking at a chart or map",
   "node.output.picture": "Looking at an image a node made",
+  "node.check": "Checking a node's output",
+  "dataflow.try": "Trying other values",
 };
 
 /** The tools a reply's run called, each once, in the order it first called

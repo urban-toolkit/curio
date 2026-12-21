@@ -250,6 +250,21 @@ def _node_id(say: Say) -> dict:
     return _text(say("nodeId"))
 
 
+def _node_checks(description: str) -> dict:
+    """``node.check``'s list of checks, each named by ``check`` from the
+    tool's own lists (``contracts.NODE_CHECKS``, which ``node_checks``
+    reads too), its bounds and values typed as a widget's value is
+    (:func:`_json_value`). ``dataflow.try``'s checks are such lists by node,
+    each given as JSON text (:func:`_values_map`)."""
+    return {"type": "array", "description": description, "items": _object({
+        "check": {"type": "string", "enum": list(contracts.NODE_CHECKS)},
+        "column": {"type": "string"},
+        "type": {"type": "string", "enum": list(contracts.NODE_CHECK_TYPES)},
+        **{bound: _json_value() for bound in ("min", "above", "max", "below")},
+        "values": {"type": "array", "items": _json_value()},
+    }, "check")}
+
+
 def _appearance(say: Say) -> dict:
     return _object({"backgroundColor": _text(say("appearance.backgroundColor"))})
 
@@ -458,8 +473,9 @@ REGISTRY: dict[str, ToolContract] = {
             "entryId": {"type": "integer", "description": say("entryId")},
         }),
     ),
-    # Consumer: the View Analyst. The dataflow's dashboard as its page shows
-    # it: each tile with its controls, place and data (``dashboard_reads.py``).
+    # Consumers: the View Analyst and the Evaluator. The dataflow's dashboard
+    # as its page shows it: each tile with its controls, place and data
+    # (``dashboard_reads.py``).
     "dashboard.read": ToolContract(
         id="dashboard.read",
         contract_version="1",
@@ -489,8 +505,9 @@ REGISTRY: dict[str, ToolContract] = {
             },
         }),
     ),
-    # Consumer: the View Analyst. The dashboard run with control values the
-    # agent picks, as a viewer's run that keeps nothing (``dashboard_tries.py``).
+    # Consumers: the View Analyst and the Evaluator. The dashboard run with
+    # control values the agent picks, as a viewer's run that keeps nothing
+    # (``dashboard_tries.py``).
     "dashboard.try": ToolContract(
         id="dashboard.try",
         contract_version="1",
@@ -498,9 +515,9 @@ REGISTRY: dict[str, ToolContract] = {
         label="Try the dashboard's controls",
         parameter_schema=lambda say: _object({"values": _values_map(say("values"), depth=2)}, "values"),
     ),
-    # Consumer: the View Analyst. What a node made, as the canvas of the
-    # person the run asks for shows it (``node_outputs.py``), or its rows by
-    # a condition (``output_rows.py``).
+    # Consumers: the View Analyst and the Evaluator. What a node made, as the
+    # canvas of the person the run asks for shows it (``node_outputs.py``), or
+    # its rows by a condition (``output_rows.py``).
     "node.output.read": ToolContract(
         id="node.output.read",
         contract_version="1",
@@ -525,8 +542,9 @@ REGISTRY: dict[str, ToolContract] = {
             "part": {"type": "integer", "description": say("part")},
         }),
     ),
-    # Consumer: the View Analyst. A picture of a file a node's output names,
-    # or of a raster it returned, drawn on the server (``output_pictures.py``).
+    # Consumers: the View Analyst and the Evaluator. A picture of a file a
+    # node's output names, or of a raster it returned, drawn on the server
+    # (``output_pictures.py``).
     "node.output.picture": ToolContract(
         id="node.output.picture",
         contract_version="1",
@@ -891,6 +909,35 @@ REGISTRY: dict[str, ToolContract] = {
         effect="read",
         label="See a chart or map",
         parameter_schema=lambda say: _object({"nodeId": _node_id(say), "view": _text(say("view"))}),
+    ),
+    # Nodes run on the server with other widget values, as a run of the
+    # asker's own that keeps nothing, and what they made read (dataflow_tries).
+    "dataflow.try": ToolContract(
+        id="dataflow.try",
+        contract_version="1",
+        effect="read",
+        label="Try other values",
+        parameter_schema=lambda say: _object({
+            "nodeIds": _texts(say("nodeIds")),
+            "values": _values_map(say("values"), depth=2),
+            # Each node's list as JSON text: an object keyed by node ids lists
+            # no properties, and vLLM's parser for Gemma 4 types none of its
+            # values, so its lists of checks would not arrive as lists.
+            "checks": _values_map(say("checks")),
+        }),
+    ),
+    # Checks from a fixed list run on all of what a node made, as its asker's
+    # canvas shows it, by the sandbox's read beside a selection's (node_checks).
+    "node.check": ToolContract(
+        id="node.check",
+        contract_version="1",
+        effect="read",
+        label="Check a node's output",
+        parameter_schema=lambda say: _object({
+            "nodeId": _node_id(say),
+            "checks": _node_checks(say("checks")),
+            "part": {"type": "integer", "description": say("part")},
+        }, "checks"),
     ),
 }
 

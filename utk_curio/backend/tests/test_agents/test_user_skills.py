@@ -153,9 +153,10 @@ def test_the_review_reads_an_upload_leniently_and_keeps_nothing(client, user_and
     assert review["files"] == ["references/species.md"]
     assert review["problem"] is None and review["rename"] is False and review["replaces"] is False
     assert review["leftOut"] == []
-    # The catalog's five cards, by name: an account with no imports adds to no other agent.
+    # The catalog's six cards, by name: an account with no imports adds to no other agent.
     assert [agent["coord"] for agent in review["agents"]] == [
-        "agent.curio.dataflow-builder@1", DF, "agent.curio.node-builder@1", RS, "agent.curio.view-analyst@1",
+        "agent.curio.dataflow-builder@1", DF, "agent.curio.generated-content-evaluator@1",
+        "agent.curio.node-builder@1", RS, "agent.curio.view-analyst@1",
     ]
     assert _nothing_kept(user)
 
@@ -368,7 +369,7 @@ def test_every_skill_curio_ships_exports_to_a_folder_skills_ref_validates(client
 
     _, token = user_and_token
     folders = skills.shipped_folders()
-    assert len(folders) == 25
+    assert len(folders) == 26
     for shipped in folders:
         name = shipped.name
         exported = _exported(client, token, name, tmp_path / name)

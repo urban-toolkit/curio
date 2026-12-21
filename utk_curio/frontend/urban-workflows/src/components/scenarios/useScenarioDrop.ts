@@ -10,6 +10,7 @@ import { refreshPackageRegistry } from "../../registry/packageRegistryBootstrap"
 import { setCurrentProjectPackages } from "../../registry/projectPackagesStore";
 import { buildDatasetLoaderNodeOptions } from "../../services/datasetCatalog";
 import { runsApi, type RunStatus } from "../../services/runs/runsApi";
+import { serverWroteEnd, startOnceItEnds } from "../../services/runs/runStarts";
 import { scenarioCatalogApi, type ScenarioCopyPlan, type ScenarioDragPayload } from "../../services/scenarioCatalog";
 import { TrillGenerator } from "../../TrillGenerator";
 import { restoredByNode, restoredOutputs, withOutputs } from "../../utils/restoredOutputs";
@@ -45,8 +46,10 @@ function dragged(plan: ScenarioCopyPlan): string {
 /**
  * Run the context nodes the plan lists to run (`toRun`) on the server, in the
  * scenario's own project, whose run saves their outputs there, and follow the
- * run to its end. A run already going in that project is followed instead.
- * Resolves to why the outputs were not made, or null once the run succeeded.
+ * run to its end. A start refused for a run already going in that project
+ * waits for that run to end, then starts again, as the canvas's play does
+ * (`startOnceItEnds`). Resolves to why the outputs were not made, or null
+ * once the run succeeded.
  */
 async function runContext(
   plan: ScenarioCopyPlan,
@@ -54,13 +57,20 @@ async function runContext(
 ): Promise<string | null> {
   const nodes = `${listed(plan.toRun.map((node) => node.label))} in ${plan.project.name}`;
   showToast(`Running ${nodes} for ${dragged(plan)}`, "info");
+  const waitOut = async (running: string): Promise<boolean> => {
+    showToast(`${plan.project.name} is already running: ${dragged(plan)} waits for that run to end.`, "info");
+    try {
+      await runsApi.follow(running, () => undefined, undefined, plan.project.id);
+    } catch {
+      // Its record says below whether it ended.
+    }
+    return serverWroteEnd(running);
+  };
   let runId: string;
   try {
-    runId = (await runsApi.start(plan.project.id, { targets: plan.toRun.map((node) => node.nodeId) })).id;
+    runId = (await startOnceItEnds(plan.project.id, { targets: plan.toRun.map((node) => node.nodeId) }, waitOut)).id;
   } catch (err: any) {
-    const running = err?.status === 409 ? err?.body?.runId : null;
-    if (!running) return `${nodes} could not run: ${err?.message || "the run did not start."}`;
-    runId = running;
+    return `${nodes} could not run: ${err?.message || "the run did not start."}`;
   }
   let ended = null as RunStatus | null;
   const errors: string[] = [];

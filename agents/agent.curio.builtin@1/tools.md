@@ -309,6 +309,33 @@ See one chart, map or plot as the person you work for sees it now: their open ta
 
 - view: The id of one map or plot of an Autark node, as its document names it. Leave it out for a chart, or for the node's first map (its first plot when it draws no map).
 
+## dataflow.try
+
+Run the nodes you name on the server with widget values you pick laid over the dataflow's own, and read what each made. Params: {"nodeIds": ["<node id>", ...], "values": {"<node id>": {"<widget name>": <value>}}}. nodeIds defaults to the node this agent is attached to; each value is tried on a widget of a named node or of a node above one, in a run that keeps nothing, and without values the nodes run as they are. Nodes above that the values do not reach hand on what the canvas of the person you work for shows; the rest run as that person, with their saved keys and the datasets their runs may read. The result gives the try's number in this turn, how each planned node ended and each named node's output: its kind, columns and types, row count and first rows. Add "checks": {"<node id>": [<check>, ...]} to run node.check's checks on all of what a named node made in the try; its entry then holds checks, each answered as node.check answers it. A chart hands on the data it draws; a node only a browser runs is named, not run. Nothing is kept: the widgets, the dataflow and its saved outputs stay as they were. A try runs a bounded number of nodes, each within a time limit; a refusal says what to change.
+
+### Native
+
+Run the nodes you name on the server with widget values you pick laid over the dataflow's own, and read what each made. nodeIds defaults to the node this agent is attached to; values are tried on widgets of named nodes or of nodes above them in a run that keeps nothing; without values the nodes run as they are. Nodes above that the values do not reach hand on what the canvas of the person you work for shows; the rest run as that person. checks runs node.check's checks on all of what a named node made. Returns the try's number, how each node ended, and each named node's output (kind, columns, row count, first rows) and checks. A node only a browser runs is named, not run. Nothing is kept: the widgets, the dataflow and its saved outputs stay as they were. A refusal says what to change.
+
+### Parameters
+
+- nodeIds: The ids of the nodes to run and read. Defaults to the node this agent is attached to.
+- values: The widget values to try, {"<node id>": {"<widget name>": <value>}}: a widget the node has that takes a value, and a value its type and options take, as JSON.
+- checks: The checks to run on what named nodes make in the try, {"<node id>": [<check>, ...]}, each list as node.check's checks, as JSON.
+
+## node.check
+
+Check all of what one node made, as the canvas of the person you work for shows it: their own last result, else the dataflow's saved output. Params: {"nodeId": "...", "checks": [<check>, ...]} (nodeId defaults to the node this agent is attached to), 1 to 10 checks, each one of: {"check": "column", "column": "<name>"}, the column is there; {"check": "type", "column": "<name>", "type": "number"}, its values are numbers, or text, boolean, date, time or geometry; {"check": "notEmpty", "column": "<name>"}, no value is missing, NaN or blank; {"check": "unique", "column": "<name>"}, no value twice; {"check": "range", "column": "<name>", "min": <value>, "max": <value>}, each value at least min and at most max, with "above" or "below" for a bound the value may not equal, one bound or two, a date or a time as its text; {"check": "among", "column": "<name>", "values": [<value>, ...]}, each value one of them; {"check": "rows", "min": <n>, "max": <n>}, the row count, one bound or two. A column is named exactly as the output names it. An empty value fails notEmpty alone: the other checks leave it out. Add "part": <n> for a node that shows several outputs, from 0. Returns source ("own" or "saved"), rows (the output's row count), and each check in the order given: check, what it checked in words; passed; failing, how many rows fail it, with failingRows, the first 5 of them with saved keys taken out; holds, the kind a type check found; count, a rows check's count; and why, when its column could not be read. A node only a browser runs reports status "browser-only"; a node with no output yet, "no-output". A check changes nothing and keeps nothing.
+
+### Native
+
+Check all of what one node made, as the canvas of the person you work for shows it: their own last result, else the dataflow's saved output. Give 1 to 10 checks, each named by check: column, the column is there; type, its values are of the type given (number, text, boolean, date, time or geometry); notEmpty, no value is missing, NaN or blank; unique, no value twice; range, each value at least min and at most max, or above and below for a bound it may not equal, a date as its text; among, each value one of values; rows, the row count within min and max. An empty value fails notEmpty alone. Returns source, rows, and each check: what it checked in words, passed, failing with failingRows (the first 5 rows that fail, saved keys taken out), holds, count or why. A node only a browser runs reports status "browser-only"; one with no output yet, "no-output".
+
+### Parameters
+
+- checks: The checks to run, 1 to 10, each an object whose check names it (column, type, notEmpty, unique, range, among or rows) with what that check takes.
+- part: Which of the node's outputs to check, from 0, for a node that shows several.
+
 ## skill.read
 
 Load the full instructions of one of this run's skills, listed in available_skills, before a task its description matches. Params: {"name": "<skill name>"}. Add "path": "<file path>" for one of the files its instructions name. A skill already in this conversation is not loaded again.

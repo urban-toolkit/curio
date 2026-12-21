@@ -70,6 +70,9 @@ FIRST_ROWS_FILE = "first_rows.json"
 #: The file ``output.match`` writes: the key values of the rows of a stored
 #: table a selection names, as JSON (``reads/matches.py``).
 MATCH_FILE = "match.json"
+#: The file ``output.check`` writes: what each check an agent runs on a
+#: stored table answers, as JSON (``reads/checks.py``).
+CHECK_FILE = "check.json"
 #: The file ``geo.geojson`` writes: a GeoParquet file as GeoJSON.
 GEOJSON_FILE = "export.geojson"
 #: The file ``geo.geojson`` writes of a Parquet file it reads as no geo

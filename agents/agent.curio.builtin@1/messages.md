@@ -801,6 +801,14 @@ the params other than params.notes are {rest_bytes} bytes (max {max_bytes}): kee
 
 the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep nodeId, view, layer and the column short
 
+## request.checks-too-big
+
+{lists} are {values_bytes} bytes together (max {max_bytes}): give fewer checks, or fewer values to an among check
+
+## request.params-beside-checks-too-big
+
+the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep the node ids and the values tried short
+
 ## plan.field-not-string
 
 {where} must be a string
@@ -2466,6 +2474,266 @@ no picture: the asker's tab could not draw the view
 ## view-picture.seen-in-an-earlier-turn
 
 [This turn saw a picture of node {node_id}. A picture stays in the turn that saw it: call view.picture again to see the view now.]
+
+## report.said
+
+[This turn ended with this report, shown as a card under the reply, here without the rows its failed checks found. To run its checks or tries again, call node.check and dataflow.try again: {report}]
+
+## dataflow-try.unknown-params
+
+not run: dataflow.try takes {keys}, not {unknown}
+
+## dataflow-try.node-ids-not-list
+
+not run: nodeIds must be a list of the ids of the nodes to run
+
+## dataflow-try.nothing-named
+
+not run: name the nodes to run in nodeIds; this agent is attached to the canvas, not to a node
+
+## dataflow-try.values-not-map
+
+not run: values must map a node, by its id, to its widget values: {"<node id>": {"<widget name>": <value>}}
+
+## dataflow-try.no-widget
+
+node {node_id} has no widget {name}; its widgets: {widgets}
+
+## dataflow-try.read-only-widget
+
+{name} on node {node_id} only shows a value: try a widget that takes one
+
+## dataflow-try.values-refused
+
+not run: {problems}
+
+## dataflow-try.values-reach-none
+
+not run: the values of {nodes} reach none of the nodes named; name a node below them in nodeIds
+
+## dataflow-try.too-many-nodes
+
+not run: these values and nodes make {count} nodes run, and a try runs at most {limit}. Name fewer nodes, or change values nearer the nodes you name
+
+## dataflow-try.no-asker
+
+not run: a try runs as the person who asked, and this run was asked by no one
+
+## dataflow-try.busy
+
+not run: {count} Solves and tries are already running in the background, the most at once; try again once one ends
+
+## dataflow-try.guests-busy
+
+not run: this Curio's guests have {count} Solves and tries in the background running, the most at once; try again once one ends
+
+## dataflow-try.not-now
+
+not run: this dataflow cannot run a try now; try again in a moment
+
+## dataflow-try.in-the-browser
+
+only a browser runs this node, so the try did not run it; read what it is given from the node that feeds it
+
+## dataflow-try.stopped
+
+the turn was stopped before this node ran
+
+## dataflow-try.output-unread
+
+the try made an output here but could not read it
+
+## dataflow-try.kept-nothing
+
+Nothing was kept: the widgets keep their values, and the dataflow and its saved outputs are as they were.
+
+## dataflow-try.checks-not-map
+
+not run: checks must map a node the try names, by its id, to its checks: {"<node id>": [{"check": ...}]}
+
+## dataflow-try.checks-refused
+
+not run, fix the checks of {node_id} and call again: {problems}
+
+## dataflow-try.checks-not-named
+
+not run: checks names {nodes}, which the try does not name; add each to nodeIds
+
+## dataflow-try.checked-first-part
+
+the checks ran on the first of the {count} outputs this node made
+
+## node-check.unknown-params
+
+not run: node.check takes {keys}, not {unknown}
+
+## node-check.checks-not-list
+
+checks lists 1 to {most} checks, each {"check": "<one of {names}>", ...} with what that check takes
+
+## node-check.part-not-a-number
+
+not run: part names one output of a node that has several, by its place from 0
+
+## node-check.checks-refused
+
+not run, fix these checks and call again: {problems}
+
+## node-check.not-a-check
+
+check {index} names no check of the list; give "check": one of {names}
+
+## node-check.unknown-fields
+
+check {index}, {name}, takes {fields}, not {unknown}
+
+## node-check.rows-bounds
+
+check {index}, rows, gives min, max or both, each a whole number of rows
+
+## node-check.no-column-named
+
+check {index}, {name}, names the column it reads in column
+
+## node-check.no-type
+
+check {index}, type, gives type, one of {types}
+
+## node-check.range-bounds
+
+check {index}, range, gives min (at least) or above (more than), max (at most) or below (less than), or one of each, each a single value
+
+## node-check.among-values
+
+check {index}, among, gives values: a list of 1 to {most} values the column may hold
+
+## node-check.which-part
+
+not run: node {node_id} shows {count} outputs; give part, from 0 to {last}, to name the one to check
+
+## node-check.not-a-table
+
+node {node_id} shows an output that is no table, and the checks read the rows of a table
+
+## node-check.no-longer-stored
+
+the output node {node_id} shows is no longer stored; it is there again once the node runs
+
+## node-check.refused
+
+not run: {said}
+
+## node-check.read-failed
+
+the output of node {node_id} could not be read now (status {status}); try again in a moment
+
+## node-check.said-column
+
+{column} is a column
+
+## node-check.said-type
+
+{column} holds {kind}
+
+## node-check.said-not-empty
+
+{column} has no empty values
+
+## node-check.said-unique
+
+{column} values are unique
+
+## node-check.said-range
+
+{column} {bounds}
+
+## node-check.said-among
+
+{column} values among {values}
+
+## node-check.said-rows-between
+
+Rows between {min} and {max}
+
+## node-check.said-rows-at-least
+
+Rows at least {min}
+
+## node-check.said-rows-at-most
+
+Rows at most {max}
+
+## node-check.bound-between
+
+between {min} and {max}
+
+## node-check.bound-at-least
+
+at least {value}
+
+## node-check.bound-above
+
+above {value}
+
+## node-check.bound-at-most
+
+at most {value}
+
+## node-check.bound-below
+
+below {value}
+
+## node-check.bounds-and
+
+{lower} and {upper}
+
+## node-check.kind-number
+
+numbers
+
+## node-check.kind-text
+
+texts
+
+## node-check.kind-boolean
+
+true or false values
+
+## node-check.kind-date
+
+dates
+
+## node-check.kind-time
+
+times
+
+## node-check.kind-geometry
+
+shapes
+
+## node-check.kind-empty
+
+no values
+
+## node-check.kind-mixed
+
+values of several kinds
+
+## node-check.kind-other
+
+values of another kind
+
+## node-check.why-no-column
+
+the output has no column {column}
+
+## node-check.why-two-columns
+
+the output has more than one column {column}
+
+## node-check.why-mixed
+
+{column} mixes values of several kinds
 
 ## cell-file.empty
 

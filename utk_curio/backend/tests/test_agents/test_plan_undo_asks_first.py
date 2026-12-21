@@ -38,7 +38,9 @@ Each types through a tab of her own, a pycrdt doc syncing over a
 Flask-SocketIO test client (``test_collaboration/_ydoc_client.py``), as the
 canvas types into a node's code. A typing becomes a version of the history
 once its typist leaves the node's editor, or after a pause; a typing "under
-way" is one that has not yet.
+way" is one that has not yet. The app runs on a SQLite file, as on a server,
+so a tab's change on a thread of its own and the Undo's request each use a
+database connection of their own.
 
 On main, where the Undo never asks, the three questions fail at their check
 of the answer, and the Undo anyway fails at its check that the version before
@@ -104,6 +106,17 @@ UNDID = "Undid Dataflow Builder's change"
 MEANWHILE_S = 2.0
 #: The longest any wait here takes before the test fails.
 WAIT_S = 20.0
+
+
+@pytest.fixture()
+def app(tmp_curio, tmp_path):
+    """The app on a SQLite file (``_unit_fixtures.app_on_a_file``), so each
+    thread gets a connection of its own, as on a server. The in-memory engine
+    the other agent tests use hands every thread the same connection."""
+    from utk_curio.backend.tests._unit_fixtures import app_on_a_file
+
+    with app_on_a_file(tmp_path / "plan-undo.db") as application:
+        yield application
 
 
 @pytest.fixture(autouse=True)

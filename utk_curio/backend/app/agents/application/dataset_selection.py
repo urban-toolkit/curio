@@ -58,12 +58,15 @@ PLAN_WAITING = "plan-waiting"
 SOLVE_RUNNING = "session-running"
 BUILT_ONCE_THE_SOLVE_ENDS = "the loader is built from this source once the running Solve ends"
 #: What a build that waited for a Solve says while every place among the
-#: person's Solves in the background is held (:func:`_waits_for_a_place`),
-#: and while every place the Solves of this Curio's hosted guests take
-#: together is (``agent_jobs.GUESTS``), in the guide's words.
-BUILT_ONCE_A_JOB_ENDS = "the loader is built from this source once one of your Solves in the background ends"
+#: person's Solves and tries in the background is held
+#: (:func:`_waits_for_a_place`), and while every place the Solves and tries
+#: of this Curio's hosted guests take together is (``agent_jobs.GUESTS``),
+#: in the guide's words.
+BUILT_ONCE_A_JOB_ENDS = (
+    "the loader is built from this source once one of your Solves and tries in the background ends"
+)
 BUILT_ONCE_A_GUESTS_JOB_ENDS = (
-    "the loader is built from this source once one of the guests' Solves in the background ends"
+    "the loader is built from this source once one of the guests' Solves and tries in the background ends"
 )
 #: How many times more a build refused a place while one looked free starts,
 #: as a start in another backend process can take it first, before it says
