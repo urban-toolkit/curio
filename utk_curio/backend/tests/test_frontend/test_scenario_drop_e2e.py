@@ -18,7 +18,9 @@ in a second project:
    copy in the second project does not.
 4. The copied loader is replaced by a node of the second project, wired to the
    scenario's node. Run scenario runs that node, and the scenario reads its
-   output.
+   output. The page draws no animation frame until the loader is framed, so
+   the canvas's own fit of the dataflow it opens lands after the framing, as
+   it can on a loaded runner, and zooms out.
 
 A second test drops a scenario whose lever needs ``curio.weather`` into a
 project without it: the package is added. One whose package is in no catalog
@@ -71,6 +73,7 @@ from .utils import (
     save_workflow_test_screenshot,
     scenario_card_button,
     set_node_code,
+    settled_viewport,
     stub_login_and_enter_workflow,
     wait_for_drawer_closed,
     wait_for_node_run_to_end,
@@ -335,6 +338,57 @@ def _expand(page, scenario_id: str, members: list[str]) -> None:
     node_locator(page, members[-1]).wait_for(state="visible", timeout=10000)
 
 
+# Before the app's own scripts, on the page whose path ends with *path* alone:
+# keeps every animation frame callback from the page's first script until the
+# test lets frames come. The canvas's own fit of the dataflow it opens
+# (``useWorkflowOperations``) waits for a frame before its first try, and d3's
+# timers, which move React Flow's view, wait for frames too; a browser on a
+# loaded GPU runner can go seconds without one. ResizeObserver is left alone, so
+# React Flow still measures and shows the nodes, and ``frame_nodes`` needs no
+# frame. A callback cancelled once frames come is cancelled where it was sent.
+_HOLD_FRAMES_ON_JS = """(path) => {
+    if (!window.location.pathname.endsWith(path)) return;
+    const request = window.requestAnimationFrame.bind(window);
+    const cancel = window.cancelAnimationFrame.bind(window);
+    const sent = new Map();
+    let held = new Map();
+    let nextId = -1;
+    window.requestAnimationFrame = (callback) => {
+        if (!held) return request(callback);
+        const id = nextId--;
+        held.set(id, callback);
+        return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+        if (held && held.delete(id)) return;
+        if (sent.has(id)) {
+            cancel(sent.get(id));
+            sent.delete(id);
+            return;
+        }
+        cancel(id);
+    };
+    window.__curioTestLetFramesCome = () => {
+        if (!held) return;
+        const deferred = [...held];
+        held = null;
+        deferred.forEach(([id, callback]) => sent.set(id, request(callback)));
+    };
+}"""
+
+# A frame asked for now: whether it ran tells whether frames are held.
+_ASK_FOR_A_FRAME_JS = """() => {
+    window.__curioTestFrameRan = false;
+    window.requestAnimationFrame(() => { window.__curioTestFrameRan = true; });
+}"""
+
+#: Whether React Flow's view is no longer *at*.
+_VIEW_MOVED_JS = """(at) => {
+    const now = window.__curio_reactFlow.getViewport();
+    return now.x !== at.x || now.y !== at.y || now.zoom !== at.zoom;
+}"""
+
+
 def test_a_scenario_dragged_into_another_project_brings_its_results_and_its_own_context(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
@@ -448,14 +502,55 @@ def test_a_scenario_dragged_into_another_project_brings_its_results_and_its_own_
     )
 
     # 4. The other project's own grid replaces the copied context. The
-    #    scenario was saved expanded, so its lever is there to wire.
-    page.goto(f"{app_frontend.base_url}/dataflow/{target}")
-    node_locator(page, OWN).wait_for(state="visible", timeout=45000)
-    node_locator(page, scale).wait_for(state="visible", timeout=30000)
-    # The context arrived in the set's collapsed shared context: expand it.
-    page.get_by_test_id(f"shared-box-{new_set['id']}-context").dispatch_event("dblclick")
-    node_locator(page, loader).wait_for(state="visible", timeout=10000)
-    frame_nodes(page, [loader])
+    #    scenario was saved expanded, so its lever is there to wire. The page
+    #    draws no animation frame until the loader is framed, so the canvas's
+    #    own fit of the dataflow it opens lands after the framing, as it did on
+    #    a loaded CI runner (run 50692426653), and frames the whole dataflow.
+    path = f"/dataflow/{target}"
+    page.add_init_script(f"({_HOLD_FRAMES_ON_JS})({json.dumps(path)});")
+    try:
+        page.goto(f"{app_frontend.base_url}{path}")
+        assert page.evaluate("() => typeof window.__curioTestLetFramesCome === 'function'"), (
+            "the init script that holds animation frames back is not in the page"
+        )
+        node_locator(page, OWN).wait_for(state="visible", timeout=45000)
+        node_locator(page, scale).wait_for(state="visible", timeout=30000)
+        # The context arrived in the set's collapsed shared context: expand it.
+        page.get_by_test_id(f"shared-box-{new_set['id']}-context").dispatch_event("dblclick")
+        node_locator(page, loader).wait_for(state="visible", timeout=10000)
+        frame_nodes(page, [loader])
+        page.evaluate(_ASK_FOR_A_FRAME_JS)
+        page.wait_for_timeout(500)
+        assert not page.evaluate("() => window.__curioTestFrameRan"), (
+            "an animation frame ran while frames were held back, so this step proves nothing"
+        )
+        framed = page.evaluate("() => window.__curio_reactFlow.getViewport()")
+        framed_box = node_locator(page, loader).bounding_box()
+    finally:
+        # Whatever happened: a failed test's diagnostics wait for frames.
+        page.evaluate("() => window.__curioTestLetFramesCome && window.__curioTestLetFramesCome()")
+    try:
+        page.wait_for_function(_VIEW_MOVED_JS, arg=framed, polling=100, timeout=30000)
+    except PlaywrightTimeoutError:
+        raise AssertionError(
+            "the canvas's own fit of the dataflow it opened did not land once frames came, "
+            "so this step proves nothing"
+        ) from None
+    settled_viewport(page)
+    box = node_locator(page, loader).bounding_box()
+    assert box and framed_box and box["width"] < framed_box["width"], (
+        f"the fit that landed after the framing drew the loader at {box}, against {framed_box} "
+        "when framed: it did not zoom the canvas out, so this step proves nothing"
+    )
+    hit = page.evaluate(
+        "([x, y]) => { const el = document.elementFromPoint(x, y);"
+        " return el ? [el.tagName.toLowerCase(), ...el.classList].join('.') : null; }",
+        [box["x"] + 300, box["y"] + 8],
+    )
+    print(
+        f"after the late fit the loader is drawn {box['width']:.0f} px wide "
+        f"({framed_box['width']:.0f} px when framed); at (300, 8) in it the page shows {hit}"
+    )
     node_locator(page, loader).click(position={"x": 300, "y": 8})
     page.keyboard.press("Delete")
     node_locator(page, loader).wait_for(state="detached", timeout=10000)
