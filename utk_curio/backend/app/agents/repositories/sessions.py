@@ -409,7 +409,8 @@ def context_messages(turns: list[dict], limit: int = CONTEXT_WINDOW_TURNS) -> li
     context. An agent turn's changes follow its text, each as its card says
     what it did and whether it was undone, so a later run knows what landed:
     a plan's topology verdict among it; then a line for each picture it saw,
-    and its report without the rows its card shows.
+    its report without the rows its card shows, and why nothing it ran when
+    its Stop or its clock came is kept.
     """
     usable = [
         t
@@ -421,8 +422,17 @@ def context_messages(turns: list[dict], limit: int = CONTEXT_WINDOW_TURNS) -> li
     ]
     role_map = {"user": "user", "agent": "assistant"}
     return [{"role": role_map[t["role"]],
-             "content": t["text"] + _changes_said(t) + _pictures_said(t) + _report_said(t)}
+             "content": t["text"] + _changes_said(t) + _pictures_said(t) + _report_said(t) + _stopped_said(t)}
             for t in usable[-limit:]]
+
+
+def _stopped_said(turn: dict) -> str:
+    """Why nothing of what *turn* ran when its Stop or its clock came is kept,
+    as its record says it (``stoppedNote``), on a line of its own: a later
+    turn knows that the node the builders' check ran was not judged."""
+    execution = turn.get("execution") if isinstance(turn.get("execution"), dict) else {}
+    note = execution.get("stoppedNote")
+    return f"\n\n{note}" if isinstance(note, str) and note.strip() else ""
 
 
 def _changes_said(turn: dict) -> str:

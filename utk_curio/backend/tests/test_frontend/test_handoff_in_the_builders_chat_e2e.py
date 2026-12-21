@@ -40,6 +40,7 @@ from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED
 
 from .utils import (
     api_json,
+    boxes_at_once,
     dismiss_toasts,
     open_plan_actions,
     require_owner_view,
@@ -190,7 +191,7 @@ def test_the_builders_chat_holds_the_loaders_candidates_and_its_pick_builds_the_
     use = card.get_by_role("button", name="Use this source", exact=True)
     ask = card.get_by_role("button", name="None fits? Ask its Dataset Finder", exact=True)
     expect(ask).to_be_visible(timeout=30000)
-    use_box, ask_box = use.bounding_box(), ask.bounding_box()
+    use_box, ask_box = boxes_at_once(use, ask)
     ask_lines = ask.evaluate(
         """(link) => {
             const range = document.createRange();
@@ -198,7 +199,7 @@ def test_the_builders_chat_holds_the_loaders_candidates_and_its_pick_builds_the_
             return new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top))).size;
         }"""
     )
-    beside = ask_box["y"] < use_box["y"] + use_box["height"] and use_box["y"] < ask_box["y"] + ask_box["height"]
+    beside = ask_box["top"] < use_box["bottom"] and use_box["top"] < ask_box["bottom"]
     assert beside and ask_lines == 1, (
         f"None fits? is not beside Use this source on one line: {ask_lines} line(s) at {ask_box}, the button at {use_box}")
     # The plan line names the pause once, and goes to the card: the pick goes

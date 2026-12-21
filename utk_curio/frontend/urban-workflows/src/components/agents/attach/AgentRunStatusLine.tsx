@@ -9,7 +9,8 @@ import styles from "./AgentRunStatusLine.module.css";
  * Compact execution status for ONE agent reply (memo dev/80; per-message per
  * the dev/80 amendment) — rendered beneath the reply bubble.
  *
- * running: pulsing dot + rotating label + elapsed ("Cooking… · 0:12")
+ * running: pulsing dot + rotating label + elapsed ("Cooking… · 0:12"), or
+ *          what runs now and its own time ("Running Grid for the check… · 0:50")
  * done:    "✓ Finished in 12s · 1.4k tokens" — this reply's own duration and
  *          Actual tokens. With Show run details the chat says them on the
  *          reply's run details line (`doneRunWords`), and this line only for
@@ -47,7 +48,7 @@ export const AgentRunStatusLine: React.FC<{
         <span className={styles.srOnly}>{srLabel ?? "Agent is working"}</span>
         <span className={`${styles.dot} ${tintClassName ?? ""}`} aria-hidden="true" />
         <span className={styles.text} aria-hidden="true">
-          {runningLabel ?? processingLabel}… · {elapsedLabel}
+          {runningLabel ?? display.label ?? processingLabel}… · {elapsedLabel}
           {runningDetail ? ` · ${runningDetail}` : ""}
         </span>
       </span>

@@ -8,6 +8,7 @@ import {
   DATASET_SELECT_CAPABILITY,
   declaresCapability,
   ORCHESTRATE_CAPABILITY,
+  runningDisplay,
   sessionTokenTotals,
   writtenBySomeoneElse,
   type AgentAttachment,
@@ -805,7 +806,7 @@ export const AgentChatPanel: React.FC<{
             <div className={styles.systemLine}>{toolActivity[toolActivity.length - 1]}</div>
           ) : null}
           {runInFlight && !streamingTurnVisible && runStatus ? (
-            <PendingReplyRow tint={tint} startedAt={runStatus.startedAt} />
+            <PendingReplyRow tint={tint} display={runningDisplay(runStatus)} />
           ) : null}
           {waitingAsks.map((ask) => (
             <WaitingAskRow key={ask.askId} ask={ask} viewerAccount={viewerAccount} onWithdraw={onWithdrawAsk} />
