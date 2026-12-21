@@ -153,7 +153,7 @@ badge.
    stand, the **Evaluator** on the canvas tests the Python node first. It tries the node on the
    server as it is, at 100 m, then at its slider's two ends, each time with two checks on what the
    node makes: every height is there and at least the minimum height. The node keeps 37 buildings
-   as it is, all 123 at 0 m and the 4 tallest at 230 m. It reads the chart's and the map's data
-   only to see that both draw the node's rows. Its answer opens with what it ran and what failed,
-   and ends with a report card: the verdict, Right, and a row for each try, its checks all passed.
-   A try keeps nothing, so the slider still reads 100 m.
+   as it is, all 123 at 0 m and the 4 tallest at 230 m. The Evaluator reads the chart's and the
+   map's data only to see that both draw the node's rows. Its answer opens with what it ran and
+   what failed, and ends with a report card: the verdict, Right, and a row for each try, its checks
+   all passed. A try keeps nothing, so the slider still reads 100 m.

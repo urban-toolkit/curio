@@ -963,7 +963,7 @@ def loop_tallest_tests_the_step(ctx: Ctx) -> None:
     said = reports[0]
     assert said.get("verdict") == VERDICT and said.get("findings") == [], said
     assert (said.get("askedBy") or {}).get("name"), said
-    assert said.get("checks") == [], said
+    assert not said.get("checks"), said
     stored = [(one.get("try"), [(set_.get("widget"), set_.get("value")) for set_ in one.get("controls") or []],
                one.get("checks"), one.get("note")) for one in said.get("tries") or []]
     assert stored == [
