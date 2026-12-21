@@ -567,6 +567,20 @@ class TestTheAutarkRenderers:
             assert word not in shape
             assert word not in region
 
+    def test_a_maps_layers_are_its_list_of_layers_though_its_lists_of_regions_and_flows_come_first(self):
+        """autk-grammar 5.7.4's schema lists a map's flows before its layers,
+        each a list of objects of a definition of its own: the agents'
+        document check read the flows as the map's layers, and refused every
+        map as one with no layers."""
+        from utk_curio.backend.app.agents.domain import document_validation as dv
+
+        schema = contracts.load_autk_schema()
+        assert contracts.map_layers(schema) == ("layerRefs", ["dataRef"])
+        drawn = {"map": {"layerRefs": [{"dataRef": contracts.input_table_name(0)}]}}
+        assert dv.validate(contracts.AUTK_TEMPLATE, json.dumps(drawn)) == {"status": dv.STATUS_VALID}
+        bare = {"map": {"layerRefs": []}}
+        assert '"map.layerRefs"' in dv.validate(contracts.AUTK_TEMPLATE, json.dumps(bare))["detail"]
+
     def test_the_region_says_a_node_draws_every_view_arranged_by_layout_and_linked_by_links(self):
         schema = contracts.load_autk_schema()
         region = contracts.render_autk_region(schema, "Autark")

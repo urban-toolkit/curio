@@ -880,11 +880,13 @@ def _plot_required(schema: dict) -> list[str]:
 
 
 def map_layers(schema: dict) -> tuple[str, list[str]]:
-    """The map key that lists its layers, and what each layer requires."""
+    """The map key that lists its layers, and what each layer requires: the
+    list of ``MapLayerSpec``. A map lists other things too, its named regions,
+    flows and controls, and the schema can name those lists first."""
     spec = _definition(schema, "MapSpec")
     for key, prop in spec.get("properties", {}).items():
         ref = prop.get("items", {}).get("$ref", "")
-        if ref:
+        if ref and unquote(ref.rsplit("/", 1)[-1]) == "MapLayerSpec":
             return key, _definition(schema, ref).get("required", [])
     return "", []
 
