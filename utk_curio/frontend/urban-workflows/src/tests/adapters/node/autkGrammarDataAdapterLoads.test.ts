@@ -273,8 +273,10 @@ describe.each(loaders)("%s", (_name, load) => {
       outputTableName: "tip", pbfFileUrl: "tip.osm.pbf", queryArea: { bbox: [-74.0194, 40.7, -74.0085, 40.7085] }, tagSets,
     }]);
     expect(Object.keys(layers)).toEqual(["tip_cafes_points"]);
+    // Each feature with its OpenStreetMap id in `osm_id`, as any layer of an
+    // OSM load is handed on (autkDataCompile's withOsmIds).
     expect(layers.tip_cafes_points.geojson.features.map((f: any) => [f.geometry.type, f.properties])).toEqual([
-      ["Point", { amenity: "cafe" }],
+      ["Point", { amenity: "cafe", osm_id: 9 }],
     ]);
   });
 
