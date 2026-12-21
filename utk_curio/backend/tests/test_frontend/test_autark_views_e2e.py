@@ -1,8 +1,9 @@
 """Playwright E2E: several views in one Autark node, arranged by its `layout`
 and linked by its `links`.
 
-1. A map and a plot linked by `links`, over a table whose first row has no
-   geometry: a pick on the map's middle square selects the bar that holds it,
+1. A map and a plot linked by `links`, a link whose `action` highlights, over
+   a table whose first row has no geometry: a pick on the map's middle square
+   selects the bar that holds it,
    and a brush on the plot's first bar lights exactly that bar's rows on the
    map. The row with no place is one of them: Curio hands it to autk-db with an
    empty geometry, so the map holds it and draws nothing of it, and the west
@@ -122,7 +123,7 @@ LINKED = {
         "id": "values", "dataRef": "input_0", "mark": "bar", "axis": ["value", "@transform"],
         "transform": {"preset": "binning-1d", "options": {"bins": 3}}, "events": ["brushX"],
     },
-    "links": [{"source": "values", "target": "city"}],
+    "links": [{"source": "values", "target": "city", "action": "highlight"}],
 }
 #: Two maps of the squares, side by side; the first picks.
 TWO_MAPS = {
