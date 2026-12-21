@@ -28,6 +28,20 @@ export function showsReceivedSelections(nodeType: string | null | undefined): bo
   return !category.startsWith('vis') || category === 'vis_grammar';
 }
 
+/** Whether a node of *nodeType* is a view: a visualization (`vis_*`), such as a
+ * chart, a map or a Simple View. A Data Pool and a Map Editor have the
+ * `in/out` handle too, and are none, nor is a type no descriptor is
+ * registered for. */
+export function isView(nodeType: string | null | undefined): boolean {
+  return !!nodeType && (tryGetNodeDescriptor(nodeType)?.category ?? '').startsWith('vis');
+}
+
+/** Whether a selection a node of *nodeType* receives goes on along a chain of
+ * interaction edges: a grammar visualization's (`vis_grammar`) does. */
+export function passesSelectionsOn(nodeType: string | null | undefined): boolean {
+  return !!nodeType && tryGetNodeDescriptor(nodeType)?.category === 'vis_grammar';
+}
+
 /** Whether an interaction edge between nodes of these types carries a
  * selection: at least one end shows what the other selects. */
 export function interactionEdgeCarries(

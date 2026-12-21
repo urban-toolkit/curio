@@ -3,11 +3,13 @@ import React, { useCallback, useEffect, useRef } from "react";
 import type { Edge, Node, ReactFlowInstance } from "reactflow";
 import { NodeType } from "../../constants";
 import { isInteractionEdge } from "../../contracts/interactionEdges";
+import { isView, passesSelectionsOn } from "../../registry/interactionRoles";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { isActiveSelect } from "../../utils/selectionMatch";
 import type { IInteraction, IPropagation } from "./flowTypes";
 import {
-    deliveriesOver, interactionRoutes, routesOfEdge, sameDelivery, type InteractionRoute,
+    carryPick, deliveriesAlong, deliveriesOver, interactionRoutes, isToldAgain, routesOfEdge, sameDelivery,
+    type InteractionRoute,
 } from "./interactionRoutes";
 
 /** Whether *interaction* holds a selection that picks something. */
@@ -18,6 +20,55 @@ function holdsSelection(interaction: IInteraction | undefined): boolean {
 /** The routes among *routes* out of *sender* into *receiver*. */
 function routesBetween(routes: Iterable<InteractionRoute>, sender: string, receiver: string): InteractionRoute[] {
     return [...routes].filter((route) => route.from === sender && route.to === receiver);
+}
+
+/** The selections the interaction edges brought *node* (its `data.interactions`). */
+function heldBy(node: any): IInteraction[] {
+    return Array.isArray(node?.data?.interactions) ? node.data.interactions : [];
+}
+
+/** *node* holding *interactions*. */
+function holding(node: any, interactions: IInteraction[]): any {
+    return { ...node, data: { ...node.data, interactions } };
+}
+
+/** *node* with only the selections it holds that *keeps* keeps. */
+function holdingOnly(node: any, keeps: (entry: IInteraction) => boolean): any {
+    const held = heldBy(node);
+    const kept = held.filter(keeps);
+    return kept.length === held.length ? node : holding(node, kept);
+}
+
+/** Whether *node* shows a selection it received from a node other than *sender*. */
+function showsAnother(node: any, sender: string): boolean {
+    return heldBy(node).some((entry) => entry?.nodeId !== sender && holdsSelection(entry));
+}
+
+/** Where each node's latest selection (*reports*) goes over *routes*, among
+ * *nodes*, whose part in a chain is read off their types
+ * (registry/interactionRoles). */
+function reachOver(routes: Iterable<InteractionRoute>, nodes: readonly Node[], reports: readonly IInteraction[]) {
+    const all = [...routes];
+    const types = new Map(nodes.map((node) => [node.id, getUnversionedFlowNodeType(node)]));
+    const latest = new Map(reports.map((report) => [report.nodeId, report.details]));
+    const found = new Map<string, Map<string, IInteraction[]>>();
+    /** What *sender*'s selection gives the views further along a chain, by view (interactionRoutes `deliveriesAlong`). */
+    const along = (sender: string): Map<string, IInteraction[]> => {
+        const given = found.get(sender) ?? deliveriesAlong(
+            sender, latest.get(sender), all, (id) => isView(types.get(id)), (id) => passesSelectionsOn(types.get(id)),
+        );
+        found.set(sender, given);
+        return given;
+    };
+    /** Whether its sender's selection still gives *receiver* what it holds as *entry*, over an edge between the two or along a chain. */
+    const brings = (entry: IInteraction, receiver: string): boolean => [
+        ...deliveriesOver(entry?.nodeId, latest.get(entry?.nodeId), routesBetween(all, entry?.nodeId, receiver)),
+        ...(along(entry?.nodeId).get(receiver) ?? []),
+    ].some((delivery) => sameDelivery(delivery, entry));
+    /** Whether an edge is there that *receiver* got *entry* over. */
+    const isStraight = (entry: IInteraction, receiver: string): boolean => routesBetween(all, entry?.nodeId, receiver)
+        .some((route) => route.fromView === (entry.fromView ?? null) && route.toView === (entry.toView ?? null));
+    return { along, brings, isStraight };
 }
 
 export function useInteractions({
@@ -53,6 +104,11 @@ export function useInteractions({
             return newInteractions;
         });
     }, [setInteractions]);
+
+    // Each node's latest report, which tells a brush told again from a new
+    // one. A new report that another node's overtook in its render was never
+    // routed, and is left out.
+    const routedRef = useRef(new Map<string, any>());
 
     // responsible for flow of already connected nodes
     const applyNewInteractions = useCallback(() => {
@@ -126,12 +182,40 @@ export function useInteractions({
             }
         }
 
+        // Then it goes on along a chain, to views no edge of its node brings
+        // it to. There, the selection a person makes replaces what the view
+        // holds. Any other report, an agent's selection, one put back or told
+        // again, or a cleared one, goes to a view that holds this node's
+        // selection already, or that shows no other, received or its own. A
+        // view that held this node's selection along a chain, and gets
+        // nothing of the report, holds it no more.
+        const reach = reachOver(interactionRoutes(edges).values(), nodes, interactions);
+        const ownOf = new Map(interactions.map((interaction) => [interaction.nodeId, interaction]));
+        const routed = routedRef.current;
+        const toldAgain = ({ nodeId, details }: IInteraction) => isToldAgain(details, routed.get(nodeId));
+        const again = newInteractions.find(toldAgain);
+        routedRef.current = new Map(interactions
+            .filter((report) => report.priority == 1 || report.details === routed.get(report.nodeId) || toldAgain(report))
+            .map(({ nodeId, details }) => [nodeId, details]));
+        const takes = (node: any, report: IInteraction, deliveries: IInteraction[]): boolean =>
+            (report !== again && carryPick(deliveries, report.details))
+            || heldBy(node).some((entry) => entry?.nodeId === report.nodeId)
+            || !(showsAnother(node, report.nodeId) || holdsSelection(ownOf.get(node.id)));
+
         setNodes((nds: any) =>
             nds.map((node: any) => {
                 if (toSend[node.id] != undefined) {
-                    return { ...node, data: { ...node.data, interactions: toSend[node.id] } };
+                    // A brush told again takes no view from another selection.
+                    if (again && isView(getUnversionedFlowNodeType(node)) && showsAnother(node, again.nodeId)) return node;
+                    return holding(node, toSend[node.id]);
                 }
-                return node;
+                for (const report of newInteractions) {
+                    const deliveries = reach.along(report.nodeId).get(node.id);
+                    if (deliveries) return takes(node, report, deliveries) ? holding(node, deliveries) : node;
+                }
+                return holdingOnly(node, (entry) => (
+                    !interactedIds.includes(entry?.nodeId) || reach.isStraight(entry, node.id) || reach.brings(entry, node.id)
+                ));
             })
         );
     }, [interactions]);
@@ -201,7 +285,9 @@ export function useInteractions({
     // the sender's latest selection gives it over every route between them,
     // by the routing rules above: a pool takes a chart's selection, two views
     // take each other's, and two pools exchange none. A new route that gives
-    // nothing the receiver does not hold already hands nothing over.
+    // nothing the receiver does not hold already hands nothing over. A
+    // selection a view holds along a chain is taken back once no edge and no
+    // chain brings it any more.
     const routesRef = useRef(new Map<string, InteractionRoute>());
     const interactionsRef = useRef(interactions);
     interactionsRef.current = interactions;
@@ -218,13 +304,9 @@ export function useInteractions({
         const carried = (sender: string, receiver: string) =>
             deliveriesOver(sender, latest.get(sender)?.details, routesBetween(routes.values(), sender, receiver));
 
-        // By receiver, then sender: what the routes left between the two still carry.
-        const takeBack = new Map<string, Map<string, IInteraction[]>>();
-        for (const { from, to } of removed) {
-            const bySender = takeBack.get(to) ?? new Map<string, IInteraction[]>();
-            bySender.set(from, carried(from, to));
-            takeBack.set(to, bySender);
-        }
+        // By receiver: the senders a route goes from.
+        const takeBack = new Map<string, Set<string>>();
+        for (const { from, to } of removed) takeBack.set(to, (takeBack.get(to) ?? new Set()).add(from));
 
         const isPool = (id: string) => {
             const node = reactFlow.getNode(id);
@@ -236,23 +318,20 @@ export function useInteractions({
             const given = carried(from, to);
             if (given.length > 0) deliver.set(to, given);
         }
-        if (takeBack.size === 0 && deliver.size === 0) return;
+        if (takeBack.size === 0 && deliver.size === 0 && ![...latest.values()].some(holdsSelection)) return;
+        const reach = reachOver(routes.values(), nodes, interactionsRef.current);
 
         setNodes((nds: any) =>
             nds.map((node: any) => {
-                const held: IInteraction[] = Array.isArray(node.data?.interactions) ? node.data.interactions : [];
+                const held = heldBy(node);
                 const given = deliver.get(node.id);
                 if (given && !given.every((delivery) => held.some((entry) => sameDelivery(entry, delivery)))) {
-                    return { ...node, data: { ...node.data, interactions: given } };
+                    return holding(node, given);
                 }
                 const gone = takeBack.get(node.id);
-                if (!gone) return node;
-                const kept = held.filter((entry) => {
-                    const still = gone.get(entry?.nodeId);
-                    return still === undefined || still.some((delivery) => sameDelivery(delivery, entry));
-                });
-                if (kept.length === held.length) return node;
-                return { ...node, data: { ...node.data, interactions: kept } };
+                return holdingOnly(node, (entry) => (
+                    (!gone?.has(entry?.nodeId) && reach.isStraight(entry, node.id)) || reach.brings(entry, node.id)
+                ));
             })
         );
     }, [edges]);
