@@ -12,8 +12,10 @@ Neither layer alone is sufficient in this app:
 
 A resource is held by one writer (:func:`exclusive_lock`) or by any number of
 readers at once (:func:`shared_lock`), never both, and a writer that waits
-keeps out the readers that come after it, in every process. So a stream of
-reads never keeps a writer out. In one process, a reader passes through the
+keeps out the readers that come after it: those of its own process always,
+and on POSIX those of every process, where the writer passes *readers* and
+the resource's turnstile can be opened. There a stream of reads never keeps
+a writer out. In one process, a reader passes through the
 resource's thread lock to count itself in, so it waits out a writer that
 holds it; a writer takes the thread lock, which keeps new readers out, then
 waits for the readers already in to leave. Across processes, readers take
@@ -24,7 +26,8 @@ waiting (issue #1646), so readers and the writers of a resource readers take
 a second lock file beside it: a reader holds it only while it takes the file
 lock, and a writer while it waits for the file lock. ``msvcrt`` has no shared
 lock, so there a reader takes the file lock whole, readers in different
-processes or threads take turns, and there is no turnstile.
+processes or threads take turns, and there is no turnstile; nor is there a
+queue, so there readers that keep taking the lock can keep a writer waiting.
 
 Extracted from :mod:`utk_curio.backend.app.projects.storage`, whose spec
 lock was the first consumer, when the package seeder (memo dev/93) needed
@@ -321,8 +324,9 @@ def shared_lock(lock_path: Path, *, namespace: str, key: str):
     of any process that waits for it. A writer of a resource readers take
     passes :func:`exclusive_lock` *readers*.
 
-    Not reentrant: a thread that takes it again while a writer waits for it
-    to leave deadlocks, as a writer's second hold does.
+    Not reentrant: a thread that takes it again while a writer of any
+    process waits for it to leave deadlocks, as a writer's second hold does,
+    and so do two readers that take it and another lock in opposite orders.
 
     The lock file's parent directory must already exist.
     """

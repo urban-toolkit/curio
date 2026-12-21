@@ -186,7 +186,9 @@ def test_a_read_in_another_process_waits_behind_a_write_that_waits(histories, cl
     write: it gets in only after the write that waited for the first read."""
     from utk_curio.backend.tests._support.two_processes import read_after_a_waiting_write
 
-    usage = _tally()
+    # A history of its own, so a failure that leaves a thread stuck in its
+    # lock keeps no other test of the run out of a history's lock.
+    usage = _tally("reads-behind-a-write")
     usage.add({"key": "request", "count": 1, "ms": 10, "buckets": [1, 0]})
     assert usage.flush() is True
 
@@ -199,7 +201,8 @@ def test_a_read_in_another_process_waits_behind_a_write_that_waits(histories, cl
             {"at": _at(T), "span": "5m", "key": "request", "count": 6, "ms": 60, "buckets": [4, 2]},
         ], "the read of another process read before the write that waited wrote"
 
-    error = read_after_a_waiting_write(usage.path().with_name("usage.lock"), _write, _read, monkeypatch)
+    error = read_after_a_waiting_write(
+        usage.path().with_name("reads-behind-a-write.lock"), _write, _read, monkeypatch)
 
     assert error == "", error
 

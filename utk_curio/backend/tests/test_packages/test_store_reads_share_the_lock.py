@@ -27,6 +27,10 @@ import time
 import pytest
 
 ACCOUNT = "guest"
+#: The account of the tests across processes: a store, thread lock and count
+#: of readers of their own, so that one which fails leaving a thread stuck in
+#: the lock keeps no other test of the run out of the guest's store.
+OWN_ACCOUNT = "1646"
 
 
 def _until(predicate, timeout: float = 10.0) -> bool:
@@ -169,16 +173,16 @@ def test_a_reader_of_another_process_waits_behind_a_writer_that_waits(tmp_curio,
     from utk_curio.backend.app.packages.repositories.store import user_packages_dir
     from utk_curio.backend.tests._support.two_processes import read_after_a_waiting_write
 
-    store = user_packages_dir(ACCOUNT)
+    store = user_packages_dir(OWN_ACCOUNT)
     store.mkdir(parents=True, exist_ok=True)
     written = tmp_curio / "written by the writer"
 
     def _write():
-        with package_seed_lock(ACCOUNT):
+        with package_seed_lock(OWN_ACCOUNT):
             written.write_text("the writer's change", encoding="utf-8")
 
     def _read():
-        with package_seed_lock(ACCOUNT, shared=True):
+        with package_seed_lock(OWN_ACCOUNT, shared=True):
             assert written.is_file(), "the reader of another process read before the writer that waited wrote"
 
     error = read_after_a_waiting_write(store / SEED_LOCK_FILENAME, _write, _read, monkeypatch)
@@ -201,7 +205,7 @@ def test_a_writer_lets_the_readers_of_its_own_process_out_before_it_queues_for_t
     from utk_curio.backend.tests._support.two_processes import PATIENCE_S
 
     settled = threading.Event()
-    counted = file_locks._readers_of(SEED_LOCK_NAMESPACE, ACCOUNT)
+    counted = file_locks._readers_of(SEED_LOCK_NAMESPACE, OWN_ACCOUNT)
 
     class _WriterWaits(threading.Condition):
         def wait(self, timeout=None):
@@ -227,11 +231,11 @@ def test_a_writer_lets_the_readers_of_its_own_process_out_before_it_queues_for_t
     order: list[str] = []
 
     def _read():
-        with package_seed_lock(ACCOUNT, shared=True):
+        with package_seed_lock(OWN_ACCOUNT, shared=True):
             order.append("reader")
 
     def _write():
-        with package_seed_lock(ACCOUNT):
+        with package_seed_lock(OWN_ACCOUNT):
             order.append("writer")
 
     reader = threading.Thread(target=_read, name="store reader", daemon=True)
