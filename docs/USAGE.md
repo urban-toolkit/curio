@@ -1144,6 +1144,23 @@ scale, an offset, an expression or a rule on `height` reads the height a part
 holds: a part with none, or with only its levels, keeps none, and a rule on
 `height` does not pick it.
 
+A layer of lines, such as a sidewalk network, has tools for fixing its lines:
+
+- **Split**, a **Shape** of **Edit**: pick a line, choose **Split**, then click
+  the line on the map where it should split. The line keeps its part up to the
+  click, and the rest becomes a new line with the same values and the layer's
+  next id. A line in several pieces, or a click at one of its ends, is not
+  split, and the tip on the map says why.
+- **Snap ends to corners**, in **Add**, on from the start: an end drawn within
+  10 px of a corner of the layer's lines ends on that corner.
+- **At a point** and **In a box**, in **Remove**'s **Pick by**: a click on a
+  corner picks every line that meets there (shift-click adds the lines of
+  another corner), and a drag with Shift held picks every line with a corner in
+  the box.
+
+The heading of the node's list counts what its edits removed, changed,
+restored, redrew and added.
+
 A rule or an expression reads a feature's columns by name (`height`, or
 `` `Mean Acc shadow` `` in backticks). It takes numbers, quoted texts, `true`,
 `false`, `null`, `+ - * / %`, `== != < <= > >=`, `and`, `or`, `not`,
