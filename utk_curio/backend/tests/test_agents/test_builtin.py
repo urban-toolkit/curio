@@ -1340,7 +1340,10 @@ class TestResearcher:
         # 2026-12-12: rule 4 tells the Builder to keep a node other scenarios
         # read or feed outside every box, since a plan's check refuses only
         # the nodes another scenario lists (step 10.13).
-        "49409b8677d1007ce65f40c4ee838028e94404807bf5a090fac916001939c5b9"
+        # 2026-12-21: a selection goes on along a chain of views linked by
+        # interaction edges, so views in a chain share one without a pool; the
+        # chain stops at a Simple View and at a pool (#1329 case 4, PR #1806).
+        "1722f23fa3adf689e3fe0afcdabc9106af96a47988bfa27686de855385a35a79"
     )
 
     def test_manifest_surface(self):
