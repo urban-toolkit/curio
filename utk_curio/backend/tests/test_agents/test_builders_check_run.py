@@ -15,12 +15,14 @@ kept, the Evaluator is never asked, and the turn's record says why, in words
 the builder reads again. The step goes on in the sandbox, holding its place
 among alice's agent jobs until it ends; then its place is given back and the
 try forgotten. A chat's ``dataflow.try`` stopped while its step runs ends as
-soon, the same way.
+soon, the same way. A stopped step holds only its own place: the same chat's
+next check or try runs while one of the asker's two places is free, and is
+told that no place is free once stopped steps hold both.
 
 A try runs only the nodes above its named nodes that they read; a named view
 of what the try made and of what the canvas shows says why its output is not
 read; checks a try cannot run say so; and what a failed step printed reaches
-an invited editor's check only as its error's last line.
+an invited editor's check only as the line that names its error.
 
 The sandbox and the dataflow are ``test_dataflow_try``'s: a fake sandbox
 behind ``sandbox_request``, alice's dataflow of street trees, Load feeding
@@ -74,6 +76,9 @@ from utk_curio.backend.tests.test_agents.test_turn_jobs import (
 #: The longest a held step or read waits here: past BOUND_S, so a checkout
 #: whose Stop waits for the step fails at its bound; each test lets it go.
 HOLD_S = 2 * BOUND_S
+#: The longest a step held by :class:`_Steps` waits: past every wait of the
+#: tests that hold it, which let it go themselves once they have looked.
+HELD_S = 4 * WAIT_S
 #: The builder's request of the check, as its model writes it.
 REQUEST = "```curio.v1\n" + json.dumps({"delegateRequest": {
     "capability": "content.quality.evaluate", "inputs": CHECK_ASKED}}) + "\n```"
@@ -151,6 +156,64 @@ def _end(flow, ask_id: str, clock) -> None:
     stopped = flow.client.post(f"/api/agents/projects/{flow.project}/attachments/{flow.att}/turns/{ask_id}/stop",
                                headers=_auth(flow.token))
     assert stopped.status_code == 200, stopped.get_data(as_text=True)
+
+
+class _Steps:
+    """Grid's steps in the sandbox, for the asker *user_key*: a step that
+    begins while the test holds them (:meth:`hold`) waits until the test
+    lets every held step go (:meth:`release`), and counts as held; any other
+    step runs on, noting how many of the asker's tries hold a place as it
+    runs (:attr:`beside`)."""
+
+    def __init__(self, user_key: str):
+        self.user_key = user_key
+        self.lock = threading.Lock()
+        self.holding = False
+        self.held = 0
+        self.go = threading.Event()
+        self.beside: list[int] = []
+
+    def hold(self, holding: bool) -> None:
+        with self.lock:
+            self.holding = holding
+
+    def __call__(self, _node_id) -> None:
+        with self.lock:
+            held = self.holding
+            if held:
+                self.held += 1
+        if held:
+            self.go.wait(HELD_S)
+        else:
+            self.beside.append(len(_tries(self.user_key)))
+
+    def began(self, count: int):
+        """Whether *count* held steps have begun, read when asked: a turn's
+        Stop that comes once they have."""
+        return lambda: self.held >= count
+
+    def release(self) -> None:
+        self.go.set()
+
+
+def _try_keys(user_key: str) -> list:
+    """The keys the agent jobs' registry still holds for *user_key*'s tries:
+    a try's key is its attachment's, then ``#`` and more, which no Solve's
+    key holds."""
+    from utk_curio.backend.app.agents.infrastructure import agent_jobs
+
+    return [key for user, key in list(agent_jobs._REGISTRY._by_key) if user == user_key and "#" in key]
+
+
+def _checks_asked(model) -> list[dict]:
+    """What the Evaluator was handed in each check the model was asked for,
+    in order: the task its request ends with, as JSON."""
+    tasks = []
+    for _thread, messages in list(model.calls):
+        asked = str((messages[-1] if messages else {}).get("content") or "")
+        if '"nodeContext"' in asked and "\n{" in asked:
+            tasks.append(json.loads(asked[asked.index("\n{") + 1:]))
+    return tasks
 
 
 # ---------------------------------------------------------------------------
@@ -314,6 +377,112 @@ def test_a_chats_try_stopped_while_its_step_runs_ends_at_once_and_holds_its_plac
 
 
 # ---------------------------------------------------------------------------
+# After Stop: the same chat's next check, and its next try
+# ---------------------------------------------------------------------------
+
+def test_after_stop_the_same_chats_next_check_runs_while_a_place_is_free_and_is_told_none_is_when_both_are_held(
+        builder, people, monkeypatch):
+    """I1: alice's builder hands Grid's code to the check, and she presses
+    Stop while Grid's step is held in the sandbox: the turn ends, and the
+    step runs on, holding one of her two places. She asks again in the same
+    chat: the new check runs Grid while the stopped step still holds its
+    place, the turn says so, and the Evaluator reads how Grid ran. Stopped
+    once more while Grid's step is held, the two stopped steps hold both her
+    places: the chat's next check is told that no place was free, and says
+    nothing of a run. Once the steps end, every place is given back, and no
+    try's key is left."""
+    from utk_curio.backend.app.agents.infrastructure import agent_jobs
+
+    model = _Model(monkeypatch, REQUEST, REQUEST, VERDICT, LAST, REQUEST, REQUEST, VERDICT, LAST)
+    steps = _Steps(people.alice_key)
+    builder.sandbox.during = steps
+    try:
+        steps.hold(True)
+        first = _asked(builder)
+        assert _eventually(steps.began(1), bool), "Grid's step never began"
+        _end(builder, first, None)
+        assert _ended_within(builder, first, BOUND_S), f"the turn went on {BOUND_S:g} s past its Stop"
+        steps.hold(False)
+
+        told = _hand_off(_events(builder, _asked(builder)))
+
+        assert [name for name, _data in told] == [
+            "delegate_requested", "delegate_started", "check_run_started", "check_run_ended", "delegate_result",
+        ], told
+        assert told[3][1].get("outcome") == "ran", told[3]
+        assert steps.beside == [2], f"Grid ran beside {steps.beside} of alice's tries, not beside the stopped one"
+        [ran] = _checks_asked(model)
+        assert [(entry["nodeId"], entry["status"]) for entry in ran["run"]["nodes"]] == [("grid", "ran")], ran["run"]
+
+        steps.hold(True)
+        third = _asked(builder)
+        assert _eventually(steps.began(2), bool), "Grid's step never began"
+        _end(builder, third, None)
+        assert _ended_within(builder, third, BOUND_S), f"the turn went on {BOUND_S:g} s past its Stop"
+        steps.hold(False)
+        holding = _tries(people.alice_key)
+        assert len({job.key for job in holding}) == len(holding) == agent_jobs.MAX_ACTIVE_JOBS_PER_USER, holding
+
+        told = _hand_off(_events(builder, _asked(builder)))
+
+        assert [name for name, _data in told] == ["delegate_requested", "delegate_started", "delegate_result"], told
+        assert builder.sandbox.ran() == ["grid"] * 3, builder.sandbox.ran()
+        assert _checks_asked(model)[-1]["run"] == {"notRun": _message("builders-check.busy")}
+    finally:
+        steps.release()
+    assert _eventually(lambda: _tries(people.alice_key), lambda left: not left) == []
+    assert _try_keys(people.alice_key) == []
+    assert [agent_jobs.get_job(job.job_id) for job in holding] == [None] * len(holding)
+
+
+def test_after_stop_the_same_chats_next_try_runs_while_a_place_is_free_and_is_told_none_is_when_both_are_held(
+        client, people, sandbox, shown):
+    """I1: bob's chat's try of Grid is stopped while Grid's step is held in
+    the sandbox, which goes on holding one of bob's two places. The same
+    chat's next try runs Grid while the stopped step still holds its place,
+    and answers how Grid ran. Stopped once more while Grid's step is held,
+    the two stopped steps hold both his places: the chat's next try is told
+    that none is free, and runs nothing. Once the steps end, every place is
+    given back, and no try's key is left."""
+    from utk_curio.backend.app.agents.infrastructure import agent_jobs
+
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+    steps = _Steps(people.bob_key)
+    sandbox.during = steps
+    stopped = ("error", _message("dataflow-try.stopped-while-running"))
+    try:
+        steps.hold(True)
+        status, text = _try(people, pid, {"nodeIds": ["grid"]}, stopping=steps.began(1))
+        steps.hold(False)
+        assert (status, str(text)) == stopped
+
+        grid = _by_node(_answer(_try(people, pid, {"nodeIds": ["grid"]})))["grid"]
+
+        assert grid["status"] == "ran", grid
+        assert steps.beside == [2], f"Grid ran beside {steps.beside} of bob's tries, not beside the stopped one"
+
+        steps.hold(True)
+        status, text = _try(people, pid, {"nodeIds": ["grid"]}, stopping=steps.began(2))
+        steps.hold(False)
+        assert (status, str(text)) == stopped
+        holding = _tries(people.bob_key)
+        assert len({job.key for job in holding}) == len(holding) == agent_jobs.MAX_ACTIVE_JOBS_PER_USER, holding
+
+        status, text = _try(people, pid, {"nodeIds": ["grid"]})
+
+        busy = _message("dataflow-try.busy", count=agent_jobs.MAX_ACTIVE_JOBS_PER_USER)
+        assert (status, str(text)) == ("error", busy)
+        assert sandbox.ran() == ["grid"] * 3, sandbox.ran()
+    finally:
+        steps.release()
+    assert _eventually(lambda: _tries(people.bob_key), lambda left: not left) == []
+    assert _try_keys(people.bob_key) == []
+    assert [agent_jobs.get_job(job.job_id) for job in holding] == [None] * len(holding)
+
+
+# ---------------------------------------------------------------------------
 # What a try runs and answers
 # ---------------------------------------------------------------------------
 
@@ -415,3 +584,116 @@ def test_a_failed_steps_tail_reaches_an_editors_check_only_as_its_errors_last_li
     assert (alices["status"], bobs["status"]) == ("failed", "failed")
     assert "31 Elm Street" in alices["error"], alices
     assert bobs["error"] == "ValueError: the period column is empty", bobs
+
+
+#: The frames of Node's own under a JavaScript node's, as the sandbox runs
+#: its code: ``js_wrapper.mjs`` filled in and piped to ``node
+#: --input-type=commonjs`` (``worker.run_js_script``), as Node 26 printed them.
+_NODES_FRAMES = (
+    "    at runScriptInThisContext (node:internal/vm:219:10)\n"
+    "    at node:internal/process/execution:485:12\n"
+    "    at [stdin]-wrapper:6:24\n"
+    "    at runScriptInContext (node:internal/process/execution:483:60)\n"
+    "    at evalFunction (node:internal/process/execution:96:30)\n"
+    "    at evalScript (node:internal/process/execution:108:3)\n"
+    "    at node:internal/main/eval_stdin:51:5"
+)
+#: What the sandbox writes for a JavaScript node whose code throws: the
+#: wrapper's ``e.message + '\n' + (e.stack || '')`` (``js_wrapper.mjs``),
+#: the step's stderr (``worker.execute_js_code``). Its code's
+#: ``throw new Error("boom")``, and its ``rows.map(...)`` of rows that are
+#: no list.
+JS_THROWN = "boom\nError: boom\n    at [stdin]:139:11\n    at [stdin]:140:7\n    at [stdin]:152:3\n" + _NODES_FRAMES
+JS_NOT_A_FUNCTION = ("rows.map is not a function\nTypeError: rows.map is not a function\n"
+                     "    at [stdin]:140:17\n    at [stdin]:141:7\n    at [stdin]:153:3\n" + _NODES_FRAMES)
+#: What the sandbox writes for a JavaScript node whose code Node cannot
+#: parse: no result comes, so Node's own stderr, stripped
+#: (``worker.execute_js_code``).
+JS_UNPARSED = (
+    "[stdin]:139\n"
+    "    return input_0.map((row) => row.tree;\n"
+    "                                    ^^^^\n"
+    "\n"
+    "SyntaxError: missing ) after argument list\n"
+    "    at makeContextifyScript (node:internal/vm:194:14)\n"
+    "    at compileScript (node:internal/process/execution:422:10)\n"
+    "    at node:internal/process/execution:486:25\n"
+    "    at [stdin]-wrapper:6:24\n"
+    "    at runScriptInContext (node:internal/process/execution:483:60)\n"
+    "    at evalFunction (node:internal/process/execution:96:30)\n"
+    "    at evalScript (node:internal/process/execution:108:3)\n"
+    "    at node:internal/main/eval_stdin:51:5\n"
+    "    at Socket.<anonymous> (node:internal/process/execution:239:5)\n"
+    "    at Socket.emit (node:events:526:24)\n"
+    "\n"
+    "Node.js v26.8.2"
+)
+#: The start of what the sandbox writes for a Python node whose code raises:
+#: ``traceback.format_exc()`` in ``worker.execute_code``, whose call of the
+#: node's ``userCode``, compiled as ``<string>`` (``user_code.py``), is the
+#: frame above the node's own.
+_PYTHONS_FRAMES = (
+    "Traceback (most recent call last):\n"
+    '  File "/app/utk_curio/sandbox/app/worker.py", line 728, in execute_code\n'
+    "    output = ns['userCode'](**inputs)\n"
+    "             ^^^^^^^^^^^^^^^^^^^^^^^^\n"
+)
+#: What DuckDB's binder says of a query that names a column its table lacks.
+_NO_SUCH_COLUMN = 'Binder Error: Referenced column "speceis" not found in FROM clause!'
+#: A Python node's error whose message runs over several lines.
+SEVERAL_LINES = (_PYTHONS_FRAMES + '  File "<string>", line 2, in userCode\n'
+                 "ValueError: the period column holds values the Period widget does not offer:\n"
+                 "  Week\n"
+                 "  Fortnight\n")
+
+
+def _binder_error(module: str) -> str:
+    """What the sandbox writes for a Python node whose DuckDB query names a
+    column its table lacks, the exception's module named *module*: DuckDB
+    1.5 names it ``_duckdb``, earlier ones ``duckdb.duckdb``. Below the
+    error's line, the columns it could have meant, then the query's line
+    and a caret under the column."""
+    return (_PYTHONS_FRAMES + '  File "<string>", line 5, in userCode\n'
+            f"{module}.BinderException: {_NO_SUCH_COLUMN}\n"
+            'Candidate bindings: "species", "tree"\n'
+            "\n"
+            "LINE 1: SELECT speceis FROM input_0\n"
+            "               ^\n")
+
+
+@pytest.mark.parametrize("printed, line", [
+    pytest.param(JS_THROWN, "Error: boom", id="javascript-error"),
+    pytest.param(JS_NOT_A_FUNCTION, "TypeError: rows.map is not a function", id="javascript-type-error"),
+    pytest.param(JS_UNPARSED, "SyntaxError: missing ) after argument list", id="javascript-unparsed"),
+    pytest.param(_binder_error("_duckdb"), f"_duckdb.BinderException: {_NO_SUCH_COLUMN}", id="duckdb-binder"),
+    pytest.param(_binder_error("duckdb.duckdb"), f"duckdb.duckdb.BinderException: {_NO_SUCH_COLUMN}",
+                 id="duckdb-binder-named-duckdb-duckdb"),
+    pytest.param(SEVERAL_LINES, "ValueError: the period column holds values the Period widget does not offer:",
+                 id="python-message-of-several-lines"),
+])
+def test_an_editors_check_of_a_failed_step_holds_the_line_that_names_its_error(
+        client, people, sandbox, shown, monkeypatch, printed, line):
+    """I2: Grid fails, printing what the sandbox writes for a failed step:
+    a JavaScript error with its stack, a JavaScript node Node could not
+    parse, a DuckDB binder error under Python's traceback, or a Python error
+    whose message runs over several lines. bob, an editor alice invited,
+    asks for the check, which runs Grid as him: it holds the line that
+    names Grid's error, never a frame of a stack, a caret line, a query's
+    line, Node's version or the message's later lines."""
+    ran = sandbox._run
+
+    def printing(body, timeout):
+        reply = ran(body, timeout)
+        if "# node grid\n" not in body["code"]:
+            return reply
+        return Reply({"stdout": [], "stderr": printed, "output": {"path": "", "dataType": "str"}})
+
+    monkeypatch.setattr(sandbox, "_run", printing)
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+
+    [bobs] = _check(people, pid, "grid", asker=people.bob)["run"]["nodes"]
+
+    assert bobs["status"] == "failed", bobs
+    assert bobs["error"] == line, bobs
