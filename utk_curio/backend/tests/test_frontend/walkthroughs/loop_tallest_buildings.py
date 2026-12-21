@@ -52,6 +52,7 @@ from ..utils import (
     park_pointer,
     require_webgpu,
     run_all_and_wait,
+    save_dataflow,
     script_agent_replies,
     use_scripted_llm,
     wait_for_changes_kept,
@@ -894,10 +895,12 @@ def loop_tallest_judges_the_views(ctx: Ctx) -> None:
     _reload(page)
     _run(page)
     # What the tries leave as it is: the runs on the server, the step's output
-    # the asker's tab keeps once its run ends, and the Data Catalog.
+    # that File > Save records for the pinned chart and map, as the dashboard's
+    # test saves it, and the Data Catalog.
     runs = len(_runs(ctx.backend, token, project_id))
+    save_dataflow(page)
     output = _until(lambda: _saved_output(ctx, token, project_id, TALL_BUILDINGS),
-                    "the asker's tab never kept the output the pinned tiles draw", timeout_s=60)
+                    "the save never recorded the output the pinned chart and map read", timeout_s=60)
     catalog = _catalog_ids(ctx.backend, token, project_id)
     _frame_all(ctx)
 
@@ -909,42 +912,6 @@ def loop_tallest_judges_the_views(ctx: Ctx) -> None:
     expect(answer).to_be_visible(timeout=RUN_MS)
     report = panel.locator("[data-curio-report]")
     expect(report).to_have_count(1, timeout=30000)
-    # node.output.read gave each view's data, the step's rows: their count and
-    # the first of them, the tallest.
-    reads = _native_results(ctx, project_id, "node.output.read")
-    assert [read.get("nodeId") for read in reads] == [HEIGHT_CHART, BUILDING_MAP], reads
-    for read in reads:
-        got = read.get("output") or {}
-        first = [int(row[BUILDING_ID]) for row in got.get("sampleRows") or []]
-        assert got.get("rowCount") == len(kept) and first and first == [b for b, _ in kept[:len(first)]], (
-            f"the agent read {got.get('rowCount')} rows of {read.get('nodeId')}, first {first}: {read}"
-        )
-    # node.check ran both checks on every row of the chart's data, and both passed.
-    checked = _native_results(ctx, project_id, "node.check")
-    assert len(checked) == 1 and checked[0].get("nodeId") == HEIGHT_CHART, checked
-    assert checked[0].get("rows") == len(kept), checked
-    assert [(one.get("check"), one.get("passed"), one.get("failing")) for one in checked[0].get("checks") or []] == [
-        (words, True, 0) for words in CHECKED], checked
-    # Each try ran the step at its end of the slider, and the chart and the map
-    # got the rows it kept, on which both checks passed.
-    tried = _native_results(ctx, project_id, "dataflow.try")
-    assert [one.get("try") for one in tried] == [1, 2], tried
-    for one, end, rows in zip(tried, ENDS, at_ends):
-        assert one.get("values") == {TALL_BUILDINGS: {MIN_HEIGHT: end}}, one
-        nodes = {entry.get("nodeId"): entry for entry in one.get("nodes") or []}
-        assert (nodes.get(TALL_BUILDINGS) or {}).get("status") == "ran", f"at {end} m the step did not run: {one}"
-        for node_id in (HEIGHT_CHART, BUILDING_MAP):
-            entry = nodes.get(node_id) or {}
-            got = entry.get("output") or {}
-            first = [int(row[BUILDING_ID]) for row in got.get("sampleRows") or []]
-            assert (entry.get("status") == "ran" and got.get("rowCount") == len(rows)
-                    and first and first == [b for b, _ in rows[:len(first)]]), (
-                f"at {end} m, {node_id} got {got.get('rowCount')} rows, first {first}, not the "
-                f"{len(rows)} buildings that tall: {one}"
-            )
-        assert [(check.get("check"), check.get("passed")) for check in nodes[HEIGHT_CHART].get("checks") or []] == [
-            (words, True) for words in CHECKED], one
-        assert str(one.get("kept") or "").startswith("Nothing was kept"), one
     # The model was shown the chart and the map as the asker's tab drew them,
     # and her chat shows her both pictures, each on its card.
     pictures = _pictures_sent(ctx, project_id)
@@ -994,6 +961,42 @@ def loop_tallest_judges_the_views(ctx: Ctx) -> None:
     ctx.beat(2500)
     ctx.mark("clip", "end")
 
+    # node.output.read gave each view's data, the step's rows: their count and
+    # the first of them, the tallest.
+    reads = _native_results(ctx, project_id, "node.output.read")
+    assert [read.get("nodeId") for read in reads] == [HEIGHT_CHART, BUILDING_MAP], reads
+    for read in reads:
+        got = read.get("output") or {}
+        first = [int(row[BUILDING_ID]) for row in got.get("sampleRows") or []]
+        assert got.get("rowCount") == len(kept) and first and first == [b for b, _ in kept[:len(first)]], (
+            f"the agent read {got.get('rowCount')} rows of {read.get('nodeId')}, first {first}: {read}"
+        )
+    # node.check ran both checks on every row of the chart's data, and both passed.
+    checked = _native_results(ctx, project_id, "node.check")
+    assert len(checked) == 1 and checked[0].get("nodeId") == HEIGHT_CHART, checked
+    assert checked[0].get("rows") == len(kept), checked
+    assert [(one.get("check"), one.get("passed"), one.get("failing")) for one in checked[0].get("checks") or []] == [
+        (words, True, 0) for words in CHECKED], checked
+    # Each try ran the step at its end of the slider, and the chart and the map
+    # got the rows it kept, on which both checks passed.
+    tried = _native_results(ctx, project_id, "dataflow.try")
+    assert [one.get("try") for one in tried] == [1, 2], tried
+    for one, end, rows in zip(tried, ENDS, at_ends):
+        assert one.get("values") == {TALL_BUILDINGS: {MIN_HEIGHT: end}}, one
+        nodes = {entry.get("nodeId"): entry for entry in one.get("nodes") or []}
+        assert (nodes.get(TALL_BUILDINGS) or {}).get("status") == "ran", f"at {end} m the step did not run: {one}"
+        for node_id in (HEIGHT_CHART, BUILDING_MAP):
+            entry = nodes.get(node_id) or {}
+            got = entry.get("output") or {}
+            first = [int(row[BUILDING_ID]) for row in got.get("sampleRows") or []]
+            assert (entry.get("status") == "ran" and got.get("rowCount") == len(rows)
+                    and first and first == [b for b, _ in rows[:len(first)]]), (
+                f"at {end} m, {node_id} got {got.get('rowCount')} rows, first {first}, not the "
+                f"{len(rows)} buildings that tall: {one}"
+            )
+        assert [(check.get("check"), check.get("passed")) for check in nodes[HEIGHT_CHART].get("checks") or []] == [
+            (words, True) for words in CHECKED], one
+        assert str(one.get("kept") or "").startswith("Nothing was kept"), one
     # The chat keeps the report its card shows: no finding, the checks on the
     # chart, each try with its note, who asked, and the two pictures it saw.
     session = api_json(f"{base}/attachments/{attachment}/session", token)
