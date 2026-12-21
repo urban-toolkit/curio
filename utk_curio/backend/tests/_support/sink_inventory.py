@@ -383,6 +383,8 @@ REASONS = {
         "opens a lock file to lock it, on Windows; writes no text",
     ('common/file_locks.py', 'is_held', 'open(lock_path, "r+b")'):
         "opens a lock file to test it, on Windows; writes no text",
+    ('common/file_locks.py', '_turnstile', 'open(_turnstile_of(lock_path), "ab")'):
+        "opens a lock's turnstile to lock it, made where it is missing; writes no text",
     ('common/file_locks.py', '_interprocess_lock_if_free', 'open(lock_path, "w")'):
         "opens a lock file to lock it where it is free; writes no text",
     ('common/file_locks.py', '_interprocess_lock_if_free', 'open(lock_path, "a+")'):

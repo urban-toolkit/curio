@@ -19,7 +19,8 @@ A writer (the seeder's swap, an install, an uninstall, a metadata edit, the
 e2e plant) holds it **exclusive**: no reader and no other writer while it
 changes the store. Readers hold it **shared** (``shared=True``): any number
 of them at once, never with a writer, and a writer that waits keeps new
-readers out (:mod:`common.file_locks`). A dataflow's agents read its owner's
+readers out, those of other backend processes too, through the lock's
+turnstile (:mod:`common.file_locks`). A dataflow's agents read its owner's
 store many times per turn, so with an exclusive lock a room's turns read it
 one at a time.
 
@@ -64,10 +65,10 @@ def package_seed_lock(user_key: str, *, shared: bool = False):
     """
     base = user_packages_dir(user_key)
     base.mkdir(parents=True, exist_ok=True)
-    hold = shared_lock if shared else exclusive_lock
-    with hold(
-        base / SEED_LOCK_FILENAME,
-        namespace=SEED_LOCK_NAMESPACE,
-        key=user_key,
-    ):
+    lock = base / SEED_LOCK_FILENAME
+    if shared:
+        hold = shared_lock(lock, namespace=SEED_LOCK_NAMESPACE, key=user_key)
+    else:
+        hold = exclusive_lock(lock, namespace=SEED_LOCK_NAMESPACE, key=user_key, readers=True)
+    with hold:
         yield

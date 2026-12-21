@@ -23,6 +23,7 @@ import threading
 import time
 import traceback
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 
 _FORK = multiprocessing.get_context("fork")
@@ -157,3 +158,59 @@ def in_another_process(call: Callable[[], Any]) -> str:
     traceback, or "" when it ended cleanly."""
     child, reader = _start(call)
     return _end(child, reader)
+
+
+def read_after_a_waiting_write(lock_path: Path, write: Callable[[], Any], read: Callable[[], Any],
+                               monkeypatch) -> str:
+    """dhruv's order (issue #1646), at a lock file that readers take shared:
+
+    * A, a reader of another process, holds *lock_path* shared (an open file
+      of its own, which flock treats as another process's);
+    * W, *write* on a thread of this process, asks for the lock and waits;
+    * B, *read* in a forked child, asks for it once W waits.
+
+    A lets go once B waits for a file lock or has ended, so no step waits on
+    a timer. Returns what B raised, as its traceback, or "". Raises what W
+    raised. B is forked first, before any thread of this call starts, and
+    *lock_path*'s folder must exist."""
+    import fcntl
+
+    waits, go = _FORK.Event(), _FORK.Event()
+
+    def _read_when_told():
+        if not go.wait(PATIENCE_S):
+            raise TimeoutError("the test never let the reader of another process ask")
+        read()
+
+    # Before the fork, so the child's waits for a file lock set it too.
+    file_lock_waits(monkeypatch, waits)
+    child, reader = _start(_read_when_told)
+    outcome: dict[str, Any] = {}
+    writer = None
+
+    def _write():
+        try:
+            outcome["value"] = write()
+        except Exception as exc:  # raised again in the test, below
+            outcome["error"] = exc
+
+    try:
+        with open(lock_path, "a") as held:
+            fcntl.flock(held, fcntl.LOCK_SH)
+            writer = threading.Thread(target=_write, daemon=True)
+            writer.start()
+            assert waits.wait(PATIENCE_S), "the write never waited for the read that holds the lock"
+            waits.clear()
+            go.set()
+            deadline = time.monotonic() + PATIENCE_S
+            while not waits.wait(0.05) and child.is_alive():
+                assert time.monotonic() < deadline, "the reader of another process neither waited nor read"
+    finally:
+        go.set()
+        error = _end(child, reader)
+        if writer is not None:
+            writer.join(PATIENCE_S)
+    assert writer is not None and not writer.is_alive(), "the write never ended"
+    if "error" in outcome:
+        raise outcome["error"]
+    return error
