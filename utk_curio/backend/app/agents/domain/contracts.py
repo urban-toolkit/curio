@@ -1675,18 +1675,33 @@ def _report_findings(_src: _Sources) -> str:
     return str(reports.MAX_FINDINGS)
 
 
-def _report_title_chars(_src: _Sources) -> str:
-    """How many characters a report's verdict and a finding's title take."""
+def _report_verdict_chars(_src: _Sources) -> str:
+    """How many characters a report's verdict takes."""
     from utk_curio.backend.app.agents.domain import reports
 
-    return str(min(reports.VERDICT_CHARS, reports.TITLE_CHARS))
+    return str(reports.VERDICT_CHARS)
+
+
+def _report_title_chars(_src: _Sources) -> str:
+    """How many characters a finding's title takes."""
+    from utk_curio.backend.app.agents.domain import reports
+
+    return str(reports.TITLE_CHARS)
 
 
 def _report_evidence_chars(_src: _Sources) -> str:
-    """How many characters a finding's evidence takes."""
+    """How many characters a finding's evidence takes, a number with no
+    separator, as the form's other bounds are written."""
     from utk_curio.backend.app.agents.domain import reports
 
-    return f"{reports.EVIDENCE_CHARS:,}"
+    return str(reports.EVIDENCE_CHARS)
+
+
+def _report_notes_title_chars(_src: _Sources) -> str:
+    """How many characters the title of the notes on the tries takes."""
+    from utk_curio.backend.app.agents.domain import reports
+
+    return str(reports.NOTES_TITLE_CHARS)
 
 
 def _report_note_chars(_src: _Sources) -> str:
@@ -2002,8 +2017,10 @@ PROMPT_FIELDS: dict[str, PromptField] = {
     "egress.calls_per_run": PromptField(_web_calls_per_run),
     "pictures.per_turn": PromptField(_pictures_per_turn),
     "report.findings": PromptField(_report_findings),
+    "report.verdict_chars": PromptField(_report_verdict_chars),
     "report.title_chars": PromptField(_report_title_chars),
     "report.evidence_chars": PromptField(_report_evidence_chars),
+    "report.notes_title_chars": PromptField(_report_notes_title_chars),
     "report.note_chars": PromptField(_report_note_chars),
     "candidates.rows_per_lane": PromptField(_rows_per_lane),
     "candidates.min_fit": PromptField(_candidate_min_fit),

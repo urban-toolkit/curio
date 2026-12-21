@@ -11,13 +11,23 @@ Neither layer alone is sufficient in this app:
   ``curio start`` may run more.
 
 A resource is held by one writer (:func:`exclusive_lock`) or by any number of
-readers at once (:func:`shared_lock`), never both. A reader passes through
-the resource's thread lock to count itself in, so it waits out a writer that
+readers at once (:func:`shared_lock`), never both, and a writer that waits
+keeps out the readers that come after it: those of its own process always,
+and on POSIX those of every process, where the writer passes *readers* and
+the resource's turnstile can be opened. There a stream of reads never keeps
+a writer out. In one process, a reader passes through the
+resource's thread lock to count itself in, so it waits out a writer that
 holds it; a writer takes the thread lock, which keeps new readers out, then
-waits for the readers already in to leave. So a stream of reads never keeps
-a writer out. Across processes, readers take the file lock shared and
-writers exclusive; ``msvcrt`` has no shared lock, so there a reader takes it
-whole and readers in different processes or threads take turns.
+waits for the readers already in to leave. Across processes, readers take
+the file lock shared and writers exclusive. ``flock`` grants a shared lock
+to a reader that asks while other readers hold the file, even with a writer
+waiting (issue #1646), so readers and the writers of a resource readers take
+(:func:`exclusive_lock`'s *readers*) take the file lock through a turnstile,
+a second lock file beside it: a reader holds it only while it takes the file
+lock, and a writer while it waits for the file lock. ``msvcrt`` has no shared
+lock, so there a reader takes the file lock whole, readers in different
+processes or threads take turns, and there is no turnstile; nor is there a
+queue, so there readers that keep taking the lock can keep a writer waiting.
 
 Extracted from :mod:`utk_curio.backend.app.projects.storage`, whose spec
 lock was the first consumer, when the package seeder (memo dev/93) needed
@@ -28,7 +38,7 @@ from __future__ import annotations
 
 import threading
 import weakref
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 
 try:  # POSIX advisory file locking; unavailable on Windows.
@@ -168,23 +178,71 @@ def is_held(lock_path: Path) -> bool:
     return True  # pragma: no cover - neither POSIX nor Windows locking available
 
 
+def _turnstile_of(lock_path: Path) -> Path:
+    """The turnstile of the resource *lock_path* locks, a second lock file
+    beside it: ``.seed.turnstile.lock`` for ``.seed.lock``."""
+    return lock_path.with_name(f"{lock_path.stem}.turnstile.lock")
+
+
 @contextmanager
-def exclusive_lock(lock_path: Path, *, namespace: str, key: str):
+def _turnstile(lock_path: Path):
+    """Hold the turnstile of *lock_path*'s resource, made where it is
+    missing, while the caller takes the file lock. A writer that waits for
+    the file lock waits holding it, so a reader of any process that asks
+    after it waits behind it, where ``flock`` alone would let the reader in
+    beside the readers already there.
+
+    Where the turnstile cannot be opened (no room to make it, or no right to
+    make it in the lock's folder), the file lock alone still keeps readers
+    and writers apart, as it did before there was a turnstile; a waiting
+    writer only loses its place ahead of readers of other processes. Where
+    there is no ``fcntl`` there is no turnstile: ``msvcrt`` has no shared
+    lock, so readers there already take turns with a writer.
+    """
+    if fcntl is None:
+        yield
+        return
+    try:
+        handle = open(_turnstile_of(lock_path), "ab")
+    except OSError:
+        handle = None  # no turnstile, as the docstring says
+    if handle is None:
+        yield
+        return
+    with handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+@contextmanager
+def exclusive_lock(lock_path: Path, *, namespace: str, key: str, readers: bool = False):
     """Both layers at once: thread lock, then cross-process lock. A writer's
-    hold: once it has the thread lock, it waits for the resource's readers
-    (:func:`shared_lock`) to leave, and no new reader comes in.
+    hold: once it has the thread lock, it waits for the resource's readers in
+    this process (:func:`shared_lock`) to leave, and no new reader of this
+    process comes in.
+
+    *readers* says that readers take this resource too. The writer then takes
+    the file lock through the resource's turnstile, so that readers of every
+    process that ask after it wait behind it. It goes to the turnstile only
+    once the readers of its own process have left: a reader of this process
+    that counted itself in may be waiting there, and the writer waits for it.
 
     The lock file's parent directory must already exist.
     """
     thread_lock = keyed_thread_lock(namespace, key)
     thread_lock.acquire()
     try:
-        readers = _readers.get((namespace, key))
-        if readers is not None:
-            with readers.left:
-                while readers.count:
-                    readers.left.wait()
-        with interprocess_lock(lock_path):
+        counted = _readers.get((namespace, key))
+        if counted is not None:
+            with counted.left:
+                while counted.count:
+                    counted.left.wait()
+        with ExitStack() as held:
+            with _turnstile(lock_path) if readers else nullcontext():
+                held.enter_context(interprocess_lock(lock_path))
             yield
     finally:
         thread_lock.release()
@@ -261,10 +319,14 @@ def shared_lock(lock_path: Path, *, namespace: str, key: str):
     """A reader's hold of one resource: any number of readers hold it at
     once, never with a writer (:func:`exclusive_lock`). The reader passes
     through the resource's thread lock to count itself in, so it waits out a
-    writer that holds it, then takes the cross-process lock shared.
+    writer of its process that holds it, then through the resource's
+    turnstile to take the cross-process lock shared, so it waits out a writer
+    of any process that waits for it. A writer of a resource readers take
+    passes :func:`exclusive_lock` *readers*.
 
-    Not reentrant: a thread that takes it again while a writer waits for it
-    to leave deadlocks, as a writer's second hold does.
+    Not reentrant: a thread that takes it again while a writer of any
+    process waits for it to leave deadlocks, as a writer's second hold does,
+    and so do two readers that take it and another lock in opposite orders.
 
     The lock file's parent directory must already exist.
     """
@@ -273,7 +335,9 @@ def shared_lock(lock_path: Path, *, namespace: str, key: str):
         with readers.left:
             readers.count += 1
     try:
-        with interprocess_lock(lock_path, shared=True):
+        with ExitStack() as held:
+            with _turnstile(lock_path):
+                held.enter_context(interprocess_lock(lock_path, shared=True))
             yield
     finally:
         with readers.left:

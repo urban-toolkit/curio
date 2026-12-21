@@ -34,7 +34,7 @@ A skill's name is its folder's, so no two skills you see share one ([4. Your own
 
 ### What ships with Curio
 
-The skills Curio ships are the folders of its [`skills/`](../skills/), one skill each. Every call holds the three **core** skills, the first rows below. A run is handed the skills that serve the node it writes or checks, or, when it reads the whole dataflow, those that serve its nodes and features, and a chat the skills whose words your message holds. The five procedures several agents follow are handed by name, to the calls that follow them:
+The skills Curio ships are the folders of its [`skills/`](../skills/), one skill each. Every call holds the three **core** skills, the first rows below. A run is handed the skills that serve the node it writes or checks, or, when it reads the whole dataflow, those that serve its nodes and features, and a chat the skills whose words your message holds. The five procedures several agents follow, and the View Analyst's and the Evaluator's own ways of working, are handed by name, to the calls that follow them:
 
 | Skill | It tells an agent how to | It serves |
 |---|---|---|

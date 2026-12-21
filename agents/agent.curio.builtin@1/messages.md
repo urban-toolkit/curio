@@ -373,6 +373,26 @@ node {node_id} now holds your code, for everyone in the dataflow; the user can u
 
 the settings of node {node_id} changed as you gave them, for everyone in the dataflow; the user can undo it from this chat
 
+## change.settings-runs-by-itself
+
+Run stale nodes automatically is on in this dataflow, so the user's tab runs node {node_id} and the nodes below it again by itself: tell the user they update on their own, and do not ask them to run node {node_id} or the nodes below it.
+
+## change.settings-waits-for-a-run
+
+{why}, so node {node_id} and the nodes below it are stale: they wait for the node's Run or for Run All.
+
+## change.settings-auto-run-off
+
+Run stale nodes automatically is off in this dataflow
+
+## change.settings-no-tab-runs-it
+
+Run stale nodes automatically is on in this dataflow, but no open tab of the user's runs nodes by itself
+
+## change.settings-guest-tab
+
+a guest's tab runs nodes only when asked
+
 ## change.dashboard-written
 
 the dashboard changed as you gave it, for everyone in the dataflow; the user can undo it from this chat: {tiles}
@@ -2177,6 +2197,34 @@ the dataflow's saved output
 
 The {n} {order} {column} in {source}, by {field}: {values}.
 
+## view-select.picked-top-tied
+
+The cut falls in a tie at {column} {at}: the data's row order alone left out {count} more value{s} of {field} with that {column}: {values}.
+
+## view-select.more-than
+
+more than {most}
+
+## view-select.and-many-more
+
+{values} and more
+
+## view-select.tied-too-long
+
+each longer than {chars} characters, which a selection never holds
+
+## view-select.tied-where
+
+Selecting with where {column} {op} {at} takes the tie whole.
+
+## view-select.tied-too-many
+
+Taking the tie whole would select more than the {most} values a selection holds.
+
+## view-select.tied-no-where
+
+A where on {column} {at} would not take exactly the tie.
+
 ## view-select.picked-values
 
 {count} given values of {field}, each found in {source}: {values}.
@@ -2219,7 +2267,7 @@ How many of them {name}'s view shows could not be counted.
 
 ## view-select.tags-stay
 
-No tab of {name}'s was open, so {name}'s selection tags stay as they are.
+No tab of {name}'s that edits this dataflow was open, so {name}'s selection tags stay as they are.
 
 ## view-select.summary
 
@@ -2429,7 +2477,7 @@ no picture: the asker's tab could not draw the view
 
 ## report.said
 
-[This turn ended with this report, shown as a card under the reply, here without the rows its failed checks found. To run its checks or tries again, call node.check and dataflow.try again: {report}]
+[This turn ended with this report, shown as a card under the reply, here without the rows its failed checks found. To run its checks or tries again, call node.check and dataflow.try again, each try with the values and the checks it gives: {report}]
 
 ## dataflow-try.unknown-params
 
@@ -2495,6 +2543,10 @@ the turn was stopped before this node ran
 
 the try made an output here but could not read it
 
+## dataflow-try.shown-unread
+
+this node hands on what the canvas shows of the nodes above it, which the try could not read
+
 ## dataflow-try.kept-nothing
 
 Nothing was kept: the widgets keep their values, and the dataflow and its saved outputs are as they were.
@@ -2514,6 +2566,30 @@ not run: checks names {nodes}, which the try does not name; add each to nodeIds
 ## dataflow-try.checked-first-part
 
 the checks ran on the first of the {count} outputs this node made
+
+## builders-check.busy
+
+not run: no place for Solves and tries in the background was free for the person who asked, their own or one hosted guests share, so Curio did not run the node before this check
+
+## builders-check.input-not-shown
+
+not run: a run on the server reads no output yet of what feeds this node ({inputs}), and Curio runs no node above the one this check is about
+
+## builders-check.keys-unread
+
+not run: Curio could not read the saved keys of the person who asked, which it takes out of what a run shows, so it did not run the node
+
+## builders-check.server-error
+
+not run: an error on the server kept Curio from running the node before this check
+
+## builders-check.not-the-nodes-code
+
+not run: the code handed to this check is not the node's code on the canvas, so no run of the node tells what the handed code makes, and the handed code is judged on its lines alone
+
+## builders-check.spec-not-run
+
+not run: Curio runs no chart's or map's spec, nor a node only a browser runs, before a check; inputs gives the columns, their types and the row count of what each of the node's inputs hands it, as the canvas shows them
 
 ## node-check.unknown-params
 

@@ -32,7 +32,7 @@ view.select selects rows in one view for everyone by its key field: the "selectF
 
 ### Each view's picture
 
-view.picture shows one view as the open tab of the person you work for draws it now, over that person's own results: the node's first map unless view names another map or a plot by its id, and its first plot when it draws no map. A map's picture is its canvas as its camera shows it, with its layers, colors and legend; a plot's is the drawing autk-plot made, with its marks, axes and labels. Each is drawn smaller when the view is large. A plot drawn as a table, or any plot drawn as HTML alone, has no picture: read its rows with node.output.read and its document with node.read. Read numbers with node.output.read, never off a picture. A view that has drawn nothing yet has no picture.
+view.picture shows one view as the open tab of the person you work for draws it now, over that person's own results: the node's first map unless view names another map or a plot by its id, and its first plot when it draws no map. A map's picture is the map as its camera shows it, with its layers, colors and legend, without its buttons; a plot's is the drawing autk-plot made, with its marks, axes and labels. Each is drawn smaller when the view is large. A plot drawn as a table, or any plot drawn as HTML alone, has no picture: read its rows with node.output.read and its document with node.read. Read numbers with node.output.read, never off a picture. A view that has drawn nothing yet has no picture.
 
 ### Its interaction edges
 

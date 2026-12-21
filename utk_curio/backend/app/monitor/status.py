@@ -255,7 +255,7 @@ def _write(change: Callable[[dict], None]) -> bool:
     try:
         folder = history._private_folder()
         path = folder / f"{NAME}.json"
-        with file_locks.exclusive_lock(folder / f"{NAME}.lock", namespace=history.LOCKS, key=NAME):
+        with file_locks.exclusive_lock(folder / f"{NAME}.lock", namespace=history.LOCKS, key=NAME, readers=True):
             try:
                 data = path.read_bytes()
             except FileNotFoundError:

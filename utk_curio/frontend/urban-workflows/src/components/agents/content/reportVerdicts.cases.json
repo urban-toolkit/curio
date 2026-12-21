@@ -1,0 +1,102 @@
+{
+  "cases": [
+    {
+      "name": "a verdict word with a count of its own after it",
+      "verdict": "Mostly right: 1 problem, 1 gap",
+      "problems": 2,
+      "gaps": 1,
+      "shown": "Mostly right: 2 problems, 1 gap"
+    },
+    {
+      "name": "a verdict word with counts that end in a note",
+      "verdict": "Not right: 2 problems, 1 note",
+      "problems": 2,
+      "gaps": 0,
+      "shown": "Not right: 2 problems"
+    },
+    {
+      "name": "a verdict word with blocking problems",
+      "verdict": "Not right: 2 blocking problems",
+      "problems": 2,
+      "gaps": 0,
+      "shown": "Not right: 2 problems"
+    },
+    {
+      "name": "a verdict word with problems found",
+      "verdict": "Not right, 2 problems found",
+      "problems": 2,
+      "gaps": 0,
+      "shown": "Not right: 2 problems"
+    },
+    {
+      "name": "a verdict word with a count after with",
+      "verdict": "Mostly right with 1 problem",
+      "problems": 1,
+      "gaps": 0,
+      "shown": "Mostly right: 1 problem"
+    },
+    {
+      "name": "a verdict word then a longer word that ends in a number's",
+      "verdict": "Right, but timezone problems",
+      "problems": 1,
+      "gaps": 0,
+      "shown": "Right: 1 problem"
+    },
+    {
+      "name": "a verdict word in another case",
+      "verdict": "mostly right: 3 problems",
+      "problems": 1,
+      "gaps": 0,
+      "shown": "Mostly right: 1 problem"
+    },
+    {
+      "name": "a verdict word alone with no findings",
+      "verdict": "Right",
+      "problems": 0,
+      "gaps": 0,
+      "shown": "Right"
+    },
+    {
+      "name": "a verdict word with counts and no findings",
+      "verdict": "Not right: 2 problems",
+      "problems": 0,
+      "gaps": 0,
+      "shown": "Not right"
+    },
+    {
+      "name": "a word that only starts as a verdict word does",
+      "verdict": "Rightly flagged: 1 problem",
+      "problems": 1,
+      "gaps": 1,
+      "shown": "Rightly flagged: 1 problem, 1 gap"
+    },
+    {
+      "name": "other words with counts in parentheses",
+      "verdict": "Fits the goal (2 problems)",
+      "problems": 2,
+      "gaps": 0,
+      "shown": "Fits the goal: 2 problems"
+    },
+    {
+      "name": "other words ending in a longer word that ends in a number's",
+      "verdict": "Fits, though timezone problems",
+      "problems": 1,
+      "gaps": 0,
+      "shown": "Fits, though timezone problems: 1 problem"
+    },
+    {
+      "name": "counts alone with no findings",
+      "verdict": "2 problems",
+      "problems": 0,
+      "gaps": 0,
+      "shown": "2 problems"
+    },
+    {
+      "name": "counts alone with findings",
+      "verdict": "2 problems",
+      "problems": 1,
+      "gaps": 1,
+      "shown": "1 problem, 1 gap"
+    }
+  ]
+}
