@@ -1567,12 +1567,15 @@ pixels. The node keeps its size, and its views share it.
 An `id` names a map or a plot, and no two views share one. A plot without an
 `id` is known by its `dataRef`, so two plots of one table each need an `id`.
 `links` joins a plot to a layer of a map: a brush on the plot lights the same
-features on the layer, and a pick on the layer selects them in the plot. A
-link's `source` is the plot (its `id`, else its `dataRef`), its `target` is
-the map's `id`, and its `layer` is the layer's `title` or `dataRef`, by default
-the layer that draws the plot's table. A link to another plot, and a link
-whose `action` is `"filter"`, do not run. A document whose ids or links break
-these rules does not run, and the node's error says which.
+features on the layer, and a pick on the layer selects them in the plot. With
+`"hover"` among the plot's `events`, what the pointer is over on either one
+lights on the other too, until the pointer leaves it; a hover selects nothing
+and reaches no other node. A link's `source` is the plot (its `id`, else its
+`dataRef`), its `target` is the map's `id`, and its `layer` is the layer's
+`title` or `dataRef`, by default the layer that draws the plot's table. A link
+to another plot, and a link whose `action` is `"filter"`, do not run. A
+document whose ids or links break these rules does not run, and the node's
+error says which.
 
 Each map has its own menu, legend and R key, which reframes the map last
 clicked. Each view's selection reaches the nodes linked to the node by an
