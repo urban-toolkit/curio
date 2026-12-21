@@ -529,6 +529,8 @@ class TestTheAutarkRenderers:
             for values, _ in contracts._variants(schema, union, key):
                 for value in values:
                     assert (f'"{value}"' in region) is ((place, value) not in refused), (union, value)
+        # A node runs the grammar's Autark adapter alone: no line speaks of the other.
+        assert [line for line in region.splitlines() if "deck.gl" in line] == []
 
     def test_compute_passes_listed_by_reference_are_read_through_the_gpgpu_pass(self, monkeypatch):
         from utk_curio.backend.tests._support import autk_schemas
@@ -595,16 +597,22 @@ class TestTheAutarkRenderers:
         [views] = [row for row in lines if row.startswith("- A node draws every map and plot of its document")]
         for word in ('"layout"', '"links"', '"id"', "pane"):
             assert word in views, word
-        # "layout" and "links", each with every field the schema gives it.
+        # "layout" and "links", each with every field the schema gives it, in
+        # the schema's words but for two of a link's, which offer what a node
+        # does not run: a link to another plot, and one that hides rows.
         definitions = schema.get("definitions") or schema.get("$defs")
-        for key, definition in (("layout", "LayoutSpec"), ("links", "LinkSpec")):
+        links_run = {"action": '"highlight", the default.', "target": 'The "id" of the map.'}
+        assert set(links_run) <= set(definitions["LinkSpec"]["properties"])
+        for key, definition, run in (("layout", "LayoutSpec", {}), ("links", "LinkSpec", links_run)):
             [line] = [row for row in lines if row.startswith(f'- "{key}":')]
             assert "Read by the" not in line and "arrangeViews" not in line, line
             at = lines.index(line)
             fields = definitions[definition]["properties"]
             assert lines[at + 1:at + 1 + len(fields)] == [
-                f'  - "{name}": {field["description"]}' for name, field in fields.items()
+                f'  - "{name}": {run.get(name, field["description"])}' for name, field in fields.items()
             ]
+        [links] = [row for row in lines if row.startswith('- "links":')]
+        assert "a plot to a layer of a map" in links and "another plot" not in links and "filter" not in links, links
         autark = prompt_text("autark/SKILL.md")
         for line in (map_line, plot_line, views):
             assert line in autark

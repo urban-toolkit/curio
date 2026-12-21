@@ -2049,7 +2049,9 @@ and a `ring` of `[longitude, latitude]` points in degrees, the last equal to
 the first. Its `flows` are arrows from one region to another, each with a
 `name`, a `color`, the regions it leaves and enters, `from` and `to`, and the
 points its arrow runs between, `a` and `b`. No two of them share a name. With
-`"showUi": {"selection": true}` you move, add and delete them on the map.
+`"showUi": {"selection": true}` you move, add and delete them on the map. The
+next time it is drawn, the map shows those its document writes, so write there
+a change you want to keep.
 
 `flowData` draws the trips of a table that the regions and flows match, as
 points at their origins and destinations, in two layers of their own,
@@ -2102,12 +2104,13 @@ A plot's `mark` is `bar`, `scatter`, `line`, `table`, `heatmatrix`,
 `donut`. `filter` keeps the rows that meet every condition it lists, such as
 `{"attribute": "kind", "op": "==", "value": "rail"}`, before the plot's
 transform runs. `series` names a column whose values each draw a series of a
-scatter, bubble or bar plot, or of a line plot of a `reduce-series`
-transform, on the same axes. `topK` keeps the `k` bars or slices of highest
-value of a bar, pie or donut plot without `series`. `scales` sets an axis's
-domain in place of the one its rows give, and `annotations` draws reference
-lines and points, with their labels, over a bar, scatter, bubble or line
-plot. A table's `columnFormats` gives the columns it names a d3-format
+scatter, bubble or bar plot without a `transform`, or of a line plot of a
+`reduce-series` transform, on the same axes, each series in a color of its
+own: a plot with it takes no `color`. `topK` keeps the `k` bars or slices of
+highest value of a bar, pie or donut plot without `series`. `scales` sets an
+axis's domain in place of the one its rows give, and `annotations` draws
+reference lines and points, with their labels, over a bar, scatter, bubble or
+line plot. A table's `columnFormats` gives columns of its `axis` a d3-format
 specifier each.
 
 ```json
@@ -2206,10 +2209,10 @@ the eye follows `path`, two or more `[longitude, latitude]` points in driving
 order, `eyeHeight` planar units above the ground, 12 by default, looking
 `lookAhead` units ahead, 45 by default, over `driveSeconds`, 42 by default.
 At its end it turns toward the middle of `bbox`, `[west, south, east, north]`
-in degrees, the layers' extent by default, over `turnSeconds`, 8 by default,
-and rises to an overview of that box, looking north at its middle, over
-`riseSeconds`, 20 by default. A drag, a scroll or a key on the map stops it. A
-map with a route and a `terrain` does not run.
+in degrees, the extent of the map's first layer by default, over
+`turnSeconds`, 8 by default, and rises to an overview of that box, looking
+north at its middle, over `riseSeconds`, 20 by default. A drag, a scroll or a
+key on the map stops it. A map with a route and a `terrain` does not run.
 
 ```json
 {
@@ -2245,8 +2248,11 @@ several bands fails the node, as a raster layer's `getFnv` does.
 
 `{"tileSource": "awsTerrarium"}` raises the ground on elevation tiles instead,
 the Terrarium tiles of AWS's open elevation data, in meters, fetched as the
-view moves. A map with tiles and neither a layer nor a `camera` with both
-`center` and `zoom`, which place them, does not run.
+view moves. Such a map is not fitted to its layers: it opens from high above
+the middle of its first layer, turned by its `camera`, whose `zoom` brings it
+as near as you want and whose `center` looks at another point. Pressing R fits
+the ground the map has loaded in most detail, and turns it by its `camera`
+again.
 
 ### GeoTIFF rasters
 

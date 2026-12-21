@@ -75,6 +75,10 @@ A node draws every map and plot of its document, each in a pane of its own: the 
 
 "map": {description} Requires {map_fields}, and each entry of "{layers}" requires {layer_fields}. "colorMapInterpolator" is one of {interpolators}. A layer that shows a legend names it with "title": {layer_title}
 
+## camera-fit-bounds
+
+Frame the map on all its layers, as it opens without this, before "pitch" and "bearing" turn it. A camera with it takes no "center", "zoom" or "route", and its map no "terrain".
+
 ## layer-keys
 
 Each entry of "{layers}" also takes:
@@ -90,3 +94,15 @@ Every mark takes these: "color" names the column its marks are colored by. Numbe
 ## elements
 
 A map layer's or a plot's "osmElements": {elements} It reads a table the document's own "osm" source loads; a table of the node's input is drawn row by row. The views of one node that read the same table all write "osmElements": true, or none does.
+
+## links
+
+Links a plot to a layer of a map: a selection in the plot highlights the same rows on the layer, and a pick on the layer selects them in the plot.
+
+## links-action
+
+"highlight", the default.
+
+## links-target
+
+The "id" of the map.

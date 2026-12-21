@@ -1039,8 +1039,10 @@ def render_autk_region(schema: dict, label: str) -> str:
     lines.append("- " + _autk_words(
         "plot", description=props.get("plot", {}).get("description", ""), plot_fields=_every(_plot_required(schema)),
     ))
+    # What each mark draws, in the schema's words less its note on the adapter no node uses.
     for values, definition in _variants(schema, "PlotSpec", "mark"):
-        lines.append(f"  - {_either(values)}: {definition.get('description', '')}")
+        said = definition.get("description", "").split(" The deck.gl adapter ", 1)[0]
+        lines.append(f"  - {_either(values)}: {said}")
     lines.append("  - " + _autk_words("plot-keys"))
     elements = _said(schema, _definition(schema, "MapLayerSpec"), "osmElements")
     if elements:
@@ -1105,12 +1107,27 @@ def _workspace_lines(schema: dict) -> list[str]:
     ]
 
 
+#: The keys a node runs otherwise than the schema's words say, or not all of,
+#: by their path: the section of ``AUTK_GRAMMAR_PAGE`` that says what a node
+#: runs of each.
+AUTK_NODE_WORDS = {
+    "camera.fitBounds": "camera-fit-bounds",
+    "links": "links", "links.action": "links-action", "links.target": "links-target",
+}
+
+
+def _node_words(path: str, said: str) -> str:
+    """The ``autark`` skill's words on the key at *path*: what a node runs of
+    it (``AUTK_NODE_WORDS``), else *said*, the schema's words."""
+    return _autk_words(AUTK_NODE_WORDS[path]) if path in AUTK_NODE_WORDS else said
+
+
 def _view_lines(schema: dict) -> list[str]:
     """The lines of a document's ``layout`` and ``links`` in the ``autark``
     skill, which arrange and link the views a node draws: what the schema says
     of each, its first paragraph less its note on which adapters read it, then
-    each of its fields. None for a key *schema*, the schema of what a node
-    runs, does not hold."""
+    each of its fields, or what a node runs of it (``_node_words``). None for a
+    key *schema*, the schema of what a node runs, does not hold."""
     root = _definition(schema, schema.get("$ref", "UrbanSpec"))
     lines: list[str] = []
     for key in ("layout", "links"):
@@ -1121,9 +1138,9 @@ def _view_lines(schema: dict) -> list[str]:
         if not isinstance(spec, dict):
             continue
         said = spec.get("description", "").split("\n\n", 1)[0].split(" Read by the ", 1)[0]
-        lines.append(f'- "{key}": {said}')
+        lines.append(f'- "{key}": {_node_words(key, said)}')
         lines += [
-            f'  - "{name}": {field.get("description", "")}'
+            f'  - "{name}": {_node_words(f"{key}.{name}", field.get("description", ""))}'
             for name, field in spec.get("properties", {}).items()
         ]
     return lines
@@ -1155,14 +1172,15 @@ def _map_key_lines(schema: dict) -> list[str]:
 def _camera_lines(schema: dict) -> list[str]:
     """The lines of a map's ``camera`` in the ``autark`` skill, which a node
     turns the map it framed by: what the schema says of it, less its note on
-    which adapters read it, then each of its fields. None when *schema*, the
-    schema of what a node runs, holds no camera."""
+    which adapters read it, then each of its fields, or what a node runs of it
+    (``_node_words``). None when *schema*, the schema of what a node runs,
+    holds no camera."""
     camera = _resolved(schema, _definition(schema, "MapSpec").get("properties", {}).get("camera"))
     if not isinstance(camera, dict):
         return []
     said = camera.get("description", "").split(" Read by the ", 1)[0]
     return [f'  - "camera": {said}'] + [
-        f'    - "{name}": {field.get("description", "")}'
+        f'    - "{name}": {_node_words(f"camera.{name}", field.get("description", ""))}'
         for name, field in camera.get("properties", {}).items()
     ]
 
