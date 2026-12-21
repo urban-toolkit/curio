@@ -143,8 +143,8 @@ describe('Simple View lights the rows a linked view picks', () => {
     await receive([from('A', { pick: point([{ unit_id: 103 }]) })]);
     expect(litIn(view.container)).toEqual(['103-1', '103-2']);
 
-    // The flow hands each view the newest selection that reaches it
-    // (providers/flow/interactionRoutes `resolveDeliveries`); one that hands
+    // The flow hands each view the selection made last
+    // (providers/flow/useInteractions `applyNewInteractions`); one that hands
     // the older too, at priority 0, lights the newest alone as well.
     await receive([from('B', { pick: point([{ unit_id: 101 }]) })]);
     expect(litIn(view.container)).toEqual(['101-1', '101-2']);
