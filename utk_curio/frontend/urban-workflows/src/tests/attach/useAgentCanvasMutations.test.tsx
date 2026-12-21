@@ -20,6 +20,16 @@ const mockScenarios = {
 };
 // Whether the dataflow's doc binds the canvas.
 const mockBound = { current: false };
+// The dashboard's tiles: the pin in a node's header, a node's data, the
+// canvas's edit, and the record of the outputs the tiles read.
+const mockSetPinForDashboard = jest.fn();
+const mockUpdateDataNode = jest.fn();
+const mockMarkDirty = jest.fn();
+const mockRecordOutputsSoon = jest.fn();
+// The tags of a view an agent selected in, which the tab that asked writes.
+const mockWriteAgentSelectionTags = jest.fn();
+// The automatic run a widget value set in this tab asks for (useAutoRun).
+const mockRequestAutoRun = jest.fn();
 jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => ({
     applyNodeContent: mockApplyNodeContent,
@@ -31,6 +41,12 @@ jest.mock("../../providers/FlowProvider", () => ({
     scenarios: mockScenarios.current,
     setScenarios: mockSetScenarios,
     dataflowDoc: { bound: () => mockBound.current },
+    setPinForDashboard: mockSetPinForDashboard,
+    updateDataNode: mockUpdateDataNode,
+    markDirty: mockMarkDirty,
+    recordOutputsSoon: mockRecordOutputsSoon,
+    writeAgentSelectionTags: mockWriteAgentSelectionTags,
+    requestAutoRun: mockRequestAutoRun,
   }),
 }));
 
@@ -39,7 +55,7 @@ jest.mock("../../utils/fitViewWithMenuOffset", () => ({
   fitViewWithMenuOffset: (...a: unknown[]) => mockFitViewWithMenuOffset(...a),
 }));
 
-const mockGetNodes = jest.fn(() => [] as Array<{ id: string }>);
+const mockGetNodes = jest.fn(() => [] as Array<{ id: string; data?: Record<string, unknown> }>);
 const mockGetEdges = jest.fn(() => [] as Array<{ id: string }>);
 const mockSetCenter = jest.fn();
 const mockGetZoom = jest.fn(() => 0.8);
@@ -119,6 +135,49 @@ describe("agentCanvasEvents", () => {
     off();
     expect(seen).toEqual([{ ...content, landed: true }, { ...settings, landed: true }]);
   });
+
+  it("a landed change this tab asked for, or whose Undo it pressed, says so", () => {
+    const seen: unknown[] = [];
+    const off = subscribeAgentCanvasMutations((m) => seen.push(m));
+    const tiles = { kind: "dashboard-pins-applied", tiles: [{ id: "chart", dashboardPinned: true }] };
+    expect(notifyAgentChangesLanded(tiles, true)).toBe(1);
+    expect(notifyAgentChangesLanded(tiles)).toBe(1);
+    expect(notifyAgentChangesLanded(tiles, true, true)).toBe(1);
+    off();
+    expect(seen).toEqual([
+      { ...tiles, landed: true, byThisTab: true },
+      { ...tiles, landed: true },
+      { ...tiles, landed: true, byThisTab: true, undone: true },
+    ]);
+  });
+});
+
+describe("node-selection-applied (the View Analyst's view.select, and its Undo)", () => {
+  const SELECTED = { kind: "node-selection-applied" as const, nodeId: "chart", view: "*", changeId: "change-1" };
+
+  it.each([true, false])("only the tab that asked writes the view's tags, once (a canvas the doc binds: %s)", (bound) => {
+    mockBound.current = bound;
+    render(<Host />);
+    act(() => {
+      // Another member's ask, then this tab's.
+      notifyAgentChangesLanded(SELECTED);
+      notifyAgentChangesLanded(SELECTED, true);
+    });
+    expect(mockWriteAgentSelectionTags.mock.calls).toEqual([["chart", "*", "change-1", false]]);
+    // The views take the entry from the doc: nothing is written on the canvas.
+    expect(mockUpdateDataNode).not.toHaveBeenCalled();
+    expect(mockApplyNodeSettings).not.toHaveBeenCalled();
+    expect(mockMarkDirty).not.toHaveBeenCalled();
+  });
+
+  it("the Undo this tab pressed writes the tags as an Undo's, of the view it names", () => {
+    mockBound.current = true;
+    render(<Host />);
+    act(() => {
+      notifyAgentChangesLanded({ ...SELECTED, view: "city" }, true, true);
+    });
+    expect(mockWriteAgentSelectionTags.mock.calls).toEqual([["chart", "city", "change-1", true]]);
+  });
 });
 
 describe("a landed change: the doc brings it to a canvas it binds; a canvas no doc binds takes it here", () => {
@@ -171,6 +230,30 @@ describe("a landed change: the doc brings it to a canvas it binds; a canvas no d
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it("on a canvas the doc binds, the tab whose chat asked runs what the agent's widget values change, as a value set here runs it; another tab runs nothing", () => {
+    mockBound.current = true;
+    mockGetNodes.mockReturnValue([{ id: "chart", data: { nodeType: "curio.builtin/python-computation" } }]);
+    render(<Host />);
+    const values = { kind: "node-settings-applied" as const, nodeId: "chart", settings: { widgets: { factor: 7 } } };
+    act(() => {
+      // Another tab's: the doc brings the values and leaves the node out of date.
+      notifyAgentChangesLanded(values);
+      // The asking tab's, of a setting that is no widget's value: nothing to run.
+      notifyAgentChangesLanded(
+        { kind: "node-settings-applied", nodeId: "chart", settings: { dataPool: { insideChart: "and" } } },
+        true,
+      );
+    });
+    expect(mockRequestAutoRun).not.toHaveBeenCalled();
+    act(() => {
+      notifyAgentChangesLanded(values, true);
+    });
+    expect(mockRequestAutoRun).toHaveBeenCalledTimes(1);
+    expect(mockRequestAutoRun).toHaveBeenCalledWith(["chart"]);
+    // The values came through the doc: nothing is written again here.
+    expect(mockApplyNodeSettings).not.toHaveBeenCalled();
   });
 
   it("on a canvas no doc binds (a hosted guest's), a landed change is taken as any bridge event is", () => {
@@ -875,5 +958,124 @@ describe("package-nodes-created (dev/90 A11 — the live Apply crash)", () => {
       });
     });
     expect(mockRefreshPackageRegistry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("dashboard-pins-applied (the View Analyst's dashboard.write, and its Undo)", () => {
+  /** The live nodes, each with its data, as React Flow holds them. */
+  const liveNodes = (nodes: Array<{ id: string; data: Record<string, unknown> }>) => {
+    mockGetNodes.mockReturnValue(nodes);
+  };
+  /** A pin of the chart, placed and sized, and an unpin of the map. */
+  const TILES = {
+    kind: "dashboard-pins-applied" as const,
+    tiles: [
+      { id: "chart", dashboardPinned: true, dashboardX: 0, dashboardY: 0, dashboardWidth: 640, dashboardHeight: 420 },
+      { id: "map", dashboardPinned: false },
+    ],
+  };
+
+  it("on a canvas no doc binds, each tile takes its place and size, then its pin as the pin in its header takes it", () => {
+    liveNodes([
+      { id: "chart", data: { nodeId: "chart", dashboardX: 5, dashboardY: 5 } },
+      { id: "map", data: { nodeId: "map", dashboardPinned: true } },
+    ]);
+    render(<Host />);
+    act(() => {
+      notifyAgentChangesLanded(TILES);
+    });
+    expect(mockUpdateDataNode.mock.calls).toEqual([
+      ["chart", { nodeId: "chart", dashboardX: 0, dashboardY: 0, dashboardWidth: 640, dashboardHeight: 420 }],
+    ]);
+    // The pin's own setter records the outputs the tiles read, on the owner's canvas alone.
+    expect(mockSetPinForDashboard.mock.calls).toEqual([["chart", true], ["map", false]]);
+    expect(mockMarkDirty).toHaveBeenCalledTimes(1);
+    expect(mockRecordOutputsSoon).not.toHaveBeenCalled();
+  });
+
+  it("on a canvas no doc binds, an Undo's null takes the field out of the node again", () => {
+    liveNodes([{ id: "chart", data: { nodeId: "chart", dashboardPinned: true, dashboardX: 0, dashboardY: 0 } }]);
+    render(<Host />);
+    act(() => {
+      notifyAgentChangesLanded(
+        { kind: "dashboard-pins-applied", tiles: [{ id: "chart", dashboardPinned: null, dashboardX: null, dashboardY: null }] },
+        true,
+      );
+    });
+    expect(mockUpdateDataNode.mock.calls).toEqual([["chart", { nodeId: "chart", dashboardPinned: true }]]);
+    expect(mockSetPinForDashboard.mock.calls).toEqual([["chart", false]]);
+  });
+
+  it("on a canvas the doc binds, nothing is written again, and only the tab that asked records, once its nodes show the pins", () => {
+    jest.useFakeTimers();
+    try {
+      mockBound.current = true;
+      // The doc has not brought the pins yet.
+      liveNodes([{ id: "chart", data: {} }, { id: "map", data: { dashboardPinned: true } }]);
+      render(<Host />);
+      // Another member's ask, then this tab's.
+      act(() => {
+        notifyAgentChangesLanded(TILES);
+        notifyAgentChangesLanded(TILES, true);
+      });
+      act(() => {
+        jest.advanceTimersByTime(300);
+      });
+      expect(mockRecordOutputsSoon).not.toHaveBeenCalled();
+      liveNodes([{ id: "chart", data: { dashboardPinned: true } }, { id: "map", data: { dashboardPinned: false } }]);
+      act(() => {
+        jest.advanceTimersByTime(100);
+      });
+      expect(mockRecordOutputsSoon).toHaveBeenCalledTimes(1);
+      act(() => {
+        jest.runAllTimers();
+      });
+      expect(mockRecordOutputsSoon).toHaveBeenCalledTimes(1);
+      expect(mockUpdateDataNode).not.toHaveBeenCalled();
+      expect(mockSetPinForDashboard).not.toHaveBeenCalled();
+      expect(mockMarkDirty).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("on a canvas the doc binds, the tab that asked records all the same once its looks for the pins run out", () => {
+    jest.useFakeTimers();
+    try {
+      mockBound.current = true;
+      liveNodes([{ id: "chart", data: {} }, { id: "map", data: { dashboardPinned: true } }]);
+      render(<Host />);
+      act(() => {
+        notifyAgentChangesLanded(TILES, true);
+      });
+      act(() => {
+        jest.advanceTimersByTime(4800);
+      });
+      expect(mockRecordOutputsSoon).not.toHaveBeenCalled();
+      act(() => {
+        jest.advanceTimersByTime(100);
+      });
+      expect(mockRecordOutputsSoon).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("a change of places and sizes alone records nothing", () => {
+    jest.useFakeTimers();
+    try {
+      mockBound.current = true;
+      liveNodes([{ id: "chart", data: { dashboardPinned: true } }]);
+      render(<Host />);
+      act(() => {
+        notifyAgentChangesLanded({ kind: "dashboard-pins-applied", tiles: [{ id: "chart", dashboardX: 10, dashboardY: 20 }] }, true);
+      });
+      act(() => {
+        jest.runAllTimers();
+      });
+      expect(mockRecordOutputsSoon).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

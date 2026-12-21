@@ -391,6 +391,101 @@ def test_an_editors_chat_reads_the_datasets_the_dataflow_lists_and_no_other_of_t
     assert [dataset.id for dataset in datasets] == [listed]
 
 
+def _own_package(key: str, package_id: str) -> str:
+    """A node package of the account *key*'s own, *package_id*, in its store
+    as an install leaves one; its folder's name."""
+    from utk_curio.backend.app.packages.repositories.store import user_packages_dir
+
+    dir_name = f"{package_id}@1"
+    root = user_packages_dir(key) / dir_name
+    root.mkdir(parents=True)
+    (root / "manifest.json").write_text(json.dumps({
+        "id": package_id, "version": "1.0.0", "name": package_id, "publisher": "Test", "license": "MIT",
+        "compatibility": {"major": 1}, "dependencies": {"packages": {}, "python": {}, "js": {}},
+        "templates": [{"id": "count", "label": "Count", "category": "computation", "engine": "python",
+                       "editor": "code", "behavior": "code", "hasCode": True, "inputPorts": [],
+                       "outputPorts": [{"types": ["DATAFRAME"], "cardinality": "1"}]}],
+    }), encoding="utf-8")
+    return dir_name
+
+
+def _downloaded_model(key: str, tmp_path, model_id: str, name: str) -> str:
+    """A model package the account *key* downloaded, as the Discovery Catalog
+    adds one; its folder's name."""
+    from utk_curio.backend.tests._support.downloaded_models import install_downloaded_segmentation_model
+
+    files = tmp_path / f"incoming-{model_id}"
+    files.mkdir()
+    (files / "m.onnx").write_bytes(b"onnx")
+    install_downloaded_segmentation_model(key, files, {
+        "id": model_id, "kind": "model", "name": name, "version": "1.0.0",
+        "compatibility": {"major": 1}, "publisher": "org", "license": "MIT",
+        "model": {
+            "type": "semantic-segmentation", "runtime": "onnx", "entry": "models/m.onnx",
+            "labels": ["tree"], "input": {"width": 64, "height": 32, "dtype": "float32", "scale": 0.00392},
+            "license": "MIT", "sizeBytes": 4,
+        },
+    })
+    return f"{model_id}@1"
+
+
+def test_an_editors_agent_lists_the_models_and_packages_his_runs_can_use(app, client, people, flow, tmp_path):
+    """In bob's chat, models.search and packages.catalog list what his runs
+    can use: the packages Curio ships, the model and the package alice's
+    dataflow holds, and his own, and no other model or package of hers. In
+    her own chat, both list what her store holds."""
+    from flask import g
+
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    bob_key = _user_dir_key(people.bob)
+    in_her_dataflow = _downloaded_model(flow.owner_key, tmp_path, "imported.xa1b2c3d4e5f6", "Tree canopy")
+    _downloaded_model(flow.owner_key, tmp_path, "imported.xb2c3d4e5f6a7", "Facades")
+    _downloaded_model(bob_key, tmp_path, "imported.xc3d4e5f6a7b8", "Sidewalks")
+    hers = _own_package(flow.owner_key, "ai.test.hers-in-the-dataflow")
+    _own_package(flow.owner_key, "ai.test.hers-kept-out")
+    _own_package(bob_key, "ai.test.his")
+    # A save keeps the lockfile on disk (dev/101), so the dataflow that holds
+    # her model and package is a new one, made with them, as a copy is.
+    r = client.post(
+        "/api/projects",
+        json={"name": "p", "spec": {"dataflow": {"nodes": [{"id": "n1", "content": "print(1)"}], "edges": [],
+                                                 "packages": [hers, in_her_dataflow]}}, "outputs": []},
+        headers=_auth(people.alice_token),
+    )
+    assert r.status_code == 201, r.get_data(as_text=True)
+    pid = r.get_json()["id"]
+    access.add_editor(people.alice, pid, "bob")
+
+    def listed(user, tool: str, rows: str, key: str, q: str) -> set:
+        with app.test_request_context():
+            g.user = user
+            status, text = tools.execute_read_tool(
+                tool, user_key=flow.owner_key, project_id=pid, target=None, params={"q": q},
+            )
+        assert status == "ok", text
+        return {row[key] for row in json.loads(text)[rows]}
+
+    # Bob's runs read the dataflow's model from alice's store, and his own from his.
+    assert listed(people.bob, "models.search", "models", "id", "imported.") == {
+        "imported.xa1b2c3d4e5f6", "imported.xc3d4e5f6a7b8",
+    }
+    assert listed(people.bob, "packages.catalog", "packages", "dirName", "ai.test.") == {
+        "ai.test.hers-in-the-dataflow@1", "ai.test.his@1",
+    }
+    # The packages Curio ships are in his catalog, as in everyone's.
+    assert listed(people.bob, "packages.catalog", "packages", "dirName", "uhvi") == {"ai.utk.uhvi@1"}
+    # Alice's own chat lists her store.
+    assert listed(people.alice, "models.search", "models", "id", "imported.") == {
+        "imported.xa1b2c3d4e5f6", "imported.xb2c3d4e5f6a7",
+    }
+    assert listed(people.alice, "packages.catalog", "packages", "dirName", "ai.test.") == {
+        "ai.test.hers-in-the-dataflow@1", "ai.test.hers-kept-out@1",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Installs wait for the owner's review
 # ---------------------------------------------------------------------------

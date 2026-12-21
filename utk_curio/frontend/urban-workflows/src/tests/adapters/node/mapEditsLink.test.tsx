@@ -1950,3 +1950,119 @@ test("repro: an edit made while the map's Play waits behind the draw of an earli
     release();
   }
 });
+
+// A draw of an edit that a draw of a later edit replaces ends before it drew,
+// and the edits that come while that later draw is under way draw too.
+test("guard: an edit made while the map draws an edit whose draw replaced an earlier one draws too, once the edits stop coming", async () => {
+  // Buildings 119, 136, 200 and 233.
+  nodeInput.current = {
+    ...BUILDINGS,
+    features: [...BUILDINGS.features, {
+      type: "Feature",
+      geometry: { type: "Polygon", coordinates: [[[3, 0], [4, 0], [4, 1], [3, 1], [3, 0]]] },
+      properties: { building_id: 233, height: 40 },
+    }],
+  };
+  // Each draw from now on is held under way until the test lets it end.
+  const holds: Array<() => void> = [];
+  const holdTheNextDraw = () => {
+    heldDraws.until = new Promise<void>((resolve) => {
+      holds.push(() => resolve());
+    });
+  };
+  try {
+    const canvas = mountCanvas();
+    await canvas.playMap();
+    await openAction("remove");
+    /** Remove *id*, picked on the map, and wait until the map would draw the edits again. */
+    const removeOnMap = async (id: number) => {
+      canvas.sendAsMap(editSelection([id], "building_id", "input_0"));
+      await waitFor(() => expect(screen.getByTestId("interaction-remove-picked")).toHaveTextContent("Remove 1 area"));
+      fireEvent.click(screen.getByTestId("interaction-remove-picked"));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      });
+    };
+
+    // Remove 233: the map draws it, and that draw is held under way.
+    holdTheNextDraw();
+    await removeOnMap(233);
+    expect(grammarRuns).toHaveLength(2);
+    // Remove 200 while it draws: the draw of both replaces it, and is held under way too.
+    holdTheNextDraw();
+    await removeOnMap(200);
+    await act(async () => {
+      holds[0]();
+    });
+    await waitFor(() => expect(grammarRuns).toHaveLength(3));
+
+    // Remove 136 while that draw is under way: the map draws all three edits.
+    await removeOnMap(136);
+    heldDraws.until = null;
+    await act(async () => {
+      holds[1]();
+    });
+    await waitFor(() => expect(grammarRuns).toHaveLength(4));
+    expect(drawnIds()).toEqual([119]);
+  } finally {
+    holds.forEach((release) => release());
+  }
+});
+
+// autk-grammar 5's destroy() empties the list of the maps it made, so the
+// grammar of a map a draw let go lists none: the draw of a later edit, which
+// replaced the draw of an earlier one, puts back the view the map had before
+// both.
+test("guard: the draw of an edit that replaced the draw of an earlier one keeps the view the map was zoomed to", async () => {
+  drawnMaps.make = () => fakeMap();
+  let release = () => {};
+  try {
+    const canvas = mountCanvas();
+    await canvas.playMap();
+    // The played map's grammar, which lists no map once it lets them go.
+    const played = grammarRuns[0];
+    const letGo = played.destroy.getMockImplementation();
+    played.destroy.mockImplementation(() => {
+      letGo?.();
+      played.maps.length = 0;
+    });
+    // The person zooms in.
+    const first = played.maps[0];
+    first.camera.lookAt = [120, -40, 0];
+    first.camera.eye = [120, -40, 300];
+    await openAction("remove");
+    /** Remove *id*, picked on the map, and wait until the map would draw the edits again. */
+    const removeOnMap = async (id: number) => {
+      canvas.sendAsMap(editSelection([id], "building_id", "input_0"));
+      await waitFor(() => expect(screen.getByTestId("interaction-remove-picked")).toHaveTextContent("Remove 1 area"));
+      fireEvent.click(screen.getByTestId("interaction-remove-picked"));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      });
+    };
+
+    // Remove 200: the map draws it, and that draw is held under way.
+    heldDraws.until = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+    await removeOnMap(200);
+    expect(grammarRuns).toHaveLength(2);
+    // Remove 136 while it draws: the draw of both replaces it, and is not held.
+    heldDraws.until = null;
+    await removeOnMap(136);
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(grammarRuns).toHaveLength(3));
+    await waitFor(() => expect(grammarRuns[2].maps[0].camera.resetCamera).toHaveBeenCalled());
+
+    // Put back where the person zoomed it, not framed again.
+    const last = grammarRuns[2].maps[0];
+    expect(last.camera.resetCamera).toHaveBeenCalledTimes(1);
+    expect(last.camera.resetCamera).toHaveBeenCalledWith([0, 1, 0], [120, -40, 0], [120, -40, 300]);
+    expect(last.ownReset).not.toHaveBeenCalled();
+    expect(drawnIds()).toEqual([119]);
+  } finally {
+    release();
+  }
+});

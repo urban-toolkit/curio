@@ -33,6 +33,16 @@ describe('resolveImageSource', () => {
     });
   });
 
+  it("draws Curio's media routes alone among /api/ paths", () => {
+    expect(resolveImageSource('/api/media/signed-token?variant=thumb')).toEqual({
+      kind: 'authed',
+      path: '/api/media/signed-token?variant=thumb',
+    });
+    expect(resolveImageSource('/api/discovery/sources/source.example.folder@1/thumbnails/0/files')).toBeNull();
+    expect(resolveImageSource('/api/datasets/data.curio.mapillary-sample/media/pano.jpg/link')).toBeNull();
+    expect(resolveImageSource('/api/auth/me')).toBeNull();
+  });
+
   it('accepts an extensionless http URL when the column was named', () => {
     const url = 'https://maps.googleapis.com/maps/api/streetview?pano=CAoSL&size=640x640';
     expect(resolveImageSource(url)).toEqual({ kind: 'direct', src: url });

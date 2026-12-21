@@ -25,6 +25,9 @@ Part types (v1) and their bounds — the single place limits are named:
   no interpreted markup (docs/08 — actions are suggested prompts, not
   buttons). Producers arrive with the P5 composites; the contract and the
   renderer exist now so they have something to land on.
+- ``report``: the verdict and findings of an agent that checks
+  (``reports.parse``, its bounds there), on a budget of its own
+  (``reports.TAIL_MAX_BYTES``); the runtime adds the checks and the tries.
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ from collections.abc import Mapping
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import labels
+from utk_curio.backend.app.agents.domain import reports
 from utk_curio.backend.app.agents.domain.contracts import MAX_NOTES
 
 TAIL_FENCE = "```curio.v1"
@@ -91,6 +95,12 @@ NOTES_CAPABILITY = "research.notes.compose"
 #: What an agent that builds nodes on the canvas declares. An agent that does
 #: not hands a source to build a node from to the one its delegatesTo names.
 NODE_BUILD_CAPABILITY = "node.build"
+#: What an agent Curio ships runs as a helper runs its work when another
+#: agent hands it on, card or not: whether or not the dataflow holds it, and
+#: with no chat of its own, its record riding the caller's turn
+#: (``delegation.runs_as_a_helper``). The builders' check of the code they
+#: generate, which ran so while its agent was a helper.
+HELPER_CAPABILITIES = frozenset({"content.quality.evaluate"})
 # Tool ids share the capability grammar (mirrors manifest.CAPABILITY_ID_RE —
 # duplicated here so the content contract stays import-light).
 _TOOL_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+$")
@@ -288,8 +298,22 @@ _CONTENT_PARAM_REST_MAX_BYTES = TAIL_MAX_BYTES
 _NOTES_PARAM_TOOLS = frozenset({"package.install"})
 _NOTES_PARAM_MAX_BYTES = MAX_NOTES * _NOTE_MAX_BYTES
 
+#: The tools whose params carry lists of key values, each named by its path in
+#: the params: view.select's values, and its where's value, the list an in
+#: compares with; node.check's checks, whose among checks list values too, and
+#: dataflow.try's, a map of such lists by node. The lists get a budget of
+#: their own, the tail's largest, so a selection reaches the tool's own cap on
+#: how many values it holds, whose refusal names the count; the params beside
+#: them keep the classic cap, so a padded view, layer or column cannot ride it.
+_VALUES_PARAM_PATHS = {"view.select": (("values",), ("where", "value")), "node.check": (("checks",),),
+                       "dataflow.try": (("checks",),)}
+#: The tools of those whose lists come as a map of lists by node.
+_VALUES_PARAM_MAPS = frozenset({"dataflow.try"})
+_VALUES_PARAM_MAX_BYTES = PLAN_TAIL_MAX_BYTES
+
 #: The tools whose TAIL may exceed TAIL_MAX_BYTES (both gates in parse_parts).
-_BIG_TAIL_TOOLS = frozenset(_TOOL_PARAM_BUDGETS) | frozenset(_CONTENT_PARAM_PATHS) | _NOTES_PARAM_TOOLS
+_BIG_TAIL_TOOLS = (frozenset(_TOOL_PARAM_BUDGETS) | frozenset(_CONTENT_PARAM_PATHS) | _NOTES_PARAM_TOOLS
+                   | frozenset(_VALUES_PARAM_PATHS))
 
 
 def _pop_content_field(params: dict, path: tuple[str, ...]) -> tuple[str | None, dict]:
@@ -304,25 +328,34 @@ def _pop_content_field(params: dict, path: tuple[str, ...]) -> tuple[str | None,
     mint's own "must be a non-empty string" refusal still fires and small
     malformed payloads behave exactly as before.
     """
-    cursor: object = params
-    for key in path[:-1]:
-        if not isinstance(cursor, dict):
-            return None, params
-        cursor = cursor.get(key)
-    if not isinstance(cursor, dict):
-        return None, params
-    value = cursor.get(path[-1])
+    value = _field_at(params, path)
     content_text = value if isinstance(value, str) else document_text(value)
     if content_text is None:
         return None, params
-    # Shallow copies down the path — the caller's params are never mutated.
+    return content_text, _without(params, path)
+
+
+def _field_at(params: dict, path: tuple[str, ...]) -> object:
+    """The value at *path* in *params*, or ``None`` where a step of it is no
+    object."""
+    cursor: object = params
+    for key in path[:-1]:
+        if not isinstance(cursor, dict):
+            return None
+        cursor = cursor.get(key)
+    return cursor.get(path[-1]) if isinstance(cursor, dict) else None
+
+
+def _without(params: dict, path: tuple[str, ...]) -> dict:
+    """*params* without the field at *path*, which :func:`_field_at` found:
+    shallow copies down the path, so the caller's params are never mutated."""
     rest = dict(params)
     branch = rest
     for key in path[:-1]:
         branch[key] = dict(branch[key])
         branch = branch[key]
     branch.pop(path[-1], None)
-    return content_text, rest
+    return rest
 
 
 def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
@@ -382,6 +415,40 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
             errors.append(agent_text.message(
                 "request.params-beside-notes-too-big", rest_bytes=rest_bytes, max_bytes=_TOOL_PARAMS_MAX_BYTES,
             ))
+    elif tool in _VALUES_PARAM_PATHS:
+        # Each list is lifted only when it is a list, or for a tool of maps a
+        # map of lists, as the notes are, so a wrong-typed one stays in the
+        # rest, for the tool's own refusal.
+        paths = _VALUES_PARAM_PATHS[tool]
+        rest, lists = params, []
+        for path in paths:
+            listed = _field_at(rest, path)
+            if isinstance(listed, list) or (
+                    tool in _VALUES_PARAM_MAPS and isinstance(listed, dict)
+                    and all(isinstance(one, list) for one in listed.values())):
+                lists.append(listed)
+                rest = _without(rest, path)
+        try:
+            values_bytes = sum(len(json.dumps(listed).encode("utf-8")) for listed in lists)
+            rest_bytes = len(json.dumps(rest).encode("utf-8"))
+        except (TypeError, ValueError) as exc:
+            return None, [agent_text.message("request.params-not-json", exc=exc)]
+        named = " and ".join("params." + ".".join(path) for path in paths)
+        selects = tool == "view.select"
+        big, most = values_bytes, _VALUES_PARAM_MAX_BYTES
+        if big > most:
+            errors.append(
+                agent_text.message("request.values-too-big", lists=named, values_bytes=big, max_bytes=most)
+                if selects else
+                agent_text.message("request.checks-too-big", lists=named, values_bytes=big, max_bytes=most))
+        rest_most = _TOOL_PARAMS_MAX_BYTES
+        if rest_bytes > rest_most:
+            errors.append(
+                agent_text.message("request.params-beside-values-too-big", lists=named, rest_bytes=rest_bytes,
+                                   max_bytes=rest_most)
+                if selects else
+                agent_text.message("request.params-beside-checks-too-big", lists=named, rest_bytes=rest_bytes,
+                                   max_bytes=rest_most))
     else:
         budget = _TOOL_PARAM_BUDGETS.get(tool, _TOOL_PARAMS_MAX_BYTES)
         try:
@@ -1298,6 +1365,8 @@ def parse_parts(body: str) -> list[dict] | None:
             # #356: a full two-lane candidates block, on its own smaller budget.
             and not ('"datasetCandidates"' in body
                      and body_bytes <= CANDIDATES_TAIL_MAX_BYTES)
+            # An agent's report, on its own budget too.
+            and not ('"report"' in body and body_bytes <= reports.TAIL_MAX_BYTES)
         ):
             return None
     try:
@@ -1316,7 +1385,8 @@ def parse_parts(body: str) -> list[dict] | None:
         # datasetCandidates cannot ride this budget - only a real top-level block.
         big_candidates = ("datasetCandidates" in payload  # #356
                           and body_bytes <= CANDIDATES_TAIL_MAX_BYTES)
-        if not (big_tool or big_delegate or big_candidates):
+        big_report = reports.TYPE in payload and body_bytes <= reports.TAIL_MAX_BYTES
+        if not (big_tool or big_delegate or big_candidates or big_report):
             return None  # the enlarged budget is for plan/draft/authoring payloads only
         # A content-class tool's enlarged tail is spent on its CONTENT FIELD;
         # parse_tool_request_verbose still holds every other param to the
@@ -1355,6 +1425,11 @@ def parse_parts(body: str) -> list[dict] | None:
             if card is None:
                 return None
             parts.append(card)
+    if reports.TYPE in payload:
+        report = reports.parse(payload[reports.TYPE])
+        if report is None:
+            return None
+        parts.append(report)
     if "suggestedPrompts" in payload:
         prompts = _parse_suggested_prompts(payload["suggestedPrompts"])
         if prompts is None:
@@ -1706,6 +1781,9 @@ _CANDIDATES_TOOL = "catalog.search"
 #: can fill the external lane even without the Data Catalog tool.
 _DISCOVERY_CANDIDATES_TOOL = "discovery.search"
 _CANDIDATES_TOOLS = (_CANDIDATES_TOOL, _DISCOVERY_CANDIDATES_TOOL)
+#: The tools whose grant means an agent ends its reply with a report: what
+#: they ran is the report's card.
+_REPORT_TOOLS = frozenset({"node.check", "dataflow.try"})
 
 
 # --- The reply protocol ---------------------------------------------------------
@@ -1743,7 +1821,9 @@ def tail_instruction(
 
     A run that can search the catalog also gets the ``datasetCandidates``
     schema (#269, the ``dataset-candidates`` section): those agents are asked
-    for that block by name, so they have to be told what it looks like.
+    for that block by name, so they have to be told what it looks like. A
+    run that can check a node's output or try other values gets the
+    ``report`` block's (the ``report`` section), whose card shows them.
     """
     tail = _protocol("suggested-prompts")
     if native_tools:
@@ -1762,6 +1842,8 @@ def tail_instruction(
         # and would change the prompt for every existing agent for nothing.
         if _DISCOVERY_CANDIDATES_TOOL in granted_ids:
             instruction = f"{instruction}\n{_protocol('dataset-candidates-from-portals')}"
+    if granted_ids & _REPORT_TOOLS:
+        instruction = f"{instruction}\n\n{_protocol('report')}"
     return instruction
 
 

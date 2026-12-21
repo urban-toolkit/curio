@@ -310,7 +310,7 @@ def test_the_checks_find_what_the_prompts_name():
     # and the rest as runs load them or are handed them, the procedures among
     # them.
     skill_files = [name for name in PROMPT_FILES if name.endswith("/SKILL.md")]
-    assert len(skill_files) == 18, PROMPT_FILES
+    assert len(skill_files) == 23, PROMPT_FILES
     for procedure in ("reuse-first", "data-sources", "package-contract", "fact-checking", "research-notes"):
         assert f"{procedure}/SKILL.md" in skill_files, procedure
     # The skills name the Autark template by id (the Merge Flow they used to

@@ -58,14 +58,14 @@ from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import DF
 
 #: What the card of the loader's Finder says comes of a pick (``next``): the
 #: builder writes the loader, its build waits for the running Solve, or for
-#: one of the user's Solves in the background.
+#: one of the user's Solves and tries in the background.
 WRITING = "Its Node Builder is writing the loader from this source."
 ONCE_THE_SOLVE_ENDS = "The loader is built from this source once the running Solve ends."
-ONCE_A_JOB_ENDS = "The loader is built from this source once one of your Solves in the background ends."
-#: A refusal of a place among the user's Solves in the background, in the
-#: registry's words.
-AT_THE_CAP = (f"at most {agent_jobs.MAX_ACTIVE_JOBS_PER_USER} of your Solves in the background may run at once; "
-              "wait for one to end")
+ONCE_A_JOB_ENDS = "The loader is built from this source once one of your Solves and tries in the background ends."
+#: A refusal of a place among the user's Solves and tries in the background,
+#: in the registry's words.
+AT_THE_CAP = (f"at most {agent_jobs.MAX_ACTIVE_JOBS_PER_USER} of your Solves and tries in the background may run "
+              "at once; wait for one to end")
 
 
 def _ready(client, user_and_token, monkeypatch):
@@ -192,7 +192,7 @@ class TestAPickWhileWorkRunsOnItsLoader:
                 refused.append(attachment_id)
                 _ends(first, first_free)
                 raise agent_jobs.JobRefused(
-                    "at most 3 of your Solves in the background may run at once; wait for one to end", 429,
+                    "at most 3 of your Solves and tries in the background may run at once; wait for one to end", 429,
                 )
             check(user_key, project_id, attachment_id)
 
@@ -651,7 +651,9 @@ def test_a_hosted_guests_build_that_waits_for_the_guests_bound_says_so(tmp_curio
         waits = dataset_selection._waits_for_a_place(GUEST_KEY, "copy-of-a", "the-loader", ran.set, said.append)
     assert waits is True, said
     assert len(said) == 1 and "your" not in said[0] and "guests" in said[0], said
-    assert said == ["The loader is built from this source once one of the guests' Solves in the background ends."], said
+    assert said == [
+        "The loader is built from this source once one of the guests' Solves and tries in the background ends.",
+    ], said
     agent_jobs.release_job(others[0])
     started = ran.wait(10)
     assert started, "the build never started once a guest's job ended"

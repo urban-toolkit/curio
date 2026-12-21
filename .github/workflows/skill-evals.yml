@@ -64,9 +64,13 @@ jobs:
       # end can leave its containers running, its files root-owned, and the
       # web search's network behind. Its containers, the evaluations' and the
       # web search's, carry the compose project label of PROJECT, so this
-      # finds them, and their volumes and networks go with them. It also
-      # forgets a sparse checkout an earlier job left in the workspace's
-      # .git/config, which the checkout would apply again.
+      # finds them, and their volumes and networks go with them. The files go
+      # back to the runner user with reclaim's own lines: a throwaway
+      # container of the CI image the job that left them left too (this
+      # job's is tagged $PROJECT-curio until its stop-stack), never pulled,
+      # and a warning naming a file none handed back. It also forgets a
+      # sparse checkout an earlier job left in the workspace's .git/config,
+      # which the checkout would apply again.
       - name: 🧹 Remove stacks an earlier job left, reclaim root-owned files
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -80,7 +84,21 @@ jobs:
             docker volume ls -q --filter "$label" | xargs -r docker volume rm
             docker network ls -q --filter "$label" | xargs -r docker network rm
           done
-          docker run --rm -v "$PWD:/w" -w /w alpine chown -R "$(id -u):$(id -g)" /w 2>/dev/null || true
+          echo "handing root-owned files back to the runner user"
+          foreign() { find . \( ! -user "$(id -u)" -o ! -group "$(id -g)" \) -print -quit 2>/dev/null || true; }
+          image=$(docker image ls --format '{{.Repository}}:{{.Tag}}' \
+            | grep -E "^(curio-ci(-[a-z-]+)?-curio|ghcr\.io/${GITHUB_REPOSITORY,,}-ci):" | head -n 1 || true)
+          left=$(foreign)
+          if [ -n "$left" ] && [ -n "$image" ]; then
+            echo "with $image, which the job that left them left too"
+            docker run --rm --pull=never -v "$PWD:/w" -w /w "$image" chown -R "$(id -u):$(id -g)" /w 2>/dev/null || true
+            left=$(foreign)
+          fi
+          if [ -n "$left" ]; then
+            echo "::warning::$left is not the runner user's, and no CI image here handed it back"
+          else
+            echo "every file here is the runner user's"
+          fi
           if [ -d .git ]; then
             git config --local --unset-all core.sparseCheckout || true
             git config --local --unset-all core.sparseCheckoutCone || true

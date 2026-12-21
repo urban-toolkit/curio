@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import uuid
 
+from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import source_grounding
 from utk_curio.backend.app.agents.application import verify
 from utk_curio.backend.app.agents.domain import content
@@ -25,9 +26,11 @@ from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_
 from utk_curio.backend.app.agents.application.proposals import acquire as agents_acquire
 from utk_curio.backend.app.agents.application.proposals import cards as agents_cards
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
+from utk_curio.backend.app.agents.application.proposals import dashboard_writes as agents_dashboard_writes
 from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application.proposals import store as agents_store
+from utk_curio.backend.app.agents.application.proposals import view_selects as agents_view_selects
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
@@ -179,7 +182,9 @@ def _mint_package_install(
     """The dev/84 reviewed-install lane: propose installing ONE Nodes Catalog
     package through the existing package flow. Built-ins are never proposable
     (always present) and an already-installed package refuses at mint with
-    the state — honest chat instead of a dead proposal (dev/16 idempotence)."""
+    the state: honest chat instead of a dead proposal (dev/16 idempotence).
+    It mints against the rows ``packages.catalog`` lists the run: for an
+    invited editor's, what his runs can use (``askers.editors_store``)."""
     from utk_curio.backend.app.packages import service as packages_services
 
     params = req.get("params") or {}
@@ -190,7 +195,9 @@ def _mint_package_install(
     try:
         rows = {
             r["dirName"]: r
-            for r in packages_services.agent_catalog_overview(user_key, project_id)
+            for r in packages_services.agent_catalog_overview(
+                user_key, project_id, editor_key=agents_askers.editors_store(user_key, loop_ctx.get("asker")),
+            )
         }
     except Exception as exc:  # a broken catalog is data, not a run error
         return "refused", agent_text.message("mint.nodes-catalog-unavailable", exc=exc), None
@@ -549,6 +556,10 @@ def _mint_proposal(
     if not isinstance(session_id, str):
         return "refused", agent_text.message("mint.no-conversation"), None
     tool = req.get("tool")
+    if tool == agents_dashboard_writes.TOOL:
+        return agents_dashboard_writes.mint(user_key, project_id, loop_ctx, req)
+    if tool == agents_view_selects.TOOL:
+        return agents_view_selects.mint(user_key, project_id, loop_ctx, req)
     if tool == "node.content.write":
         return _mint_node_content_write(user_key, project_id, loop_ctx, req)
     if tool == "node.settings.write":
@@ -849,6 +860,12 @@ def _mint_node_settings_write(
         "settingLines": lines,
         "summary": summary,
     }
+    # New widget values on a node whose code or document reads them leave it
+    # and the nodes below it out of date, as the canvas judges a change
+    # (``settingsChangeOutput``): what the model is told says whether they
+    # run again by themselves (``apply.land_settings``).
+    if "widgets" in change and (entry is None or entry.get("hasCode") or entry.get("hasGrammar")):
+        landing["leavesStale"] = True
     # The template's widgets the change sets that the node holds none of yet:
     # the node takes each as it lands (``apply.land_settings``).
     held_names = {widget["name"] for widget in held}

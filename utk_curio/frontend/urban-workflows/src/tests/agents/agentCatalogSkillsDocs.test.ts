@@ -55,7 +55,7 @@ const doc = read(GUIDE);
 
 test("the guide's table of each agent's skills is each manifest's skills, in its order", () => {
     const named = new Map(agentManifests().map((manifest) => [manifest.name, manifest.skills ?? []]));
-    expect(named.size).toBe(7);
+    expect(named.size).toBe(8);
     const listed = new Map(tableRows(doc, AGENTS_TABLE).map((row) => [row[0].replace(/\*\*/g, ""), codeNames(row[1])]));
     expect([...listed.keys()].sort()).toEqual([...named.keys()].sort());
     for (const [agent, skills] of named) {

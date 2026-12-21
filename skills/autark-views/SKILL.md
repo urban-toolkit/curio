@@ -1,0 +1,39 @@
+---
+name: autark-views
+description: >-
+  Use this skill when reading, seeing or selecting in an Autark node's maps and plots: what a map
+  or a plot shows, how it looks, which features or rows a person picked or brushed in it, or which
+  to select in it for everyone. It says how the node's views and layers are named, what its output
+  holds, which layers and plots take a selection by key values, what the picture of a map and of a
+  plot shows, and how its interaction edges carry a selection to other views.
+license: MIT
+compatibility: Written for Curio's agents, their tools and node code.
+metadata:
+  author: curio
+  version: "1.0.0"
+  curio-behaviors: autk-grammar
+  curio-categories: view evaluate
+---
+## Autark views
+
+### The node's views and layers
+
+An {{template.label:curio.builtin/autk-grammar}} node draws every map and plot of its document, which node.read gives, each in a pane of its own: the maps in the order of "map", then the plots in the order of "plot". A view is named by its "id"; a plot without one is known by its "dataRef", the table it draws. A map draws the layers of its "layerRefs", each a table named by its "dataRef": a table of the node's input, such as input_0 or an upstream layer's own name like table_osm_buildings, or one the document's "data" loads. A layer is named by its title, the "title" of its legend, or by its table.
+
+### What it hands on
+
+A node that only draws its input hands on what it was fed. A node whose document loads or computes tables hands on its input's tables it reads, then the tables it loads, then each table its compute passes wrote. A node only the browser runs, one whose document loads its own data, has no output on the server: node.output.read says so, and its views' data is what the document loads.
+
+### Its selections
+
+A person picks features on a map's pick layer, the layer with "isPick": true, and picks or brushes rows in a plot as its "events" allow, such as "brushX". The message of a person who selected carries the view, its layer, the field that identifies its rows, how many rows and their keys.
+
+view.select selects rows in one view for everyone by its key field: the "selectFields" of a map's pick layer or of a plot, whose table comes from the node's input. Name the view with view, by its id, in a node of several views, and the layer with layer when more than one layer of the map takes a selection. Whether you name key values, a condition or the top rows, the selection is the key values of the rows they pick, never a brush. A layer or a plot without "selectFields" has no field to name its rows by: view.select refuses it, and the fix is "selectFields" naming columns its table holds, which the {{agent.name:agent.curio.node-builder}} writes. A view whose data only the browser holds takes key values alone, and only from the owner's agent.
+
+### Each view's picture
+
+view.picture shows one view as the open tab of the person you work for draws it now, over that person's own results: the node's first map unless view names another map or a plot by its id, and its first plot when it draws no map. A map's picture is its canvas as its camera shows it, with its layers, colors and legend; a plot's is the drawing autk-plot made, with its marks, axes and labels. Each is drawn smaller when the view is large. A plot drawn as a table, or any plot drawn as HTML alone, has no picture: read its rows with node.output.read and its document with node.read. Read numbers with node.output.read, never off a picture. A view that has drawn nothing yet has no picture.
+
+### Its interaction edges
+
+An Interaction edge on the node's own dot carries every view's selection to the views it joins, and lights the rows they select in every view of the node. A node of several views also has a dot for each view with an "id": an edge on a view's dot carries that view's selection alone and lights that view alone, and the document's "links" carry what a view receives on to the views they join. A selection with "selectFields" matches another view's rows by their values in those columns, and one without them by position. A selection view.select makes lights the views linked to the view too.

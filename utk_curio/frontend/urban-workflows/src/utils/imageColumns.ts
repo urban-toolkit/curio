@@ -31,6 +31,7 @@
  */
 
 import visDefaults from '../contracts/visDefaults.json';
+import { isCuriosMediaPath } from './collectionMedia';
 
 export type FrameRow = Record<string, unknown>;
 
@@ -49,10 +50,12 @@ const IMAGE_EXTENSION_RE = new RegExp(`\\.(${visDefaults.imageExtensions.join('|
 /**
  * How a single cell can become an `<img>` source.
  *
- * `authed` is the interesting one: a same-origin `/api/...` path is served by
- * Curio's own backend, which resolves WHICH user is asking from the bearer
- * token. A bare `<img src>` cannot send that header, so those have to be
- * fetched and handed to the DOM as an object URL instead.
+ * `authed` is the interesting one: a path of Curio's media routes
+ * (`isCuriosMediaPath`) is served by Curio's own backend, which resolves
+ * WHICH user is asking from the bearer token. A bare `<img src>` cannot send
+ * that header, so those have to be fetched and handed to the DOM as an object
+ * URL instead. Any other `/api/` path is not an image Simple View draws: the
+ * viewer's sign-in goes with Curio's media routes alone.
  */
 export type ImageSource =
   | { kind: 'direct'; src: string }
@@ -76,7 +79,7 @@ export function resolveImageSource(
   if (!raw) return null;
 
   if (raw.startsWith('data:image/')) return { kind: 'direct', src: raw };
-  if (raw.startsWith('/api/')) return { kind: 'authed', path: raw };
+  if (raw.startsWith('/api/')) return isCuriosMediaPath(raw) ? { kind: 'authed', path: raw } : null;
   if (/^https?:\/\//i.test(raw)) {
     if (requireExtension && !IMAGE_EXTENSION_RE.test(raw)) return null;
     return { kind: 'direct', src: raw };

@@ -193,7 +193,9 @@ def checked_meta(dataset, *, max_cells=None, max_side=None) -> dict:
 
 def write_geotiff(dataset, target) -> None:
     """Write the raster to the file *target* as a GeoTIFF, by GDAL, with its
-    nodata in the file."""
+    nodata in the file, checked whole as the write ends: a write that
+    fails, or that GDAL left cut short, raises and leaves no file
+    (``geo_open.copy_raster``)."""
     from utk_curio.sandbox.reads import geo_open
 
     geo_open.copy_raster(dataset, target, driver="GTiff", COMPRESS="DEFLATE")
@@ -260,7 +262,9 @@ def raster_from_envelope(envelope, directory):
     GeoTIFF written into *directory* (named after its content, so the same
     raster is written once), each band described by its label, in the
     coordinate system of the EPSG code its grid names (``EPSG:32616``,
-    ``geo_open.authority_crs``), else none."""
+    ``geo_open.authority_crs``), else none. The file takes its name only
+    once it is written whole: a write that fails, or that GDAL left cut
+    short, raises and leaves no file (``geo_open.new_geotiff``)."""
     from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util.input_layers import authority_code
 
@@ -279,15 +283,12 @@ def raster_from_envelope(envelope, directory):
     path = folder / f"autark-raster-{digest}.tif"
     if not path.exists():
         partial = folder / f".autark-raster-{digest}.{os.getpid()}.tif"
-        with geo_open.raster(
-            partial, mode="w", driver="GTiff",
+        geo_open.new_geotiff(
+            partial, values, descriptions=labels,
             width=int(grid["width"]), height=int(grid["height"]), count=len(ids),
             dtype="float32", crs=None if epsg is None else geo_open.authority_crs(f"EPSG:{epsg}"),
             transform=envelope_transform(grid), nodata=float("nan"),
-        ) as target:
-            target.write(values)
-            for index, label in enumerate(labels, start=1):
-                target.set_band_description(index, label)
+        )
         os.replace(partial, path)
     else:
         # In use again: the store's sweep removes a file under ``artifacts/``
@@ -382,14 +383,15 @@ def read_window(dataset, bounds, output_file, *, name: str = "the raster"):
     """The cells of *dataset* inside *bounds* (:func:`window_of`), every band
     at the raster's own number type, nodata and cell size, as a rasterio
     dataset of their own: a GeoTIFF *output_file(name)* places, named after its
-    content."""
+    content, which takes that name only once it is written whole: a write
+    that fails, or that GDAL left cut short, raises and leaves no file
+    (``geo_open.new_geotiff``)."""
     from utk_curio.sandbox.reads import geo_open
 
     window = window_of(dataset, bounds, name)
     values = dataset.read(window=window)
     transform = dataset.window_transform(window)
     profile = {
-        "driver": "GTiff",
         "width": int(window.width),
         "height": int(window.height),
         "count": int(dataset.count),
@@ -407,11 +409,9 @@ def read_window(dataset, bounds, output_file, *, name: str = "the raster"):
     path = output_file(f"window-{digest}.tif")
     if not os.path.exists(path):
         partial = f"{path}.{os.getpid()}.partial"
-        with geo_open.raster(partial, mode="w", **profile) as target:
-            target.write(values)
-            for index, description in enumerate(dataset.descriptions, start=1):
-                if description:
-                    target.set_band_description(index, description)
-            target.update_tags(**dataset.tags())
+        geo_open.new_geotiff(
+            partial, values, descriptions=[description or None for description in dataset.descriptions],
+            tags=dataset.tags(), **profile,
+        )
         os.replace(partial, path)
     return geo_open.raster(path)

@@ -246,11 +246,10 @@ jobs:
           # model's weights the first time a node runs it (DEPLOYMENT.md).
           # The server runs as root in the container, so the folder is
           # root's: every account reads it, and no other writes it, since
-          # isolated node code reads the weights there in place.
+          # isolated node code reads the weights there in place. It is given
+          # to root once the image is built, below.
           weights_args=""
           if grep -q -e '"--model-weights-dir"' utk_curio/main.py; then
-            docker run --rm -v /srv/curio-model-weights:/weights alpine sh -c 'chown -R 0:0 /weights && chmod -R u+rwX,go+rX,go-w /weights' < /dev/null \
-              || echo "::warning::could not give /srv/curio-model-weights to the container's root"
             weights_args=', "--model-weights-dir", "/model-weights"'
           fi
           # The monitor's histories, when this release's launcher has the
@@ -427,6 +426,19 @@ jobs:
           # before the wipe below and carries the datasets accounts published;
           # the ./datasets bind mount hides that copy, and the image stays here.
           docker compose -p curio-dev build --no-cache
+          # The image the build just made, which Compose names for the project
+          # and the service. Each step below that needs root on this host's
+          # files runs in a throwaway container of it, never pulled, so none
+          # asks a registry, and none lacks it: a failed build ended the
+          # deploy above. The image runs a command as root, since the
+          # Dockerfile sets no user and no entrypoint.
+          curio_image=curio-dev-curio
+          # The weights folder goes to the container's root, readable by every
+          # account and writable by no other, while the old stack still serves.
+          if [ -n "$weights_args" ]; then
+            docker run --rm --pull=never -v /srv/curio-model-weights:/weights "$curio_image" sh -c 'chown -R 0:0 /weights && chmod -R u+rwX,go+rX,go-w /weights' < /dev/null \
+              || echo "::warning::could not give /srv/curio-model-weights to the container's root"
+          fi
           echo "=== stopping the old stack ==="
           docker compose -p curio-dev down --remove-orphans --timeout 30 2>/dev/null || true
           # A container from an earlier convention / manual run keeps itself alive
@@ -437,9 +449,10 @@ jobs:
           # its files: accounts and projects (instance/), every account's stores
           # (.curio/), and the datasets accounts published into the shared
           # catalog (datasets/ entries git does not track; the shipped ones are
-          # tracked). The container wrote them as root, hence the alpine rm.
+          # tracked). The container wrote them as root, hence the rm in a
+          # container of the image.
           published="$(git ls-files --others --directory -- datasets)"
-          docker run --rm -v "$PWD:/work" -w /work alpine rm -rf instance .curio $published
+          docker run --rm --pull=never -v "$PWD:/work" -w /work "$curio_image" rm -rf instance .curio $published
           mkdir -p instance .curio
           docker compose -p curio-dev up -d --force-recreate --remove-orphans
           # Wait for the container to report healthy, and FAIL if it does not.
@@ -494,7 +507,7 @@ jobs:
             if [ "$SECONDS" -ge "$deadline" ] || [ "$SECONDS" -ge "$cap" ]; then
               echo "::error::the stack never became healthy (state=$state health=$health)"
               docker compose -p curio-dev logs --no-color --tail=200 curio || true
-              docker run --rm -v "$PWD:/w" -w /w alpine tail -n 100 .curio/exec-scratch/.accounts.log < /dev/null || true
+              docker run --rm --pull=never -v "$PWD:/w" -w /w "$curio_image" tail -n 100 .curio/exec-scratch/.accounts.log < /dev/null || true
               exit 1
             fi
             sleep 5
@@ -538,7 +551,7 @@ jobs:
               ;;
             *)
               echo "::error::the deployed stack is NOT isolated. /version said: ${version_json:-nothing}. Node code would run in-process with the sandbox's own privileges."
-              docker run --rm -v "$PWD:/w" -w /w alpine sh -c \
+              docker run --rm --pull=never -v "$PWD:/w" -w /w "$curio_image" sh -c \
                 'grep -i isolation .curio/messages.log 2>/dev/null | tail -20' || true
               docker compose -p curio-dev logs --no-color --tail=100 curio || true
               exit 1
@@ -558,7 +571,7 @@ jobs:
                 ;;
               *)
                 echo "::error::the deployed stack's nodes get no cgroup at their budget. /version said: ${version_json:-nothing}. /monitor's Node memory says why."
-                docker run --rm -v "$PWD:/w" -w /w alpine sh -c \
+                docker run --rm --pull=never -v "$PWD:/w" -w /w "$curio_image" sh -c \
                   'grep -i "node memory" .curio/messages.log 2>/dev/null | tail -5' || true
                 exit 1
                 ;;
@@ -587,7 +600,7 @@ jobs:
               if [ "$mounts_state" = "unavailable" ] || [ "$mounts_state" = "none" ] || [ "$SECONDS" -ge "$deadline" ]; then
                 echo "::error::the bucket mount service is not working: bucket-mounts is $mounts_health, and /monitor's Bucket mounts reads ${mounts_line:-nothing}"
                 docker compose -p curio-dev logs --no-color --tail=100 bucket-mounts || true
-                docker run --rm -v "$PWD:/w" -w /w alpine sh -c \
+                docker run --rm --pull=never -v "$PWD:/w" -w /w "$curio_image" sh -c \
                   'grep -i "bucket mount" .curio/messages.log 2>/dev/null | tail -20' < /dev/null || true
                 exit 1
               fi
@@ -779,6 +792,9 @@ jobs:
           # again once the stack is up.
           search_args=""
           search_url='http://searxng:8080/search?q={q}&format=json'
+          # Set below for a release whose launcher reads --model-weights-dir,
+          # and read again once the image is built.
+          weights_args=""
           if grep -q -e '"--backend-url"' utk_curio/main.py 2>/dev/null; then
             # Releases after v0.16.0 take the site's arguments, container name
             # and host ports from docker-compose.site.yml, as curio-dev does.
@@ -826,10 +842,7 @@ jobs:
               download_args=', "--discovery-max-download-mb", "2048"'
             fi
             # The weights model packages fetch, as curio-dev mounts them.
-            weights_args=""
             if grep -q -e '"--model-weights-dir"' utk_curio/main.py; then
-              docker run --rm -v /srv/curio-model-weights:/weights alpine sh -c 'chown -R 0:0 /weights && chmod -R u+rwX,go+rX,go-w /weights' < /dev/null \
-                || echo "::warning::could not give /srv/curio-model-weights to the container's root"
               weights_args=', "--model-weights-dir", "/model-weights"'
             fi
             # The monitor's histories, as curio-dev keeps them, in stable's
@@ -961,6 +974,14 @@ jobs:
           # from `down` until the new container boots, and a failed build
           # leaves the old stack up.
           docker compose -p curio build --no-cache
+          # The image the build just made, in which each step below that needs
+          # root on this host's files runs, never pulled, as curio-dev's.
+          curio_image=curio-curio
+          # The weights folder goes to the container's root, as curio-dev's.
+          if [ -n "$weights_args" ]; then
+            docker run --rm --pull=never -v /srv/curio-model-weights:/weights "$curio_image" sh -c 'chown -R 0:0 /weights && chmod -R u+rwX,go+rX,go-w /weights' < /dev/null \
+              || echo "::warning::could not give /srv/curio-model-weights to the container's root"
+          fi
           echo "=== stopping the old stack ==="
           docker compose -p curio down --remove-orphans --timeout 30 2>/dev/null || true
           # A container from an earlier convention / manual run keeps itself alive
@@ -1020,7 +1041,7 @@ jobs:
             if [ "$SECONDS" -ge "$deadline" ] || [ "$SECONDS" -ge "$cap" ]; then
               echo "::error::the stack never became healthy (state=$state health=$health)"
               docker compose -p curio logs --no-color --tail=200 curio || true
-              docker run --rm -v "$PWD:/w" -w /w alpine tail -n 100 .curio/exec-scratch/.accounts.log < /dev/null || true
+              docker run --rm --pull=never -v "$PWD:/w" -w /w "$curio_image" tail -n 100 .curio/exec-scratch/.accounts.log < /dev/null || true
               exit 1
             fi
             sleep 5
@@ -1064,7 +1085,7 @@ jobs:
               ;;
             *)
               echo "::error::the deployed stack is NOT isolated. /version said: ${version_json:-nothing}. Node code would run in-process with the sandbox's own privileges."
-              docker run --rm -v "$PWD:/w" -w /w alpine sh -c \
+              docker run --rm --pull=never -v "$PWD:/w" -w /w "$curio_image" sh -c \
                 'grep -i isolation .curio/messages.log 2>/dev/null | tail -20' || true
               docker compose -p curio logs --no-color --tail=100 curio || true
               exit 1
@@ -1080,7 +1101,7 @@ jobs:
                 ;;
               *)
                 echo "::error::the deployed stack's nodes get no cgroup at their budget. /version said: ${version_json:-nothing}. /monitor's Node memory says why."
-                docker run --rm -v "$PWD:/w" -w /w alpine sh -c \
+                docker run --rm --pull=never -v "$PWD:/w" -w /w "$curio_image" sh -c \
                   'grep -i "node memory" .curio/messages.log 2>/dev/null | tail -5' || true
                 exit 1
                 ;;
@@ -1104,7 +1125,7 @@ jobs:
               if [ "$mounts_state" = "unavailable" ] || [ "$mounts_state" = "none" ] || [ "$SECONDS" -ge "$deadline" ]; then
                 echo "::error::the bucket mount service is not working: bucket-mounts is $mounts_health, and /monitor's Bucket mounts reads ${mounts_line:-nothing}"
                 docker compose -p curio logs --no-color --tail=100 bucket-mounts || true
-                docker run --rm -v "$PWD:/w" -w /w alpine sh -c \
+                docker run --rm --pull=never -v "$PWD:/w" -w /w "$curio_image" sh -c \
                   'grep -i "bucket mount" .curio/messages.log 2>/dev/null | tail -20' < /dev/null || true
                 exit 1
               fi

@@ -713,7 +713,10 @@ def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: di
     2. each new node in plan order, dragged in from its template's tile by
        *peer*, the agent at work in the room, and landed as its drop ends,
        at the mint-time layout with no code and with its agents (dev/126);
-    3. its connections, the starters of the nodes whose template's starter
+    3. each node on the canvas that an addition takes into a scenario's box,
+       dragged by *peer* from its place to its place in the box, the
+       mint-time layout, and landed as its drop ends;
+    4. its connections, the starters of the nodes whose template's starter
        is their code, and its scenarios, with no motion, once every node
        they join is there.
 
@@ -777,7 +780,8 @@ def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: di
 
 
 class _Gone(Exception):
-    """The dataflow itself went while a plan landed: no later step lands."""
+    """The dataflow itself, or the node a step moves, went while a plan
+    landed: no later step lands."""
 
 
 class _PlanSteps:
@@ -852,8 +856,8 @@ class _PlanSteps:
         #: write changed in any other way, as it left them.
         self.refilled: list[dict] = []
         #: The nodes on the canvas its additions took into a box, by the
-        #: scenario's name (:meth:`_take`), and those it moved there, each
-        #: with its place in the box.
+        #: scenario's name (:meth:`_take`), and those its steps moved there
+        #: (:meth:`_move`), each with its place in the box.
         self.taken: list[tuple[str, list[str]]] = []
         self.moved: list[dict] = []
         self.removed_nodes: set = set()
@@ -883,6 +887,14 @@ class _PlanSteps:
                 what=f"plan {self.plan_id}: node {ref}", write=self._node(ref, created),
                 drag=agents_room.drag_in(created["type"], created, title),
                 did=(("added", "node", created["id"]),),
+            ))
+        moves = self._moves()
+        labels = node_names.template_labels(self.user_key, self.project_id) if moves else {}
+        for node_id, node, place in moves:
+            steps.append(agent_peers.Action(
+                what=f"plan {self.plan_id}: move {node_id}", write=self._move(node_id, place),
+                drag=agents_room.drag_move(node, place, node_label(node, templates=labels)),
+                targets=(node_id,),
             ))
         if self.plan.get("edges") or self.plan.get("scenarios") or self.starting:
             steps.append(agent_peers.Action(
@@ -999,6 +1011,38 @@ class _PlanSteps:
             return self._step({"nodes": [node], "edges": []}), ()
         return write
 
+    def _moves(self) -> list[tuple[str, dict, dict]]:
+        """The nodes on the canvas as the plan found them, its removals left
+        out, that an addition the plan's last step lands takes into its
+        scenario's box (:meth:`_taken`) and that have a place there, the
+        mint's layout (``positions``, :func:`_plan_positions`): each by its
+        id, with that place, which its own step drags it to (:meth:`_move`)."""
+        positions = self.landing.get("positions") or {}
+        found = {n.get("id"): n for n in self.before
+                 if isinstance(n, dict) and n.get("id") not in self.remove_node_set}
+        moves = []
+        for node_id in dict.fromkeys(node_id for _name, ids in self._taken(found, landed=False) for node_id in ids):
+            place = positions.get(node_id)
+            if place:
+                moves.append((node_id, found[node_id], {"x": float(place["x"]), "y": float(place["y"])}))
+        return moves
+
+    def _move(self, node_id: str, place: dict):
+        def write():
+            spec = self._live()
+            self._goal(spec)
+            nodes = spec.setdefault("dataflow", {}).setdefault("nodes", [])
+            node = next((n for n in nodes if isinstance(n, dict) and n.get("id") == node_id), None)
+            if node is None:
+                raise _Gone()  # removed since the step checked it
+            node["x"], node["y"] = place["x"], place["y"]
+            moved = {"id": node_id, "x": place["x"], "y": place["y"]}
+            self.moved.append(moved)
+            self._keep(spec)
+            self._write(spec)
+            return self._step({"nodes": [], "edges": [], "movedNodes": [copy.deepcopy(moved)]}), ()
+        return write
+
     def _connections(self):
         spec = self._live()
         self._goal(spec)
@@ -1051,33 +1095,34 @@ class _PlanSteps:
         did = [("added", "connection", str(e["id"])) for e in self.edges]
         did += [("added", "scenario", s["id"]) for s in self.scenarios if isinstance(s, dict) and s.get("id")]
         did += [("changed", "scenario", s["id"]) for s in self.joined]
-        step = self._step({"nodes": [], "edges": copy.deepcopy(self.edges), **self._scenarios_shown(lists),
-                           **self._moved_shown()})
+        step = self._step({"nodes": [], "edges": copy.deepcopy(self.edges), **self._scenarios_shown(lists)})
         filled = [{"kind": "node-content-applied", "nodeId": node_id, "content": content}
                   for node_id, content in started.items()]
         return ([step, *filled] if filled else step), did
 
     def _take(self, spec) -> None:
-        """Put each node on the canvas that an addition which landed takes
-        into its scenario's box at its place there, the mint's layout
-        (``positions``, :func:`_plan_positions`), keeping its code and
-        connections: the nodes it took, and those it moved."""
+        """The nodes on the canvas that the additions which landed took into
+        their scenarios' boxes, keeping their code and connections; each one
+        with a place there was moved to it by a step before (:meth:`_move`)."""
+        self.taken = self._taken({n.get("id"): n for n in (spec.get("dataflow") or {}).get("nodes") or []
+                                  if isinstance(n, dict)})
+
+    def _taken(self, by_id: dict, *, landed: bool = True) -> list[tuple[str, list[str]]]:
+        """Each addition, by its scenario's name, with the nodes of *by_id*,
+        nodes by id, that it takes into its box: those not the plan's own.
+        With *landed*, the additions that landed; else those not refused, which
+        the plan's last step lands (``plan_scenarios.apply_scenarios``)."""
         states = self.landing.get("scenarioStates") or {}
-        positions = self.landing.get("positions") or {}
         refs = {n["ref"] for n in self.plan.get("nodes", [])}
-        by_id = {n.get("id"): n for n in (spec.get("dataflow") or {}).get("nodes") or [] if isinstance(n, dict)}
-        self.taken, self.moved = [], []
+        taken = []
         for index, entry in enumerate(self.plan.get("scenarios") or []):
-            if not plan_scenarios.is_addition(entry) or states.get(str(index)) != "applied":
+            state = states.get(str(index))
+            if not plan_scenarios.is_addition(entry) or (state != "applied" if landed else state == "refused"):
                 continue
             took = [m for m in entry["nodes"] if m not in refs and m in by_id]
             if took:
-                self.taken.append((entry["name"], took))
-            for node_id in took:
-                place = positions.get(node_id)
-                if place:
-                    by_id[node_id]["x"], by_id[node_id]["y"] = float(place["x"]), float(place["y"])
-                    self.moved.append({"id": node_id, "x": by_id[node_id]["x"], "y": by_id[node_id]["y"]})
+                taken.append((entry["name"], took))
+        return taken
 
     def _moved_shown(self) -> dict:
         """The nodes on the canvas it moved into a box, each by its id with
@@ -1109,10 +1154,12 @@ class _PlanSteps:
             # The scenarios already there it put nodes in: its Undo puts each
             # back as it was, on a canvas no doc binds too.
             change["joinedScenarioIds"] = joined
-        if self.taken:
-            # The nodes on the canvas it took into a box, which are not its
-            # own: its Undo puts each back at its place, out of the box.
-            change["takenNodeIds"] = [node_id for _name, took in self.taken for node_id in took]
+        taken = list(dict.fromkeys([*(node_id for _name, took in self.taken for node_id in took),
+                                    *(moved["id"] for moved in self.moved)]))
+        if taken:
+            # The nodes on the canvas it took into a box or moved there, which
+            # are not its own: its Undo puts each back at its place, out of the box.
+            change["takenNodeIds"] = taken
         agents_changes.keep(spec, self.attachment_id, change)
         record = attachments.get_attachment(spec, self.attachment_id)
         if record is None:

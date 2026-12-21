@@ -1,5 +1,6 @@
 """Chat turns on an attachment: asked and answered at once, followed, stopped
-and withdrawn; and the older blocking and streamed asks.
+and withdrawn; the pictures a turn asks of the asker's tab, answered and
+read; and the older blocking and streamed asks.
 
 Presentation layer of the agents package (memo dev/142, B4-1; re-derived on enh/agent-catalog): the handlers
 of ``routes.py`` by resource, bodies verbatim, registered on the one ``agents_bp`` from ``routes/common.py``.
@@ -137,6 +138,50 @@ def withdraw_turn(project_id: str, attachment_id: str, ask_id: str):
     except AgentServiceError as exc:
         return _svc_error(exc)
     return jsonify(payload), 200
+
+
+@agents_bp.route(
+    "/projects/<project_id>/attachments/<attachment_id>/turns/<ask_id>/pictures/<request_id>", methods=["POST"]
+)
+@require_auth
+def answer_turn_picture(project_id: str, attachment_id: str, ask_id: str, request_id: str):
+    """A tab of the asker's answers the picture a turn's call waits for (the
+    turn's ``picture_asked``): the PNG it drew of the view, as ``image/png``,
+    or why it drew none, as JSON ``{declined}``. Only whoever asked answers
+    (403 for anyone else), once, while the call waits (409 for any other). A
+    picture over its bounds is refused (413, 415, 422), read no further than
+    its signature and header. 421 in a backend process that does not own the
+    dataflow."""
+    try:
+        flow = _dataflow(project_id, make=False)
+        payload = agents_services.answer_picture(
+            flow.key, flow.project_id, attachment_id, ask_id, request_id,
+            lambda: agents_services.picture_answer_of(request.stream.read, request.content_type,
+                                                      request.content_length),
+        )
+    except projects_repo.NotFoundError:
+        return _error("project not found", 404)
+    except AgentServiceError as exc:
+        return _svc_error(exc)
+    return jsonify(payload), 200
+
+
+@agents_bp.route("/projects/<project_id>/attachments/<attachment_id>/pictures/<picture_id>", methods=["GET"])
+@require_auth
+def read_turn_picture(project_id: str, attachment_id: str, picture_id: str):
+    """A picture a turn of the attachment's chat saw, as the asker's tab sent
+    it or the server drew it, a PNG or a JPEG, for whoever asked for it
+    alone (403 for anyone else, 404 once it is no longer kept), served
+    ``nosniff`` and never cached."""
+    try:
+        flow = _dataflow(project_id, make=False)
+        data, media_type = agents_services.picture_kept(flow.key, flow.project_id, attachment_id, picture_id)
+    except projects_repo.NotFoundError:
+        return _error("project not found", 404)
+    except AgentServiceError as exc:
+        return _svc_error(exc)
+    return Response(data, mimetype=media_type,
+                    headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 
 @agents_bp.route("/projects/<project_id>/attachments/<attachment_id>/run", methods=["POST"])

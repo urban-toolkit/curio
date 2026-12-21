@@ -124,6 +124,24 @@ def _endpoint_not_asked_about_tools(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _endpoint_not_asked_about_pictures(monkeypatch):
+    """The suite's endpoint is never asked whether its model sees pictures.
+
+    A run that would send a picture asks once per model
+    (``chat_capabilities.picture_capability``, through
+    ``providers.probe_pictures``). The answer here is the one an endpoint that
+    cannot be asked gets: text, and asked again next time. The trial's own
+    tests restore the real probe (``test_view_pictures.py``).
+    """
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    monkeypatch.setattr(
+        providers, "probe_pictures",
+        lambda config, usage_out=None: (None, "not asked in the test suite", "unanswered"),
+    )
+
+
+@pytest.fixture(autouse=True)
 def _no_endpoint_seen_thinking():
     """Every test starts as a fresh process does: no endpoint seen thinking,
     and no Anthropic model's longest reply read, or its listing failed, yet.

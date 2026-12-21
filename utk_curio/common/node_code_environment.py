@@ -445,17 +445,20 @@ def spill_folder_left_behind(name) -> bool:
 
 def _running(pid) -> bool:
     """Whether a process of the id *pid* runs, as far as this process can
-    tell: one this process may not signal counts, and so does any process
-    on Windows, where asking would interrupt it, or where the answer says
-    nothing."""
-    if os.name == "nt":
-        # On Windows signal 0 is CTRL_C_EVENT, which os.kill sends to the
-        # process group *pid*: never sent there, each taken as running.
+    tell, asked of psutil on every platform, so a test on Linux runs the code
+    Windows runs (``psutil.pid_exists``; on Windows ``os.kill`` with signal 0
+    would send CTRL_C_EVENT). One this process may not signal counts, and so
+    do the id 0, which on Linux names no process to psutil but this one's
+    process group to ``os.kill``, and on Windows the system's idle process,
+    an id too large to be a process's, and any id psutil cannot answer for,
+    or without psutil."""
+    if pid == 0:
         return True
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except (OSError, OverflowError):
-        return True  # one this process may not signal, or no answer: taken as running
-    return True
+        import psutil
+    except ImportError:
+        return True  # nothing to ask: taken as running
+    try:
+        return psutil.pid_exists(pid)
+    except (psutil.Error, OSError, OverflowError, ValueError):
+        return True  # no answer: taken as running

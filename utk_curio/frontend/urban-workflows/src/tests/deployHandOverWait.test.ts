@@ -79,7 +79,7 @@ describe("Each deploy job's wait for the stack to serve", () => {
         const wait = healthWait(job);
         const givesUp = wait.indexOf('if [ "$SECONDS" -ge "$deadline" ] || [ "$SECONDS" -ge "$cap" ]; then');
         const log = wait.indexOf(
-            `docker run --rm -v "$PWD:/w" -w /w alpine tail -n 100 ${scratch()}/${constant("LOG")} < /dev/null || true`,
+            `docker run --rm --pull=never -v "$PWD:/w" -w /w "$curio_image" tail -n 100 ${scratch()}/${constant("LOG")} < /dev/null || true`,
         );
         expect(givesUp).toBeGreaterThan(-1);
         expect(log).toBeGreaterThan(givesUp);

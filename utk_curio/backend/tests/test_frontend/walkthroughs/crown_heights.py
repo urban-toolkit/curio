@@ -564,8 +564,8 @@ def _shift_drag_around(ctx: Ctx, node_ids: list[str]) -> None:
 
 def _select(ctx: Ctx, node_id: str) -> None:
     """Click a node's header strip, so it is the canvas's selection. The point
-    is the one ``test_canvas_delete_key_e2e`` clicks at zoom 1, scaled to the
-    canvas's zoom."""
+    is (300, 8) at zoom 1, scaled to the zoom the canvas shows just before the
+    click, which the clip's pointer shows too."""
     page = ctx.page
     node = node_locator(page, node_id)
     box = node.bounding_box()

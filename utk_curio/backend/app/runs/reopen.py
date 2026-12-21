@@ -138,3 +138,61 @@ def last_results(
                 outputs[node_id] = {"path": ref.filename, "dataType": ref.data_type or ""}
     restored = [shown.get(ref.node_id, ref) for ref in saved]
     return restored + [ref for node_id, ref in shown.items() if node_id not in saved_by_node]
+
+
+def shown_outputs(
+    owner, user_key: str, project_id: str, spec: dict, saved: list, *, editor=None, editor_key=None,
+    kept_on=None, kept: bool = True, handing_on: str | None = None,
+) -> tuple[dict, dict]:
+    """``({node id: the output it shows}, {node id: its role})``, the
+    dataflow opened as :func:`last_results` opens it, with the same
+    arguments, or with *saved* alone when *kept* is false, as it opens for
+    anyone its owner did not invite to edit it. Each output is a reference
+    ``{"path", "dataType"}``: a node a
+    run executes shows its newest kept result or its saved output, and a
+    node a run forwards, such as a chart, shows what it is given, the output
+    of the node above it or an ``outputs`` bundle of several in circle order.
+    Each role is the node's ``run_plan.node_role``, and ``browser`` for a
+    node a run forwards whose input a browser makes too: a node only a
+    browser runs (``browser``) shows none. The node *handing_on* names, when
+    only a browser runs it, shows what reaches its input as a node a run
+    forwards does, with the role ``forward``, unless a node above it is one
+    only a browser runs. A dataflow that cannot be planned gives the outputs
+    :func:`last_results` gives, and no role. Nothing runs and nothing is
+    written."""
+    from utk_curio.backend.app.execution.node_names import template_labels
+    from utk_curio.backend.app.execution.run_engine import PlanError, node_input, plan_run, reads_no_input
+    from utk_curio.backend.app.packages.service import roster_templates
+    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+
+    refs = last_results(
+        owner, user_key, project_id, spec, saved, editor=editor, editor_key=editor_key, kept_on=kept_on,
+    ) if kept else list(saved)
+    outputs = {ref.node_id: {"path": ref.filename, "dataType": ref.data_type or ""} for ref in refs}
+    try:
+        plan = plan_run(
+            spec, templates=roster_templates(user_key, project_id),
+            labels=template_labels(user_key, project_id),
+            packages=TemplateGrammars.for_account(user_key),
+        )
+    except PlanError:
+        return outputs, {}
+    roles = {node_id: step.role for node_id, step in plan.steps.items()}
+    for level in plan.levels:
+        for node_id in level:
+            step = plan.steps[node_id]
+            if step.role == "forward" and any(
+                roles.get(upstream) == "browser" for upstream in plan.spec.upstream_nodes(node_id)
+            ):
+                roles[node_id] = "browser"
+            if node_id == handing_on and step.role == "browser" and not any(
+                roles.get(upstream) == "browser" for upstream in plan.spec.upstream_nodes(node_id)
+            ):
+                roles[node_id] = "forward"
+            if roles[node_id] == "browser":
+                outputs.pop(node_id, None)
+            elif roles[node_id] == "forward" and not reads_no_input(step):
+                given = node_input(plan.spec, node_id, outputs)
+                if given is not None:
+                    outputs[node_id] = given
+    return outputs, roles

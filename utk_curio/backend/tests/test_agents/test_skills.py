@@ -254,6 +254,45 @@ def test_lenient_mode_reads_line_breaks_and_marks_other_editors_write(tmp_path):
         skills.parse(tmp_path / "nowhere", strict=False)
 
 
+def _with_categories(value: str) -> str:
+    """:data:`GOOD` with a ``curio-categories`` of *value* in its metadata."""
+    assert '  version: "1.0.0"\n' in GOOD
+    return GOOD.replace('  version: "1.0.0"\n', f'  version: "1.0.0"\n  curio-categories: {value}\n', 1)
+
+
+def test_curio_categories_names_the_categories_of_the_agents_a_skill_is_for(tmp_path):
+    """A skill's ``curio-categories`` names the categories of the agents whose
+    runs are handed it, a space between each; a skill without it is for every
+    agent, and ``categories_of`` gives None for it."""
+    skills = _skills()
+    every = skills.parse(_skill(tmp_path / "every"))
+    assert skills.categories_of(every) is None
+    some = skills.parse(_skill(tmp_path / "some", _with_categories("node evaluate")))
+    assert some.warnings == () and some.metadata["curio-categories"] == "node evaluate"
+    assert skills.categories_of(some) == frozenset({"node", "evaluate"})
+
+
+@pytest.mark.parametrize("value, said", [
+    ("node maps", "its curio-categories names maps, where it names agent categories: "),
+    ("roads maps", "its curio-categories names roads, maps, where it names agent categories: "),
+    ('""', "its curio-categories names no category, where it names agent categories: "),
+    ('"   "', "its curio-categories names no category, where it names agent categories: "),
+])
+def test_strict_mode_refuses_a_curio_categories_that_is_no_list_of_agent_categories(tmp_path, value, said):
+    """Each name is a category an agent's manifest names
+    (``contracts/agentCategories.json``), and it names one at least: strict
+    mode refuses any other, and lenient mode reads the skill with a warning."""
+    skills = _skills()
+    where = _skill(tmp_path, _with_categories(value))
+    with pytest.raises(skills.SkillError, match=r"SKILL\.md") as refused:
+        skills.parse(where)
+    assert said in str(refused.value)
+    for category in skills.AGENT_CATEGORIES:
+        assert category in str(refused.value).split("where it names agent categories: ")[1], category
+    lenient = skills.parse(where, strict=False)
+    assert any(said in warning for warning in lenient.warnings), lenient.warnings
+
+
 def test_a_name_is_what_the_specification_says_one_is():
     skills = _skills()
     for good in ("pdf-processing", "data-analysis", "code-review", "a", "a" * 64, "v2-maps"):
@@ -300,14 +339,16 @@ def test_every_skill_curio_ships_carries_curios_frontmatter():
     skills: their author and their version, what each serves
     (``curio-behaviors``, ``curio-features``, ``curio-refusals``, which
     ``test_skill_listing.py`` and ``test_skill_runs.py`` hold to the code),
-    and the words of a person's message that hand it (``curio-asks``: words
+    the categories of the agents it is for (``curio-categories``), and the
+    words of a person's message that hand it (``curio-asks``: words
     or phrases in lowercase, a comma between each, each once), as strings.
-    ``scenarios`` alone names words: scenario, scenarios, what if and
-    what-if."""
+    ``images`` and ``scenarios`` alone name words: photo, photos, image,
+    images, frame, frames, video and videos; scenario, scenarios, what if
+    and what-if."""
     skills = _skills()
     shipped = skills.shipped_skills()
     assert [skill.name for skill in shipped] == sorted(path.parent.name for path in SKILLS.glob("*/SKILL.md"))
-    assert len(shipped) == 21
+    assert len(shipped) == 26
     asks = {}
     for skill in shipped:
         assert skill.description.startswith("Use this skill when "), skill.name
@@ -319,7 +360,7 @@ def test_every_skill_curio_ships_carries_curios_frontmatter():
             "author": "curio", "version": "1.0.0",
         }, skill.name
         assert set(skill.metadata) - {"author", "version"} <= {
-            "curio-behaviors", "curio-features", "curio-refusals", "curio-asks",
+            "curio-behaviors", "curio-features", "curio-refusals", "curio-asks", "curio-categories",
         }, skill.name
         assert all(value == " ".join(value.split()) and value for value in skill.metadata.values()), skill.name
         assert skill.files == () and skill.warnings == (), skill.name
@@ -329,4 +370,7 @@ def test_every_skill_curio_ships_carries_curios_frontmatter():
             assert all(words) and words == [word.lower() for word in words], (skill.name, words)
             assert len(words) == len(set(words)), (skill.name, words)
             asks[skill.name] = words
-    assert asks == {"scenarios": ["scenario", "scenarios", "what if", "what-if"]}
+    assert asks == {
+        "images": ["photo", "photos", "image", "images", "frame", "frames", "video", "videos"],
+        "scenarios": ["scenario", "scenarios", "what if", "what-if"],
+    }

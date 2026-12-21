@@ -11,6 +11,16 @@ Each test serves with the handler that server really uses, its deadline
 client sees: a silent connection is closed by the server and its file goes,
 while a request whose body comes late, a kept page connection's next request
 and a Socket.IO WebSocket are not cut.
+
+A silent connection's deadline starts when the server starts waiting for its
+request. The server takes one connection at a time and waits for each one's
+thread to start, so a loaded runner can take the last of 20 silent
+connections that came at once so late that their deadlines end more than
+2.0 s after they connected (run 50153727530). The backend's check opens its
+silent connections one after another, each once the server waits for the
+request of the one before, and checks each 2.0 s after it connected. The
+handler notes when it starts waiting on each connection and when it lets it
+go, so the check also sees that none goes before its deadline.
 """
 from __future__ import annotations
 
@@ -26,6 +36,15 @@ from werkzeug.serving import WSGIRequestHandler, make_server
 
 DEADLINE_S = 0.5
 SILENT = 20
+#: How long ``slowed_backend``'s accept loop waits before it starts each
+#: connection's thread, as a loaded runner's scheduling slowed each start in
+#: run 50153727530. Silent connections that come at once are then taken, and
+#: closed, this much later each than the one before. A check that probes
+#: them one after another 2.0 s after they connect, each probe waiting up to
+#: 0.2 s, still sees each close while this is 0.2 s or less: each probe
+#: starts as the close before it comes. Above 0.2 s the closes outrun the
+#: probes, so at 0.3 s such a check fails.
+START_DELAY_S = 0.3
 
 
 def _open_files():
@@ -37,8 +56,28 @@ def _open_files():
 
 
 def _quick(handler):
-    """*handler*, with a deadline a test can wait out."""
-    return type(f"Quick{handler.__name__}", (handler,), {"request_start_timeout": DEADLINE_S})
+    """*handler*, with a deadline a test can wait out. Its class notes, by the
+    client's port, when it last started waiting for a request on a
+    connection, where that request's deadline starts (``waits``), and when it
+    let the connection go (``ends``)."""
+
+    class Quick(handler):
+        request_start_timeout = DEADLINE_S
+        waits = {}
+        ends = {}
+
+        def handle_one_request(self):
+            self.waits[self.client_address[1]] = time.monotonic()
+            super().handle_one_request()
+
+        def handle(self):
+            try:
+                super().handle()
+            finally:
+                self.ends[self.client_address[1]] = time.monotonic()
+
+    Quick.__name__ = Quick.__qualname__ = f"Quick{handler.__name__}"
+    return Quick
 
 
 def _ended_by_server(sock):
@@ -76,16 +115,86 @@ def backend():
     httpd.server_close()
 
 
-def test_the_backend_closes_connections_that_send_no_request(backend):
-    port = backend.server_port
+@pytest.fixture
+def slowed_backend():
+    """The backend on its own request handler, its accept loop waiting
+    START_DELAY_S before it starts each connection's thread, as a loaded
+    runner's scheduling slows each start. ``taken`` holds when it took each
+    connection."""
+    from utk_curio.backend import server as backend_server
+
+    httpd = _serve(backend_server.app, _backend_handler())
+    start = httpd.process_request
+    httpd.taken = []
+
+    def start_late(request, client_address):
+        httpd.taken.append(time.monotonic())
+        time.sleep(START_DELAY_S)
+        start(request, client_address)
+
+    # No connection comes before the test's, so each of them starts late.
+    httpd.process_request = start_late
+    yield httpd
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def _probe_due(checks, still_open, at_most):
+    """Sleeps *at_most* seconds, or less if the first of *checks* falls due
+    sooner, then probes each connection whose check is due. *checks* holds,
+    in the order they connected, when each one's check is due, its client
+    port and its socket; the port of each the server has not closed goes to
+    *still_open*."""
+    if checks:
+        at_most = min(at_most, max(0.0, checks[0][0] - time.monotonic()))
+    time.sleep(at_most)
+    while checks and time.monotonic() >= checks[0][0]:
+        _, client, sock = checks.pop(0)
+        if not _ended_by_server(sock):
+            still_open.append(client)
+
+
+def _silent_connections_are_closed(httpd):
+    """SILENT connections to *httpd* that send nothing, opened one after
+    another, each once its server waits for the request of the one before:
+    the server starts waiting for each one's request and has closed each
+    DEADLINE_S + 1.5 s after it connected, lets none go before the deadline
+    from when it started waiting, and their files go; then it still
+    answers."""
+    port = httpd.server_port
+    handler = httpd.RequestHandlerClass
     before = _open_files()
-    silent = [socket.create_connection(("127.0.0.1", port)) for _ in range(SILENT)]
+    silent, checks, waits, still_open = [], [], {}, []
     try:
-        time.sleep(DEADLINE_S + 1.5)
-        still_open = sum(1 for sock in silent if not _ended_by_server(sock))
-        assert still_open == 0, (
-            f"{still_open} of {SILENT} connections that sent nothing were still open "
+        for number in range(1, SILENT + 1):
+            # Only a wait from here on is this connection's, not an earlier
+            # one's on its port.
+            opening = time.monotonic()
+            sock = socket.create_connection(("127.0.0.1", port))
+            due = time.monotonic() + DEADLINE_S + 1.5
+            silent.append(sock)
+            client = sock.getsockname()[1]
+            while handler.waits.get(client, opening - 1) < opening and time.monotonic() < due:
+                _probe_due(checks, still_open, 0.005)
+            waits[client] = handler.waits.get(client, opening - 1)
+            assert opening <= waits[client] < due, (
+                f"the server had not started waiting for a request on connection {number} of "
+                f"{SILENT}, which sent nothing, {DEADLINE_S + 1.5:.1f}s after it connected"
+            )
+            checks.append((due, client, sock))
+        while checks:
+            _probe_due(checks, still_open, DEADLINE_S + 1.5)
+        assert not still_open, (
+            f"{len(still_open)} of {SILENT} connections that sent nothing were still open "
             f"{DEADLINE_S + 1.5:.1f}s after connecting, past the {DEADLINE_S}s deadline"
+        )
+        # Only the deadline ends a silent connection: none goes sooner.
+        held = {client: handler.ends.get(client, waits[client]) - waits[client] for client in waits}
+        early = [client for client in waits if held[client] < DEADLINE_S]
+        assert not early, (
+            f"{len(early)} of {SILENT} connections that sent nothing were let go before the "
+            f"{DEADLINE_S}s deadline, the soonest {min(held[client] for client in early):.2f}s "
+            f"after the server started waiting for its request"
         )
         # The clients' own sockets are still open here; the server's are gone.
         assert _open_files() <= before + SILENT + 3
@@ -96,6 +205,61 @@ def test_the_backend_closes_connections_that_send_no_request(backend):
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=10) as response:
         assert response.status == 200
         assert response.read() == b"OK"
+
+
+def test_the_backend_closes_connections_that_send_no_request(backend):
+    _silent_connections_are_closed(backend)
+
+
+def test_the_backend_closes_connections_that_send_no_request_when_thread_starts_are_slow(slowed_backend):
+    """The server takes one connection at a time and waits for each one's
+    thread to start, and a connection's deadline starts only when the server
+    starts waiting for its request (``request_deadline.py``). A loaded runner
+    slows every start, so of 20 silent connections that came at once the
+    last were taken late: in run 50153727530 (unit backend-2, 12-17) 2 of
+    them were still open 2.0 s after connecting. Here every thread start
+    waits START_DELAY_S, and each silent connection is still closed 2.0 s
+    after it connected."""
+    _silent_connections_are_closed(slowed_backend)
+    # The slowing took effect: taking the silent connections spanned at least
+    # the waits between them.
+    taken = slowed_backend.taken
+    assert len(taken) >= SILENT
+    assert taken[SILENT - 1] - taken[0] >= (SILENT - 1) * START_DELAY_S
+
+
+def test_the_check_fails_a_server_that_keeps_connections_that_send_no_request():
+    """Werkzeug's own request handler has no deadline: it keeps a silent
+    connection until its client goes, and the check above fails it."""
+    from utk_curio.backend import server as backend_server
+
+    httpd = _serve(backend_server.app, WSGIRequestHandler)
+    kept = f"{SILENT} of {SILENT} connections that sent nothing were still open"
+    try:
+        with pytest.raises(AssertionError, match=kept):
+            _silent_connections_are_closed(httpd)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_the_check_fails_a_server_that_lets_them_go_before_the_deadline():
+    """A server that lets a silent connection go at once, without waiting for
+    its request: the check fails it for letting it go before the deadline."""
+    from utk_curio.backend import server as backend_server
+
+    class LetsGoAtOnce(WSGIRequestHandler):
+        def handle_one_request(self):
+            self.close_connection = True
+
+    httpd = _serve(backend_server.app, LetsGoAtOnce)
+    let_go = rf"\d+ of {SILENT} connections that sent nothing were let go before"
+    try:
+        with pytest.raises(AssertionError, match=let_go):
+            _silent_connections_are_closed(httpd)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def test_a_request_whose_body_comes_after_the_deadline_is_answered():

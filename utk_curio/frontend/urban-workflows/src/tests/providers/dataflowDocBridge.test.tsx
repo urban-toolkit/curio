@@ -135,6 +135,10 @@ const METADATA_SAMPLES: Record<string, [unknown, unknown]> = {
         [{ name: "picked", node: "m", column: "id", ids: [1, 2] }],
         [{ name: "picked", node: "m", column: "id", ids: [3] }],
     ],
+    sharedSelections: [
+        { "*": { field: "id", values: [1, 2], agent: "View Analyst" } },
+        { "*": { field: "id", values: [3], agent: "View Analyst" }, roofs: { field: "id", values: ["r1"] } },
+    ],
 };
 
 function spec() {
@@ -293,6 +297,7 @@ describe("the fields the cases cover are those generateTrill writes", () => {
                 packageTemplateConfig: { description: "d" },
                 dataPool: { insideChart: "MERGE_AND" }, widgets: [{ name: "w", type: "number", default: 1 }],
                 copiedFrom: ["c"], selections: [{ name: "s", node: "n", column: "c", ids: [1] }],
+                sharedSelections: { "*": { field: "c", values: [1] } },
             },
         };
         const trill = TrillGenerator.generateTrill([full], [], "f").dataflow.nodes[0];

@@ -198,8 +198,11 @@ export function useAgentProposals(opts: {
         );
         if (removed.length > 0) dataflowDocRef.current?.noteRemoval(removed);
         // The server put it back in the dataflow's doc; a canvas no doc
-        // binds takes the same mutations here.
-        notifyAgentChangesLanded(result.canvas);
+        // binds takes the same mutations here. The Undo is this tab's, so
+        // the widget values it puts back run here, as a value set here does,
+        // and its mutations say it is the Undo's (`undone`): an agent's
+        // selection taken off names the change as its apply did.
+        notifyAgentChangesLanded(result.canvas, true, true);
         return result;
       });
     },

@@ -436,6 +436,47 @@ class TestTheChildRunsOnItsOwnConfiguration:
         (child,) = execution["delegations"]
         assert child["pins"]["llm"] == {**execution["pins"]["llm"], "source": "caller"}
 
+    def test_the_builders_check_runs_on_the_builders_whatever_is_chosen_for_the_evaluator(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        # A model chosen for the Evaluator answers its chats. The check of the
+        # code a builder writes runs as a helper's, on the builder's own model
+        # and key, as it did on main, where the check was an internal agent's.
+        evaluator = "agent.curio.generated-content-evaluator"
+        _, token = user_and_token
+        pid = _project(client, token)
+        att_id, _ = _setup(client, token, pid, monkeypatch, delegate=f"{evaluator}@1")
+        self._choose(client, token, "agent.curio.node-builder", self._config(client, token, "Builder", "builder-model"))
+        self._choose(client, token, evaluator, self._config(client, token, "Evaluator", "evaluator-model"))
+        script = [
+            _delegate_tail(capability="content.quality.evaluate", inputs='{"intent": "check the summed column"}'),
+            "The code sums the column its goal names.",
+            "The check found nothing wrong.",
+        ]
+        models = []
+
+        def _fake_run(config, messages, **kwargs):
+            from utk_curio.backend.app.agents.application.turns import titles as services_mod
+
+            if messages and messages[0].get("content") == services_mod.title_prompt():
+                return "Title"
+            models.append(config.model)
+            return script[min(len(models), len(script)) - 1]
+
+        monkeypatch.setattr('utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn', _fake_run)
+        response = _run(client, token, pid, att_id)
+        assert response.status_code == 200, response.get_json()
+
+        assert models == ["builder-model", "builder-model", "builder-model"]
+        turns = client.get(
+            f"/api/agents/projects/{pid}/attachments/{att_id}/session", headers=_auth(token)
+        ).get_json()["turns"]
+        execution = next(t["execution"] for t in reversed(turns) if t.get("execution"))
+        (child,) = execution["delegations"]
+        assert (child["coord"], child["capability"]) == (f"{evaluator}@1", "content.quality.evaluate")
+        assert child["pins"]["llm"] == {**execution["pins"]["llm"], "source": "caller"}
+        assert execution["pins"]["llm"]["source"] == "assigned"
+
     def test_a_broken_choice_does_not_start_the_child_and_the_parent_completes(
         self, client, user_and_token, tmp_curio, monkeypatch
     ):
@@ -1503,18 +1544,84 @@ class TestEvaluatorDelegation:
             assert r.outcome == "ok", parent
             assert r.coord == self.EV
 
-    def test_the_internal_evaluator_resolves_without_being_installed(self, client, user_and_token, tmp_curio):
-        # It runs only as a delegate, so it is never installed, and never the
-        # subject of an install proposal.
+    def test_the_check_resolves_without_the_evaluator_being_installed(self, client, user_and_token, tmp_curio):
+        # The Evaluator is a card now, but the builders' check of the code
+        # they generate goes on as it did while it was a helper: it runs
+        # whether or not the dataflow holds it, never an install proposal.
         user, token = user_and_token
         key = _user_dir_key(user)
         pid = _project(client, token)
-        r = delegation.resolve(
-            key, pid, builtin.get_builtin_manifest("agent.curio.node-builder@1"),
-            "content.quality.evaluate",
-        )
-        assert r.outcome == "ok"
-        assert r.coord == self.EV
+        assert builtin.is_internal(self.EV) is False
+        for parent in ("agent.curio.node-builder@1", "agent.curio.dataflow-builder@1"):
+            r = delegation.resolve(
+                key, pid, builtin.get_builtin_manifest(parent), "content.quality.evaluate",
+            )
+            assert r.outcome == "ok", parent
+            assert r.coord == self.EV
+
+    def _checked_on_the_canvas(self, client, token, pid, monkeypatch, *, installed):
+        """A canvas Node Builder hands its code to the Evaluator's check, as
+        a builder's model does; the run's body."""
+        att_id, calls = _setup(client, token, pid, monkeypatch, delegate=self.EV, install_delegate=installed, replies=[
+            _delegate_tail(capability="content.quality.evaluate", inputs='{"intent": "check the summed column"}'),
+            "The code sums the column its goal names.",
+            "The check found nothing wrong.",
+        ])
+        r = _run(client, token, pid, att_id)
+        assert r.status_code == 200, r.get_json()
+        assert len(calls) == 3
+        assert builtin.read_prompt_text(self.EV, "content.quality.evaluate").strip() in calls[1][0]["content"]
+        return att_id, r.get_json()
+
+    def _attachments(self, client, token, pid):
+        return client.get(f"/api/agents/projects/{pid}/attachments", headers=_auth(token)).get_json()["attachments"]
+
+    def test_a_canvas_check_opens_no_chat_and_proposes_no_install(self, client, user_and_token, tmp_curio, monkeypatch):
+        # With the Evaluator in the dataflow and with it taken out, the check
+        # runs as it did on main: no chat of the Evaluator's is made, its
+        # record rides the builder's turn, and nothing asks to install it.
+        user, token = user_and_token
+        for installed in (True, False):
+            pid = _project(client, token)
+            att_id, body = self._checked_on_the_canvas(client, token, pid, monkeypatch, installed=installed)
+            part = next(p for p in body["content"] if p["type"] == "delegation")
+            assert (part["coord"], part["capability"], part["status"]) == (
+                self.EV, "content.quality.evaluate", "ok",
+            ), installed
+            assert part["attachmentId"] is None, installed
+            assert not [p for p in body["content"] if p["type"] == "proposal"], installed
+            assert [c["attachmentId"] for c in self._attachments(client, token, pid)] == [att_id], installed
+
+    def test_a_canvas_check_writes_nothing_into_an_evaluator_chat(self, client, user_and_token, tmp_curio, monkeypatch):
+        # A chat with the Evaluator on the canvas is a person's: the builders'
+        # check is not homed in it.
+        user, token = user_and_token
+        pid = _project(client, token)
+        client.post(f"/api/agents/projects/{pid}/install", json={"coord": self.EV}, headers=_auth(token))
+        chat = client.post(
+            f"/api/agents/projects/{pid}/attachments",
+            json={"coord": self.EV, "target": {"kind": "canvas"}}, headers=_auth(token),
+        ).get_json()
+        att_id, body = self._checked_on_the_canvas(client, token, pid, monkeypatch, installed=True)
+        part = next(p for p in body["content"] if p["type"] == "delegation")
+        assert part["attachmentId"] is None
+        turns = client.get(
+            f"/api/agents/projects/{pid}/attachments/{chat['attachmentId']}/session", headers=_auth(token),
+        ).get_json()["turns"]
+        assert turns == []
+        assert sorted(c["attachmentId"] for c in self._attachments(client, token, pid)) == sorted(
+            [att_id, chat["attachmentId"]])
+
+    def test_adding_a_builder_does_not_add_the_evaluator(self, client, user_and_token, tmp_curio):
+        # The check needs no Evaluator in the dataflow, so adding a builder
+        # from the Agent Catalog adds only the agents it requires.
+        user, token = user_and_token
+        pid = _project(client, token)
+        for builder in ("agent.curio.node-builder@1", "agent.curio.dataflow-builder@1"):
+            added = client.post(f"/api/agents/projects/{pid}/install", json={"coord": builder}, headers=_auth(token))
+            assert added.status_code == 201, added.get_json()
+            assert self.EV not in added.get_json()["agents"], builder
+            assert self.EV not in added.get_json()["required"], builder
 
     def test_a_card_that_is_not_installed_is_still_a_missing_specialist(self, client, user_and_token, tmp_curio):
         user, token = user_and_token

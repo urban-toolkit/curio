@@ -7,6 +7,8 @@ every read (``test_backend_reads_name_their_account.py``) requires:
   folders, which the steps of an example's own dashboard derive in, as that
   account, and a hosted guest's own folder or a cached file as the hosted
   guests' account; a source's file, as the reader's;
+- the read of the picture an agent sees of a file, the account its
+  thumbnail's read names;
 - a source's sample thumbnail, the account that asks, or none for a public
   source;
 - an add's reads of what its files say of themselves, the account it adds
@@ -47,8 +49,9 @@ def _fresh():
 
 
 def _reads_named(monkeypatch, *, details=None) -> list:
-    """The account each read ``media.thumbnail`` or ``collection.probe``
-    names from now on, in order; a thumbnail's read draws a JPEG, and a
+    """The account each read ``media.thumbnail``, ``media.picture`` or
+    ``collection.probe`` names from now on, in order; a thumbnail's read
+    draws a JPEG's first bytes, a picture's a JPEG of 8 pixels by 8, and a
     probe's describes each file with *details*. Any other read is made as
     before."""
     from utk_curio.backend.app import reads
@@ -66,6 +69,10 @@ def _reads_named(monkeypatch, *, details=None) -> list:
             named.append(account)
             Path(into).write_bytes(media.JPEG_START + b"\x00" * 16)
             return {}
+        if kind == "media.picture":
+            named.append(account)
+            Path(into).write_bytes(_a_picture("JPEG"))
+            return {}
         if kind == "collection.probe":
             named.append(account)
             return {"details": [dict(details or {}) for _ in files]}
@@ -75,11 +82,11 @@ def _reads_named(monkeypatch, *, details=None) -> list:
     return named
 
 
-def _a_picture() -> bytes:
+def _a_picture(form="PNG") -> bytes:
     from PIL import Image
 
     made = io.BytesIO()
-    Image.new("RGB", (8, 8), (30, 200, 30)).save(made, "PNG")
+    Image.new("RGB", (8, 8), (30, 200, 30)).save(made, form)
     return made.getvalue()
 
 
@@ -117,6 +124,25 @@ THUMBNAILS = {
 }
 
 
+def _found_where(tmp_path, reader, held):
+    """The file of one of :data:`THUMBNAILS`, as *reader* finds it: a
+    source's file read in place when *held* is None, else a picture at
+    *held* in a media folder."""
+    from utk_curio.backend.app.discovery.application import media
+
+    if held is None:
+        source = tmp_path / "source" / "a.png"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(_a_picture())
+        return media.Located(dataset_id="imported.xabc", row=_row("a.png"), local=source, provider=None)
+    store, names = held
+    _in_media(store, names)
+    return media.Located(
+        dataset_id="imported.xabc", row=_row("a.png"), local=None, provider=None,
+        store=store if store != reader else None, held=(store, names),
+    )
+
+
 @pytest.mark.parametrize("where", sorted(THUMBNAILS))
 def test_a_thumbnail_is_drawn_for_the_account_whose_folder_holds_its_file(app, tmp_path, monkeypatch, where):
     from utk_curio.backend import config
@@ -124,23 +150,30 @@ def test_a_thumbnail_is_drawn_for_the_account_whose_folder_holds_its_file(app, t
 
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
     reader, held, expected = THUMBNAILS[where]
-    if held is None:
-        source = tmp_path / "source" / "a.png"
-        source.parent.mkdir(parents=True)
-        source.write_bytes(_a_picture())
-        found = media.Located(dataset_id="imported.xabc", row=_row("a.png"), local=source, provider=None)
-    else:
-        store, names = held
-        _in_media(store, names)
-        found = media.Located(
-            dataset_id="imported.xabc", row=_row("a.png"), local=None, provider=None,
-            store=store if store != reader else None, held=(store, names),
-        )
+    found = _found_where(tmp_path, reader, held)
     named = _reads_named(monkeypatch)
 
     drawn = media.thumbnail(SimpleNamespace(user_key=reader), found)
 
     assert drawn.read_bytes().startswith(media.JPEG_START)
+    assert named == [expected]
+
+
+@pytest.mark.parametrize("where", sorted(THUMBNAILS))
+def test_an_agents_picture_is_drawn_for_the_account_its_thumbnail_is_drawn_for(app, tmp_path, monkeypatch, where):
+    """The picture an agent sees of a collection's file is drawn by a read
+    made for the account its thumbnail's read is made for."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.discovery.application import media
+
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    reader, held, expected = THUMBNAILS[where]
+    found = _found_where(tmp_path, reader, held)
+    named = _reads_named(monkeypatch)
+
+    drawn = media.picture(SimpleNamespace(user_key=reader), found, max_side=1600, max_bytes=1 << 20)
+
+    assert media.jpeg_size(drawn) == (8, 8)
     assert named == [expected]
 
 

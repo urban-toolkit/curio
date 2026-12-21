@@ -909,7 +909,7 @@ def _layer_of(sandbox, name, *, owner, mode, folder_mode) -> str:
     return _stored_raster(layer)
 
 
-@pytest.mark.parametrize("route", ["/read", "/get", "/raster"])
+@pytest.mark.parametrize("route", ["/read", "/get", "/raster", "/raster-picture"])
 def test_a_read_made_for_hosted_guests_runs_as_their_account(hosted, monkeypatch, route):
     from utk_curio.sandbox.app import app
 
@@ -923,7 +923,9 @@ def test_a_read_made_for_hosted_guests_runs_as_their_account(hosted, monkeypatch
             "kind": "dataset.extent", "files": [{"path": tif}], "options": {"format": "geotiff"},
         }, headers=headers)
     else:
-        resp = client.get(route, query_string={"fileName": _stored_raster(tif)}, headers=headers)
+        # A raster's picture names the most cells and the longest side it draws.
+        bounds = {"maxCells": 100, "maxSide": 100} if route == "/raster-picture" else {}
+        resp = client.get(route, query_string={"fileName": _stored_raster(tif), **bounds}, headers=headers)
     status, body = resp.status_code, resp.get_data()
     resp.close()
 

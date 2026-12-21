@@ -1716,6 +1716,26 @@ def _a_parquet_files_first_rows(folder):
     return inputs, {"limit": 1}
 
 
+def _a_stored_tables_match(folder):
+    """The key values of a stored table's rows a condition holds, as an
+    agent's selection asks for them: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    art_id = save_to_duckdb(_a_table())
+    return [reads.artifact(art_id)], {"field": "a", "where": {"column": "a", "op": ">", "value": 0}}
+
+
+def _a_stored_tables_checks(folder):
+    """What a check of a stored table's values answers, as an agent's
+    ``node.check`` asks for it: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    art_id = save_to_duckdb(_a_table())
+    return [reads.artifact(art_id)], {"checks": [{"check": "range", "column": "a", "min": 0}]}
+
+
 def _a_json_file(folder):
     """A JSON dataset of two rows: the read's inputs and options."""
     from utk_curio.sandbox import reads
@@ -2081,6 +2101,8 @@ READS_THAT_WRITE = [
     pytest.param("geo.geojson", _a_geoparquet_file, "export.geojson", False, id="geo.geojson"),
     pytest.param("geo.geojson", _a_parquet_file, "export.csv", False, id="geo.geojson-a-table"),
     pytest.param("parquet.first_rows", _a_parquet_files_first_rows, "first_rows.json", False, id="parquet.first_rows"),
+    pytest.param("output.match", _a_stored_tables_match, "match.json", False, id="output.match"),
+    pytest.param("output.check", _a_stored_tables_checks, "check.json", False, id="output.check"),
     pytest.param("bundle.zip", _a_layer_group_of_a_table, ".bundle-", False, id="bundle.zip"),
     pytest.param("import.gpkg", _a_geopackage, "layer-*.parquet", True, id="import.gpkg-a-layer"),
     pytest.param("import.gpkg", _a_geopackage, "layers", False, id="import.gpkg-its-layers"),

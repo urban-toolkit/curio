@@ -87,8 +87,9 @@ _ROSTER = {
     "agent.curio.dataset-finder": ("discovery_instruction.md", ["dataset.discover", "dataset.select"]),
     "agent.curio.dataflow-builder": ("orchestration_instruction.md", ["dataflow.orchestrate"]),
     "agent.curio.generated-content-evaluator": (
-        "evaluate_generated_content_prompt.md", ["content.quality.evaluate"],
+        "evaluator_instruction.md", ["content.quality.evaluate"],
     ),
+    "agent.curio.view-analyst": ("view_analyst_instruction.md", ["view.analyze"]),
 }
 
 #: The merged agents: each capability is a mode that runs its own instruction.
@@ -113,8 +114,12 @@ _MODES = {
 #: its chat and runs each absorbed prompt as a mode. The Node Builder writes
 #: node content, recommends packages and writes packages (one prompt for the
 #: three writing capabilities); the Researcher composes notes from search
-#: results and checks a fact.
+#: results and checks a fact; the Evaluator checks the content the builders
+#: generate, its prompt and its scope as they were before it was a card.
 _CARD_MODES = {
+    "agent.curio.generated-content-evaluator": {
+        "content.quality.evaluate": "evaluate_generated_content_prompt.md",
+    },
     "agent.curio.node-builder": {
         "node.content.generate": "new_content_prompt.md",
         "package.recommend": "package_recommendation_instruction.md",
@@ -173,24 +178,29 @@ def _instructions():
 
 #: The catalog cards, pinned by id rather than recomputed from the rule they
 #: follow, which would only restate it. A card acts on the project (P1), has a
-#: capability whose input or reply the runtime treats as structure (P2), or is
-#: the only agent for a canvas target (P3).
+#: capability whose input or reply the runtime treats as structure (P2), is
+#: the only agent for a canvas target (P3), or runs nodes to back what it says
+#: (P4, :data:`_RUNS_NODES`).
 _CARDS = {
     "agent.curio.dataflow-builder", "agent.curio.dataset-finder", "agent.curio.node-builder",
-    "agent.curio.researcher",
+    "agent.curio.researcher", "agent.curio.generated-content-evaluator", "agent.curio.view-analyst",
 }
+
+#: The tools that run a dataflow's nodes for an agent, as a run of its own
+#: that keeps nothing (P4).
+_RUNS_NODES = {"dataflow.try"}
 
 
 class TestRoster:
-    def test_seven_agents(self):
+    def test_eight_agents(self):
         # The 2 agents merged from 8 + the three composites (dev/48, dev/50,
         # dev/52) + the authored evaluator (DEC-055, dev/85/86) + the
-        # Researcher (dev/90). The chat agent, the node researcher and the
-        # notes run in the Researcher; the content builder, the connection
-        # builder and both package agents in the Node Builder.
-        assert len(builtin.list_builtin_manifests()) == 7
+        # Researcher (dev/90) + the View Analyst. The chat agent, the node
+        # researcher and the notes run in the Researcher; the content builder,
+        # the connection builder and both package agents in the Node Builder.
+        assert len(builtin.list_builtin_manifests()) == 8
 
-    def test_the_four_cards_and_the_rest_internal(self):
+    def test_the_six_cards_and_the_rest_internal(self):
         manifests = builtin.list_builtin_manifests()
         cards = {m.agent_id for m in manifests if m.catalog.listed}
         assert cards == _CARDS
@@ -213,7 +223,8 @@ class TestRoster:
                 kind not in {t.kind for o in others for t in o.compatible_targets}
                 for kind in (t.kind for t in m.compatible_targets)
             )
-            assert acts or understood or owns_target, m.agent_id
+            runs_nodes = bool(_RUNS_NODES & {t.id for t in m.tools})
+            assert acts or understood or owns_target or runs_nodes, m.agent_id
 
     def test_no_internal_agent_meets_the_rule(self):
         # Otherwise it would be a card.
@@ -227,6 +238,7 @@ class TestRoster:
                 continue
             assert not mutate & {t.id for t in m.tools}, m.agent_id
             assert not structured & set(m.capability_ids), m.agent_id
+            assert not _RUNS_NODES & {t.id for t in m.tools}, m.agent_id
 
     def test_internal_agents_are_known_by_coordinate(self):
         assert builtin.is_internal("agent.curio.dataflow-planner")
@@ -261,7 +273,7 @@ class TestRoster:
         # The rest run one instruction for everything.
         single = {m.agent_id for m in manifests} - set(_MODES) - set(_CARD_MODES)
         assert single == {"agent.curio.dataset-finder", "agent.curio.dataflow-builder",
-                          "agent.curio.generated-content-evaluator"}
+                          "agent.curio.view-analyst"}
 
     def test_a_card_with_a_mode_keeps_its_own_chat_instruction(self):
         """A card that took another agent over is a card still: its chat runs
@@ -271,6 +283,7 @@ class TestRoster:
         chats = {
             "agent.curio.node-builder": "node_build_instruction.md",
             "agent.curio.researcher": "researcher_instruction.md",
+            "agent.curio.generated-content-evaluator": "evaluator_instruction.md",
         }
         assert set(chats) == set(_CARD_MODES)
         for agent_id, modes in _CARD_MODES.items():
@@ -370,7 +383,7 @@ class TestRoster:
 class TestManifests:
     def test_all_validate(self):
         manifests = builtin.list_builtin_manifests()
-        assert len(manifests) == 7
+        assert len(manifests) == 8
         assert all(isinstance(m, AgentManifest) for m in manifests)
 
     def test_coords_and_capabilities(self):
@@ -612,7 +625,9 @@ class TestNodeBuilderComposite:
 
     def test_review_policy_and_the_shipped_file_is_what_runs(self):
         # The composite declares review-before-apply; every agent that is not
-        # a composite declares no delegatesTo and a report-only runtime. Each
+        # a composite declares no delegatesTo and a report-only runtime, but
+        # the View Analyst, whose changes land at once with Undo, as the
+        # builders' do, and so declares review-before-apply. Each
         # agent runs exactly its shipped file: the manifest the roster serves
         # is that file parsed, and every prompt a run reads is the file its
         # folder holds, rendered, or the page Curio shares (``curio:``).
@@ -640,8 +655,9 @@ class TestNodeBuilderComposite:
         ]
         composites = {"agent.curio.node-builder", "agent.curio.dataset-finder", "agent.curio.dataflow-builder",
                       "agent.curio.researcher"}  # dev/90: asserted in its class
+        lands_its_changes = {"agent.curio.view-analyst"}
         manifests = builtin.list_builtin_manifests()
-        assert len(manifests) == 7
+        assert len(manifests) == 8
         for m in manifests:
             raw = shipped(m.dir_name)
             assert m == parse_agent_manifest(raw), m.agent_id
@@ -656,7 +672,8 @@ class TestNodeBuilderComposite:
             if m.agent_id in composites:
                 continue
             assert "delegatesTo" not in raw, m.agent_id
-            assert raw["runtime"] == {"execution": "foreground", "reviewPolicy": "report-only"}
+            policy = "review-before-apply" if m.agent_id in lands_its_changes else "report-only"
+            assert raw["runtime"] == {"execution": "foreground", "reviewPolicy": policy}, m.agent_id
             # requires stays empty for every migrated agent (dev/50 parity).
             assert all(t["requires"] == [] for t in raw["compatibleTargets"]), m.agent_id
 
@@ -756,7 +773,7 @@ class TestCatalogReadGrants:
         from utk_curio.backend.app.agents.application import skill_runs
 
         cards = [m for m in builtin.list_builtin_manifests() if m.catalog.listed]
-        assert len(cards) == 4
+        assert len(cards) == 6
         assert self._holders("skill.read") == set()
         for m in cards:
             chat = skill_runs.for_chat("4242", "p", m, {"dataflow": {"nodes": []}}, {"kind": "canvas"},
@@ -1118,17 +1135,35 @@ class TestNodeBuilderPackages:
 
 
 class TestGeneratedContentEvaluator:
-    """The DEC-055 authored built-in (dev/85 §4 contract; impl dev/86)."""
+    """The DEC-055 authored built-in (dev/85 §4 contract; impl dev/86), a card
+    since the Evaluator: its chat judges what a node or the dataflow made, and
+    the builders' check of the content they generate stays its mode, which
+    reads the code and runs nothing."""
 
     COORD = "agent.curio.generated-content-evaluator@1"
 
     def test_manifest_surface(self):
         m = builtin.get_builtin_manifest(self.COORD)
         assert m is not None
+        # Its id is kept; it is the Evaluator, the seventh of the roster, a card.
+        assert m.agent_id == "agent.curio.generated-content-evaluator"
+        assert m.name == "Evaluator"
+        assert m.category == "evaluate"
+        assert m.catalog.listed
+        assert [a.agent_id for a in builtin.list_builtin_manifests()].index(m.agent_id) == 6
         assert m.capability_ids == ["content.quality.evaluate"]
         assert [t.kind for t in m.compatible_targets] == ["node", "canvas"]
-        # Read-only evidence tools; no mutate contract anywhere near it.
-        assert [t.id for t in m.tools] == ["node.read", "node.runtime.read", "dataflow.read"]
+        # Read-only evidence tools: what nodes made and the checks it runs on
+        # it, the dashboard and a try of its controls, a picture of a view or
+        # of an image a node made, and a try of other values, which keeps
+        # nothing; no mutate contract anywhere near it.
+        assert [t.id for t in m.tools] == [
+            "node.read", "node.runtime.read", "dataflow.read", "node.output.read", "node.check",
+            "dashboard.read", "dashboard.try", "view.picture", "node.output.picture", "dataflow.try",
+        ]
+        from utk_curio.backend.app.agents.application import tools
+
+        assert all(tools.REGISTRY[t.id].effect == "read" for t in m.tools)
         # Advisory by construction: report-only, delegates-free — the same
         # shape as the migrated manifests (the byte-parity loop covers it).
         assert m.delegates_to == []
@@ -1139,8 +1174,37 @@ class TestGeneratedContentEvaluator:
         assert raw["runtime"] == {"execution": "foreground", "reviewPolicy": "report-only"}
         assert "delegatesTo" not in raw
 
+    def test_its_chat_holds_the_evaluation_skill_and_its_tools(self):
+        m = builtin.get_builtin_manifest(self.COORD)
+        assert "evaluation" in m.skills
+        assert m.prompts["instruction"].skills == ("evaluation",)
+        chat = builtin.read_prompt_text(self.COORD, "instruction")
+        assert "{{" not in chat and chat.startswith("# Evaluator")
+        for tool in ("dataflow.read", "node.read", "node.runtime.read", "node.output.read", "node.check",
+                     "dashboard.read", "dashboard.try", "view.picture", "node.output.picture", "dataflow.try"):
+            assert tool in chat, tool
+        assert "This is advice: I changed nothing and kept nothing." in chat
+        # Its chat is handed the evaluation skill whole, and the report's shape.
+        held = _holds(self.COORD)
+        assert "## Evaluation" in held and "Values tried" in held
+
+    def test_the_builders_check_reads_the_code_and_runs_no_try(self):
+        """The builders' check of the content they generate runs as before:
+        its mode's own prompt on the node's context, handed none of the
+        chat's procedure, and, as every delegated run, no tool: no try."""
+        m = builtin.get_builtin_manifest(self.COORD)
+        mode = m.capability("content.quality.evaluate")
+        assert mode.instruction == "content.quality.evaluate"
+        assert set(mode.reads) == {"nodeContext", "targetContext"}
+        assert m.prompts["content.quality.evaluate"].path == "prompts/evaluate_generated_content_prompt.md"
+        held = _holds(self.COORD, "content.quality.evaluate")
+        assert "## Evaluation" not in held
+        text = builtin.read_prompt_text(self.COORD, "content.quality.evaluate")
+        assert "never run code" in text
+        assert "dataflow.try" not in held and "node.check" not in held
+
     def test_net_new_instruction_carries_the_contract(self):
-        text = builtin.read_prompt_text(self.COORD, "instruction")
+        text = builtin.read_prompt_text(self.COORD, "content.quality.evaluate")
         assert text
         # The dev/85 §4 verdict vocabulary, strictly findings-derived.
         for verdict in ("fits", "fits-with-warnings", "does-not-fit"):

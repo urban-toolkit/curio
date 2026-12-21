@@ -1857,8 +1857,9 @@ class TableNotWritten(OSError):
     refuses it 503, as any write of its own that carries a number
     (``reads.written_now``), and a node's run fails in its words. So is a geo
     table that :func:`_write_geo_parquet` could not write now, its write or
-    open by Arrow failing so, a node's list or dict output whose JSON its run
-    could not write in its own folder (``child.serialize_output``), and any
+    open by Arrow failing so, a node's list or dict output whose JSON, or a
+    raster it returned from outside its run's own folder, its run could not
+    write in that folder (``child.serialize_output``), and any
     output the store could not keep now, its file's write, its row's or their
     commit failing for an error of :data:`NOT_KEPT_NOW`
     (``parsers.ArtifactKeep``): a route that keeps one answers 503 in its
@@ -1866,6 +1867,19 @@ class TableNotWritten(OSError):
 
     def __str__(self):
         return f"This node's output could not be written now: {self.strerror}"
+
+
+class RasterNotWhole(OSError):
+    """A GeoTIFF GDAL left cut short, with no error that names why: one
+    Curio's own code wrote (``geo_open.copy_raster``, ``geo_open.new_geotiff``)
+    or one a node returns (``geo_open.refuse_cut_geotiff``). A node's run
+    fails in its words, as in :class:`TableNotWritten`'s, and nothing of it
+    is stored."""
+
+    def __init__(self):
+        super().__init__(
+            "This node's output could not be written whole: GDAL's write of the raster stopped before its end"
+        )
 
 
 def _write_dataframe_parquet(frame, parquet_path, *, spill_folder, numbers=None):

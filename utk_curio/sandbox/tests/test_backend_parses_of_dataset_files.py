@@ -692,8 +692,12 @@ def test_the_backends_parses_of_files_are_the_listed_ones():
     listed = {function: entry.count for function, entry in ALLOWED.items()}
     reached = {path for path, _unit in way}
 
+    # The pictures an agent sees are drawn by reads; the backend's code of
+    # them, which reads only a JPEG's length, start and header, is reached.
     for module in ("backend/app/datasets/application/preview.py", "sandbox/util/catalog_helpers.py",
-                   "backend/app/common/safe_archive.py", "shipped.py"):
+                   "backend/app/common/safe_archive.py", "shipped.py",
+                   "backend/app/discovery/application/media.py", "backend/app/api/routes.py",
+                   "backend/app/agents/application/cell_files.py"):
         assert module in reached, f"the scan must reach {module}"
     differ = [
         f"{function[0]}:{function[1]} holds {found.get(function, 0)}, listed {listed.get(function, 0)}"

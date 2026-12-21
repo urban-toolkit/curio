@@ -401,12 +401,47 @@
           "type": "integer",
           "minimum": 10001,
           "description": "How many ids the selection held, written in place of `ids` when there are more than a tag takes. A run that reads the tag fails with a message saying so."
+        },
+        "tab": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The tab whose selection wrote the tag, by the tab's id in the dataflow's room. A chart or map drawn again in a tab of another account leaves the tag as it is while the tab it names is in the room. An emptied tag names no tab."
         }
       },
       "oneOf": [
         { "required": ["ids"], "not": { "required": ["count"] } },
         { "required": ["count"], "not": { "required": ["ids"] } }
       ]
+    },
+    "sharedSelection": {
+      "type": "object",
+      "description": "An agent's selection in one view of a node: the values of `field` in the rows the agent picked, which every tab of the dataflow shows in that view over its own rows. Only an agent adds or changes one, a version put back brings back those it held, and a person's Clear takes it off for everyone. Its JSON holds at most 512,000 bytes, and each value once, each number finite, which scripts/validate_trill.py checks.",
+      "required": ["field", "values"],
+      "additionalProperties": false,
+      "properties": {
+        "field": { "type": "string", "minLength": 1, "description": "The field whose values name the view's rows, such as `building_id`." },
+        "values": {
+          "type": "array",
+          "items": { "type": ["string", "number"], "maxLength": 256 },
+          "maxItems": 10000,
+          "description": "The values of `field` the agent picked, each once, in its order: each a text of at most 256 characters or a number."
+        },
+        "layer": { "type": "string", "minLength": 1, "description": "The layer of an Autark view whose rows the values pick." },
+        "agent": { "type": "string", "minLength": 1, "description": "The agent's name, as the view shows it." },
+        "coord": { "type": "string", "minLength": 1, "description": "The agent's catalog id." },
+        "attachmentId": { "type": "string", "minLength": 1, "description": "The attachment of the agent that made the selection." },
+        "changeId": { "type": "string", "minLength": 1, "description": "The agent's change that wrote it." },
+        "at": { "type": "string", "minLength": 1, "description": "When the agent wrote it." },
+        "asker": {
+          "type": "object",
+          "description": "Who asked the agent: their account and the name the view shows.",
+          "additionalProperties": false,
+          "properties": {
+            "account": { "type": "string" },
+            "name": { "type": "string" }
+          }
+        }
+      }
     },
     "nodeMetadata": {
       "type": "object",
@@ -492,6 +527,12 @@
           "type": "array",
           "items": { "$ref": "#/$defs/selectionTag" },
           "description": "The node's selection tags, added in its Widgets tab. Its code places each one as a `[!! selection name !!]` reference, which a run replaces with the tag's `ids`. A new selection in the view writes new ids. Emitted only when the node has selection tags."
+        },
+        "sharedSelections": {
+          "type": "object",
+          "description": "The agents' selections in the node's views, one entry by view: `*` for the node's one view (a Vega-Lite chart, an Autark node of one view), else the `id` of a map or plot of an Autark node of several views. Emitted only when the node has any. A dataflow a person makes, imports, saves as a copy or duplicates starts with none.",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "$ref": "#/$defs/sharedSelection" }
         },
         "dataPool": {
           "type": "object",

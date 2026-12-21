@@ -184,9 +184,9 @@ def _sandbox_nodejs_folder(root: Path) -> Path | None:
     """The folder npm installs the sandbox's Node.js packages in, or None after
     logging why there is none: *root* when it holds Curio's package.json, else
     ``nodejs/`` in Curio's state directory, not a link, with the package.json
-    and package-lock.json the package ships written into it. A shipped
-    package.json that installs a package from a file is refused: npm would
-    look for that file beside it, and the package carries none."""
+    and package-lock.json the package ships written into it, and beside them
+    each file that package.json installs a package from (the vendored autk-db),
+    taken from where the package holds it under *root*."""
     from utk_curio.sandbox.util import node_runtime
 
     folder = node_runtime.nodejs_dir(root)
@@ -207,15 +207,19 @@ def _sandbox_nodejs_folder(root: Path) -> Path | None:
             f"{_WITHOUT_NODE_PACKAGES}."
         )
         return None
-    from_files = node_runtime.file_dependencies(shipped / "package.json")
-    if from_files:
-        named = ", ".join(f"{name} as {spec}" for name, spec in sorted(from_files.items()))
-        log_error(
-            f"[Sandbox] {shipped / 'package.json'} installs {named}, from a file the package does "
-            f"not carry, so npm is not run and {_WITHOUT_NODE_PACKAGES}. Install Curio from its "
-            f"release on PyPI, or start it from a clone."
-        )
+    try:
+        local = node_runtime.local_package_files(shipped / "package.json")
+    except ValueError as exc:
+        log_error(f"[Sandbox] {exc}, so npm is not run and {_WITHOUT_NODE_PACKAGES}.")
         return None
+    for relative in local:
+        if not (root / relative).is_file():
+            log_error(
+                f"[Sandbox] {root / relative}, which Curio's package.json installs a package from, "
+                f"is missing, so npm is not run and {_WITHOUT_NODE_PACKAGES}. Install Curio from "
+                f"its release on PyPI, or start it from a clone."
+            )
+            return None
     links = [path for path in (folder, folder / "node_modules") if path.is_symlink()]
     if links:
         log_error(
@@ -225,11 +229,13 @@ def _sandbox_nodejs_folder(root: Path) -> Path | None:
         return None
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        for name in node_runtime.PACKAGE_FILES:
-            source, target = shipped / name, folder / name
+        copies = [(shipped / name, folder / name) for name in node_runtime.PACKAGE_FILES]
+        copies += [(root / relative, folder / relative) for relative in local]
+        for source, target in copies:
             data = source.read_bytes()
             if target.is_file() and not target.is_symlink() and target.read_bytes() == data:
                 continue
+            _make_folders_inside(folder, target.parent)
             partial = target.parent / f".{target.name}.partial"
             partial.write_bytes(data)
             os.replace(partial, target)
@@ -239,40 +245,67 @@ def _sandbox_nodejs_folder(root: Path) -> Path | None:
             f"not run and {_WITHOUT_NODE_PACKAGES}."
         )
         return None
-    _remove_vendored_autark(folder)
+    _remove_vendored_autark(folder, local)
     return folder.resolve()
 
 
-#: Where a launcher of the days Curio vendored autk-db wrote its tarball in
-#: ``nodejs/`` of Curio's state (about 19 MB), beside the package.json that
-#: installed it from there. Curio's package.json names no file now.
+def _make_folders_inside(folder: Path, inner: Path) -> None:
+    """Make *inner*, a folder under *folder*, and the folders between them;
+    raise OSError for one of those that is a link, which could lead out."""
+    path = folder
+    for part in inner.relative_to(folder).parts:
+        path = path / part
+        if path.is_symlink():
+            raise OSError(f"{path} is a link to {path.resolve()}")
+        path.mkdir(exist_ok=True)
+
+
+#: Where a launcher writes the vendored Autark's tarballs in ``nodejs/`` of
+#: Curio's state (about 19 MB each), beside the package.json that installs
+#: from them. One that package.json no longer names, an older launcher left.
 _VENDORED_AUTARK = Path("utk_curio", "frontend", "urban-workflows", "vendor", "autark")
 
 
-def _remove_vendored_autark(folder: Path) -> None:
-    """Remove the vendored Autark an older launcher left in *folder*, Curio's
-    state copy (``_VENDORED_AUTARK``), and each folder above it that then holds
-    nothing. A link is never followed: one on the way leaves everything as it
-    is, and the vendored folder as a link is removed itself. Never fails a
-    launch."""
+def _remove_vendored_autark(folder: Path, local=()) -> None:
+    """Remove what an older launcher left of the vendored Autark in *folder*,
+    Curio's state copy (``_VENDORED_AUTARK``). When Curio's package.json
+    installs from a file there (*local*, as ``node_runtime.local_package_files``
+    names them), everything else the folder holds goes; when it installs from
+    none, the folder goes, with each folder above it that then holds nothing.
+    A link is never followed: one on the way leaves everything as it is, and
+    the vendored folder as a link is removed itself unless Curio installs
+    from it. Never fails a launch."""
     leftover = folder / _VENDORED_AUTARK
     parts = _VENDORED_AUTARK.parts
     on_the_way = [folder.joinpath(*parts[:depth]) for depth in range(1, len(parts))]
+    named = {folder / relative for relative in local}
     try:
         if any(path.is_symlink() for path in on_the_way) or not (leftover.is_symlink() or leftover.exists()):
             return
-        if leftover.is_dir() and not leftover.is_symlink():
-            shutil.rmtree(leftover)
+        if any(path.parent == leftover for path in named):
+            if leftover.is_symlink():
+                return
+            removed = [path for path in sorted(leftover.iterdir()) if path not in named]
+            for path in removed:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
         else:
-            leftover.unlink()
-        for path in reversed(on_the_way):
-            if any(path.iterdir()):
-                break
-            path.rmdir()
+            removed = [leftover]
+            if leftover.is_dir() and not leftover.is_symlink():
+                shutil.rmtree(leftover)
+            else:
+                leftover.unlink()
+            for path in reversed(on_the_way):
+                if any(path.iterdir()):
+                    break
+                path.rmdir()
     except OSError as exc:
-        log_warning(f"[Sandbox] Could not remove {leftover}, which an older Curio left ({exc}).")
+        log_warning(f"[Sandbox] Could not remove what an older Curio left in {leftover} ({exc}).")
         return
-    log_info(f"[Sandbox] Removed {leftover}, which an older Curio left.", COLOR_SANDBOX, 0)
+    for path in removed:
+        log_info(f"[Sandbox] Removed {path}, which an older Curio left.", COLOR_SANDBOX, 0)
 
 
 def _run_pip(cmd: list[str], failure_label: str) -> None:

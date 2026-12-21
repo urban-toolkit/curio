@@ -322,9 +322,11 @@ Five things here are easy to get wrong:
   updater makes of React Flow's own copy, which React Flow takes from the canvas
   in an effect after each commit. A node the canvas took from the dataflow's doc
   in that commit is dropped, and the canvas then writes its removal into the doc,
-  for every tab. Select a node as a person does: a click on its header strip
-  (`test_canvas_delete_key_e2e.py`), or the node focused and Enter
-  (`_SELECT_ONLY_JS` in `test_agent_queue_e2e.py`).
+  for every tab. Select a node as a person does: a click on its header where
+  it is bare (`select_node`), or the node focused and Enter (`_SELECT_ONLY_JS`
+  in `test_agent_queue_e2e.py`). Never click a node at a fixed offset from its
+  corner: the canvas's own fit of a dataflow it opens can land after a test
+  framed the node, at another zoom, and the offset then falls off the node.
 
 Node-header icons need `activate_header_icon` rather than `click()`: they activate
 on `pointerdown` + `pointerup` and swallow the native click (so press-and-drag
@@ -773,7 +775,7 @@ A run that writes JUnit writes beside it `<stem>.deselected.json`, every e2e tes
 content: the Node Catalog reads `<repo_root>/packages/`, the Data Catalog reads
 `<repo_root>/datasets/` (surfacing as `origin: "hub"`), and the Agent Catalog
 reads the shipped agents in `<repo_root>/agents/`. A fresh test user already
-sees five packages, three datasets and four agents.
+sees five packages, three datasets and six agents.
 
 **Only `test.ui-node@1` may be installed in a test.** It is a test package
 (`packages/test.ui-node@1/`, made with `scripts/new_package.py --with-ui`, its
@@ -795,7 +797,7 @@ Other things that surprise people here:
   fresh project's Node and Data drawers therefore offer `Add to project`, even
   though `.curio/users/*/packages/` persists across runs. Its Agent Catalog
   drawer offers `Remove from project` on every card: each new dataflow starts
-  with the four agents, so a test about adding one first takes it out through
+  with the six agents, so a test about adding one first takes it out through
   the API (`DELETE /api/agents/projects/<id>/<coord>`, or
   `DELETE /api/agents/imports/<coord>` for all projects).
 - `curio.builtin@*` is always treated as installed and offers **no** buttons: it

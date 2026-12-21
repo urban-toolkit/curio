@@ -94,13 +94,31 @@ def test_each_change_tool_says_it_lands_at_once_and_the_user_can_undo_it():
     from utk_curio.backend.app.agents.application import editors
     from utk_curio.backend.app.agents.application import tools
 
-    for tool_id in ("node.content.write", "node.settings.write", "node.create", "dataflow.plan.write"):
+    for tool_id in ("node.content.write", "node.settings.write", "node.create", "dataflow.plan.write", "view.select", "dashboard.write"):
         assert tool_id not in editors.ACCOUNT_INSTALL_TOOLS
         text = tools.tool_text(tool_id)
         for told in (text.description, text.native_description or ""):
             low = told.lower()
             assert "propose" not in low and "review" not in low, (tool_id, told)
         assert "can undo it" in text.description, (tool_id, text.description)
+
+
+def test_a_dashboard_try_is_told_to_give_rows_and_draw_nothing():
+    """``dashboard_tries.try_`` runs the dataflow and gives each pinned
+    tile's rows, as node.output.read gives an output (``_tiles``): it draws
+    no tile, so neither the tool nor the dashboards skill says it reads what
+    a tile shows, which a model took for how a chart would look after the
+    try."""
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.tests._support.prompt_files import prompt_text
+
+    text = tools.tool_text("dashboard.try")
+    for told in (text.description, text.native_description or ""):
+        assert "what each tile shows" not in told, told
+    assert "A try draws nothing" in text.description, text.description
+    skill = prompt_text("dashboards/SKILL.md")
+    assert "what each tile then shows" not in skill and "what the page shows" not in skill, skill
+    assert "a try draws nothing" in skill, skill
 
 
 def test_the_node_builder_names_the_new_nodes_type_when_it_delegates_its_content():
@@ -481,9 +499,9 @@ def test_a_spec_is_kept_as_it_is_and_a_templates_widgets_set_in_a_plan_or_a_node
 _PROPOSES = re.compile(r"\bpropos(?:e|es|ing)\b", re.IGNORECASE)
 #: What a change lands in the dataflow, a word of its tool's id among them:
 #: a note, a node, a plan, its code or content, its settings, a connection,
-#: a scenario.
-_LANDS = re.compile(r"^(?:notes?|nodes?|plans?|content|code|settings?|connections?|edges?|scenarios?)$",
-                    re.IGNORECASE)
+#: a scenario, the dashboard, a selection in a view.
+_LANDS = re.compile(r"^(?:notes?|nodes?|plans?|content|code|settings?|connections?|edges?|scenarios?|dashboards?|"
+                    r"views?|selections?)$", re.IGNORECASE)
 #: What is still proposed: an install, a download, a package or its draft, a
 #: word of each install tool's id among them, and the dataset candidates a
 #: person picks from.
@@ -529,11 +547,11 @@ def _package_skills() -> list[tuple[str, str]]:
 def test_no_agent_is_told_it_proposes_a_change():
     """A change an agent makes lands at once, as its change with its Undo
     (``changes.CHANGE_TOOLS``: a node's content, its settings, a new node, a
-    note among them, a plan, and a scenario's copy), and only an install waits for a person's
+    note among them, a plan, a scenario's copy and the dashboard's tiles), and only an install waits for a person's
     review (``editors.ACCOUNT_INSTALL_TOOLS``), as
     ``test_agent_changes.py::TestEachFamilyLandsAtOnce`` checks. So no text an
     agent reads tells it that it proposes a note, a node, a plan, code,
-    content, a setting or a connection, or to answer instead of proposing:
+    content, a setting, a connection or the dashboard, or to answer instead of proposing:
     only an install, a download, a package draft and dataset candidates are
     proposed. Every page and prompt is held to it, every skill, a package's
     among them, and every template's description and starter."""

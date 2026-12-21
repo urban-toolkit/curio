@@ -345,7 +345,7 @@ class TestGuests:
 #: built-ins whose configuration can be chosen.
 _CARDS = {
     "agent.curio.dataflow-builder", "agent.curio.dataset-finder", "agent.curio.node-builder",
-    "agent.curio.researcher",
+    "agent.curio.researcher", "agent.curio.generated-content-evaluator", "agent.curio.view-analyst",
 }
 
 

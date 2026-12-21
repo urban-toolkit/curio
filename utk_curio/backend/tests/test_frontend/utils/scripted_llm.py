@@ -53,7 +53,7 @@ def script_agent_replies(
     backend_url: str, *replies: str | dict, dataflow: str | None, reset: bool = True,
     by_intent: dict | None = None, native_tools: bool = False,
     structured_output: bool = False, node_ids: tuple = (),
-    attachment: str | None = None,
+    attachment: str | None = None, pictures: bool = False,
 ) -> int:
     """Queue *replies* for the next agent turns of *dataflow*, one per
     provider call.
@@ -71,7 +71,10 @@ def script_agent_replies(
     instead of the fenced syntax (a reset puts it back on the fenced protocol).
     *structured_output* makes it take a reply schema, so a content generation
     run for an Autark node is held to the Autark document's schema: its reply
-    is then scripted as the constrained JSON (``reply_schemas``).
+    is then scripted as the constrained JSON (``reply_schemas``). *pictures*
+    makes it take pictures, so a view.picture call asks a tab of the asker's
+    for one and the request after it carries it (``captured_agent_prompts``
+    names each picture by its bytes' digest).
 
     *by_intent* maps a substring of a delegated call's ``intent`` to its reply,
     for calls whose order the test cannot know (Solve's per-node content).
@@ -89,8 +92,9 @@ def script_agent_replies(
     failure would point anywhere but at the cause.
     """
     payload = {"replies": list(replies), "reset": reset, "byIntent": dict(by_intent or {})}
-    if native_tools or structured_output:
-        payload["chatCapabilities"] = {"tools": native_tools, "structuredOutput": structured_output}
+    if native_tools or structured_output or pictures:
+        payload["chatCapabilities"] = {"tools": native_tools, "structuredOutput": structured_output,
+                                       "pictures": pictures}
     if node_ids:
         payload["nodeIds"] = list(node_ids)
     if attachment:

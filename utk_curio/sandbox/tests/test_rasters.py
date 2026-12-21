@@ -22,6 +22,8 @@ import unittest.mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[3]
 CASES_FILE = REPO / "utk_curio" / "frontend" / "urban-workflows" / "src" / "utils" / "raster" / "rasterWire.cases.json"
 FIXTURE = REPO / "utk_curio" / "backend" / "tests" / "test_frontend" / "data" / "autark_raster_utm16n.tif"
@@ -738,6 +740,470 @@ class ARasterOutputAfterAReopenTest(StoreTestCase):
             "fileName": art_id, "sessionId": "new-sign-in", "savedPath": str(self.dataset / art_id),
         })
         self.assertEqual(response.status_code, 404, why(response))
+
+
+# ---------------------------------------------------------------------------
+# A GeoTIFF cut short as GDAL closes it, with isolation off and in the
+# page's read of a raster
+# ---------------------------------------------------------------------------
+
+def _in_a_process_of_its_own(script, tmp_path, *arguments):
+    """Run *script* in a process of its own, with a store of its own in
+    *tmp_path* (``CURIO_LAUNCH_CWD``, ``CURIO_SHARED_DATA``), from a work
+    folder of its own there, given *arguments*: the JSON its last line
+    prints."""
+    import subprocess
+    import sys
+
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
+    environment = dict(os.environ)
+    environment.update({
+        "CURIO_LAUNCH_CWD": str(tmp_path), "CURIO_SHARED_DATA": str(tmp_path / "data"),
+        "PYTHONPATH": os.pathsep.join(part for part in (str(REPO), os.environ.get("PYTHONPATH", "")) if part),
+    })
+    finished = subprocess.run(
+        [sys.executable, "-c", script, *(str(argument) for argument in arguments)],
+        capture_output=True, text=True, env=environment, cwd=work, timeout=300,
+    )
+    assert finished.returncode == 0, finished.stderr[-4000:]
+    return json.loads(finished.stdout.strip().splitlines()[-1])
+
+
+#: A process of its own that runs node code in process, as the sandbox does
+#: with isolation off (``worker.execute_code``), the code the file its first
+#: argument names: its stdout, stderr and output, and the rows the store
+#: holds after, as JSON.
+_RUN_IN_PROCESS = """
+import json
+import sys
+
+from utk_curio.sandbox.util.db import get_connection, init_db
+
+init_db()
+from utk_curio.sandbox.app.worker import _worker_init, execute_code
+
+_worker_init()
+with open(sys.argv[1], encoding="utf-8") as handle:
+    code = handle.read()
+result = execute_code(code, "", "curio.builtin/python-computation", "", save_dataset=False)
+rows = get_connection().execute("SELECT count(*) FROM artifacts").fetchone()[0]
+print(json.dumps({**result, "rows": rows}))
+"""
+
+
+def test_with_isolation_off_a_geotiff_a_node_returns_cut_short_as_gdal_closes_it_fails_in_words(tmp_path):
+    """With isolation off, a GeoTIFF a node writes itself and returns, whose
+    write stops past the largest file the process may write in what GDAL
+    writes as it closes the file, where GDAL raises nothing, leaving a block
+    past the file's end: the node fails in words, with no traceback, and
+    nothing is stored. Run in a process of its own, whose node code lowers
+    its own file size limit."""
+    from .test_isolation_staging import (
+        _A_GEOTIFF_OF_ITS_OWN_CUT_SHORT, _BLOCKS_PAST_THE_END, _NOT_WHOLE, _blocks_left_past_the_end, _body,
+    )
+
+    code = tmp_path / "code.py"
+    code.write_text(_body(_BLOCKS_PAST_THE_END + _A_GEOTIFF_OF_ITS_OWN_CUT_SHORT), encoding="utf-8")
+
+    outcome = _in_a_process_of_its_own(_RUN_IN_PROCESS, tmp_path, code)
+
+    assert _blocks_left_past_the_end(outcome) > 0, (
+        "GDAL left no block past the end of this cut, which then reads as a sparse GeoTIFF", outcome,
+    )
+    assert (outcome["stderr"], outcome["output"], outcome["rows"]) == (
+        _NOT_WHOLE, {"path": "", "dataType": "str"}, 0,
+    ), outcome
+
+
+#: A process of its own that stores the Autark raster envelope the JSON file
+#: its first argument names (``envelope``), then runs a Python node on it in
+#: process, as the sandbox does with isolation off, twice: first under the
+#: file size limit the file names (``limit``), set as the run starts and put
+#: back once it ends, then with none. Each run's stderr, whether it stored
+#: an output, whether that output is the envelope's cells (``cells``), and
+#: how many files of Autark rasters the shared folder holds after it, as
+#: JSON.
+_AN_AUTARK_RASTER_TWICE = """
+import json
+import os
+import resource
+import sys
+
+from utk_curio.sandbox.util.db import init_db
+
+init_db()
+from utk_curio.sandbox.app.worker import _worker_init, execute_code
+from utk_curio.sandbox.util.parsers import load_from_duckdb, save_to_duckdb
+from utk_curio.sandbox.util.rasters import python_raster_dir
+
+_worker_init()
+with open(sys.argv[1], encoding="utf-8") as handle:
+    given = json.load(handle)
+art_id = save_to_duckdb(given["envelope"], "autark-node")
+runs = []
+for limit in (given["limit"], 0):
+    held = resource.getrlimit(resource.RLIMIT_FSIZE)
+    if limit:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, held[1]))
+    try:
+        result = execute_code(given["code"], art_id, "curio.builtin/python-computation", "dict", save_dataset=False)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, held)
+    path = result["output"]["path"]
+    runs.append({
+        "stderr": result["stderr"],
+        "stored": bool(path),
+        "cells": bool(path) and load_from_duckdb(path) == given["cells"],
+        "files": len([name for name in os.listdir(python_raster_dir()) if "autark-raster-" in name]),
+    })
+print(json.dumps(runs))
+"""
+
+
+def test_with_isolation_off_an_autark_raster_cut_short_in_the_shared_folder_fails_and_the_next_run_writes_it_whole(
+    tmp_path,
+):
+    """With isolation off, an Autark raster handed to a Python node is
+    written into the store's shared folder: one whose write stops past the
+    largest file the process may write in what GDAL writes as it closes the
+    file, where GDAL raises nothing, fails the node in the words a table's
+    write fails it in (``codec.TableNotWritten``), with no traceback, and
+    leaves no file there; the next run, with room, writes it whole and its
+    node reads the raster's own cells. Run in a process of its own, which
+    lowers its file size limit before the first run, as the raster is
+    written before the node's code runs; the node's code puts it back."""
+    import errno
+
+    from utk_curio.sandbox.util import rasters
+
+    from .test_isolation_staging import _LIMIT_PUT_BACK, _a_raster_envelope, _body, _not_written_now
+
+    envelope, cells = _a_raster_envelope()
+    measured = rasters.raster_from_envelope(envelope, tmp_path / "measured")
+    whole = os.path.getsize(measured.name)
+    measured.close()
+    given = tmp_path / "given.json"
+    given.write_text(json.dumps({
+        "envelope": envelope, "cells": cells.tolist(), "limit": whole - 8192,
+        "code": _body(_LIMIT_PUT_BACK + "return input_0.read(1).tolist()\n"),
+    }), encoding="utf-8")
+
+    runs = _in_a_process_of_its_own(_AN_AUTARK_RASTER_TWICE, tmp_path, given)
+
+    assert runs == [
+        {"stderr": _not_written_now(errno.EFBIG), "stored": False, "cells": False, "files": 0},
+        {"stderr": "", "stored": True, "cells": True, "files": 1},
+    ], runs
+
+
+def _a_catalog_geotiff(root):
+    """A Data Catalog GeoTIFF, ``dem.tif`` in the folder of the dataset
+    ``data.test.dem``: one band, 3 cells by 2, LZW-compressed. Its path."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    folder = Path(root) / "datasets" / "data.test.dem@1" / "data"
+    folder.mkdir(parents=True)
+    path = folder / "dem.tif"
+    with rasterio.open(path, "w", driver="GTiff", width=3, height=2, count=1, dtype="float32", crs="EPSG:32632",
+                       transform=from_origin(514000, 5035000, 30, 30), nodata=-9999.0, compress="lzw") as target:
+        target.write(np.array([[[1.5, 2.5, -9999.0], [4.0, 5.0, 6.0]]], dtype="float32"))
+    return path
+
+
+class ARasterReturnedWithIsolationOffTest(StoreTestCase):
+    """With isolation off, the store keeps a raster a node returns by its
+    file's path: a Data Catalog GeoTIFF read in place, and a sparse one."""
+
+    def run_node(self, code, file_path="", **options):
+        from utk_curio.sandbox.app.worker import _worker_init, execute_code
+
+        _worker_init()
+        return execute_code(code, file_path, "curio.builtin/python-computation", "", save_dataset=False, **options)
+
+    def test_a_data_catalog_geotiff_returned_in_place_is_stored_as_it_is_and_left_byte_for_byte(self):
+        """A Data Catalog GeoTIFF a node returns as ``curio_load_data`` reads
+        it, in place, is stored as the file's own path, and the file is left
+        byte for byte as it was."""
+        import hashlib
+
+        from utk_curio.sandbox.util.db import get_connection
+
+        source = _a_catalog_geotiff(self.root)
+        before = hashlib.sha256(source.read_bytes()).hexdigest()
+
+        result = self.run_node('    return curio_load_data("data.test.dem")\n',
+                               dataset_paths={"data.test.dem": str(source)})
+
+        self.assertEqual((result["stderr"], result["output"]["dataType"]), ("", "raster"))
+        [stored] = get_connection().execute(
+            "SELECT value_str FROM artifacts WHERE id = ?", [result["output"]["path"]],
+        ).fetchone()
+        self.assertEqual(os.path.realpath(stored), os.path.realpath(source))
+        self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), before)
+
+    def test_a_sparse_geotiff_a_node_returns_or_hands_on_is_stored_and_reads_as_written(self):
+        """A tiled GeoTIFF written with ``SPARSE_OK=TRUE``, three of its four
+        blocks never written, that a node returns, and that a later node
+        hands on as it got it, is stored each time and reads every cell as
+        it was written, and nodata where nothing was."""
+        import numpy as np
+
+        from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+        from .test_isolation_staging import _blocks_never_written
+
+        expected = np.zeros((1, 512, 512), dtype="float32")
+        expected[:, :256, :256] = 7
+        written = self.run_node(
+            "    import numpy as np\n"
+            "    import rasterio\n"
+            "    from rasterio.transform import from_origin\n"
+            "    from rasterio.windows import Window\n"
+            '    path = curio_output_file("sparse.tif")\n'
+            '    with rasterio.open(path, "w", driver="GTiff", width=512, height=512, count=1, dtype="float32",\n'
+            '                       nodata=0, tiled=True, blockxsize=256, blockysize=256, SPARSE_OK="TRUE",\n'
+            '                       crs="EPSG:32632", transform=from_origin(514000, 5035000, 30, 30)) as target:\n'
+            '        target.write(np.full((1, 256, 256), 7, dtype="float32"), window=Window(0, 0, 256, 256))\n'
+            "    return rasterio.open(path)\n"
+        )
+        self.assertEqual((written["stderr"], written["output"]["dataType"]), ("", "raster"))
+        handed_on = self.run_node("    return input_0\n", written["output"]["path"])
+        self.assertEqual((handed_on["stderr"], handed_on["output"]["dataType"]), ("", "raster"))
+        for result in (written, handed_on):
+            stored = load_from_duckdb(result["output"]["path"])
+            try:
+                self.assertEqual(_blocks_never_written(stored.name), 3)
+                np.testing.assert_array_equal(stored.read(), expected)
+            finally:
+                stored.close()
+
+
+#: A process of its own that makes the page's read of a raster held in
+#: memory, 512 by 512 float32 cells (``reads.run_kind`` of
+#: ``artifact.raster``, as a read's child or the server with isolation off
+#: makes it): first into the folder its first argument names, to measure
+#: the GeoTIFF it writes, then into the folder its second argument names
+#: under a file size limit 8 KiB short of that size, put back after. The
+#: second read's answer and the files left in its folder, as JSON.
+_THE_PAGES_RASTER_CUT_SHORT = """
+import json
+import os
+import resource
+import sys
+
+import numpy as np
+from rasterio.io import MemoryFile
+from rasterio.transform import from_origin
+
+from utk_curio.sandbox import reads
+
+
+def cells():
+    memory = MemoryFile()
+    with memory.open(driver="GTiff", width=512, height=512, count=1, dtype="float32",
+                     crs="EPSG:32632", transform=from_origin(514000, 5035000, 30, 30)) as target:
+        target.write(np.random.default_rng(0).random((1, 512, 512), dtype="float32"))
+    return memory.open()
+
+
+measured, folder = sys.argv[1], sys.argv[2]
+reads.run_kind("artifact.raster", [cells()], {}, measured)
+whole = os.path.getsize(os.path.join(measured, reads.RASTER_FILE))
+limit = resource.getrlimit(resource.RLIMIT_FSIZE)
+resource.setrlimit(resource.RLIMIT_FSIZE, (whole - 8192, limit[1]))
+try:
+    answer = reads.run_kind("artifact.raster", [cells()], {}, folder)
+finally:
+    resource.setrlimit(resource.RLIMIT_FSIZE, limit)
+print(json.dumps({"answer": answer, "left": sorted(os.listdir(folder))}))
+"""
+
+
+def test_the_pages_raster_cut_short_as_gdal_closes_it_is_refused_in_words_and_leaves_no_file(tmp_path):
+    """The page's read of a raster held in memory, whose GeoTIFF's write
+    stops past the largest file the process may write in what GDAL writes
+    as it closes the file, where GDAL raises nothing: the read is refused as
+    one that cannot be made now, 503, in words that say why
+    (``reads.written_now``), and leaves no file. Run in a process of its
+    own, which lowers its own file size limit."""
+    import errno
+
+    measured, folder = tmp_path / "measured", tmp_path / "read"
+    measured.mkdir()
+    folder.mkdir()
+
+    outcome = _in_a_process_of_its_own(_THE_PAGES_RASTER_CUT_SHORT, tmp_path, measured, folder)
+
+    assert outcome == {
+        "answer": {"ok": False, "refused": {
+            "status": 503, "code": "runner-unavailable",
+            "message": f"What this read made could not be written now: {os.strerror(errno.EFBIG)}", "meta": None,
+        }},
+        "left": [],
+    }, outcome
+
+
+# ---------------------------------------------------------------------------
+# A GeoTIFF checked whole where Python has no positioned read or write, as on
+# Windows, where the windows-spill-folders job runs these tests too
+# ---------------------------------------------------------------------------
+
+#: What a node's run says when a GeoTIFF it returns, or one written for it,
+#: was left cut short with no error that says why (``codec.RasterNotWhole``).
+_NOT_WHOLE_WORDS = "This node's output could not be written whole: GDAL's write of the raster stopped before its end"
+
+
+def _as_on_windows(monkeypatch):
+    """Take ``os.pread`` and ``os.pwrite`` out of this process for the test,
+    as Python offers them on Unix alone: on Windows, where neither is there,
+    nothing is taken out."""
+    monkeypatch.delattr(os, "pread", raising=False)
+    monkeypatch.delattr(os, "pwrite", raising=False)
+
+
+def _profile_of_26_cells():
+    """The size, number type, coordinate system and transform of a GeoTIFF
+    of one band, 26 by 26 float32 cells in Milan's UTM zone: 26 wide, its
+    directory holds a byte 26, which a read in text mode takes for the
+    file's end, as Windows reads a file opened without ``O_BINARY``."""
+    from rasterio.transform import from_origin
+
+    return {"width": 26, "height": 26, "count": 1, "dtype": "float32", "crs": "EPSG:32632",
+            "transform": from_origin(514000, 5035000, 30, 30)}
+
+
+def _a_geotiff_of_26_cells(path):
+    """A GeoTIFF at *path* of random cells (:func:`_profile_of_26_cells`),
+    with no description and no tags, so GDAL writes its directory first and
+    its one block last. Its cells."""
+    import numpy as np
+    import rasterio
+
+    cells = np.random.default_rng(26).random((1, 26, 26), dtype="float32")
+    with rasterio.open(path, "w", driver="GTiff", **_profile_of_26_cells()) as target:
+        target.write(cells)
+    return cells
+
+
+def _blocks_past_the_end(path):
+    """How many blocks of the GeoTIFF at *path* end past its file's end, as
+    GDAL's ``TIFF`` items place them."""
+    import rasterio
+
+    size = os.path.getsize(path)
+    with rasterio.open(path) as written:
+        return sum(
+            1 for (row, column), _window in written.block_windows(1)
+            if int(written.get_tag_item(f"BLOCK_OFFSET_{column}_{row}", "TIFF", bidx=1) or 0)
+            + int(written.get_tag_item(f"BLOCK_SIZE_{column}_{row}", "TIFF", bidx=1) or 0) > size
+        )
+
+
+def test_as_on_windows_a_whole_geotiff_a_node_returns_passes_the_stores_check(tmp_path, monkeypatch):
+    """Where Python has no ``os.pread``, as on Windows, a whole GeoTIFF a
+    node returns passes the store's check (``geo_open.refuse_cut_geotiff``),
+    and is whole as Curio's own writes are judged."""
+    import rasterio
+
+    from utk_curio.sandbox.reads import geo_open
+
+    path = tmp_path / "whole.tif"
+    _a_geotiff_of_26_cells(path)
+    _as_on_windows(monkeypatch)
+
+    with rasterio.open(path) as returned:
+        geo_open.refuse_cut_geotiff(returned)
+    assert geo_open.whole_geotiff(str(path)) is True
+
+
+def test_as_on_windows_copy_raster_writes_a_geotiff_whole(tmp_path, monkeypatch):
+    """Where Python has no ``os.pread`` and no ``os.pwrite``, as on Windows,
+    ``geo_open.copy_raster`` writes a raster as a GeoTIFF GDAL compresses,
+    as the page's raster and an export are written, checked whole as the
+    write ends: the file holds the raster's cells."""
+    import numpy as np
+    import rasterio
+
+    from utk_curio.sandbox.reads import geo_open
+
+    source, copied = tmp_path / "source.tif", tmp_path / "copied.tif"
+    cells = _a_geotiff_of_26_cells(source)
+    _as_on_windows(monkeypatch)
+
+    with rasterio.open(source) as dataset:
+        geo_open.copy_raster(dataset, str(copied), driver="GTiff", COMPRESS="DEFLATE")
+
+    with rasterio.open(copied) as written:
+        np.testing.assert_array_equal(written.read(), cells)
+
+
+def test_as_on_windows_new_geotiff_writes_a_geotiff_whole(tmp_path, monkeypatch):
+    """Where Python has no ``os.pread`` and no ``os.pwrite``, as on Windows,
+    ``geo_open.new_geotiff`` writes cells as a new GeoTIFF, its band
+    described, as an Autark raster and a ``bounds=`` read's window are
+    written, checked whole as the write ends: the file holds the cells and
+    the description."""
+    import numpy as np
+    import rasterio
+
+    from utk_curio.sandbox.reads import geo_open
+
+    made = tmp_path / "made.tif"
+    cells = np.random.default_rng(62).random((1, 26, 26), dtype="float32")
+    _as_on_windows(monkeypatch)
+
+    geo_open.new_geotiff(str(made), cells, descriptions=["height_m"], **_profile_of_26_cells())
+
+    with rasterio.open(made) as written:
+        np.testing.assert_array_equal(written.read(), cells)
+        assert written.descriptions == ("height_m",)
+
+
+def test_as_on_windows_a_geotiff_cut_so_its_block_ends_past_the_file_is_refused(tmp_path, monkeypatch):
+    """Where Python has no ``os.pread``, as on Windows, a GeoTIFF a node
+    returns whose file was cut short, its block left ending past the file's
+    end, is refused by the store's check (``geo_open.refuse_cut_geotiff``)
+    in ``codec.RasterNotWhole``'s words."""
+    import rasterio
+
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util import codec
+
+    path = tmp_path / "cut.tif"
+    _a_geotiff_of_26_cells(path)
+    os.truncate(path, os.path.getsize(path) - 1)
+    assert _blocks_past_the_end(path) == 1, "the cut left no block past the file's end"
+    _as_on_windows(monkeypatch)
+
+    with rasterio.open(path) as returned, pytest.raises(codec.RasterNotWhole) as refused:
+        geo_open.refuse_cut_geotiff(returned)
+    assert str(refused.value) == _NOT_WHOLE_WORDS
+
+
+def test_as_on_windows_a_write_left_cut_short_fails_in_words_and_leaves_no_file(tmp_path, monkeypatch):
+    """Where Python has no ``os.pread`` and no ``os.pwrite``, as on Windows,
+    a write Curio checks whole (``geo_open._written_whole``, as
+    ``copy_raster`` and ``new_geotiff`` call it) that leaves its GeoTIFF cut
+    short, its block past the file's end, with no error raised: it fails in
+    ``codec.RasterNotWhole``'s words and leaves no file, which Windows
+    removes only once no descriptor holds it."""
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util import codec
+
+    whole, cut, path = tmp_path / "whole.tif", tmp_path / "cut.tif", tmp_path / "written.tif"
+    _a_geotiff_of_26_cells(whole)
+    left = whole.read_bytes()[:-1]
+    cut.write_bytes(left)
+    assert _blocks_past_the_end(cut) == 1, "the cut left no block past the file's end"
+    _as_on_windows(monkeypatch)
+
+    with pytest.raises(codec.RasterNotWhole) as refused:
+        geo_open._written_whole(str(path), lambda: path.write_bytes(left), made=None, numbers=None)
+
+    assert (str(refused.value), path.exists()) == (_NOT_WHOLE_WORDS, False)
 
 
 if __name__ == "__main__":

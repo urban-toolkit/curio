@@ -44,6 +44,12 @@ FEATURES = [
 ]
 #: The procedures several agents' prompts held, each a skill of its own now.
 PROCEDURES = ["reuse-first", "data-sources", "package-contract", "fact-checking", "research-notes"]
+#: How the Evaluator judges what a dataflow made: its instruction names it.
+JUDGING = ["evaluation"]
+#: The views skills: reading, seeing and selecting in a node's views, one
+#: for each behavior whose templates declare a view, for the agents of the
+#: categories they name.
+VIEWS = ["vega-lite-views", "autark-views"]
 CODE = ["node-functions", "catalogs", "widgets", "selection-chips"]
 VEGA = ["widgets", "selection-chips", "vega-lite-starter", "vega-lite-maps"]
 AUTK = ["widgets", "selection-chips", "autark", "autark-starter"]
@@ -63,6 +69,8 @@ BY_KIND = {
 #: of either is handed these, after the skills of the node it is on.
 NODE_BUILDER_OWN = ["reuse-first", "data-sources"]
 RESEARCHER_OWN = ["reuse-first", "fact-checking", "research-notes"]
+#: What the View Analyst's instruction names.
+VIEW_ANALYST_OWN = ["views"]
 #: What a delegated run reads when it writes or checks a node.
 NODE_CAPABILITIES = ("node.content.generate", "content.quality.evaluate")
 
@@ -119,14 +127,48 @@ LISTING = {
         "chat, handed": [],
         "dataflow.orchestrate": [],
     },
+    # Its chat is handed how to judge; the builders' check of the code they
+    # write is handed the skills of the node it checks, and no more: on a
+    # chart or a map, its views skill too, whose categories name the
+    # Evaluator's.
     "agent.curio.generated-content-evaluator@1": {
-        "content.quality.evaluate": {**{kind: skills for kind, skills in BY_KIND.items()},
-                                     "curio.builtin/data-pool": []},
+        "chat": [*CODE, "autark", "vega-lite-starter", "autark-starter", "vega-lite-maps", "map-edits", "images",
+                 *VIEWS, *JUDGING],
+        "chat, handed": JUDGING,
+        "chat on a node": {
+            **_then(JUDGING),
+            "curio.builtin/vis-vega": [*VEGA, "vega-lite-views", *JUDGING],
+            "curio.builtin/autk-grammar": [*AUTK, "autark-views", *JUDGING],
+            "curio.builtin/data-pool": JUDGING,
+        },
+        "content.quality.evaluate": {
+            **{kind: skills for kind, skills in BY_KIND.items()},
+            "curio.builtin/vis-vega": [*VEGA, "vega-lite-views"],
+            "curio.builtin/autk-grammar": [*AUTK, "autark-views"],
+            "curio.builtin/data-pool": [],
+        },
+    },
+    "agent.curio.view-analyst@1": {
+        "chat": [*VIEW_ANALYST_OWN, "images", "dashboards", "widgets", "selection-chips", "interaction-edges",
+                 "vega-lite-starter", "vega-lite-maps", "autark", *VIEWS],
+        "chat, handed": VIEW_ANALYST_OWN,
+        "chat on a node": {
+            "curio.builtin/data-loading": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
+            "curio.builtin/python-computation": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
+            "curio.builtin/js-computation": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
+            "curio.builtin/vis-vega": ["widgets", "selection-chips", "vega-lite-starter", "vega-lite-maps",
+                                       "vega-lite-views", *VIEW_ANALYST_OWN],
+            "curio.builtin/autk-grammar": ["widgets", "selection-chips", "autark", "autark-views",
+                                           *VIEW_ANALYST_OWN],
+            "curio.builtin/data-pool": ["interaction-edges", *VIEW_ANALYST_OWN],
+        },
+        "view.analyze": ["widgets", "selection-chips", "interaction-edges", "vega-lite-starter", "vega-lite-maps",
+                         "autark", *VIEWS, *VIEW_ANALYST_OWN],
     },
 }
 #: An agent a user imports with no ``skills`` field, on the default preamble:
 #: its chat lists every skill Curio ships but the core three, by name.
-USER_AGENT_CHAT = sorted({*FEATURES, *PROCEDURES})
+USER_AGENT_CHAT = sorted({*FEATURES, *PROCEDURES, *JUDGING, *VIEW_ANALYST_OWN, "images", *VIEWS})
 #: Where each procedure's text was before it became a skill: by agent, the
 #: file of the prompt that held it, and the skills that took its text. Every
 #: run of that prompt is handed them: the chat, for an instruction, and each
@@ -246,7 +288,7 @@ def test_every_skill_reaches_an_agent():
     from utk_curio.backend.app.agents.domain import builtin, skills
 
     shipped = [folder.name for folder in skills.shipped_folders()]
-    assert len(shipped) == 21
+    assert len(shipped) == 26
     preamble = builtin.read_page("default_preamble.md", wanted_by="the test")
     assert sorted(skill_runs.placed_in(preamble, skill_runs.shipped_skills())) == CORE
     for m in builtin.list_builtin_manifests():
@@ -293,12 +335,15 @@ def test_each_agent_names_only_skills_curio_ships_and_each_card_chat_loads_them(
         "agent.curio.researcher@1 research.verify": ["fact-checking"],
         "agent.curio.dataset-finder@1 dataset.discover": ["catalogs"],
     }
-    # The instructions whose text held a procedure name theirs. The Dataflow
-    # Builder's held none: its chat lists the ladder and the data sources,
-    # and loads them when a task needs them.
+    # The instructions whose text held a procedure name theirs, and the
+    # Evaluator's names how it judges. The Dataflow Builder's held none: its
+    # chat lists the ladder and the data sources, and loads them when a task
+    # needs them.
     assert instructions == {
         "agent.curio.node-builder@1": NODE_BUILDER_OWN,
         "agent.curio.researcher@1": RESEARCHER_OWN,
+        "agent.curio.generated-content-evaluator@1": JUDGING,
+        "agent.curio.view-analyst@1": VIEW_ANALYST_OWN,
     }
     for m in builtin.list_builtin_manifests():
         assert "skill.read" not in [tool.id for tool in m.tools], "skill.read is granted by the catalog, not asked for"
@@ -312,8 +357,10 @@ def test_each_skill_names_what_it_serves_by_names_the_code_knows():
     """``curio-behaviors`` names behaviors the templates Curio ships declare;
     ``curio-features`` the features ``skill_runs`` reads of a dataflow. The
     core skills, always in the preamble, the history skill, loaded in chat
-    when needed, and the procedures, handed by name to the runs whose prompts
-    they left, serve nothing."""
+    when needed, the procedures, handed by name to the runs whose prompts
+    they left, how the Evaluator judges, handed by name to its chat, and the
+    views skill, handed by name to every run of the View Analyst, serve
+    nothing."""
     from utk_curio.backend.app.agents.application import skill_runs
     from utk_curio.backend.app.agents.domain import skills
 
@@ -330,7 +377,9 @@ def test_each_skill_names_what_it_serves_by_names_the_code_knows():
         assert set(named_features) <= set(skill_runs.FEATURES), (skill.name, named_features)
         assert len(named_behaviors) == len(set(named_behaviors)), skill.name
         served[skill.name] = (named_behaviors, named_features)
-    assert {name for name, (b, f) in served.items() if not b and not f} == {*CORE, "provenance", *PROCEDURES}
+    assert {name for name, (b, f) in served.items() if not b and not f} == {
+        *CORE, "provenance", *PROCEDURES, *JUDGING, *VIEW_ANALYST_OWN,
+    }
     for name in PROCEDURES:
         assert "curio-refusals" not in skills.parse(skills.skills_dir() / name).metadata, name
     writes_code = ["code", "data-export", "data-summary", "edit-features"]
@@ -339,6 +388,10 @@ def test_each_skill_names_what_it_serves_by_names_the_code_knows():
     assert served["selection-chips"] == ([*writes_code, "vega", "autk-grammar"], [])
     assert served["interaction-edges"] == (["data-pool"], ["interaction-edges"])
     assert served["scenarios"] == ([], ["scenario-boxes"]) and served["dashboards"] == ([], ["pinned-tiles"])
+    # The images skill serves the node that shows a row's image, and a chat
+    # message that asks of one (its curio-asks).
+    assert served["images"] == (["simple-vis"], [])
+    assert served["vega-lite-views"] == (["vega"], []) and served["autark-views"] == (["autk-grammar"], [])
 
 
 def _runs_of(manifest, file: str) -> list[tuple[str, str | None]]:

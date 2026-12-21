@@ -74,8 +74,20 @@ CHOKES = {
 #: saved key or which choke feeds it.
 REASONS = {
     # agents/
+    ('agents/application/askers.py', 'saved_key_values', 'store.resolve(keys_of, [ref.name for ref in store.list(keys_of)], touch=False)'):
+        "values used only to take saved keys out of summaries of what runs read",
+    ('agents/application/dashboard_tries.py', 'try_', 'askers.saved_key_values(keys_of)'):
+        "values used only to take saved keys out of the summaries of what a dashboard's try made",
+    ('agents/application/dataflow_tries.py', 'run', 'agents_askers.saved_key_values(person)'):
+        "values used only to take saved keys out of what a try of other values answers",
     ('agents/application/delegation.py', '_ask_child._ask', 'providers.run_chat_turn( child.config, [system_message, *turns], usage_out=usage_sink, **extra, )'):
         "sent through providers.run_chat_turn, a choke",
+    ('agents/application/node_outputs.py', 'to_read', 'askers.saved_key_values(askers.keys_account(user_key, reader))'):
+        "values used only to take saved keys out of a node output's summary",
+    ('agents/application/output_pictures.py', '_row_file', 'askers.saved_key_values(askers.keys_account(user_key, source.reader))'):
+        "values used only to take saved keys out of the column names node.output.picture's answer names",
+    ('agents/application/output_rows.py', 'read', 'askers.saved_key_values(askers.keys_account(user_key, reader))'):
+        "values used only to take saved keys out of the rows node.output.read answers",
     ('agents/application/skill_lifecycle.py', '_zip_members', 'safe_archive.copy_member(archive, info, dest, budget)'):
         "unpacks a skill zip a person uploads, to read it; no agent or model text",
     ('agents/application/skill_lifecycle.py', '_staged', 'target.write_bytes(data)'):
@@ -100,7 +112,7 @@ REASONS = {
         "values go only to keyed probes by egress.fetch, a choke; outcomes redacted",
     ('agents/application/turns/grounding.py', '_exec_secrets_resolver._resolve', 'default_store().resolve(user_key, names, touch=touch)'):
         "values go to runner.run_through_node or egress.fetch, chokes, or redact a kept text",
-    ('agents/application/turns/grounding.py', '_saved_key_values', 'store.resolve(user_key, [ref.name for ref in store.list(user_key)], touch=False)'):
+    ('agents/application/turns/grounding.py', '_saved_key_values', 'agents_askers.saved_key_values(user_key)'):
         "values used only to take saved keys out of summaries of what runs read",
     ('agents/application/turns/titles.py', '_turn_text', 'agents_providers.run_chat_turn(config, messages, **kwargs)'):
         "sent through providers.run_chat_turn, a choke",
@@ -174,6 +186,8 @@ REASONS = {
         "writes agent and skill folders a person imported or copied from a catalog",
     ('agents/repositories/storage.py', 'write_folder_atomic', 'dest.write_text(content, encoding="utf-8")'):
         "writes agent and skill folders a person imported or copied from a catalog",
+    ('agents/repositories/view_pictures.py', '_write', 'tmp.write_bytes(data)'):
+        "a PNG the asker's tab drew of a chart or a map, as it came, and its record: ids, the asker's name, its size",
     ('agents/routes/attachments.py', 'attach_job_stream', 'Response( stream_with_context(_sse()), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}, )'):
         "replays a job's events, fed only by JobRegistry.publish, a choke",
     ('agents/routes/attachments.py', 'attach_job_stream', 'stream_with_context(_sse())'):
@@ -369,6 +383,8 @@ REASONS = {
         "opens a lock file to lock it, on Windows; writes no text",
     ('common/file_locks.py', 'is_held', 'open(lock_path, "r+b")'):
         "opens a lock file to test it, on Windows; writes no text",
+    ('common/file_locks.py', '_turnstile', 'open(_turnstile_of(lock_path), "ab")'):
+        "opens a lock's turnstile to lock it, made where it is missing; writes no text",
     ('common/file_locks.py', '_interprocess_lock_if_free', 'open(lock_path, "w")'):
         "opens a lock file to lock it where it is free; writes no text",
     ('common/file_locks.py', '_interprocess_lock_if_free', 'open(lock_path, "a+")'):

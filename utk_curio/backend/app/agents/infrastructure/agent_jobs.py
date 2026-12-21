@@ -40,6 +40,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import uuid
+from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
 from utk_curio.backend.app.collaboration import owner_guard
@@ -47,7 +49,10 @@ from utk_curio.backend.app.common.job_registry import Bound, Job, JobRefused, Jo
 
 log = logging.getLogger(__name__)
 
-JOB_KINDS = ("solve-batch", "solve-node")
+#: The kind of an agent's try of other values (``dataflow.try``), which holds
+#: a place among its asker's jobs while it runs (:func:`holding_a_try`).
+TRY = "try"
+JOB_KINDS = ("solve-batch", "solve-node", TRY)
 
 #: Backpressure: concurrent live jobs per user (each drives ≤3 sandbox runs),
 #: in every backend process of a start that runs several. A hosted guest's
@@ -90,18 +95,27 @@ def _bounds(user_key: str) -> tuple[Bound, ...]:
     hosted guest's own are the visitor's (:func:`_hosted_guest_visitor`),
     since every guest shares one account, and every guest's jobs together
     count in :data:`MAX_ACTIVE_GUEST_JOBS`, whose refusal names the guests."""
-    own = Bound(user_key, _REGISTRY.max_active_per_user, _REGISTRY.cap_message)
-    hosted, visitor = _hosted_guest_visitor(user_key)
-    if not hosted:
+    counted, with_the_guests = counted_as(user_key)
+    own = Bound(counted, _REGISTRY.max_active_per_user, _REGISTRY.cap_message)
+    if not with_the_guests:
         return (own,)
-    if visitor:
-        own = Bound(f"{user_key}-{visitor}", own.limit, own.message)
     guests = Bound(
         GUESTS, MAX_ACTIVE_GUEST_JOBS,
-        f"this Curio's guests may run at most {MAX_ACTIVE_GUEST_JOBS} Solves in the background at once; "
-        "wait for one to end",
+        f"this Curio's guests may run at most {MAX_ACTIVE_GUEST_JOBS} Solves and tries in the background at "
+        "once; wait for one to end",
     )
     return own, guests
+
+
+def counted_as(user_key: str) -> tuple[str, bool]:
+    """Whom a job of the account *user_key* counts for, as :func:`_bounds`
+    counts it: its person, a hosted guest's visitor among them, and whether
+    it also counts with every hosted guest's. An agent's try of a dashboard
+    counts so (``runs/viewer.py``, ``Try``)."""
+    hosted, visitor = _hosted_guest_visitor(user_key)
+    if not hosted:
+        return user_key, False
+    return (f"{user_key}-{visitor}" if visitor else user_key), True
 
 
 _REGISTRY = JobRegistry(
@@ -112,7 +126,7 @@ _REGISTRY = JobRegistry(
     max_events=MAX_EVENTS_PER_JOB,
     busy_message="this agent's Solve is already running in the background; wait for it to end",
     cap_message=(
-        f"at most {MAX_ACTIVE_JOBS_PER_USER} of your Solves in the background may run at once; "
+        f"at most {MAX_ACTIVE_JOBS_PER_USER} of your Solves and tries in the background may run at once; "
         "wait for one to end"
     ),
     shared=True,
@@ -586,6 +600,30 @@ def release_job(job: Job) -> None:
     was: no listing, stream or check finds it, and the attachment's earlier
     job is its latest again."""
     _REGISTRY.release(job)
+
+
+@contextmanager
+def holding_a_try(user_key: str, project_id: str, attachment_id: str):
+    """A place among the background jobs of the person *user_key* for an
+    agent's try of other values on the dataflow *project_id*
+    (``dataflow.try``), held while the block runs and given back as it ends,
+    whatever ends it: a try counts as a Solve does (:func:`_bounds`), under
+    a key of its own, so no attachment's job holds it and it holds none.
+    Refused as a job's start is (:class:`JobRefused`): in a process that
+    does not own the dataflow, while a reset of the test rig holds it, and
+    when a bound it counts in is full, the block not run. A reset that
+    takes the try back (:func:`take_back_unstarted`) frees its place at once."""
+    owner_guard.refuse(project_id, what="an agent's try")
+    _refused_while_a_reset_holds()
+    job = _REGISTRY.register(
+        user_key=user_key, project_id=project_id, key=f"{_key(project_id, attachment_id)}#{TRY}",
+        kind=TRY, job_id=f"{TRY}-{uuid.uuid4().hex}",
+    )
+    _refused_once_a_reset_began(job)
+    try:
+        yield job
+    finally:
+        _REGISTRY.release(job)
 
 
 def after_its_end(job: Job, key: str, then: Callable[[], None]) -> bool:

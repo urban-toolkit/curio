@@ -13,6 +13,11 @@
  * Vega's `_vgsid_`: a node reads its own upstream artifact, where those mean
  * nothing.
  *
+ * In a shared dataflow a tag also names the tab whose selection wrote it, by
+ * the tab's id in the dataflow's room (`tab`), so a view drawn again in
+ * another person's tab leaves it (`useSelectionTags`). An emptied tag names
+ * no tab.
+ *
  * Kept in sync with `normalize_selections` and `SELECTION_ID_CAP` in
  * `utk_curio/backend/app/execution/code_references.py`.
  */
@@ -51,6 +56,12 @@ export interface SelectionTag {
   ids?: SelectionId[];
   /** In place of `ids`, when the selection holds more than SELECTION_ID_CAP. */
   count?: number;
+  /**
+   * The tab whose selection wrote it, by the tab's id in the dataflow's room
+   * (its presence's client id); none for a tag no tab's selection wrote, and
+   * for an emptied one.
+   */
+  tab?: number;
 }
 
 /** What a selection holds for one tag: its ids, or how many there were. */
@@ -59,11 +70,23 @@ export type SelectionState = { ids: SelectionId[] } | { count: number };
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0;
 
+/** What marks the selection a chart drawn again tells the flow it put back
+ * from its tags (#884, `hook/useVega`): no new selection of a person's. */
+export const DRAWN_AGAIN = "drawnAgain";
+
+/** Whether the newest select of *details* (the one at priority 1) is what a
+ * chart drawn again put back from its tags. */
+export function isDrawnAgainReport(details: unknown): boolean {
+  if (!details || typeof details !== "object") return false;
+  const newest = Object.values(details as Record<string, any>).find((select) => select?.priority === 1);
+  return newest?.[DRAWN_AGAIN] === true;
+}
+
 /**
  * The well-formed tags in *raw* (a spec's `metadata.selections`), one per
- * name. A tag holds a list of ids, or a count in their place, and names the
- * view of its node it reads when it reads one. Kept in sync with
- * `normalize_selections` in `code_references.py`.
+ * name. A tag holds a list of ids, or a count in their place, names the view
+ * of its node it reads when it reads one, and the tab that wrote it when one
+ * did. Kept in sync with `normalize_selections` in `code_references.py`.
  */
 export function normalizeSelections(raw: unknown): SelectionTag[] {
   if (!Array.isArray(raw)) return [];
@@ -85,6 +108,7 @@ export function normalizeSelections(raw: unknown): SelectionTag[] {
     if (Array.isArray(e.ids)) tag.ids = [...(e.ids as SelectionId[])];
     else if (isCount(e.count)) tag.count = e.count;
     else continue;
+    if (isCount(e.tab)) tag.tab = e.tab;
     seen.add(name);
     out.push(tag);
   }
@@ -110,7 +134,8 @@ export function overCapText(size: number): string {
   );
 }
 
-const isId = (value: unknown): value is SelectionId =>
+/** Whether *value* can be a row's id: a text, or a finite number. */
+export const isId = (value: unknown): value is SelectionId =>
   typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
 
 /**
@@ -191,10 +216,20 @@ export function rowsHeldBy(tags: readonly SelectionTag[], rows: SelectionRows): 
   return picked;
 }
 
-/** *tag* holding *state* in place of what it held. */
+/** *tag* holding *state* in place of what it held. Emptied, it names no tab. */
 export function withState(tag: SelectionTag, state: SelectionState): SelectionTag {
   const { ids: _ids, count: _count, ...rest } = tag;
-  return "ids" in state ? { ...rest, ids: state.ids } : { ...rest, count: state.count };
+  if (!("ids" in state)) return { ...rest, count: state.count };
+  if (state.ids.length > 0) return { ...rest, ids: state.ids };
+  const { tab: _tab, ...unnamed } = rest;
+  return { ...unnamed, ids: state.ids };
+}
+
+/** *tag* as the tab *tab* wrote it: naming that tab, or none when the tab has
+ * no id in a room, and none when the tag is empty. */
+export function writtenBy(tag: SelectionTag, tab: number | null): SelectionTag {
+  const { tab: _tab, ...rest } = tag;
+  return tab === null || (Array.isArray(tag.ids) && tag.ids.length === 0) ? rest : { ...rest, tab };
 }
 
 /** Whether two tags hold the same ids (or the same count in their place). */

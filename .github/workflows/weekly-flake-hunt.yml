@@ -54,15 +54,30 @@ jobs:
       # A Full stack build job on this runner can leave root-owned files in the
       # workspace, which the checkout cannot remove, and a job's sparse checkout
       # stays in the workspace's .git/config for the next job's checkout. As the
-      # stacks' reclaim step in docker-compose.yml, this hands the files back
-      # and forgets the sparse checkout. The checkout itself is whole: a sparse
-      # one here, on 11-07, cut every later job on arcade-cpu-05 back to this
-      # one script.
+      # stacks' reclaim step in docker-compose.yml, and with its own lines, this
+      # hands the files back, in a throwaway container of the CI image the job
+      # that left them left too, never pulled, and forgets the sparse checkout.
+      # The checkout itself is whole: a sparse one here, on 11-07, cut every
+      # later job on arcade-cpu-05 back to this one script.
       - name: 🧹 Reclaim root-owned files, forget a sparse checkout
         working-directory: ${{ github.workspace }}
         shell: bash
         run: |
-          docker run --rm -v "$PWD:/w" -w /w alpine chown -R "$(id -u):$(id -g)" /w 2>/dev/null || true
+          echo "handing root-owned files back to the runner user"
+          foreign() { find . \( ! -user "$(id -u)" -o ! -group "$(id -g)" \) -print -quit 2>/dev/null || true; }
+          image=$(docker image ls --format '{{.Repository}}:{{.Tag}}' \
+            | grep -E "^(curio-ci(-[a-z-]+)?-curio|ghcr\.io/${GITHUB_REPOSITORY,,}-ci):" | head -n 1 || true)
+          left=$(foreign)
+          if [ -n "$left" ] && [ -n "$image" ]; then
+            echo "with $image, which the job that left them left too"
+            docker run --rm --pull=never -v "$PWD:/w" -w /w "$image" chown -R "$(id -u):$(id -g)" /w 2>/dev/null || true
+            left=$(foreign)
+          fi
+          if [ -n "$left" ]; then
+            echo "::warning::$left is not the runner user's, and no CI image here handed it back"
+          else
+            echo "every file here is the runner user's"
+          fi
           if [ -d .git ]; then
             git config --local --unset-all core.sparseCheckout || true
             git config --local --unset-all core.sparseCheckoutCone || true

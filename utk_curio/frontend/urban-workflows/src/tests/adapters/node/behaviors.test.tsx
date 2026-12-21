@@ -1400,13 +1400,19 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         // no geometry between them, which the map is not handed.
         const cropped = (handed: any[]) => [handed[2], { ...handed[1], geometry: null }, handed[1]];
         const reversed = (handed: any[]) => [...handed].reverse();
-        /** A grammar that exports each table as *exportOf* says; its map's layer of *picking* is the one that picks. */
+        /**
+         * A grammar that exports each table as *exportOf* says; its map's layer
+         * of *picking* is the one that picks. Each layer its map drew is listed
+         * with what the run handed autk-map for it, as autk-grammar 5.7.3's
+         * `mapLayers` lists it: the export's features with a geometry.
+         */
         const exporting = (
           exportOf: Record<string, (handed: any[]) => any[]>,
           picking: string,
           listeners: Record<string, (event: any) => void> = {},
         ) => () => {
           const layers: Record<string, any> = {};
+          const handed: Record<string, any> = {};
           const map = {
             layerManager: { get layers() { return Object.values(layers); } },
             get activeClickLayer() { return layers[picking] ?? null; },
@@ -1414,6 +1420,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
           const grammar: any = {
             data: {},
             mapLayer: (table: string) => (layers[table] ? { map, layerId: table } : undefined),
+            mapLayers: (table: string) => (layers[table] ? [{ map, layerId: table, collection: handed[table] }] : []),
             highlightOnMap: jest.fn(), clearHighlightOnMap: jest.fn(),
             interactions: {
               on: (event: string, listener: (event: any) => void) => {
@@ -1426,6 +1433,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
               for (const source of spec.data) {
                 const exported = (exportOf[source.outputTableName] ?? ((handed: any[]) => handed))(source.geojsonObject.features);
                 grammar.data[source.outputTableName] = Promise.resolve({ type: 'FeatureCollection', features: exported });
+                handed[source.outputTableName] = { type: 'FeatureCollection', features: exported.filter((f: any) => f.geometry != null) };
                 layers[source.outputTableName] = {
                   layerInfo: { id: source.outputTableName },
                   components: exported.filter((f: any) => f.geometry != null).map((_: any, i: number) => ({ featureIndex: i })),
@@ -1504,23 +1512,22 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
           ));
         });
 
-        test('guard: a pick read back once the map was drawn again is not sent', async () => {
+        // A pick reads the features the map was handed, which the node keeps
+        // as the draw ends, and not the database the draw went on, which
+        // ends with it (adapters/node/autkDbClose).
+        test('a pick names its row with no read of the export, which the ended draw no longer gives', async () => {
           const listeners: Record<string, (event: any) => void> = {};
-          let release = () => {};
           const held = exporting({ input_0: cropped }, 'input_0', listeners);
-          grammarMock().AutkGrammar
-            .mockImplementationOnce(() => {
-              // Its export of input_0 comes only once released.
-              const grammar = held();
-              const run = grammar.run;
-              grammar.run = jest.fn(async (spec: any) => {
-                await run(spec);
-                const exported = grammar.data.input_0;
-                grammar.data = { input_0: new Promise((resolve) => { release = () => resolve(exported); }) };
-              });
-              return grammar;
-            })
-            .mockImplementationOnce(exporting({ input_0: cropped }, 'input_0'));
+          grammarMock().AutkGrammar.mockImplementationOnce(() => {
+            // Its export of input_0 never comes once the run has ended.
+            const grammar = held();
+            const run = grammar.run;
+            grammar.run = jest.fn(async (spec: any) => {
+              await run(spec);
+              grammar.data = { input_0: new Promise(() => {}) };
+            });
+            return grammar;
+          });
           const interactionsCallback = jest.fn();
           const base = makeMockData({ nodeId: 'map-1', outputCallback: jest.fn(), interactionsCallback, input: INPUT } as any);
           const state = makeMockNodeState();
@@ -1528,13 +1535,9 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
           await act(async () => { await result.current.applyGrammar!(MAP); });
 
           await act(async () => { listeners['map:picking']({ selection: [0], layerId: 'input_0' }); });
-          await act(async () => { await result.current.applyGrammar!(MAP); });
-          await act(async () => {
-            release();
-            await new Promise((resolve) => setTimeout(resolve, 0));
-          });
-          const picks = interactionsCallback.mock.calls.filter(([sent]) => sent?.autk_selection?.type === 'POINT');
-          expect(picks).toEqual([]);
+          await waitFor(() => expect(interactionsCallback).toHaveBeenLastCalledWith(
+            { autk_selection: expect.objectContaining({ type: 'POINT', data: [2], layerRef: 'input_0' }) }, 'map-1',
+          ));
         });
       });
 
@@ -1644,13 +1647,26 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         const result = await callBehavior(useAutkGrammarBehavior, base as any);
         const latest = JSON.stringify({ map: { layerRefs: [{ dataRef: 'input_0', opacity: 0.5 }] } });
         const before = grammarMock().AutkGrammar.mock.results.length;
+        // The first run draws until the test has asked again.
+        let release = () => {};
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        const firstDraw = jest.fn(() => held);
+        grammarMock().AutkGrammar.mockImplementationOnce(() => ({ run: firstDraw, data: {} }));
 
-        await act(async () => {
-          const first = result.current.applyGrammar!(MAP);
-          await result.current.applyGrammar!(MAP);
-          await result.current.applyGrammar!(latest);
-          await first;
-        });
+        let first: Promise<void> = Promise.resolve();
+        try {
+          await act(async () => { first = result.current.applyGrammar!(MAP); });
+          // Asked again only once the first run has made its grammar and
+          // draws: a run asked for before then replaces it (supersede).
+          await waitFor(() => expect(firstDraw).toHaveBeenCalled());
+          await act(async () => {
+            await result.current.applyGrammar!(MAP);
+            await result.current.applyGrammar!(latest);
+          });
+        } finally {
+          release();
+          await act(async () => { await first; });
+        }
 
         const runs = grammarMock().AutkGrammar.mock.results.slice(before).map((r: any) => r.value.run.mock.calls[0]?.[0]);
         // Two runs, one after the other: the one under way, then the latest ask.

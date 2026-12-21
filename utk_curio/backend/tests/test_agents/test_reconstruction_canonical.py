@@ -426,7 +426,7 @@ class TestTheShippedCorpus:
         paths = example_paths()
         curated = [p for p in paths if p.parent.name == "examples"]
         legacy = [p for p in paths if p.parent.name == "dataflows"]
-        assert len(curated) == 39, [p.name for p in curated]
+        assert len(curated) == 40, [p.name for p in curated]
         assert len(legacy) == 31, [p.name for p in legacy]
 
     @pytest.mark.parametrize("path", example_paths(), ids=lambda p: p.stem)
@@ -456,7 +456,8 @@ class TestTheShippedCorpus:
     def test_the_examples_that_need_interaction_edges_are_exactly_these(self):
         """The examples whose graphs carry an interaction edge: views linked
         to each other or to a pool (31's player to its swimlane and its map,
-        and 33's blocks' player to its map, among them), and Map Editor nodes linked to the Autark maps they feed
+        33's blocks' player to its map, and 40's chart to its map, among them),
+        and Map Editor nodes linked to the Autark maps they feed
         and edit on (06's, chicago-loop-shadow-towers' and
         lower-manhattan-park-shade's levers among them)."""
         with_interaction = set()
@@ -473,6 +474,7 @@ class TestTheShippedCorpus:
             "17-autark-geodataframe-maps",
             "31-sideseeing-objects-along-a-walk",
             "33-sideseeing-frames-segments-blocks",
+            "40-loop-tallest-buildings-linked-views",
             "chicago-loop-layers",
             "chicago-loop-shadow-towers",
             "crown-heights-1550-bedford-shadow",

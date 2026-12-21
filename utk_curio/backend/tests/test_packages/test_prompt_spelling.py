@@ -68,7 +68,7 @@ def test_no_prompt_repeats_a_shipped_misspelling():
     # preamble and the rules they include, the scan passes vacuously.
     assert {"default_preamble.md", "rules/plan-rules.md"} <= set(names), f"no pages in {BASE}"
     # And without each shipped agent's own prompts it would miss most of them.
-    assert len(AGENT_PROMPTS) == 7 and all(list(folder.glob("*.md")) for folder in AGENT_PROMPTS), AGENT_PROMPTS
+    assert len(AGENT_PROMPTS) == 8 and all(list(folder.glob("*.md")) for folder in AGENT_PROMPTS), AGENT_PROMPTS
     # And without the skills, what the agents know of each feature and the
     # procedures their prompts shared.
     assert {path.parent.name for path in SKILL_FILES} >= {"nodes", "reuse-first", "fact-checking"}, SKILL_FILES

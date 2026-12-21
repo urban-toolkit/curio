@@ -8,7 +8,7 @@ is the `ref` of each entry of `nodes`, and `widgets[]` an entry of `widgets`). T
 
 ## dataflow.read
 
-Read the dataflow as it is now, structure-first: every node (id, type, title, goal, content length, widgets, selection tags, what a Data Pool or a Simple View is set to when it is not its default, and "pinned": true for a tile of the dataflow's dashboard) and ALL edges, plus each node's last runtime status and the dataflow's scenarios, each with its scenario set, its scenario-specific nodes, its shared context and its shared outcomes. A scenario the user dragged in from another project names its source: that project's and that scenario's names, or the status "project-gone" or "scenario-gone" when that project, or that scenario in it, no longer exists. Node content is elided: use node.read for one node's content, or params {"include": ["content"]} for the full spec (large).
+Read the dataflow as it is now, structure-first: every node (id, type, title, goal, content length, widgets, selection tags, agentSelections with each view's field and count but never its values, what a Data Pool or a Simple View is set to when it is not its default, and "pinned": true for a tile of the dataflow's dashboard) and ALL edges, plus each node's last runtime status and the dataflow's scenarios, each with its scenario set, its scenario-specific nodes, its shared context and its shared outcomes. A scenario the user dragged in from another project names its source: that project's and that scenario's names, or the status "project-gone" or "scenario-gone" when that project, or that scenario in it, no longer exists. Node content is elided: use node.read for one node's content, or params {"include": ["content"]} for the full spec (large).
 
 ### Parameters
 
@@ -36,7 +36,7 @@ Read one node's LAST execution outcome: status, error traceback tail, stdout tai
 
 ## node.read
 
-Read one node whole, its code included, from the dataflow as it is now. Params: {"nodeId": "..."} (defaults to the node this agent is attached to).
+Read one node whole, its code included, from the dataflow as it is now, an agent's selection in one of its views given as agentSelections: its view, field and count, never its values. Params: {"nodeId": "..."} (defaults to the node this agent is attached to).
 
 ## node.history.read
 
@@ -235,6 +235,106 @@ Propose ONE built node package as a reviewed draft, from the typed build request
 - nodes.title: The node's title.
 - nodes.content: The node's content.
 - justification: The closest existing templates, and why each is inadequate. Needed when the draft adds a template.
+
+## dashboard.read
+
+Read the dataflow's dashboard as it is now: the page anyone with its link opens, where each pinned node is a tile. Params: none. Returns the tiles in the dataflow's order, each with its nodeId, title and kind; its controls, the widgets the tile shows, each with its value and viewersChange, whether a visitor may change it on the page; its place (x, y) and size (width, height), each "automatic" where the page lays the tile out; drawsFrom, the nodes whose outputs it draws, each "saved" with the dataflow, "computed on the server" or "computed in the browser" as the page opens; and cannotCarry, why the page is refused while the tile is pinned, when it is. No tiles means no node is pinned. Never guess what a tile shows beyond what this returns.
+
+## dashboard.write
+
+Change the dataflow's dashboard as the pin in a node's header and the dashboard's Save layout do: pin nodes, each a tile of the page, unpin them, and place and size tiles. Params: {"pin": ["<node id>", ...], "unpin": ["<node id>", ...], "place": [{"node": "<node id>", "x": <number>, "y": <number>, "width": <number>, "height": <number>}, ...]}, each optional, at least one given. A tile with no place or size is laid out by the page, 880 wide and 560 high, and the page scales every tile to fit the window. An unpinned node keeps its place for when it is pinned again. Only the dataflow's owner places and sizes tiles: when someone else asks, pin or unpin what they ask and leave place out. A node whose spec loads its own data cannot be a tile. The change lands at once, for everyone in the dataflow, and the user can undo it from the chat.
+
+### Parameters
+
+- pin: The ids of the nodes to pin, each a tile from then on.
+- unpin: The ids of the nodes to unpin, which leave the dashboard.
+- place: Each tile's place and size, one item per tile: node, its node's id; x and y, its top left corner; width and height; each pair given whole, as dashboard.read gives them. A node placed is pinned already or pinned in the same call.
+
+## dashboard.try
+
+Try the dashboard's controls as a visitor of its page does: run the dataflow with control values you pick, then read the rows each tile draws from. Params: {"values": {"<node id>": {"<widget name>": <value>}}}. Returns the tiles, each with its nodeId, title and drawsFrom: each node whose output the tile draws, with what the run made, as node.output.read gives it, or its status: "unchanged", which the values do not reach, so it shows its saved output; "computed in the browser", which only the page runs, the tile named in needTheBrowser; "failed", with its error; or "skipped", with why. A try draws nothing, so tell what its rows hold and never guess how a tile would look, such as a chart's axes or a map's zoom. A try changes nothing and keeps nothing: not the controls' values, not the dataflow. It runs as a visitor's run does, with no API key, so a node that reads one fails and says so. Each person has a few tries a minute.
+
+### Parameters
+
+- values: The values to try, {"<node id>": {"<widget name>": <value>}}: each a control dashboard.read lists with viewersChange true, and a value its kind takes, as JSON.
+
+## node.output.read
+
+Read what one node made, as the canvas of the person you work for shows it: their own last result, else the dataflow's saved output. A chart's or a map's output is the data it was given; read its spec with node.read. Params: {"nodeId": "..."} (defaults to the node this agent is attached to). Returns source ("own" for their own last run, "saved" for the dataflow's saved output) and output: its kind, its columns and their types (at most 60), its row count, its coordinate system and its first rows, with saved keys taken out. A node only a browser runs, such as a map that loads its own data, reports status "browser-only"; a node with no output yet, "no-output"; an output whose first rows are too large to read, "too-large". For rows by a condition, add one of "where": {"column": "...", "op": ">", "value": <value>} (op one of =, !=, <, <=, >, >=, in), "top": {"column": "...", "n": <n>, "order": "largest"}, "values": [<value>, ...] with "column", or "selected": true, the rows an agent selected in the node's view; add "part": <n> for one of the inputs a node of several hands on, as a chart or a pool does. Returns count, how many rows match, and rows, at most 50, each its position in the output (row) and its cells, long ones cut; notShown lists the positions of those left out; tie, when a top's cut falls in a tie: the value there (at), how many rows past the cut hold it too (count) and the first of their positions. Never guess what an output holds beyond what this returns.
+
+### Native
+
+Read what one node made, as the canvas of the person you work for shows it: their own last result, else the dataflow's saved output; a chart's or a map's output is the data it was given. Returns source ("own" or "saved") and output: its kind, its columns and their types, its row count, its coordinate system and its first rows, saved keys taken out; or status "browser-only", "no-output" or "too-large". Give one of where, top, values or selected for rows by a condition: count, how many rows match, and rows, at most 50, each its position in the output (row) and its cells, long ones cut; notShown lists the positions of those left out; tie, when a top's cut falls in a tie: the value there (at), how many rows past the cut hold it too (count) and the first of their positions. Never guess what an output holds beyond what this returns.
+
+### Parameters
+
+- where: One condition on a column of the output: column, op and value; for in, a list of values.
+- top: The n rows with the largest or the smallest values of a column: column, n and order.
+- values: Values to find in one column, each as JSON, as the column holds them.
+- column: The column values are found in. On a view, its key field when left out.
+- selected: true reads the rows an agent selected in the node's view, which node.read counts.
+- view: The Autark view whose selection selected reads, by its id, for a node of several views.
+- part: One of the inputs a node of several hands on, as a chart or a pool does, from 0, in their order. A list, a tuple or a dict a node returned is one output.
+
+## node.output.picture
+
+See one image a node made: a photo, a video's frame or a recording's spectrogram that a row of its output names, or a raster the node returned, drawn on the server at most 1,600 pixels on a side; its picture comes with the result. The output is the one node.output.read reads. Params: {"nodeId": "...", "row": <position>} (nodeId defaults to the node this agent is attached to), row being the position node.output.read gives each row, from 0. Add "column" when the row names more than one file, "index" for an item of a cell that holds a list, "at": <seconds> for a video's frame shown at that time (else the frame its poster shows), "part" for one of the inputs a node of several hands on; a raster takes none of them but part. Only a collection's media link names a file, and a file not cached on this machine is not fetched. At most {{pictures.per_turn}} pictures a turn, with view.picture's. A model that takes no pictures gets what the file says of itself instead, and a result that brings no picture says why.
+
+### Parameters
+
+- row: The row's position in the output, from 0, as node.output.read gives it. A raster takes none.
+- column: The column whose file to see, when the row names more than one.
+- index: One item of a cell that holds a list, from 0.
+- at: A video's time in seconds, from 0, for the frame shown at that time. Leave it out for the frame its poster shows.
+- part: One of the inputs a node of several hands on, as a chart or a pool does, from 0, in their order; a raster that is one of them takes it too. A list, a tuple or a dict a node returned is one output.
+
+## view.select
+
+Select rows in a chart, a map or any other view for everyone in the dataflow, by the view's own key field: a Vega-Lite point selection's fields, an Autark view's selectFields, or the field any other view's document names where its template declares, as its node's views skill says. Params: {"nodeId": "...", "view": "<Autark view id>", "layer": "<map layer>"} with exactly one of "values": [<key value>, ...], "where": {"column": "...", "op": "=", "value": <value>} (op one of =, !=, <, <=, >, >=, in), "top": {"column": "...", "n": <n>, "order": "largest"} and "clear": true, which takes the agent's selection off. where and top read the user's own results when the dataflow's owner can read every dataset they read, else its saved output; values must be values that data holds; at most {{selections.id_cap}}. A view whose data only a browser holds takes values alone, from the owner's agent. Returns which data it read, why, and how many the user's view shows. The change lands at once, and the user can undo it from the chat.
+
+### Parameters
+
+- view: The id of the Autark view to select in, for a node of several views.
+- layer: The map's layer to select in, by its title or its table, when more than one takes a selection.
+- values: The key values to select, each as JSON, as the view's key field holds them.
+- where: One condition on a column of the view's data: column, op and value; for in, a list of values.
+- top: The n rows with the largest or the smallest values of a column: column, n and order.
+- clear: true takes the agent's selection off the view.
+
+## view.picture
+
+See one chart, map or plot as the person you work for sees it now: their open tab draws the view, and its picture comes with the result. Params: {"nodeId": "..."} (defaults to the node this agent is attached to) for a node whose template declares a view, such as a Vega-Lite chart, or an Autark node's first map (its first plot when it draws no map); add "view": "<a view's id>" for another map or plot of an Autark node. The picture shows that person's own results, which only they see. At most {{pictures.per_turn}} pictures a turn. A model that takes no pictures gets the view's node as text instead, and a result that brings no picture says why: no tab of theirs open, a view that has drawn nothing yet, a node that draws no view, or a view its node draws no picture of.
+
+### Parameters
+
+- view: The id of one map or plot of an Autark node, as its document names it. Leave it out for a chart, or for the node's first map (its first plot when it draws no map).
+
+## dataflow.try
+
+Run the nodes you name on the server with widget values you pick laid over the dataflow's own, and read what each made. Params: {"nodeIds": ["<node id>", ...], "values": {"<node id>": {"<widget name>": <value>}}}. nodeIds defaults to the node this agent is attached to; each value is tried on a widget of a named node or of a node above one, in a run that keeps nothing, and without values the nodes run as they are. Nodes above that the values do not reach hand on what the canvas of the person you work for shows; the rest run as that person, with their saved keys and the datasets their runs may read. The result gives the try's number in this turn, how each planned node ended and each named node's output: its kind, columns and types, row count and first rows. Add "checks": {"<node id>": [<check>, ...]} to run node.check's checks on all of what a named node made in the try; its entry then holds checks, each answered as node.check answers it. A chart hands on the data it draws; a node only a browser runs is named, not run. Nothing is kept: the widgets, the dataflow and its saved outputs stay as they were. A try runs a bounded number of nodes, each within a time limit; a refusal says what to change.
+
+### Native
+
+Run the nodes you name on the server with widget values you pick laid over the dataflow's own, and read what each made. nodeIds defaults to the node this agent is attached to; values are tried on widgets of named nodes or of nodes above them in a run that keeps nothing; without values the nodes run as they are. Nodes above that the values do not reach hand on what the canvas of the person you work for shows; the rest run as that person. checks runs node.check's checks on all of what a named node made. Returns the try's number, how each node ended, and each named node's output (kind, columns, row count, first rows) and checks. A node only a browser runs is named, not run. Nothing is kept: the widgets, the dataflow and its saved outputs stay as they were. A refusal says what to change.
+
+### Parameters
+
+- nodeIds: The ids of the nodes to run and read. Defaults to the node this agent is attached to.
+- values: The widget values to try, {"<node id>": {"<widget name>": <value>}}: a widget the node has that takes a value, and a value its type and options take, as JSON.
+- checks: The checks to run on what named nodes make in the try, {"<node id>": [<check>, ...]}, each list as node.check's checks, as JSON.
+
+## node.check
+
+Check all of what one node made, as the canvas of the person you work for shows it: their own last result, else the dataflow's saved output. Params: {"nodeId": "...", "checks": [<check>, ...]} (nodeId defaults to the node this agent is attached to), 1 to 10 checks, each one of: {"check": "column", "column": "<name>"}, the column is there; {"check": "type", "column": "<name>", "type": "number"}, its values are numbers, or text, boolean, date, time or geometry; {"check": "notEmpty", "column": "<name>"}, no value is missing, NaN or blank; {"check": "unique", "column": "<name>"}, no value twice; {"check": "range", "column": "<name>", "min": <value>, "max": <value>}, each value at least min and at most max, with "above" or "below" for a bound the value may not equal, one bound or two, a date or a time as its text; {"check": "among", "column": "<name>", "values": [<value>, ...]}, each value one of them; {"check": "rows", "min": <n>, "max": <n>}, the row count, one bound or two. A column is named exactly as the output names it. An empty value fails notEmpty alone: the other checks leave it out. Add "part": <n> for a node that shows several outputs, from 0. Returns source ("own" or "saved"), rows (the output's row count), and each check in the order given: check, what it checked in words; passed; failing, how many rows fail it, with failingRows, the first 5 of them with saved keys taken out; holds, the kind a type check found; count, a rows check's count; and why, when its column could not be read. A node only a browser runs reports status "browser-only"; a node with no output yet, "no-output". A check changes nothing and keeps nothing.
+
+### Native
+
+Check all of what one node made, as the canvas of the person you work for shows it: their own last result, else the dataflow's saved output. Give 1 to 10 checks, each named by check: column, the column is there; type, its values are of the type given (number, text, boolean, date, time or geometry); notEmpty, no value is missing, NaN or blank; unique, no value twice; range, each value at least min and at most max, or above and below for a bound it may not equal, a date as its text; among, each value one of values; rows, the row count within min and max. An empty value fails notEmpty alone. Returns source, rows, and each check: what it checked in words, passed, failing with failingRows (the first 5 rows that fail, saved keys taken out), holds, count or why. A node only a browser runs reports status "browser-only"; one with no output yet, "no-output".
+
+### Parameters
+
+- checks: The checks to run, 1 to 10, each an object whose check names it (column, type, notEmpty, unique, range, among or rows) with what that check takes.
+- part: Which of the node's outputs to check, from 0, for a node that shows several.
 
 ## skill.read
 

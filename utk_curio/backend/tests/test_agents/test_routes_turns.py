@@ -3307,7 +3307,7 @@ class TestSnapshotCostAndCoherence:
         real = agent_reads.template_landscape
         monkeypatch.setattr(
             packages_service, "template_landscape",
-            lambda uk, pid: (landscapes.__setitem__("n", landscapes["n"] + 1), real(uk, pid))[1],
+            lambda uk, pid, **kwargs: (landscapes.__setitem__("n", landscapes["n"] + 1), real(uk, pid, **kwargs))[1],
         )
         ladder._run(client, token, alice_project, att_id)
         system = calls[0][0]["content"]

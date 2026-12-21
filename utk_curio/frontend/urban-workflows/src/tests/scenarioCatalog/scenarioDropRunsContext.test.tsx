@@ -6,7 +6,9 @@
  *
  * - the run is of the source project, on the nodes the plan lists to run;
  * - a run that fails, or the two-runs limit, says why and adds nothing;
- * - a run already going in the source is followed;
+ * - a run already going in the source is waited out, then the context runs
+ *   itself, as the canvas's play starts again (`runStarts.ts`), in at most
+ *   three starts;
  * - a run that ends with the output still unsaved adds nothing.
  */
 import { act, renderHook } from "@testing-library/react";
@@ -129,6 +131,8 @@ const errors = () => mockShowToast.mock.calls.filter(([, variant]) => variant ==
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // Each case says what the server answers: no answer of an earlier case is left.
+  for (const mock of [runs.start, runs.follow, runs.get, catalog.getCopyPlan]) mock.mockReset();
   mockFlow.ensureProjectId.mockResolvedValue("target");
   catalog.copyInto.mockResolvedValue(COPIED);
 });
@@ -202,17 +206,80 @@ it("the two-runs limit says so and copies nothing", async () => {
   expect(errors()).toEqual([expect.stringContaining("You already have two dataflows running.")]);
 });
 
-it("follows a run already going in the scenario's project, then copies", async () => {
+it("waits for a run of the same nodes already going in the scenario's project, then runs them itself, and copies", async () => {
   catalog.getCopyPlan.mockResolvedValueOnce(TO_RUN).mockResolvedValueOnce(READY);
-  runs.start.mockRejectedValue(refused(409, "This dataflow is already running.", { runId: "r9" }));
+  runs.start
+    .mockRejectedValueOnce(refused(409, "This dataflow is already running.", { runId: "r9" }))
+    .mockResolvedValueOnce(run("r1"));
+  runs.get.mockImplementation(async (runId: string) => ({ ...run(runId), status: "succeeded" }));
   streams(FINISHED_OK);
 
   const dropped = await drop();
 
-  expect(runs.start).toHaveBeenCalledTimes(1);
-  expect(runs.follow.mock.calls.map(([runId]) => runId)).toEqual(["r9"]);
+  expect(runs.start).toHaveBeenCalledTimes(2);
+  expect(runs.start).toHaveBeenLastCalledWith("src", { targets: ["buildings"] });
+  expect(runs.follow.mock.calls.map(([runId]) => runId)).toEqual(["r9", "r1"]);
+  expect(runs.get).toHaveBeenCalledWith("r9");
+  expect(mockShowToast).toHaveBeenCalledWith(
+    "Chicago Loop shadow with towers removed or edited is already running: \"Existing\" waits for that run to end.",
+    "info");
+  // In that order: the refused start, the run it names followed to its end, then the drop's own start.
+  const [refusedAt, startedAt] = runs.start.mock.invocationCallOrder;
+  const [followedAt] = runs.follow.mock.invocationCallOrder;
+  const [endReadAt] = runs.get.mock.invocationCallOrder;
+  expect(refusedAt < followedAt && followedAt < endReadAt && endReadAt < startedAt).toBe(true);
   expect(catalog.copyInto).toHaveBeenCalledTimes(1);
   expect(dropped).toEqual({ nodes: ["loader-1"], scenario: "dropped", set: "set-dropped" });
+  expect(errors()).toEqual([]);
+});
+
+it("waits for a run of other nodes already going in the scenario's project, then runs the context itself, and copies", async () => {
+  // The run the refusal names ran other nodes and succeeded: the context has
+  // no saved output until the drop's own run makes it.
+  const followed: string[] = [];
+  catalog.getCopyPlan.mockImplementation(async () => (followed.includes("r10") ? READY : TO_RUN));
+  runs.start
+    .mockRejectedValueOnce(refused(409, "This dataflow is already running.", { runId: "r9" }))
+    .mockResolvedValueOnce(run("r10"));
+  runs.get.mockImplementation(async (runId: string) => ({ ...run(runId), status: "succeeded" }));
+  runs.follow.mockImplementation(async (runId: string, onEvent: (e: RunEvent) => void) => {
+    followed.push(runId);
+    const events: RunEvent[] = runId === "r9"
+      ? [
+        { kind: "step_finished", nodeId: "trees", status: "ok" },
+        { kind: "run_finished", status: "succeeded", ok: 1, failed: 0, skipped: 0, waiting: 0 },
+      ]
+      : FINISHED_OK;
+    for (const event of events) onEvent(event);
+  });
+
+  const dropped = await drop();
+
+  expect(errors()).toEqual([]);
+  expect(runs.start.mock.calls).toEqual([
+    ["src", { targets: ["buildings"] }],
+    ["src", { targets: ["buildings"] }],
+  ]);
+  expect(followed[followed.length - 1]).toBe("r10");
+  expect(catalog.copyInto).toHaveBeenCalledTimes(1);
+  expect(dropped).toEqual({ nodes: ["loader-1"], scenario: "dropped", set: "set-dropped" });
+});
+
+it("starts at most three times while each start is refused for a run already going, then says why", async () => {
+  catalog.getCopyPlan.mockResolvedValue(TO_RUN);
+  runs.start
+    .mockRejectedValueOnce(refused(409, "This dataflow is already running.", { runId: "r7" }))
+    .mockRejectedValueOnce(refused(409, "This dataflow is already running.", { runId: "r8" }))
+    .mockRejectedValueOnce(refused(409, "This dataflow is already running.", { runId: "r9" }));
+  runs.get.mockImplementation(async (runId: string) => ({ ...run(runId), status: "succeeded" }));
+  streams(FINISHED_OK);
+
+  const dropped = await drop();
+
+  expect(dropped).toBeNull();
+  expect(runs.start).toHaveBeenCalledTimes(3);
+  expect(catalog.copyInto).not.toHaveBeenCalled();
+  expect(errors()).toEqual([expect.stringContaining("This dataflow is already running.")]);
 });
 
 it("a run that ends with the context still unsaved adds nothing", async () => {

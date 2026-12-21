@@ -1,7 +1,7 @@
 # The reply protocol
 
-How a run replies: the follow-up prompts it may suggest, how it asks for a tool or a delegate, and
-the dataset candidates block. One section per text, by the name the runtime reads it by; the
+How a run replies: the follow-up prompts it may suggest, how it asks for a tool or a delegate, the
+dataset candidates block and the report block. One section per text, by the name the runtime reads it by; the
 runtime puts the run's own lists (its granted tools, its delegates) after the sections that end
 in a colon.
 
@@ -39,6 +39,14 @@ Both lanes are optional but at least one row is required, at most {{candidates.r
 ## dataset-candidates-from-portals
 
 An external row for a dataset you found with discovery.search may also carry "sourceId" and "resourceId", copied exactly from that result. Include both or neither. A row with both can be downloaded into the Data Catalog for the user; a row without them is handed to {{agent.name:agent.curio.node-builder}} instead. Never invent either value - a pair that does not match a real source is dropped.
+
+## report
+
+When you judged what the dataflow made, end your reply with exactly one fenced block of this form; the chat shows it as a card under your reply:
+```curio.v1
+{"report": {"verdict": "<the verdict with its counts, such as Mostly right: 2 problems, 1 gap>", "findings": [{"kind": "problem", "title": "<the claim, in one line>", "evidence": "<what shows it: the rows, a line of the code or the spec in backticks, what a picture shows>", "picture": "<the id of the node whose picture shows it>"}], "tried": {"title": "<what your notes on the tries say, such as Chart and map>", "notes": {"1": "<your note on try 1>"}}}}
+```
+A finding's kind is "problem" or "gap". Give at most {{report.findings}} findings; the verdict and each title take at most {{report.title_chars}} characters, each evidence {{report.evidence_chars}} and each note {{report.note_chars}}. evidence, picture and tried are optional: name a picture only of a node whose picture you saw in this reply, and note a try by the number dataflow.try answered. The card adds by itself the checks node.check ran, with the rows that fail, and each try with its values and the rows each node made, so never write them in the block. You may add "suggestedPrompts" beside "report" in the same block.
 
 ## delegation
 

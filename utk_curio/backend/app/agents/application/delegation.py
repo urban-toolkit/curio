@@ -48,6 +48,7 @@ from utk_curio.backend.app.agents.infrastructure import providers
 from utk_curio.backend.app.agents.repositories import project_agents
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import builtin
+from utk_curio.backend.app.agents.domain import content
 from utk_curio.backend.app.agents.repositories import catalog_settings
 from utk_curio.backend.app.agents.repositories import ledger
 from utk_curio.backend.app.agents.repositories import publications
@@ -99,7 +100,9 @@ def resolve(user_key: str, project_id: str, parent: AgentManifest, capability: s
     The parent's own capabilities reach it the same way, only through an
     entry naming itself (its modes). An internal built-in is never
     installed: it resolves from the roster, so it is ``ok`` wherever the walk
-    reaches it, and never an install proposal.
+    reaches it, and never an install proposal; and so does an agent Curio
+    ships, card or not, for a capability it runs as a helper does
+    (:func:`runs_as_a_helper`), when the dataflow does not hold it.
     """
     from utk_curio.backend.app.projects import storage as projects_storage
 
@@ -184,11 +187,27 @@ def _the_accounts_own_first(
     return named
 
 
-def _internal_resolution(user_key: str, agent_id: str, capability: str) -> Resolution | None:
-    """The shipped definition of an internal built-in, when it declares
-    *capability*."""
+def runs_as_a_helper(coord: object, capability: str) -> bool:
+    """Whether the agent at *coord* (or a bare agent id) runs *capability*
+    as a helper runs its work when another agent hands it on: an internal
+    built-in, or an agent Curio ships, card or not, asked for one of
+    ``content.HELPER_CAPABILITIES``. Its work then needs the dataflow to hold
+    no agent, and opens no chat of its own. A definition of the same id at
+    another major is the account's own, and does not."""
+    if builtin.is_internal(coord):
+        return True
+    agent_id, _, major = str(coord or "").partition("@")
+    shipped = builtin.builtin_coord(agent_id)
+    if shipped is None or capability not in content.HELPER_CAPABILITIES:
+        return False
+    return major in ("", shipped.partition("@")[2])
 
-    if not builtin.is_internal(agent_id):
+
+def _internal_resolution(user_key: str, agent_id: str, capability: str) -> Resolution | None:
+    """The shipped definition of *agent_id*, when it declares *capability*
+    and runs it as a helper does (:func:`runs_as_a_helper`)."""
+
+    if not runs_as_a_helper(agent_id, capability):
         return None
     coord = builtin.builtin_coord(agent_id)
     m = catalog._resolve_definition(user_key, coord)
@@ -342,7 +361,9 @@ def run_delegate(
 
     *config* is the caller's configuration. The child runs on its own, resolved
     here when it starts (``provider_config.resolve_llm``), so a choice changed
-    in API Settings reaches the delegates a running Solve starts after it.
+    in API Settings reaches the delegates a running Solve starts after it. A
+    child that runs *capability* as a helper (:func:`runs_as_a_helper`) runs
+    on *config*, as an internal agent does.
 
     *dataflow_block*, the block a run that writes code is given
     (``application/dataflow_block.py``), rides a message of its own before the
@@ -390,8 +411,11 @@ def run_delegate(
 
     try:
         # The child's own choice in API Settings, else its caller's
-        # configuration; an internal agent always runs on its caller's.
-        config = provider_config.resolve_llm(user_key, coord.split("@", 1)[0], caller=config)
+        # configuration; an internal agent, and work run as a helper's (the
+        # builders' check, whatever is chosen for the Evaluator), always run
+        # on their caller's.
+        config = provider_config.resolve_llm(user_key, coord.split("@", 1)[0], caller=config,
+                                             as_a_helper=runs_as_a_helper(coord, capability))
     except provider_config.ProviderConfigError as exc:
         return ("error", agent_text.message("delegate.could-not-start", coord=coord, exc=exc), _record("error", {}, {"coord": coord}))
     pins: dict = {"coord": coord, "provider": config.api_type, "model": config.model,

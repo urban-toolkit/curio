@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 
-from utk_curio.backend.extensions import commit_with_retry
+from sqlalchemy.exc import IntegrityError
+
+from utk_curio.backend.extensions import commit_with_retry, db
 from utk_curio.backend.app.users.models import User
 from utk_curio.backend.app.users.schemas import (
     AuthOut,
@@ -87,16 +89,20 @@ def signup(data: SignUpIn) -> AuthOut:
     if repo.user_by_identifier(data.username):
         raise AuthError("Username already taken.", 409)
 
-    if data.email and repo.user_by_identifier(data.email):
+    if data.email and repo.user_by_identifier(data.email.strip()):
         raise AuthError("Email already registered.", 409)
 
-    user = repo.create_user(
-        username=data.username,
-        name=data.name,
-        email=data.email or None,
-        password_hash=security.hash_password(data.password),
-        type="programmer",
-    )
+    try:
+        user = repo.create_user(
+            username=data.username,
+            name=data.name,
+            email=data.email.strip() if data.email else None,
+            password_hash=security.hash_password(data.password),
+            type="programmer",
+        )
+    except IntegrityError:
+        db.session.rollback()
+        raise AuthError("Username or email already taken.", 409)
     # The agents every account has by default, before its examples, so each
     # example gets them as it is seeded. Never raises.
     from utk_curio.backend.app.projects.services import seed_default_agents
@@ -156,6 +162,11 @@ def get_me(user: User) -> UserOut:
 
 
 def patch_me(user: User, data: UserPatchIn) -> UserOut:
+    if data.email and data.email.strip():
+        holder = repo.user_by_identifier(data.email.strip())
+        if holder is not None and holder.id != user.id:
+            raise AuthError("Email already registered.", 409)
+
     if data.source_keys is not None:
         _save_source_keys(user, data.source_keys)
 
@@ -202,6 +213,6 @@ def _apply_profile_patch(user: User, data: UserPatchIn) -> None:
     if data.name is not None:
         user.name = data.name
     if data.email is not None:
-        user.email = data.email if data.email else None
+        user.email = data.email.strip() or None
     if data.type is not None:
         user.type = data.type

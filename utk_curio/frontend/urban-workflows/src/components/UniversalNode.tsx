@@ -35,7 +35,8 @@ import { useFlowContext } from '../providers/FlowProvider';
 import { NodeAgentBadges } from './agents/attach/NodeAgentBadges';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { useCollab } from '../providers/CollaborationProvider';
-import { agentHolding, agentWithAsker, canvasRole, isOwnParticipant } from '../providers/collab/participants';
+import { agentChipVerb, agentHolding, agentWithAsker, canvasRole, isOwnParticipant } from '../providers/collab/participants';
+import { useAgentHold } from '../providers/collab/agentHolds';
 import { lettersOf } from '../providers/collab/people';
 import { numberedName } from '../providers/collab/presence';
 import { agentCategoryIcon, agentCategoryKey } from './menus/nodes/agentsPalette/agentCategoryStyle';
@@ -246,7 +247,13 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   // agent's glyph in its category's tint, as the agent's badge does; a
   // person's holds the letters their chip in the dock has.
   const lockingAgent = lockedByOther ? agentHolding(lockInfo) : null;
-  const lockingTint = lockingAgent ? agentCategoryKey(lockingAgent.category) : null;
+  // An agent selecting in one of the node's views takes no lock, as a click
+  // takes none: its awareness alone names the node, and its chip shows in
+  // every tab, the asker's too, as the lock of an agent that writes it does.
+  const agentHold = useAgentHold(data.nodeId);
+  const selectingAgent = !lockedByOther && agentHold?.writes === "selection" ? agentHold : null;
+  const chipAgent = lockingAgent ?? selectingAgent;
+  const lockingTint = chipAgent ? agentCategoryKey(chipAgent.category) : null;
   // A person goes by the name and the letters the dock gives them, a tab of
   // the shared guest account by its number: "Ana Owner", AO; "Shared Guest 2", G2.
   const lockingName = numberedName(lockInfo?.name || lockInfo?.username || "Someone", lockInfo);
@@ -510,18 +517,21 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
       onBlur={handleNodeBlur}
       style={{ display: "contents" }}
     >
-      {lockedByOther && (
-        // It takes the pointer, so its tooltip shows on hover.
+      {(lockedByOther || chipAgent) && (
+        // It takes the pointer, so its tooltip shows on hover. An agent's
+        // says what it does there: "Selecting: View Analyst (asked by Ana)".
         <div
           className={lockingTint ? `collab-lock-chip ${badgeStyles[`tint_${lockingTint}` as keyof typeof badgeStyles]}` : "collab-lock-chip"}
-          data-tooltip={`Editing: ${lockingAgent ? agentWithAsker(lockingAgent) : lockingName}`}
+          data-tooltip={chipAgent
+            ? `${agentChipVerb(chipAgent.writes)}: ${agentWithAsker(chipAgent)}`
+            : `Editing: ${lockingName}`}
           data-lock-agent={lockingTint ?? undefined}
           style={{
             position: "absolute",
             top: -8,
             right: -8,
             zIndex: 10,
-            ...(lockingAgent
+            ...(chipAgent
               ? { background: "var(--curio-card-bg)", border: "1px solid rgba(0, 0, 0, 0.12)", boxSizing: "border-box" as const }
               : { background: "#ff9800", color: "#fff" }),
             borderRadius: "50%",
@@ -535,8 +545,8 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
             boxShadow: "0 1px 3px rgba(0,0,0,0.35)",
           }}
         >
-          {lockingAgent ? (
-            <FontAwesomeIcon icon={agentCategoryIcon(lockingAgent.category)} aria-hidden="true" />
+          {chipAgent ? (
+            <FontAwesomeIcon icon={agentCategoryIcon(chipAgent.category)} aria-hidden="true" />
           ) : (
             lockingLetters
           )}
@@ -679,8 +689,11 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
         {!dashboardOn && !notebookOn && adapter.outputIconType && <OutputIcon type={adapter.outputIconType as TIconCardinality} />}
       </NodeContainer>
 
-      {/* Agents attached to this node render as avatars at its bottom edge. */}
-      {!dashboardOn && <NodeAgentBadges nodeId={data.nodeId} />}
+      {/* Agents attached to this node render as avatars at its bottom edge,
+          below the badge of an agent's selection in one of its views. */}
+      {!dashboardOn && (
+        <NodeAgentBadges nodeId={data.nodeId} selections={data.sharedSelections} behavior={descriptor.behavior} />
+      )}
     </div>
   );
 });

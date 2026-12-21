@@ -128,7 +128,7 @@ Each server listens on its own host alone, so with the defaults only this machin
 > Leave `--sandbox-host` at `127.0.0.1` unless you are genuinely running the backend on another machine. The sandbox executes arbitrary node code and, while it requires a shared secret, there is no reason to offer that surface to the network.
 
 > [!NOTE]
-> `--force-rebuild` deletes `node_modules/`, `dist/` and `build/` and rebuilds from source, so it needs the frontend sources and a working npm; the Docker image ships only the built `dist/` and cannot rebuild in place.
+> `--force-rebuild` deletes `node_modules/`, `dist/` and `build/` and rebuilds from source, so it needs the frontend sources and a working npm. A pip install carries no frontend source: there `--dev` and `--force-rebuild` stop with an error and leave the built `dist/` as it is.
 
 Some flags set their variable on every start, passed or not: the backend and sandbox host and port flags, `--backend-url`, `--dev`, `--with-examples`, `--reseed`, `--allow-publish`, `--save-node-outputs`, `--guest-packages`, `--deploy` and `--no-project`. For those, the matching variable in a `.env` has no effect when you launch through `curio.py`; use the flag. Every other flag sets its variable only when it is passed.
 
@@ -177,7 +177,7 @@ A pip install keeps the datasets, Discovery sources, models and node packages th
 
 Autark data nodes and OpenStreetMap downloads need Node.js 26 and npm (`conda install -c conda-forge nodejs=26`). On every start, `curio start` installs their Node.js packages with `npm install` into `.curio/nodejs/` in the folder you start Curio from.
 
-Twelve files are not in the pip package: the data of eleven Data Catalog datasets (Milan Mean Radiant Temperature, Project Sidewalk Chicago Labels, Chicago Red-Light Violations, Chicago Speed Camera Violations and SCOUT's seven flood rasters) and the Model Catalog's Deep Umbra model. Curio downloads each one from GitHub the first time something reads it: a preview in the Data Catalog, adding the dataset to a dataflow, or a node that loads it. Downloaded files go to `.curio/fetched/` in the folder you start Curio from.
+The pip package leaves out fourteen files that Curio downloads on first use: the data of eleven Data Catalog datasets (Milan Mean Radiant Temperature, Project Sidewalk Chicago Labels, Chicago Red-Light Violations, Chicago Speed Camera Violations and SCOUT's seven flood rasters), the Model Catalog's Deep Umbra model, and the two files of its DDRNet23-Slim model. Curio downloads each one from GitHub the first time something reads it: a preview in the Data Catalog, adding the dataset to a dataflow, or a node that loads it. Downloaded files go to `.curio/fetched/` in the folder you start Curio from.
 
 Offline, reading one of those files fails with a message that gives its address on GitHub and the path to save it to. Download the file from that address on a machine that is online and copy it to that path, or install Curio from git, which holds every file.
 
@@ -811,6 +811,40 @@ view and its tags agree:
 A node that reads an emptied tag needs a new run, which reads `[]`. A run that
 started before the view was drawn again reads the ids the tag held when it
 started.
+
+In a shared dataflow, a view drawn again in your tab leaves a tag as it is when
+another person's selection wrote it and their tab is still open on the
+dataflow, so your view may show part of that selection or none of it. The tabs
+of the shared guest account count as one person here.
+
+### An agent's selection
+
+Ask the View Analyst to select rows in a Vega-Lite chart or in an Autark map or
+plot, such as "Select the 20 tallest buildings in the chart", and it selects
+them for everyone in the dataflow. The view needs a key field: a point
+selection over `fields` in a Vega-Lite chart (`"select": {"type": "point",
+"fields": ["building_id"]}`), or `selectFields` in an Autark map's layer or in
+an Autark plot. Its chat shows
+the change, "Selected 20 buildings in Building heights", with **Undo**.
+
+Every tab shows the selection in that view as the view's own, over the rows the
+view holds in that tab, and the views linked to it light the same rows. A badge
+below the view says who made it, who asked, and how many of its values the view
+holds in your tab: "View Analyst, asked by Ana: 20 buildings, 15 here". The tab
+of the person who asked leaves the count out while the view holds them all.
+
+- A click or a brush of your own replaces it in your tab alone, and the view's
+  selection tags take your click, for everyone, as they take any click. The
+  badge then offers **Show**, which brings the agent's selection back in your
+  tab.
+- **Clear** takes it off the view for everyone. Ctrl+Z does not bring it back.
+- After **Undo** or **Clear**, each tab's view goes back to the selection it
+  showed before.
+- The view's selection tags take its ids in the tab of the person who asked,
+  once, and the nodes that read them need a new run.
+- A view drawn again, and the dataflow opened again, show it again.
+- A view that no longer has the key field shows none, and its badge says so.
+- The dashboard page shows none.
 
 ## Several inputs
 
@@ -2463,6 +2497,14 @@ the page opens.
 - **Edit layout** (the owner, signed in on this browser) unlocks the tiles to drag by
   their title band and resize, and **Save layout** records where they sit, without
   touching the canvas positions.
+- **The View Analyst** pins and unpins nodes when you ask it, and places and sizes tiles
+  when the dataflow's owner asks; a pin it makes at your ask saves the outputs feeding the
+  tile, as your own pin does. It and the Evaluator also try the controls: each runs the
+  dashboard with values it picks, as a viewer's change does, and reads the rows each tile
+  then draws from. A try draws nothing, so the agent tells you what those rows hold, never
+  how a tile would look. A try changes and keeps nothing, and like a viewer's run it uses
+  none of your keys
+  ([AGENT-CATALOG.md](AGENT-CATALOG.md#dashboards)).
 - **Scenarios** each get a column, framed under a header in the scenario's color. The
   tiles they share (their shared context, and any other tile no scenario feeds) come
   first, and the tiles of their shared outcomes, such as a comparison, come last. Tiles
@@ -2557,17 +2599,24 @@ For the full guide, covering runtimes, libraries, the manifest, and sharing a da
 
 ## Agent Catalog
 
-Agents are AI assistants you attach to your dataflow. The catalog lists four:
+Agents are AI assistants you attach to your dataflow. The catalog lists six:
 
 - **Researcher**: explains a node or the whole dataflow, diagnoses errors,
   helps you define what to build, answers questions from the web as
   [notes](#notes), and checks facts.
 - **Node Builder**: builds a node or rewrites one's content, suggests nodes for
   a connection, and finds or writes the node packages your nodes need.
-- **Dataflow Builder**: plans a whole dataflow, then solves its nodes.
 - **Dataset Finder**: finds datasets in the Data Catalog and in portals.
+- **Dataflow Builder**: plans a whole dataflow, then solves its nodes.
+- **Evaluator**: judges what a node or the dataflow made against its goal:
+  reads outputs, sees charts, maps and the images nodes made, checks outputs,
+  tries other values and the dashboard's controls, and reports each finding
+  with its evidence. It changes nothing.
+- **View Analyst**: looks at what the dataflow made: reads outputs, sees
+  charts, maps and the images nodes made, selects in charts and maps for
+  everyone, and reads, changes and tries the dashboard.
 
-Every dataflow you have or make starts with all four, in the left Tools panel's
+Every dataflow you have or make starts with all six, in the left Tools panel's
 **Agent Catalog** dropdown.
 
 What each does in chat, the tools it uses, the modes other agents ask it for
@@ -2632,7 +2681,8 @@ A tool call an agent writes into its reply as a request that did not run does no
 show in it, and the reply says so; a call it quotes as an example shows. A reply that
 suggests what to ask next offers **Suggestions**: a pick puts one in the
 message box for you to edit or send. A change an agent makes to
-your dataflow (a node's code or settings, a new node, a plan) lands at once, for
+your dataflow (a node's code or settings, a new node, a plan, the dashboard's
+pins) lands at once, for
 everyone on the dataflow, as your own edit does; it waits while someone else is
 working in the node it changes. A new node is dragged in from its tile in the
 tool rail, and lands as the drop ends. Its card in the chat says what it did to

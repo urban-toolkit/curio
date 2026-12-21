@@ -36,6 +36,7 @@ from .utils import (
     save_workflow_test_screenshot,
     set_node_code,
     require_owner_view,
+    select_node,
     stub_login_and_enter_workflow,
 )
 
@@ -58,12 +59,13 @@ def _node_ids(page) -> set[str]:
 def _select(page, node_id: str) -> None:
     """Click a node's header strip so it becomes the canvas selection.
 
-    The y offset matters: the header is only ~20px tall and everything below it
-    is Monaco, whose ``.view-line`` layer intercepts pointer events. Clicking
-    into the editor would also be the wrong thing to test here - that is the
-    third case, where the delete keys must NOT reach the canvas.
+    The click lands on the bare header (``select_node``): the header is only
+    ~20px tall and everything below it is Monaco, whose ``.view-line`` layer
+    intercepts pointer events. Clicking into the editor would also be the wrong
+    thing to test here - that is the third case, where the delete keys must NOT
+    reach the canvas.
     """
-    node_locator(page, node_id).click(position={"x": 300, "y": 8})
+    select_node(page, node_id)
     page.wait_for_function(
         "id => {"
         "  const el = document.querySelector(`.react-flow__node[data-id='${id}']`);"

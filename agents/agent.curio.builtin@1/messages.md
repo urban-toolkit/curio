@@ -212,6 +212,10 @@ the skill {name} has no file {path}; its files are: {files}
 
 {path} of the skill {name} is already in this conversation, above
 
+## skills.handed-with-a-view
+
+this chat now holds the skills of node {node_id}'s view that it did not hold, as skill.read loads them: {names}
+
 ## mint.dataset-id-required
 
 params.datasetId must be a non-empty dataset id string
@@ -368,6 +372,38 @@ node {node_id} now holds your code, for everyone in the dataflow; the user can u
 ## change.settings-written
 
 the settings of node {node_id} changed as you gave them, for everyone in the dataflow; the user can undo it from this chat
+
+## change.settings-runs-by-itself
+
+Run stale nodes automatically is on in this dataflow, so the user's tab runs node {node_id} and the nodes below it again by itself: tell the user they update on their own, and do not ask them to run node {node_id} or the nodes below it.
+
+## change.settings-waits-for-a-run
+
+{why}, so node {node_id} and the nodes below it are stale: they wait for the node's Run or for Run All.
+
+## change.settings-auto-run-off
+
+Run stale nodes automatically is off in this dataflow
+
+## change.settings-no-tab-runs-it
+
+Run stale nodes automatically is on in this dataflow, but no open tab of the user's runs nodes by itself
+
+## change.settings-guest-tab
+
+a guest's tab runs nodes only when asked
+
+## change.dashboard-written
+
+the dashboard changed as you gave it, for everyone in the dataflow; the user can undo it from this chat: {tiles}
+
+## change.selection-written
+
+{view} holds this selection now, for everyone in the dataflow; the user can undo it from this chat: {lines}
+
+## change.selection-cleared
+
+{view} holds no agent's selection now, for everyone in the dataflow; the user can undo it from this chat: {lines}
 
 ## change.node-added
 
@@ -756,6 +792,22 @@ params.notes is {notes_bytes} bytes (max {max_bytes}): give at most {max_notes} 
 ## request.params-beside-notes-too-big
 
 the params other than params.notes are {rest_bytes} bytes (max {max_bytes}): keep dirName and reason short, and put the findings in params.notes
+
+## request.values-too-big
+
+{lists} are {values_bytes} bytes together (max {max_bytes}): give fewer values, or name the rows by where or top
+
+## request.params-beside-values-too-big
+
+the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep nodeId, view, layer and the column short
+
+## request.checks-too-big
+
+{lists} are {values_bytes} bytes together (max {max_bytes}): give fewer checks, or fewer values to an among check
+
+## request.params-beside-checks-too-big
+
+the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep the node ids and the values tried short
 
 ## plan.field-not-string
 
@@ -1901,6 +1953,334 @@ Give each area an outline that encloses some area and does not cross or touch it
 
 This node is pinned to the dashboard, which carries only saved outputs, so its spec cannot load its own data. Move the "data" section into a node of its own upstream, and draw that node's output here.
 
+## dashboard-read.loads-own-data
+
+Its spec has data sources of its own, which it would fetch as the page draws, and the dashboard carries only saved outputs, so the page is refused while this tile is pinned. Move the "data" section into a node of its own upstream and draw that node's output here, or unpin the node.
+
+## dashboard-write.unknown-params
+
+dashboard.write takes no {unknown}: it takes {keys}
+
+## dashboard-write.ids-not-list
+
+{where} must list node ids, such as ["chart", "map"]
+
+## dashboard-write.place-not-list
+
+place must list each tile's node id with its place and size, such as [{"node": "chart", "x": 0, "y": 0, "width": 640, "height": 420}]
+
+## dashboard-write.place-invalid
+
+{where} names a tile by its node id and gives its place as x and y and its size as width and height, each pair whole, as numbers, width and height above 0, such as {"node": "chart", "x": 0, "y": 0, "width": 640, "height": 420}
+
+## dashboard-write.place-twice
+
+place names {nodes} more than once: give each tile's place and size in one item
+
+## dashboard-write.nothing-given
+
+params names no tile: give pin, unpin or place
+
+## dashboard-write.pin-and-unpin
+
+{nodes}: one call pins a node or unpins it, and places only a tile it leaves pinned
+
+## dashboard-write.not-in-dataflow
+
+the dataflow has no node {nodes}: read the dataflow and name nodes by their ids
+
+## dashboard-write.place-not-pinned
+
+{nodes} is not pinned: only a tile is placed and sized, so pin it in the same call
+
+## dashboard-write.place-owners
+
+Only {owner}, who owns this dataflow, places and sizes its dashboard's tiles, so nothing changed. Pin or unpin what the user asked, without place, and tell the user that {owner} places and sizes the tiles.
+
+## dashboard-write.loads-own-data
+
+{nodes}: its spec has data sources of its own, which it would fetch as the page draws, and the dashboard carries only saved outputs, so it cannot be a tile and nothing changed. Move the "data" section into a node of its own upstream, and pin the node that draws its output.
+
+## dashboard-write.changes-nothing
+
+params changes nothing: each tile already holds what it gives
+
+## dashboard-try.no-request
+
+dashboard.try runs the dashboard for the person who asked in a chat, and no one asked for this run, so nothing ran.
+
+## dashboard-try.unknown-params
+
+dashboard.try takes no {unknown}: it takes {keys}
+
+## dashboard-try.values-not-map
+
+values must map the node id of each control's tile to its widgets' values, such as {"chart": {"year": 2020}}
+
+## dashboard-try.values-refused
+
+{problems} Try only the controls dashboard.read lists with viewersChange true, each with a value its kind takes. Nothing ran.
+
+## dashboard-try.too-many
+
+The dashboard's tries for this person are spent for now: at most {tries} a minute, and fewer while many people use it. Nothing ran: say what the tries so far showed, or try again in a minute.
+
+## dashboard-try.refused
+
+{why} Nothing ran.
+
+## dashboard-try.nothing-ran
+
+These are the values the dashboard holds, and each tile shows its saved output, so nothing ran: node.output.read reads what a tile's nodes made.
+
+## dashboard-try.out-of-time
+
+The dashboard's run of these values did not end in the time this turn has, so it stopped, and nothing was kept. Tell the user the dashboard takes long to run them.
+
+## view-select.unknown-params
+
+view.select takes no {unknown}: it takes {keys}
+
+## view-select.name-not-text
+
+{where} names a view or a layer by its id or its title, as a text
+
+## view-select.one-way
+
+give exactly one of values, where, top and clear (true), so nothing changed
+
+## view-select.values-invalid
+
+values must list the key values to select, each a number or a text of at most {chars} characters, such as [1142, 1207]
+
+## view-select.too-many
+
+{count} values would be selected, and a selection holds at most {most}, so nothing changed: narrow where, or ask top for fewer
+
+## view-select.where-invalid
+
+where is {"column": a column of the view's data, "op": one of =, !=, <, <=, >, >= and in, "value": a number, a text, or true or false, and for in a list of at most {most} of them}, such as {"column": "height_m", "op": ">", "value": 200}
+
+## view-select.top-invalid
+
+top is {"column": a column of the view's data, "n": a whole number from 1 to {most}, "order": "largest" or "smallest", largest when left out}, such as {"column": "height_m", "n": 20}
+
+## view-select.not-a-view
+
+{node} draws no view: view.select selects rows in a node whose template declares the view it draws, such as a Vega-Lite chart or an Autark view
+
+## view-select.no-key-fields
+
+{view} takes no selection, since its template declares no field a selection of it is keyed by, so nothing changed; the rows it draws are its own output, or, for a view drawn in the browser, the output of the node that feeds it, which node.output.read reads
+
+## view-select.no-declared-field
+
+{view} names no field at {paths}, where its selection names the column that names each row, so it takes no selection and nothing changed. Tell the user to name that column there.
+
+## view-select.spec-unreadable
+
+the spec of {node} does not read as JSON, so its views are not known and nothing changed
+
+## view-select.no-point-selection
+
+{view} has no point selection, so it takes no selection and nothing changed; view.select never draws a brush. Tell the user to add a point selection over the column that names each row to its params, such as {"name": "pick", "select": {"type": "point", "fields": ["building_id"]}}.
+
+## view-select.by-position
+
+{view} names the rows it selects by their position, since its point selection names no fields, and a selection everyone sees names rows by a column, so nothing changed. Tell the user to give the selection its fields, the column that names each row, such as "fields": ["building_id"].
+
+## view-select.no-views
+
+{node} declares no map and no plot, so it has no view to select in
+
+## view-select.which-view
+
+{node} has several views: name one in view, by its id: {views}
+
+## view-select.views-have-no-ids
+
+{node} has several views and none has an id, so no view can be named and nothing changed. Tell the user to give each view an id.
+
+## view-select.no-select-fields
+
+{view} names no selectFields, the column that names each row, so it takes no selection and nothing changed. Tell the user to give it selectFields, such as ["building_id"].
+
+## view-select.which-layer
+
+{view} has more than one layer that takes a selection: name one in layer, by its title or its table: {layers}
+
+## view-select.no-data
+
+{view} has no data on the server to select from, so nothing changed: once its node runs, select again
+
+## view-select.own-unknown-no-saved
+
+The run that made {name}'s own results of {view} does not say which datasets it read, so they cannot be shown to everyone, and the dataflow has no saved output to select from instead, so nothing changed. Tell {name} that once {owner} runs and saves the dataflow, you can select in its saved output.
+
+## view-select.own-unreadable-no-saved
+
+{name}'s own results of {view} read {datasets}, which {owner}, who owns this dataflow, cannot read, and everyone in it sees a selection; the dataflow has no saved output to select from instead, so nothing changed. Tell {name} that once {owner} runs and saves the dataflow, you can select in its saved output.
+
+## view-select.browser-not-owner
+
+{view} loads its data in the browser, so no selection in it can be checked or counted here, and everyone in this dataflow would see one: only {owner}'s agent selects there, and nothing changed. Tell the user they can click the rows themselves, and their clicks stay in their tab.
+
+## view-select.browser-values-only
+
+{view} loads its data in the browser, so where and top cannot read it and nothing changed: give the key values to select in values, which cannot be checked or counted
+
+## view-select.no-key-column
+
+{view} names its rows by {field}, and there is no column {field} in {source}, so nothing changed: node.output.read shows its columns
+
+## view-select.no-column
+
+there is no column {column} in {source}, so nothing changed: node.output.read shows its columns
+
+## view-select.two-columns
+
+more than one column is named {column} in {source}, so which one to read is not known and nothing changed
+
+## view-select.not-comparable
+
+what you gave does not compare with the column {column} in {source}, so nothing changed: give values of the column's own kind, which node.output.read shows; its geometry is never compared
+
+## view-select.key-not-comparable
+
+{view} names its rows by {field}, which holds neither numbers nor texts in {source}, so no selection can name them and nothing changed
+
+## view-select.key-too-long
+
+a value of {field} in {source} is longer than {chars} characters, which a selection never holds, so nothing changed
+
+## view-select.not-a-table
+
+{source} of {view} is not a table, so it has no rows to select and nothing changed
+
+## view-select.read-failed
+
+{source} of {view} could not be read just now (status {status}), so nothing changed: try again in a moment
+
+## view-select.values-not-held
+
+{count} of the values given are not values of {field} in {source}, such as {missing}, so nothing changed: give only values it holds, which node.output.read shows, or select with where
+
+## view-select.none-match
+
+no row of {source} of {view} matches, so nothing changed
+
+## view-select.nothing-to-clear
+
+{view} holds no agent's selection, so there is nothing to clear
+
+## view-select.entry-refused
+
+the selection is more than one can hold, at most {most} values in {kb} kB, so nothing changed: select fewer rows
+
+## view-select.and-more
+
+{values} and {more} more
+
+## view-select.source-own
+
+{name}'s own results
+
+## view-select.source-saved
+
+the dataflow's saved output
+
+## view-select.picked-where
+
+{condition} in {source}, by {field}: {values}.
+
+## view-select.picked-top
+
+The {n} {order} {column} in {source}, by {field}: {values}.
+
+## view-select.picked-top-tied
+
+The cut falls in a tie at {column} {at}: the data's row order alone left out {count} more value{s} of {field} with that {column}: {values}.
+
+## view-select.more-than
+
+more than {most}
+
+## view-select.and-many-more
+
+{values} and more
+
+## view-select.tied-too-long
+
+each longer than {chars} characters, which a selection never holds
+
+## view-select.tied-where
+
+Selecting with where {column} {op} {at} takes the tie whole.
+
+## view-select.tied-too-many
+
+Taking the tie whole would select more than the {most} values a selection holds.
+
+## view-select.tied-no-where
+
+A where on {column} {at} would not take exactly the tie.
+
+## view-select.picked-values
+
+{count} given values of {field}, each found in {source}: {values}.
+
+## view-select.picked-unchecked
+
+{count} values of {field} as given: {values}. {view} loads its data in the browser, so they were not checked or counted.
+
+## view-select.why-owner
+
+Picked from {name}'s own results: {name} owns this dataflow.
+
+## view-select.why-readable
+
+Picked from {name}'s own results: {owner}, who owns this dataflow, can read every dataset they read.
+
+## view-select.why-no-own
+
+Picked from the dataflow's saved output: {name} has no results of their own for this view.
+
+## view-select.why-unreadable
+
+Not picked from {name}'s own results: they read {datasets}, which {owner} cannot read, and everyone in this dataflow sees a selection.
+
+## view-select.why-unknown
+
+Not picked from {name}'s own results: the run that made them does not say which datasets it read, and everyone in this dataflow sees a selection.
+
+## view-select.shown-all
+
+{name}'s view shows all {count}.
+
+## view-select.shown-some
+
+{name}'s view shows {shown} of the {count}.
+
+## view-select.shown-unknown
+
+How many of them {name}'s view shows could not be counted.
+
+## view-select.tags-stay
+
+No tab of {name}'s that edits this dataflow was open, so {name}'s selection tags stay as they are.
+
+## view-select.summary
+
+Selected {count} in {view}
+
+## view-select.summary-cleared
+
+Cleared the selection in {view}
+
+## view-select.cleared
+
+Took {agent}'s selection of {count} values of {field} off {view}; each tab shows the selection it had before.
+
 ## solve.attempt-code-truncated
 
 … [truncated: the attempt's code exceeded the trail's bound]
@@ -2013,3 +2393,577 @@ you have now returned the same code {repeats} times. Stop repeating it: change t
 ## solve.document-references-unresolved
 
 the document's references cannot be resolved: {exc}
+
+## view-picture.after-the-results
+
+The picture the tool result above describes.
+
+## view-picture.taken
+
+the asker's tab drew the view as it shows it now, {width} × {height} pixels, and the picture comes with this result. It shows the asker's own results
+
+## view-picture.not-sent
+
+no picture was sent: the model's server refused a request that carried a picture, so the rest of this turn sends none. The asker's tab drew the view, {width} × {height} pixels, and their chat shows it
+
+## view-picture.text-instead
+
+this model takes no pictures, so no picture was sent. The view as its node holds it:
+{node}
+
+## view-picture.view-not-text
+
+params.view must be the id of one map or plot of the node, as text; leave it out for a chart, or for an Autark node's first map (its first plot when it draws no map)
+
+## view-picture.not-a-view
+
+node {node_id} draws no view: view.picture sees a node whose template declares a view, such as a Vega-Lite chart or an Autark node's maps and plots
+
+## view-picture.turn-cap
+
+not run: this turn has seen {count} pictures, the most one turn sees. Answer with what they showed
+
+## view-picture.no-tab
+
+no picture: the person who asked has no tab open on this dataflow to draw the view
+
+## view-picture.no-tab-read-instead
+
+no picture: the person who asked has no tab open on this dataflow to draw the view. These reads tell of it without a picture: {tools}
+
+## view-picture.withheld
+
+not run: no picture can be sent in this turn, since the model's server refused a request that carried one
+
+## view-picture.withheld-read-instead
+
+not run: no picture can be sent in this turn, since the model's server refused a request that carried one. These reads tell of the view without a picture: {tools}
+
+## view-picture.no-answer
+
+no picture: no tab of the person who asked drew the view within {seconds} seconds
+
+## view-picture.stopped
+
+no picture: the turn was stopped while it waited for the asker's tab
+
+## view-picture.not-drawn
+
+no picture: the view has drawn nothing yet in the asker's tab; it draws once its node runs there
+
+## view-picture.no-view
+
+no picture: the asker's tab shows no such view of the node; name one of its maps or plots by its id, or leave the view out
+
+## view-picture.no-picture
+
+no picture: {behavior}, the behavior that draws node {node_id}, draws no picture of that view in the asker's tab
+
+## view-picture.no-picture-read-instead
+
+no picture: {behavior}, the behavior that draws node {node_id}, draws no picture of that view in the asker's tab. These reads tell of it without a picture: {tools}
+
+## view-picture.draw-failed
+
+no picture: the asker's tab could not draw the view
+
+## view-picture.replaced
+
+[this picture was left out: a later result of this turn holds a newer picture of the same view or the same file]
+
+## view-picture.seen-in-an-earlier-turn
+
+[This turn saw a picture of node {node_id}. A picture stays in the turn that saw it: call view.picture again to see the view now.]
+
+## report.said
+
+[This turn ended with this report, shown as a card under the reply, here without the rows its failed checks found. To run its checks or tries again, call node.check and dataflow.try again: {report}]
+
+## dataflow-try.unknown-params
+
+not run: dataflow.try takes {keys}, not {unknown}
+
+## dataflow-try.node-ids-not-list
+
+not run: nodeIds must be a list of the ids of the nodes to run
+
+## dataflow-try.nothing-named
+
+not run: name the nodes to run in nodeIds; this agent is attached to the canvas, not to a node
+
+## dataflow-try.values-not-map
+
+not run: values must map a node, by its id, to its widget values: {"<node id>": {"<widget name>": <value>}}
+
+## dataflow-try.no-widget
+
+node {node_id} has no widget {name}; its widgets: {widgets}
+
+## dataflow-try.read-only-widget
+
+{name} on node {node_id} only shows a value: try a widget that takes one
+
+## dataflow-try.values-refused
+
+not run: {problems}
+
+## dataflow-try.values-reach-none
+
+not run: the values of {nodes} reach none of the nodes named; name a node below them in nodeIds
+
+## dataflow-try.too-many-nodes
+
+not run: these values and nodes make {count} nodes run, and a try runs at most {limit}. Name fewer nodes, or change values nearer the nodes you name
+
+## dataflow-try.no-asker
+
+not run: a try runs as the person who asked, and this run was asked by no one
+
+## dataflow-try.busy
+
+not run: {count} Solves and tries are already running in the background, the most at once; try again once one ends
+
+## dataflow-try.guests-busy
+
+not run: this Curio's guests have {count} Solves and tries in the background running, the most at once; try again once one ends
+
+## dataflow-try.not-now
+
+not run: this dataflow cannot run a try now; try again in a moment
+
+## dataflow-try.in-the-browser
+
+only a browser runs this node, so the try did not run it; read what it is given from the node that feeds it
+
+## dataflow-try.stopped
+
+the turn was stopped before this node ran
+
+## dataflow-try.output-unread
+
+the try made an output here but could not read it
+
+## dataflow-try.kept-nothing
+
+Nothing was kept: the widgets keep their values, and the dataflow and its saved outputs are as they were.
+
+## dataflow-try.checks-not-map
+
+not run: checks must map a node the try names, by its id, to its checks: {"<node id>": [{"check": ...}]}
+
+## dataflow-try.checks-refused
+
+not run, fix the checks of {node_id} and call again: {problems}
+
+## dataflow-try.checks-not-named
+
+not run: checks names {nodes}, which the try does not name; add each to nodeIds
+
+## dataflow-try.checked-first-part
+
+the checks ran on the first of the {count} outputs this node made
+
+## node-check.unknown-params
+
+not run: node.check takes {keys}, not {unknown}
+
+## node-check.checks-not-list
+
+checks lists 1 to {most} checks, each {"check": "<one of {names}>", ...} with what that check takes
+
+## node-check.part-not-a-number
+
+not run: part names one output of a node that has several, by its place from 0
+
+## node-check.checks-refused
+
+not run, fix these checks and call again: {problems}
+
+## node-check.not-a-check
+
+check {index} names no check of the list; give "check": one of {names}
+
+## node-check.unknown-fields
+
+check {index}, {name}, takes {fields}, not {unknown}
+
+## node-check.rows-bounds
+
+check {index}, rows, gives min, max or both, each a whole number of rows
+
+## node-check.no-column-named
+
+check {index}, {name}, names the column it reads in column
+
+## node-check.no-type
+
+check {index}, type, gives type, one of {types}
+
+## node-check.range-bounds
+
+check {index}, range, gives min (at least) or above (more than), max (at most) or below (less than), or one of each, each a single value
+
+## node-check.among-values
+
+check {index}, among, gives values: a list of 1 to {most} values the column may hold
+
+## node-check.which-part
+
+not run: node {node_id} shows {count} outputs; give part, from 0 to {last}, to name the one to check
+
+## node-check.not-a-table
+
+node {node_id} shows an output that is no table, and the checks read the rows of a table
+
+## node-check.no-longer-stored
+
+the output node {node_id} shows is no longer stored; it is there again once the node runs
+
+## node-check.refused
+
+not run: {said}
+
+## node-check.read-failed
+
+the output of node {node_id} could not be read now (status {status}); try again in a moment
+
+## node-check.said-column
+
+{column} is a column
+
+## node-check.said-type
+
+{column} holds {kind}
+
+## node-check.said-not-empty
+
+{column} has no empty values
+
+## node-check.said-unique
+
+{column} values are unique
+
+## node-check.said-range
+
+{column} {bounds}
+
+## node-check.said-among
+
+{column} values among {values}
+
+## node-check.said-rows-between
+
+Rows between {min} and {max}
+
+## node-check.said-rows-at-least
+
+Rows at least {min}
+
+## node-check.said-rows-at-most
+
+Rows at most {max}
+
+## node-check.bound-between
+
+between {min} and {max}
+
+## node-check.bound-at-least
+
+at least {value}
+
+## node-check.bound-above
+
+above {value}
+
+## node-check.bound-at-most
+
+at most {value}
+
+## node-check.bound-below
+
+below {value}
+
+## node-check.bounds-and
+
+{lower} and {upper}
+
+## node-check.kind-number
+
+numbers
+
+## node-check.kind-text
+
+texts
+
+## node-check.kind-boolean
+
+true or false values
+
+## node-check.kind-date
+
+dates
+
+## node-check.kind-time
+
+times
+
+## node-check.kind-geometry
+
+shapes
+
+## node-check.kind-empty
+
+no values
+
+## node-check.kind-mixed
+
+values of several kinds
+
+## node-check.kind-other
+
+values of another kind
+
+## node-check.why-no-column
+
+the output has no column {column}
+
+## node-check.why-two-columns
+
+the output has more than one column {column}
+
+## node-check.why-mixed
+
+{column} mixes values of several kinds
+
+## cell-file.empty
+
+no file: the cell is empty
+
+## cell-file.a-list
+
+no file: the cell holds a list, {count} long; name one of its items by its index, from 0
+
+## cell-file.not-text
+
+no file: the cell holds a number, a dictionary or another value that is no text, so it names no file
+
+## cell-file.server-path
+
+no file: the cell holds a path on the server, which is not read. Only a collection's media link, /api/datasets/<id>/media/<file id>, names a file
+
+## cell-file.data-url
+
+no file: the cell holds a picture written into it as a data: URL, which is not read
+
+## cell-file.base64
+
+no file: the cell holds base64 text, which is not read
+
+## cell-file.signed-link
+
+no file: the cell holds a signed media link, which is not read. Only a collection's media link, /api/datasets/<id>/media/<file id>, names a file
+
+## cell-file.other-api
+
+no file: the cell holds a path of Curio's that is no collection's media link, which is not read
+
+## cell-file.web-address
+
+no file: the cell holds a web address, which is not fetched
+
+## cell-file.not-a-file
+
+no file: the cell holds a media link that names no file of a collection
+
+## cell-file.two-folders
+
+no file: the cell's media link names more than one run's folder
+
+## cell-file.other-text
+
+no file: the cell's text names no file
+
+## cell-file.no-asker
+
+no file: no one is known to have asked for this turn, and a file is read only as the person who asked reads it
+
+## cell-file.not-read
+
+no file: {why}
+
+## output-picture.row-invalid
+
+row must be a whole number from 0: the position of one row of the output, as node.output.read gives each row it lists
+
+## output-picture.no-row-given
+
+row names the row whose file to see: a whole number from 0, the position node.output.read gives each row it lists
+
+## output-picture.index-invalid
+
+index must be a whole number from 0, naming one item of a cell that holds a list
+
+## output-picture.at-invalid
+
+at must be a number of seconds from 0, naming a frame of a video; leave it out for the frame its poster shows
+
+## output-picture.name-not-text
+
+column must be the name of one column of the output, as text
+
+## output-picture.part-invalid
+
+part must be a whole number from 0, naming one of the inputs a node of several hands on
+
+## output-picture.which-part
+
+node {node_id}'s output has {count} parts: name the one to see with part, from 0
+
+## output-picture.no-part
+
+node {node_id}'s output has {count} parts, counted from 0, so it has no part {part}
+
+## output-picture.browser-only
+
+no picture: node {node_id} runs only in a browser, so the server holds none of its output
+
+## output-picture.no-output
+
+no picture: node {node_id} has no output on the server yet; it has one once it runs
+
+## output-picture.not-a-table
+
+no picture: that output is no table and no raster, so it names no file
+
+## output-picture.no-row
+
+no picture: the output has {count} rows, counted from 0, so it has no row {row}
+
+## output-picture.no-column
+
+no picture: the output has no column {column}. Its columns are {columns}
+
+## output-picture.which-column
+
+no picture: row {row} names {count} files, in {columns}; name the one to see with column
+
+## output-picture.no-file
+
+no picture: no cell of row {row} holds a collection's media link; name the column whose file to see with column
+
+## output-picture.no-list
+
+no picture: the cell holds no list, so it takes no index; leave index out
+
+## output-picture.no-item
+
+no picture: the cell's list holds {count} items, counted from 0, so it has no item {index}
+
+## output-picture.too-large
+
+no picture: row {row} of the output holds more than {bytes} bytes, more than a read takes
+
+## output-picture.not-drawn
+
+no picture: {why}
+
+## output-picture.taken
+
+the server drew {what} from {whose}, {width} × {height} pixels, and the picture comes with this result
+
+## output-picture.not-sent
+
+no picture was sent: the model's server refused a request that carried a picture, so the rest of this turn sends none. The server drew {what}, {width} × {height} pixels, and the asker's chat shows it
+
+## output-picture.text-instead
+
+this model takes no pictures, so no picture was sent. What {what} says of itself:
+{details}
+
+## output-picture.withheld-read-instead
+
+not run: no picture can be sent in this turn, since the model's server refused a request that carried one. These reads tell of the output without a picture: {tools}
+
+## output-picture.a-rows-file
+
+row {row}'s file in {column}
+
+## output-picture.a-rows-item
+
+item {index} of row {row}'s {column}
+
+## output-picture.at-a-time
+
+{file}, its frame at {at} seconds
+
+## output-picture.the-raster
+
+the raster node {node_id} returned
+
+## output-picture.own-results
+
+the asker's own results
+
+## output-picture.saved-output
+
+the dataflow's saved output
+
+## output-picture.seen-in-an-earlier-turn
+
+[This turn saw a picture of a file node {node_id}'s output names. A picture stays in the turn that saw it: call node.output.picture again to see it now.]
+
+## output-rows.one-way
+
+give at most one of where, top, values and selected; with none of them, node.output.read gives the output's kind, columns and first rows
+
+## output-rows.where-invalid
+
+where is {"column": a column of the output, "op": one of =, !=, <, <=, >, >= and in, "value": a number, a text, or true or false, and for in a list of at most {most} of them}, such as {"column": "height_m", "op": ">", "value": 200}
+
+## output-rows.top-invalid
+
+top is {"column": a column of the output, "n": a whole number from 1 to {most}, "order": "largest" or "smallest", largest when left out}, such as {"column": "height_m", "n": 20}
+
+## output-rows.values-invalid
+
+values must list the values to find, at most {most} of them, each a number or a text of at most {chars} characters, such as [1142, 1207]
+
+## output-rows.values-column
+
+values are found in one column: name it with column, such as "building_id"
+
+## output-rows.selected-invalid
+
+selected must be true: it reads the rows an agent selected in one view of the node, named by view when the node has several
+
+## output-rows.name-not-text
+
+{name} must be text
+
+## output-rows.part-invalid
+
+part must be a whole number from 0, naming one of the inputs a node of several hands on
+
+## output-rows.which-part
+
+node {node_id}'s output has {count} parts: name the one to read with part, from 0
+
+## output-rows.no-part
+
+node {node_id}'s output has {count} parts, counted from 0, so it has no part {part}
+
+## output-rows.no-selection
+
+no agent has selected rows in {view}: node.read lists each view's selection by its count
+
+## output-rows.not-on-the-server
+
+the rows of {view} are not on the server: its document loads them in the browser
+
+## output-rows.refused
+
+{words}
+
+## output-rows.too-large
+
+the rows asked hold more than {bytes} bytes, more than a read takes: ask for fewer

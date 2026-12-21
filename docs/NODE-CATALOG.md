@@ -243,6 +243,8 @@ A template that declares `"opensOnControls": true` shows only its controls on it
 
 A template whose nodes load a dataset into the dataflow declares `"loadsDataset": true`, as Data Loading does. An agent whose node target requires `loadsDataset`, such as the Dataset Finder, attaches to its nodes, and Solve finds such a node a source before it writes its code ([Agent Catalog](AGENT-CATALOG.md#solve)). In the [Data Catalog](DATA-CATALOG.md#lineage), such a node carries the dataset it names, and the nodes after it are the dataset's consumers. A template that does not declare it is none of these, whatever its category and ports, and a node saved with **Save as package node** keeps its template's flag.
 
+A template whose nodes draw a view, a chart, a map or a plot, declares `"view"`, as the Vega-Lite and Autark nodes and the Vega-Lite package's charts do, with `keyFields`, where the node's document names the fields a selection of the view is keyed by. The agents see such a node's view with `view.picture` and select in it with `view.select`, by the first of those fields, or in a Vega-Lite or Autark node as its grammar's selections name it ([Agent tools](AGENT-TOOLS.md#the-tools)); a view that names none takes no selection. The package ships a views skill for it ([Extending Curio](EXTENDING.md#9-writing-a-skill)).
+
 A package, or one of its templates, can name the tags and data types a dataflow that uses it is filed under on the **Projects** page, beside those Curio finds in the dataflow itself:
 
 ```json

@@ -246,7 +246,10 @@ def _roster_blocks(user_key: str, project_id: str, manifest, granted: list) -> l
         from utk_curio.backend.app.packages import service as packages_services
 
         try:
-            landscape = packages_services.template_landscape(user_key, project_id)
+            # An invited editor's chat lists what his runs can use (askers.editors_store).
+            landscape = packages_services.template_landscape(
+                user_key, project_id, editor_key=agents_askers.editors_store(user_key),
+            )
         except Exception as exc:  # a broken registry degrades to no listing, not a 500
             # dev/105: but never SILENTLY — a vanished roster is the dev/93 D2
             # failure shape (a swallowed cause surfacing layers away as "that

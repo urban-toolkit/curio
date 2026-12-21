@@ -10,7 +10,7 @@ export interface AgentCard {
   version: string;
   dirName: string; // "<id>@<major>"
   name: string;
-  category: string; // data | node | canvas | package | evaluate
+  category: string; // data | node | canvas | view | package | evaluate
   purpose: string;
   capabilities: string[];
   hooks: string[]; // compatible target kinds: node | canvas | connection

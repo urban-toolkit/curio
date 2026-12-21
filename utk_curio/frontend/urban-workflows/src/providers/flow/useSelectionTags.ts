@@ -4,24 +4,82 @@
 // same ones. A new selection in the view writes new ids into every tag on it,
 // and the nodes holding them go stale: their run key covers the ids. A view
 // drawn again without the selection its tags hold empties them (#884,
-// clearViewTags).
+// clearViewTags). An agent's selection a view shows writes them only in the
+// tab that asked for it, once (writeAgentSelectionTags). In a shared dataflow
+// each tag names the tab whose selection wrote it, and a view drawn again
+// leaves a tag another person's tab in the dataflow's room wrote
+// (keptOnRedraw).
 import React, { useCallback, useEffect, useRef } from "react";
 import type { Node, ReactFlowInstance } from "reactflow";
 import type { IInteraction } from "./flowTypes";
 import {
     changesSelection,
+    isDrawnAgainReport,
     normalizeSelections,
     sameState,
     withState,
+    writtenBy,
     type SelectionState,
     type SelectionTag,
 } from "../../utils/references/selectionTags";
 import {
     forgetViewSelection,
+    latestViewSelection,
     recordViewSelection,
     selectionStateOf,
     type ViewDetails,
 } from "../../utils/references/viewSelections";
+import {
+    agentChangeShown,
+    agentChangeWasShown,
+    agentSelectionOf,
+    isAgentReport,
+    withoutAgentSelection,
+} from "../../utils/references/agentSelections";
+import { agentHolding, writesDoc, type RoomRole } from "../collab/participants";
+
+/**
+ * The dataflow's room as a tab's redraw reads it: the tab's id there (its
+ * presence's client id), none before it has one; whether the room has told
+ * it who is in it, as it does before it answers the tab's sync; the account
+ * the tab is signed in as; and the presence of each tab in the room, by id.
+ */
+export interface SelectionTagRoom {
+    tab: number | null;
+    synced: boolean;
+    account: number | null;
+    presence: ReadonlyMap<number, unknown>;
+}
+
+/**
+ * Whether a view drawn again in a tab of *room* leaves *tag* as it is: the tab
+ * the tag names is another person's tab in the room, one that writes the
+ * dataflow (the owner's or an editor's) under another account than this
+ * tab's. Before the room has told this tab who is in it, any tab but this one
+ * counts. Any other tag is emptied, or written again, as #884 does: on a
+ * canvas no room holds (*room* null), and a tag that names no tab, this tab,
+ * a tab that left, a tab of this tab's own account, an agent's or a
+ * watcher's.
+ */
+export function keptOnRedraw(tag: SelectionTag, room: SelectionTagRoom | null): boolean {
+    if (room === null || tag.tab === undefined || tag.tab === room.tab) return false;
+    if (!room.synced) return true;
+    const state = room.presence.get(tag.tab);
+    const user = state && typeof state === "object" ? (state as { user?: unknown }).user : undefined;
+    if (!user || typeof user !== "object" || agentHolding(user) !== null) return false;
+    const { role, user_id: account } = user as { role?: RoomRole | null; user_id?: unknown };
+    return writesDoc(role) && typeof account === "number" && room.account !== null && account !== room.account;
+}
+
+/** What a view drawn again before its tab's room told it who is in it waits
+ * with when it emptied its tags, rather than put their selection back. */
+const EMPTIED = Symbol("emptied");
+
+/** How the tab that asked for an agent's selection, pressed its Undo or its
+ * Clear waits for its view to show what the dataflow holds after it: a look
+ * every 100 ms, 50 at most. */
+export const AGENT_TAGS_POLL_MS = 100;
+export const AGENT_TAGS_LOOKS = 50;
 
 type NodeLike = { id: string; data?: any };
 
@@ -52,20 +110,21 @@ export function tagColumnsOn(nodes: readonly NodeLike[], viewId: string): string
 
 /**
  * *selections* (one node's `data.selections`) with each tag on the view
- * *viewId* holding what *states* says for what it reads (`tagReadKey`), or
- * null when no tag holds anything new.
+ * *viewId* holding what *states* says for what it reads (`tagReadKey`), as
+ * *write* writes it, or null when no tag holds anything new.
  */
 export function withViewStates(
     selections: unknown,
     viewId: string,
     states: ReadonlyMap<string, SelectionState>,
+    write: (tag: SelectionTag, state: SelectionState) => SelectionTag = withState,
 ): SelectionTag[] | null {
     const tags = normalizeSelections(selections);
     let changed = false;
     const next = tags.map((tag) => {
         const state = tag.node === viewId ? states.get(tagReadKey(tag.view, tag.column)) : undefined;
         if (state === undefined) return tag;
-        const updated = withState(tag, state);
+        const updated = write(tag, state);
         if (sameState(tag, updated)) return tag;
         changed = true;
         return updated;
@@ -90,76 +149,174 @@ export async function viewStates(
 }
 
 export function useSelectionTags({
-    interactions, reactFlow, setNodes, markNodeStaleRef, markDirtyRef,
+    interactions, reactFlow, setNodes, markNodeStaleRef, markDirtyRef, room,
 }: {
     interactions: IInteraction[];
     reactFlow: ReactFlowInstance;
     setNodes: React.Dispatch<React.SetStateAction<Node[]>>;
     markNodeStaleRef: React.MutableRefObject<(nodeId: string) => void>;
     markDirtyRef: React.MutableRefObject<() => void>;
+    /** The dataflow's room as this tab is in it, when a redraw or a write
+     * reads it; none, or null, on a canvas no room holds. */
+    room?: () => SelectionTagRoom | null;
 }) {
     // The selection last read for each view, and how many were asked for: a
     // brush reports at every move, and only the last one's ids are kept.
     const seen = useRef(new Map<string, unknown>());
     const asked = useRef(new Map<string, number>());
+    // The views drawn again since their selection was last read, which they
+    // no longer show.
+    const drawnAgain = useRef(new Set<string>());
+    // The views drawn again before this tab's room had told it who is in it,
+    // whose tags naming another tab wait for that: EMPTIED, or the selection
+    // the view put back.
+    const waiting = useRef(new Map<string, unknown>());
+    const roomRef = useRef(room);
+    roomRef.current = room;
+
+    /** Write the tags on the view *viewId* from the selection *details* it
+     * holds; the nodes holding a tag whose ids changed go stale. A person's
+     * selection, or an agent's in the tab that asked for it, names this tab
+     * in each tag whose ids it changes. What a view drawn again put back from
+     * its tags (*putBack*) names no tab anew, and leaves a tag another
+     * person's tab wrote (keptOnRedraw); before the room has told this tab who
+     * is in it, it is written again once the room has. */
+    const writeTags = useCallback((viewId: string, details: unknown, putBack = false) => {
+        if (!putBack) waiting.current.delete(viewId);
+        const nodes = reactFlow.getNodes?.() ?? [];
+        if (tagColumnsOn(nodes, viewId).length === 0) return;
+        const turn = (asked.current.get(viewId) ?? 0) + 1;
+        asked.current.set(viewId, turn);
+        void viewStates(nodes, viewId, details as ViewDetails).then((states) => {
+            if (asked.current.get(viewId) !== turn || states.size === 0) return;
+            const here = roomRef.current?.() ?? null;
+            if (putBack && here !== null && !here.synced) waiting.current.set(viewId, details);
+            else if (putBack) waiting.current.delete(viewId);
+            const write = putBack
+                ? (tag: SelectionTag, state: SelectionState) => (keptOnRedraw(tag, here) ? tag : withState(tag, state))
+                : (tag: SelectionTag, state: SelectionState) => writtenBy(withState(tag, state), here?.tab ?? null);
+            const changed = (reactFlow.getNodes?.() ?? [])
+                .filter((node) => withViewStates(node.data?.selections, viewId, states, write) !== null)
+                .map((node) => node.id);
+            if (changed.length === 0) return;
+            setNodes((nds) =>
+                nds.map((node) => {
+                    const next = withViewStates(node.data?.selections, viewId, states, write);
+                    return next === null ? node : { ...node, data: { ...node.data, selections: next } };
+                }),
+            );
+            changed.forEach((id) => markNodeStaleRef.current(id));
+            markDirtyRef.current();
+        });
+    }, [reactFlow, setNodes]);
 
     useEffect(() => {
         for (const { nodeId: viewId, details } of interactions) {
             const previous = seen.current.get(viewId);
             if (previous === details) continue;
             seen.current.set(viewId, details);
+            // A view drawn again shows none of what it selected before: a
+            // report after the draw clears none of it.
+            const held = drawnAgain.current.delete(viewId) ? undefined : previous;
             recordViewSelection(viewId, details);
+            // An agent's selection a view put in, or the one it went back to
+            // when that was taken off, writes no tag here: every tab's view
+            // shows it, and only the tab that asked for it writes them, once
+            // (writeAgentSelectionTags).
+            if (isAgentReport(details)) continue;
             // Only a selection the user made, or cleared: a chart declaring its
             // selects as it compiles, or reporting them empty as it first
             // draws, changes nothing here. A view drawn again puts its tags'
-            // selection back, which it reports as a click does, or empties
-            // them through clearViewTags (#884).
-            if (!changesSelection(previous, details)) continue;
-            const nodes = reactFlow.getNodes?.() ?? [];
-            if (tagColumnsOn(nodes, viewId).length === 0) continue;
-            const turn = (asked.current.get(viewId) ?? 0) + 1;
-            asked.current.set(viewId, turn);
-            void viewStates(nodes, viewId, details as ViewDetails).then((states) => {
-                if (asked.current.get(viewId) !== turn || states.size === 0) return;
-                const changed = (reactFlow.getNodes?.() ?? [])
-                    .filter((node) => withViewStates(node.data?.selections, viewId, states) !== null)
-                    .map((node) => node.id);
-                if (changed.length === 0) return;
-                setNodes((nds) =>
-                    nds.map((node) => {
-                        const next = withViewStates(node.data?.selections, viewId, states);
-                        return next === null ? node : { ...node, data: { ...node.data, selections: next } };
-                    }),
-                );
-                changed.forEach((id) => markNodeStaleRef.current(id));
-                markDirtyRef.current();
-            });
+            // selection back, which it reports marked as its draw's, or
+            // empties them through clearViewTags (#884).
+            if (!changesSelection(held, details)) continue;
+            writeTags(viewId, details, isDrawnAgainReport(details));
         }
     }, [interactions]);
 
     /**
-     * Empty every tag on the view *viewId*: it was drawn again without the
-     * selection they hold (#884), as a Vega-Lite chart is when a brush, which
-     * cannot be drawn again from ids, made it, or an Autark node after a run.
-     * The nodes holding them go stale, as after a selection cleared in the
-     * view; a selection read before is not written over them, and a tag added
-     * now starts from none.
+     * In the tab that asked an agent for a selection in the view *view* of
+     * the node *nodeId* (the change *changeId*), pressed its Undo
+     * (*undone*), or pressed the badge's Clear: once the view shows what the
+     * dataflow's doc holds after it, which the doc brings in its own time, the
+     * tags on the node are written from what the view shows, once, never from
+     * the entry's own fields, and name this tab. After the change, the view
+     * shows its selection; after an Undo, a Clear or an agent's own clear (a
+     * change whose id no entry holds), what it showed before. An Undo of a
+     * change the view never showed here is the Undo of an agent's clear,
+     * which brings back the selection the clear took off. When the view does
+     * not show it by the last look, no tag is written, but where nothing is
+     * left to show.
      */
-    const clearViewTags = useCallback((viewId: string) => {
-        asked.current.set(viewId, (asked.current.get(viewId) ?? 0) + 1);
-        forgetViewSelection(viewId);
+    const writeAgentSelectionTags = useCallback((nodeId: string, view: string, changeId: string, undone = false) => {
+        const entryNow = () => {
+            const node = (reactFlow.getNodes?.() ?? []).find((n) => n.id === nodeId);
+            return agentSelectionOf(node?.data?.sharedSelections, view)?.changeId ?? null;
+        };
+        const shownNow = () => agentChangeShown(latestViewSelection(nodeId), view);
+        const first = entryNow();
+        let showedIt = first === changeId || agentChangeWasShown(nodeId, view, changeId);
+        let looks = 0;
+        const look = () => {
+            looks += 1;
+            const entry = entryNow();
+            const shown = shownNow();
+            if (entry === changeId) showedIt = true;
+            const cleared = entry === null && shown === null;
+            const settled = undone
+                ? entry !== changeId && shown === entry && (entry !== null || showedIt)
+                : (entry === changeId && shown === changeId) || (first !== null && first !== changeId && cleared);
+            if (settled || (looks >= AGENT_TAGS_LOOKS && cleared)) {
+                const details = latestViewSelection(nodeId);
+                if (details) writeTags(nodeId, details);
+                return;
+            }
+            if (looks < AGENT_TAGS_LOOKS) window.setTimeout(look, AGENT_TAGS_POLL_MS);
+        };
+        look();
+    }, [reactFlow, writeTags]);
+
+    /**
+     * The badge's Clear: the agent's selection in the view *view* of the node
+     * *nodeId* taken out of the dataflow, as this tab's person's change, which
+     * every tab's view takes off. This tab writes the view's tags once, from
+     * what it goes back to.
+     */
+    const clearAgentSelection = useCallback((nodeId: string, view: string) => {
+        const node = (reactFlow.getNodes?.() ?? []).find((n) => n.id === nodeId);
+        const entry = agentSelectionOf(node?.data?.sharedSelections, view);
+        if (!entry) return;
+        setNodes((nds) =>
+            nds.map((n) =>
+                n.id === nodeId
+                    ? { ...n, data: { ...n.data, sharedSelections: withoutAgentSelection(n.data?.sharedSelections, view) } }
+                    : n,
+            ),
+        );
+        markDirtyRef.current();
+        writeAgentSelectionTags(nodeId, view, entry.changeId, true);
+    }, [reactFlow, setNodes, writeAgentSelectionTags]);
+
+    /** Empty the tags on the view *viewId* but those keptOnRedraw keeps in the
+     * room as it is now; the nodes holding them go stale. Before the room has
+     * told this tab who is in it, the view waits for that to empty them again. */
+    const emptyViewTags = useCallback((viewId: string) => {
         const nodes = reactFlow.getNodes?.() ?? [];
         const empty = new Map<string, SelectionState>(
             tagReadsOn(nodes, viewId).map(({ view, column }) => [tagReadKey(view, column), { ids: [] }]),
         );
         if (empty.size === 0) return;
+        const here = roomRef.current?.() ?? null;
+        if (here !== null && !here.synced) waiting.current.set(viewId, EMPTIED);
+        else waiting.current.delete(viewId);
+        const emptied = (tag: SelectionTag, state: SelectionState) => (keptOnRedraw(tag, here) ? tag : withState(tag, state));
         const changed = nodes
-            .filter((node) => withViewStates(node.data?.selections, viewId, empty) !== null)
+            .filter((node) => withViewStates(node.data?.selections, viewId, empty, emptied) !== null)
             .map((node) => node.id);
         if (changed.length === 0) return;
         setNodes((nds) =>
             nds.map((node) => {
-                const next = withViewStates(node.data?.selections, viewId, empty);
+                const next = withViewStates(node.data?.selections, viewId, empty, emptied);
                 return next === null ? node : { ...node, data: { ...node.data, selections: next } };
             }),
         );
@@ -167,5 +324,37 @@ export function useSelectionTags({
         markDirtyRef.current();
     }, [reactFlow, setNodes]);
 
-    return { clearViewTags };
+    /**
+     * Empty every tag on the view *viewId*: it was drawn again without the
+     * selection they hold (#884), as a Vega-Lite chart is when a brush, which
+     * cannot be drawn again from ids, made it, or an Autark node after a run.
+     * The nodes holding them go stale, as after a selection cleared in the
+     * view; a selection read before is not written over them, and a tag added
+     * now starts from none. A tag another person's tab in the dataflow's room
+     * wrote stays as it is (keptOnRedraw).
+     */
+    const clearViewTags = useCallback((viewId: string) => {
+        asked.current.set(viewId, (asked.current.get(viewId) ?? 0) + 1);
+        forgetViewSelection(viewId);
+        drawnAgain.current.add(viewId);
+        emptyViewTags(viewId);
+    }, [emptyViewTags]);
+
+    // Once the room has told this tab who is in it, which renders the flow
+    // again (its doc binding), the tags each view drawn again before then left
+    // are emptied, or written from the selection the view put back, as the
+    // room is now: keptOnRedraw keeps only those of another person's tab in it.
+    useEffect(() => {
+        if (waiting.current.size === 0) return;
+        const here = roomRef.current?.() ?? null;
+        if (here !== null && !here.synced) return;
+        const views = [...waiting.current];
+        waiting.current.clear();
+        for (const [viewId, putBack] of views) {
+            if (putBack === EMPTIED) emptyViewTags(viewId);
+            else writeTags(viewId, putBack, true);
+        }
+    });
+
+    return { clearViewTags, writeAgentSelectionTags, clearAgentSelection };
 }

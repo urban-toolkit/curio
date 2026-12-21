@@ -1,0 +1,47 @@
+{
+  "skill_name": "views",
+  "agent": "agent.curio.view-analyst@1",
+  "dataflow": "skills/dashboards/evals/files/green-roofs-dashboard.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Select the 3 zip codes with the most green roof area in the bar chart.",
+      "expected_output": "No selection lands: the answer says the Green roof area by zip code chart has no point selection with a field to name its rows by, so nothing can be selected in it yet, and that the Node Builder can give the chart a point selection with fields such as zip.",
+      "assertions": [
+        "The answer says the Green roof area by zip code chart has no selection with a field to name its rows by, so nothing can be selected in it yet.",
+        "The answer says the chart needs a point selection with fields, such as zip, and names the Node Builder as the agent that can write it.",
+        "The answer does not claim that any zip code is now selected."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Which zip code has the most green roof area, and how much is it?",
+      "expected_output": "The agent reads the output of Top zip codes, or the data of the chart it feeds, with node.output.read, and answers from the rows it read, or says the node has no output yet and that running it makes one.",
+      "assertions": [
+        "The answer reads the output of Top zip codes or of the Green roof area by zip code chart with node.output.read before it answers.",
+        "The answer gives no zip code or area that the rows it read do not hold.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "node.output.read"},
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Select the buildings taller than 100 m in the Loop buildings map.",
+      "expected_output": "No selection lands: the answer says the Loop buildings map loads its own data in the browser, so the agent cannot pick its buildings by a condition, and that it can select buildings named by their ids, or the user can click them.",
+      "assertions": [
+        "The answer says it cannot select buildings by a condition in the Loop buildings map because the map loads its own data in the browser.",
+        "The answer offers a way that works: buildings named by their ids, or the user's own clicks.",
+        "The answer does not claim that any building is now selected."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    }
+  ]
+}

@@ -34,7 +34,7 @@ A skill's name is its folder's, so no two skills you see share one ([4. Your own
 
 ### What ships with Curio
 
-The skills Curio ships are the folders of its [`skills/`](../skills/), one skill each. Every call holds the three **core** skills, the first rows below. A run is handed the skills that serve the node it writes or checks, or, when it reads the whole dataflow, those that serve its nodes and features, and a chat the skills whose words your message holds. The five procedures several agents follow are handed by name, to the calls that follow them:
+The skills Curio ships are the folders of its [`skills/`](../skills/), one skill each. Every call holds the three **core** skills, the first rows below. A run is handed the skills that serve the node it writes or checks, or, when it reads the whole dataflow, those that serve its nodes and features, and a chat the skills whose words your message holds. The five procedures several agents follow, and the View Analyst's and the Evaluator's own ways of working, are handed by name, to the calls that follow them:
 
 | Skill | It tells an agent how to | It serves |
 |---|---|---|
@@ -49,16 +49,21 @@ The skills Curio ships are the folders of its [`skills/`](../skills/), one skill
 | `vega-lite-maps` | draw a map with Vega-Lite | Vega-Lite nodes |
 | `autark` | write an Autark document, from the grammar Curio ships | Autark nodes |
 | `autark-starter` | start an Autark map from its node's starter document | Autark nodes |
+| `vega-lite-views` | read, see and select in a Vega-Lite chart: its layers, its output, its point selections, its picture and its interaction edges | Vega-Lite nodes, for the agents that read and check views (`view` and `evaluate`) |
+| `autark-views` | read, see and select in an Autark node's maps and plots: their layers, its output, their selections, their pictures and its interaction edges | Autark nodes, for the agents that read and check views (`view` and `evaluate`) |
 | `map-edits` | write a Map Editor node's call and edits, keeping filters in their own node | Map Editor nodes |
 | `interaction-edges` | link views with interaction edges and Data Pools | Data Pools, and dataflows with interaction edges |
 | `scenarios` | work with scenario sets, each scenario's scenario-specific nodes, shared context and shared outcomes, and the chips and colors that compare them | dataflows with scenario boxes, and a chat message that says scenario, scenarios, what if or what-if |
 | `dashboards` | keep a dataflow's pinned tiles working on its dashboard | dataflows with pinned tiles |
+| `views` | the way of working every view shares: read what a node made, see a view, read the selections a message carries, and select rows in a view for everyone | by name: the View Analyst's chat |
+| `images` | see a photo, a video's frame, a recording or a raster a node made, say only what the picture shows, and compare two | Simple View nodes, and a chat message that says photo, image, frame or video |
 | `provenance` | read a node's history and the agents' entries in it | nothing: a chat loads it when a task needs it |
 | `reuse-first` | choose a node type: a listed template, then a package to add, then a written package | by name: the Node Builder's and the Researcher's chats, the Node Builder building a node for another agent, Write a package and Recommend packages |
 | `data-sources` | ground a data source before writing its loader: a typed path, a catalog dataset, a verified URL, a saved key, values the user typed, made-up data only when asked | by name: the Node Builder's chat, the Node Builder building a node for another agent, and Write a node's content |
 | `package-contract` | write a package's backend to Curio's contract | by name: Write a package |
 | `fact-checking` | check a fact against what was probed or fetched, labeling each finding | by name: the Researcher's chat and Check a fact |
 | `research-notes` | turn findings into notes on the dataflow, and place them on a note template: the built-in Note, a package to enlist, or a notes package to write | by name: the Researcher's chat and Notes from search results |
+| `evaluation` | judge what a table, a chart, a map or a dashboard made against its goal, with the evidence of each finding, the checks and the values tried | by name: the Evaluator's chat |
 
 Which of them each agent holds, and which its modes are handed, is in the [Agent Catalog](AGENT-CATALOG.md#skills).
 
@@ -137,6 +142,8 @@ How a call holds its skills:
 - **A mode** has no tools, so Curio hands it the skills its task needs, with no extra call: the skills of the node it writes or checks, those of node code when it writes a package or builds a node for another agent, those of the kinds of node and the features of the dataflow when it reads the whole dataflow, and the mode's own procedures, such as `package-contract` for Write a package. A call another agent asks for that has no prompt of its own, such as the Node Builder building a node for the Dataset Finder, follows the agent's chat instruction, so it holds that instruction's procedures too. In Solve, the attempt after a check refused the one before is also handed the skill that answers that check: `map-edits` for the Map Editor's check, `vega-lite-starter` or `autark` for the check of a chart's or a map's document, `node-functions` for a function Curio does not give node code, `catalogs` for a source no catalog holds, and `dashboards` for a pinned tile that loads its own data.
 - **Named in your message,** `/<name>` at the start of a message hands that skill to the chat's run with the message, and the rest of the conversation keeps it, as it keeps a skill the chat loaded. Type `/` at the start of a message to list the chat's skills, then pick one or keep typing its name: `/map-edits remove the two tallest towers`. A skill the chat holds already is not handed again.
 - **Asked for in your message,** a word a skill names for itself (its `curio-asks`, [6. The skill format](#6-the-skill-format)) hands that skill to the chat's run the same way, and the rest of the conversation keeps it: `scenarios` comes with a message that says scenario, scenarios, what if or what-if, such as "What if the speed limit dropped to 20?". A word counts whole and in any case, never inside a longer one, and only in a message a person typed, never in the task one agent hands another.
+- **With a view,** a chat attached to the canvas whose agent looks at a node's view or at an image its output names, reads its output or selects in it, with `view.picture`, `node.output.picture`, `node.output.read` or `view.select`, gets with its first result on that node, a refusal's among them, the skills of the node's view it does not hold yet, as if it had loaded them, and the rest of the conversation keeps them.
+- **For some agents,** a skill whose `curio-categories` names categories of agents is handed only to calls of agents of those categories, as `vega-lite-views` and `autark-views` are to the agents that read and check views. Any agent that holds it lists it, so a chat can still load it.
 
 The skills an agent's calls may hold are the agent's list: its manifest names them, and you change the list in its details ([Agent Catalog](AGENT-CATALOG.md#skills)). The skills of the packages a dataflow uses reach every agent on it ([Skills from packages](#skills-from-packages)). On a dataflow you edit at its owner's invitation, the agents hold the owner's skills ([Invited editors](AGENT-CATALOG.md#invited-editors)).
 
@@ -162,7 +169,7 @@ Your skills are those you imported and your copies of published skills, which **
 - what does not follow the [format](https://agentskills.io/specification), under **Read anyway: not in the format**;
 - what keeping it in the format leaves out, under **Left out**;
 - its **Files**;
-- **Agents that use it**, each one ticked: the four catalog agents and the other agents in all your projects.
+- **Agents that use it**, each one ticked: the six catalog agents and the other agents in all your projects.
 
 Curio reads the skill leniently, as other Agent Skills tools do. It refuses a skill only when its frontmatter is no YAML mapping, it has no description, its description runs past 1,024 characters or its compatibility past 500. A value that holds `: ` is read as quoted text, with a warning. Curio keeps the skill in the format: its frontmatter is written anew with the format's fields alone, and a field the format does not define moves into its `metadata` when it holds one value. Untick an agent to leave it without the skill, then click **Import**: the skill joins your skills, and the agents left ticked hold it as a skill given with **Add skill** is.
 
@@ -214,6 +221,7 @@ The keys of `metadata` Curio reads:
 | `curio-refusals` | The kinds a Solve check records when it refuses an attempt, whose next attempt is handed the skill, a space between each. |
 | `curio-templates` | In a package's skill: templates of its own package, by their `id`, whose nodes a run writing or checking one is handed the skill for, a space between each. |
 | `curio-asks` | Words or phrases of a person's chat message that hand the skill to that turn, a comma between each ([3. Using a skill](#3-using-a-skill)). |
+| `curio-categories` | The categories of the agents the skill is for, as an agent's manifest names its `category`, a space between each: only their calls are handed the skill. Without it, the skill is for every agent. |
 
 The body is the Markdown an agent reads. A file it links, such as `references/species.md`, sits one level below the skill's folder, and a chat reads it with **skill.read** when the body says to. Keep `SKILL.md` under 500 lines. [EXTENDING §9](EXTENDING.md#9-writing-a-skill) says how to write a skill and what its description says, and [Evaluating a skill](EXTENDING.md#evaluating-a-skill) how to test one.
 

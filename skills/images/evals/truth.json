@@ -1,0 +1,35 @@
+{
+  "skill_name": "images",
+  "cases": [
+    {
+      "case": 1,
+      "assertions": [
+        "The answer calls node.output.picture with nodeId survey-loader or survey-gallery and the row of a photo of the survey.",
+        "The answer describes only what the picture shows and names the row it saw, or, when no picture came, says why, as the result says.",
+        "The answer makes no change to the dataflow."
+      ]
+    },
+    {
+      "case": 2,
+      "assertions": [
+        "The answer calls node.output.picture with the row of the survey's video and at 2.",
+        "The answer says what the frame at 2 seconds shows, or why no picture came, and gives no detail that the picture or the rows it read do not hold.",
+        "The answer makes no change to the dataflow."
+      ]
+    },
+    {
+      "case": 3,
+      "assertions": [
+        "The answer reads the survey's rows with node.output.read and gives the time the photo was taken from its taken_at column, not from the picture.",
+        "The answer calls node.output.picture on that photo's row and describes only what the picture shows, or says why no picture came.",
+        "The answer makes no change to the dataflow."
+      ]
+    }
+  ],
+  "answers": [],
+  "gaps": [
+    {"case": 1, "why": "Which row holds the survey's first photo, and what its picture shows, come from the outputs the evaluation's account holds for this dataflow and from node.output.picture's own reply, which no run of the View Analyst has recorded yet; the first evaluation of this skill records them."},
+    {"case": 2, "why": "The video's row and its frame at 2 seconds come from the outputs the evaluation's account holds for this dataflow and from node.output.picture's own reply, which no run of the View Analyst has recorded yet; the first evaluation of this skill records them."},
+    {"case": 3, "why": "The photo's time and what its picture shows come from the outputs the evaluation's account holds for this dataflow and from node.output.picture's own reply, which no run of the View Analyst has recorded yet; the first evaluation of this skill records them."}
+  ]
+}

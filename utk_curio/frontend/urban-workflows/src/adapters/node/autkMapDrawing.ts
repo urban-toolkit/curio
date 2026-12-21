@@ -25,8 +25,20 @@
  * The e2e captures and the map framing check read a map's pixels in the
  * animation frame that renders the map (`renderMapsForReading`): Chrome can
  * read back an idle WebGPU canvas, long after its last frame, as transparent.
+ * An agent's picture of a map is read in that frame too (`mapPicture`), with
+ * the canvas's own `toBlob`, as the captures read it with `toDataURL`. Chrome
+ * reads a WebGPU canvas that a 2D canvas draws (`drawImage`) through a copy it
+ * makes only while the page composites on the GPU, and draws it transparent
+ * where the page composites in software, as headless Chrome on CI's GPU
+ * runners does; `toBlob` and `toDataURL` copy the frame's own texture. An
+ * agent's picture of a plot is drawn from the SVG autk-plot drew
+ * (`plotPicture`).
  */
 import type { AutkMap } from '@urban-toolkit/autk-map';
+import {
+    drawFailed, drawsSomething, pictureWithinBounds, pngOf, scaledCopy, scaleWithin, svgPicture, type ImageLoader,
+    type ViewPicture,
+} from '../../utils/viewPictures';
 
 type KeptMap = Pick<AutkMap, 'requestRender' | 'destroy'>;
 
@@ -128,8 +140,14 @@ export function trackMaps(grammar: unknown): () => void {
  * are still asked.
  */
 export function renderMapsForReading(): Promise<void> {
+    return renderForReading(keptMaps);
+}
+
+/** Ask each of *maps* for a frame, and resolve inside the animation frame
+ * that renders them, as `renderMapsForReading` does for every map kept. */
+function renderForReading(maps: Iterable<Pick<AutkMap, 'requestRender'>>): Promise<void> {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return Promise.resolve();
-    for (const map of keptMaps) {
+    for (const map of maps) {
         try {
             map.requestRender();
         } catch (error) {
@@ -138,6 +156,111 @@ export function renderMapsForReading(): Promise<void> {
     }
     // Asked after the maps' own frames, so it runs after them in the same frame.
     return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+/**
+ * How many times an agent's picture of a map reads the map, each time in a
+ * frame that renders it, before it is given up, and how long the tab waits
+ * between two reads: all of it well within the tab's draw time
+ * (providers/agents/pictureAnswers `DRAW_WITHIN_MS`).
+ */
+export const MAP_READS = 5;
+export const MAP_READ_PAUSE_MS = 250;
+
+/** The frames *map* has rendered, as autk-map counts them (`renderStats`);
+ * null when it does not say. */
+function framesRendered(map: unknown): number | null {
+    try {
+        const count = (map as { renderStats?: { frameCount?: unknown } }).renderStats?.frameCount;
+        return typeof count === 'number' ? count : null;
+    } catch {
+        return null;
+    }
+}
+
+/** The picture *png* holds, decoded for a 2D canvas to draw; null when it
+ * cannot be decoded. */
+async function decoded(png: Blob): Promise<ImageBitmap | null> {
+    try {
+        return await createImageBitmap(png);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * One read of *canvas*, which the maps *asked* draw on: in the frame that
+ * renders them, the canvas's own PNG, taken before anything else is awaited,
+ * then decoded and copied at the scale that brings it within the picture's
+ * bounds. 'unread' when the canvas gave no PNG or it could not be decoded;
+ * null when the page gives no 2D canvas to copy it onto.
+ */
+async function readInFrame(
+    canvas: HTMLCanvasElement,
+    asked: Array<Pick<AutkMap, 'requestRender'>>,
+): Promise<HTMLCanvasElement | 'unread' | null> {
+    await renderForReading(asked);
+    // toBlob takes its picture as it is called, in this frame, while the
+    // canvas holds the one just rendered into it; only the encoding comes later.
+    const png = await pngOf(canvas);
+    const image = png ? await decoded(png) : null;
+    if (!image) return 'unread';
+    try {
+        return scaledCopy(image, image.width, image.height, scaleWithin(image.width, image.height));
+    } finally {
+        image.close();
+    }
+}
+
+/**
+ * An agent's picture of *map*, one of the maps a grammar drew, as its canvas
+ * shows it now (utils/viewPictures): read in the frame that renders it, at
+ * the scale that brings it within the picture's bounds. A read that gives
+ * nothing to see, a canvas that reads back blank or gives no PNG, is made
+ * again in a later frame, `MAP_READS` times in all, `MAP_READ_PAUSE_MS`
+ * apart. A map whose canvas has no size has drawn nothing; one that no read
+ * shows could not be drawn, and the console says how each read went and how
+ * many frames the map rendered for them.
+ */
+export async function mapPicture(map: unknown): Promise<ViewPicture> {
+    const canvas = (map as { canvas?: unknown } | null | undefined)?.canvas;
+    if (!(canvas instanceof HTMLCanvasElement) || !canvas.width || !canvas.height) return { declined: 'not-drawn' };
+    // The map itself is asked for each frame, kept by a node or not.
+    const asked = typeof (map as { requestRender?: unknown }).requestRender === 'function'
+        ? [map as Pick<AutkMap, 'requestRender'>]
+        : [];
+    const framesBefore = framesRendered(map);
+    let blank = 0;
+    let unread = 0;
+    for (let read = 0; read < MAP_READS; read++) {
+        if (read > 0) await new Promise((resolve) => setTimeout(resolve, MAP_READ_PAUSE_MS));
+        const copy = await readInFrame(canvas, asked);
+        if (copy === null) return drawFailed('the page gave no 2D canvas to copy the map onto');
+        if (copy === 'unread') unread += 1;
+        else if (drawsSomething(copy)) return pictureWithinBounds(copy);
+        else blank += 1;
+    }
+    const framesAfter = framesRendered(map);
+    const frames = framesBefore === null || framesAfter === null
+        ? ''
+        : `; the map rendered ${framesAfter - framesBefore} frames for them`;
+    return drawFailed(
+        `no read of the map showed it: of ${MAP_READS} reads, ${blank} read back blank and ${unread} could not be read${frames}`,
+    );
+}
+
+/**
+ * An agent's picture of a plot a grammar drew in *element*, the plot's own
+ * (autkViews `viewElementId`): the SVG autk-plot drew there, as it shows now
+ * (utils/viewPictures `svgPicture`, its image loaded by *load*). A plot
+ * autk-plot drew as HTML alone, such as a table, has no picture; an element
+ * that is gone, or holds nothing yet, has drawn nothing.
+ */
+export async function plotPicture(element: Element | null, load?: ImageLoader): Promise<ViewPicture> {
+    if (!element) return { declined: 'not-drawn' };
+    const svg = Array.from(element.children).find((child) => child.localName === 'svg');
+    if (svg) return svgPicture(svg as SVGSVGElement, load);
+    return { declined: element.children.length > 0 ? 'no-picture' : 'not-drawn' };
 }
 
 // The e2e captures and the map framing check read map canvases through it

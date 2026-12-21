@@ -78,6 +78,18 @@ export function widgetsChangeOutput(nodeType: unknown): boolean {
   return !descriptor || Boolean(descriptor.hasCode || descriptor.hasGrammar);
 }
 
+/**
+ * Whether the change *settings* makes to a node of *nodeType* changes what
+ * the node makes: it gives widgets values, and a new value of them can
+ * (`widgetsChangeOutput`). Such a change leaves the node out of date and asks
+ * for an automatic run, wherever it is made: in the node, through its setters
+ * here (`writeNodeSettings`), or by an agent this tab asked, whose values the
+ * dataflow's doc brings (`useAgentCanvasMutations`).
+ */
+export function settingsChangeOutput(nodeType: unknown, settings: NodeSettings): boolean {
+  return Boolean(settings.widgets) && widgetsChangeOutput(nodeType);
+}
+
 /** *widgets*, a node's, with each one *values* names given that value, as
  * the Widgets tab sets a value, then each of *declared*, its template's
  * widgets, that the node holds none of and *values* names, with that value:
@@ -201,7 +213,7 @@ export function writeNodeSettings(canvas: NodeSettingsCanvas, nodeId: string, se
   const node = nodes.find((n) => n.id === nodeId);
   if (!node) return;
   canvas.updateDataNode(nodeId, withNodeSettings(node.data ?? {}, rest));
-  if (!rest.widgets || !widgetsChangeOutput(node.data?.nodeType)) return;
+  if (!settingsChangeOutput(node.data?.nodeType, rest)) return;
   canvas.markNodeStale?.(nodeId);
   canvas.markDirty?.();
   canvas.requestAutoRun?.([nodeId]);

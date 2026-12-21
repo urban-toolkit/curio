@@ -614,6 +614,71 @@ def test_a_thumbnail_whose_picture_cannot_be_opened_for_a_reason_of_its_own_answ
     assert os.strerror(errno.EIO) in res.get_data(as_text=True), res.data[:300]
 
 
+@pytest.mark.parametrize("isolation", ["on", "off"])
+def test_a_thumbnail_whose_read_drew_a_picture_past_its_limit_is_refused_before_it_is_read(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, isolation,
+):
+    """A thumbnail whose read drew a picture larger than a thumbnail's limit
+    answers 415, in words that say so, with isolation on as with it off: the
+    length of the copy this process keeps of it is checked first, and that
+    copy is never read back."""
+    import builtins
+
+    from utk_curio.backend.app.discovery.application import media as drawn_here
+    from utk_curio.sandbox.reads import media as sandbox_media
+
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+    if isolation == "on":
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        sandbox_reads.answered_here(monkeypatch)
+    else:
+        monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    limit = 4096
+    monkeypatch.setattr(drawn_here, "MAX_THUMBNAIL_BYTES", limit)
+
+    def drawn_past_the_limit(_kind, _source, path):
+        with open(path, "wb") as made:
+            made.write(drawn_here.JPEG_START + bytes(limit))
+
+    monkeypatch.setattr(sandbox_media, "write_thumbnail", drawn_past_the_limit)
+    read_back = []
+    real_read_bytes, real_path_open = Path.read_bytes, Path.open
+
+    def the_kept_copy(file) -> bool:
+        if not isinstance(file, (str, os.PathLike)):
+            return False
+        path = Path(file)
+        return path.name == KEPT_PICTURE and path.parent.parent.name == "read-inbox"
+
+    def read_bytes(self):
+        if the_kept_copy(self):
+            read_back.append("read_bytes")
+        return real_read_bytes(self)
+
+    def path_open(self, mode="r", *args, **kwargs):
+        if the_kept_copy(self) and not any(flag in mode for flag in "wxa+"):
+            read_back.append(f"Path.open({mode!r})")
+        return real_path_open(self, mode, *args, **kwargs)
+
+    def opened(file, mode="r", *args, **kwargs):
+        if the_kept_copy(file) and not any(flag in mode for flag in "wxa+"):
+            read_back.append(f"open({mode!r})")
+        return builtins.open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(Path, "open", path_open)
+    # The module's own name is looked up before the builtin.
+    monkeypatch.setattr(drawn_here, "open", opened, raising=False)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 415, res.data[:300]
+    assert f"larger than {limit} bytes" in res.get_json()["error"], res.data[:300]
+    assert read_back == [], "the picture drawn was read before its length was checked"
+
+
 #: Where the copy this process keeps of the picture a thumbnail's read drew
 #: (``reads.read``'s *into*) meets an error: its open, an input or output
 #: error, or its write, out of room or an input or output error.

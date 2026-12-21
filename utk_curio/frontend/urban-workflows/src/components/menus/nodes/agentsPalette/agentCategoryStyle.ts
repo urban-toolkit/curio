@@ -1,4 +1,5 @@
 import {
+  faChartSimple,
   faCircleNodes,
   faClipboardCheck,
   faCube,
@@ -20,9 +21,9 @@ export type AgentCategory = keyof typeof AGENT_CATEGORY_ICON;
  *
  * **Colour.** The tokens live in `styles/curioTokens.css` as the
  * `--curio-category-agent-*` family; this file only names which key a category
- * uses. Three of the five alias an existing colour because the tie is honest
+ * uses. Three of the six alias an existing colour because the tie is honest
  * (data is the data blue, evaluate the computation purple, package the package
- * grey) and two are the family's own (canvas indigo, node rose).
+ * grey) and three are the family's own (canvas indigo, node rose, view teal).
  *
  * This file has been wrong twice, in opposite directions, and both are worth
  * remembering:
@@ -61,6 +62,7 @@ export const AGENT_CATEGORY_FALLBACK: AgentPaletteKey = "package";
 export const AGENT_CATEGORY_KEYS: readonly AgentPaletteKey[] = [
   "node",
   "canvas",
+  "view",
   "data",
   "evaluate",
   "package",
@@ -74,12 +76,14 @@ export const AGENT_CATEGORY_KEYS: readonly AgentPaletteKey[] = [
  * - `canvas` is the dataflow glyph: the canvas *is* the dataflow.
  * - `node` is a node graph, for an agent scoped to one node.
  * - `evaluate` is a checked clipboard: it reviews rather than acts.
+ * - `view` is a bar chart: it works with what the dataflow shows.
  */
 export const AGENT_CATEGORY_ICON = {
   data: faDatabase,
   package: faCube,
   canvas: faDiagramProject,
   node: faCircleNodes,
+  view: faChartSimple,
   evaluate: faClipboardCheck,
 } satisfies Record<string, IconDefinition>;
 

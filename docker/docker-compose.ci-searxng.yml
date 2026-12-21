@@ -1,0 +1,11 @@
+# Compose file of the bucket-mounts job's web search check
+# (.github/workflows/docker-compose.yml), merged after the deploy's
+# docker-compose.searxng.yml
+# (COMPOSE_FILE=docker/docker-compose.searxng.yml:docker/docker-compose.ci-searxng.yml).
+# It changes only the image: the GHCR copy of the one that file pins, at the
+# same digest (scripts/ci_ghcr_copies.py, whose env names it), so the job pulls
+# nothing from Docker Hub. The settings, the network and the check are the
+# deploy's.
+services:
+  searxng:
+    image: ${CURIO_CI_SEARXNG_IMAGE:?the GHCR copy of the web search's SearXNG (scripts/ci_ghcr_copies.py env)}

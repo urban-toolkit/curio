@@ -916,6 +916,33 @@ def test_a_fetched_dataset_reaches_the_child_only_as_a_staged_link():
     assert direct == "denied", "the child opened a fetched file by its path: %s" % direct
 
 
+def test_a_fetched_raster_a_node_returns_is_stored_and_read_whole():
+    """Milan MRT Loader's code, as the execution user, with the Milan raster
+    a pip install downloaded: the raster it returns is stored, and a node
+    that reads that output as its input gets the raster's file whole."""
+    with open(os.path.join(CHECKOUT, "datasets", "data.utk.milan-mrt@1", "data", "milan-mrt.tif"), "rb") as handle:
+        expected = hashlib.sha256(handle.read()).hexdigest()
+    loaded = assert_ran(_request("/exec", {
+        "code": '    return curio_load_data("data.utk.milan-mrt")\n',
+        "file_path": "",
+        "nodeType": NODE_TYPE,
+        "dataType": "",
+        "user_key": USER_KEY,
+        "save_dataset": False,
+        "dataset_paths": {"data.utk.milan-mrt": FETCHED_RASTER},
+    }), "returning the fetched raster")
+    assert loaded["output"]["dataType"] == "raster", loaded["output"]
+    assert loaded["output"]["path"], loaded["output"]
+
+    read = assert_ran(run_node("""
+        import hashlib
+
+        with open(input_0.name, "rb") as handle:
+            print(hashlib.sha256(handle.read()).hexdigest())
+    """, file_path=loaded["output"]["path"], data_type="raster"), "reading the stored raster")
+    assert printed(read).splitlines()[-1] == expected, "the stored raster is not the Milan raster's file"
+
+
 @pytest.mark.parametrize("model_folder", [
     LAUNCH_DIR + "/packages/" + DEEP_UMBRA + "@1",
     FETCHED_RELEASE + "/packages/" + DEEP_UMBRA + "@1",

@@ -74,7 +74,10 @@ def signin_route():
     if CURIO_NO_AUTH:
         return _auth_disabled_response()
     body = request.get_json(silent=True) or {}
-    identifier = body.get("identifier", "")
+    raw_identifier = body.get("identifier")
+    # A username holds no spaces, so spaces around one are a slip; a value that
+    # is not text (null, a number) is no identifier, not the text it prints as.
+    identifier = raw_identifier.strip() if isinstance(raw_identifier, str) else ""
     password = body.get("password", "")
 
     if not rate_limit.can_attempt(_ip(), identifier):

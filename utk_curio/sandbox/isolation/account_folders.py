@@ -412,27 +412,30 @@ def _why_it_stays(folder, name) -> str | None:
 def remove_spill_leftovers(shared_data_dir, *, say=None) -> None:
     """With isolation off, as the sandbox starts and before any run, remove
     from ``exec-scratch``, beside the shared data folder *shared_data_dir*,
-    each folder of this process's account that node code's DuckDB spilled
-    in and a process which ended left
-    (``node_code_environment.spill_folder_left_behind``), by descriptor,
-    following no link, through a sweep of its own (``exec_folders.Sweep``),
-    which goes on past what it cannot read or remove. A folder of a running
-    process stays: another sandbox started beside this one, or a process
-    that runs node code itself, can use the same ``exec-scratch``. How many
-    folders it removed, and how many things it could not read or remove,
-    go to *say*, standard error by default, a line each; the next start
-    tries those again. Nothing where the platform has no
-    descriptor-relative calls (Windows)."""
-    if not exec_folders.BY_DESCRIPTOR:
-        return
+    each folder that node code's DuckDB spilled in and a process which ended
+    left (``node_code_environment.spill_folder_left_behind``): by
+    descriptor, following no link, each that this process's account owns,
+    through a sweep of its own (``exec_folders.Sweep``), which goes on past
+    what it cannot read or remove. Where the platform has no
+    descriptor-relative calls (Windows), by path instead, following no link
+    and no junction, with no owner to compare (which folders are this
+    account's there is :func:`_spill_leftovers_removed_by_path`'s rule),
+    counted in the same sweep. A folder of a running process stays: another sandbox
+    started beside this one, or a process that runs node code itself, can
+    use the same ``exec-scratch``. How many folders it removed, and how many
+    things it could not read or remove, go to *say*, standard error by
+    default, a line each; the next start tries those again."""
     say = say or _sandbox_says
     scratch = exec_folders.scratch_base(shared_data_dir)
     sweep = exec_folders.Sweep()
     removed = 0
-    base = sweep.opened(exec_folders.open_base, scratch)
-    if base:
-        with base:
-            removed = _spill_leftovers_removed(base, sweep)
+    if not exec_folders.BY_DESCRIPTOR:
+        removed = _spill_leftovers_removed_by_path(scratch, sweep.unread)
+    else:
+        base = sweep.opened(exec_folders.open_base, scratch)
+        if base:
+            with base:
+                removed = _spill_leftovers_removed(base, sweep)
     if removed:
         say(f"removed {removed} folder(s) node code's DuckDB spilled in, left by processes that ended, from {scratch}")
     if sweep.unread[0]:
@@ -460,6 +463,95 @@ def _spill_leftovers_removed(base, sweep) -> int:
         if sweep.removed(base, name):
             removed += 1
     return removed
+
+
+def _spill_leftovers_removed_by_path(scratch, unread) -> int:
+    """How many folders :func:`remove_spill_leftovers` removed from
+    ``exec-scratch``, at the path *scratch*, where the platform has no
+    descriptor-relative calls (Windows), by path. Its names are read whole
+    before any goes. Each that ``spill_folder_left_behind`` accepts and that
+    is a real folder (:func:`_real_folder`) is removed with everything in it
+    (:func:`_empty_by_path`); a link, a junction, or anything else of such a
+    name stays as it is.
+
+    Which folders are this account's is the process's to say there, not an
+    owner's: Windows gives Python no owner of a file to compare with this
+    process's account (``os.lstat``'s ``st_uid`` is 0), and node code runs
+    in the sandbox's own process, as the account that started it. A folder a
+    running process named stays, whoever's that process is, and one a
+    process that ended named goes as far as this account may remove it.
+
+    What cannot be read or removed counts one in *unread*, a list of one
+    number, as a sweep counts it (``exec_folders.Sweep``), once for each
+    folder that stays, whatever in it stays, a file something still holds
+    (``PermissionError``) among it; and the start goes on."""
+    try:
+        with os.scandir(scratch) as listing:
+            names = sorted(entry.name for entry in listing if spill_folder_left_behind(entry.name))
+    except (FileNotFoundError, NotADirectoryError):
+        return 0  # no exec-scratch there: nothing to remove
+    except OSError:
+        unread[0] += 1
+        return 0  # it cannot be listed: the next start tries again
+    removed = 0
+    for name in names:
+        path = os.path.join(scratch, name)
+        try:
+            if not _real_folder(path):
+                continue  # a link, a junction, or no folder: left as it is
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # gone since it was listed
+        except OSError:
+            unread[0] += 1
+            continue  # its status cannot be read
+        with contextlib.suppress(OSError):  # what stays is looked up below
+            _empty_by_path(path, 1)
+            os.rmdir(path)
+        try:
+            os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            removed += 1
+            continue
+        except OSError:
+            pass  # it cannot be looked up: counted as what stays
+        unread[0] += 1
+    return removed
+
+
+def _real_folder(path) -> bool:
+    """Whether *path* is a folder itself, by its own status (``os.lstat``):
+    not a link, and not a junction (``os.path.isjunction``) or any other
+    reparse point, a volume's mount point among them, which Windows reads as
+    a folder that leads elsewhere. Raises what reading its status raises."""
+    status = os.lstat(path)
+    return (
+        stat.S_ISDIR(status.st_mode)
+        and not getattr(status, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        and not os.path.isjunction(path)
+    )
+
+
+def _empty_by_path(path, depth) -> None:
+    """Remove what the real folder *path*, *depth* folders below
+    ``exec-scratch``, holds, by path, as far as it can: its names read
+    whole, each entry by its own status (:func:`_real_folder`), a real
+    folder emptied the same way and then removed, down to
+    ``exec_folders.DEPTH`` folders below ``exec-scratch`` as a walk by
+    descriptor goes, and anything else, a file, a link or a junction,
+    removed as it is (``os.unlink``, which removes a link or a junction
+    itself, never what it leads to). What cannot be read or removed stays,
+    and the folders that hold it with it. Raises what listing *path*
+    raises."""
+    with os.scandir(path) as listing:
+        names = [entry.name for entry in listing]
+    for name in names:
+        inner = os.path.join(path, name)
+        with contextlib.suppress(OSError):  # it stays, as the rest is removed
+            if not _real_folder(inner):
+                os.unlink(inner)
+            elif depth < exec_folders.DEPTH:
+                _empty_by_path(inner, depth + 1)
+                os.rmdir(inner)
 
 
 def _accounts_to_hand_over(users, execution_uid, done: _Pass) -> list:

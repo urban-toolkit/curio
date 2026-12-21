@@ -1,11 +1,11 @@
 {
   "id": "agent.curio.generated-content-evaluator",
-  "name": "Generated Content Evaluator",
+  "name": "Evaluator",
   "category": "evaluate",
   "version": "1.0.0",
-  "purpose": "Judge whether generated node content does what its goal and assumptions say: findings with quoted evidence and an advisory verdict. Never approves, never mutates, never replaces execution-based validation.",
+  "purpose": "Judge what a node or the dataflow made against its goal, and back each finding with checks it runs and values it tries. Advice only: it changes nothing.",
   "catalog": {
-    "listed": false,
+    "listed": true,
     "order": 7
   },
   "skills": [
@@ -17,7 +17,11 @@
     "vega-lite-starter",
     "autark-starter",
     "vega-lite-maps",
-    "map-edits"
+    "map-edits",
+    "images",
+    "vega-lite-views",
+    "autark-views",
+    "evaluation"
   ],
   "roles": [
     "validation"
@@ -26,6 +30,12 @@
     {
       "id": "content.quality.evaluate",
       "contractVersion": "1",
+      "instruction": "content.quality.evaluate",
+      "reads": [
+        "nodeContext",
+        "targetContext"
+      ],
+      "requiredConfig": [],
       "label": "Check generated node content against its goal"
     }
   ],
@@ -35,6 +45,13 @@
       "variables": []
     },
     "instruction": {
+      "path": "prompts/evaluator_instruction.md",
+      "variables": [],
+      "skills": [
+        "evaluation"
+      ]
+    },
+    "content.quality.evaluate": {
       "path": "prompts/evaluate_generated_content_prompt.md",
       "variables": []
     }
@@ -51,8 +68,9 @@
   ],
   "inputs": {
     "reads": [
-      "nodeContext",
-      "targetContext"
+      "mission",
+      "targetContext",
+      "dataflowContext"
     ],
     "requiredConfig": []
   },
@@ -65,6 +83,27 @@
     },
     {
       "id": "dataflow.read"
+    },
+    {
+      "id": "node.output.read"
+    },
+    {
+      "id": "node.check"
+    },
+    {
+      "id": "dashboard.read"
+    },
+    {
+      "id": "dashboard.try"
+    },
+    {
+      "id": "view.picture"
+    },
+    {
+      "id": "node.output.picture"
+    },
+    {
+      "id": "dataflow.try"
     }
   ],
   "runtime": {

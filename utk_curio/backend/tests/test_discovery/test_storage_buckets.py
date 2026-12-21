@@ -101,6 +101,41 @@ class TestTheShippedBuckets:
         assert len(index) == 47
         assert (index["width"] > 0).all()
 
+    def test_an_agents_look_at_a_hugging_face_file_not_cached_fetches_nothing_and_says_to_cache_it(
+        self, client, auth, app, shipped_root, fixture_corpus, user_and_token, monkeypatch,
+    ):
+        """A row of a Hugging Face collection whose files are not cached names
+        a file that is not on this machine: an agent's look at the file the
+        row names is refused, saying to cache the collection's files first,
+        and nothing is fetched."""
+        import pandas as pd
+
+        from utk_curio.backend.app.agents.application import cell_files
+        from utk_curio.backend.app.discovery.application import media
+        from utk_curio.backend.app.discovery.providers.huggingface import HuggingFaceStorage
+        from utk_curio.sandbox.util.collections import media_url
+
+        job = add(client, auth, HF, "task-images")
+        assert job["status"] == "completed", job.get("error")
+        dataset = job["dataset"]
+        file_id = pd.read_parquet(dataset["path"])["file_id"].iloc[0]
+        fetched = []
+
+        def fetch(*args, **_kwargs):
+            fetched.append(args)
+            raise AssertionError("an agent's look fetched a file that is not on this machine")
+
+        monkeypatch.setattr(HuggingFaceStorage, "open", fetch)
+        monkeypatch.setattr(HuggingFaceStorage, "stream", fetch)
+        monkeypatch.setattr(media, "_fetched", fetch)
+        asker, _token = user_and_token
+
+        refused = cell_files.file_of_cell(asker, None, media_url(dataset["id"], file_id))
+
+        assert isinstance(refused, cell_files.CellRefused), refused
+        assert "cache the collection's files first" in refused.text and refused.status == 415, refused
+        assert fetched == []
+
 
 # ── a corpus built here ────────────────────────────────────────────────────
 

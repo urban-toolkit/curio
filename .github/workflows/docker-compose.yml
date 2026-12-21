@@ -179,7 +179,8 @@ on:
       # or any run of a few tests: they run as on a push, not re-minted, and
       # only the jobs and parts that hold one start (build-image's collection,
       # below; scripts/ci_selected_tests.py). test-isolated, test-exec-user,
-      # preview-runner and the stress jobs do not run, and ci-report checks
+      # preview-runner and the stress jobs do not run, windows-spill-folders
+      # runs its own tests when a sandbox test is named, and ci-report checks
       # that every selected test ran.
       tests:
         description: 'Run only these tests: space-separated pytest node ids or paths under utk_curio/backend/tests or utk_curio/sandbox/tests, and Jest test files under utk_curio/frontend/urban-workflows/src (empty for all)'
@@ -224,9 +225,12 @@ concurrency:
 #   * A self-hosted runner's labels are its machine (arcade, utk,
 #     utk-desktop-01 to -03; every desktop also carries utk-desktop) and its
 #     kind (cpu or gpu).
-#   * test-desktop-stress, unit (sandbox), preview-runner and bucket-mounts:
-#     always ubuntu-latest. The first two measure a 4-core, 16 GB laptop;
-#     bucket-mounts loads an AppArmor profile into its runner's kernel.
+#   * test-desktop-stress, unit (sandbox), preview-runner, copy-images and
+#     bucket-mounts: always ubuntu-latest. The first two measure a 4-core,
+#     16 GB laptop; bucket-mounts loads an AppArmor profile into its runner's
+#     kernel.
+#   * windows-spill-folders: always windows-latest, a hosted runner too.
+#   * reclaim-hand-back: always an arcade CPU runner, where reclaim runs.
 #   * test-gpu-stress: always utk-gpu.
 #
 # GitHub cannot send a job to one runner, or another when the first is busy, so
@@ -334,8 +338,9 @@ jobs:
       # get theirs from build-image's last step. CPU keys in critical-path
       # order: the first ones get the hosted room, and build-image comes first,
       # since most jobs wait for it. One key per job, matching each runs-on
-      # (ciParts.test.ts checks both picks). preview-runner and bucket-mounts
-      # always run hosted and start at once, so their slots are held back.
+      # (ciParts.test.ts checks both picks). preview-runner, windows-spill-folders
+      # and copy-images always run hosted and start with the run, and so does
+      # bucket-mounts once copy-images ends: a slot is held back for each.
       - name: 🎯 Pick a runner for each job that starts at once
         id: pick
         env:
@@ -343,7 +348,7 @@ jobs:
           CURIO_CI_POOL: ${{ (inputs.pool && inputs.pool != 'auto') && inputs.pool || vars.CURIO_CI_POOL || 'auto' }}
           CURIO_CI_GPU_POOL: ${{ (inputs.gpu_pool && inputs.gpu_pool != 'auto') && inputs.gpu_pool || vars.CURIO_CI_GPU_POOL || 'auto' }}
         run: |
-          python3 scripts/ci_pick_runners.py --hosted-reserved 2 --gpu test-gpu build-image jest ci-report
+          python3 scripts/ci_pick_runners.py --hosted-reserved 4 --gpu test-gpu build-image jest ci-report
 
   # The image every CPU job below runs, built once per commit and pushed to
   # GHCR under the commit's SHA, unless a run already built the same tree (see
@@ -496,7 +501,8 @@ jobs:
         run: |
           early_inputs="docker/Dockerfile docker/Dockerfile.dockerignore requirements.txt package.json package-lock.json
             scripts/ci-requirements.txt
-            utk_curio/frontend/urban-workflows/package.json utk_curio/frontend/urban-workflows/package-lock.json"
+            utk_curio/frontend/urban-workflows/package.json utk_curio/frontend/urban-workflows/package-lock.json
+            utk_curio/frontend/urban-workflows/vendor"
           if git diff --quiet HEAD^1 HEAD -- $early_inputs; then
             early_changed=false
             echo "the early layers' inputs are those of the first parent"
@@ -2143,6 +2149,200 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The sandbox's start with isolation off on Windows, which has no
+  # descriptor-relative calls: it removes the folders node code's DuckDB
+  # spilled in that processes which ended left in exec-scratch by path,
+  # following no link and no junction (isolation/account_folders.py), and
+  # whether a process runs is psutil's answer there as everywhere
+  # (node_code_environment._running). The unit job runs the same tests on
+  # Linux, the removal by path among them; here junctions, a file another
+  # process holds and process ids are Windows' own. And the checks that a
+  # GeoTIFF Curio writes, or a node returns, is whole (reads/geo_open.py),
+  # where Python has no pread or pwrite: the unit job runs those tests with
+  # both taken out; here a read in text mode and a file that cannot be
+  # removed while a descriptor holds it are Windows' own. Picked by node id:
+  # the rest of the sandbox suite is for Linux.
+  windows-spill-folders:
+    # pick-runners only for its tested_by, as preview-runner.
+    needs: pick-runners
+    if: >-
+      !cancelled() &&
+      needs.pick-runners.outputs.tested_by == '' &&
+      !inputs.remint &&
+      github.event_name != 'schedule' &&
+      github.event.action != 'labeled' &&
+      (!inputs.tests || contains(inputs.tests, 'utk_curio/sandbox/tests'))
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v6
+
+      - name: 🐍 Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            scripts/ci-requirements.txt
+
+      # The framework's libraries, and those of the packages Curio ships, as
+      # CI's image holds them (scripts/ci-requirements.txt): the sandbox's
+      # start imports DuckDB, which a package's manifest names.
+      - name: 📦 Install the libraries CI's image holds
+        run: python -m pip install --quiet -r requirements.txt -r scripts/ci-requirements.txt
+
+      - name: 🧪 The start's removal of the spill folders processes that ended left, and the checks that a GeoTIFF is whole, on Windows
+        run: |
+          set -euo pipefail
+          mkdir -p ci-report
+          tests=utk_curio/sandbox/tests
+          python -m pytest -v -ra --junitxml=ci-report/windows-spill-folders.xml \
+            "$tests/test_spill_leftovers.py::test_whether_a_process_runs_is_psutils_answer_on_every_platform" \
+            "$tests/test_spill_leftovers.py::test_by_path_the_start_removes_the_spill_folders_processes_that_ended_left" \
+            "$tests/test_spill_leftovers.py::test_by_path_a_link_or_a_junction_of_a_spill_folders_name_stays_with_what_it_leads_to" \
+            "$tests/test_spill_leftovers.py::test_by_path_a_link_or_a_junction_in_a_spill_folder_goes_as_itself" \
+            "$tests/test_spill_leftovers.py::test_by_path_a_file_something_still_holds_stays_counted_and_the_start_goes_on" \
+            "$tests/test_duckdb_spill_folders.py::test_with_isolation_off_the_sandboxs_start_removes_the_spill_folders_processes_that_ended_left" \
+            "$tests/test_duckdb_spill_folders.py::test_with_isolation_off_the_sandbox_serves_where_its_data_folder_cannot_be_made" \
+            "$tests/test_rasters.py::test_as_on_windows_a_whole_geotiff_a_node_returns_passes_the_stores_check" \
+            "$tests/test_rasters.py::test_as_on_windows_copy_raster_writes_a_geotiff_whole" \
+            "$tests/test_rasters.py::test_as_on_windows_new_geotiff_writes_a_geotiff_whole" \
+            "$tests/test_rasters.py::test_as_on_windows_a_geotiff_cut_so_its_block_ends_past_the_file_is_refused" \
+            "$tests/test_rasters.py::test_as_on_windows_a_write_left_cut_short_fails_in_words_and_leaves_no_file"
+
+      - name: 📤 Upload the results for the CI report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ci-inputs-windows-spill-folders
+          path: ci-report/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # GHCR copies of the Docker Hub images that bucket-mounts and
+  # reclaim-hand-back run, each at its pinned digest, in the CI image's own
+  # package (scripts/ci_ghcr_copies.py): rclone and SearXNG at the digests the
+  # deploy pins, and python:3.12-alpine. A copy already there stays, so Docker
+  # Hub is read only by the first run after a pin changes, and those jobs pull
+  # nothing from it. Beside build-image, the one job that writes the package.
+  copy-images:
+    # pick-runners only for its tested_by, as preview-runner.
+    needs: pick-runners
+    if: >-
+      !cancelled() &&
+      needs.pick-runners.outputs.tested_by == '' &&
+      !inputs.remint &&
+      github.event_name != 'schedule' &&
+      github.event.action != 'labeled' &&
+      !inputs.tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v6
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 📦 Copy to GHCR each pinned image that is not there yet
+        run: python3 scripts/ci_ghcr_copies.py copy
+
+  # reclaim's hand-back on a real self-hosted runner, as a job that ended
+  # before its stop-stack leaves the next one: a folder a container wrote as
+  # root, and an image of a CI stack's name, from which reclaim runs chown as
+  # root. The job runs reclaim's own lines again (`*reclaim`, the step every
+  # self-hosted job starts with: it runs before checkout, so no script of the
+  # repository could hold them), then checks that the folder is the runner
+  # user's and the image is gone. The image is the GHCR copy of
+  # python:3.12-alpine under a CI stack's name, since reclaim needs no more of
+  # an early-ended job's image than chown as root, and the CI image is 17 GB.
+  reclaim-hand-back:
+    needs: [pick-runners, copy-images]
+    if: >-
+      !cancelled() &&
+      needs.pick-runners.result == 'success' &&
+      needs.pick-runners.outputs.tested_by == '' &&
+      needs.copy-images.result == 'success' &&
+      !inputs.remint &&
+      github.event_name != 'schedule' &&
+      github.event.action != 'labeled' &&
+      !inputs.tests
+    runs-on: [self-hosted, arcade, cpu]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - *reclaim
+
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v6
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 🏷️ Name the GHCR copies
+        run: python3 scripts/ci_ghcr_copies.py env | tee -a "$GITHUB_ENV"
+
+      - name: 🧪 Leave a root-owned folder and a CI stack's image, as a job that ended early leaves them
+        run: |
+          set -euo pipefail
+          if [ "$(id -u)" = 0 ]; then
+            echo "::error::this runner's user is root, so no file here can be another account's"
+            exit 1
+          fi
+          python3 scripts/ci_image_slots.py pull "$CURIO_CI_PYTHON_IMAGE"
+          docker tag "$CURIO_CI_PYTHON_IMAGE" curio-ci-reclaim-curio:check
+          docker image rm "$CURIO_CI_PYTHON_IMAGE" > /dev/null
+          docker run --rm --pull=never -v "$PWD:/w" -w /w curio-ci-reclaim-curio:check \
+            sh -c 'mkdir -p .reclaim-check/deep && echo left > .reclaim-check/deep/file'
+          stat -c '%u:%g %n' .reclaim-check .reclaim-check/deep .reclaim-check/deep/file
+          test "$(stat -c %u:%g .reclaim-check/deep/file)" = 0:0
+          docker image ls --format '{{.Repository}}:{{.Tag}}'
+
+      - *reclaim
+
+      - name: ✅ The folder is the runner user's again, and the image is gone
+        run: |
+          set -euo pipefail
+          stat -c '%u:%g %n' .reclaim-check .reclaim-check/deep .reclaim-check/deep/file
+          owner="$(stat -c %u:%g .reclaim-check/deep/file)"
+          if [ "$owner" != "$(id -u):$(id -g)" ]; then
+            echo "::error::reclaim left .reclaim-check/deep/file to $owner, not to the runner user, $(id -u):$(id -g)"
+            exit 1
+          fi
+          if docker image inspect curio-ci-reclaim-curio:check > /dev/null 2>&1; then
+            echo "::error::reclaim left the image curio-ci-reclaim-curio:check"
+            exit 1
+          fi
+          rm -r .reclaim-check
+          echo "reclaim handed .reclaim-check back to $(id -u):$(id -g) and removed curio-ci-reclaim-curio:check"
+
+      # Whatever failed above, the folder goes, as root while the image is
+      # here, and then the image: the next job here finds neither.
+      - name: 🧹 Remove the check's folder and image
+        if: always()
+        run: |
+          if [ -e .reclaim-check ] && docker image inspect curio-ci-reclaim-curio:check > /dev/null 2>&1; then
+            docker run --rm --pull=never -v "$PWD:/w" -w /w curio-ci-reclaim-curio:check rm -rf .reclaim-check || true
+          fi
+          rm -rf .reclaim-check || true
+          docker image rm curio-ci-reclaim-curio:check > /dev/null 2>&1 || true
+
   # A real FUSE mount, through the bucket mount service of
   # docker-compose.bucket-mounts.yml (docs/ARCHITECTURE.md, "Bucket mounts"),
   # beside a stand-in for Curio's container (docker-compose.ci-bucket-mounts.yml).
@@ -2160,20 +2360,31 @@ jobs:
   # the runner's kernel (sudo apparmor_parser), which only a VM runner may do;
   # arcade's runners are containers that share arcade's kernel. It needs no CI
   # image, so it starts with the run.
+  #
+  # Every image it runs is a GHCR copy that copy-images made, at the digest
+  # its pin names (scripts/ci_ghcr_copies.py): the service's rclone and the web
+  # search's SearXNG at the deploy's digests, which the CI overlays put in the
+  # place of the deploy's Docker Hub names, and python:3.12-alpine for the
+  # stand-in and the search's check. Nothing comes from Docker Hub, which
+  # refused alpine's pulls in two jobs on 12-16.
   bucket-mounts:
     # pick-runners only for its tested_by, as preview-runner.
-    needs: pick-runners
+    needs: [pick-runners, copy-images]
     if: >-
       !cancelled() &&
       needs.pick-runners.outputs.tested_by == '' &&
+      needs.copy-images.result == 'success' &&
       !inputs.remint &&
       github.event_name != 'schedule' &&
       github.event.action != 'labeled' &&
       !inputs.tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
     env:
-      COMPOSE_FILE: docker/docker-compose.ci-bucket-mounts.yml:docker/docker-compose.bucket-mounts.yml
+      COMPOSE_FILE: docker/docker-compose.bucket-mounts.yml:docker/docker-compose.ci-bucket-mounts.yml
       COMPOSE_PROJECT_NAME: curio-ci-bucket-mounts
     steps:
       - name: 📥 Checkout repository
@@ -2189,16 +2400,27 @@ jobs:
           sudo apparmor_parser -r -W scripts/bucket-mounts/curio-bucket-mounts.apparmor
           sudo grep -x 'curio-bucket-mounts (enforce)' /sys/kernel/security/apparmor/profiles
 
-      # The stand-in's image, which the web search's check below runs too, is
-      # python:3.12-alpine from Docker Hub, and this job has no CI image to run
-      # instead. Docker Hub refused alpine's pulls in two jobs on 12-16, so it
-      # is pulled the way the CI image is, tried again when the registry fails
-      # it (scripts/ci_image_slots.py), and compose finds it on the daemon.
-      - name: 📥 Pull the stand-in's image, tried again when the registry fails it
-        run: python3 scripts/ci_image_slots.py pull python:3.12-alpine
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 🏷️ Name the GHCR copies
+        run: python3 scripts/ci_ghcr_copies.py env | tee -a "$GITHUB_ENV"
+
+      # Each pulled the way the CI image is, tried again when the registry
+      # fails it (scripts/ci_image_slots.py); compose then finds them on the
+      # daemon and pulls nothing (--pull never).
+      - name: 📥 Pull the GHCR copies, each tried again when the registry fails it
+        run: |
+          set -euo pipefail
+          for image in "$CURIO_CI_RCLONE_IMAGE" "$CURIO_CI_PYTHON_IMAGE" "$CURIO_CI_SEARXNG_IMAGE"; do
+            python3 scripts/ci_image_slots.py pull "$image"
+          done
 
       - name: 🚀 Start the service beside a stand-in for Curio
-        run: docker compose up -d --wait --wait-timeout 180
+        run: docker compose up -d --wait --wait-timeout 180 --pull never
 
       # Curio's proxy out of the service's reach, then where its HTTPS_PROXY
       # points: the self-test fails for the way out, then passes.
@@ -2219,22 +2441,23 @@ jobs:
           check leave-mounted
           docker compose kill bucket-mounts
           check dead
-          docker compose up -d --wait --wait-timeout 180 bucket-mounts
+          docker compose up -d --wait --wait-timeout 180 --pull never bucket-mounts
           check gone
           check selftest
 
       # The web search service with this checkout's settings and the image it
-      # pins: from a container on the service's network, as Curio's container
-      # is on a deployed stack's, the URL the deploy gives Curio answers a
-      # search with HTTP 200 and JSON that holds a results list, in no more
-      # than the 256 KiB web.search reads (scripts/searxng/check.py, the
-      # deploy's own check, which prints the count and the answer's size).
-      # The public engines SearXNG asks may answer nothing, so no results
-      # passes. Its key is made as the deploy makes it, and printed nowhere.
+      # pins, as its GHCR copy (docker-compose.ci-searxng.yml): from a
+      # container on the service's network, as Curio's container is on a
+      # deployed stack's, the URL the deploy gives Curio answers a search with
+      # HTTP 200 and JSON that holds a results list, in no more than the 256 KiB
+      # web.search reads (scripts/searxng/check.py, the deploy's own check,
+      # which prints the count and the answer's size). The public engines
+      # SearXNG asks may answer nothing, so no results passes. Its key is made
+      # as the deploy makes it, and printed nowhere.
       - name: 🔎 Web search answers Curio's search URL with JSON
         if: ${{ !cancelled() }}
         env:
-          COMPOSE_FILE: docker/docker-compose.searxng.yml
+          COMPOSE_FILE: docker/docker-compose.searxng.yml:docker/docker-compose.ci-searxng.yml
           COMPOSE_PROJECT_NAME: curio-ci-searxng
         run: |
           set -euo pipefail
@@ -2243,8 +2466,8 @@ jobs:
             mkdir -p .secrets
             printf 'SEARXNG_SECRET=%s\n' "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" > .secrets/searxng.env
           )
-          if ! docker compose up -d --wait --wait-timeout 120 \
-              || ! docker run --rm --network curio-ci-searxng_default -v "$PWD/scripts/searxng:/check:ro" python:3.12-alpine \
+          if ! docker compose up -d --wait --wait-timeout 120 --pull never \
+              || ! docker run --rm --pull=never --network curio-ci-searxng_default -v "$PWD/scripts/searxng:/check:ro" "$CURIO_CI_PYTHON_IMAGE" \
                      python /check/check.py 'http://searxng:8080/search?q={q}&format=json'; then
             docker compose ps -a || true
             docker compose logs --no-color --timestamps || true
@@ -2768,7 +2991,7 @@ jobs:
   # in a run of one shard, and ci_never_run.py's skip check covers anything
   # left, beside its check that a test some job deselected ran in another.
   ci-report:
-    needs: [pick-runners, test-gpu, unit, jest, e2e-desktop, test-isolated, test-exec-user, preview-runner, bucket-mounts, test-desktop-stress]
+    needs: [pick-runners, test-gpu, unit, jest, e2e-desktop, test-isolated, test-exec-user, preview-runner, windows-spill-folders, copy-images, reclaim-hand-back, bucket-mounts, test-desktop-stress]
     if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' }}
     runs-on: ${{ fromJSON(needs.pick-runners.outputs.runners)['ci-report'] }}
     timeout-minutes: 30
@@ -2960,6 +3183,7 @@ jobs:
             --junit "Execution-user boundary=inputs/ci-inputs-test-exec-user/exec-user.xml"
             --junit "Reference preview runner=inputs/ci-inputs-preview-runner/preview-runner.xml"
             --junit "Packaging checks on the checkout=inputs/ci-inputs-preview-runner/checkout.xml"
+            --junit "Spill folders and GeoTIFF checks on Windows=inputs/ci-inputs-windows-spill-folders/windows-spill-folders.xml"
             --jest "Jest frontend unit tests=inputs/ci-inputs-jest/jest.json"
             --tsc "TypeScript typecheck=inputs/ci-inputs-jest/typecheck.txt"
           )

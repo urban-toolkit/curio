@@ -40,6 +40,10 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import Iterable
 
+from utk_curio.backend.app.agents.application import askers as agents_askers
+from utk_curio.backend.app.agents.application import dashboard_reads
+from utk_curio.backend.app.agents.application import dashboard_tries
+from utk_curio.backend.app.agents.application import node_outputs
 from utk_curio.backend.app.agents.application.turns import examples as worked_examples
 from utk_curio.backend.app.agents.domain import (
     agent_text,
@@ -60,6 +64,7 @@ from utk_curio.backend.app.agents.domain.manifest import ToolRequirement
 from utk_curio.backend.app.agents.domain import dashboards
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import skills as skill_format
+from utk_curio.backend.app.collaboration import shared_selections
 from utk_curio.backend.app.common import service_checks
 from utk_curio.backend.app.execution.code_references import WIDGET_KINDS
 
@@ -243,6 +248,21 @@ def _no_parameters(_say: Say) -> dict:
 
 def _node_id(say: Say) -> dict:
     return _text(say("nodeId"))
+
+
+def _node_checks(description: str) -> dict:
+    """``node.check``'s list of checks, each named by ``check`` from the
+    tool's own lists (``contracts.NODE_CHECKS``, which ``node_checks``
+    reads too), its bounds and values typed as a widget's value is
+    (:func:`_json_value`). ``dataflow.try``'s checks are such lists by node,
+    each given as JSON text (:func:`_values_map`)."""
+    return {"type": "array", "description": description, "items": _object({
+        "check": {"type": "string", "enum": list(contracts.NODE_CHECKS)},
+        "column": {"type": "string"},
+        "type": {"type": "string", "enum": list(contracts.NODE_CHECK_TYPES)},
+        **{bound: _json_value() for bound in ("min", "above", "max", "below")},
+        "values": {"type": "array", "items": _json_value()},
+    }, "check")}
 
 
 def _appearance(say: Say) -> dict:
@@ -451,6 +471,117 @@ REGISTRY: dict[str, ToolContract] = {
         parameter_schema=lambda say: _object({
             "nodeId": _node_id(say),
             "entryId": {"type": "integer", "description": say("entryId")},
+        }),
+    ),
+    # Consumers: the View Analyst and the Evaluator. The dataflow's dashboard
+    # as its page shows it: each tile with its controls, place and data
+    # (``dashboard_reads.py``).
+    "dashboard.read": ToolContract(
+        id="dashboard.read",
+        contract_version="1",
+        effect="read",
+        label="Read the dashboard",
+        parameter_schema=_no_parameters,
+    ),
+    # Consumer: the View Analyst. The dashboard's tiles pinned, unpinned,
+    # placed and sized, as the agent's change (``proposals/dashboard_writes.py``).
+    "dashboard.write": ToolContract(
+        id="dashboard.write",
+        contract_version="1",
+        effect="mutate",
+        label="Change the dashboard",
+        parameter_schema=lambda say: _object({
+            "pin": _texts(say("pin")),
+            "unpin": _texts(say("unpin")),
+            # A list of objects whose properties name their types, so a parser
+            # that types a call by its schema (vLLM's for Gemma 4) hands over numbers.
+            "place": {
+                "type": "array",
+                "description": say("place"),
+                "items": _object({
+                    "node": {"type": "string"},
+                    **{name: {"type": "number"} for name in ("x", "y", "width", "height")},
+                }, "node"),
+            },
+        }),
+    ),
+    # Consumers: the View Analyst and the Evaluator. The dashboard run with
+    # control values the agent picks, as a viewer's run that keeps nothing
+    # (``dashboard_tries.py``).
+    "dashboard.try": ToolContract(
+        id="dashboard.try",
+        contract_version="1",
+        effect="read",
+        label="Try the dashboard's controls",
+        parameter_schema=lambda say: _object({"values": _values_map(say("values"), depth=2)}, "values"),
+    ),
+    # Consumers: the View Analyst and the Evaluator. What a node made, as the
+    # canvas of the person the run asks for shows it (``node_outputs.py``), or
+    # its rows by a condition (``output_rows.py``).
+    "node.output.read": ToolContract(
+        id="node.output.read",
+        contract_version="1",
+        effect="read",
+        label="Read a node's output",
+        parameter_schema=lambda say: _object({
+            "nodeId": _node_id(say),
+            "where": {**_object({
+                "column": {"type": "string"},
+                "op": {"type": "string", "enum": ["=", "!=", "<", "<=", ">", ">=", "in"]},
+                "value": _json_value(),
+            }, "column", "op", "value"), "description": say("where")},
+            "top": {**_object({
+                "column": {"type": "string"},
+                "n": {"type": "integer"},
+                "order": {"type": "string", "enum": ["largest", "smallest"]},
+            }, "column", "n"), "description": say("top")},
+            "values": {"type": "array", "items": _json_value(), "description": say("values")},
+            "column": _text(say("column")),
+            "selected": {"type": "boolean", "description": say("selected")},
+            "view": _text(say("view")),
+            "part": {"type": "integer", "description": say("part")},
+        }),
+    ),
+    # Consumers: the View Analyst and the Evaluator. A picture of a file a
+    # node's output names, or of a raster it returned, drawn on the server
+    # (``output_pictures.py``).
+    "node.output.picture": ToolContract(
+        id="node.output.picture",
+        contract_version="1",
+        effect="read",
+        label="See an image a node made",
+        parameter_schema=lambda say: _object({
+            "nodeId": _node_id(say),
+            "row": {"type": "integer", "description": say("row")},
+            "column": _text(say("column")),
+            "index": {"type": "integer", "description": say("index")},
+            "at": {"type": "number", "description": say("at")},
+            "part": {"type": "integer", "description": say("part")},
+        }),
+    ),
+    # Consumer: the View Analyst. Rows of a chart or a map selected for
+    # everyone in the dataflow, as the agent's change (``proposals/view_selects.py``).
+    "view.select": ToolContract(
+        id="view.select",
+        contract_version="1",
+        effect="mutate",
+        label="Select in a chart or map",
+        parameter_schema=lambda say: _object({
+            "nodeId": _node_id(say),
+            "view": _text(say("view")),
+            "layer": _text(say("layer")),
+            "values": {"type": "array", "items": _json_value(), "description": say("values")},
+            "where": {**_object({
+                "column": {"type": "string"},
+                "op": {"type": "string", "enum": ["=", "!=", "<", "<=", ">", ">=", "in"]},
+                "value": _json_value(),
+            }, "column", "op", "value"), "description": say("where")},
+            "top": {**_object({
+                "column": {"type": "string"},
+                "n": {"type": "integer"},
+                "order": {"type": "string", "enum": ["largest", "smallest"]},
+            }, "column", "n"), "description": say("top")},
+            "clear": {"type": "boolean", "description": say("clear")},
         }),
     ),
     "node.content.write": ToolContract(
@@ -770,6 +901,44 @@ REGISTRY: dict[str, ToolContract] = {
             "mode", "manifest",
         ),
     ),
+    # A picture of a chart or a map as the asker's tab draws it, asked of
+    # the tab through the turn's events (view_pictures).
+    "view.picture": ToolContract(
+        id="view.picture",
+        contract_version="1",
+        effect="read",
+        label="See a chart or map",
+        parameter_schema=lambda say: _object({"nodeId": _node_id(say), "view": _text(say("view"))}),
+    ),
+    # Nodes run on the server with other widget values, as a run of the
+    # asker's own that keeps nothing, and what they made read (dataflow_tries).
+    "dataflow.try": ToolContract(
+        id="dataflow.try",
+        contract_version="1",
+        effect="read",
+        label="Try other values",
+        parameter_schema=lambda say: _object({
+            "nodeIds": _texts(say("nodeIds")),
+            "values": _values_map(say("values"), depth=2),
+            # Each node's list as JSON text: an object keyed by node ids lists
+            # no properties, and vLLM's parser for Gemma 4 types none of its
+            # values, so its lists of checks would not arrive as lists.
+            "checks": _values_map(say("checks")),
+        }),
+    ),
+    # Checks from a fixed list run on all of what a node made, as its asker's
+    # canvas shows it, by the sandbox's read beside a selection's (node_checks).
+    "node.check": ToolContract(
+        id="node.check",
+        contract_version="1",
+        effect="read",
+        label="Check a node's output",
+        parameter_schema=lambda say: _object({
+            "nodeId": _node_id(say),
+            "checks": _node_checks(say("checks")),
+            "part": {"type": "integer", "description": say("part")},
+        }, "checks"),
+    ),
 }
 
 
@@ -1067,17 +1236,21 @@ def _row_limit(value: object, bound: int) -> int:
     return bound if number is None else max(1, min(number, bound))
 
 
-def _models_search_rows(user_key: str, params: dict) -> list[dict]:
+def _models_search_rows(user_key: str, params: dict, *, project_id: str | None = None, reader=None) -> list[dict]:
     """Bounded rows for ``models.search``: the first *limit* (at most
     ``_MODELS_SEARCH_MAX_ROWS``) of :func:`_models_search_all`."""
-    return _models_search_all(user_key, params)[:_row_limit(params.get("limit"), _MODELS_SEARCH_MAX_ROWS)]
+    return _models_search_all(user_key, params, project_id=project_id, reader=reader)[
+        :_row_limit(params.get("limit"), _MODELS_SEARCH_MAX_ROWS)
+    ]
 
 
-def _models_search_all(user_key: str, params: dict) -> list[dict]:
-    """Every row ``models.search`` matches: the model packages in
-    *user_key*'s store, the only models its node code runs, each with the line
-    that loads it, and its labels up to ``_MODEL_LABELS_MAX``, with
-    ``labelsElided`` when it has more.
+def _models_search_all(user_key: str, params: dict, *, project_id: str | None = None, reader=None) -> list[dict]:
+    """Every row ``models.search`` matches: the model packages a run of the
+    dataflow loads (``packages.RunsPackages``; for an invited editor's run,
+    ``askers.editors_store``, *reader* the asker a job names), the only
+    models its node code runs, each with the line that loads it, and its
+    labels up to ``_MODEL_LABELS_MAX``, with ``labelsElided`` when it has
+    more.
 
     A thin wrapper over the packages domain (`ADR-AG-007`), which owns the
     listing and the loader line.
@@ -1087,7 +1260,8 @@ def _models_search_all(user_key: str, params: dict) -> list[dict]:
     query = params.get("q")
     needle = query.strip()[:_CATALOG_PARAM_MAX_CHARS].lower() if isinstance(query, str) and query.strip() else ""
     rows = []
-    for held in packages.held_model_packages(user_key):
+    runs = packages.RunsPackages(user_key, project_id, agents_askers.editors_store(user_key, reader))
+    for held in runs.models():
         manifest, block = held.manifest, held.manifest.model
         publisher = block.publisher or manifest.publisher
         haystack = " ".join([manifest.name, manifest.package_id, manifest.description, publisher]).lower()
@@ -1137,14 +1311,17 @@ _PACKAGES_DESC_MAX_CHARS = 200
 _PACKAGES_RESOLVE_MAX_DIRNAMES = 8
 
 
-def _packages_catalog_rows(user_key: str, project_id: str, params: dict) -> list[dict]:
+def _packages_catalog_rows(user_key: str, project_id: str, params: dict, reader=None) -> list[dict]:
     """Every package row the dev/84 read tool matches, each description
     bounded; the tool shows the first ``_PACKAGES_CATALOG_MAX_ROWS``. A thin
     wrapper over the packages domain's agent overview (`ADR-AG-007`: one
-    truth, owned there)."""
+    truth, owned there), for an invited editor's run over what his runs can
+    use (``askers.editors_store``, *reader* the asker a job names)."""
     from utk_curio.backend.app.packages import service as packages_services
 
-    rows = packages_services.agent_catalog_overview(user_key, project_id)
+    rows = packages_services.agent_catalog_overview(
+        user_key, project_id, editor_key=agents_askers.editors_store(user_key, reader),
+    )
     query = params.get("q")
     if isinstance(query, str) and query.strip():
         needle = query.strip().lower()[:_CATALOG_PARAM_MAX_CHARS]
@@ -1155,8 +1332,12 @@ def _packages_catalog_rows(user_key: str, project_id: str, params: dict) -> list
     return [{**r, "description": r["description"][:_PACKAGES_DESC_MAX_CHARS]} for r in rows]
 
 
-def _execute_packages_resolve(user_key: str, params: dict) -> tuple[str, str]:
-    """The dev/84 identify surface: real resolver output, never invented."""
+def _execute_packages_resolve(
+    user_key: str, params: dict, project_id: str | None = None, reader=None,
+) -> tuple[str, str]:
+    """The dev/84 identify surface: real resolver output, never invented. For
+    an invited editor's run (``askers.editors_store``, *reader* the asker a
+    job names), over what his runs can use."""
     from utk_curio.backend.app.packages import service as packages_services
 
     dir_names = params.get("dirNames")
@@ -1166,10 +1347,43 @@ def _execute_packages_resolve(user_key: str, params: dict) -> tuple[str, str]:
         return "error", agent_text.message("tools.dir-names-invalid")
     cleaned = [d.strip() for d in dir_names[:_PACKAGES_RESOLVE_MAX_DIRNAMES]]
     try:
-        report = packages_services.agent_resolve_report(user_key, cleaned)
+        report = packages_services.agent_resolve_report(
+            user_key, cleaned, project_id=project_id, editor_key=agents_askers.editors_store(user_key, reader),
+        )
     except packages_services.PackageServiceError as exc:
         return "error", str(exc)
     return "ok", _truncate(json.dumps(report, ensure_ascii=False))
+
+
+def _selections_outlined(node: dict) -> dict:
+    """*node* as a read gives it whole: the selections agents made in its
+    views (``metadata.sharedSelections``) each as its view, field and count,
+    ``agentSelections``, never their values (``shared_selections.outline``)."""
+    metadata = node.get("metadata")
+    if not isinstance(metadata, dict) or shared_selections.KEY not in metadata:
+        return node
+    outlined = shared_selections.outline(metadata)
+    node = {**node, "metadata": {key: value for key, value in metadata.items() if key != shared_selections.KEY}}
+    if outlined:
+        node["agentSelections"] = outlined
+    return node
+
+
+def _selections_outlined_in(spec: dict) -> dict:
+    """*spec* with each of its nodes as :func:`_selections_outlined` gives it."""
+    flow = spec.get("dataflow")
+    if not isinstance(flow, dict) or not isinstance(flow.get("nodes"), list):
+        return spec
+    nodes = [_selections_outlined(node) if isinstance(node, dict) else node for node in flow["nodes"]]
+    return {**spec, "dataflow": {**flow, "nodes": nodes}}
+
+
+def node_as_read(node: dict) -> str:
+    """*node* as node.read gives it: its JSON, with the agents' selections in
+    its views outlined (:func:`_selections_outlined`), cut to the bound of a
+    tool's result. view.picture gives a model that takes no pictures the
+    same text."""
+    return _truncate(json.dumps(_selections_outlined(node), ensure_ascii=False))
 
 
 def _node_row(node: dict, goal_cap: int | None, *, lineage: bool = True, values: bool = True) -> dict:
@@ -1177,7 +1391,7 @@ def _node_row(node: dict, goal_cap: int | None, *, lineage: bool = True, values:
     characters. A read past the tool output bound sheds parts of it
     (:func:`_fit_projection`): with no *goal_cap* its goal, without *lineage*
     the nodes it was copied from, and without *values* its widgets, selection
-    tags and settings."""
+    tags, agents' selections and settings."""
     from utk_curio.backend.app.execution.code_references import (
         effective_value,
         normalize_selections,
@@ -1217,6 +1431,11 @@ def _node_row(node: dict, goal_cap: int | None, *, lineage: bool = True, values:
                  "selected": len(tag["ids"]) if "ids" in tag else tag["count"]}
                 for tag in selections
             ]
+        # The rows agents selected in its views for everyone (view.select):
+        # each view's field and how many, never the values.
+        outlined = shared_selections.outline(node.get("metadata"))
+        if outlined:
+            row["agentSelections"] = outlined
     # The node a copy was copied from, only for a copy.
     copied_from = (node.get("metadata") or {}).get("copiedFrom")
     if lineage and isinstance(copied_from, list) and copied_from:
@@ -1699,6 +1918,37 @@ def discovery_sources_contacted(params: dict) -> int:
     )
 
 
+def _execute_dashboard_read(spec: dict, user_key: str, project_id: str, reader) -> tuple[str, str]:
+    """``dashboard.read``: the dashboard's tiles, as its page shows them
+    (``dashboard_reads.read``)."""
+    status, text = dashboard_reads.read(spec, user_key=user_key, project_id=project_id, reader=reader)
+    return status, _truncate(text)
+
+
+def _execute_dashboard_try(spec: dict, params: dict, user_key: str, project_id: str, reader) -> tuple[str, str]:
+    """``dashboard.try``: the dashboard run with the call's control values as
+    a viewer's run that keeps nothing, read tile by tile
+    (``dashboard_tries.try_``)."""
+    status, text = dashboard_tries.try_(spec, params, user_key=user_key, project_id=project_id, reader=reader)
+    return status, _truncate(text)
+
+
+def _execute_node_output_read(spec: dict, target: dict | None, params: dict, user_key: str,
+                              project_id: str, reader) -> tuple[str, str]:
+    """``node.output.read``: its node's id checked against the dataflow, then
+    what the node made, as its asker's canvas shows it (``node_outputs.read``).
+    A call that names rows by a condition is the tool round's
+    (``output_rows.execute``)."""
+    node_id = _resolve_node_id(target, params)
+    if not node_id:
+        return "error", agent_text.message("tools.no-node-id")
+    nodes = (spec.get("dataflow") or {}).get("nodes") or []
+    if not any(isinstance(n, dict) and n.get("id") == node_id for n in nodes):
+        return "error", agent_text.message("tools.node-not-in-spec", node_id=repr(node_id))
+    status, text = node_outputs.read(spec, node_id, user_key=user_key, project_id=project_id, reader=reader)
+    return status, _truncate(text)
+
+
 def execute_read_tool(
     tool_id: str, *, user_key: str, project_id: str, target: dict | None, params: dict, reader=None,
 ) -> tuple[str, str]:
@@ -1743,17 +1993,17 @@ def execute_read_tool(
             return "ok", _truncate(json.dumps(payload, ensure_ascii=False))
         if tool_id == "models.search":
             payload = _cut(
-                "models", _models_search_all(user_key, params),
+                "models", _models_search_all(user_key, params, project_id=project_id, reader=reader),
                 _row_limit(params.get("limit"), _MODELS_SEARCH_MAX_ROWS),
             )
             return "ok", _truncate(json.dumps(payload, ensure_ascii=False))
         if tool_id == "examples.read":
             return _execute_examples_read(user_key, project_id, params)
         if tool_id == "packages.catalog":
-            rows = _packages_catalog_rows(user_key, project_id, params)
+            rows = _packages_catalog_rows(user_key, project_id, params, reader=reader)
             return "ok", _truncate(json.dumps(_cut("packages", rows, _PACKAGES_CATALOG_MAX_ROWS), ensure_ascii=False))
         if tool_id == "packages.resolve":
-            return _execute_packages_resolve(user_key, params)
+            return _execute_packages_resolve(user_key, params, project_id, reader)
         if tool_id == "scenarios.search":
             return _execute_scenarios_search(project_id, params)
         spec = dataflow_docs.read(user_key, project_id)
@@ -1763,7 +2013,8 @@ def execute_read_tool(
             include = params.get("include")
             if isinstance(include, list) and "content" in include:
                 # The pre-dev/67-2 full dump, on request (large; may truncate).
-                return "ok", _truncate(json.dumps(project_agents.strip_agent_state(spec), ensure_ascii=False))
+                return "ok", _truncate(json.dumps(_selections_outlined_in(project_agents.strip_agent_state(spec)),
+                                                  ensure_ascii=False))
             # Fit to the bound by the parts it sheds, never cut.
             return "ok", _graph_text(spec, user_key, project_id, TOOL_RESULT_MAX_CHARS)
         if tool_id == "node.read":
@@ -1774,7 +2025,7 @@ def execute_read_tool(
             node = next((n for n in nodes if isinstance(n, dict) and n.get("id") == node_id), None)
             if node is None:
                 return "error", agent_text.message("tools.node-not-in-spec", node_id=repr(node_id))
-            return "ok", _truncate(json.dumps(node, ensure_ascii=False))
+            return "ok", node_as_read(node)
         if tool_id == "node.runtime.read":
             from utk_curio.backend.app.execution import run_text, runtime_journal
 
@@ -1810,6 +2061,12 @@ def execute_read_tool(
             return "ok", _truncate(json.dumps(record, ensure_ascii=False))
         if tool_id == "node.history.read":
             return _execute_node_history_read(spec, target, params, user_key, project_id)
+        if tool_id == "dashboard.read":
+            return _execute_dashboard_read(spec, user_key, project_id, reader)
+        if tool_id == "dashboard.try":
+            return _execute_dashboard_try(spec, params, user_key, project_id, reader)
+        if tool_id == "node.output.read":
+            return _execute_node_output_read(spec, target, params, user_key, project_id, reader)
         if tool_id == "catalog.search":
             rows = _catalog_listing_rows(user_key, project_id, params)
             return "ok", _truncate(json.dumps(_cut("datasets", rows, _CATALOG_SEARCH_MAX_ROWS), ensure_ascii=False))

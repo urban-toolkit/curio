@@ -20,8 +20,9 @@ added to bob's store, and he cannot publish, export or remove her package.
 What bob works with follows the same rule: every canvas of her dataflow lists
 the packages it uses from her store, so his and a watcher's draw their nodes;
 his call of her package's backend runs her copy; his agent judges a node's
-imports by the modules his runs get; and his runs name her node libraries for
-an isolated sandbox to read after his own.
+imports by the modules his runs get, and lists, checks and reads the packages
+and models his runs can use, his own among them, and nothing else of hers; and
+his runs name her node libraries for an isolated sandbox to read after his own.
 
 The sandbox is a fake behind ``node_exec.sandbox_request``, and an agent's run
 reaches a fake behind ``runner._http_exec``. The module is here, beside the
@@ -115,7 +116,7 @@ def _tools_package(key: str) -> None:
 
 
 def _model_package(key: str, package_id: str) -> None:
-    """A model package of alice's own, holding its weights."""
+    """The model package *package_id* in the store *key*, holding its weights."""
     from utk_curio.backend.app.packages.repositories.store import user_packages_dir
 
     folder = user_packages_dir(key) / f"{package_id}@1"
@@ -655,3 +656,276 @@ def test_an_editors_agent_runs_name_his_node_libraries_then_hers(client, flow, m
         resp = client.post(f"/api/agents/projects/{flow.pid}/attachments/{ATTACHMENT}/run-node",
                            json={"nodeId": "helpers"}, headers=_auth(flow.tokens[who]))
         assert resp.status_code == 403, f"{who}: {resp.status_code} {resp.get_data(as_text=True)[:200]}"
+
+
+# ---------------------------------------------------------------------------
+# What the editor's agents list, check and read: what his runs can use
+# ---------------------------------------------------------------------------
+
+#: alice's package that her dataflow does not use, which the shared catalog does not hold.
+NOTES = "ai.test.flood-notes"
+NOTES_DIR = f"{NOTES}@1"
+#: bob's own model.
+TIDE_MODEL = "ai.test.tide-model"
+#: alice's model that her dataflow's lockfile names.
+DEPTH_MODEL = "ai.test.depth-model"
+#: The models of these tests, whoever holds them.
+MODELS = {FLOOD_MODEL, PRIVATE_MODEL, TIDE_MODEL, DEPTH_MODEL}
+
+
+def _notes_package(key: str, description: str) -> None:
+    """A copy of the package NOTES in the store *key*, described as
+    *description*: one Python node and the module beside it."""
+    from utk_curio.backend.app.packages.repositories.store import user_packages_dir
+
+    _write(user_packages_dir(key) / NOTES_DIR, {
+        "manifest.json": json.dumps({
+            "id": NOTES, "version": "1.0.0", "name": "Flood notes", "description": description,
+            "publisher": "Test", "license": "MIT", "compatibility": {"major": 1},
+            "dependencies": {"packages": {}, "python": {}, "js": {}},
+            "templates": [{
+                "id": "note", "label": "Note", "category": "computation", "engine": "python", "editor": "code",
+                "behavior": "code", "hasCode": True, "inputPorts": [],
+                "outputPorts": [{"types": ["JSON"], "cardinality": "1"}], "source": "sources/note.py",
+            }],
+        }),
+        "sources/note.py": "return 1\n",
+        "sources/notes_helpers.py": "def note(text):\n    return text\n",
+    })
+
+
+@pytest.fixture()
+def reach(flow):
+    """What the agents of alice's dataflow could name beyond what its runs
+    use: bob's own package and model, and her package the dataflow does not
+    use; and her model that its lockfile names, which it uses. bob's storage
+    key."""
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    bob_key = _key(flow.people.bob)
+    _tide_package(bob_key)
+    _model_package(bob_key, TIDE_MODEL)
+    _model_package(flow.key, DEPTH_MODEL)
+    _notes_package(flow.key, "Her notes on the flood.")
+    spec = projects_storage.read_spec(flow.key, flow.pid)
+    spec["dataflow"]["packages"].append(f"{DEPTH_MODEL}@1")
+    projects_storage.write_spec(flow.key, flow.pid, spec)
+    return bob_key
+
+
+def _read(client, flow, who: str, tool: str, params: dict) -> tuple[str, str]:
+    """The read *tool* of *who*'s agent on alice's dataflow, with *params*, in
+    a request of theirs, as a chat turn makes it: its status and text."""
+    from flask import g
+
+    from utk_curio.backend.app.agents.application import tools
+
+    with client.application.test_request_context():
+        g.user = getattr(flow.people, who)
+        return tools.execute_read_tool(tool, user_key=flow.key, project_id=flow.pid, target=None, params=params)
+
+
+def _listed(client, flow, who: str, tool: str, query: str) -> set:
+    """What *who*'s agent's models.search or packages.catalog lists for
+    *query*: model ids, or package dirNames."""
+    status, text = _read(client, flow, who, tool, {"q": query})
+    assert status == "ok", text
+    rows, key = ("models", "id") if tool == "models.search" else ("packages", "dirName")
+    return {row[key] for row in json.loads(text)[rows]}
+
+
+def _block(client, flow, who: str) -> str:
+    """The block of *who*'s agent's run that writes code on alice's dataflow."""
+    from flask import g
+
+    from utk_curio.backend.app.agents.application import dataflow_block
+
+    with client.application.test_request_context():
+        g.user = getattr(flow.people, who)
+        return dataflow_block.compose(flow.key, flow.pid, datasets=()) or ""
+
+
+def test_an_editors_agent_lists_his_own_and_what_her_dataflow_uses_and_nothing_else_of_hers(client, flow, reach):
+    """bob's agent on alice's dataflow lists what his runs can use: in
+    models.search his own model, her model the lockfile names and her model
+    dropped onto a node, and in packages.catalog his own package and model and
+    her package and models the dataflow uses. Her second model and her package
+    the dataflow does not use are in neither. The block of his run that writes
+    code lists her model the lockfile names, and not her second model. alice's
+    agent lists her store, as before."""
+    assert _listed(client, flow, "bob", "models.search", "ai.test.") == {TIDE_MODEL, DEPTH_MODEL, FLOOD_MODEL}
+    assert _listed(client, flow, "bob", "packages.catalog", "ai.test.") == {
+        TIDE_DIR, f"{TIDE_MODEL}@1", TOOLS_DIR, f"{DEPTH_MODEL}@1", f"{FLOOD_MODEL}@1",
+    }
+    bobs = _block(client, flow, "bob")
+    assert DEPTH_MODEL in bobs and PRIVATE_MODEL not in bobs, bobs
+
+    assert _listed(client, flow, "alice", "models.search", "ai.test.") == {DEPTH_MODEL, FLOOD_MODEL, PRIVATE_MODEL}
+    assert _listed(client, flow, "alice", "packages.catalog", "ai.test.") == {
+        TOOLS_DIR, NOTES_DIR, f"{DEPTH_MODEL}@1", f"{FLOOD_MODEL}@1", f"{PRIVATE_MODEL}@1",
+    }
+    assert DEPTH_MODEL in _block(client, flow, "alice")
+
+
+def test_an_editors_roster_and_reuse_evidence_offer_his_packages_and_none_of_hers_the_dataflow_does_not_use(
+    client, flow, reach,
+):
+    """bob's chat that can enlist a package offers, among the packages not in
+    alice's dataflow, his own, and neither her package the dataflow does not
+    use nor her Rasterization. The reuse evidence a delegated package author
+    is handed for him lists his package and hers the dataflow uses, and none of
+    hers it does not use. alice's are her store's, as before."""
+    from flask import g
+
+    from utk_curio.backend.app.agents.application.turns import delegates, prepare
+
+    seen = {}
+    for who in ("alice", "bob"):
+        with client.application.test_request_context():
+            g.user = getattr(flow.people, who)
+            blocks = prepare._roster_blocks(flow.key, flow.pid, None, ["node.create", "package.install"])
+            evidence = delegates._authoring_reuse_evidence(flow.key, flow.pid)
+        seen[who] = "\n".join(block for block in blocks if block), {row["dirName"] for row in evidence["packages"]}
+
+    roster, evidence = seen["bob"]
+    assert f"(package {TIDE_DIR})" in roster, roster
+    assert f"(package {NOTES_DIR})" not in roster and f"(package {RASTERIZATION_DIR})" not in roster, roster
+    assert {TIDE_DIR, TOOLS_DIR} <= evidence and not {NOTES_DIR, f"{PRIVATE_MODEL}@1"} & evidence, evidence
+    roster, evidence = seen["alice"]
+    assert f"(package {NOTES_DIR})" in roster and f"(package {RASTERIZATION_DIR})" in roster, roster
+    assert f"(package {TIDE_DIR})" not in roster, roster
+    assert {NOTES_DIR, f"{PRIVATE_MODEL}@1", TOOLS_DIR} <= evidence and TIDE_DIR not in evidence, evidence
+
+
+def test_an_editors_code_check_takes_the_models_his_runs_load_and_no_other_of_hers(client, flow, reach):
+    """The check of code an agent writes for alice's dataflow takes a loader
+    of a model the run loads. For bob's agent those are his own model, her
+    model the lockfile names and her model dropped onto a node: a loader of
+    her second model is refused, and a refusal names his model and not hers.
+    A Solve bob starts checks against the same models. alice's agent's check
+    takes her store's models, as before."""
+    from flask import g
+
+    from utk_curio.backend.app.agents.application.turns import grounding
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    spec = projects_storage.read_spec(flow.key, flow.pid)
+    nodes = {node["id"]: node for node in spec["dataflow"]["nodes"]}
+
+    def refusal(model_id: str) -> str | None:
+        base = {"catalog_paths": {}, "catalog_ids": {}, "texts": [], "verified": {}, "secrets": {}}
+        _verdict, refused = grounding._gate_generated_content(
+            flow.key, flow.pid, {}, code=f'model = curio_load_model("{model_id}")\nreturn model.path',
+            engine="python", node_type=NODES["flood"][0], base=base, is_data_loading=False,
+        )
+        return refused
+
+    seen = {}
+    for who in ("alice", "bob"):
+        with client.application.test_request_context():
+            g.user = getattr(flow.people, who)
+            taken = {model_id for model_id in MODELS if refusal(model_id) is None}
+            made_up = refusal("ai.test.no-such-model") or ""
+            solve = set(grounding._solve_grounding_base(flow.key, flow.pid, spec, nodes, ["flood"])["models"])
+        seen[who] = taken, made_up, solve & MODELS
+
+    taken, made_up, solve = seen["bob"]
+    assert taken == solve == {TIDE_MODEL, DEPTH_MODEL, FLOOD_MODEL}, seen["bob"]
+    assert TIDE_MODEL in made_up and PRIVATE_MODEL not in made_up, made_up
+    taken, made_up, solve = seen["alice"]
+    assert taken == solve == {DEPTH_MODEL, FLOOD_MODEL, PRIVATE_MODEL}, seen["alice"]
+    assert PRIVATE_MODEL in made_up and TIDE_MODEL not in made_up, made_up
+
+
+def test_an_editors_resolve_and_install_reach_his_packages_and_none_of_hers_the_dataflow_does_not_use(
+    client, flow, reach,
+):
+    """bob's agent's packages.resolve reads the functions of his own package
+    from his store and of her package the dataflow uses from hers, and knows
+    no package of hers the dataflow does not use, which his package.install
+    refuses as not in the Nodes Catalog; her package the dataflow uses is
+    already installed. alice's agent resolves and proposes her own package,
+    and knows none of bob's, as before."""
+    from flask import g
+
+    from utk_curio.backend.app.agents.application.proposals import mint
+
+    def resolved(who: str, dir_name: str):
+        status, text = _read(client, flow, who, "packages.resolve", {"dirNames": [dir_name]})
+        if status != "ok":
+            return text
+        (package,) = json.loads(text)["packages"]
+        return [(row["module"], [function["name"] for function in row["functions"]]) for row in package["functions"]]
+
+    def install(who: str, dir_name: str) -> tuple[str, str]:
+        with client.application.test_request_context():
+            g.user = getattr(flow.people, who)
+            status, text, _part = mint._mint_package_install(
+                flow.key, flow.pid, {"attachment_id": ATTACHMENT, "session_id": "install-check", "granted": []},
+                {"params": {"dirName": dir_name}},
+            )
+        return status, str(text)
+
+    assert resolved("bob", TIDE_DIR) == [("tide_helpers", ["level"])]
+    assert resolved("bob", TOOLS_DIR) == [("flood_helpers", ["depth"])]
+    assert resolved("bob", NOTES_DIR) == f"unknown package(s): {NOTES_DIR}"
+    assert resolved("alice", NOTES_DIR) == [("notes_helpers", ["note"])]
+    assert resolved("alice", TIDE_DIR) == f"unknown package(s): {TIDE_DIR}"
+
+    status, text = install("bob", NOTES_DIR)
+    assert status == "refused" and "is not in the Nodes Catalog" in text, text
+    status, text = install("bob", TOOLS_DIR)
+    assert status == "refused" and "is already installed" in text, text
+    status, text = install("alice", NOTES_DIR)
+    assert status == "proposed", text
+
+
+def test_a_package_and_a_model_his_change_names_in_her_lockfile_are_listed_as_his_runs_get_them(
+    client, flow, reach, sandbox,
+):
+    """bob's change names in alice's lockfile her package the dataflow did not
+    use, of which he holds a copy of his own, and her second model. No change
+    of hers names either, so neither goes on her record of what the dataflow
+    uses, and his runs read neither from her store. His agent lists the
+    package as his copy describes it, and neither models.search nor the block
+    of his run that writes code lists her model, which his play does not load.
+    alice's agent lists her copies, as before."""
+    from utk_curio.backend.app.collaboration import dataflow_docs, owner_uses
+
+    _notes_package(reach, "His notes on the tide.")
+    owner_uses.recorded(flow.key, flow.pid)  # her record, kept before his change
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    spec["dataflow"]["packages"] = [*spec["dataflow"]["packages"], NOTES_DIR, f"{PRIVATE_MODEL}@1"]
+    written = dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.people.bob.id, "save"))
+    assert written.wrote
+    record = owner_uses.recorded(flow.key, flow.pid)
+    assert record.package(TOOLS_DIR) and not record.package(NOTES_DIR) and not record.package(f"{PRIVATE_MODEL}@1")
+
+    def notes(who: str) -> list:
+        status, text = _read(client, flow, who, "packages.catalog", {"q": NOTES})
+        assert status == "ok", text
+        return [(row["dirName"], row["description"], row["installed"]) for row in json.loads(text)["packages"]]
+
+    assert notes("bob") == [(NOTES_DIR, "His notes on the tide.", True)]
+    assert PRIVATE_MODEL not in _listed(client, flow, "bob", "models.search", "ai.test.")
+    assert PRIVATE_MODEL not in _block(client, flow, "bob")
+    assert _play(client, flow, sandbox, "bob", "private").get("models") is None
+    assert notes("alice") == [(NOTES_DIR, "Her notes on the flood.", True)]
+    assert PRIVATE_MODEL in _listed(client, flow, "alice", "models.search", "ai.test.")
+    assert PRIVATE_MODEL in _block(client, flow, "alice")
+
+
+def test_an_editors_agent_lists_the_model_she_dropped_onto_a_node_and_his_run_loads_it(client, flow, sandbox):
+    """alice dropped her model onto a node of her dataflow, and its lockfile
+    does not name it. bob's agent's models.search lists it, with the line that
+    loads it, and his play of that node loads it from her store."""
+    from utk_curio.backend.app.packages import service as packages_services
+
+    status, text = _read(client, flow, "bob", "models.search", {"q": FLOOD_MODEL})
+    assert status == "ok", text
+    assert [(row["id"], row["loader"]) for row in json.loads(text)["models"]] == [
+        (FLOOD_MODEL, packages_services.model_loader_line(FLOOD_MODEL)),
+    ]
+    assert _play(client, flow, sandbox, "bob", "flood").get("models") == {
+        FLOOD_MODEL: _folder(flow.key, f"{FLOOD_MODEL}@1"),
+    }

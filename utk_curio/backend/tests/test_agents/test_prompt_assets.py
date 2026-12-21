@@ -55,7 +55,7 @@ class TestPromptFilesResolve:
         placed = re.findall(r"\{\{skill:([^{}]+)\}\}", written)
         assert sorted(placed) == ["compatibility", "node-control", "nodes"], placed
         shipped = [folder.name for folder in skills.shipped_folders()]
-        assert len(shipped) == 21, shipped
+        assert len(shipped) == 26, shipped
         named = {name for m in builtin.list_builtin_manifests() for name in (m.skills or ())}
         assert sorted(set(placed) | named) == shipped
         for name in shipped:
@@ -63,10 +63,12 @@ class TestPromptFilesResolve:
             assert agent_text.skill_text(name).startswith("## "), name
 
 
-#: Which instruction a call of each card that took other agents over reads:
-#: a chat message carries no capability and reads the chat prompt, and a
-#: delegated call reads its capability's mode, else the chat prompt. Every
-#: call composes the shared preamble with exactly one of these.
+#: Which instruction a call of each card with modes reads: a chat message
+#: carries no capability and reads the chat prompt, and a delegated call reads
+#: its capability's mode, else the chat prompt. Every call composes the shared
+#: preamble with exactly one of these. The Node Builder and the Researcher
+#: took other agents over; the Evaluator's mode is the builders' check of the
+#: code they write.
 PROMPT_TABLE = {
     "agent.curio.node-builder": {
         None: "node_build_instruction.md",
@@ -82,6 +84,10 @@ PROMPT_TABLE = {
         None: "researcher_instruction.md",
         "research.notes.compose": "researcher_notes_instruction.md",
         "research.verify": "research_instruction.md",
+    },
+    "agent.curio.generated-content-evaluator": {
+        None: "evaluator_instruction.md",
+        "content.quality.evaluate": "evaluate_generated_content_prompt.md",
     },
 }
 

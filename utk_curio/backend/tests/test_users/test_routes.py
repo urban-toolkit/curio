@@ -7,6 +7,7 @@ import pytest
 
 from utk_curio.backend.app.projects import tasks
 from utk_curio.backend.app.users import routes
+from utk_curio.backend.app.users.rate_limit import MAX_FAILURES
 from utk_curio.backend.tests._unit_fixtures import tmp_curio  # noqa: F401 - a fixture
 
 #: The Discovery Catalog's shipped sources, which declare the keys an account saves.
@@ -73,6 +74,46 @@ class TestSigninRoute:
         )
         assert resp.status_code == 401
 
+    def test_spaces_around_the_identifier_are_dropped(self, client):
+        _signup(client)
+        resp = _post(
+            client,
+            "/api/auth/signin",
+            {"identifier": "  alice ", "password": "password123"},
+        )
+        assert resp.status_code == 200
+        assert resp.get_json()["token"]
+
+    def test_a_locked_name_is_refused_even_with_its_password(self, client):
+        # Failures typed with spaces around the name count against the name.
+        _signup(client)
+        for i in range(MAX_FAILURES):
+            _post(
+                client,
+                "/api/auth/signin",
+                {"identifier": ["alice", " alice", "alice "][i % 3], "password": "wrong"},
+            )
+        resp = _post(
+            client,
+            "/api/auth/signin",
+            {"identifier": "alice", "password": "password123"},
+        )
+        assert resp.status_code == 429
+        assert "token" not in resp.get_json()
+
+    @pytest.mark.parametrize("identifier, username", [(None, "None"), (123, "123")])
+    def test_an_identifier_that_is_not_text_names_no_account(self, client, identifier, username):
+        # JSON null or a number is no identifier, never the text it prints
+        # as, which a username can be.
+        _signup(client, username=username)
+        resp = _post(
+            client,
+            "/api/auth/signin",
+            {"identifier": identifier, "password": "password123"},
+        )
+        assert resp.status_code == 400
+        assert "token" not in resp.get_json()
+
 
 class TestMeRoute:
     def test_me_requires_auth(self, client):
@@ -85,6 +126,31 @@ class TestMeRoute:
         resp = _get(client, "/api/auth/me", token=token)
         assert resp.status_code == 200
         assert resp.get_json()["username"] == "alice"
+
+
+class TestProfileEmailRoute:
+    def _patch_email(self, client, token, email):
+        return client.patch(
+            "/api/auth/me",
+            data=json.dumps({"email": email}),
+            content_type="application/json",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    @pytest.mark.parametrize("email", ["a@b.com", " a@b.com "])
+    def test_an_email_another_account_holds_is_409(self, client, email):
+        _signup(client, email="a@b.com")
+        token = _signup(client, name="Bob", username="bob").get_json()["token"]
+        resp = self._patch_email(client, token, email)
+        assert resp.status_code == 409
+        assert resp.get_json()["error"] == "Email already registered."
+        assert _get(client, "/api/auth/me", token=token).get_json()["email"] is None
+
+    def test_saving_ones_own_email_again_is_fine(self, client):
+        token = _signup(client, email="a@b.com").get_json()["token"]
+        resp = self._patch_email(client, token, " a@b.com ")
+        assert resp.status_code == 200
+        assert resp.get_json()["email"] == "a@b.com"
 
 
 class TestHuggingFaceToken:

@@ -189,6 +189,10 @@ WORKFLOW_FILES = [
     # node's input into a heatmap, drawn on a map under the roads and listed
     # by cell by a Python step.
     "docs/examples/39-autark-sidewalk-problems-heatmap.json",
+    # The Loop's tallest buildings, kept by a Python step at its slider's
+    # minimum height, in a Vega-Lite chart and an Autark map linked by their
+    # id, all three pinned to the dashboard.
+    "docs/examples/40-loop-tallest-buildings-linked-views.json",
 ]
 
 

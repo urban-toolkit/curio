@@ -7,10 +7,11 @@ The scan walks every module of ``utk_curio/sandbox`` and
 ``utk_curio/backend/app`` but their tests, and finds each reference, called
 or not, to:
 
-- a reader of a raster or a dataset: ``rasterio.open``,
+- a reader of a raster, a dataset or a picture: ``rasterio.open``,
   ``rasterio.shutil.copy``, ``fiona.open``, pyogrio's readers, geopandas'
   ``read_file``, ``read_parquet``, ``read_feather`` and
   ``GeoDataFrame.from_arrow``, ``xarray.open_dataset``, ``PIL.Image.open``,
+  ``PIL.Image.frombytes``, ``PIL.ImageFile.Parser``, ``cv2.imdecode``,
   ``av.open``, and ``osgeo.gdal``'s ``Open`` and ``OpenEx``;
 - a coordinate system's class, pyproj's ``CRS`` or rasterio's, which covers
   building one and its ``from_`` methods (``CRS.from_user_input``), pyproj's
@@ -55,7 +56,8 @@ PACKAGE = Path(__file__).resolve().parents[2]
 #: The folders of the servers' modules the scan walks, their tests left out.
 SCOPE = ("sandbox", "backend/app")
 
-#: The readers of a raster or a dataset, by the name each is imported from.
+#: The readers of a raster, a dataset or a picture, by the name each is
+#: imported from.
 READERS = frozenset({
     "rasterio.open",
     "rasterio.shutil.copy",
@@ -66,6 +68,9 @@ READERS = frozenset({
     "geopandas.GeoDataFrame.from_arrow",
     "xarray.open_dataset",
     "PIL.Image.open",
+    "PIL.Image.frombytes",
+    "PIL.ImageFile.Parser",
+    "cv2.imdecode",
     "av.open",
     "osgeo.gdal.Open",
     "osgeo.gdal.OpenEx",
@@ -97,7 +102,7 @@ CRS_METHODS = frozenset({"set_crs", "to_crs"})
 
 #: The modules a variable of the same name is taken to be, and a call of a
 #: function of that name, its leading underscores left out (``_rasterio()``).
-MODULES = frozenset({"rasterio", "fiona", "pyogrio", "geopandas", "osgeo", "pyproj", "xarray", "PIL", "av"})
+MODULES = frozenset({"rasterio", "fiona", "pyogrio", "geopandas", "osgeo", "pyproj", "xarray", "PIL", "av", "cv2"})
 
 #: The words that load DuckDB's spatial extension, in any case.
 SPATIAL = ("INSTALL SPATIAL", "LOAD SPATIAL", "ST_READ")
@@ -114,6 +119,8 @@ CORE = (
     "sandbox/util/parsers.py",
     "sandbox/util/staging.py",
     "sandbox/util/stored_inputs.py",
+    "backend/app/agents/application/cell_files.py",
+    "backend/app/api/routes.py",
     "backend/app/datasets/application/extent.py",
     "backend/app/datasets/application/bundle_export.py",
     "backend/app/datasets/application/export.py",
@@ -133,7 +140,12 @@ CORE = (
 #: with the number of references it holds and what it does.
 ALLOWED = {
     ("sandbox/reads/geo_open.py", "raster"): (1, "opens a raster file with rasterio"),
-    ("sandbox/reads/geo_open.py", "copy_raster"): (1, "writes an open raster to a file with GDAL"),
+    ("sandbox/reads/geo_open.py", "copy_raster"): (
+        1, "writes an open raster to a GeoTIFF with GDAL, checked whole as its write ends",
+    ),
+    ("sandbox/reads/geo_open.py", "new_geotiff"): (
+        1, "writes cells to a new GeoTIFF with rasterio, checked whole as its write ends",
+    ),
     ("sandbox/reads/geo_open.py", "netcdf"): (1, "opens a NetCDF file with xarray"),
     ("sandbox/reads/geo_open.py", "geoframe"): (1, "reads a GeoParquet file as a GeoDataFrame"),
     ("sandbox/reads/geo_open.py", "vector"): (
@@ -190,6 +202,11 @@ FORMS = {
     "raster-copy": "from rasterio.shutil import copy\n\ndef f(dataset, path):\n    return copy(dataset, path)\n",
     "xarray": "import xarray as xr\n\ndef f(path):\n    return xr.open_dataset(path)\n",
     "pillow": "from PIL import Image\n\ndef f(path):\n    return Image.open(path)\n",
+    "pillow-from-bytes": "from PIL import Image\n\ndef f(data):\n    return Image.frombytes('RGB', (1, 1), data)\n",
+    "pillow-parser": "from PIL import ImageFile\n\ndef f(data):\n    parser = ImageFile.Parser()\n    parser.feed(data)\n"
+                     "    return parser.close()\n",
+    "opencv": "import cv2\n\ndef f(data):\n    return cv2.imdecode(data, 1)\n",
+    "opencv-variable-named-after-the-module": "def f(load, data):\n    cv2 = load()\n    return cv2.imdecode(data, 1)\n",
     "av": "import av\n\ndef f(path):\n    return av.open(path)\n",
     "fiona": "import fiona\n\ndef f(path):\n    return fiona.open(path)\n",
     "pyogrio": "from pyogrio import read_dataframe as read\n\ndef f(path):\n    return read(path)\n",

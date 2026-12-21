@@ -1380,6 +1380,15 @@ MODEL_LABELS_MAX = 40
 #: (``turns/delegates._notes_from_delegate_inputs``).
 MAX_NOTES = 16
 
+#: node.check's checks, each with what it takes beside ``check``, and the
+#: kinds a type check names: the tool's schema (``application/tools.py``) and
+#: its reader (``application/node_checks.py``) agree on them here.
+NODE_CHECKS = {
+    "column": ("column",), "type": ("column", "type"), "notEmpty": ("column",), "unique": ("column",),
+    "range": ("column", "min", "above", "max", "below"), "among": ("column", "values"), "rows": ("min", "max"),
+}
+NODE_CHECK_TYPES = ("number", "text", "boolean", "date", "time", "geometry")
+
 
 # --- Prompt fields ------------------------------------------------------------
 #
@@ -1650,6 +1659,41 @@ def _web_calls_per_run(_src: _Sources) -> str:
     from utk_curio.backend.app.common.egress_policy import MAX_CALLS_PER_RUN
 
     return str(MAX_CALLS_PER_RUN)
+
+
+def _pictures_per_turn(_src: _Sources) -> str:
+    """How many pictures of charts and maps one turn sees (``pictures.MAX_PER_TURN``)."""
+    from utk_curio.backend.app.agents.domain import pictures
+
+    return str(pictures.MAX_PER_TURN)
+
+
+def _report_findings(_src: _Sources) -> str:
+    """How many findings a report holds (``reports.MAX_FINDINGS``)."""
+    from utk_curio.backend.app.agents.domain import reports
+
+    return str(reports.MAX_FINDINGS)
+
+
+def _report_title_chars(_src: _Sources) -> str:
+    """How many characters a report's verdict and a finding's title take."""
+    from utk_curio.backend.app.agents.domain import reports
+
+    return str(min(reports.VERDICT_CHARS, reports.TITLE_CHARS))
+
+
+def _report_evidence_chars(_src: _Sources) -> str:
+    """How many characters a finding's evidence takes."""
+    from utk_curio.backend.app.agents.domain import reports
+
+    return f"{reports.EVIDENCE_CHARS:,}"
+
+
+def _report_note_chars(_src: _Sources) -> str:
+    """How many characters a note on a try takes."""
+    from utk_curio.backend.app.agents.domain import reports
+
+    return str(reports.NOTE_CHARS)
 
 
 def _rows_per_lane(_src: _Sources) -> str:
@@ -1956,6 +2000,11 @@ PROMPT_FIELDS: dict[str, PromptField] = {
     "template.label": PromptField(_template_label, takes_arg=True),
     "note.palette": PromptField(_note_palette),
     "egress.calls_per_run": PromptField(_web_calls_per_run),
+    "pictures.per_turn": PromptField(_pictures_per_turn),
+    "report.findings": PromptField(_report_findings),
+    "report.title_chars": PromptField(_report_title_chars),
+    "report.evidence_chars": PromptField(_report_evidence_chars),
+    "report.note_chars": PromptField(_report_note_chars),
     "candidates.rows_per_lane": PromptField(_rows_per_lane),
     "candidates.min_fit": PromptField(_candidate_min_fit),
     "node_context.runtime_keys": PromptField(_runtime_block_keys),

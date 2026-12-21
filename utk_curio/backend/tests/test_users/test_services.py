@@ -65,6 +65,60 @@ class TestSignup:
                     )
                 )
 
+    def test_duplicate_email_with_spaces_around_it(self, app):
+        with app.app_context():
+            signup(
+                SignUpIn(
+                    name="Alice",
+                    username="alice",
+                    password="password123",
+                    email="a@b.com",
+                )
+            )
+            with pytest.raises(AuthError, match="Email already registered"):
+                signup(
+                    SignUpIn(
+                        name="Bob",
+                        username="bob",
+                        password="password456",
+                        email=" a@b.com ",
+                    )
+                )
+
+    def test_email_is_kept_without_the_spaces_around_it(self, app):
+        with app.app_context():
+            result = signup(
+                SignUpIn(
+                    name="Alice",
+                    username="alice",
+                    password="password123",
+                    email=" alice@example.com ",
+                )
+            )
+            assert result.user.email == "alice@example.com"
+
+    def test_a_name_taken_after_the_check_is_409(self, app, monkeypatch):
+        # Another sign-up can take the name between the check and the write;
+        # the unique column refuses it, and the answer is still 409.
+        with app.app_context():
+            signup(
+                SignUpIn(
+                    name="Alice",
+                    username="alice",
+                    password="password123",
+                )
+            )
+            monkeypatch.setattr(services.repo, "user_by_identifier", lambda identifier: None)
+            with pytest.raises(AuthError, match="already taken") as refused:
+                signup(
+                    SignUpIn(
+                        name="Alice2",
+                        username="alice",
+                        password="password456",
+                    )
+                )
+            assert refused.value.status == 409
+
     def test_short_password(self, app):
         with app.app_context():
             with pytest.raises(AuthError, match="at least 8"):

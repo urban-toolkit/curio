@@ -156,6 +156,7 @@ select:focus {
 .curio-agent-change.curio-agent-change--canvas { background-color: var(--curio-category-agent-canvas-bg); }
 .curio-agent-change.curio-agent-change--data { background-color: var(--curio-category-agent-data-bg); }
 .curio-agent-change.curio-agent-change--evaluate { background-color: var(--curio-category-agent-evaluate-bg); }
+.curio-agent-change.curio-agent-change--view { background-color: var(--curio-category-agent-view-bg); }
 .curio-agent-change.curio-agent-change--package { background-color: var(--curio-category-agent-package-bg); }
 
 /* The Vega output's canvas as a block, not inline. An inline canvas sits on a

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useReactFlow, useStore } from "reactflow";
 import { downloadLines } from "../../../utils/downloadLine";
+import { liveSelections } from "../../../utils/references/viewSelections";
 import { AgentDock } from "./AgentDock";
 import { AgentChatPanel } from "./AgentChatPanel";
 import { workingText } from "./AgentAvatarBadge";
@@ -220,15 +221,21 @@ export const AgentDockOverlay: React.FC = () => {
               workingOf={(a) => workingText(a, atWork.get(a.attachmentId) ?? null)}
               turns={ctx.transcripts[shown.attachmentId] ?? []}
               viewerAccount={viewerAccount}
+              readPicture={
+                ctx.readPicture ? (pictureId) => ctx.readPicture!(shown.attachmentId, pictureId) : undefined
+              }
               installsWaitForOwner={ctx.installsWaitForOwner}
               loadingHistory={ctx.hydratingId === shown.attachmentId}
               historyError={ctx.hydrateErrors[shown.attachmentId] ?? null}
               onRetryHistory={() => ctx.hydrateSession(shown.attachmentId)}
-              onSend={(message) =>
+              onSend={async (message) => {
                 // Grounded context (memo dev/44): composed from the LIVE
-                // canvas on every send. The dataflow's graph is not in it:
-                // the server adds that from the dataflow as it is now.
-                ctx.sendMessage(
+                // canvas on every send, with what the asker selected in its
+                // views for an agent that reads it. The dataflow's graph is
+                // not in it: the server adds that from the dataflow as it is
+                // now.
+                const selections = shown.reads?.includes("externalSelection") ? await liveSelections() : undefined;
+                await ctx.sendMessage(
                   shown.attachmentId,
                   message,
                   composeAgentRunContext(shown, {
@@ -237,9 +244,10 @@ export const AgentDockOverlay: React.FC = () => {
                     workflowName: workflowNameRef.current,
                     workflowGoal,
                     outputs,
+                    selections,
                   }),
-                )
-              }
+                );
+              }}
               onClose={ctx.closeChat}
               toolActivity={ctx.toolActivity[shown.attachmentId] ?? []}
               runStatus={ctx.runStatus[shown.attachmentId] ?? null}

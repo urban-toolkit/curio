@@ -56,6 +56,13 @@ room (``join_session``, ``events.py``) takes part.
   sends it. A tab of an older page takes it out itself, and is told too when
   the batch applies both in one transaction, which then leaves the rule
   nothing to take out.
+* An agent's selection, an entry of a node's ``sharedSelections`` map, is
+  added or changed by the server's writers alone (:func:`write`). What a
+  tab's change adds to that map or changes in it is put back as it was, at
+  once, for every tab, in a transaction of its own after that change, while
+  an entry the tab removes stays removed, so a person's Clear takes it off
+  for everyone (:func:`_put_back_selections`). The history's version of that
+  change holds the map as put back.
 * Awareness is relayed to the doc's other tabs and sent whole to a tab that
   starts. It waits for the doc with the updates: a batch keeps each client's
   latest state and sends each tab one message, its own clients' left out. The
@@ -150,8 +157,10 @@ it, so every change reaches the doc's tabs and its log:
   or a tab, tells the same word (:func:`_watch_datasets`): which loaders
   wait for their source follows the datasets.
 * The whole-dataflow PUT is the one deliberate exception (:func:`put`): its
-  transaction makes the doc match the PUT. A dataflow made anew starts through
-  :func:`create`.
+  transaction makes the doc match the PUT, but for the agents' selections,
+  which stay as the doc holds them. A dataflow made anew starts through
+  :func:`create`, with no agent's selection but in a copy Curio makes itself
+  (a seeded example, a hosted guest's copy).
 * The file is written at once, from the doc, each part that reads as the file
   holds it kept as the file holds it.
 * A write whose change the log cannot take writes nothing: the doc takes the
@@ -222,7 +231,7 @@ import uuid
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, NamedTuple, Optional
+from typing import Any, Callable, Iterable, Iterator, NamedTuple, Optional
 
 from flask import request
 from flask_socketio import join_room, leave_room
@@ -283,8 +292,14 @@ LOG_DIR = "ydoc"
 POINTER_FILE = "ydoc.json"
 #: The origin of the transaction that carries a spec written outside the doc.
 SPEC_ORIGIN = "spec"
-#: The origin of the transaction a merge rule makes (:func:`_drop_dangling_connections`).
+#: The origin of the transaction a merge rule makes (:func:`_drop_dangling_connections`,
+#: :func:`_put_back_selections`).
 RULES_ORIGIN = "rules"
+#: What the history takes the rule's transaction that puts back what a tab's
+#: own transaction did to the agents' selections for (:func:`_put_back_selections`):
+#: a part of that tab's change, whose point ends where the rule's records end
+#: (:func:`_spans`), so no version holds what the rule put back.
+_PART_OF_THE_CHANGE = "part of the change before"
 #: The origin the history and the owner's record take a transaction for when
 #: it took in more than its own input carried (:func:`_its_own`): what another
 #: input left waiting. yrs holds a struct whose dependency is missing until a
@@ -542,6 +557,12 @@ class _OpenDoc:
         #: datasets, and the observer that notes it (:func:`_watch_datasets`).
         self.datasets_touched = False
         self.datasets_watching = None
+        #: The agents' selections the doc held when last read, whether a
+        #: transaction since may have changed them, and the observer that
+        #: notes it (:func:`_watch_selections`).
+        self.selections: dict[str, dict[str, Optional[str]]] = {}
+        self.selections_touched = True
+        self.selections_watching = None
         # Guarded by this module's lock.
         self.changed_at: Optional[float] = None
         self.dirty_since: Optional[float] = None
@@ -1153,6 +1174,7 @@ def _attach(entry: _OpenDoc, doc, *, again: bool = False) -> None:
     history.observe(entry)
     owner_uses.watch(entry)
     _watch_datasets(entry)
+    _watch_selections(entry)
 
 
 def _tabs_presence(entry: _OpenDoc) -> Optional[bytes]:
@@ -1211,6 +1233,46 @@ def _tell_datasets(entry: _OpenDoc) -> None:
         return
     entry.datasets_touched = False
     _attachments_word.tell(entry.project_id)
+
+
+def _watch_selections(entry: _OpenDoc) -> None:
+    """Note each transaction on the open doc *entry* that may change the
+    agents' selections (``entry.selections_touched``), whoever made it: one
+    that adds, replaces or removes a node, or changes a node's map of them.
+    Their rule reads them again only then (:func:`_selections_now`), so a
+    tab's typing reads none. Called as the doc is attached to the entry,
+    whose selections are read anew at the next tab's change."""
+    nodes = entry.doc.get("nodes", type=Map)
+    entry.selections = {}
+    entry.selections_touched = True
+
+    def on_nodes(events) -> None:
+        if entry.selections_touched:
+            return
+        for event in events:
+            try:
+                path = list(event.path)
+                keys = getattr(event, "keys", None) or {}
+                touched = (not path or (len(path) == 1 and doc_mapping.SHARED_SELECTIONS_KEY in keys)
+                           or (len(path) > 1 and path[1] == doc_mapping.SHARED_SELECTIONS_KEY))
+            except Exception:  # noqa: BLE001 - an event that does not read is taken as a change
+                touched = True
+            if touched:
+                entry.selections_touched = True
+                return
+
+    entry.selections_watching = (nodes, nodes.observe_deep(on_nodes))
+
+
+def _selections_now(entry: _OpenDoc) -> dict[str, dict[str, Optional[str]]]:
+    """The agents' selections the open doc *entry* holds now, by node id and
+    view (``doc_mapping.selections_held``): read again only when a
+    transaction since the last read may have changed them
+    (:func:`_watch_selections`)."""
+    if entry.selections_touched:
+        entry.selections = doc_mapping.selections_held(entry.doc)
+        entry.selections_touched = False
+    return entry.selections
 
 
 def _built_anew(entry: _OpenDoc, dataflow: dict, *, carrying: Optional[dict] = None) -> None:
@@ -2422,10 +2484,13 @@ def put(user_key: str, project_id: str, spec: dict, *, over: Optional[Live], act
     holds go on record. The loss rule is the caller's
     (``concurrency.assert_save_keeps_server_work``), checked against *over*.
     *backfilled* is :func:`write`'s. A dataflow with no spec, *over*
-    ``None``, is made by it (:func:`create`)."""
+    ``None``, is made by it (:func:`create`). Each node's agents' selections
+    are the ones *over* holds: whatever *spec* holds of them, the doc keeps
+    its own (:func:`_selections_of`)."""
     if over is None:
         create(user_key, project_id, spec, actor)
         return Written(True)
+    spec = _selections_of(over.base, spec)
     history = {key: spec[key] for key in storage.HISTORY_KEYS if key in spec}
     written = _write(str(user_key), project_id, over.base, spec, actor, history=history, backfilled=backfilled)
     if written.wrote:
@@ -2456,8 +2521,15 @@ def create(user_key: str, project_id: str, spec: dict, actor: Actor) -> Live:
     signup's examples are made in one process for every process's dataflows,
     the files are written and no doc is kept: the owner builds the doc when it
     first opens it, or, holding one open, carries the file in as a write
-    outside its doc (:func:`_catch_up`)."""
+    outside its doc (:func:`_catch_up`).
+
+    A dataflow made anew holds no agent's selection (:func:`_no_selections_in`),
+    but for one Curio makes itself (:data:`CURIO`), such as an example's
+    shipped copy or a hosted guest's copy of an example, which keeps those of
+    *spec*."""
     user_key = str(user_key)
+    if actor.kind != CURIO:
+        spec = _no_selections_in(spec)
     mine = _writable(spec)
     owner = owner_guard.elsewhere(project_id)
     if owner is not None:
@@ -2561,6 +2633,49 @@ def _made_anew(user_key: str, project_id: str, actor: Actor) -> None:
 
 def _dataflow_of(spec: dict) -> dict:
     return spec.get("dataflow") if isinstance(spec.get("dataflow"), dict) else {}
+
+
+def _no_selections_in(spec: dict) -> dict:
+    """*spec* with no node holding an agent's selection: a copy, when any
+    did, and *spec* itself otherwise."""
+    return _selections_of({}, spec)
+
+
+def _selections_of(base: dict, spec: dict) -> dict:
+    """*spec* with each node holding the agents' selections the node of its
+    id in *base* holds, and none where that node holds none: a copy, when
+    that changes a node, and *spec* itself otherwise."""
+    nodes = _dataflow_of(spec).get("nodes")
+    if not isinstance(nodes, list):
+        return spec
+    field = doc_mapping.SELECTIONS_FIELD
+    held: dict = {}
+    base_nodes = _dataflow_of(base).get("nodes")
+    for node in base_nodes if isinstance(base_nodes, list) else ():
+        metadata = node.get("metadata") if isinstance(node, dict) else None
+        if isinstance(metadata, dict) and field in metadata and isinstance(node.get("id"), str):
+            held[node["id"]] = metadata[field]
+    out = [_node_with_selections(node, field, held) for node in nodes]
+    if all(new is old for new, old in zip(out, nodes)):
+        return spec
+    return {**spec, "dataflow": {**_dataflow_of(spec), "nodes": out}}
+
+
+def _node_with_selections(node: Any, field: str, held: dict) -> Any:
+    """*node* holding at its metadata's *field* what *held* holds for its id,
+    or nothing there when *held* holds nothing for it: *node* itself when it
+    holds that already, or holds a metadata that is no object."""
+    metadata = node.get("metadata", {}) if isinstance(node, dict) else None
+    if not isinstance(metadata, dict):
+        return node
+    node_id = node.get("id")
+    kept = held.get(node_id, doc_mapping.MISSING) if isinstance(node_id, str) else doc_mapping.MISSING
+    if doc_mapping.same(metadata.get(field, doc_mapping.MISSING), kept):
+        return node
+    settings = {name: value for name, value in metadata.items() if name != field}
+    if kept is not doc_mapping.MISSING:
+        settings[field] = copy.deepcopy(kept)
+    return {**node, "metadata": settings}
 
 
 def _member(source, name: str):
@@ -3334,13 +3449,21 @@ def _spans(changes: list[tuple[Optional[str], list[bytes]]], taken: list[tuple],
     """Each change of one write to the log as the history takes it
     (``history.Change``): its origin, what it touched, and where its records
     start and end in the segment, the write starting at *start*. A change that
-    brought no update is no point."""
+    brought no update is no point. A rule's change that is a part of the
+    change before it (:data:`_PART_OF_THE_CHANGE`) is in that change's span,
+    which ends where its records end, and a rule's change of its own when
+    the change before brought no update."""
     out = []
     at = start
+    #: Whether the change before brought an update, a point a part joins.
+    joins = False
     for (_sid, observed), (origin, touched) in zip(changes, taken):
         end = at + sum(len(write_message(update)) for update in observed)
-        if observed:
-            out.append(history.Change(origin, at, end, touched))
+        if observed and origin == _PART_OF_THE_CHANGE and joins:
+            out[-1] = out[-1]._replace(end=end)
+        elif observed:
+            out.append(history.Change(RULES_ORIGIN if origin == _PART_OF_THE_CHANGE else origin, at, end, touched))
+        joins = bool(observed)
         at = end
     return out
 
@@ -3923,7 +4046,13 @@ def _applied(entry: _OpenDoc, updates: dict[str, list[_Queued]],
     left waiting is no one's (:data:`TAKEN_IN_ORIGIN`): the owner's record
     gains nothing from it, its point of the history names no one, and its
     update goes to every tab, the socket's own too, which never sent all of
-    it."""
+    it.
+
+    After each socket's transaction the rules follow, each in a transaction
+    of its own: what it added to the agents' selections or changed there
+    goes back (:func:`_put_back_selections`), a part of its change for the
+    history, and a connection to a node that is gone comes out
+    (:func:`_drop_dangling_connections`)."""
     _roll(entry)
     clocks = _clocks(entry.doc)
     changes: list[tuple[Optional[str], list[bytes]]] = []
@@ -3944,6 +4073,8 @@ def _applied(entry: _OpenDoc, updates: dict[str, list[_Queued]],
         #: door: one lands whole on those its earlier ones left.
         carried: dict[int, list[tuple[int, int]]] = {}
         holds = dict(clocks)
+        #: The agents' selections as the socket's transaction finds them.
+        selections = _selections_now(entry)
         with _taken_at_the_door(entry), entry.doc.transaction(origin=sid):
             for item in items:
                 if item.data == b"\x00\x00":
@@ -3996,6 +4127,11 @@ def _applied(entry: _OpenDoc, updates: dict[str, list[_Queued]],
         changes.append((sid if own else None, observed))
         taken.append((tab if own else TAKEN_IN_ORIGIN, history.take_touched(entry)))
         answer["kept"] = {str(client): clock for client, clock in now.items() if clocks.get(client) != clock}
+        if entry.selections_touched and _put_back_selections(entry, selections):
+            backed, entry.updates = entry.updates, []
+            changes.append((None, backed))
+            taken.append((_PART_OF_THE_CHANGE, history.take_touched(entry)))
+            now = _clocks(entry.doc)
         notices += _drop_dangling_connections(entry, sid, items[-1].me, graph, appeared)
         owner_uses.noted(entry, by_owner=_by_its_owner(entry.user_key, RULES_ORIGIN), later=entry.uses_later,
                          taken_off=entry.uses_taken_off)
@@ -4102,6 +4238,31 @@ def _drop_dangling_connections(entry: _OpenDoc, sid: Optional[str], me: dict,
     return [(drawer, {"projectId": entry.project_id, "edgeIds": edge_ids,
                       "by": entry.removers.get(gone_ends[edge_ids[0]]) or _user(me)})
             for drawer, edge_ids in drawers.items()]
+
+
+def _put_back_selections(entry: _OpenDoc, before: dict[str, dict[str, Optional[str]]]) -> bool:
+    """The rule for the agents' selections, after a tab's transaction, which
+    found them as *before* holds them (:func:`_selections_now`): each
+    entry the transaction added to a node's map of them, or changed there,
+    goes back as it was, or out when the view held none, in a transaction of
+    the rule's own, which :func:`_apply_updates` logs and sends every tab,
+    the tab's own too, with the rest of its batch. An entry the transaction
+    took out stays out: a person clears an agent's selection, while only the
+    server's writers (:func:`write`) add or change one. Whether it put any
+    back."""
+    back: list[tuple[str, str, Optional[str]]] = []
+    for node_id, views in _selections_now(entry).items():
+        was = before.get(node_id, {})
+        for view, text in views.items():
+            if text is None or was.get(view) != text:
+                back.append((node_id, view, was.get(view)))
+    if not back:
+        return False
+    with entry.doc.transaction(origin=RULES_ORIGIN):
+        doc_mapping.put_selections(entry.doc, back)
+    logger.info("dataflow %s: %d agent selection(s) a tab added or changed were put back", entry.project_id,
+                len(back))
+    return True
 
 
 def _appeared(doc, before: frozenset, appeared: dict[str, tuple]) -> None:

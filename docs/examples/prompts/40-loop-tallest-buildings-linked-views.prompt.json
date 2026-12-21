@@ -1,0 +1,123 @@
+{
+  "$schema": "https://curio.dev/schemas/example-prompt-fixture.v1.json",
+  "fixtureId": "40-loop-tallest-buildings-linked-views",
+  "version": 1,
+  "source": {
+    "path": "docs/examples/40-loop-tallest-buildings-linked-views.json",
+    "sha256": "f0b48dc41e9d3275fc6cd2c0ab22bb544de5f55866e774b986e80ab78ff8a4cb",
+    "walkthrough": "docs/examples/40-loop-tallest-buildings-linked-views.md"
+  },
+  "prompt": "Where do the Loop's tallest buildings stand? In one Python step, load SCOUT's Chicago Loop buildings, with their heights in meters, from the Data Catalog, keep the buildings at least as tall as a minimum height I set with a slider, from 0 to 230 m in steps of 10 m and at 100 m to start with, sort them the tallest first, and mark them as buildings so a map can raise each footprint to its height. Chart the kept buildings' heights as a Vega-Lite bar chart, the tallest first, and draw the same buildings in 3D on an Autark map colored by height on a fixed scale from 0 to 240 m. Link the chart and the map by the buildings' id, so that a click on a bar lights its building on the map and a pick on a building lights its bar. Put the slider, the chart and the map on the dashboard.",
+  "context": null,
+  "required": {
+    "datasets": [
+      "data.scout.loop-buildings"
+    ],
+    "packages": [],
+    "paths": []
+  },
+  "expected": {
+    "nodes": [
+      {
+        "ref": "visualization1",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis1",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization2",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "analysis1",
+        "to": "visualization1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis1",
+        "to": "visualization2",
+        "kind": "data"
+      },
+      {
+        "from": "visualization2",
+        "to": "visualization1",
+        "kind": "interaction"
+      }
+    ],
+    "sources": {
+      "datasetIds": [
+        "data.scout.loop-buildings"
+      ],
+      "paths": [],
+      "urls": []
+    }
+  },
+  "intents": [
+    {
+      "ref": "analysis1",
+      "mustMention": [
+        "height"
+      ],
+      "outputKind": "geodataframe"
+    }
+  ],
+  "execution": {
+    "mode": "sandbox",
+    "browserOnlyKinds": [
+      "curio.builtin/autk-grammar",
+      "curio.builtin/vis-vega"
+    ],
+    "notes": null
+  },
+  "capability": {
+    "tier": "T3",
+    "needs": [
+      "gpu"
+    ],
+    "skip": [
+      {
+        "when": "gpu",
+        "reason": "The Autark map needs hardware WebGPU; the plan and apply half of this fixture still runs offline.",
+        "scope": "execution"
+      }
+    ]
+  },
+  "thresholds": {
+    "pass": 0.9,
+    "templates": 1.0,
+    "topology": 0.9,
+    "dependencies": 1.0
+  },
+  "split": "train",
+  "review": {
+    "status": "pending-owner-review",
+    "draftedBy": "an agent session, from the example JSON and its walkthrough, 2026-12-19",
+    "reviewedBy": null,
+    "reviewedAt": null
+  },
+  "consent": {
+    "dataContent": "identifiers-only",
+    "licence": "MIT (this repository)",
+    "notes": "The prompt, the expected graph and the plan target are authored in this repository; the export carries the dataset's identifier only. The dataset is SCOUT's (urban-toolkit/scout), used with the permission of its authors; it carries no licence string.",
+    "sourceLicences": [
+      {
+        "datasetId": "data.scout.loop-buildings",
+        "licence": ""
+      }
+    ]
+  },
+  "notes": "One Python step loads the Data Catalog's buildings and keeps those at least its slider's minimum height tall; a Vega-Lite chart of their heights and an Autark map of the buildings in 3D both read it, linked by an interaction edge on the buildings' id, and the step, the chart and the map are pinned to the dashboard."
+}

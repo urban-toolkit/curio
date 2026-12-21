@@ -17,7 +17,9 @@ import {
   type AgentDatasetPick,
   type AgentDatasetSelection,
   type AgentDelegationPart,
+  type AgentPicturePart,
   type AgentProposalPart,
+  type AgentReportPart,
   type AgentSessionTurn,
   type AgentSolveAttemptsPart,
   type AgentSourcePickPart,
@@ -28,6 +30,8 @@ import { AgentChatCard } from "../../content/AgentChatCard";
 import { AgentDatasetCandidatesCard } from "../../content/AgentDatasetCandidatesCard";
 import { AgentSolveAttemptsCard } from "../../content/AgentSolveAttemptsCard";
 import { AgentDelegationEntry } from "../../content/AgentDelegationEntry";
+import { AgentPictureCard } from "../../content/AgentPictureCard";
+import { AgentReportCard, picturesQuoted, RunTheChecksAgain } from "../../content/AgentReportCard";
 import { AgentReviewCard } from "../../content/AgentReviewCard";
 import { SafeAgentContent } from "../../content/SafeAgentContent";
 import { AgentRunStatusLine } from "../AgentRunStatusLine";
@@ -115,6 +119,12 @@ export interface AgentTurnActions {
   onRunPlanNode?: (ref: string, onLine?: (line: string) => void) => Promise<void>;
   /** An invited editor's chat: an install waits for the owner's review. */
   installsWaitForOwner?: boolean;
+  /** Reads a picture the chat's turns saw (view.picture), for whoever asked
+   * for it alone; omitted, the asker's card shows no picture. */
+  readPicture?: (pictureId: string) => Promise<Blob>;
+  /** Sends a message in this chat, as its Send does: a report's "Run the
+   * checks again". Omitted, no card sends one. */
+  onSendMessage?: (message: string) => void;
 }
 
 /**
@@ -143,7 +153,19 @@ export const AgentTurn: React.FC<{
   /** A card in the chat shows the candidates the reply printed
    * (`candidatesShownFor`), which its words then leave out. */
   candidatesShown?: boolean;
-}> = ({ turn: t, attachment, tint, meta, actions, canvasUnchanged = false, runDetails = false, candidatesShown = false }) => {
+  /** The chat's newest turn: a report's "Run the checks again" shows under it alone. */
+  newest?: boolean;
+}> = ({
+  turn: t,
+  attachment,
+  tint,
+  meta,
+  actions,
+  canvasUnchanged = false,
+  runDetails = false,
+  candidatesShown = false,
+  newest = false,
+}) => {
   // An agent on a node that records the dataset the node loads.
   const isFinderOnNode =
     declaresCapability(attachment, DATASET_SELECT_CAPABILITY) && attachment.target.kind === "node";
@@ -174,6 +196,15 @@ export const AgentTurn: React.FC<{
   // A reply that was only such calls says so in place of its words; one
   // that held one beside its own words says so under them.
   const callsOnly = callsNotRun && t.text.trim() !== "" && !shownText;
+  // The report an agent that checks ends with: a picture one of its findings
+  // shows takes no card of its own, and the newest reply's report offers to
+  // run its checks again.
+  const turnReports = t.error ? [] : (t.content ?? []).filter((p): p is AgentReportPart => p.type === "report");
+  const quoted = new Set(turnReports.flatMap((part) => [...picturesQuoted(part)]));
+  const runsAgain =
+    newest &&
+    Boolean(actions.onSendMessage) &&
+    turnReports.some((part) => (part.checks ?? []).length > 0 || (part.tries ?? []).length > 0);
   // A reply that was only candidates its card shows, with nothing else to
   // draw, takes no place in the chat (board S08); nor does a Finder's line
   // about a card its chat no longer holds, whose reply is drawn whole.
@@ -199,6 +230,28 @@ export const AgentTurn: React.FC<{
             <span className={styles.turnCallsOnly}>{callsOnlyWords(notRun)}</span>
           ) : null}
           {t.error ? <LlmConfigAction remedy={t.remedy} /> : null}
+          {turnReports.map((part, j) => (
+            <AgentReportCard
+              key={`report-${j}`}
+              part={part}
+              viewerAccount={actions.viewerAccount ?? null}
+              nodeNameOf={actions.nodeNameOf}
+              readPicture={actions.readPicture}
+            />
+          ))}
+          {(t.content ?? [])
+            .filter((p): p is AgentPicturePart => p.type === "picture" && !quoted.has((p as AgentPicturePart).pictureId))
+            .map((part, j) => (
+              // A chart or a map the turn looked at: the picture in the
+              // asker's chat, and what it showed in everyone else's.
+              <AgentPictureCard
+                key={part.pictureId ?? `picture-${j}`}
+                part={part}
+                viewerAccount={actions.viewerAccount ?? null}
+                nodeName={actions.nodeNameOf?.(part.nodeId) ?? null}
+                readPicture={actions.readPicture}
+              />
+            ))}
           {(t.content ?? [])
             .filter((p): p is AgentCardPart => p.type === "card" && (runDetails || (p as AgentCardPart).runDetails !== true))
             .map((card, j) => (
@@ -364,6 +417,7 @@ export const AgentTurn: React.FC<{
               />
             ))}
         </div>
+        {runsAgain ? <RunTheChecksAgain onSend={actions.onSendMessage!} /> : null}
         {/* Why a call failed: what it did in plain words, and its tool's id
             with Show run details. */}
         {failedCalls.map((call, j) => (

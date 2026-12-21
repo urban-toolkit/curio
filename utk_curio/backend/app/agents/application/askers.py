@@ -71,6 +71,17 @@ def keys_account(user_key: str, user=None) -> str:
     return _storage_key(asker) if asker is not None else user_key
 
 
+def saved_key_values(keys_of: str) -> dict:
+    """The values of every saved Node code key of the account *keys_of*
+    (:func:`keys_account`), by name, looked up marking none used: what a
+    text made of what a run read is kept without. Raises when the store
+    cannot be listed, so its caller keeps nothing of such a text."""
+    from utk_curio.backend.app.users.connection_keys import default_store
+
+    store = default_store()
+    return store.resolve(keys_of, [ref.name for ref in store.list(keys_of)], touch=False)
+
+
 def account(user_key: str, user=None) -> str:
     """Who a change made for the request to the dataflow *user_key* stores
     is by, as a change's :class:`~utk_curio.backend.app.collaboration.dataflow_docs.Actor`
@@ -91,6 +102,14 @@ def editor(user_key: str, user=None) -> bool:
     *user_key* is. False when no one is known."""
     asker = user if user is not None else person()
     return asker is not None and getattr(asker, "id", None) is not None and _storage_key(asker) != user_key
+
+
+def editors_store(user_key: str, user=None) -> str | None:
+    """The storage key of the editor a run on the dataflow *user_key* stores
+    is for (:func:`editor`): his store, whose packages and models his runs
+    use beside the dataflow's (``packages.RunsPackages``). None for the
+    owner's own run, and when no one is known."""
+    return keys_account(user_key, user) if editor(user_key, user) else None
 
 
 def writer() -> dict | None:

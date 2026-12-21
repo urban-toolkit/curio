@@ -12,9 +12,10 @@ change is by, its attachment's (``changes.land``): it waits for anyone else in
 the node, takes the node's lock, names the node in its ``editing`` and what it
 writes in ``writes``, writes, and keeps them a second while a tab is bound.
 A node it adds, by itself or in a plan, is dragged in from its template's tile
-(:func:`drag_in`) and lands as the drop ends, one action at a time
-(:func:`act`); a run's ``change`` event says what each drag looked like
-(:func:`dragged`), so a canvas no doc binds plays it too.
+(:func:`drag_in`), and a node on the canvas a plan takes into a scenario's box
+is dragged there from its place (:func:`drag_move`); each lands as its drop
+ends, one action at a time (:func:`act`). A run's ``change`` event says what
+each drag looked like (:func:`dragged`), so a canvas no doc binds plays it too.
 
 Who asked is read in the request that asked (:func:`asker`), since a job's
 thread holds no request and reads no account row: their account and name, as
@@ -33,7 +34,7 @@ from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.infrastructure import testing_provider
-from utk_curio.backend.app.collaboration import agent_peers
+from utk_curio.backend.app.collaboration import agent_peers, room_state
 from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.packages.domain.package_id import BUILTIN_PACKAGE_ID
 
@@ -65,6 +66,23 @@ def asker_of(loop_ctx: Optional[dict]) -> Asker:
     started (``room_asker``), else the request's."""
     taken = (loop_ctx or {}).get("room_asker")
     return taken if isinstance(taken, Asker) else asker()
+
+
+def a_tab_of_the_asker(project_id: str, loop_ctx: Optional[dict]) -> bool:
+    """Whether a tab of the asker's (:func:`asker_of`) edits the dataflow in
+    its room: one of their account's, and on the guest account one of their
+    sign-in's."""
+    who = asker_of(loop_ctx)
+    account = (who.asked_by or {}).get("account")
+    if account is None:
+        return False
+    room = room_state.room_for(project_id)
+    for entry in room_state.users_in(room):
+        if str(entry.get("user_id")) != str(account) or entry.get("role") not in room_state.EDIT_ROLES:
+            continue
+        if who.sign_in is None or room_state.sign_in_of(room, entry.get("participant_id")) == who.sign_in:
+            return True
+    return False
 
 
 @contextmanager
@@ -157,6 +175,22 @@ def drag_in(node_type: str, at: dict, label: Optional[str]) -> dict:
         "onto": None,
         "node": {"type": node_type, "label": label or node_type, "id": at.get("id")},
         "to": {"x": at["x"], "y": at["y"]},
+    }
+
+
+def drag_move(node: dict, to: dict, label: Optional[str]) -> dict:
+    """The drag that moves *node*, a node on the canvas, as a person drags
+    it: from its place, carrying its outline, dropped where its top-left
+    lands, *to* (``x``, ``y``). It names no node to put the agent's copy on:
+    a tab starts it at the node as its own canvas has it. *label* names what
+    it carries."""
+    node_type = str(node.get("type") or "")
+    return {
+        "kind": "move",
+        "from": {"node": node.get("id"), "x": node.get("x"), "y": node.get("y")},
+        "onto": None,
+        "node": {"type": node_type, "label": label or node_type},
+        "to": {"x": to["x"], "y": to["y"]},
     }
 
 
