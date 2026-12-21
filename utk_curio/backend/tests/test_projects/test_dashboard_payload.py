@@ -100,6 +100,24 @@ class TestWhichOutputsAreNeeded:
 
         assert dashboard_source_node_ids(spec) == {"py"}
 
+    def test_a_pinned_simple_view_of_several_inputs_needs_each_node_that_feeds_it(self):
+        # Simple View shows several inputs, a tab each, as a Data Pool does
+        # (komar41's #1329, case 7): the page needs the rows of every one.
+        from utk_curio.backend.app.projects.dashboard_payload import passes_through
+
+        view = node("view", "curio.builtin/vis-simple", dashboardPinned=True)
+        spec = spec_of(
+            [
+                node("trees", "curio.builtin/python-computation"),
+                node("stations", "curio.builtin/python-computation"),
+                view,
+            ],
+            [edge("trees", "view"), edge("stations", "view")],
+        )
+
+        assert passes_through(view)
+        assert dashboard_source_node_ids(spec) == {"trees", "stations"}
+
     def test_it_stops_at_the_nearest_producer_not_the_furthest(self):
         spec = spec_of(
             [

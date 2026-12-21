@@ -279,6 +279,21 @@ class TestNodesTheServerDoesNotRun:
         assert finished["pool"]["status"] == "forwarded"
         assert recorder.calls["b"]["input"] == {"path": "art-a", "dataType": "dataframe"}
 
+    @pytest.mark.parametrize("shows", ["curio.builtin/data-pool", "curio.builtin/vis-simple"])
+    def test_a_node_that_shows_several_inputs_passes_on_their_bundle_in_circle_order(self, shows):
+        # Simple View takes several inputs as a Data Pool does (komar41's
+        # #1329, case 7): the node it feeds reads the bundle of them.
+        recorder, _, finished = run(spec(
+            [node("a"), node("b"), node("shown", shows, ""), node("c")],
+            # The second circle's edge first: circle order, not edge order, decides.
+            [edge("a", "shown", "in_1"), edge("b", "shown", "in"), edge("shown", "c")],
+        ))
+        assert finished["shown"]["status"] == "forwarded"
+        assert recorder.calls["c"]["input"] == {"dataType": "outputs", "data": [
+            {"path": "art-b", "dataType": "dataframe"},
+            {"path": "art-a", "dataType": "dataframe"},
+        ]}
+
     MAP_SPEC = json.dumps({"map": {"layerRefs": [{"dataRef": "[!! input_0 !!]"}, {"dataRef": "[!! input_1 !!]"}]}})
 
     TEMPLATES = {

@@ -153,7 +153,7 @@ describe('Simple View shows a dict of frames as a tab per frame', () => {
       fireEvent.click(within(tabs()).getByText('tracks'));
     });
     expect(openTab()).toBe('tracks');
-    expect(screen.getByRole('table', { name: 'simple table' })).toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'tabular preview' })).toBeInTheDocument();
     expect(screen.getByText('curb ramp')).toBeInTheDocument();
     expect(screen.getByText('person')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Play / })).toBeNull();

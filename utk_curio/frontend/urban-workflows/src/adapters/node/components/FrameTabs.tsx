@@ -2,10 +2,10 @@ import React from 'react';
 import Nav from 'react-bootstrap/Nav';
 
 /**
- * The tab strip of a node that shows each frame of its input as a tab: a Data
- * Pool's (hook/useTableData), and Simple View's for a dict of frames. A tab is
- * named after its frame's `layerName`, a dict's key or an Autark node's table,
- * else by its place.
+ * The tab strip of a node that shows each frame of its inputs as a tab: a Data
+ * Pool's and a Simple View's, both from the same tabs (utils/inputTabs). A
+ * Simple View shows no strip for a single tab. A tab is named after its frame's
+ * `layerName`, a dict's key or an Autark node's table, else by its place.
  */
 
 /** A tab's title: its frame's `layerName`, else "Tab <n>". */

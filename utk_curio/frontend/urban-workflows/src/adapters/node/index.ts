@@ -15,4 +15,4 @@ export { useNoteBehavior } from './noteBehavior';
 
 export { standardInOut, outputOnly, inputOnly, withBidirectional, withInputCircles } from './handleHelpers';
 
-export { ContentTable, DataPoolContent, ImageCardGrid } from './components';
+export { DataPoolContent, ImageCardGrid, TabTable } from './components';
