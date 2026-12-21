@@ -373,6 +373,22 @@ node {node_id} now holds your code, for everyone in the dataflow; the user can u
 
 the settings of node {node_id} changed as you gave them, for everyone in the dataflow; the user can undo it from this chat
 
+## change.settings-runs-by-itself
+
+Run stale nodes automatically is on in this dataflow, so the user's tab runs node {node_id} and the nodes below it again by itself: tell the user they update on their own, and do not ask them to run anything.
+
+## change.settings-waits-for-a-run
+
+{why}, so node {node_id} and the nodes below it are stale: they wait for the node's Run or for Run All.
+
+## change.settings-auto-run-off
+
+Run stale nodes automatically is off in this dataflow
+
+## change.settings-no-tab-runs-it
+
+Run stale nodes automatically is on in this dataflow, but no open tab of the user's runs nodes by itself
+
 ## change.dashboard-written
 
 the dashboard changed as you gave it, for everyone in the dataflow; the user can undo it from this chat: {tiles}
@@ -2168,6 +2184,10 @@ the dataflow's saved output
 ## view-select.picked-top
 
 The {n} {order} {column} in {source}, by {field}: {values}.
+
+## view-select.picked-top-tied
+
+The cut falls in a tie at {column} {at}: the data's row order alone left out {count} more value{s} of {field} with that {column}: {values}. Selecting with where {column} {op} {at} takes the tie whole.
 
 ## view-select.picked-values
 

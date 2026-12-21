@@ -52,7 +52,7 @@ from utk_curio.backend.app.agents.domain import pictures
 from utk_curio.backend.app.agents.infrastructure import chat_capabilities
 from utk_curio.backend.app.agents.infrastructure.providers import Picture
 from utk_curio.backend.app.agents.repositories import view_pictures as picture_store
-from utk_curio.backend.app.collaboration import dataflow_docs, room_state
+from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 
 #: The tool that sees a picture of a chart or a map.
@@ -232,7 +232,7 @@ def _plan(user_key: str, project_id: str, loop_ctx: dict, params: dict, config) 
         return _answer("error", agents_tool_rounds.NotRun(
             agent_text.message("view-picture.turn-cap", count=pictures.MAX_PER_TURN)))
     asks = loop_ctx.get("pictures")
-    if asks is None or not (_a_tab_of_the_asker(project_id, loop_ctx) or asks.followed()):
+    if asks is None or not (agents_room.a_tab_of_the_asker(project_id, loop_ctx) or asks.followed()):
         return _answer("error", _no_tab(loop_ctx))
     waiting = asks.open(node_id, view or None)
     waiting.behavior = declared.behavior
@@ -245,22 +245,6 @@ def withhold(loop_ctx: dict) -> None:
     each call of the tool after answers at once that no picture can be sent
     in this turn, with no tab asked and no card added (:func:`_plan`)."""
     loop_ctx[_WITHHELD] = True
-
-
-def _a_tab_of_the_asker(project_id: str, loop_ctx: dict) -> bool:
-    """Whether a tab of the asker's edits the dataflow in its room: one of
-    their account's, and on the guest account one of their sign-in's."""
-    who = agents_room.asker_of(loop_ctx)
-    account = (who.asked_by or {}).get("account")
-    if account is None:
-        return False
-    room = room_state.room_for(project_id)
-    for entry in room_state.users_in(room):
-        if str(entry.get("user_id")) != str(account) or entry.get("role") not in room_state.EDIT_ROLES:
-            continue
-        if who.sign_in is None or room_state.sign_in_of(room, entry.get("participant_id")) == who.sign_in:
-            return True
-    return False
 
 
 def _reads_instead(loop_ctx: dict) -> str:

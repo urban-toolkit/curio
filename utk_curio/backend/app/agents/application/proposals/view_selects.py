@@ -457,12 +457,14 @@ def _shown_value(value) -> str:
     return json.dumps(value, ensure_ascii=False) if isinstance(value, str) else str(value)
 
 
-def _named(values: list) -> str:
-    """The first :data:`NAMED` of *values*, and how many more."""
+def _named(values: list, total: Optional[int] = None) -> str:
+    """The first :data:`NAMED` of *values*, and how many more: of *total*
+    when given, *values* being its first."""
     shown = ", ".join(_shown_value(value) for value in values[:NAMED])
-    if len(values) <= NAMED:
+    more = (len(values) if total is None else total) - min(len(values), NAMED)
+    if more <= 0:
         return shown
-    return agent_text.message("view-select.and-more", values=shown, more=f"{len(values) - NAMED:,}")
+    return agent_text.message("view-select.and-more", values=shown, more=f"{more:,}")
 
 
 def _source_words(source: _Source, who: dict) -> str:
@@ -488,6 +490,22 @@ def _picked(way: _Way, view: _View, values: list, source: _Source, who: dict) ->
                                   column=way.given["column"], source=words, field=view.field, values=named)
     return agent_text.message("view-select.picked-values", count=f"{len(values):,}", field=view.field,
                               source=words, values=named)
+
+
+def _tied(way: _Way, view: _View, tie: dict) -> Optional[str]:
+    """The line that says a top's cut falls in a tie: the value of the last
+    row it took, the values of the key field past the cut whose rows hold it
+    too, which only the data's row order left out (the match's ``tie``,
+    ``matches.py``), and the condition that takes the tie whole. None when
+    the match names none."""
+    count = tie.get("count")
+    values = [value for value in tie.get("values") or [] if shared_selections.is_value(value)]
+    if not isinstance(count, int) or count < 1 or not values or tie.get("at") is None:
+        return None
+    at, column = _shown_value(tie.get("at")), way.given["column"]
+    return agent_text.message("view-select.picked-top-tied", column=column, at=at, count=f"{count:,}",
+                              s="" if count == 1 else "s", field=view.field, values=_named(values, count),
+                              op=">=" if way.given["order"] == "largest" else "<=")
 
 
 def _why(source: _Source, who: dict) -> Optional[str]:
@@ -548,9 +566,10 @@ def _refusal_of(refused, view: _View, words: str) -> str:
     return agent_text.message("view-select.read-failed", source=words, view=view.name, status=refused.status)
 
 
-def _matched(way: _Way, view: _View, source: _Source, who: dict) -> tuple[list, Optional[int]]:
-    """The values the call selects, read on *source*'s data, and how many of
-    them the asker's view holds, None when that could not be read."""
+def _matched(way: _Way, view: _View, source: _Source, who: dict) -> tuple[list, Optional[int], dict]:
+    """The values the call selects, read on *source*'s data, how many of
+    them the asker's view holds, None when that could not be read, and the
+    tie at a top's cut, the match's ``tie``, empty when it names none."""
     from utk_curio.backend.app.projects import output_reads
 
     words = _source_words(source, who)
@@ -568,13 +587,14 @@ def _matched(way: _Way, view: _View, source: _Source, who: dict) -> tuple[list, 
         raise _Refused(agent_text.message("view-select.none-match", source=words, view=view.name))
     if len(values) > MOST:
         raise _Refused(agent_text.message("view-select.too-many", count=f"{len(values):,}", most=f"{MOST:,}"))
+    tie = found.get("tie") if way.mode == "top" and isinstance(found.get("tie"), dict) else {}
     if source.own_read is None:
-        return values, len(values)
+        return values, len(values), tie
     try:
         held = output_reads.output_match(source.own_read, {"field": view.field, "values": values}, account=account)
     except output_reads.MatchRefused:
-        return values, None
-    return values, len(held.get("values") or [])
+        return values, None, tie
+    return values, len(held.get("values") or []), tie
 
 
 # ── mint, land, undo ─────────────────────────────────────────────────────────
@@ -618,10 +638,13 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
                                               owner=who["owner_name"]))
         if way.mode != "values":
             raise _Refused(agent_text.message("view-select.browser-values-only", view=view.name))
-        values, shown = list(way.given), None
+        values, shown, tie = list(way.given), None, {}
     else:
-        values, shown = _matched(way, view, source, who)
+        values, shown, tie = _matched(way, view, source, who)
     lines = [_picked(way, view, values, source, who)]
+    tied = _tied(way, view, tie) if tie else None
+    if tied:
+        lines.append(tied)
     why = _why(source, who)
     if why:
         lines.append(why)

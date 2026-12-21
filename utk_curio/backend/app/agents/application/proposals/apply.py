@@ -23,6 +23,7 @@ from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.repositories import project_agents
 from utk_curio.backend.app.agents.repositories import sessions
+from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import catalog as agents_catalog
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
@@ -45,6 +46,7 @@ from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import history
 from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
 from utk_curio.backend.app.projects import storage as projects_storage
+from utk_curio.backend.app.users.capabilities import is_hosted_guest
 
 #: Why the Apply of a review of a change (``changes.CHANGE_TOOLS``) saved
 #: before agents changed the dataflow directly is refused: the card says the
@@ -303,8 +305,28 @@ def land_settings(user_key: str, project_id: str, loop_ctx: dict, spec: dict, pr
         return "refused", agent_text.message("change.node-removed-meanwhile", node_id=repr(node_id)), None
     agents_changes.landed(loop_ctx, change, {"kind": "node-settings-applied", "nodeId": node_id, "settings": settings})
     lines = [proposal.get("nodeName") or f"node {node_id}", *(proposal.get("settingLines") or [])]
-    return (agents_changes.LANDED, agent_text.message("change.settings-written", node_id=repr(node_id)),
-            agents_changes.card(part, change, lines))
+    said = agent_text.message("change.settings-written", node_id=repr(node_id))
+    if proposal.get("leavesStale"):
+        said = f"{said}. {_runs_after(project_id, loop_ctx, spec, node_id)}"
+    return agents_changes.LANDED, said, agents_changes.card(part, change, lines)
+
+
+def _runs_after(project_id: str, loop_ctx: dict, spec: dict, node_id: str) -> str:
+    """Whether node *node_id*, which new widget values left out of date, runs
+    again by itself, as the canvas runs it (``useAgentCanvasMutations``): the
+    tab that asked runs it and the nodes below it when the dataflow runs
+    stale nodes automatically (``autoRun``, as *spec*, the dataflow the
+    change was written into, holds it) and the asker has a tab open that
+    runs on the server, which no hosted guest's does; else they wait for a
+    run."""
+    if (spec.get("dataflow") or {}).get("autoRun") is not True:
+        why = agent_text.message("change.settings-auto-run-off")
+    elif (is_hosted_guest(loop_ctx.get("asker") or agents_askers.person())
+          or not agents_room.a_tab_of_the_asker(project_id, loop_ctx)):
+        why = agent_text.message("change.settings-no-tab-runs-it")
+    else:
+        return agent_text.message("change.settings-runs-by-itself", node_id=repr(node_id))
+    return agent_text.message("change.settings-waits-for-a-run", node_id=repr(node_id), why=why)
 
 
 def _apply_dataset_install(

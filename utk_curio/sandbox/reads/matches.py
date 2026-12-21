@@ -2,7 +2,9 @@
 the key values of the rows one condition on a column holds (``where``), of
 the n rows with the largest or the smallest values of a column (``top``), or
 the values of a list the key column holds, with how many rows hold them
-(``values``).
+(``values``). A ``top`` whose cut falls in a tie, rows past it holding the
+value of the last row it took, says so (``tie``): that value, how many of
+them, and the first :data:`TIED_NAMED`.
 
 With ``rows``, a match answers the rows themselves instead, as an agent's
 ``node.output.read`` reads them: how many rows match and the first of them,
@@ -38,6 +40,10 @@ MAX_KEY_CHARS = 256
 #: How many of the values a ``values`` match was given that the table does
 #: not hold its answer names; it counts the rest.
 MISSING_NAMED = 20
+
+#: How many of what ties past a ``top``'s cut its answer names, the key
+#: values or with ``rows`` the positions; it counts the rest.
+TIED_NAMED = 20
 
 #: The most rows a match with ``rows`` answers.
 MAX_ROWS = 50
@@ -380,7 +386,7 @@ def _ranked_column(frame, top):
 def _top(con, frame, field, top):
     """The key values of the n rows with the largest or the smallest values
     of *top*'s column, rows with no key left out, each once in that order,
-    and how many rows it ranked."""
+    how many rows it ranked, and the tie at its cut (:func:`_tie`)."""
     import pyarrow as pa
 
     n, order = _top_asked(top)
@@ -390,9 +396,38 @@ def _top(con, frame, field, top):
         return {"field": field, "values": [], "rows": 0}
     con.register("t", pa.table({"k": keys, "c": ranked, "p": pa.array(range(len(frame)), pa.int64())}))
     finite = " AND isfinite(k)" if _is_floating(keys.type) else ""
-    rows = _fetch(con, f"SELECT k FROM t WHERE c IS NOT NULL AND k IS NOT NULL{finite} "
-                       f"ORDER BY c {ORDERS[order]}, p LIMIT ?", [n], column)
-    return {"field": field, "values": _keys(rows, field), "rows": len(rows)}
+    held = f"c IS NOT NULL AND k IS NOT NULL{finite}"
+    rows = _fetch(con, f"SELECT k FROM t WHERE {held} ORDER BY c {ORDERS[order]}, p LIMIT ?", [n], column)
+    return {"field": field, "values": _keys(rows, field), "rows": len(rows), **_tie(con, held, order, n, column, "k")}
+
+
+def _tie(con, held: str, order: str, n: int, column, by: str) -> dict:
+    """``{"tie": ...}`` when rows of the table ``t`` past the cut of a top
+    *n*, the rows *held* holds ranked as :func:`_top` ranks them, hold the
+    value ``c`` of the last row it took, so only their order left them out:
+    that value (``at``), how many of them (``count``) and the first
+    :data:`TIED_NAMED`; else ``{}``. By ``k``, they are the key values of
+    those rows the top took none of, each once in their order (``values``);
+    by ``p``, the rows themselves, by their positions (``positions``). Each
+    value stays in the SQL, never bound back."""
+    rank = f"FROM t WHERE {held} ORDER BY c {ORDERS[order]}, p"
+    last = f"{rank} LIMIT 1 OFFSET {int(n) - 1}"
+    at = _fetch(con, f"SELECT c {last}", [], column)
+    if not at:
+        return {}
+    past = f"FROM t WHERE {held} AND c = (SELECT c {last}) AND p > (SELECT p {last})"
+    if by == "k":
+        past += f" AND k NOT IN (SELECT k {rank} LIMIT {int(n)})"
+        count = _fetch(con, f"SELECT count(DISTINCT k) {past}", [], column)[0][0]
+        found = _fetch(con, f"SELECT k {past} GROUP BY k ORDER BY min(p) LIMIT {TIED_NAMED}", [], column)
+        named = {"values": [key for (key,) in found if not (isinstance(key, str) and len(key) > MAX_KEY_CHARS)]}
+    else:
+        count = _fetch(con, f"SELECT count(*) {past}", [], column)[0][0]
+        found = _fetch(con, f"SELECT p {past} ORDER BY p LIMIT {TIED_NAMED}", [], column)
+        named = {"positions": [position for (position,) in found]}
+    if not count:
+        return {}
+    return {"tie": {"at": _cell(at[0][0], cut=True), "count": count, **named}}
 
 
 def _held_values(con, frame, field, values):
@@ -469,20 +504,21 @@ def _rows_where(con, frame, where, rows) -> tuple[int, list]:
     return _positions(con, condition, params, column, rows)
 
 
-def _rows_top(con, frame, top, rows) -> tuple[int, list]:
-    """How many rows *top* ranks, at most its n, and the positions of the
-    first *rows* of them in their rank, as :func:`_top` ranks them."""
+def _rows_top(con, frame, top, rows) -> tuple[int, list, dict]:
+    """How many rows *top* ranks, at most its n, the positions of the first
+    *rows* of them in their rank, as :func:`_top` ranks them, and the tie at
+    its cut, by the rows' positions (:func:`_tie`)."""
     import pyarrow as pa
 
     n, order = _top_asked(top)
     ranked, kind, column = _ranked_column(frame, top)
     if kind == "empty":
-        return 0, []
+        return 0, [], {}
     con.register("t", pa.table({"c": ranked, "p": pa.array(range(len(frame)), pa.int64())}))
     held = _fetch(con, "SELECT count(*) FROM t WHERE c IS NOT NULL", [], column)[0][0]
     found = _fetch(con, f"SELECT p FROM t WHERE c IS NOT NULL ORDER BY c {ORDERS[order]}, p LIMIT ?",
                    [min(n, rows)], column)
-    return min(n, held), [position for (position,) in found]
+    return min(n, held), [position for (position,) in found], _tie(con, "c IS NOT NULL", order, n, column, "p")
 
 
 def _cut(text: str) -> str:
@@ -556,12 +592,14 @@ def _rows_answer(frame, count: int, positions: list) -> dict:
 
 def _rows(con, frame, way: str, options: dict, rows: int) -> dict:
     """The rows a match with ``rows`` answers, by *way*: ``{count, rows}``,
-    with ``notShown`` and ``columnsElided`` when some were left out, and for
-    ``values`` the ``missing`` ones, as :func:`_values` names them."""
+    with ``notShown`` and ``columnsElided`` when some were left out, for
+    ``top`` the ``tie`` at its cut, and for ``values`` the ``missing`` ones,
+    as :func:`_values` names them."""
     if way == "where":
         return _rows_answer(frame, *_rows_where(con, frame, options["where"], rows))
     if way == "top":
-        return _rows_answer(frame, *_rows_top(con, frame, options["top"], rows))
+        count, positions, tie = _rows_top(con, frame, options["top"], rows)
+        return {**_rows_answer(frame, count, positions), **tie}
     field, values = options.get("field"), options["values"]
     held, asked = _held_values(con, frame, field, values)
     count, positions = _positions(con, "k IN (SELECT v FROM wanted)", [], field, rows) if asked else (0, [])
@@ -590,7 +628,8 @@ def matched(value, options, folder) -> dict:
     """The answer of the read ``output.match`` of the stored table *value*,
     as *options* asks it: ``field``, the key column, and one of ``where``,
     ``top`` and ``values`` (the module's docstring). ``{field, values,
-    rows}``, and for ``values`` the ``missing`` ones too. With ``rows``, a
+    rows}``, for ``top`` a ``tie`` at its cut, and for ``values`` the
+    ``missing`` ones too. With ``rows``, a
     whole number from 1 to :data:`MAX_ROWS`, the rows themselves
     (:func:`_rows`), ``field`` naming the column ``values`` reads; with
     ``at`` alone, the one row at that position (:func:`_row_of`). DuckDB
