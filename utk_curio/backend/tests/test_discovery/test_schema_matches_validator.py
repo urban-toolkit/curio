@@ -376,13 +376,17 @@ class TestTheRequestForm:
         with pytest.raises(M.ManifestError):
             M._parse_manifest(raw, where="manifest.json")
 
-    def test_both_refuse_a_request_on_another_providers_resource(self, schema):
+    @pytest.mark.parametrize("source", ["source.google.street-view@1", "source.aws.sentinel-2-chicago@1"])
+    def test_both_refuse_a_request_on_another_providers_resource(self, schema, source):
+        """On a service's resource, Google Street View's, and on a storage
+        resource, Sentinel-2 Chicago's bucket's."""
         import jsonschema
 
         from utk_curio.backend.tests.test_discovery.conftest import SHIPPED_ROOT
 
-        path = SHIPPED_ROOT / "source.google.street-view@1" / "manifest.json"
+        path = SHIPPED_ROOT / source / "manifest.json"
         raw = json.loads(path.read_text(encoding="utf-8"))
+        assert not list(jsonschema.Draft202012Validator(schema).iter_errors(raw))
         raw["resources"][0]["request"] = self._cook()["resources"][0]["request"]
         assert list(jsonschema.Draft202012Validator(schema).iter_errors(raw))
         with pytest.raises(M.ManifestError, match="only applies to a request source"):

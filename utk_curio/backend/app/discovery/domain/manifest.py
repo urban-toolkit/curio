@@ -894,6 +894,8 @@ def _parse_resource(raw: object, *, where: str) -> ResourceSpec:
         raise ManifestError(
             f"manifest.{where}.id must be lowercase letters, digits and dashes, got {resource_id!r}"
         )
+    if "request" in raw:
+        raise ManifestError(f"manifest.{where}.request only applies to a request source")
     kind = _require_str(raw.get("kind"), f"{where}.kind").lower()
     if kind not in RESOURCE_KINDS:
         raise ManifestError(f"manifest.{where}.kind must be one of {sorted(RESOURCE_KINDS)}")
