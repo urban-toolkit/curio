@@ -305,6 +305,12 @@ class ServiceAcquire:
             rows = index_collection.build_rows(
                 manifest, _Folder(root), spec, files, cancelled=cancelled, account=self._read_account(),
             )
+            if spec.request is not None:
+                # A request source's GeoTIFF is refused here, before it is
+                # added, when no map could place it.
+                from utk_curio.backend.app.discovery.providers.request import refuse_unplaced
+
+                refuse_unplaced(manifest.name, rows)
             for row, image in zip(rows, answer.images):
                 # What the service says about an image is more than its pixels say:
                 # the photographer, the capture time and the corrected position.

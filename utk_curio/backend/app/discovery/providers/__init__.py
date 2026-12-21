@@ -24,7 +24,7 @@ from utk_curio.backend.app.discovery.domain.manifest import (
 )
 from utk_curio.backend.app.discovery.infrastructure.transport import DiscoveryTransport
 from utk_curio.backend.app.discovery.providers import (
-    arcgis, autark_osm, ckan, direct, folder, google_streetview, huggingface, mapillary, overture, s3,
+    arcgis, autark_osm, ckan, direct, folder, google_streetview, huggingface, mapillary, overture, request, s3,
     socrata, wfs,
 )
 from utk_curio.backend.app.discovery.providers.base import BaseProvider, DiscoveryProvider
@@ -50,12 +50,14 @@ STORAGE_PROVIDERS: dict[str, type] = {
 }
 
 #: Services: told where and what, they answer with one download. Their
-#: resources are declared; nothing is searched or listed.
+#: resources are declared; nothing is searched or listed. ``request`` sends
+#: whatever request its manifest describes.
 SERVICE_PROVIDERS: dict[str, type] = {
     autark_osm.AutarkOsmService.type: autark_osm.AutarkOsmService,
     mapillary.MapillaryService.type: mapillary.MapillaryService,
     google_streetview.GoogleStreetViewService.type: google_streetview.GoogleStreetViewService,
     overture.OvertureService.type: overture.OvertureService,
+    request.RequestService.type: request.RequestService,
 }
 
 #: Models: searched like a portal, added to the Model Catalog.

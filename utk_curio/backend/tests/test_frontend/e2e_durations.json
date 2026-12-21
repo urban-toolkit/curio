@@ -1027,6 +1027,7 @@
  "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-loop-tallest-reads-the-chart]": 45.0,
  "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-loop-tallest-selects-the-tallest]": 60.0,
  "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-loop-tallest-sets-the-control]": 55.0,
+ "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-loop-tallest-tests-the-step]": 75.0,
  "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-multi-view-vega-chart-is-reachable]": 18.4,
  "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-node-settings-reads-plainly]": 15.6,
  "tests.test_frontend.test_walkthrough_baselines::test_walkthrough_baseline[chromium-package-pill-only-on-package-nodes]": 12.9,

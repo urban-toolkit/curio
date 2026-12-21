@@ -321,3 +321,73 @@ class TestParameters:
         for spec in P.parse_parameters(maximal, where="parameters"):
             written |= set(P.declaration_dict(spec))
         assert set(self._parameter(schema)["properties"]) == written
+
+
+#: Changes to the resource of Cook County's request source that both the
+#: schema and the validator refuse.
+REQUEST_RESOURCE_CHANGES = {
+    "a path off the base": lambda resource: resource["request"].update(path="../exportImage"),
+    "a URL for a path": lambda resource: resource["request"].update(path="https://elsewhere.example/exportImage"),
+    "a field it does not take": lambda resource: resource["request"].update(method="POST"),
+    "another answer": lambda resource: resource["request"].update(returns="png"),
+    "one number for the largest image": lambda resource: resource["request"].update(largestImage=[15000]),
+    "no request": lambda resource: resource.pop("request"),
+    "a format": lambda resource: resource.update(format="geotiff"),
+    "options": lambda resource: resource.update(options={"bandIds": "0,1,2"}),
+    "another kind": lambda resource: resource.update(kind="images"),
+}
+
+
+class TestTheRequestForm:
+    """A request source's ``request``, as the validator reads it."""
+
+    @staticmethod
+    def _cook() -> dict:
+        from utk_curio.backend.tests.test_discovery.conftest import SHIPPED_ROOT
+
+        path = SHIPPED_ROOT / "source.cookcounty.aerial-imagery-2025@1" / "manifest.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_its_patterns_and_bounds_are_the_validators(self, schema):
+        from utk_curio.backend.app.discovery.domain import request_form
+
+        request = schema["$defs"]["request"]
+        query = request["properties"]["query"]
+        assert request["properties"]["path"]["pattern"] == request_form.PATH_RE.pattern
+        assert query["propertyNames"]["pattern"] == request_form.QUERY_NAME_RE.pattern
+        assert (query["minProperties"], query["maxProperties"]) == (1, request_form.MAX_QUERY)
+        assert query["additionalProperties"]["maxLength"] == request_form.MAX_VALUE_CHARS
+        assert request["properties"]["returns"]["enum"] == list(request_form.RETURNS)
+
+    def test_every_key_the_validator_writes_is_declared(self, schema):
+        written = M.build_manifest_dict(M._parse_manifest(self._cook(), where="manifest.json"))
+        request = schema["$defs"]["request"]
+        assert set(written["resources"][0]["request"]) == set(request["properties"])
+        assert schema["properties"]["resources"]["items"]["properties"]["request"] == {"$ref": "#/$defs/request"}
+
+    @pytest.mark.parametrize("change", sorted(REQUEST_RESOURCE_CHANGES))
+    def test_both_refuse(self, schema, change):
+        import jsonschema
+
+        raw = self._cook()
+        assert not list(jsonschema.Draft202012Validator(schema).iter_errors(raw))
+        REQUEST_RESOURCE_CHANGES[change](raw["resources"][0])
+        assert list(jsonschema.Draft202012Validator(schema).iter_errors(raw)), change
+        with pytest.raises(M.ManifestError):
+            M._parse_manifest(raw, where="manifest.json")
+
+    @pytest.mark.parametrize("source", ["source.google.street-view@1", "source.aws.sentinel-2-chicago@1"])
+    def test_both_refuse_a_request_on_another_providers_resource(self, schema, source):
+        """On a service's resource, Google Street View's, and on a storage
+        resource, Sentinel-2 Chicago's bucket's."""
+        import jsonschema
+
+        from utk_curio.backend.tests.test_discovery.conftest import SHIPPED_ROOT
+
+        path = SHIPPED_ROOT / source / "manifest.json"
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        assert not list(jsonschema.Draft202012Validator(schema).iter_errors(raw))
+        raw["resources"][0]["request"] = self._cook()["resources"][0]["request"]
+        assert list(jsonschema.Draft202012Validator(schema).iter_errors(raw))
+        with pytest.raises(M.ManifestError, match="only applies to a request source"):
+            M._parse_manifest(raw, where="manifest.json")

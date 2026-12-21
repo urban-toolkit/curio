@@ -22,6 +22,7 @@ export type DiscoveryProviderType =
   | "mapillary"
   | "google-streetview"
   | "overture"
+  | "request"
   | "huggingface-models";
 
 /** Matches `STORAGE_PROVIDER_TYPES`: sources that declare their resources. */
@@ -34,6 +35,7 @@ export const SERVICE_PROVIDER_TYPES: readonly DiscoveryProviderType[] = [
   "mapillary",
   "google-streetview",
   "overture",
+  "request",
 ];
 
 /** A `portal` is searched for its datasets; a `storage` source declares them;
@@ -103,6 +105,7 @@ export const DISCOVERY_PROVIDER_LABEL: Record<DiscoveryProviderType, string> = {
   mapillary: "Mapillary",
   "google-streetview": "Google Street View",
   overture: "Overture Maps",
+  request: "Request",
   "huggingface-models": "Hugging Face models",
 };
 
