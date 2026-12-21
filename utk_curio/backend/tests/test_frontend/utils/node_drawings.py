@@ -354,11 +354,33 @@ def true_up(pitch: float, bearing: float) -> list[float]:
     return [math.cos(p) * math.sin(b), math.cos(p) * math.cos(b), math.sin(p)]
 
 
+#: The width of the world a web map shows at zoom 0 in one tile of 256 pixels,
+#: in the units of a workspace's CRS: 2 pi times the earth's radius of
+#: 6,378,137 m in the Mercator CRSs, 360 degrees in longitude and latitude.
+ZOOM_WORLD_WIDTHS = {"EPSG:3395": 2 * math.pi * 6378137, "EPSG:3857": 2 * math.pi * 6378137, "EPSG:4326": 360.0}
+
+
+def zoom_distance(zoom: float, scale: dict) -> float | None:
+    """How far autk-grammar's ``applyCamera`` puts the eye from the point it
+    looks at for a camera's *zoom*: the world's width a web map shows at that
+    zoom in 2^zoom tiles of 256 pixels, over those pixels, times the pixels of
+    the canvas's height that the view's field of view spans. *scale* is what
+    the zoom was turned at, as a map's view hands it on (``zoomScale``): the
+    canvas's height in CSS pixels, the camera's vertical field of view in
+    radians and the workspace's CRS. None in a CRS of no ``ZOOM_WORLD_WIDTHS``,
+    where the grammar scales the world by the CRS's own scale at the point."""
+    world = ZOOM_WORLD_WIDTHS.get(scale["crs"])
+    if world is None:
+        return None
+    return world / (256 * 2 ** zoom) * scale["height"] / (2 * math.tan(scale["fovy"] / 2))
+
+
 def _turn_problem(node_id: str, framed: list, turned: list, *, first: int = 0) -> str | None:
     """Why a map its camera turns does not stand where the camera puts its
     framed view (*framed*, each map's view before the turn; *turned*, after),
     or None when each does. *first* is the place of the first of them among
-    the node's maps."""
+    the node's maps. A zoom puts the eye as far as ``zoom_distance`` says at
+    the scale it was turned at, which the view hands on (``zoomScale``)."""
     problems = []
     for index, (before, after) in enumerate(zip(framed, turned), start=first):
         if not before or not after or not after.get("camera"):
@@ -366,7 +388,15 @@ def _turn_problem(node_id: str, framed: list, turned: list, *, first: int = 0) -
         zoom, pitch, bearing = json.loads(after["camera"])
         pitch, bearing = pitch or 0, (bearing or 0) % 360
         high = before["eye"][2] - before["lookAt"][2]
-        far = 10000 / 2 ** (zoom - 10) if zoom is not None else high
+        scale = after.get("zoomScale")
+        if zoom is not None and not scale:
+            problems.append(f"map {index}'s view hands on no scale its zoom {zoom} was turned at (zoomScale)")
+            continue
+        far = zoom_distance(zoom, scale) if zoom is not None else high
+        if far is None:
+            problems.append(f"map {index}'s workspace is in {scale['crs']}, where this check does not know how far "
+                            f"zoom {zoom} puts the eye")
+            continue
         distance, at_pitch, at_bearing = _view_angles(after)
         apart = lambda a, b: max(abs(x - y) for x, y in zip(a, b))  # noqa: E731
         if apart(after["lookAt"], before["lookAt"]) > TURNED_SAME_VIEW * far:

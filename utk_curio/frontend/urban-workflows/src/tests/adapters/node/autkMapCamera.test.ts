@@ -181,6 +181,29 @@ describe("a map's camera", () => {
     expectView(tilted.map.camera.view, turned(FRAMED.lookAt, zoomDistance(17.5), 40, 300));
   });
 
+  test("a map a zoom turned hands on, with its view, the scale of that zoom: its canvas's height, the camera's field of view and the workspace's CRS", () => {
+    const zoomed = cameraMap(BLOCKS());
+    const grammar = drawn(oneMap({ zoom: 16.5, pitch: 40 }), zoomed.map);
+    frameMaps(grammar);
+    const [view] = mapViews(grammar);
+    expect(view?.zoomScale).toEqual({ height: HEIGHT, fovy: FOVY, crs: "EPSG:3395" });
+    // The eye stands as far from where it looks as that scale gives the zoom.
+    const { eye, lookAt } = zoomed.map.camera.view;
+    expect(Math.hypot(eye[0] - lookAt[0], eye[1] - lookAt[1], eye[2] - lookAt[2])).toBeCloseTo(zoomDistance(16.5), 6);
+
+    // A draw that puts the view back keeps the scale it was turned at.
+    const again = cameraMap(BLOCKS());
+    const next = drawn(oneMap({ zoom: 16.5, pitch: 40 }), again.map);
+    keepMapViews(next, [view]);
+    expect(mapViews(next)[0]?.zoomScale).toEqual(view?.zoomScale);
+
+    // A camera with no zoom has no scale to hand on.
+    const plain = cameraMap(BLOCKS());
+    const tilted = drawn(oneMap({ pitch: 40 }), plain.map);
+    frameMaps(tilted);
+    expect(mapViews(tilted)[0]).not.toHaveProperty("zoomScale");
+  });
+
   test("repro: a camera that fits the map's bounds keeps the node's framing, with the buildings to their tops, and turns it", () => {
     // A tower 90 units tall in the middle of the blocks: the node frames it to its top.
     const tower = {

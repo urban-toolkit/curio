@@ -203,7 +203,37 @@ function turnBySpecCamera(map: any): boolean {
     const turn = map?.[SPEC_CAMERA] as SpecCamera | undefined;
     if (!turn) return false;
     turn.applyCamera(map, withoutFitBounds(turn.camera));
+    keepZoomScale(map, turn.camera);
     return true;
+}
+
+/**
+ * What gave a camera's `zoom` its distance when Curio last turned a map by
+ * it, as autk-grammar's `applyCamera` reads it: the height of the map's
+ * canvas in CSS pixels, the camera's vertical field of view in radians, and
+ * the CRS of the map's workspace, whose world's width a zoom level shows in
+ * 2^zoom tiles of 256 pixels. The e2e framing check reads it with the map's
+ * view (`mapViews`) to know how far the zoom put the eye.
+ */
+export type ZoomScale = { height: number; fovy: number; crs: string };
+
+/** Set on a map Curio turned by a camera with a `zoom`: that zoom's `ZoomScale`. */
+const ZOOM_SCALE = Symbol.for('curio.autk.zoomScale');
+
+/**
+ * Keep on *map* the scale its camera's `zoom` was just turned at; none when
+ * the camera writes no zoom, or the canvas has no height, where `applyCamera`
+ * skips the zoom and keeps the eye's distance.
+ */
+function keepZoomScale(map: any, camera: CameraSpec): void {
+    const height = map.canvas?.clientHeight;
+    const fovy = typeof map.camera?.getFovyRadians === 'function' ? map.camera.getFovyRadians() : NaN;
+    if (typeof camera.zoom === 'number' && height > 0 && Number.isFinite(fovy)) {
+        const scale: ZoomScale = { height, fovy, crs: String(map.workspaceCrs ?? '') };
+        map[ZOOM_SCALE] = scale;
+    } else {
+        delete map[ZOOM_SCALE];
+    }
 }
 
 /**
@@ -452,12 +482,13 @@ export function frameMaps(grammar: any, report?: MapProblem): void {
  * camera its entry wrote when it was drawn, when it wrote one (`cameraKey`:
  * its zoom, pitch and bearing; `centerKey` and `tourKey`: its center and its
  * tour, when it wrote them), the view Curio framed it at before that camera
- * turned it, when it did, and the map's key in the document it was drawn
+ * turned it, when it did, the scale that camera's zoom was turned at, when it
+ * writes a zoom (`ZoomScale`), and the map's key in the document it was drawn
  * from, when that was given.
  */
 export type MapView = {
     eye: number[]; lookAt: number[]; up: number[]; origin: number[] | null; camera?: string;
-    center?: string; tour?: string; framed?: FramedView; key?: string | number;
+    center?: string; tour?: string; framed?: FramedView; zoomScale?: ZoomScale; key?: string | number;
 };
 
 /**
@@ -501,6 +532,8 @@ export function mapViews(grammar: any, panes?: ViewPanes | null): Array<MapView 
             if (tour !== undefined) view.tour = tour;
             const framed = map[FRAMED_VIEW] as FramedView | undefined;
             if (framed) view.framed = { eye: [...framed.eye], lookAt: [...framed.lookAt], up: [...framed.up] };
+            const scale = map[ZOOM_SCALE] as ZoomScale | undefined;
+            if (scale) view.zoomScale = { ...scale };
             if (panes) view.key = mapKey(panes, index);
             return view;
         } catch {
@@ -529,6 +562,7 @@ function putBackView(map: any, view: MapView): boolean {
         const framed: FramedView = { eye: moved(view.framed.eye), lookAt: moved(view.framed.lookAt), up: [...view.framed.up] };
         map[FRAMED_VIEW] = framed;
     }
+    if (view.zoomScale) map[ZOOM_SCALE] = { ...view.zoomScale };
     drawGivenCamera(map);
     map[VIEWED] = true;
     return true;

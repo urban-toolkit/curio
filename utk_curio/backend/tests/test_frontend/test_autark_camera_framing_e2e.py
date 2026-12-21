@@ -3,10 +3,12 @@
 
 An Autark node loads nine blocks near the Loop, 100 m squares 50 m apart, each
 with its own value, and draws them on a map whose document writes
-``"camera": {"zoom": 17, "pitch": 40, "bearing": 30}``: the eye 78 units from
-the middle block, 40 degrees from straight down, facing 30 degrees east of
-north. That close, the map shows a part of one block, so its drawing, read as
-it is, is not framed on its layers: the camera's view is meant to be that way.
+``"camera": {"zoom": 19.5, "pitch": 40, "bearing": 30}``: the eye about 76
+units from the middle block on a canvas 300 pixels high (a zoom's distance
+follows the canvas's height), 40 degrees from straight down, facing 30 degrees
+east of north. That close, the map shows a part of one block, so its drawing,
+read as it is, is not framed on its layers: the camera's view is meant to be
+that way.
 
 ``autark_map_framing`` reads such a map at the view the node framed it at,
 straight down on its nine blocks, before the camera turned it, and then the
@@ -45,7 +47,7 @@ from .utils import (
 pytestmark = pytest.mark.accounts
 
 MAP = "camera-framing-map"
-CAMERA = {"zoom": 17, "pitch": 40, "bearing": 30}
+CAMERA = {"zoom": 19.5, "pitch": 40, "bearing": 30}
 
 
 def _blocks() -> dict:

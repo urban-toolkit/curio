@@ -55,7 +55,7 @@ from .utils import (
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
-from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS, true_up
+from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS, true_up, zoom_distance
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
@@ -136,9 +136,10 @@ RAISED = {
 }
 
 #: Where the toured map looks: between the first two zones, about 500 m west
-#: of the middle of what it draws, where Curio frames it. And its camera.
+#: of the middle of what it draws, where Curio frames it. And its camera, its
+#: eye about 1,220 units from the center on a canvas 300 pixels high.
 CENTER = (-87.6262, 41.8243)
-ZOOM = 13
+ZOOM = 15.5
 PITCH = 30
 TOURED = {"map": {
     "camera": {
@@ -337,7 +338,16 @@ def test_a_camera_looks_at_its_center_and_ends_its_tour_where_its_steps_add_up(
     distance = math.sqrt(dx * dx + dy * dy + dz * dz)
     pitch = math.degrees(math.acos(max(-1.0, min(1.0, -dz / distance))))
     bearing = math.degrees(math.atan2(dx, dy)) % 360
-    assert abs(distance - 10000 / 2 ** (ZOOM - 10)) < 1, f"the eye is {distance:.1f} units from the center, not zoom {ZOOM}'s"
+    # As far as a web map shows zoom ZOOM on the canvas's height, at the scale Curio turned the map at.
+    scale = view.get("zoomScale")
+    assert scale and scale["crs"] == "EPSG:3395" and scale["height"] > 0, (
+        f"the map's view hands on {scale!r}, not the scale its zoom was turned at in EPSG:3395 (camera.zoom)"
+    )
+    zoomed = zoom_distance(ZOOM, scale)
+    assert abs(distance - zoomed) < 1, (
+        f"the eye is {distance:.1f} units from the center, not zoom {ZOOM}'s {zoomed:.1f} on a canvas "
+        f"{scale['height']} pixels high"
+    )
     assert abs(pitch - PITCH) < 0.5 and abs(bearing - 90) < 0.5, (
         f"after the tour the view is tilted {pitch:.2f} degrees facing {bearing:.2f}: the camera's {PITCH}, turned 90"
     )
