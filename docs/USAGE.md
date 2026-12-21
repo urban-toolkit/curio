@@ -1570,7 +1570,8 @@ An `id` names a map or a plot, and no two views share one. A plot without an
 features on the layer, and a pick on the layer selects them in the plot. A
 link's `source` is the plot (its `id`, else its `dataRef`), its `target` is
 the map's `id`, and its `layer` is the layer's `title` or `dataRef`, by default
-the layer that draws the plot's table. A document whose ids or links break
+the layer that draws the plot's table. A link to another plot, and a link
+whose `action` is `"filter"`, do not run. A document whose ids or links break
 these rules does not run, and the node's error says which.
 
 Each map has its own menu, legend and R key, which reframes the map last
@@ -1938,10 +1939,12 @@ a meter on the ground at Chicago, and a polygon layer a `stroke` color, or
 `"stroke": false` for no outline. A points layer takes a `pointSize`, the
 radius of each point in meters on the ground: `"pointSize": 2` draws each
 point as a disc 4 m across, where without it a point is a disc 64 planar units
-in radius, about 96 m across at Chicago. A raster layer takes `colorMapReverse` to
-run its scheme from its highest value to its lowest, `colorMapCenter` to put a
-value at the middle of its scheme, and `transferFunction` for how opaque its
-cells are; every cell with a value is opaque unless it says otherwise. A
+in radius, about 96 m across at Chicago. With `"pointSizeUnits": "planar"`,
+`pointSize` is in the map's planar units. A raster layer takes
+`colorMapReverse` to run its scheme from its highest value to its lowest,
+`colorMapCenter` to put a value at the middle of its scheme, and
+`transferFunction` for how opaque its cells are; every cell with a value is
+opaque unless it says otherwise. A
 layer colored by a number takes `colorMapRange`, `[low, high]`, to color from
 `low` to `high` instead of from its own lowest value to its highest, so maps
 that set the same range color a value alike.
@@ -1982,6 +1985,8 @@ own. A box recolored gives the layer its new color on the map's next run.
   map's planar units. A line without a positive number there keeps its kind of
   road's width. A layer sets `width` or `widthBy`, not both, and a polylines
   layer takes no `widthBy`: draw its table as roads.
+- `widthScale` multiplies the widths a roads layer gives each kind of road:
+  `2` draws them twice as wide.
 - `"legend": true` puts the layer's color scale in the map's legend, which
   otherwise shows the last layer colored by value. One layer of a map sets it,
   a layer colored by value or a raster, on a map that shows its legend. A Map
@@ -2011,10 +2016,102 @@ nine colors of a style of its own, each `#rrggbb`: `background`, `surface`,
 default, and the drawing tools of a Map Editor node that edits it;
 `invalidValueColor` colors the features whose value the map cannot color,
 `#ffffff` by default. Each map has its own. `"showUi": false` hides the map's
-menu of layers and its legend.
+menu of layers and its legend, and an object sets each apart:
+`{"legend": false}` hides the legend alone, and `{"selection": true}` shows
+the editor of the map's regions (see
+[Regions, trips and buildings](#regions-trips-and-buildings)).
 
 ```json
 {"map": {"style": "light", "highlightColor": "#ff7f0e", "showUi": false, "layerRefs": [{"dataRef": "input_0"}]}}
+```
+
+A map's `basemap` draws web map tiles under its layers, fetched as the view
+moves. Its `source` is a preset, `esriWorldImagery` for aerial imagery,
+`openStreetMap`, or `osmLight` and `osmDark`, OpenStreetMap's tiles muted
+light or dark, or a source of your own: a `urlTemplate` with `{z}`, `{x}` and
+`{y}`, and the `attribution` its provider asks for. The attribution shows on
+the map, and each provider sets its own terms of use. `opacity` runs from 0 to
+1, and `title`, `Basemap` by default, names the tiles in the map's menu of
+layers, where they can be hidden.
+
+```json
+{"map": {"basemap": {"source": "osmLight", "opacity": 0.8}, "layerRefs": [{"dataRef": "input_0"}]}}
+```
+
+### Regions, trips and buildings
+
+A map's `regions` are named areas drawn over it, each with a `name`, a `color`
+and a `ring` of `[longitude, latitude]` points in degrees, the last equal to
+the first. Its `flows` are arrows from one region to another, each with a
+`name`, a `color`, the regions it leaves and enters, `from` and `to`, and the
+points its arrow runs between, `a` and `b`. No two of them share a name. With
+`"showUi": {"selection": true}` you move, add and delete them on the map.
+
+`flowData` draws the trips of a table that the regions and flows match, as
+points at their origins and destinations, in two layers of their own,
+`flow-origins` and `flow-destinations`. `origin` and `destination` name the
+columns of each trip's `[longitude, latitude]`, in degrees. A trip matches a
+flow when it starts in the flow's `from` region and ends in its `to` region,
+and on a map of regions and no flows, when either end lies in a region. The
+map draws the first `limit` matches, 2500 by default, and follows your edits
+of the regions. A trip summary's charts (`tripSummary`) do not run.
+
+```json
+{
+  "data": [{"type": "csv", "outputTableName": "trips", "csvFileUrl": "data/trips.csv"}],
+  "map": {
+    "showUi": {"selection": true},
+    "regions": [
+      {"name": "West", "color": "#126a82",
+       "ring": [[-87.64, 41.875], [-87.63, 41.875], [-87.63, 41.885], [-87.64, 41.885], [-87.64, 41.875]]},
+      {"name": "East", "color": "#ad501f",
+       "ring": [[-87.62, 41.875], [-87.61, 41.875], [-87.61, 41.885], [-87.62, 41.885], [-87.62, 41.875]]}
+    ],
+    "flows": [{"name": "West to east", "color": "#6d28d9", "from": "West", "to": "East",
+               "a": [-87.632, 41.88], "b": [-87.618, 41.88]}],
+    "flowData": {"dataRef": "trips", "origin": ["ox", "oy"], "destination": ["dx", "dy"]},
+    "layerRefs": [{"dataRef": "input_0"}]
+  }
+}
+```
+
+`buildingAnalysis` measures the buildings you pick by double-click on a
+`buildings` layer with `"isPick": true`, which its `buildings` names by the
+layer's `title`, else its `dataRef`. `visibility` colors every other building
+by the share of the views from the picked one, up its height, that see it.
+`viewScore` draws the picked building's windows, on 10 floors, colored by what
+each sees of the sky and of the `parks` and `water` layers it names. `summary`
+names each building and its height as the pointer rests on it.
+
+```json
+{"map": {"buildingAnalysis": {"type": "visibility", "buildings": "Towers"},
+         "layerRefs": [{"dataRef": "input_0", "title": "Towers", "layerType": "buildings", "isPick": true}]}}
+```
+
+### Plot marks, rows and scales
+
+A plot's `mark` is `bar`, `scatter`, `line`, `table`, `heatmatrix`,
+`parallel-coordinates`, `hexbin`, `boxplot`, `bubble`, `density`, `pie` or
+`donut`. `filter` keeps the rows that meet every condition it lists, such as
+`{"attribute": "kind", "op": "==", "value": "rail"}`, before the plot's
+transform runs. `series` names a column whose values each draw a series of a
+scatter, bubble or bar plot, or of a line plot of a `reduce-series`
+transform, on the same axes. `topK` keeps the `k` bars or slices of highest
+value of a bar, pie or donut plot without `series`. `scales` sets an axis's
+domain in place of the one its rows give, and `annotations` draws reference
+lines and points, with their labels, over a bar, scatter, bubble or line
+plot. A table's `columnFormats` gives the columns it names a d3-format
+specifier each.
+
+```json
+{
+  "plot": {
+    "dataRef": "rides", "mark": "bar", "axis": ["zone", "riders"],
+    "filter": [{"attribute": "kind", "op": "==", "value": "rail"}],
+    "scales": {"y": {"domain": [0, 200]}},
+    "annotations": [{"id": "target", "type": "line", "y": 150, "label": "Target"}]
+  }
+}
 ```
 
 ### Plot colors, ticks, titles and selection
@@ -2059,10 +2156,14 @@ looks at. `pitch` tilts the view from straight down, at least 0 and less than
 clockwise from north, which is then up on the screen. A map whose `pitch` is
 90, which would set its eye on the ground, does not run, and the node's error
 says why. The eye stays as far from that point as the
-framing put it, unless `zoom` sets the distance: `10000 / 2^(zoom - 10)` of the
-map's planar units, half as far for each step up. `center`,
-`[longitude, latitude]` in degrees, is the point the view looks at, in place
-of the middle of the framed layers.
+framing put it, unless `zoom` sets the distance as a web map's zoom level sets
+its scale: at the point the view looks at, each pixel of the map's height spans
+what a pixel of a 256-pixel web map tile spans at that zoom, about 4.8 of the
+map's planar units at zoom 15, 3.6 m on the ground in Chicago. Each step up
+halves the distance, and a taller node shows more ground at the same zoom.
+`"fitBounds": true` frames the map on its layers, as it opens without it.
+`center`, `[longitude, latitude]` in degrees, is the point the view looks at,
+in place of the middle of the framed layers.
 
 `motion` is a tour the map plays once it opens, from the view the rest of the
 camera sets: steps one after another, each easing in and out over its
@@ -2091,6 +2192,21 @@ again. A map a Map Editor node feeds keeps the view you zoomed or panned to
 when an edit draws it again, and plays no tour; a change to its `camera`, its
 center or its tour shows that camera's view and plays its tour.
 
+`route` drives along a street in place of every other field of the camera:
+the eye follows `path`, two or more `[longitude, latitude]` points in driving
+order, `eyeHeight` planar units above the ground, 12 by default, looking
+`lookAhead` units ahead, 45 by default, over `driveSeconds`, 42 by default.
+At its end it turns toward the middle of `bbox`, `[west, south, east, north]`
+in degrees, the layers' extent by default, over `turnSeconds`, 8 by default,
+and rises to an overview of that box, looking north at its middle, over
+`riseSeconds`, 20 by default. A drag, a scroll or a key on the map stops it. A
+map with a route and a `terrain` does not run.
+
+```json
+{"camera": {"route": {"path": [[-87.638, 41.878], [-87.63, 41.88], [-87.622, 41.882]],
+                      "bbox": [-87.64, 41.876, -87.62, 41.884], "driveSeconds": 20}}}
+```
+
 ### Terrain
 
 A map's `terrain` raises its ground to the heights of a raster's band:
@@ -2112,6 +2228,11 @@ several bands fails the node, as a raster layer's `getFnv` does.
   }
 }
 ```
+
+`{"tileSource": "awsTerrarium"}` raises the ground on elevation tiles instead,
+the Terrarium tiles of AWS's open elevation data, in meters, fetched as the
+view moves. A map with tiles and neither a layer nor a `camera` with both
+`center` and `zoom`, which place them, does not run.
 
 ### GeoTIFF rasters
 
@@ -2147,9 +2268,40 @@ rotated or sheared grid is refused.
 }
 ```
 
-A map draws it as it draws any raster, by one band, cell for cell, up to 4096
-by 4096 cells and 8192 on a side; for a larger one, the node says to give the
-source a lower `maxRasterCells`. A node that only loads data hands it on after
+A map draws it as it draws any raster, by one band or in true color by three,
+cell for cell, up to 4096 by 4096 cells and 8192 on a side; for a larger one,
+the node says to give the source a lower `maxRasterCells`.
+
+A layer's `rgbBands`, in place of `getFnv`, names three bands by id or label,
+red, green and blue in that order, and the layer draws them as one true color
+image, such as an aerial photo. Such a layer has no color scale: with a
+`legend` or `"isColorMap": true` it does not run. An image whose colors each
+mark a class, such as a land cover map, takes `colorMapDomain`, the classes,
+and `colorMapCategoryColors`, the color of each in the image, in the same
+order: the layer draws each class in its color, and its legend lists the
+classes. Load such an image with `"resampleMethod": "nearest"`, since a shrunk
+one blends neighboring classes into colors that match none of them.
+
+```json
+{
+  "data": [
+    {"type": "geotiff", "geotiffFileUrl": "data/aerial.tif", "coordinateFormat": "EPSG:32616",
+     "outputTableName": "photo"},
+    {"type": "geotiff", "geotiffFileUrl": "data/land_cover.tif", "coordinateFormat": "EPSG:32616",
+     "outputTableName": "cover", "resampleMethod": "nearest"}
+  ],
+  "map": {
+    "layerRefs": [
+      {"dataRef": "photo", "rgbBands": ["band_1", "band_2", "band_3"]},
+      {"dataRef": "cover", "rgbBands": ["band_1", "band_2", "band_3"], "legend": true,
+       "colorMapDomain": ["water", "park", "road"],
+       "colorMapCategoryColors": ["#1f78b4", "#33a02c", "#e31a1c"]}
+    ]
+  }
+}
+```
+
+A node that only loads data hands it on after
 its layers: an `Autark` node draws it by its table's name, and a Python node
 receives it as a `rasterio` dataset in EPSG:3395, holding the file's cells
 over the file's extent, where the map draws them. A Python node that opens the
@@ -2183,7 +2335,9 @@ column too, such as `avg_<table>_db` and `avg_<table>_peak`, so every label
 names one band. A cell no row reaches holds 0 in every band, and so does a
 `sum`, `avg`, `min` or `max` band in a cell whose rows have no value in its
 column. A heatmap without `groupBy` has one band, `count_<table>`, which counts
-the rows near each cell.
+the rows near each cell. `smoothingSigma`, up to 32, then blurs each band by a
+Gaussian whose standard deviation is that many cells, spreading each cell's
+value over the cells around it.
 
 The table a heatmap bins is one its `data` section loads before it, into the
 heatmap's own workspace, or a table of the node's input, such as the points a
@@ -2264,14 +2418,13 @@ This node hands on `months` alone: Feb with 5, then Jan with 4.
 
 ### OpenStreetMap tag sets
 
-An `osm` source that queries the Overpass API, one with no `pbfFileUrl`, takes
-`tagSets`: features chosen by their tags, each set a table of its own,
-`<outputTableName>_<name>_<type>`, cut to the area. A set's `type` is
-`points`, `polylines` or `polygons`, and a feature is in it when it has any one
-of its `tags`, each a `key` with the `value` it must have, or with any value
-when it gives none. A set that matches nothing in the area makes no table. A
-source with both `pbfFileUrl` and `tagSets` does not run, and the node's error
-says why.
+An `osm` source takes up to 8 `tagSets`: features chosen by their tags, read
+from the Overpass API or from the extract its `pbfFileUrl` names, each set a
+table of its own, `<outputTableName>_<name>_<type>`, cut to the area. A set's
+`type` is `points`, `polylines` or `polygons`, and a feature is in it when it
+has any one of its `tags`, each a `key` with the `value` it must have, or with
+any value when it gives none. A set that matches nothing in the area makes no
+table.
 
 ```json
 {"type": "osm", "outputTableName": "downtown", "queryArea": {"bbox": [-74.0125, 40.705, -74.008, 40.7085]},
