@@ -170,6 +170,14 @@
   overflow-wrap: break-word;
 }
 
+/* A table of values tried whose words need more than the card's width
+   scrolls sideways in its own box, as a code block in the chat does, so the
+   chat never scrolls sideways. */
+.triedBox {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 .passed {
   font-weight: 600;
   color: var(--curio-success-text);

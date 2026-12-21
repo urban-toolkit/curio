@@ -51,8 +51,14 @@ function rowsWords(count: number): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? "row" : "rows"}`;
 }
 
-/** A count of findings as a verdict may write it, such as "2 problems". */
-const FINDINGS_COUNT = String.raw`(?:\d+|no|one|two|three|four|five|six|seven|eight)\s+(?:problems?|gaps?)`;
+/** The words a verdict starts with, as the evaluation skill has the model
+ * write them, the longer before the shorter. */
+const VERDICT_WORDS = ["Mostly right", "Not right", "Right"];
+/** One of the verdict words at the start of a verdict, a word of its own. */
+const LEADING_WORD = new RegExp(String.raw`^\s*(${VERDICT_WORDS.join("|")})(?![A-Za-z0-9_])`, "i");
+/** A count of findings as a verdict may write it, such as "2 problems", whose
+ * number is a word of its own. */
+const FINDINGS_COUNT = String.raw`\b(?:\d+|no|one|two|three|four|five|six|seven|eight)\s+(?:problems?|gaps?)\b`;
 /** The two dashes a verdict may write before its counts (U+2013, U+2014). */
 const DASHES = String.fromCharCode(0x2013, 0x2014);
 /** The counts a verdict ends with, such as ": 2 problems, 1 gap", after a
@@ -67,11 +73,17 @@ function findingsCount(findings: AgentReportFinding[], kind: AgentReportFinding[
   return count === 0 ? null : `${count} ${kind}${count === 1 ? "" : "s"}`;
 }
 
-/** The verdict as the card shows it: the model's own word, such as "Mostly
- * right", then the problems and gaps the report's findings hold, which the
- * card counts itself, in place of any count the model wrote after its word. */
+/** The verdict as the card shows it: the verdict word it starts with
+ * ("Right", "Mostly right" or "Not right"), else the model's own words less
+ * any count they end with; then the problems and gaps the report's findings
+ * hold, which the card counts itself. ``reports.verdict_words`` on the server
+ * says it so to later turns, held to the same cases
+ * (``reportVerdicts.cases.json``). */
 export function verdictWords(verdict: string, findings: AgentReportFinding[]): string {
-  const word = verdict.replace(TRAILING_COUNTS, "").trim();
+  const leading = LEADING_WORD.exec(verdict);
+  const word = leading
+    ? (VERDICT_WORDS.find((one) => one.toLowerCase() === leading[1].toLowerCase()) ?? leading[1])
+    : verdict.replace(TRAILING_COUNTS, "").trim();
   const counts = [findingsCount(findings, "problem"), findingsCount(findings, "gap")].filter(Boolean).join(", ");
   if (!counts) return word || verdict;
   return word ? `${word}: ${counts}` : counts;
@@ -277,43 +289,45 @@ const ValuesTried: React.FC<{
   return (
     <div className={styles.section} data-curio-report-tries="">
       <span className={styles.heading}>Values tried</span>
-      <table className={`${styles.table} ${styles.tried}`}>
-        <thead>
-          <tr>
-            {controls.map((control) => (
-              <th key={`${control.nodeId}/${control.widget}`}>{control.label}</th>
-            ))}
-            {[...nodes.entries()].map(([nodeId, title]) => (
-              <th key={nodeId}>{title}</th>
-            ))}
-            {checked ? <th>Checks</th> : null}
-            {noted ? <th>{notesTitle || "Notes"}</th> : null}
-          </tr>
-        </thead>
-        <tbody>
-          {tries.map((one) => {
-            const checks = triedChecks(one.nodes);
-            return (
-              <tr key={one.try} data-curio-try={one.try}>
-                {controls.map((control) => {
-                  const set = one.controls.find((c) => c.nodeId === control.nodeId && c.widget === control.widget);
-                  const value = set ? set.value : control.now;
-                  const now = sameValue(value, control.now) ? ", now" : "";
-                  return <td key={`${control.nodeId}/${control.widget}`}>{`${valueWords(value, control.units)}${now}`}</td>;
-                })}
-                {[...nodes.keys()].map((nodeId) => {
-                  const made = one.nodes.find((m) => m.nodeId === nodeId);
-                  return <td key={nodeId}>{made ? madeWords(made) : ""}</td>;
-                })}
-                {checked ? (
-                  <td className={checks ? (checks.failed ? styles.failed : styles.passed) : undefined}>{checks?.words ?? ""}</td>
-                ) : null}
-                {noted ? <td>{one.note ?? ""}</td> : null}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <div className={styles.triedBox}>
+        <table className={`${styles.table} ${styles.tried}`}>
+          <thead>
+            <tr>
+              {controls.map((control) => (
+                <th key={`${control.nodeId}/${control.widget}`}>{control.label}</th>
+              ))}
+              {[...nodes.entries()].map(([nodeId, title]) => (
+                <th key={nodeId}>{title}</th>
+              ))}
+              {checked ? <th>Checks</th> : null}
+              {noted ? <th>{notesTitle || "Notes"}</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {tries.map((one) => {
+              const checks = triedChecks(one.nodes);
+              return (
+                <tr key={one.try} data-curio-try={one.try}>
+                  {controls.map((control) => {
+                    const set = one.controls.find((c) => c.nodeId === control.nodeId && c.widget === control.widget);
+                    const value = set ? set.value : control.now;
+                    const now = sameValue(value, control.now) ? ", now" : "";
+                    return <td key={`${control.nodeId}/${control.widget}`}>{`${valueWords(value, control.units)}${now}`}</td>;
+                  })}
+                  {[...nodes.keys()].map((nodeId) => {
+                    const made = one.nodes.find((m) => m.nodeId === nodeId);
+                    return <td key={nodeId}>{made ? madeWords(made) : ""}</td>;
+                  })}
+                  {checked ? (
+                    <td className={checks ? (checks.failed ? styles.failed : styles.passed) : undefined}>{checks?.words ?? ""}</td>
+                  ) : null}
+                  {noted ? <td>{one.note ?? ""}</td> : null}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
       <span className={styles.note}>{triesFootnote(only ? valueWords(only.now, only.units) : null)}</span>
     </div>
   );

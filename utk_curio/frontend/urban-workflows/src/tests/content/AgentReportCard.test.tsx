@@ -182,6 +182,24 @@ describe("the report's card", () => {
     expect(screen.getByText("Right")).toBeInTheDocument();
   });
 
+  // The verdicts the card took a count it could not strip from, or cut a word
+  // of, each with the card's words: the cases the server's line for later
+  // turns runs too (reports.verdict_words, test_report_verdict_cases.py).
+  const VERDICTS: { name: string; verdict: string; problems: number; gaps: number; shown: string }[] = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "../../components/agents/content/reportVerdicts.cases.json"), "utf8"),
+  ).cases;
+
+  test.each(VERDICTS.map((one) => [one.name, one] as const))("the card's verdict: %s", (_name, one) => {
+    const findings = [
+      ...Array.from({ length: one.problems }, (_, i) => ({ kind: "problem" as const, title: `Problem ${i + 1}` })),
+      ...Array.from({ length: one.gaps }, (_, i) => ({ kind: "gap" as const, title: `Gap ${i + 1}` })),
+    ];
+    const { container } = render(
+      <AgentReportCard part={report({ verdict: one.verdict, findings })} viewerAccount="9" />,
+    );
+    expect(container.querySelector("[data-curio-report] > span")?.textContent).toBe(one.shown);
+  });
+
   test("a failed check shows the rows it finds under it", () => {
     const failed = report({
       checks: [{

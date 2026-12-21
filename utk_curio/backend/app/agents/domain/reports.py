@@ -46,6 +46,23 @@ TAIL_MAX_BYTES = 32 * 1024
 
 _TRY_NUMBER_RE = re.compile(r"[1-9][0-9]{0,2}")
 
+#: The words a verdict starts with, as the evaluation skill has the model
+#: write them, the longer before the shorter.
+VERDICT_WORDS = ("Mostly right", "Not right", "Right")
+#: One of the verdict words at the start of a verdict, a word of its own.
+_LEADING_WORD_RE = re.compile(r"^\s*(" + "|".join(VERDICT_WORDS) + r")(?![A-Za-z0-9_])", re.IGNORECASE)
+#: A count of findings as a verdict may write it, such as "2 problems", whose
+#: number is a word of its own; the counts a verdict ends with, after a colon,
+#: a comma, a parenthesis, a hyphen or a dash.
+_FINDINGS_COUNT = r"\b(?:\d+|no|one|two|three|four|five|six|seven|eight)\s+(?:problems?|gaps?)\b"
+#: The two dashes a verdict may write before its counts (U+2013, U+2014).
+_DASHES = chr(0x2013) + chr(0x2014)
+_TRAILING_COUNTS_RE = re.compile(
+    r"[\s:;,.(" + _DASHES + r"-]*" + _FINDINGS_COUNT + r"(?:\s*(?:,|;|and|&)\s*" + _FINDINGS_COUNT
+    + r")*\s*\)?\s*\.?\s*$",
+    re.IGNORECASE | re.ASCII,
+)
+
 
 def _text(value, most: int):
     """*value* without its outer spaces, cut on a word at *most* characters
@@ -140,16 +157,39 @@ def _check_said(check: dict) -> dict:
     return {key: check[key] for key in ("check", "passed", "failing", "count", "holds", "why") if key in check}
 
 
+def _findings_count(findings: list, kind: str):
+    count = sum(1 for finding in findings if isinstance(finding, dict) and finding.get("kind") == kind)
+    return None if count == 0 else f"{count} {kind}{'' if count == 1 else 's'}"
+
+
+def verdict_words(verdict: str, findings: list) -> str:
+    """The verdict *verdict* as the report's card shows it (``verdictWords``
+    in ``AgentReportCard.tsx``, held to the same cases,
+    ``reportVerdicts.cases.json``): the verdict word it starts with
+    (:data:`VERDICT_WORDS`), else its own words less any count they end with;
+    then the problems and gaps *findings* hold, which the card counts
+    itself."""
+    leading = _LEADING_WORD_RE.match(verdict)
+    if leading:
+        word = next(one for one in VERDICT_WORDS if one.lower() == leading.group(1).lower())
+    else:
+        word = _TRAILING_COUNTS_RE.sub("", verdict, count=1).strip()
+    counts = ", ".join(one for one in (_findings_count(findings, "problem"), _findings_count(findings, "gap")) if one)
+    if not counts:
+        return word or verdict
+    return f"{word}: {counts}" if word else counts
+
+
 def said(part: dict) -> str:
     """The line a later turn's request holds in place of the report *part*
-    as its card shows it (``sessions.context_messages``): its verdict and
-    findings, each node's checks, passed or failed and how many rows fail
-    them, and each try's values, the checks its call gave and what its
-    nodes made, as JSON, so a later turn can run each again as it ran. No
-    row a check fails is in it."""
+    as its card shows it (``sessions.context_messages``): its verdict, as the
+    card says it (:func:`verdict_words`), and findings, each node's checks,
+    passed or failed and how many rows fail them, and each try's values, the
+    checks its call gave and what its nodes made, as JSON, so a later turn
+    can run each again as it ran. No row a check fails is in it."""
     told: dict = {}
     if part.get("verdict"):
-        told["verdict"] = part["verdict"]
+        told["verdict"] = verdict_words(part["verdict"], part.get("findings") or [])
     findings = []
     for finding in part.get("findings") or []:
         one = {key: finding[key] for key in ("kind", "title", "evidence") if key in finding}

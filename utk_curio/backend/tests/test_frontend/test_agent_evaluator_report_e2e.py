@@ -391,3 +391,126 @@ def test_the_values_tried_break_their_lines_only_between_words(evaluation):
     expect(tries).to_contain_text(NOTES["2"])
     broken = tries.evaluate(_BROKEN_WORDS_JS)
     assert broken == [], f"the Values tried table breaks these words across lines: {broken}"
+
+
+# A Values tried table wider than the chat: three nodes, each tried at once,
+# a date and time and a slider with no label of its own, whose name heads its
+# column, and the notes on both tries.
+NEIGHBORHOODS, ACCESSIBILITY, TEMPERATURES = "evaluator-neighborhoods", "evaluator-accessibility", "evaluator-temperatures"
+WIDE_TITLES = {NEIGHBORHOODS: "Neighborhoods", ACCESSIBILITY: "Accessibility", TEMPERATURES: "Temperatures"}
+START = {"name": "start_time", "type": "datetime", "label": "Start", "default": "2024-01-01T00:00:00"}
+THRESHOLD = {"name": "minimum_rides_per_hour_threshold", "type": "slider", "default": 0,
+             "options": {"min": 0, "max": 20, "step": 1}}
+WIDE_CODE = {
+    NEIGHBORHOODS: (
+        "import pandas as pd\n"
+        "\n"
+        "start = [!! start_time !!]\n"
+        'return pd.DataFrame({"neighborhood": ["Astoria", "Flushing"], "start": [start, start]})\n'
+    ),
+    ACCESSIBILITY: (
+        "import pandas as pd\n"
+        "\n"
+        'rides = pd.DataFrame({"hour": [6, 7, 8], "rides": [3, 9, 14]})\n'
+        'return rides[rides["rides"] >= [!! minimum_rides_per_hour_threshold !!]]\n'
+    ),
+    TEMPERATURES: (
+        "import pandas as pd\n"
+        "\n"
+        'return pd.DataFrame({"hour": [6, 7, 8], "celsius": [18.5, 21.0, 24.5]})\n'
+    ),
+}
+ASKED_WIDE = "Do the three nodes keep their rows from June and from December?"
+WIDE_NOTES_TITLE = "What each try keeps"
+WIDE_NOTES = {
+    "1": "From June every neighborhood keeps its start, and the hours with at least five rides keep their rows.",
+    "2": "From December the same neighborhoods start later, and only the hours with at least ten rides stay.",
+}
+WIDE_WORDS = "Yes. Both tries keep rows in all three nodes. This is advice: I changed nothing and kept nothing."
+WIDE_REPLY = WIDE_WORDS + "\n\n```curio.v1\n" + json.dumps({"report": {
+    "verdict": "Right", "findings": [], "tried": {"title": WIDE_NOTES_TITLE, "notes": WIDE_NOTES},
+}}) + "\n```"
+
+
+def a_wide_try(start: str, minimum: int) -> dict:
+    """The model's native call of dataflow.try on the three nodes, from
+    *start* and at *minimum* rides, with :data:`CHECK` on Accessibility."""
+    return {"text": "", "toolCalls": [{"name": "dataflow.try", "arguments": {
+        "nodeIds": list(WIDE_TITLES),
+        "values": {NEIGHBORHOODS: {START["name"]: start}, ACCESSIBILITY: {THRESHOLD["name"]: minimum}},
+        "checks": {ACCESSIBILITY: [CHECK]}}}]}
+
+
+def _wide_spec() -> dict:
+    widgets = {NEIGHBORHOODS: [START], ACCESSIBILITY: [THRESHOLD], TEMPERATURES: []}
+    nodes = [
+        _node(node_id, "curio.builtin/python-computation", 645 * at, WIDE_CODE[node_id], title=title,
+              metadata={"keywords": [], "widgets": widgets[node_id]})
+        for at, (node_id, title) in enumerate(WIDE_TITLES.items())
+    ]
+    return {"name": PROJECT, "dataflow": {
+        "name": PROJECT, "task": "", "timestamp": 1789193389280, "provenance_id": PROJECT,
+        "nodes": nodes, "edges": [],
+    }}
+
+
+# Where the Values tried table lies: its box (the table's parent), the
+# card's sides, and the chat's scrolling conversation, the closest box above
+# the card that scrolls up and down.
+_WIDE_TABLE_JS = """(table) => {
+    const box = table.parentElement;
+    const card = table.closest('[data-curio-report]');
+    let chat = card.parentElement;
+    while (chat && !['auto', 'scroll'].includes(getComputedStyle(chat).overflowY)) chat = chat.parentElement;
+    const sides = (element) => {
+        const rect = element.getBoundingClientRect();
+        return {left: rect.left, right: rect.right};
+    };
+    return {
+        box: {...sides(box), scrollWidth: box.scrollWidth, clientWidth: box.clientWidth},
+        card: sides(card),
+        chat: chat ? {scrollWidth: chat.scrollWidth, clientWidth: chat.clientWidth} : null,
+    };
+}"""
+
+
+def test_a_values_tried_table_wider_than_the_chat_scrolls_in_its_own_box(evaluation):
+    """The Evaluator's dev check: a Values tried table with several controls
+    and long headings ran past the card's side, and the whole chat scrolled
+    sideways. Ana asks about three nodes; the model tries them twice, from
+    two dates and at two minimums of rides, with a check, and notes each
+    try. The table, wider than the chat, scrolls sideways in its own box,
+    which stays within the card; the chat does not scroll sideways, and no
+    word of the table breaks across lines."""
+    page = evaluation.owner(_wide_spec())
+    evaluation.attach()
+    evaluation.open(page)
+
+    evaluation.script(a_wide_try("2024-06-01T00:00:00", 5), a_wide_try("2024-12-01T00:00:00", 10), WIDE_REPLY)
+    panel = open_chat(page)
+    send(panel, ASKED_WIDE)
+    expect(panel.get_by_text(WIDE_WORDS)).to_be_visible(timeout=180000)
+
+    tries = panel.locator("[data-curio-report-tries] table")
+    expect(tries).to_be_visible(timeout=30000)
+    expect(tries.locator("tbody tr")).to_have_count(2)
+    headings = sorted(tries.locator("th").all_inner_texts())
+    assert headings == sorted(["Start", THRESHOLD["name"], *WIDE_TITLES.values(), "Checks", WIDE_NOTES_TITLE]), (
+        f"the Values tried table is headed {headings}"
+    )
+    expect(tries).to_contain_text(WIDE_NOTES["2"])
+    shown = tries.evaluate(_WIDE_TABLE_JS)
+    box, card, chat = shown["box"], shown["card"], shown["chat"]
+    assert box["scrollWidth"] > box["clientWidth"], (
+        f"the table is {box['scrollWidth']} px wide in a box of {box['clientWidth']} px: it fits, so this test "
+        "would mean nothing"
+    )
+    assert card["left"] - 0.5 <= box["left"] and box["right"] <= card["right"] + 0.5, (
+        f"the table's box runs from {box['left']} to {box['right']}, past the card's sides at "
+        f"{card['left']} and {card['right']}"
+    )
+    assert chat is not None and chat["scrollWidth"] <= chat["clientWidth"], (
+        f"the chat scrolls sideways: {chat}"
+    )
+    broken = tries.evaluate(_BROKEN_WORDS_JS)
+    assert broken == [], f"the Values tried table breaks these words across lines: {broken}"
