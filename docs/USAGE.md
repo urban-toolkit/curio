@@ -819,11 +819,12 @@ of the shared guest account count as one person here.
 
 ### An agent's selection
 
-Ask the View Analyst to select rows in a Vega-Lite chart or an Autark map, such
-as "Select the 20 tallest buildings in the chart", and it selects them for
-everyone in the dataflow. The view needs a key field: a point selection over
-`fields` in a Vega-Lite chart (`"select": {"type": "point", "fields":
-["building_id"]}`), or `selectFields` in an Autark map's layer. Its chat shows
+Ask the View Analyst to select rows in a Vega-Lite chart or in an Autark map or
+plot, such as "Select the 20 tallest buildings in the chart", and it selects
+them for everyone in the dataflow. The view needs a key field: a point
+selection over `fields` in a Vega-Lite chart (`"select": {"type": "point",
+"fields": ["building_id"]}`), or `selectFields` in an Autark map's layer or in
+an Autark plot. Its chat shows
 the change, "Selected 20 buildings in Building heights", with **Undo**.
 
 Every tab shows the selection in that view as the view's own, over the rows the
@@ -2498,10 +2499,11 @@ the page opens.
   touching the canvas positions.
 - **The View Analyst** pins and unpins nodes when you ask it, and places and sizes tiles
   when the dataflow's owner asks; a pin it makes at your ask saves the outputs feeding the
-  tile, as your own pin does. It also tries the controls: it runs the dashboard with values
-  it picks, as a viewer's change does, and reads the rows each tile then draws from. A try
-  draws nothing, so it tells you what those rows hold, never how a tile would look. A try
-  changes and keeps nothing, and like a viewer's run it uses none of your keys
+  tile, as your own pin does. It and the Evaluator also try the controls: each runs the
+  dashboard with values it picks, as a viewer's change does, and reads the rows each tile
+  then draws from. A try draws nothing, so the agent tells you what those rows hold, never
+  how a tile would look. A try changes and keeps nothing, and like a viewer's run it uses
+  none of your keys
   ([AGENT-CATALOG.md](AGENT-CATALOG.md#dashboards)).
 - **Scenarios** each get a column, framed under a header in the scenario's color. The
   tiles they share (their shared context, and any other tile no scenario feeds) come
@@ -2604,14 +2606,15 @@ Agents are AI assistants you attach to your dataflow. The catalog lists six:
   [notes](#notes), and checks facts.
 - **Node Builder**: builds a node or rewrites one's content, suggests nodes for
   a connection, and finds or writes the node packages your nodes need.
-- **Dataflow Builder**: plans a whole dataflow, then solves its nodes.
 - **Dataset Finder**: finds datasets in the Data Catalog and in portals.
+- **Dataflow Builder**: plans a whole dataflow, then solves its nodes.
 - **Evaluator**: judges what a node or the dataflow made against its goal:
-  reads outputs, sees charts, maps and the images nodes made, checks outputs and
-  tries other values, and reports each finding with its evidence. It changes
-  nothing.
-- **View Analyst**: looks at what the dataflow made: reads outputs, selects in
-  charts and maps for everyone, and reads, changes and tries the dashboard.
+  reads outputs, sees charts, maps and the images nodes made, checks outputs,
+  tries other values and the dashboard's controls, and reports each finding
+  with its evidence. It changes nothing.
+- **View Analyst**: looks at what the dataflow made: reads outputs, sees
+  charts, maps and the images nodes made, selects in charts and maps for
+  everyone, and reads, changes and tries the dashboard.
 
 Every dataflow you have or make starts with all six, in the left Tools panel's
 **Agent Catalog** dropdown.
@@ -2678,7 +2681,8 @@ A tool call an agent writes into its reply as a request that did not run does no
 show in it, and the reply says so; a call it quotes as an example shows. A reply that
 suggests what to ask next offers **Suggestions**: a pick puts one in the
 message box for you to edit or send. A change an agent makes to
-your dataflow (a node's code or settings, a new node, a plan) lands at once, for
+your dataflow (a node's code or settings, a new node, a plan, the dashboard's
+pins) lands at once, for
 everyone on the dataflow, as your own edit does; it waits while someone else is
 working in the node it changes. A new node is dragged in from its tile in the
 tool rail, and lands as the drop ends. Its card in the chat says what it did to
