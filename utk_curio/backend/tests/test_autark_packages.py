@@ -18,7 +18,7 @@ frontend keeps no other Autark package of its own.
 The Autark packages, all but autk-grammar, which is released on its own, are
 one release, 5.0.0, and 4.1.0 or later: from 4.1.0 on, autk-map draws a
 map on demand (adapters/node/autkMapDrawing). autk-grammar is one exact
-release, 5.7.3, which drives autk-map and autk-db by their Autark 5 names
+release, 5.7.4, which drives autk-map and autk-db by their Autark 5 names
 (``setSelection``, ``activeClickLayer``, ``MapEvent.CLICK``, a workspace's
 ``crs``), takes 5.0.0 through its range, ``^5.0.0``, and whose maps'
 ``showUi`` takes an object, which hides a map's legend or its layer menu
@@ -43,7 +43,10 @@ frontend for the public calls Curio's map node and compute step use in place
 of the grammar's private fields: a host's own adapters around a run's
 (``wrapComputeAdapter``, ``wrapDataAdapter``), the steps of a run on a
 database the host owns (``createComputeSteps``) and what a run handed each map
-layer (``mapLayer``'s ``collection``).
+layer (``mapLayer``'s ``collection``); and 5.7.4 or later, in both trees, whose
+map layers draw three bands of a raster in true color (``rgbBands``), whose
+camera reads a ``zoom`` as a web map's zoom level, and whose ``osm`` sources
+read their tag sets from an extract too.
 """
 from __future__ import annotations
 
@@ -80,7 +83,7 @@ AUTARK_VERSION = "5.0.0"
 #: The one release of autk-grammar, in both trees: it drives autk-map and
 #: autk-db by their Autark 5 names, takes ``AUTARK_VERSION`` through
 #: its range (``^5.0.0``), and its maps' ``showUi`` takes an object.
-GRAMMAR_VERSION = "5.7.3"
+GRAMMAR_VERSION = "5.7.4"
 
 #: The one Autark package Curio vendors, in both trees, until Autark releases
 #: its change: autk-db 5.0.0-curio.1, release 5.0.0 with
@@ -167,6 +170,13 @@ GRAMMAR_EVERY_POLYGON_RELEASE = (5, 6, 0)
 #: before it takes no options and says nothing, so a node's passes would run
 #: unchecked.
 GRAMMAR_HOST_CALLS_RELEASE = (5, 6, 0)
+
+#: The first autk-grammar release whose map layers draw three bands of a
+#: raster in true color, and an image of class colors as its classes
+#: (``rgbBands``), whose camera reads a ``zoom`` as a web map's zoom level, at
+#: the distance Curio's zoom e2e tests measure, and whose ``osm`` sources read
+#: their tag sets from a ``.osm.pbf`` extract as well as from Overpass.
+GRAMMAR_TRUE_COLOR_RELEASE = (5, 7, 4)
 
 
 def _read(path: Path) -> dict:
@@ -445,6 +455,24 @@ def test_the_grammar_gives_the_host_calls_curio_makes():
             f"5.6.0 is the first that does"
         )
     assert spec == version, f"the frontend package.json takes autk-grammar {spec}, its lockfile {version}"
+
+
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_the_grammar_draws_true_color_and_reads_a_zoom_as_a_web_maps(tree):
+    """Both trees take autk-grammar 5.7.4 or later, the same release: a
+    node's map draws a raster's three bands in true color (``rgbBands``) and
+    stands its eye where a web map's zoom level puts it, and an ``osm`` source
+    reads its tag sets from an extract too."""
+    root, _packages = TREES[tree]
+    spec = _read(root / "package.json")["dependencies"].get(f"@urban-toolkit/{GRAMMAR}", "")
+    version = _read(root / "package-lock.json")["packages"].get(f"node_modules/@urban-toolkit/{GRAMMAR}", {}).get("version", "")
+    for what, held in (("package.json", spec), ("lockfile", version)):
+        assert re.fullmatch(r"\d+\.\d+\.\d+", held) and _release(held) >= GRAMMAR_TRUE_COLOR_RELEASE, (
+            f"the {tree} {what} takes autk-grammar {held!r}, which draws no raster in true color (rgbBands), reads "
+            f"a camera's zoom otherwise than a web map's zoom level, and refuses tag sets with an extract: 5.7.4 "
+            f"is the first that does"
+        )
+    assert spec == version, f"the {tree} package.json takes autk-grammar {spec}, its lockfile {version}"
 
 
 def test_the_frontend_keeps_only_the_vendored_autk_db_and_its_readme():

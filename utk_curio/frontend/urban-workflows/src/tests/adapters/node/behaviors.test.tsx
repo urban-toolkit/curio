@@ -1403,7 +1403,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         /**
          * A grammar that exports each table as *exportOf* says; its map's layer
          * of *picking* is the one that picks. Each layer its map drew is listed
-         * with what the run handed autk-map for it, as autk-grammar 5.7.3's
+         * with what the run handed autk-map for it, as autk-grammar 5.7.4's
          * `mapLayers` lists it: the export's features with a geometry.
          */
         const exporting = (
