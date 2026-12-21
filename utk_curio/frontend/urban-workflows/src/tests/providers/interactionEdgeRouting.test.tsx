@@ -5,9 +5,10 @@
  * Every view's selection is recorded, whatever its edges, and
  * applyNewInteractions, the one writer of a node's `data.interactions`, sends
  * it along each edge whose both handles are `in/out`: to a Data Pool, or to
- * the view at the other end, one hop. Two other paths reach views with no
- * interaction edge, by design: a Data Pool echoes the rows a selection flags
- * to every node it feeds on data edges, and a selection tag reads any view.
+ * the view at the other end, and on from there along a chain of views. Two
+ * other paths reach views with no interaction edge, by design: a Data Pool
+ * echoes the rows a selection flags to every node it feeds on data edges, and
+ * a selection tag reads any view.
  *
  * A selection follows its edges as they change: removing an interaction edge,
  * or the node at one end, takes back what it delivered, a Data Pool's echo
@@ -97,8 +98,17 @@ import type {
 import { useDataPoolBehavior } from '../../adapters/node/dataPoolBehavior';
 import { selectionViewsOf } from '../../hook/useSelectionViews';
 import { isSelectionEcho, selectionEchoSource, type SelectionEchoOptions } from '../../utils/selectionEcho';
-import { isActiveSelect, objectRows, type SelectDetail } from '../../utils/selectionMatch';
+import {
+  isActiveSelect,
+  matchSelections,
+  objectRows,
+  type IncomingSelection,
+  type SelectDetail,
+} from '../../utils/selectionMatch';
 import { PLAYER_SELECT, latestSelect, playedRange, playerSelect } from '../../utils/playerSelection';
+import { editSelection } from '../../utils/editFeatures/mapEditSelection';
+import { AGENT_CHANGE } from '../../utils/references/agentSelections';
+import { DRAWN_AGAIN } from '../../utils/references/selectionTags';
 import {
   latestViewSelection,
   provideViewRows,
@@ -110,6 +120,7 @@ const POOL = 'curio.builtin/data-pool@1';
 const VEGA = 'curio.builtin/vis-vega@1';
 const SIMPLE = 'curio.builtin/vis-simple@1';
 const AUTARK = 'curio.builtin/autk-grammar@1';
+const EDITOR = 'curio.builtin/edit-features@1';
 const PYTHON = 'curio.builtin/python-computation@1';
 
 /** The built-in templates as packages/curio.builtin@1/manifest.json declares them. */
@@ -151,7 +162,7 @@ function shippedDescriptor(templateId: string): NodeDescriptor {
 }
 
 beforeAll(() => {
-  for (const templateId of ['data-loading', 'data-pool', 'vis-vega', 'vis-simple', 'autk-grammar']) {
+  for (const templateId of ['data-loading', 'data-pool', 'vis-vega', 'vis-simple', 'autk-grammar', 'edit-features']) {
     registerNode(shippedDescriptor(templateId));
   }
 });
@@ -367,7 +378,7 @@ afterEach(() => {
   jest.clearAllMocks();
 });
 
-describe('a selection goes along interaction edges, one hop', () => {
+describe('a selection goes along interaction edges', () => {
   test('a selection in view A reaches view B, linked to A by an interaction edge', async () => {
     await renderFlow();
     await addNodes(makeNode('A', VEGA), makeNode('B', VEGA));
@@ -406,7 +417,7 @@ describe('a selection goes along interaction edges, one hop', () => {
     expect(dataOf('D').input).toBe('');
   });
 
-  test("with A linked to B and B linked to C, A's selection reaches B but not C", async () => {
+  test("with A linked to B and B linked to C, A's selection reaches B and goes on to C, as A's", async () => {
     await renderFlow();
     await addNodes(makeNode('A', VEGA), makeNode('B', VEGA), makeNode('C', VEGA));
     await draw('A', 'B', 'interaction');
@@ -416,7 +427,8 @@ describe('a selection goes along interaction edges, one hop', () => {
     await select('A', pick([1]));
 
     expect(picksFrom('B', 'A')).toEqual([1]);
-    expect(heldBy('C')).toEqual([]);
+    expect(heldBy('C')).toEqual([{ nodeId: 'A', details: pick([1]), priority: 1 }]);
+    expect(heldBy('A')).toEqual([]);
   });
 });
 
@@ -885,5 +897,404 @@ describe('routing per view', () => {
       { nodeId: 'A', details: pick([1]), priority: 1, toView: 'city' },
       { nodeId: 'A', details: pick([1]), priority: 1, toView: 'heights' },
     ]);
+  });
+});
+
+/** A chart's pick taken off again. */
+const cleared = () => pick([]);
+
+/** What a chart reports of its select as it is drawn, before anyone uses it (hook/useVega.ts). */
+const drawnEmpty = () => ({ pick: { type: VisInteractionType.UNDETERMINED, data: [], source: NodeType.VIS_VEGA } });
+
+/** A pick an agent makes, and one a chart puts back after a run, as the chart marks each (hook/useVega.ts). */
+const agentPick = (rows: number[]) => ({ pick: { ...pick(rows).pick, [AGENT_CHANGE]: 'change-1' } });
+const putBack = (rows: number[]) => ({ pick: { ...pick(rows).pick, [DRAWN_AGAIN]: true } });
+
+/** A chart's brush over the values of `v` between *from* and *to*. */
+const brush = (from: number, to: number) => ({
+  brush: { type: VisInteractionType.INTERVAL, data: { v: [from, to] }, priority: 1, source: NodeType.VIS_VEGA },
+});
+
+/** The selection *details* of *nodeId* as another node holds it, and the views it goes between, where an edge names one. */
+const of = (nodeId: string, details: unknown, views: { fromView?: string; toView?: string } = {}) => ({
+  nodeId, details, priority: 1, ...views,
+});
+
+/** Each of these nodes holds exactly these selections. */
+function expectHeld(held: Record<string, unknown[]>) {
+  expect(Object.fromEntries(Object.keys(held).map((id) => [id, heldBy(id)]))).toEqual(held);
+}
+
+const TEN_ROWS = objectRows(Array.from({ length: 10 }, (_, v) => ({ v })));
+
+/** The rows the selections *nodeId* holds light in a chart of ten rows, whose `v` is 0 to 9. */
+const rowsLit = (nodeId: string): number[] =>
+  [...matchSelections(heldBy(nodeId) as IncomingSelection[], TEN_ROWS)].sort((a, b) => a - b);
+
+/** A canvas of Vega-Lite charts, one per letter of *ids*, with an interaction edge for each pair of letters in *links*. */
+async function charts(ids: string, ...links: string[]) {
+  await renderFlow();
+  await addNodes(...[...ids].map((id) => makeNode(id, VEGA)));
+  for (const [a, b] of links) await draw(a, b, 'interaction');
+  expectDrawn(links.map(([a, b]) => [a, b, 'interaction']));
+}
+
+/** Draw an interaction edge between two ends, each a node's own dot (`M`) or a view's (`M@city`). */
+async function connect(a: string, b: string) {
+  const [source, sourceView] = a.split('@');
+  const [target, targetView] = b.split('@');
+  await act(async () => {
+    api.onConnect({
+      source,
+      target,
+      sourceHandle: sourceView === undefined ? 'in/out' : `in/out@${sourceView}`,
+      targetHandle: targetView === undefined ? 'in/out' : `in/out@${targetView}`,
+    } as Connection);
+  });
+  await flush();
+  expect(mockShowToast).not.toHaveBeenCalled();
+}
+
+/** Remove the interaction edge between *a* and *b*, as the Delete key does. */
+async function unlink(a: string, b: string) {
+  const edge = api.edges.find((e) => (e.source === a && e.target === b) || (e.source === b && e.target === a))!;
+  await act(async () => {
+    canvas.deleteElements({ edges: [{ id: edge.id }] });
+  });
+  await flush();
+}
+
+/** Several reports in one render, in this order. */
+async function selectTogether(...reports: Array<[string, Record<string, unknown>]>) {
+  await act(async () => {
+    for (const [viewId, details] of reports) dataOf(viewId).interactionsCallback(details, viewId);
+  });
+  await flush();
+}
+
+/**
+ * Issue #1329, case 4: a selection goes on from the view an edge brings it to,
+ * over that view's own edges, and so along a chain of views, still the
+ * selection of the node it was made in. A chain goes on through charts and
+ * maps; a Simple View takes what reaches it and passes none on, and a Data
+ * Pool or a Map Editor takes the selections of the views linked to it alone. A
+ * view linked straight to the node that selected holds its latest report.
+ * Further along, the pick a person makes replaces what a view holds, and any
+ * other report goes only to a view that holds that node's selection already,
+ * or shows no other.
+ */
+describe('a selection goes on along a chain of linked views', () => {
+  test("in a row of three charts, A's pick reaches B and C, and C's pick then replaces it in B and reaches A", async () => {
+    await charts('ABC', 'AB', 'BC');
+
+    await select('A', pick([1]));
+    expectHeld({ A: [], B: [of('A', pick([1]))], C: [of('A', pick([1]))] });
+
+    await select('C', pick([3]));
+    expectHeld({ A: [of('C', pick([3]))], B: [of('C', pick([3]))], C: [of('A', pick([1]))] });
+  });
+
+  test("clearing A's pick takes it from B and C, and brings no older pick back", async () => {
+    await charts('ABC', 'AB', 'BC');
+    await select('C', pick([3]));
+    await select('A', pick([1]));
+    expect([rowsLit('A'), rowsLit('B'), rowsLit('C')]).toEqual([[3], [1], [1]]);
+
+    await select('A', cleared());
+
+    expectHeld({ A: [of('C', pick([3]))], B: [of('A', cleared())], C: [of('A', cleared())] });
+    expect([rowsLit('A'), rowsLit('B'), rowsLit('C')]).toEqual([[3], [], []]);
+  });
+
+  test("an agent's pick, one put back after a run, and a redrawn chart's empty report leave C the other selection it shows; the first two reach C when it shows none", async () => {
+    await charts('ABCD', 'AB', 'BC', 'CD');
+    await select('D', pick([4]));
+    expectHeld({ B: [of('D', pick([4]))], C: [of('D', pick([4]))] });
+    for (const report of [agentPick([1]), putBack([1]), drawnEmpty()]) {
+      await select('A', report);
+      // B is linked straight to A, and holds each.
+      expectHeld({ B: [of('A', report)], C: [of('D', pick([4]))] });
+    }
+
+    for (const report of [agentPick([1]), putBack([1])]) {
+      await select('D', pick([4]));
+      await select('D', cleared());
+      expectHeld({ C: [of('D', cleared())] });
+      await select('A', report);
+      expectHeld({ B: [of('A', report)], C: [of('A', report)] });
+    }
+
+    // C's own pick is a selection it shows too.
+    await select('D', pick([4]));
+    await select('D', cleared());
+    await select('C', pick([2]));
+    await select('A', agentPick([1]));
+    expectHeld({ B: [of('A', agentPick([1]))], C: [of('D', cleared())] });
+  });
+
+  test("removing the edge from A to B takes A's pick from C too, unless another chain brings it, and an edge drawn from A to C keeps it", async () => {
+    await charts('ABCD', 'AB', 'BC');
+    await select('A', pick([1]));
+    expectHeld({ B: [of('A', pick([1]))], C: [of('A', pick([1]))] });
+    await unlink('A', 'B');
+    expectHeld({ B: [], C: [] });
+
+    // A square: C gets A's picks through B and through D.
+    await draw('A', 'B', 'interaction');
+    await draw('A', 'D', 'interaction');
+    await draw('D', 'C', 'interaction');
+    await select('A', pick([2]));
+    const second = [of('A', pick([2]))];
+    expectHeld({ B: second, C: second, D: second });
+    // Without the edge from A, B gets it from the other side, through D and C.
+    await unlink('A', 'B');
+    expectHeld({ B: second, C: second, D: second });
+    await unlink('A', 'D');
+    expectHeld({ B: [], C: [], D: [] });
+
+    await draw('A', 'B', 'interaction');
+    await select('A', pick([3]));
+    const third = [of('A', pick([3]))];
+    expectHeld({ B: third, C: third, D: third });
+    await draw('A', 'C', 'interaction');
+    expectHeld({ B: third, C: third, D: third });
+  });
+
+  test('an edge drawn after a pick hands on the pick of the node at its end alone, and the next pick goes the whole chain', async () => {
+    await charts('ABCD', 'BC');
+    await select('A', pick([1]));
+    await draw('A', 'B', 'interaction');
+    expectHeld({ B: [of('A', pick([1]))], C: [] });
+    // B holds A's pick and made none of its own, so its new edge hands D nothing.
+    await draw('B', 'D', 'interaction');
+    expectHeld({ B: [of('A', pick([1]))], C: [], D: [] });
+
+    await select('A', pick([2]));
+    const next = [of('A', pick([2]))];
+    expectHeld({ B: next, C: next, D: next });
+  });
+
+  test("guard: a Data Pool linked to B gets nothing of A's pick, and one between two charts passes none on", async () => {
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('B', VEGA), makeNode('C', VEGA), makeNode('P', POOL), makeNode('Q', POOL));
+    await draw('A', 'B', 'interaction');
+    await draw('B', 'P', 'interaction');
+    await draw('A', 'Q', 'interaction');
+    await draw('Q', 'C', 'interaction');
+    expectDrawn([['A', 'B', 'interaction'], ['B', 'P', 'interaction'], ['A', 'Q', 'interaction'], ['Q', 'C', 'interaction']]);
+
+    await select('A', pick([1]));
+    expectHeld({ B: [of('A', pick([1]))], P: [], Q: [of('A', pick([1]))], C: [] });
+
+    await select('B', pick([2]));
+    expectHeld({ A: [of('B', pick([2]))], P: [of('B', pick([2]))], Q: [of('A', pick([1]))], C: [] });
+  });
+
+  // A Map Editor changes the features picked on the map it is linked to, so a
+  // pick made two links away must not reach it.
+  test("guard: a pick in a chart linked to a map lights the map and never reaches its Map Editor, whose own pick reaches the map and not the chart", async () => {
+    await renderFlow();
+    await addNodes(makeNode('E', EDITOR), makeNode('M', AUTARK), makeNode('X', VEGA));
+    await draw('E', 'M', 'interaction');
+    await draw('X', 'M', 'interaction');
+    expectDrawn([['E', 'M', 'interaction'], ['X', 'M', 'interaction']]);
+
+    await select('X', pick([2]));
+    expectHeld({ M: [of('X', pick([2]))], E: [] });
+
+    const edited = editSelection([136], 'building_id', 'input_0', NodeType.EDIT_FEATURES);
+    await select('E', edited);
+    expectHeld({ M: [of('E', edited)], X: [] });
+
+    // The map's own pick reaches both.
+    const onMap = { autk_selection: autkPick([1], 1) };
+    await select('M', onMap);
+    expectHeld({ E: [of('M', onMap)], X: [of('M', onMap)] });
+  });
+
+  test("a Simple View linked to B takes A's pick, and its own click goes on from B to A", async () => {
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('B', VEGA), makeNode('S', SIMPLE));
+    await draw('A', 'B', 'interaction');
+    await draw('B', 'S', 'interaction');
+    expectDrawn([['A', 'B', 'interaction'], ['B', 'S', 'interaction']]);
+
+    await select('A', pick([1]));
+    expectHeld({ B: [of('A', pick([1]))], S: [of('A', pick([1]))] });
+
+    await select('S', cardClick(2));
+    expectHeld({ A: [of('S', cardClick(2))], B: [of('S', cardClick(2))], S: [of('A', pick([1]))] });
+  });
+
+  // Example 31 links its player to a map and to a chart so.
+  test("guard: with a Simple View between a map and a chart, the map's pick does not reach the chart, the chart drawn again leaves the map the range the Simple View played, and a card's click reaches both", async () => {
+    await renderFlow();
+    await addNodes(makeNode('S', SIMPLE), makeNode('M', AUTARK), makeNode('W', VEGA));
+    await draw('S', 'M', 'interaction');
+    await draw('S', 'W', 'interaction');
+    expectDrawn([['S', 'M', 'interaction'], ['S', 'W', 'interaction']]);
+    const played = latestSelect(cardClick(0), PLAYER_SELECT, playerSelect(playedRange({}, 4.5)));
+    await select('S', played);
+    expectHeld({ M: [of('S', played)], W: [of('S', played)] });
+
+    const onMap = { autk_selection: autkPick([1], 1) };
+    await select('M', onMap);
+    expectHeld({ S: [of('M', onMap)], W: [of('S', played)] });
+
+    await select('W', drawnEmpty());
+    expectHeld({ S: [of('W', drawnEmpty())], M: [of('S', played)] });
+
+    await select('S', cardClick(2));
+    expectHeld({ M: [of('S', cardClick(2))], W: [of('S', cardClick(2))] });
+  });
+});
+
+/**
+ * Vega tells a chart's brush again when its scale moves under it: the chart is
+ * resized, gets new rows, or draws only the rows it receives. Told again, a
+ * brush takes no view from another selection, whether the view is linked
+ * straight to the chart or further along a chain.
+ */
+describe('a brush told again', () => {
+  test('it leaves a newer pick on a view linked straight and on one further along, and the brush moved replaces the pick on both', async () => {
+    await charts('ABCD', 'AB', 'BC', 'CD');
+    await select('A', brush(1.5, 4.5));
+    await select('D', pick([4]));
+    expectHeld({ B: [of('D', pick([4]))], C: [of('D', pick([4]))] });
+
+    // An end moved by the rounding of the scale. D holds A's brush already, and holds it as told last.
+    const again = brush(1.5, 4.5 + 1e-12);
+    await select('A', again);
+    expectHeld({ B: [of('D', pick([4]))], C: [of('D', pick([4]))], D: [of('A', again)] });
+
+    const moved = [of('A', brush(2.5, 5.5))];
+    await select('A', brush(2.5, 5.5));
+    expectHeld({ B: moved, C: moved, D: moved });
+  });
+
+  test("a new brush told twice in one render replaces the pick, and so does one another node's report overtook once it is told again; one told before does not, overtaken or not", async () => {
+    await charts('ABCDZ', 'AB', 'BC', 'CD');
+    await select('A', brush(1.5, 4.5));
+    await select('D', pick([4]));
+    await selectTogether(['A', brush(2.5, 5.5)], ['A', brush(2.5, 5.5)]);
+    expectHeld({ B: [of('A', brush(2.5, 5.5))], C: [of('A', brush(2.5, 5.5))] });
+
+    // Z, linked to no chart, reports last in the render, so A's new brush goes nowhere yet.
+    await select('D', pick([5]));
+    await selectTogether(['A', brush(3.5, 6.5)], ['Z', pick([0])]);
+    expectHeld({ B: [of('D', pick([5]))], C: [of('D', pick([5]))] });
+    await select('A', brush(3.5, 6.5));
+    expectHeld({ B: [of('A', brush(3.5, 6.5))], C: [of('A', brush(3.5, 6.5))] });
+
+    // The brush that went out already, told again in such a render, and once more after it.
+    await select('D', pick([6]));
+    await selectTogether(['A', brush(3.5, 6.5)], ['Z', pick([1])]);
+    expectHeld({ B: [of('D', pick([6]))], C: [of('D', pick([6]))] });
+    await select('A', brush(3.5, 6.5));
+    expectHeld({ B: [of('D', pick([6]))], C: [of('D', pick([6]))] });
+  });
+
+  test("a brush moved back after a move another node's report overtook is a new one, and replaces the pick", async () => {
+    await charts('ABCDZ', 'AB', 'BC', 'CD');
+    await select('A', brush(1.5, 4.5));
+    await select('D', pick([4]));
+    await selectTogether(['A', brush(2.5, 5.5)], ['Z', pick([0])]);
+    expectHeld({ B: [of('D', pick([4]))], C: [of('D', pick([4]))] });
+
+    await select('A', brush(1.5, 4.5));
+    expectHeld({ B: [of('A', brush(1.5, 4.5))], C: [of('A', brush(1.5, 4.5))] });
+  });
+
+  // A chart that draws only the rows selected elsewhere tells its brush again,
+  // an end moved by the rounding of its scale, whenever those rows change. So
+  // linked ones could answer one another without end.
+  test.each<[string, string, string[]]>([
+    ['a row', 'in one render', ['AB', 'BC']],
+    ['a row', 'one after another', ['AB', 'BC']],
+    ['a triangle', 'in one render', ['AB', 'BC', 'AC']],
+    ['a triangle', 'one after another', ['AB', 'BC', 'AC']],
+  ])('three charts in %s that tell their brush again whenever the rows they receive change, %s, do so once each and end on the last brush', async (_shape, order, links) => {
+    await charts('ABC', ...links);
+    const brushes = new Map<string, [number, number]>();
+    const received = () => [...'ABC'].map((id) => rowsLit(id).join());
+    /** Brush *chart*, then let the charts answer until none has a brush to tell. The charts that told theirs again, in turn. */
+    const answersTo = async (chart: string, from: number, to: number): Promise<string[]> => {
+      const told: string[] = [];
+      let waiting: string[] = [];
+      let before = received();
+      brushes.set(chart, [from, to]);
+      await select(chart, brush(from, to));
+      // A dozen answers to one brush are the loop: stop there.
+      while (told.length < 12) {
+        const now = received();
+        const changed = [...'ABC'].filter((id, i) => brushes.has(id) && now[i] !== before[i]);
+        waiting = [...new Set([...waiting, ...changed])];
+        before = now;
+        if (waiting.length === 0) break;
+        const telling = waiting.splice(0, order === 'in one render' ? waiting.length : 1);
+        told.push(...telling);
+        await selectTogether(...telling.map((id): [string, Record<string, unknown>] => {
+          const [start, end] = brushes.get(id)!;
+          brushes.set(id, [start, end + 1e-12]);
+          return [id, brush(start, end + 1e-12)];
+        }));
+      }
+      return told;
+    };
+
+    expect(await answersTo('A', 0.5, 3.5)).toEqual([]);
+    expect(await answersTo('B', 2.5, 5.5)).toEqual(['A']);
+    expect(await answersTo('C', 4.5, 7.5)).toEqual(['A', 'B']);
+    expect(await answersTo('A', 1.5, 6.5)).toEqual(['B', 'C']);
+    expectHeld({ B: [of('A', brush(1.5, 6.5))], C: [of('A', brush(1.5, 6.5))] });
+  });
+});
+
+/**
+ * A chain through an Autark node of several views keeps to the views its edges
+ * name: a selection into one view's dot goes on out of that dot and the node's
+ * own, and one view's selection goes the way of that view's edges.
+ */
+describe('a chain through the views of an Autark node', () => {
+  test("a pick into one view goes on out of that view's dot and the node's own, and not out of another view's", async () => {
+    await renderFlow();
+    await addNodes(makeNode('S', VEGA), makeNode('N', AUTARK), makeNode('P', VEGA), makeNode('Q', VEGA), makeNode('R', VEGA));
+    await connect('S', 'N@city');
+    await connect('N@city', 'P');
+    await connect('N', 'Q');
+    await connect('N@heights', 'R');
+
+    await select('S', pick([1]));
+
+    const reached = [of('S', pick([1]))];
+    expectHeld({ N: [of('S', pick([1]), { toView: 'city' })], P: reached, Q: reached, R: [] });
+  });
+
+  // C and E each draw a map m and a plot p. C's map is linked to the chart B,
+  // B to E's map, and E's map to the chart F; C's plot is linked to E's plot.
+  test("a pick on C's map goes on through E's map to F, and a pick on C's plot then takes it from E and F", async () => {
+    await renderFlow();
+    await addNodes(makeNode('C', AUTARK), makeNode('B', VEGA), makeNode('E', AUTARK), makeNode('F', VEGA));
+    await connect('C@m', 'B');
+    await connect('B', 'E@m');
+    await connect('E@m', 'F');
+    await connect('C@p', 'E@p');
+
+    const onMap = { 'autk_selection@m': autkPick([1], 1) };
+    await select('C', onMap);
+    expectHeld({
+      B: [of('C', onMap, { fromView: 'm' })],
+      E: [of('C', onMap, { fromView: 'm', toView: 'm' })],
+      F: [of('C', onMap, { fromView: 'm' })],
+    });
+
+    // C is now linked straight to E for this selection, so the map's no longer goes along the chain through E.
+    const onPlot = { 'autk_selection@p': autkPick([2], 1) };
+    await select('C', { 'autk_selection@m': autkPick([1], 0), ...onPlot });
+    expectHeld({
+      B: [of('C', onMap, { fromView: 'm' })],
+      E: [of('C', onPlot, { fromView: 'p', toView: 'p' })],
+      F: [],
+    });
   });
 });
