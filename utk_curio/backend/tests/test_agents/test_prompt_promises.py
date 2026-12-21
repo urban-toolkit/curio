@@ -103,6 +103,19 @@ def test_each_change_tool_says_it_lands_at_once_and_the_user_can_undo_it():
         assert "can undo it" in text.description, (tool_id, text.description)
 
 
+def test_a_dashboard_try_is_told_to_give_rows_and_draw_nothing():
+    """``dashboard_tries.try_`` runs the dataflow and gives each pinned
+    tile's rows, as node.output.read gives an output (``_tiles``): it draws
+    no tile, so the tool never says it reads what a tile shows, which a model
+    took for how a chart would look after the try."""
+    from utk_curio.backend.app.agents.application import tools
+
+    text = tools.tool_text("dashboard.try")
+    for told in (text.description, text.native_description or ""):
+        assert "what each tile shows" not in told, told
+    assert "A try draws nothing" in text.description, text.description
+
+
 def test_the_node_builder_names_the_new_nodes_type_when_it_delegates_its_content():
     """A ``node.content.generate`` delegation that names a ``nodeType`` and no
     ``nodeId`` writes a new node of that template, wherever the agent is

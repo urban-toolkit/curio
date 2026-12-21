@@ -395,6 +395,103 @@ class TestAChangeLandsInTheNodeAndOnItsCard:
         assert _saved(user, project)["pool"]["metadata"]["dataPool"]["betweenCharts"] == "MERGE_AND"
 
 
+class TestTheResultSaysWhetherTheNodeRunsAgainByItself:
+    """A widget's new value on a node whose code reads it leaves the node and
+    the nodes below it out of date. With Run stale nodes automatically on in
+    the dataflow, the tab that asked runs them again by itself, when the
+    asker has a tab open that runs on the server; otherwise they wait for a
+    run. What the model is told of the change says which, so it asks the
+    user to run only what waits. A change that leaves no node out of date,
+    such as a pool's mode, says nothing of a run."""
+
+    @staticmethod
+    def _dataflow(client, user, token, *, auto_run: bool) -> tuple[str, str]:
+        """The nodes above, Run stale nodes automatically turned *auto_run*
+        in the dataflow's doc as the View menu turns it, and the Node Builder
+        on the canvas: the project and the attachment."""
+        from utk_curio.backend.app.collaboration import dataflow_docs
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        project = _project(client, user, token, _nodes())
+        key = _user_dir_key(user)
+        spec = dataflow_docs.live(key, project)
+        spec["dataflow"]["autoRun"] = auto_run
+        dataflow_docs.write(key, project, spec, dataflow_docs.person(key, "edit"))
+        assert dataflow_docs.live(key, project)["dataflow"].get("autoRun") is auto_run
+        _install(client, token, project, NB)
+        return project, _attach(client, token, project, NB)
+
+    @staticmethod
+    def _told(client, user, token, monkeypatch, project, att, *, tab: bool, **params) -> str:
+        """What the model was told of one change of *params*, asked while a
+        tab of the asker's is in the dataflow's room when *tab*."""
+        from utk_curio.backend.app.collaboration import room_state
+
+        calls = _script(monkeypatch, [_request(**params), "Changed it."])
+        room = room_state.room_for(project)
+        if tab:
+            room_state.add_user(room, "askers-tab", {"user_id": user.id, "participant_id": "p-asker", "role": "owner"})
+        try:
+            body = _run(client, token, project, att, "change it")
+        finally:
+            if tab:
+                room_state.remove_user(room, "askers-tab")
+        assert [p for p in body["content"] if p["type"] == "change"], body["content"]
+        said = _tool_results(calls[-1], TOOL)[-1]
+        assert said.startswith(f"[tool result] {TOOL}: applied"), said
+        return said
+
+    @staticmethod
+    def _message(message_id, **named) -> str:
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        return agent_text.message(message_id, **named)
+
+    def test_with_it_on_and_the_askers_tab_open_the_node_runs_again_by_itself(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        user, token = user_and_token
+        project, att = self._dataflow(client, user, token, auto_run=True)
+
+        said = self._told(client, user, token, monkeypatch, project, att, tab=True,
+                          nodeId="chart", widgets={"combine": "max"})
+
+        assert "Run stale nodes automatically" in said, said
+        written = self._message("change.settings-written", node_id=repr("chart"))
+        assert f"{written}. {self._message('change.settings-runs-by-itself', node_id=repr('chart'))}" in said, said
+        # A pool's mode leaves no node out of date: nothing is said of a run.
+        said = self._told(client, user, token, monkeypatch, project, att, tab=True,
+                          nodeId="pool", dataPool={"betweenCharts": "MERGE_AND"})
+        assert self._message("change.settings-written", node_id=repr("pool")) in said, said
+        assert "Run stale nodes automatically" not in said, said
+
+    def test_with_it_off_the_node_waits_for_a_run(self, client, user_and_token, tmp_curio, monkeypatch):
+        user, token = user_and_token
+        project, att = self._dataflow(client, user, token, auto_run=False)
+
+        said = self._told(client, user, token, monkeypatch, project, att, tab=True,
+                          nodeId="chart", widgets={"combine": "max"})
+
+        assert "Run stale nodes automatically" in said, said
+        waits = self._message("change.settings-waits-for-a-run", node_id=repr("chart"),
+                              why=self._message("change.settings-auto-run-off"))
+        assert f"{self._message('change.settings-written', node_id=repr('chart'))}. {waits}" in said, said
+
+    def test_with_it_on_and_no_tab_of_the_askers_open_the_node_waits_for_a_run(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        user, token = user_and_token
+        project, att = self._dataflow(client, user, token, auto_run=True)
+
+        said = self._told(client, user, token, monkeypatch, project, att, tab=False,
+                          nodeId="season", widgets={"season": "winter"})
+
+        assert "Run stale nodes automatically" in said, said
+        waits = self._message("change.settings-waits-for-a-run", node_id=repr("season"),
+                              why=self._message("change.settings-no-tab-runs-it"))
+        assert f"{self._message('change.settings-written', node_id=repr('season'))}. {waits}" in said, said
+
+
 class TestAWrongChangeIsRefusedToTheModel:
     @staticmethod
     def _refused(client, user, token, monkeypatch, **kw) -> str:

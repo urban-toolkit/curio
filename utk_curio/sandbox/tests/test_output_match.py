@@ -6,7 +6,8 @@ A condition on one column (``where``) and the rows with the largest or the
 smallest values of a column (``top``) give the key column's values, each
 once, as JSON keeps them (a number as a number, a text as a text); a list of
 key values (``values``) gives those the column holds, as it holds them, and
-those it does not. At most 10,000: more is refused with the count. A column
+those it does not. A ``top`` whose cut falls in a tie names what ties past
+it. At most 10,000: more is refused with the count. A column
 is found by its name alone and a value is compared as a value, so a name or
 a value that reads as SQL is only a name or a value. The tests from
 :func:`test_where_gives_each_key_of_the_rows_it_holds_once` to
@@ -105,6 +106,43 @@ def test_top_ranks_rows_and_names_each_key_once(here):
     assert body == {"field": "building_id", "values": [1142, 1207], "rows": 3}
     status, body = _match(art_id, {"field": "building_id", "top": {"column": "height_m", "n": 1, "order": "smallest"}})
     assert (status, body["values"]) == (200, [1500])
+
+
+def test_a_top_whose_cut_falls_in_a_tie_names_what_ties_past_it(here):
+    """When rows past a ``top``'s cut hold the value of the last row it took,
+    only their order in the table left them out, and the match says so
+    (``tie``): that value, how many key values of those rows it did not take,
+    and the first of them; with ``rows``, how many of those rows and their
+    positions. A cut that falls between two values says nothing more."""
+    import pandas as pd
+
+    from utk_curio.sandbox.reads import matches
+
+    art_id = _stored(pd.DataFrame({"building_id": [11, 36, 22, 78, 36, 64],
+                                   "height_m": [200.0, 140.8, 90.0, 140.8, 140.8, 140.8]}))
+    top = {"column": "height_m", "n": 2, "order": "largest"}
+
+    status, body = _match(art_id, {"field": "building_id", "top": top})
+    assert status == 200, body
+    # 36 ties past the cut too, and was taken: it is no value left out.
+    assert body == {"field": "building_id", "values": [11, 36], "rows": 2,
+                    "tie": {"at": 140.8, "count": 2, "values": [78, 64]}}
+    status, body = _match(art_id, {"top": top, "rows": 50})
+    assert status == 200, body
+    assert (body["count"], [row["row"] for row in body["rows"]]) == (2, [0, 1])
+    assert body["tie"] == {"at": 140.8, "count": 3, "positions": [3, 4, 5]}
+
+    status, body = _match(art_id, {"field": "building_id", "top": {**top, "n": 1}})
+    assert (status, body) == (200, {"field": "building_id", "values": [11], "rows": 1})
+    status, body = _match(art_id, {"top": {**top, "n": 5}, "rows": 50})
+    assert (status, body["count"]) == (200, 5) and "tie" not in body
+
+    level = _stored(pd.DataFrame({"building_id": list(range(30)), "height_m": [100.0] * 30}))
+    status, body = _match(level, {"field": "building_id", "top": {"column": "height_m", "n": 3}})
+    assert (status, body["values"]) == (200, [0, 1, 2])
+    assert body["tie"] == {"at": 100.0, "count": 27, "values": list(range(3, 3 + matches.TIED_NAMED))}
+    status, body = _match(level, {"top": {"column": "height_m", "n": 3}, "rows": 50})
+    assert body["tie"] == {"at": 100.0, "count": 27, "positions": list(range(3, 3 + matches.TIED_NAMED))}
 
 
 def test_values_gives_those_the_key_column_holds_and_those_it_does_not(here):

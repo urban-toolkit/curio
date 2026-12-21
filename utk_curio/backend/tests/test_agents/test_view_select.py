@@ -301,6 +301,31 @@ def test_the_owners_where_top_and_values_select_key_values_of_her_own_results(cl
     assert _held(flow)["*"]["values"] == [3, 4]
 
 
+def test_a_top_whose_cut_falls_in_a_tie_says_so_and_names_the_values_left_out(client, flow, script):
+    """alice's 21 tall buildings are all 250 m high, so the 3 tallest are 3
+    of them, taken by their order in the data alone: the card, and what the
+    model reads, say the cut falls in a tie, at which value, and which
+    values of the key field it left out, how many in all, and the condition
+    that takes the tie whole. A cut between two values says nothing more."""
+    _alices_result(client, flow)
+
+    card = _card(_ask(client, flow, flow.token, script, {"nodeId": "chart", "top": {"column": "height_m", "n": 3}}))
+
+    assert _held(flow)["*"]["values"] == [10, 11, 12]
+    assert any("13, 14, 15" in line for line in card["lines"]), card["lines"]
+    tied = _message("view-select.picked-top-tied", column="height_m", at="250.0", count="18", s="s",
+                    field="building_id", values=_message("view-select.and-more", values="13, 14, 15", more="15"),
+                    op=">=")
+    assert card["lines"][:2] == [
+        _message("view-select.picked-top", n="3", order="largest", column="height_m",
+                 source=_message("view-select.source-own", name="Alice"), field="building_id", values="10, 11, 12"),
+        tied]
+    assert tied in _said(script)
+
+    card = _card(_ask(client, flow, flow.token, script, {"nodeId": "chart", "top": {"column": "height_m", "n": 21}}))
+    assert card["lines"][1] == _message("view-select.why-owner", name="Alice")
+
+
 def test_an_editors_selection_lands_as_the_agents_change_named_after_him_and_his_undo_takes_it_off(
     client, flow, script,
 ):
