@@ -283,6 +283,26 @@
       "says": "This spec uses \"tripSummary\" (its charts show beside the map, in a part of the page an Autark node does not have) at map[1].flowData, which Curio does not run yet."
     },
     {
+      "name": "the trips a second map's flowData reads from a table a pass writes are not run yet",
+      "spec": { "compute": [{ "dataRef": "input_1", "attributes": {}, "wgslFunction": "return 1.0;", "outputColumnName": "km" }, { "dataRef": "input_1", "attributes": {}, "wgslFunction": "return 2.0;", "outputColumnName": "kmh", "outputTableName": "speeds", "writeBack": true }], "map": [{ "id": "a", "layerRefs": [{ "dataRef": "input_0" }] }, { "id": "b", "flowData": { "dataRef": "speeds", "origin": ["olon", "olat"], "destination": ["dlon", "dlat"] }, "layerRefs": [{ "dataRef": "input_0" }] }] },
+      "says": "This spec uses \"flowData\" over the table \"speeds\" that compute pass 1 writes at map[1], which Curio does not run yet."
+    },
+    {
+      "name": "the trips a flowData reads from a table a render pass writes are not run yet",
+      "spec": { "compute": { "type": "render", "outputTableName": "views", "layers": [], "viewpoints": { "dataRef": "input_1" }, "aggregation": { "type": "classes" } }, "map": { "workspace": "autk", "flowData": { "dataRef": "views", "origin": ["olon", "olat"], "destination": ["dlon", "dlat"] }, "layerRefs": [{ "dataRef": "input_0" }] } },
+      "says": "This spec uses \"flowData\" over the table \"views\" that compute pass 0 writes at map, which Curio does not run yet."
+    },
+    {
+      "name": "the trips of a table the passes change in place are run",
+      "spec": { "compute": [{ "dataRef": "input_1", "attributes": {}, "wgslFunction": "return 1.0;", "outputColumnName": "km" }, { "dataRef": "input_1", "attributes": {}, "wgslFunction": "return 2.0;", "outputColumnName": "kmh", "outputTableName": "input_1" }, { "type": "render", "outputTableName": "input_1", "layers": [], "viewpoints": { "dataRef": "input_1" }, "aggregation": { "type": "classes" } }], "map": { "flowData": { "dataRef": "input_1", "origin": ["olon", "olat"], "destination": ["dlon", "dlat"] }, "layerRefs": [{ "dataRef": "input_0" }] } },
+      "says": null
+    },
+    {
+      "name": "the trips of a table a pass writes one of the same name as in another workspace are run",
+      "spec": { "compute": [{ "dataRef": "input_1", "attributes": {}, "wgslFunction": "return 1.0;", "outputColumnName": "km", "outputTableName": "trips", "workspace": "east" }], "map": { "flowData": { "dataRef": "trips", "origin": ["olon", "olat"], "destination": ["dlon", "dlat"] }, "layerRefs": [{ "dataRef": "input_0" }] } },
+      "says": null
+    },
+    {
       "name": "a link that filters the map is not run yet",
       "spec": { "map": { "id": "city", "layerRefs": [{ "dataRef": "buildings" }] }, "plot": { "id": "heights", "dataRef": "buildings", "mark": "bar", "axis": ["height"] }, "links": [{ "source": "heights", "target": "city", "action": "highlight" }, { "source": "heights", "target": "city", "action": "filter" }] },
       "says": "This spec uses a link's \"action\": \"filter\" (an Autark node's link lights on the map what the plot selects, and hides nothing) at links[1], which Curio does not run yet."

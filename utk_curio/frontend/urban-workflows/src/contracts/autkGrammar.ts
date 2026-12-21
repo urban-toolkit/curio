@@ -317,11 +317,39 @@ export function autkPlotLinkProblem(spec: unknown): string | null {
 }
 
 /**
+ * What a document is told when a map's `flowData` reads its trips from a table
+ * a compute pass writes under a name of its own, else null: the first such
+ * map, with where it is written, as a key a node does not run yet is told
+ * (autkGrammar.json's `flowDataOfPass`). autk-grammar reads the columns a
+ * `flowData` names from autk-db, which holds a pass's table only with the
+ * pass's `writeBack`, and then with its columns in one. Both are of one
+ * workspace, the map's and the pass's. A pass that changes a table in place
+ * leaves the columns the table was loaded with, which a `flowData` reads.
+ */
+export function autkFlowDataProblem(spec: unknown): string | null {
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return null;
+  const document = spec as Record<string, unknown>;
+  const passes = listOf(document.compute);
+  for (const { path, object: map } of objectsAt(document, "map[]")) {
+    const table = fieldOf((map as Record<string, unknown> | null)?.flowData, "dataRef");
+    if (!table) continue;
+    const pass = passes.findIndex((entry) => {
+      const { viewpoints } = (entry ?? {}) as Record<string, unknown>;
+      const over = fieldOf(entry, "dataRef") ?? fieldOf(viewpoints, "dataRef");
+      return fieldOf(entry, "outputTableName") === table && over !== table && workspaceOf(entry) === workspaceOf(map);
+    });
+    if (pass >= 0) return autkNotRunYet(fill(autkGrammar.flowDataOfPass, { table, pass: String(pass) }), path);
+  }
+  return null;
+}
+
+/**
  * What a document that writes a key a node does not run is told, else null.
  * A key autk-grammar 5 renamed comes first, named with its new name; then a
  * key of autk-grammar 5 a node does not run yet. The first of autkGrammar.json's
  * keys the document writes is the one it is told of, with where it is written.
- * Then a link from one plot to another (autkPlotLinkProblem), then an
+ * Then a link from one plot to another (autkPlotLinkProblem), then a map's
+ * trips read from a table a compute pass writes (autkFlowDataProblem), then an
  * OpenStreetMap table of its own read both as elements and row by row
  * (autkOsmElementsProblem). Last, a compute pass over a raster the document's
  * own data writes, which a node does not run either (autkRasterPassProblem).
@@ -339,6 +367,7 @@ export function autkKeyProblem(spec: unknown): string | null {
     if (path !== null) return autkNotRunYet(rule.what, path);
   }
   return autkPlotLinkProblem(document)
+    ?? autkFlowDataProblem(document)
     ?? autkOsmElementsProblem(document)
     ?? autkRasterPassProblem(document, ownRasters(document));
 }

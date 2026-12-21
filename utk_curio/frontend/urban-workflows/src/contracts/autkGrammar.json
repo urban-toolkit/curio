@@ -24,6 +24,7 @@
   ],
   "notRunYetKey": "This spec uses {what}{at}, which Curio does not run yet.",
   "plotToPlotLink": "a link from the plot \"{source}\" to the plot \"{target}\" (an Autark node links a plot to a map only)",
+  "flowDataOfPass": "\"flowData\" over the table \"{table}\" that compute pass {pass} writes",
   "osmElementsMixed": "\"osmElements\" on one view of the OpenStreetMap table \"{table}\" and not on another",
   "osmElementsInPlace": "\"osmElements\" on the OpenStreetMap table \"{table}\" while compute pass {pass} changes it in place without writeBack",
   "keyAt": " at {path}",

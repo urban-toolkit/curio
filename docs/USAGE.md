@@ -2050,12 +2050,15 @@ points its arrow runs between, `a` and `b`. No two of them share a name. With
 
 `flowData` draws the trips of a table that the regions and flows match, as
 points at their origins and destinations, in two layers of their own,
-`flow-origins` and `flow-destinations`. `origin` and `destination` name the
-columns of each trip's `[longitude, latitude]`, in degrees. A trip matches a
-flow when it starts in the flow's `from` region and ends in its `to` region,
-and on a map of regions and no flows, when either end lies in a region. The
-map draws the first `limit` matches, 2500 by default, and follows your edits
-of the regions. A trip summary's charts (`tripSummary`) do not run.
+`flow-origins` and `flow-destinations`. The table is one the document loads or
+one of the node's input, such as a DataFrame a Python node returns, which
+needs no geometry; trips from a table a compute pass writes do not run.
+`origin` and `destination` name the columns of each trip's `[longitude,
+latitude]`, in degrees. A trip matches a flow when it starts in the flow's
+`from` region and ends in its `to` region, and on a map of regions and no
+flows, when either end lies in a region. The map draws the first `limit`
+matches, 2500 by default, and follows your edits of the regions. A trip
+summary's charts (`tripSummary`) do not run.
 
 ```json
 {

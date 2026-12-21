@@ -471,15 +471,44 @@ def autk_plot_link_problem(document: object) -> str | None:
     return None
 
 
+def autk_flow_data_problem(document: object) -> str | None:
+    """What a document is told when a map's ``flowData`` reads its trips from
+    a table a compute pass writes under a name of its own, else None: the
+    first such map, with where it is written, as a key a node does not run yet
+    is told (the file's ``flowDataOfPass``). Both are of one workspace, the
+    map's and the pass's. A pass that changes a table in place leaves the
+    columns the table was loaded with, which a ``flowData`` reads.
+    ``autkFlowDataProblem`` is the node's twin."""
+    if not isinstance(document, dict):
+        return None
+
+    def over(held: object) -> str | None:
+        table = _field_of(held, "dataRef")
+        viewpoints = held.get("viewpoints") if isinstance(held, dict) else None
+        return table if table is not None else _field_of(viewpoints, "dataRef")
+
+    for path, view in _objects_at(document, "map[]"):
+        table = _field_of(view.get("flowData") if isinstance(view, dict) else None, "dataRef")
+        if not table:
+            continue
+        for i, held in enumerate(_list_of(document.get("compute"))):
+            if (_field_of(held, "outputTableName") == table and over(held) != table
+                    and _workspace_of(held) == _workspace_of(view)):
+                return _not_run_yet(_fill(_AUTK_GRAMMAR["flowDataOfPass"], table=table, **{"pass": str(i)}), path)
+    return None
+
+
 def autk_key_problem(document: object) -> str | None:
     """What a document that writes a key a node does not run is told, else
     None: a key autk-grammar 5 renamed first, named with its new name
     (``AUTK_RENAMED_KEYS``), then a key a node does not run yet
     (``AUTK_NOT_RUN_YET``), the first the document writes, with where it is
     written, then a link from one plot to another (``autk_plot_link_problem``),
-    then an OpenStreetMap table of its own read both as elements and row by
-    row (``autk_osm_elements_problem``), and last a compute pass over a raster
-    the document's own data writes (``autk_raster_pass_problem``).
+    then a map's trips read from a table a compute pass writes
+    (``autk_flow_data_problem``), then an OpenStreetMap table of its own read
+    both as elements and row by row (``autk_osm_elements_problem``), and last a
+    compute pass over a raster the document's own data writes
+    (``autk_raster_pass_problem``).
     ``autkKeyProblem`` is the node's twin, held to this function by the cases
     in ``autkGrammar.cases.json``."""
     if not isinstance(document, dict):
@@ -496,8 +525,8 @@ def autk_key_problem(document: object) -> str | None:
         path = _written(document, rule)
         if path is not None:
             return _not_run_yet(rule["what"], path)
-    return (autk_plot_link_problem(document) or autk_osm_elements_problem(document)
-            or autk_raster_pass_problem(document, _own_rasters(document)))
+    return (autk_plot_link_problem(document) or autk_flow_data_problem(document)
+            or autk_osm_elements_problem(document) or autk_raster_pass_problem(document, _own_rasters(document)))
 
 
 #: autk-grammar's own words for what its run refuses in a document

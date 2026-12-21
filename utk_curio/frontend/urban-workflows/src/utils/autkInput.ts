@@ -9,7 +9,9 @@
  * names. A layer chip on an input of one frame names its `input_<k>` table
  * (utils/references/codeReferences). And a table needs geometry to be drawn at
  * all, so a DataFrame becomes a FeatureCollection from its geometry column, or
- * is refused the way Vega refuses a geoshape over data with no geometry.
+ * is refused the way Vega refuses a geoshape over data with no geometry. The
+ * table of trips a map's `flowData` reads needs none: only its columns are
+ * read (`tripsForMaps`).
  *
  * A raster is a table too, under the same names, but it is not a geojson
  * source: it is listed in `rasters` with where it is, and the node loads it
@@ -45,7 +47,7 @@ import { detectCoordinateFormat } from "./geoCrs";
 import { resolveGeometryField } from "./geometryField";
 import { readGrammarInput, type GrammarFrame, type GrammarInput, type RasterPayload } from "./grammarInput";
 import type { NodeEmptyReason } from "./nodeEmptyState";
-import { toRows } from "./rowSource";
+import { lazyRows, toRows, type Row } from "./rowSource";
 import type { PointValue } from "./selectionMatch";
 
 export const AUTK_INPUT_LABEL = "the Autark node";
@@ -83,6 +85,12 @@ export type PreparedAutkInput = {
   tables: string[];
   /** Tables the input names but cannot provide, because they cannot be drawn, by key. */
   unusable: string[];
+  /**
+   * The rows of each table a map's `flowData` reads its trips from that has no
+   * geometry, as a DataFrame of trips has none, by key. Left out when there is
+   * none.
+   */
+  trips?: Map<string, Row[]>;
   /** Features that can be drawn. `undefined` when nothing arrived. */
   rowsIn?: number;
   /** Why some or all of the input cannot be drawn, in one sentence. */
@@ -107,9 +115,10 @@ function asList<T>(value: T | T[] | undefined | null): T[] {
  * the tables a source that runs in the browser
  * after the passes reads (`sourcesAfterPasses`, `tablesReadBy`) that the data
  * section does not make (`sectionOwnTables`), in the source's workspace: the
- * tables of the node's input it reads, and those a pass writes.
+ * tables of the node's input it reads, and those a pass writes. `trips: false`
+ * leaves out the tables only a `flowData` reads.
  */
-export function documentTableRefs(spec: any): string[] {
+export function documentTableRefs(spec: any, { trips = true }: { trips?: boolean } = {}): string[] {
   const names = new Set<string>();
   const add = (entry: unknown, name: unknown) => {
     if (typeof name === "string" && name) names.add(autkTableKey(autkWorkspaceOf(entry), name));
@@ -117,7 +126,7 @@ export function documentTableRefs(spec: any): string[] {
   for (const map of asList(spec?.map)) {
     for (const ref of asList((map as any)?.layerRefs)) add(map, (ref as any)?.dataRef);
     add(map, (map as any)?.terrain?.dataRef);
-    add(map, (map as any)?.flowData?.dataRef);
+    if (trips) add(map, (map as any)?.flowData?.dataRef);
   }
   for (const plot of asList(spec?.plot)) {
     add(plot, (plot as any)?.dataRef);
@@ -355,6 +364,94 @@ export function passesAtHand(passes: readonly any[], known: ReadonlySet<string>,
     if (writes !== null) present.add(writes);
   }
   return kept;
+}
+
+/**
+ * A table of trips a node hands autk-db for a map's `flowData`: its rows, whose
+ * fields autk-db keeps as columns.
+ */
+export type AutkTripsSource = {
+  type: "json";
+  jsonObject: Row[];
+  outputTableName: string;
+  /** The workspace it is loaded into, its map's, when it is not the default one. */
+  workspace?: string;
+};
+
+/** The table a map's `flowData` reads its trips from, by key, or null when it names none. */
+function tripsTableOf(map: any): string | null {
+  const table = map?.flowData?.dataRef;
+  return typeof table === "string" && table ? autkTableKey(autkWorkspaceOf(map), table) : null;
+}
+
+/** A trip's coordinate as a number, or null for a value that is none, whose trip a map leaves out. */
+function tripCoordinate(value: unknown): number | null {
+  if (value == null || (typeof value === "string" && value.trim() === "")) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+/** Whether a row holds *column*, empty or not. */
+function anyRowHolds(rows: Iterable<Row>, column: string): boolean {
+  for (const row of rows) {
+    if (row != null && Object.prototype.hasOwnProperty.call(row, column)) return true;
+  }
+  return false;
+}
+
+/**
+ * The document with each map's `flowData` reading its trips from a table made
+ * for it, and those tables, for the node to hand autk-db beside its others.
+ *
+ * autk-grammar reads the columns a `flowData` names from its table, and a
+ * table a node hands autk-db as GeoJSON keeps them all in one, `properties`.
+ * So the rows of the table (*rowsOf*, by its key) go again as a `json` source,
+ * with the columns the `flowData` names alone, in the map's workspace, under a
+ * name none of *taken*, the keys of the document's tables, has. A `flowData`
+ * over a table with no rows is left out, as a layer of one is, and one that
+ * names a column no row has fails the run. One whose rows are not at hand is
+ * left as it is written: a table a source after compute loads has its own
+ * columns, and the run names a table that is not there. So is one that does
+ * not name two columns for each end, which the grammar refuses.
+ */
+export function tripsForMaps(
+  spec: any,
+  rowsOf: (table: string) => readonly Row[] | undefined,
+  taken: Iterable<string>,
+): { spec: any; sources: AutkTripsSource[] } {
+  const sources: AutkTripsSource[] = [];
+  // Two names that differ in capitals alone are one table's to autk-db.
+  const used = new Set(Array.from(taken, (key) => key.toLowerCase()));
+  let changed = false;
+  const maps = asList<any>(spec?.map).map((map) => {
+    const { dataRef, origin, destination } = map?.flowData ?? {};
+    const table = tripsTableOf(map);
+    const ends = [origin, destination];
+    if (table === null || !ends.every((end) => Array.isArray(end) && end.length === 2)) return map;
+    const rows = rowsOf(table);
+    if (rows === undefined) return map;
+    changed = true;
+    if (rows.length === 0) {
+      const { flowData: _flowData, ...rest } = map;
+      return rest;
+    }
+    const columns = ends.flat() as string[];
+    const missing = columns.find((column) => !anyRowHolds(rows, column));
+    if (missing !== undefined) throw new Error(`flowData names ${missing}, which no row of ${dataRef} has.`);
+    const workspace = autkWorkspaceOf(map);
+    const isUsed = (name: string) => used.has(autkTableKey(workspace, name).toLowerCase());
+    let outputTableName = `${dataRef}_trips`;
+    for (let n = 1; isUsed(outputTableName); n += 1) outputTableName = `${dataRef}_trips_${n}`;
+    used.add(autkTableKey(workspace, outputTableName).toLowerCase());
+    sources.push({
+      type: "json",
+      jsonObject: rows.map((row) => Object.fromEntries(columns.map((column) => [column, tripCoordinate(row?.[column])]))),
+      outputTableName,
+      ...(workspace ? { workspace } : {}),
+    });
+    return { ...map, flowData: { ...map.flowData, dataRef: outputTableName } };
+  });
+  return { spec: changed ? { ...spec, map: Array.isArray(spec.map) ? maps : maps[0] } : spec, sources };
 }
 
 /** The tables the document's own data section creates, by key. */
@@ -836,7 +933,9 @@ export function readAutkInput(input: any, opts: { preview?: boolean } = {}): Pro
  * step passes its layers on under their own names. A buildings table holds its
  * heights as a map reads them (`withReadableHeights`); with `asHeld: true`, as
  * the data holds them, which the Map Editor's edits apply to, as its run
- * applies them.
+ * applies them. A frame with no geometry whose table a map's `flowData` reads
+ * its trips from keeps its rows (`trips`), and is no problem of the input
+ * unless something else of the document reads it.
  */
 export function autkSourcesFrom(
   read: GrammarInput,
@@ -870,6 +969,22 @@ export function autkSourcesFrom(
   // Names two inputs bring, and where their message goes among the problems:
   // it says where the second layer is, which is known once every frame is in.
   const clashes: Array<{ at: number; earlier: number; frame: GrammarFrame; name: string }> = [];
+  const byCircle = new Map<number, GrammarFrame[]>();
+  for (const frame of read.frames) byCircle.set(frame.circle, [...(byCircle.get(frame.circle) ?? []), frame]);
+  // The tables the maps read trips from, and those anything else reads.
+  const ofTrips = new Set(asList(spec?.map).map(tripsTableOf));
+  const drawn = new Set([...documentTableRefs(spec, { trips: false }), ...sectionInputRefs(spec)]);
+  const trips = new Map<string, Row[]>();
+  // Keeps the rows of a frame with no geometry that a map reads trips from, by
+  // its name or, when it is all its input holds, by its input's. Whether the
+  // document reads it for nothing else, so that it needs no geometry.
+  const keptAsTrips = (frame: GrammarFrame, name: string): boolean => {
+    const names = byCircle.get(frame.circle)!.length === 1 ? [name, inputTableName(frame.circle)] : [name];
+    const keys = names.map((each) => autkTableKey(frame.workspace, each));
+    const asTrips = keys.filter((key) => ofTrips.has(key));
+    for (const key of asTrips) trips.set(key, lazyRows({ dataType: frame.dataType, data: frame.payload }));
+    return asTrips.length > 0 && !keys.some((key) => drawn.has(key));
+  };
 
   for (const frame of read.frames) {
     let name = autkTableName(frame);
@@ -897,6 +1012,7 @@ export function autkSourcesFrom(
     if ("raster" in table) {
       rasters.push(table.raster);
     } else if ("refusal" in table) {
+      if (keptAsTrips(frame, name)) continue;
       unusable.push(keyOf(name));
       problems.push(table.refusal.detail);
       firstRefusal ??= table.refusal;
@@ -911,8 +1027,6 @@ export function autkSourcesFrom(
   // `input_<k>` also names an input that holds one named layer, unless one of
   // the input's tables already has that name. An input of several layers keeps
   // their names, and `alias: false` passes layers on under their own names.
-  const byCircle = new Map<number, GrammarFrame[]>();
-  for (const frame of read.frames) byCircle.set(frame.circle, [...(byCircle.get(frame.circle) ?? []), frame]);
   // The alias is the same table under another name, so it is in that table's workspace.
   const aliasOf = (circle: number): string | null => {
     const frames = byCircle.get(circle) ?? [];
@@ -946,7 +1060,7 @@ export function autkSourcesFrom(
       if (taken) rowsIn += table.rows;
     } else if ("raster" in table) {
       rasters.unshift({ ...table.raster, outputTableName: alias });
-    } else if (!unusable.includes(key)) {
+    } else if (!keptAsTrips(frames[0], alias) && !unusable.includes(key)) {
       unusable.push(key);
       if (taken) {
         problems.push(table.refusal.detail);
@@ -962,6 +1076,7 @@ export function autkSourcesFrom(
     unusable,
     rowsIn,
     ...(problems.length ? { inputProblem: problems.join(" ") } : {}),
+    ...(trips.size > 0 ? { trips } : {}),
   };
   if (sources.length === 0 && rasters.length === 0 && firstRefusal) {
     prepared.emptyReason = firstRefusal.reason;
