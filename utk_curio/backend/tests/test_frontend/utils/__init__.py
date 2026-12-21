@@ -145,6 +145,7 @@ from .tooltips import (  # noqa: F401
     TOOLTIP_FRAME_MARGIN_PX,
     TOOLTIP_SHOW_MS,
     box_middle,
+    boxes_at_once,
     editor_chip_box,
     element_box,
     hover_chip_until_tooltip_says,
