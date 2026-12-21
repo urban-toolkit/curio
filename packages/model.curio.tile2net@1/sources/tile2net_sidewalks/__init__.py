@@ -28,9 +28,13 @@ def run_tile2net(orthophoto, model, output_file, *, max_windows=None):
 
 
 def run_city_tile2net(orthophoto, model, output_file, *, checkpoints=None):
-    """Process a city in batches, or restore its verified local baseline from the installed model package.
+    """Run Tile2Net over a city's photo in batches of 48 windows, up to 16 of them, or restore the baseline prepared for that photo.
 
-    Only the local preparation script sets a private directory for resumable checkpoints.
+    A baseline prepared ahead for this photo and these weights, a folder named
+    by the photo's digest under ``prepared/`` beside the weights' folder, with
+    the receipt of its files, is read in place of a run. *checkpoints*, a
+    folder, keeps each window's classes, checked by digest, so a run that
+    stops starts again where it left off.
     """
     from pathlib import Path
     from .city_cache import restore

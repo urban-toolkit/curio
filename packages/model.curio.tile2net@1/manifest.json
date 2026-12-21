@@ -6,7 +6,7 @@
   },
   "createdAt": "2026-12-21T00:00:00Z",
   "dataflowCategories": {
-    "tags": ["PyTorch", "Sidewalks"],
+    "tags": ["PyTorch", "Computer vision", "Sidewalks"],
     "dataTypes": ["Imagery", "Rasters", "Geometries"]
   },
   "dependencies": {
