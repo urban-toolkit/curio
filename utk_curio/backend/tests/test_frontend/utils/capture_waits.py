@@ -490,21 +490,21 @@ def _wait_for_functions_read(page) -> bool:
         return False
 
 
-#: How long a capture waits for the Data Pools on the page to have read the
-#: server's preview of their input.
+#: How long a capture waits for the Data Pools and Simple Views on the page to
+#: have read the server's preview of their input.
 PREVIEWS_READ_TIMEOUT_MS = 15000
 
-# True once no Data Pool's body is still reading the server's preview of its
-# input (``data-curio-preview`` on DataPoolContent's body): until it has, the
-# pool shows its own table, with its ``interacted`` column, under "Loading
-# preview...".
+# True once no table of a Data Pool or a Simple View is still reading the
+# server's preview of its input (``data-curio-preview`` on TabTable's body, in
+# TabBodies): until it has, a pool shows its own table, with its ``interacted``
+# column, and a view the rows it holds, under "Loading preview...".
 _PREVIEWS_READ_JS = """() => !document.querySelector('[data-curio-preview="loading"]')"""
 
 
 def _wait_for_previews_read(page) -> bool:
-    """Wait until every Data Pool on the page has read the server's preview of
-    its input, so a frame shows the preview, not the pool's own table a moment
-    before it. Returns whether it did.
+    """Wait until every Data Pool and Simple View on the page has read the
+    server's preview of its input, so a frame shows the preview, not the
+    node's own table a moment before it. Returns whether it did.
 
     Never raises: a preview that never comes shows up as a diff.
     """
