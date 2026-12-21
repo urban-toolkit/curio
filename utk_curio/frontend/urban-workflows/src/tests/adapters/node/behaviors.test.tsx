@@ -730,7 +730,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
   // (`withInputCircles`), unless the behavior replaces the handles itself.
   describe('growing nodes: input circles', () => {
     test('growing behaviors leave handlesOverride unset, so the node draws a circle per wired input plus a free one', async () => {
-      for (const hook of [useCodeNodeBehavior, useVegaBehavior, useDataPoolBehavior]) {
+      for (const hook of [useCodeNodeBehavior, useVegaBehavior, useDataPoolBehavior, useSimpleVisBehavior]) {
         const result = await callBehavior(hook);
         assertValidBehaviorResult(result.current);
         // A handlesOverride would hide the circles (UniversalNode skips them).

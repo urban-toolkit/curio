@@ -848,8 +848,8 @@ of the person who asked leaves the count out while the view holds them all.
 
 ## Several inputs
 
-Data Loading, Python Computation, JS Computation, Data Pool, Vega-Lite and
-Autark nodes take several input edges, and so does a package node whose
+Data Loading, Python Computation, JS Computation, Data Pool, Simple View,
+Vega-Lite and Autark nodes take several input edges, and so does a package node whose
 input port allows more than one. Connect an edge to the node's input circle and a new
 empty circle appears below it; each new edge takes the next circle. Circles are
 numbered from 0, top to bottom. A Data Loading node needs no input: wire a node into
@@ -861,9 +861,11 @@ named after its key, and an Autark node's table after its name. A raster's tab
 says it is a raster, then, as an input chip's hover says them, its size in
 cells, its bands and its CRS, for a raster an Autark node hands on or one a
 Python node's tuple, list or dict holds; the pool passes the raster on as it
-came. A Simple View shows a dict of frames as tabs too, each named after its
-key and shown as a Simple View shows a table, the first one open: Track
-Objects' `videos` tab plays its overlays and its `tracks` tab lists the objects.
+came. A Simple View shows the same tabs, the first one open, and no strip when
+there is only one. A frame's tab is a table, or a card per row when its rows
+carry images: Track Objects' `videos` tab plays its overlays and its `tracks`
+tab lists the objects. A raster's tab says what it is, as the pool's does, and
+any other value shows as its text.
 
 In code and in a Vega-Lite or Autark spec, each input is a chip:
 

@@ -6,7 +6,8 @@
  * a shared value in the SCOUT packages: an Accumulated Shadow node takes a
  * season on its second circle, and a Raster Calculator a region on its third.
  * And a Data Pool takes a raster from a node that makes only rasters, and hands
- * it to a node that reads only rasters.
+ * it to a node that reads only rasters. A Simple View takes several inputs, a
+ * circle each, as a Data Pool does (komar41's #1329, case 7).
  *
  * The templates are registered as the app registers them at boot: the shipped
  * manifests, as GET /api/packages lists them, through registerPackageTemplates
@@ -86,6 +87,7 @@ const RASTERIZE = 'curio.rasterization/rasterize-buildings@1';
 const CALCULATOR = 'curio.rasterization/raster-calculator@1';
 const SHADOW = 'model.scout.deep-umbra/accumulated-shadow@1';
 const POOL = 'curio.builtin/data-pool@1';
+const VIEW = 'curio.builtin/vis-simple@1';
 
 const PACKAGES_ROOT = path.resolve(__dirname, '../../../../../../packages');
 
@@ -324,6 +326,28 @@ describe('a Data Pool takes a raster and hands it on', () => {
     await draw('pool', 'shadow');
 
     expect(drawn()).toEqual([['heights', 'pool', 'in'], ['pool', 'shadow', 'in']]);
+    expect(mockShowToast).not.toHaveBeenCalled();
+  });
+});
+
+describe('a Simple View takes several inputs, as a Data Pool does', () => {
+  test('its template, as the app registers it, gives it an input circle that grows', () => {
+    const view = tryGetNodeDescriptor(VIEW as any);
+    expect(view!.inputPorts).toEqual([
+      { types: ['DATAFRAME', 'GEODATAFRAME', 'VALUE', 'LIST', 'JSON', 'RASTER'], cardinality: '[1,n]' },
+    ]);
+    expect(tryGetNodeDescriptor(POOL as any)!.inputPorts[0].cardinality).toBe('[1,n]');
+  });
+
+  test('a second node wired in takes its next circle, with no warning', async () => {
+    await renderFlow();
+    await addNodes(makeNode('trees', PYTHON), makeNode('stations', LOADER), makeNode('view', VIEW));
+
+    await draw('trees', 'view');
+    // Dropped on the taken circle 0: the edge takes the free circle below it.
+    await draw('stations', 'view');
+
+    expect(drawn()).toEqual([['trees', 'view', 'in'], ['stations', 'view', 'in_1']]);
     expect(mockShowToast).not.toHaveBeenCalled();
   });
 });

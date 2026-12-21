@@ -1,32 +1,46 @@
-"""A model package's ``fetch`` block: weights downloaded from Hugging Face, which never ship.
+"""A model package's ``fetch`` block: weights downloaded on first use, which never ship.
 
 A model package whose weights stay out of git and the pip package (too big for
-them) names them in its ``model`` block's ``fetch``, and ships without them:
+them) names them in its ``model`` block's ``fetch``, and ships without them.
+The block takes one of two forms, never both (:func:`parse_fetch`):
 
-- ``huggingface``: the repository on Hugging Face, ``<owner>/<name>``;
-- ``revision``: the commit the files are read at, its full 40-digit hash;
-- ``files``: each file, by its ``path`` in the repository, with the digest
-  Hugging Face's model API lists for it: ``sha256`` for a file stored with Git
-  LFS, ``gitSha1`` (the git blob hash) for any other.
+- files of a Hugging Face repository at one commit:
+
+  - ``huggingface``: the repository on Hugging Face, ``<owner>/<name>``;
+  - ``revision``: the commit the files are read at, its full 40-digit hash;
+  - ``files``: each file, by its ``path`` in the repository, with the digest
+    Hugging Face's model API lists for it: ``sha256`` for a file stored with
+    Git LFS, ``gitSha1`` (the git blob hash) for any other.
+
+- files each downloaded from a URL of its own (:attr:`ModelFetch.by_url`):
+  ``files`` alone, each with its ``path``, one file name, its ``url``, an
+  https URL of a named host (:func:`_url`), its ``size`` in bytes and its
+  ``sha256``. The sizes add up to at most :data:`MAX_URL_FETCH_BYTES`, and to
+  the model block's ``sizeBytes`` (:func:`check_fetched_size`). Only a
+  package Curio ships may name one: an account's own package that does is
+  refused as it is added (``store_install``).
 
 The files land in the package's entry folder, ``models/<name>/``, a
-Transformers checkpoint, or, for the folder ``--model-weights-dir`` names, in
-``<folder>/<package id>@<major>/<revision>/models/<name>/`` (:func:`fetched_root`),
-where Curio reads them in place: a folder per revision, so stacks that share
+Transformers checkpoint or a folder of PyTorch weights, or, for the folder
+``--model-weights-dir`` names, in
+``<folder>/<package id>@<major>/<key>/models/<name>/`` (:func:`fetched_root`),
+where Curio reads them in place: a folder per key (:attr:`ModelFetch.key`),
+the revision or a digest of the files a URL form names, so stacks that share
 the folder and run other versions of the package keep their own files.
 Curio downloads them there the first time a node runs the model
 (``packages/infrastructure/fetched_weights.py``), and
 ``scripts/fetch_model_weights.py`` fetches them ahead. Both read each file at
-:func:`source_url`, check it with :func:`digest_of`, and leave its folders
-:data:`FOLDER_MODE` and the file :data:`FILE_MODE`. Both stamp each file they
-place with its digest (:func:`write_stamp`), and read a file as in place only
-when its stamp names the digest the block names (:func:`is_stamped`): a block
-that names other digests, in a later version of its package, downloads its
-files again. A file with no stamp is hashed once (:func:`checked_in_place`).
-A file another folder of the package holds with the digest the block names,
-another revision's or the one a Curio before folders per revision placed it
-in, is linked in rather than downloaded again (:func:`placed_elsewhere`,
-:func:`link_into_place`).
+:func:`source_url`, check it with :func:`digest_of` before it is placed where
+a node reads it (a file of the URL form by its size first), and leave its
+folders :data:`FOLDER_MODE` and the file :data:`FILE_MODE`. Both stamp each
+file they place with its digest (:func:`write_stamp`), and read a file as in
+place only when its stamp names the digest the block names
+(:func:`is_stamped`): a block that names other digests, in a later version of
+its package, downloads its files again. A file with no stamp is hashed once
+(:func:`checked_in_place`). A file another folder of the package holds with
+the digest the block names, another key's or the one a Curio before folders
+per revision placed it in, is linked in rather than downloaded again
+(:func:`placed_elsewhere`, :func:`link_into_place`).
 
 This module imports nothing but the standard library: the fetch script reads
 it by its path, on a host that may hold no Curio dependencies.
@@ -46,9 +60,18 @@ from pathlib import Path, PurePosixPath
 
 #: The folder of a model package that holds its weights.
 MODELS_DIR = "models"
-#: The runtime whose entry is a folder the files land in.
-FETCHED_RUNTIME = "transformers"
+#: The runtimes of a model whose weights a ``fetch`` names: a Transformers
+#: checkpoint, or a folder of PyTorch weights its package's code loads. Its
+#: entry is the folder the files land in.
+FETCHED_RUNTIMES = ("transformers", "torch")
 HUGGING_FACE = "https://huggingface.co"
+#: The most the files of a URL form may add up to, each file's download
+#: bounded by its own ``size``: 2 GiB, the bound of a model the Discovery
+#: Catalog downloads (``huggingface_models.MAX_MODEL_BYTES``). The Hugging Face
+#: form has none of its own: each of its files is bounded by ``sizeBytes``.
+MAX_URL_FETCH_BYTES = 2 * 1024 * 1024 * 1024
+#: The longest URL a file of the URL form may name.
+MAX_URL_LENGTH = 2048
 #: Every account may read the files and enter the folders: an isolated node
 #: runs as an account of its own and reads them in place. Only their owner
 #: writes them.
@@ -67,11 +90,25 @@ MAX_FILES = 1024
 MAX_PATH_LENGTH = 512
 
 _KEYS = frozenset({"huggingface", "revision", "files"})
+#: What each file of the URL form names, all of it.
+_URL_FILE_KEYS = frozenset({"path", "url", "size", "sha256"})
 _HEX = frozenset("0123456789abcdef")
 #: One part of a Hugging Face repository id: letters, digits, ``-``, ``_``
 #: and ``.``, neither starting nor ending with ``-`` or ``.``.
 _REPO_PART = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,94}[A-Za-z0-9])?$")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+#: A URL of the URL form (:func:`_url`): https, a host of ASCII letters,
+#: digits, ``.`` and ``-``, a port if any, then a path or a query of the
+#: characters RFC 3986 lets a URL hold unescaped, ``%`` escapes among them, and
+#: nothing else: no fragment, user name or password, whitespace, control
+#: character or backslash.
+_URL = re.compile(
+    r"https://(?P<host>[A-Za-z0-9.-]+)(?::(?P<port>[0-9]{1,5}))?(?:[/?][A-Za-z0-9._~:/?@!$&'()*+,;=%-]*)?"
+)
+#: One label of a host the URL form names: letters, digits and ``-``, which
+#: neither starts nor ends it.
+_HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+_MAX_HOST_LENGTH = 253
 
 
 class ModelFetchError(ValueError):
@@ -80,19 +117,50 @@ class ModelFetchError(ValueError):
 
 @dataclass(frozen=True)
 class FetchedFile:
-    """One file of a ``fetch`` block: its path in the repository and its
-    digest, ``sha256`` or ``git_sha1``, lowercase hex."""
+    """One file of a ``fetch`` block: its path in the repository, or in the
+    URL form its file name, and its digest, ``sha256`` or ``git_sha1``,
+    lowercase hex; in the URL form, also the ``url`` it downloads from and its
+    ``size`` in bytes, which bounds that download."""
 
     path: str
     sha256: str | None = None
     git_sha1: str | None = None
+    url: str | None = None
+    size: int | None = None
 
 
 @dataclass(frozen=True)
 class ModelFetch:
-    huggingface: str
-    revision: str
+    """A checked ``fetch`` block (:func:`parse_fetch`): the Hugging Face form,
+    with its ``huggingface`` repository and its ``revision``, or the URL form,
+    with neither, each of its files naming its ``url`` and ``size``."""
+
+    huggingface: str | None
+    revision: str | None
     files: tuple[FetchedFile, ...]
+
+    @property
+    def by_url(self) -> bool:
+        """Whether this is the URL form: each file downloads from its own URL."""
+        return self.revision is None
+
+    @property
+    def key(self) -> str:
+        """The name of the folder this block's files are kept in under
+        ``--model-weights-dir`` (:func:`fetched_root`), 40 lowercase
+        hexadecimal digits: the revision, or for the URL form the digest of
+        its files (:func:`_files_key`), which no manifest names. A block that
+        names the same files has the same key."""
+        return self.revision if self.revision is not None else _files_key(self.files)
+
+
+def _files_key(files) -> str:
+    """The folder key of the URL form's *files*: the SHA-1, as 40 lowercase
+    hexadecimal digits, of one line per file in the order of their paths,
+    ``<path>\\t<size>\\t<sha256>\\n``, in UTF-8. Their URLs are not in it: the
+    same files from another URL keep their folder."""
+    lines = "".join(f"{item.path}\t{item.size}\t{item.sha256}\n" for item in sorted(files, key=lambda item: item.path))
+    return hashlib.sha1(lines.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 def is_commit(value: object) -> bool:
@@ -130,6 +198,12 @@ def _path(value: object) -> str:
 
 
 def _file(raw: object) -> FetchedFile:
+    """One file of the Hugging Face form: its path in the repository and its
+    digest."""
+    if isinstance(raw, dict) and ("url" in raw or "size" in raw):
+        raise ModelFetchError(
+            "a fetch names huggingface and revision, or a url for each of its files, never both"
+        )
     if not isinstance(raw, dict) or "path" not in raw or set(raw) - {"path", "sha256", "gitSha1"}:
         raise ModelFetchError("each file is an object with a path and its sha256 or its gitSha1")
     path = _path(raw["path"])
@@ -147,18 +221,59 @@ def _file(raw: object) -> FetchedFile:
     )
 
 
-def parse_fetch(raw: object) -> ModelFetch:
-    """A checked :class:`ModelFetch` from *raw*, a model block's ``fetch``."""
-    if not isinstance(raw, dict) or set(raw) - _KEYS:
-        raise ModelFetchError(f"must be an object of {sorted(_KEYS)}")
-    repository = _repository(raw.get("huggingface"))
-    revision = raw.get("revision")
-    if not is_commit(revision):
-        raise ModelFetchError("revision must be a full commit hash, 40 lowercase hexadecimal digits")
-    listed = raw.get("files")
+def _url(value: object, path: str) -> str:
+    """*value*, the URL the file *path* of the URL form downloads from: https,
+    at most :data:`MAX_URL_LENGTH` characters of RFC 3986's (:data:`_URL`),
+    its host a name of two labels or more, the last not a number, and so no
+    address, with a port, if any, from 1 to 65535. Every HTTP client Curio
+    sends through reads such a URL one way, the way ``egress_policy`` reads
+    it (its ``split_unambiguous`` and ``url_origin``), which takes more: its
+    host and port are the ones the egress policy checks."""
+    text = value if isinstance(value, str) else ""
+    found = _URL.fullmatch(text) if len(text) <= MAX_URL_LENGTH else None
+    host = found.group("host").lower() if found is not None else ""
+    labels = host.split(".")
+    port = found.group("port") if found is not None else None
+    if (
+        found is None or len(host) > _MAX_HOST_LENGTH or len(labels) < 2
+        or not all(_HOST_LABEL.fullmatch(label) for label in labels) or labels[-1].isdigit()
+        or (port is not None and not 0 < int(port) <= 65535)
+    ):
+        raise ModelFetchError(
+            f"{path}: url is an https URL of a host named by its name, up to {MAX_URL_LENGTH} characters, "
+            "with no user name, password, fragment, whitespace or backslash"
+        )
+    return text
+
+
+def _url_file(raw: object) -> FetchedFile:
+    """One file of the URL form: its file name, the URL it downloads from, its
+    size in bytes and its sha256."""
+    if not isinstance(raw, dict) or "path" not in raw:
+        raise ModelFetchError("each file fetched by its url is an object of its path, url, size and sha256")
+    path = _path(raw["path"])
+    if "/" in path:
+        raise ModelFetchError(f"{path}: a file fetched by its url is named by one file name, with no '/'")
+    if "gitSha1" in raw:
+        raise ModelFetchError(f"{path}: a file fetched by its url names its sha256, never a gitSha1")
+    if set(raw) != _URL_FILE_KEYS:
+        raise ModelFetchError(f"{path} is an object of its path, url, size and sha256, not of {sorted(raw)}")
+    sha256 = raw["sha256"]
+    if not _is_hex(sha256, 64):
+        raise ModelFetchError(f"{path}: sha256 is 64 hexadecimal digits")
+    size = raw["size"]
+    if isinstance(size, bool) or not isinstance(size, int) or not 0 < size <= MAX_URL_FETCH_BYTES:
+        raise ModelFetchError(f"{path}: size is its number of bytes, from 1 to {MAX_URL_FETCH_BYTES}")
+    return FetchedFile(path=path, sha256=sha256.lower(), url=_url(raw["url"], path), size=size)
+
+
+def _files(listed: object, read) -> tuple[FetchedFile, ...]:
+    """The files a block's ``files`` lists, each read with *read*: 1 to
+    :data:`MAX_FILES` of them, no path twice, and no path the folder of
+    another."""
     if not isinstance(listed, list) or not 0 < len(listed) <= MAX_FILES:
         raise ModelFetchError(f"files must list 1 to {MAX_FILES} files")
-    files = tuple(_file(item) for item in listed)
+    files = tuple(read(item) for item in listed)
     paths = [item.path for item in files]
     if len(set(paths)) != len(paths):
         raise ModelFetchError("files lists a path twice")
@@ -166,15 +281,39 @@ def parse_fetch(raw: object) -> ModelFetch:
     clash = sorted(folders & set(paths))
     if clash:
         raise ModelFetchError(f"files lists {clash[0]} as a file and as the folder of another")
-    return ModelFetch(huggingface=repository, revision=revision, files=files)
+    return files
+
+
+def parse_fetch(raw: object) -> ModelFetch:
+    """A checked :class:`ModelFetch` from *raw*, a model block's ``fetch``:
+    the Hugging Face form when it names ``huggingface`` or ``revision``, the
+    URL form when it names neither."""
+    if not isinstance(raw, dict) or set(raw) - _KEYS:
+        raise ModelFetchError(f"must be an object of {sorted(_KEYS)}")
+    if "huggingface" not in raw and "revision" not in raw:
+        files = _files(raw.get("files"), _url_file)
+        total = sum(item.size for item in files)
+        if total > MAX_URL_FETCH_BYTES:
+            raise ModelFetchError(
+                f"the files fetched by their urls add up to {total} bytes, over the {MAX_URL_FETCH_BYTES} "
+                "(2 GiB) they may add up to"
+            )
+        return ModelFetch(huggingface=None, revision=None, files=files)
+    repository = _repository(raw.get("huggingface"))
+    revision = raw.get("revision")
+    if not is_commit(revision):
+        raise ModelFetchError("revision must be a full commit hash, 40 lowercase hexadecimal digits")
+    return ModelFetch(huggingface=repository, revision=revision, files=_files(raw.get("files"), _file))
 
 
 def check_fetched_entry(entry: str, runtime: str) -> None:
-    """Refuse an entry the fetched files cannot land in: a fetched model is a
-    Transformers checkpoint, whose entry is a folder directly under
-    ``models/``."""
-    if runtime != FETCHED_RUNTIME:
-        raise ModelFetchError(f"fetch fills a checkpoint folder: the model's runtime is {FETCHED_RUNTIME}")
+    """Refuse an entry the fetched files cannot land in: a fetched model's
+    runtime is one of :data:`FETCHED_RUNTIMES`, and its entry is a folder
+    directly under ``models/``."""
+    if runtime not in FETCHED_RUNTIMES:
+        raise ModelFetchError(
+            "fetch fills a folder of weights: the model's runtime is " + " or ".join(FETCHED_RUNTIMES)
+        )
     parts = entry.split("/")
     if len(parts) != 2 or parts[0] != MODELS_DIR or not parts[1] or parts[1].startswith("."):
         raise ModelFetchError(
@@ -182,8 +321,26 @@ def check_fetched_entry(entry: str, runtime: str) -> None:
         )
 
 
+def check_fetched_size(fetch: ModelFetch, size_bytes: object) -> None:
+    """Refuse a URL form whose files' sizes do not add up to *size_bytes*,
+    the model block's ``sizeBytes``, the size the Model Catalog shows. Each
+    file of the Hugging Face form is bounded by ``sizeBytes`` itself, which
+    it may name as it will."""
+    if not fetch.by_url:
+        return
+    total = sum(item.size for item in fetch.files)
+    if isinstance(size_bytes, bool) or size_bytes != total:
+        raise ModelFetchError(
+            f"the model's sizeBytes is {size_bytes!r}, not {total}, the sum of the sizes its files name"
+        )
+
+
 def fetch_dict(fetch: ModelFetch) -> dict:
-    """*fetch* as a manifest holds it."""
+    """*fetch* as a manifest holds it, in its own form."""
+    if fetch.by_url:
+        return {"files": [
+            {"path": item.path, "url": item.url, "size": item.size, "sha256": item.sha256} for item in fetch.files
+        ]}
     files = []
     for item in fetch.files:
         entry = {"path": item.path}
@@ -197,28 +354,30 @@ def fetch_dict(fetch: ModelFetch) -> dict:
 
 def package_root(weights_dir, package_id: str, major: int) -> Path:
     """The folder of ``--model-weights-dir`` (*weights_dir*) that holds the
-    fetched weights of package *package_id* at *major*: a folder per
-    revision of them (:func:`fetched_root`)."""
+    fetched weights of package *package_id* at *major*: a folder per key of
+    them (:func:`fetched_root`)."""
     return Path(weights_dir) / f"{package_id}@{major}"
 
 
-def fetched_root(weights_dir, package_id: str, major: int, revision: str) -> Path:
+def fetched_root(weights_dir, package_id: str, major: int, key: str) -> Path:
     """The folder of ``--model-weights-dir`` (*weights_dir*) that holds the
-    weights a block of package *package_id* at *major* names at *revision*,
-    laid out as the package's own folder: its entry, ``models/<name>/``, is
-    under it. Stacks that share *weights_dir* and run other versions of the
-    package so keep their own files, and share one download of a revision."""
-    return package_root(weights_dir, package_id, major) / revision
+    weights a block of package *package_id* at *major* names, *key* being the
+    block's folder key (:attr:`ModelFetch.key`, its revision or the digest of
+    the files a URL form names), laid out as the package's own folder: its
+    entry, ``models/<name>/``, is under it. Stacks that share *weights_dir*
+    and run other versions of the package so keep their own files, and share
+    one download of the same files."""
+    return package_root(weights_dir, package_id, major) / key
 
 
 def placed_elsewhere(root: Path, entry: str, item: FetchedFile, *, check_unstamped: bool = True) -> Path | None:
     """*item*'s file as another folder of its package under
     ``--model-weights-dir`` holds it, *root* being the folder of its block's
-    revision (:func:`fetched_root`), or None: the file a first use, or the
+    key (:func:`fetched_root`), or None: the file a first use, or the
     fetch script, links into *root* (:func:`link_into_place`) rather than
     download again. Looked for first where a Curio before folders per
     revision placed it, the package's folder's own *entry*, then in each
-    other revision's folder; it must be a regular file there, a link never,
+    other key's folder; it must be a regular file there, a link never,
     stamped with the digest *item* names (:func:`is_stamped`). With
     *check_unstamped*, a file a Curio before stamps placed in the earlier
     folder is hashed once, and stamped when it matches
@@ -276,7 +435,14 @@ def link_into_place(source: Path, target: Path, item: FetchedFile) -> None:
 
 
 def source_url(fetch: ModelFetch, path: str) -> str:
-    """Where Hugging Face serves *path* of *fetch*'s repository at its revision."""
+    """Where the file *path* of *fetch* downloads from: the URL the URL form
+    names for it, or where Hugging Face serves it in *fetch*'s repository at
+    its revision."""
+    if fetch.by_url:
+        for item in fetch.files:
+            if item.path == path:
+                return item.url
+        raise ModelFetchError(f"the fetch lists no file {path}")
     return f"{HUGGING_FACE}/{fetch.huggingface}/resolve/{fetch.revision}/{urllib.parse.quote(path)}"
 
 

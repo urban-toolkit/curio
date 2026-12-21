@@ -1,23 +1,29 @@
-"""``scripts/fetch_model_weights.py``: a model package's weights, from Hugging Face.
+"""``scripts/fetch_model_weights.py``: a model package's weights, from Hugging Face or from a URL for each file.
 
 The script reads a shipped package's ``model.fetch`` and downloads each file
 it lists from ``https://huggingface.co/<repo>/resolve/<revision>/<path>``,
-into the package's entry folder or, with ``--into <dir>``, into
-``<dir>/<id>@<major>/<revision>/<entry>``, the folder ``--model-weights-dir``
-reads, linking a file another revision's folder holds with its digest. Each
-file streams to a temporary file, is checked against its digest, and only
-then is moved into place, readable by every account, and stamped with that
-digest as Curio's own download stamps it: a stamped file is skipped unread,
-one with no stamp is hashed once, and one whose stamp names another digest
-is fetched again.
+or from the URL the block names for it, into the package's entry folder or,
+with ``--into <dir>``, into ``<dir>/<id>@<major>/<key>/<entry>``, the folder
+``--model-weights-dir`` reads, ``<key>`` being the revision or the digest of
+the files a URL form names, linking a file another key's folder holds with
+its digest. Each file streams to a temporary file, a file a URL names up to
+the size the block names, is checked, by that size first, against its
+digest, and only then is moved into place, readable by every account, and
+stamped with that digest as Curio's own download stamps it: a stamped file is
+skipped unread, one with no stamp is hashed once, and one whose stamp names
+another digest is fetched again. The token goes only to Hugging Face's own
+origin, and each hop is checked by the egress policy first.
 
 No test opens a socket: each hands the script an opener that answers from
-bytes in memory (``_HuggingFace``) and keeps every request. The token is a
-made-up one, and no output may hold it.
+bytes in memory (``_HuggingFace``), or the script's own opener with a
+stand-in for the network ordered before urllib's handlers (``_FileHost``),
+and keeps every request. The token is a made-up one, and no output may hold
+it.
 """
 
 from __future__ import annotations
 
+import email.message
 import hashlib
 import importlib.util
 import io
@@ -27,6 +33,7 @@ import stat
 import urllib.error
 import urllib.parse
 import urllib.request
+import urllib.response
 from pathlib import Path
 
 import pytest
@@ -356,3 +363,262 @@ def test_a_package_that_names_nothing_to_fetch_or_that_curio_does_not_ship_is_re
         _run(shipped, "model.test.absent", opener=_HuggingFace())
     with pytest.raises(SystemExit, match="is not a package id"):
         _run(shipped, "../model.test.prompted", opener=_HuggingFace())
+
+
+# ---------------------------------------------------------------------------
+# A fetch that names a URL for each file
+# ---------------------------------------------------------------------------
+
+URL_PACKAGE = "model.test.sidewalks"
+URL_DIR = f"{URL_PACKAGE}@1"
+URL_ENTRY = "models/sidewalks"
+NETWORK = bytes(range(256)) * 12
+BACKBONE = bytes(range(255, -1, -1)) * 4
+URL_FILES = {"network.pth": NETWORK, "backbone.pth": BACKBONE}
+#: The URL the block names for each file, all on one host.
+URLS = {name: f"https://downloads.example.org/files/{number}" for number, name in enumerate(URL_FILES, 1)}
+#: Where that host sends each file: a URL signed on another host.
+SIGNED = "https://storage.example.net/signed"
+URL_STAMPS = {f".{name}.digest": f"sha256 {hashlib.sha256(data).hexdigest()}\n" for name, data in URL_FILES.items()}
+#: An address public hosts resolve to, which the egress policy lets through.
+PUBLIC = "18.244.28.8"
+
+
+@pytest.fixture()
+def shipped_by_url(tmp_path):
+    """A folder holding ``packages/`` as Curio ships it, with a torch model
+    whose fetch names a URL for each file."""
+    folder = tmp_path / "shipped" / "packages" / URL_DIR
+    folder.mkdir(parents=True)
+    (folder / "manifest.json").write_text(json.dumps({
+        "id": URL_PACKAGE, "version": "1.0.0", "name": "Sidewalk finder", "kind": "model",
+        "model": {
+            "type": "sidewalk-segmentation", "runtime": "torch", "entry": URL_ENTRY, "license": "The authors' terms",
+            "sizeBytes": len(NETWORK) + len(BACKBONE),
+            "fetch": {"files": [
+                {"path": name, "url": URLS[name], "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                for name, data in URL_FILES.items()
+            ]},
+        },
+    }), encoding="utf-8")
+    return tmp_path / "shipped"
+
+
+class _FileHost(urllib.request.BaseHandler):
+    """The network the script's own opener (``opener_for``) reaches in a
+    test, ordered before urllib's handlers, so no request reaches a socket.
+
+    Each URL the block names answers with a redirect, *redirects* in all,
+    through ``<url>/hop<n>``, to a URL signed on another host, which sends
+    the file *bodies* holds, with its ``Content-Length`` unless *lengths*
+    names None for it; or each such URL answers *status*. Keeps each
+    request."""
+
+    handler_order = 50
+
+    def __init__(self, bodies, *, lengths=None, redirects=1, status=None):
+        self.bodies = dict(bodies)
+        self.lengths = dict(lengths or {})
+        self.redirects = redirects
+        self.status = status
+        self.requests = []
+
+    @staticmethod
+    def _answer(url: str, code: int, reason: str, body: bytes, headers: dict):
+        message = email.message.Message()
+        for name, value in headers.items():
+            message[name] = value
+        response = urllib.response.addinfourl(io.BytesIO(body), message, url, code)
+        response.msg = reason
+        return response
+
+    def https_open(self, request):
+        self.requests.append(request)
+        url = request.full_url
+        named = {address: name for name, address in URLS.items()}
+        base, _, hop = url.rpartition("/hop")
+        if url in named and self.status is not None:
+            return self._answer(url, self.status, "Refused", b"refused", {"Content-Length": "7"})
+        if url in named or (base in named and hop.isdigit()):
+            number = 1 if url in named else int(hop) + 1
+            first = url if url in named else base
+            location = f"{first}/hop{number}" if number < self.redirects else f"{SIGNED}/{named[first]}"
+            return self._answer(url, 302, "Found", b"", {"Location": location})
+        name = url.rpartition("/")[2]
+        body = self.bodies[name]
+        length = self.lengths.get(name, len(body))
+        return self._answer(url, 200, "OK", body, {} if length is None else {"Content-Length": str(length)})
+
+
+def _public(_host: str) -> list[str]:
+    return [PUBLIC]
+
+
+def _run_by_url(shipped, *argv, network, resolver=_public, environ=None):
+    """``(exit code, stdout, stderr)`` of the script run on *argv*, the URL
+    form's package first, with its own opener reaching *network*, each host
+    looked up by *resolver*, and HF_TOKEN set unless *environ* says
+    otherwise."""
+    script = _script()
+    out, err = io.StringIO(), io.StringIO()
+    code = script.main(
+        [URL_PACKAGE, *argv], opener=script.opener_for(TOKEN, network, resolver=resolver),
+        environ={"HF_TOKEN": TOKEN} if environ is None else environ,
+        shipped_root=shipped, out=out, err=err,
+    )
+    return code, out.getvalue(), err.getvalue()
+
+
+def _url_entry(shipped) -> Path:
+    return shipped / "packages" / URL_DIR / URL_ENTRY
+
+
+def test_a_file_a_url_names_is_fetched_through_its_hosts_redirect_and_placed_with_no_token(shipped_by_url):
+    """With HF_TOKEN set: no request carries it, as a header or as one urllib
+    keeps from a redirect. Each file is checked, placed for every account
+    and stamped as a Hugging Face file is."""
+    network = _FileHost(URL_FILES)
+
+    code, out, err = _run_by_url(shipped_by_url, network=network)
+
+    assert (code, err) == (0, "")
+    entry = _url_entry(shipped_by_url)
+    assert {name: (entry / name).read_bytes() for name in URL_FILES} == URL_FILES
+    assert [_mode(entry / name) for name in URL_FILES] == [0o644, 0o644]
+    assert sorted(path.name for path in entry.iterdir()) == sorted([*URL_FILES, *URL_STAMPS])
+    assert {name: (entry / name).read_text(encoding="utf-8") for name in URL_STAMPS} == URL_STAMPS
+    assert [request.full_url for request in network.requests] == [
+        URLS["network.pth"], f"{SIGNED}/network.pth", URLS["backbone.pth"], f"{SIGNED}/backbone.pth",
+    ]
+    for request in network.requests:
+        assert request.get_header("Authorization") is None
+        assert "Authorization" not in request.headers and "Authorization" not in request.unredirected_hdrs
+    assert f"{URL_DIR}: 2 files from downloads.example.org, into " in out, out
+    assert "Done: 2 fetched, 0 already here." in out and TOKEN not in out + err
+
+
+def test_the_token_goes_with_a_request_to_hugging_faces_own_origin_alone():
+    """Decided by each request's URL, whatever the block's form."""
+    script = _script()
+    hugging_face = f"https://huggingface.co/{REPOSITORY}/resolve/{REVISION}/config.json"
+
+    assert script._request(hugging_face, TOKEN).unredirected_hdrs == {"Authorization": f"Bearer {TOKEN}"}
+    for url in (
+        URLS["network.pth"], f"http://huggingface.co/{REPOSITORY}/resolve/{REVISION}/config.json",
+        "https://huggingface.co.example.org/x", "https://cdn-lfs.hf.co/x",
+    ):
+        request = script._request(url, TOKEN)
+        assert request.get_header("Authorization") is None and request.unredirected_hdrs == {}, url
+
+
+def test_into_writes_the_folder_of_the_blocks_key(shipped_by_url, tmp_path):
+    """``<dir>/<package id>@<major>/<key>/<entry>``, the key being the SHA-1
+    of a line per file, in the order of their names, of its name, size and
+    sha256, where the backend looks with ``--model-weights-dir <dir>``."""
+    from utk_curio.backend.app.packages.domain.model_fetch import fetched_root
+
+    into = tmp_path / "model-weights"
+
+    code, _out, err = _run_by_url(shipped_by_url, "--into", str(into), network=_FileHost(URL_FILES))
+
+    assert (code, err) == (0, "")
+    lines = "".join(
+        f"{name}\t{len(data)}\t{hashlib.sha256(data).hexdigest()}\n" for name, data in sorted(URL_FILES.items())
+    )
+    key = hashlib.sha1(lines.encode("utf-8"), usedforsecurity=False).hexdigest()
+    root = fetched_root(into.resolve(), URL_PACKAGE, 1, key)
+    assert {name: (root / URL_ENTRY / name).read_bytes() for name in URL_FILES} == URL_FILES
+    assert [path.name for path in (into.resolve() / URL_DIR).iterdir()] == [key]
+    assert not (shipped_by_url / "packages" / URL_DIR / "models").exists()
+
+
+@pytest.mark.parametrize("address", ["10.0.0.7", "169.254.169.254", "::1"])
+def test_a_hop_whose_host_resolves_to_an_address_that_is_not_public_is_never_asked(shipped_by_url, address):
+    """The URL the block names redirects to a host that resolves to
+    *address*: the egress policy refuses it before it is asked, in words
+    that name the host, never the address. Nothing is placed."""
+    network = _FileHost(URL_FILES)
+
+    code, _out, err = _run_by_url(
+        shipped_by_url, network=network,
+        resolver=lambda host: [address] if host == "storage.example.net" else [PUBLIC],
+    )
+
+    assert code == 1
+    assert err.startswith(
+        "Could not download network.pth from downloads.example.org: host 'storage.example.net' resolves to a "
+        "non-public address"
+    ), err
+    assert address not in err, err
+    assert [request.full_url for request in network.requests] == [URLS["network.pth"]]
+    assert list(_url_entry(shipped_by_url).iterdir()) == []
+
+
+def test_a_sixth_redirect_is_refused_and_five_are_followed(shipped_by_url):
+    network = _FileHost(URL_FILES, redirects=6)
+
+    code, _out, err = _run_by_url(shipped_by_url, network=network)
+
+    assert code == 1 and err.startswith(
+        "Could not download network.pth from downloads.example.org: more than 5 redirects."), err
+    assert len(network.requests) == 6 and f"{SIGNED}/network.pth" not in [r.full_url for r in network.requests]
+    code, _out, err = _run_by_url(shipped_by_url, network=_FileHost(URL_FILES, redirects=5))
+    assert (code, err) == (0, "")
+
+
+def test_a_longer_file_is_refused_before_its_body_when_it_says_so_and_at_its_size_when_not(shipped_by_url):
+    """Each file of the block is bounded by the size the block names."""
+    longer = {**URL_FILES, "network.pth": NETWORK + b"x"}
+    entry = _url_entry(shipped_by_url)
+
+    code, _out, err = _run_by_url(shipped_by_url, network=_FileHost(longer))
+
+    assert code == 1 and err.startswith(
+        f"network.pth: downloads.example.org declares {len(NETWORK) + 1:,} bytes, more than the {len(NETWORK):,} "
+        "the manifest names, so it was not placed."
+    ), err
+    assert list(entry.iterdir()) == []
+
+    code, _out, err = _run_by_url(shipped_by_url, network=_FileHost(longer, lengths={"network.pth": None}))
+
+    assert code == 1 and err.startswith(
+        f"network.pth: downloads.example.org sent more than the {len(NETWORK):,} bytes the manifest names, "
+        "so it was not placed."
+    ), err
+    assert list(entry.iterdir()) == []
+
+
+def test_a_shorter_file_and_other_bytes_are_refused_naming_the_host(shipped_by_url):
+    """By its size first, then its digest: nothing is placed."""
+    entry = _url_entry(shipped_by_url)
+
+    code, _out, err = _run_by_url(shipped_by_url, network=_FileHost({**URL_FILES, "network.pth": NETWORK[:-1]}))
+
+    assert code == 1 and err.startswith(
+        f"network.pth: downloads.example.org sent {len(NETWORK) - 1:,} bytes, not the {len(NETWORK):,} the "
+        "manifest names, so it was not placed."
+    ), err
+    assert list(entry.iterdir()) == []
+
+    other = bytes(len(NETWORK))
+    code, _out, err = _run_by_url(shipped_by_url, network=_FileHost({**URL_FILES, "network.pth": other}))
+
+    assert code == 1 and err.startswith(
+        f"network.pth: downloads.example.org sent {_script().size_text(len(other))} whose sha256 is "
+        f"{hashlib.sha256(other).hexdigest()}, not the {hashlib.sha256(NETWORK).hexdigest()} the manifest names, "
+        "so it was not placed."
+    ), err
+    assert list(entry.iterdir()) == []
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+@pytest.mark.parametrize("environ", [{"HF_TOKEN": TOKEN}, {}], ids=["a token", "no token"])
+def test_a_refusal_of_the_host_names_it_and_its_status_and_never_hugging_face_or_a_token(
+    shipped_by_url, status, environ,
+):
+    code, out, err = _run_by_url(shipped_by_url, network=_FileHost(URL_FILES, status=status), environ=environ)
+
+    assert code == 1
+    assert err.startswith(f"downloads.example.org answered HTTP {status} for network.pth."), err
+    assert "HF_TOKEN" not in err and "Hugging Face" not in err and TOKEN not in out + err, err
+    assert not (_url_entry(shipped_by_url) / "network.pth").exists()

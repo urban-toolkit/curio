@@ -331,7 +331,7 @@
       "id": "vis-simple",
       "inputPorts": [
         {
-          "cardinality": "1",
+          "cardinality": "[1,n]",
           "types": [
             "DATAFRAME",
             "GEODATAFRAME",

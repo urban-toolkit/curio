@@ -26,6 +26,7 @@ export function isModelPackage(
 export const MODEL_RUNTIME_LABEL: Record<ModelBlockPayload["runtime"], string> = {
   onnx: "ONNX",
   transformers: "Transformers",
+  torch: "PyTorch",
 };
 
 /** A model's type in words, as the Model Catalog shows it: the manifest's

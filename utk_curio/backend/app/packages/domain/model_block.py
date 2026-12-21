@@ -12,12 +12,15 @@ own ``license`` is its code's; the block's ``license`` is the weights':
   thing each prompt names found); any other name is read alike. Nothing here
   keys on a type: the code that runs a model says what it needs of the
   fields below, as the Segmentation package does;
-- ``runtime``: ``onnx`` (one ``.onnx`` file, with any external data beside it)
-  or ``transformers`` (a checkpoint folder ``from_pretrained`` reads). A
-  template that names no ``source`` opens with Curio's cell, an onnxruntime
-  session on the ``.onnx`` file (``default_cells.py``), so a template of a
-  model on another runtime names its source (``manifest.py``);
-- ``entry``: the ``.onnx`` file, or the checkpoint folder, under ``models/``;
+- ``runtime``: ``onnx`` (one ``.onnx`` file, with any external data beside it),
+  ``transformers`` (a checkpoint folder ``from_pretrained`` reads) or
+  ``torch`` (a folder of PyTorch weights the package's own code loads, which
+  its ``fetch`` names). A template that names no ``source`` opens with
+  Curio's cell, an onnxruntime session on the ``.onnx`` file
+  (``default_cells.py``), so a template of a model on another runtime names
+  its source (``manifest.py``);
+- ``entry``: the ``.onnx`` file, or the checkpoint folder or the folder of
+  weights, under ``models/``;
 - ``input``: an image model's input, ``width`` x ``height`` in ``NCHW`` or
   ``NHWC``, as ``uint8`` pixels or as ``float32`` scaled by ``scale`` and then
   normalized by ``mean`` and ``std``; a model that reads no image has none;
@@ -25,8 +28,10 @@ own ``license`` is its code's; the block's ``license`` is the weights':
   leave them to its ``config.json``), or a model's text prompts; a model with
   no classes has none;
 - ``fetch``: where the weights come from when the package ships without them
-  (``model_fetch.py``): files on Hugging Face at a pinned commit, which its
-  operator downloads into the entry folder;
+  (``model_fetch.py``): files on Hugging Face at a pinned commit, or files
+  each at an https URL of its own with its size, which Curio downloads into
+  the entry folder the first time a node runs the model. A ``torch`` model
+  names its weights there;
 - ``sizeBytes``, ``discoverySource`` (where a downloaded model came from), and
   the weights' ``license``, ``licenseFile``, ``publisher`` and ``homepage``.
 
@@ -46,6 +51,7 @@ from utk_curio.backend.app.packages.domain.model_fetch import (
     ModelFetch,
     ModelFetchError,
     check_fetched_entry,
+    check_fetched_size,
     fetch_dict,
     parse_fetch,
 )
@@ -53,7 +59,9 @@ from utk_curio.backend.app.packages.domain.model_fetch import (
 #: The kinds of package: a node package, or a model package with its weights.
 KINDS = ("node", "model")
 
-RUNTIMES = ("onnx", "transformers")
+RUNTIMES = ("onnx", "transformers", "torch")
+#: The runtimes whose weights no package ships: its ``fetch`` names them.
+FETCHED_ONLY_RUNTIMES = ("torch",)
 #: The runtime of the cell Curio writes for a template with no ``source``,
 #: an onnxruntime session on the model's ``.onnx`` file
 #: (``default_cells.run_skeleton``): a template of a model on any other
@@ -228,20 +236,26 @@ def parse_model_block(raw: object) -> ModelBlock:
         type=model_type, runtime=runtime, entry=entry, license=license_text.strip(), input=model_input,
         labels=labels, size_bytes=size, discovery_source=_discovery_source(raw.get("discoverySource")),
         license_file=license_file, publisher=publisher.strip(), homepage=homepage,
-        fetch=_fetch(raw.get("fetch"), entry, runtime),
+        fetch=_fetch(raw.get("fetch"), entry, runtime, size),
     )
 
 
-def _fetch(raw: object, entry: str, runtime: str) -> ModelFetch | None:
+def _fetch(raw: object, entry: str, runtime: str, size_bytes: int) -> ModelFetch | None:
     """The block's ``fetch`` (``model_fetch.py``), whose files land in the
-    entry folder, or None for weights the package ships."""
+    entry folder, or None for weights the package ships, which a model of
+    :data:`FETCHED_ONLY_RUNTIMES` never does. A URL form's files add up to
+    *size_bytes*, the block's ``sizeBytes``."""
     if raw is None:
+        if runtime in FETCHED_ONLY_RUNTIMES:
+            raise ModelBlockError(f"fetch: a {runtime} model's weights are the files its fetch names, and it has none")
         return None
     try:
         check_fetched_entry(entry, runtime)
-        return parse_fetch(raw)
+        fetch = parse_fetch(raw)
+        check_fetched_size(fetch, size_bytes)
     except ModelFetchError as exc:
         raise ModelBlockError(f"fetch: {exc}") from exc
+    return fetch
 
 
 def model_block_dict(block: ModelBlock) -> dict[str, Any]:

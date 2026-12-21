@@ -676,6 +676,10 @@ class TestThePreambleVocabulary:
         assert counts["JS Computation"] == "any number"
         assert counts["Vega-Lite"] == "any number"
         assert counts["Autark"] == "any number"
+        # Simple View shows several inputs as a Data Pool does, a tab each
+        # (komar41's #1329, case 7).
+        assert counts["Data Pool"] == "any number"
+        assert counts["Simple View"] == "any number"
         assert counts["Data Summary"] == "1"
         assert counts["Spatial Join"] == "2"
         assert "Merge Flow" not in counts

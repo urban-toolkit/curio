@@ -21,6 +21,7 @@ import {
   fetchedModelPackage,
   importedModelPackage,
   rasterizationPackage,
+  torchModelPackage,
 } from "../_support/modelPackages";
 
 const mockApi = {
@@ -351,6 +352,46 @@ describe("a concept segmentation model whose weights its fetch names", () => {
     expect(facts(fetched).Weights).toBe(ON_FIRST_USE);
     expect(facts(fetchedModelPackage({ model: { ...fetched.model, downloadsOnFirstUse: false } })).Weights).toBeUndefined();
     expect(facts(deepUmbraPackage()).Weights).toBe(ON_FIRST_USE);
+  });
+});
+
+describe("a PyTorch model whose fetch names the URL of each file", () => {
+  beforeEach(() => {
+    mockApi.catalog.mockResolvedValue({
+      packages: [ddrnetPackage(), deepUmbraPackage(), torchModelPackage()],
+      families: [],
+      catalogCollisions: [],
+    });
+  });
+
+  test("its card says PyTorch, the rail lists PyTorch after the other runtimes, and narrows the grid to it", async () => {
+    renderPage();
+    const sidewalks = await gridCard("model.test.sidewalks@1");
+    expect(sidewalks).toHaveTextContent("PyTorch");
+    expect(sidewalks).toHaveTextContent("Sidewalk segmentation");
+    expect(railRow(/PyTorch/)).toHaveTextContent("1");
+    const rail = screen.getByRole("complementary", { name: "Filter models" });
+    const rows = within(rail).getAllByRole("button").map((button) => button.textContent ?? "");
+    const at = (label: string) => rows.findIndex((text) => text.includes(label));
+    expect(at("ONNX")).toBeGreaterThan(-1);
+    expect(at("ONNX")).toBeLessThan(at("Transformers"));
+    expect(at("Transformers")).toBeLessThan(at("PyTorch"));
+    fireEvent.click(railRow(/PyTorch/));
+    await waitFor(() => expect(card("model.curio.ddrnet23-slim@1")).toBeNull());
+    expect(card("model.scout.deep-umbra@1")).toBeNull();
+    expect(card("imported.xabc123def456@1")).toBeNull();
+    expect(card("model.test.sidewalks@1")).not.toBeNull();
+  });
+
+  test("its details name its runtime and say its weights download on first use", async () => {
+    renderPage();
+    const sidewalks = await gridCard("model.test.sidewalks@1");
+    fireEvent.click(within(sidewalks).getByRole("button", { name: "View details" }));
+    const modal = await screen.findByRole("dialog", { name: "Model details" });
+    const row = (label: string) => within(modal).getByText(label, { selector: "dt" }).nextElementSibling as HTMLElement;
+    expect(row("Type")).toHaveTextContent("Sidewalk segmentation");
+    expect(row("Runtime")).toHaveTextContent("PyTorch");
+    expect(row("Weights")).toHaveTextContent("Downloads on first use");
   });
 });
 
