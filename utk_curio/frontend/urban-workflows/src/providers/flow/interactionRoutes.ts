@@ -10,10 +10,13 @@
  * there (adapters/node/autkGrammarBehavior). An edge saved before views had
  * dots joins two nodes' own handles, and carries what it always did.
  *
- * A selection goes on along a chain of nodes that show the selections they
+ * A selection goes on along a chain of nodes that use the selections they
  * receive and are no Data Pools (`chainedDeliveries`): what one such node
  * receives over a route goes on over its routes, still the selection of the
- * node it was made in.
+ * node it was made in. The nodes a route straight from that node reaches
+ * are its first hop, and the others are along the chain: a report replaces
+ * what the first hop held, and along the chain only its own node's earlier
+ * selection (providers/flow/useInteractions).
  */
 import { interactionHandleView, isInteractionEdge, type EdgeLike } from '../../contracts/interactionEdges';
 import { selectsOfView } from '../../utils/autkSelects';
@@ -114,6 +117,12 @@ export function deliveriesOver(sender: string, details: unknown, routes: readonl
  * never goes straight back over the edge it came by, nor into *sender*, and a
  * node gets each delivery once, to the whole node or to each of its views, so
  * a cycle ends.
+ *
+ * *firstHop*, when given, gets every node a route straight out of *sender*
+ * gives a delivery to, each pool the selection reaches among them: the first
+ * hop. A node the selection reaches only along the chain is not added, nor
+ * one whose route out of *sender* carries nothing, as a view's route does
+ * while that view holds no select.
  */
 export function chainedDeliveries(
   sender: string,
@@ -121,6 +130,7 @@ export function chainedDeliveries(
   routes: Iterable<InteractionRoute>,
   isPool: (node: string) => boolean,
   passesOn: (node: string) => boolean,
+  firstHop?: Set<string>,
 ): Map<string, IInteraction[]> {
   const given = new Map<string, IInteraction[]>();
   if (isPool(sender)) return given;
@@ -150,6 +160,7 @@ export function chainedDeliveries(
   for (const route of outOf.get(sender) ?? []) {
     for (const delivery of deliveriesOver(sender, details, [route])) {
       give(route.to, delivery);
+      firstHop?.add(route.to);
       if (route.to !== sender && !isPool(route.to)) step(route, delivery);
     }
   }

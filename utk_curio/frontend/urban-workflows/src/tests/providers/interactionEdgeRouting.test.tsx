@@ -10,6 +10,11 @@
  * interaction edge, by design: a Data Pool echoes the rows a selection flags
  * to every node it feeds on data edges, and a selection tag reads any view.
  *
+ * A view lights the latest selection that reaches it, the last one it holds.
+ * A report replaces what the nodes linked straight to its node held, as on
+ * main; further along a chain it replaces only its own node's earlier
+ * selection there, so one that picks nothing leaves the rest.
+ *
  * A selection follows its edges as they change: removing an interaction edge,
  * or the node at one end, takes back what it delivered, a Data Pool's echo
  * included, and a new edge delivers the selection already made. An edge that
@@ -27,7 +32,7 @@ import path from 'path';
 import React, { useCallback } from 'react';
 import { render, act, waitFor } from '@testing-library/react';
 import { Position, ReactFlow, ReactFlowProvider, useReactFlow } from 'reactflow';
-import type { Connection, Node, NodeChange, ReactFlowInstance } from 'reactflow';
+import type { Connection, Edge, Node, NodeChange, ReactFlowInstance } from 'reactflow';
 import { faCircle } from '@fortawesome/free-solid-svg-icons';
 
 // jsdom polyfills ReactFlow needs.
@@ -86,7 +91,8 @@ jest.mock('vega', () => ({}), { virtual: true });
 jest.mock('vega-lite', () => ({}), { virtual: true });
 
 import FlowProvider, { useFlowContext } from '../../providers/FlowProvider';
-import type { IPropagation } from '../../providers/flow/flowTypes';
+import type { IInteraction, IPropagation } from '../../providers/flow/flowTypes';
+import { chainedDeliveries, interactionRoutes, sameDelivery } from '../../providers/flow/interactionRoutes';
 import { CURIO_UNIVERSAL_NODE_TYPE, NodeType, VisInteractionType } from '../../constants';
 import { registerNode } from '../../registry/nodeRegistry';
 import type {
@@ -969,5 +975,352 @@ describe('routing per view', () => {
       { nodeId: 'A', details: pick([1]), priority: 1, toView: 'city' },
       { nodeId: 'A', details: pick([1]), priority: 1, toView: 'heights' },
     ]);
+  });
+});
+
+/** A Vega-Lite chart's select reported empty, as every compile of a chart but a relabel reports it (hook/useVega.ts:1131-1140). */
+const emptied = () => ({
+  pick: { type: VisInteractionType.UNDETERMINED, data: [], source: NodeType.VIS_VEGA },
+});
+
+/** The selection *details* made in the node *nodeId*, as a node linked to it on its own dot holds it. */
+const delivered = (nodeId: string, details: Record<string, unknown>) => ({ nodeId, details, priority: 1 });
+
+/** Each node *held* names holds exactly the selections it names, in that order. */
+function expectHeld(held: Record<string, unknown[]>) {
+  expect(Object.fromEntries(Object.keys(held).map((id) => [id, heldBy(id)]))).toEqual(held);
+}
+
+/** The charts *ids* draw for the first time, in that order: each reports its select empty. */
+async function drawFirst(...ids: string[]) {
+  for (const id of ids) await select(id, emptied());
+}
+
+/** The interaction edge between *a* and *b* deleted, as the Delete key deletes it. */
+async function unlink(a: string, b: string) {
+  const link = api.edges.find((e) => (e.source === a && e.target === b) || (e.source === b && e.target === a))!.id;
+  await act(async () => {
+    canvas.deleteElements({ edges: [{ id: link }] });
+  });
+  await flush();
+}
+
+/**
+ * Issue #1329, case 4: a view lights the latest selection that reaches it,
+ * the last one it holds. A report replaces what the nodes linked straight to
+ * its node held, as on main. Further along a chain it replaces only its own
+ * node's earlier selection there, and one that picks nothing, a cleared
+ * selection or a chart that draws again, leaves the rest. When the edges
+ * change, a node whose reach changed holds every selection that picks
+ * something and reaches it, the newest last, so it falls back to an older
+ * one that still reaches it.
+ */
+describe('a view lights the latest selection that reaches it', () => {
+  test("a chart drawn again two links from a pick leaves the pick there: U keeps M's pick when L, linked to M, draws again", async () => {
+    await renderFlow();
+    await addNodes(makeNode('U', VEGA), makeNode('M', VEGA), makeNode('L', VEGA));
+    await draw('U', 'M', 'interaction');
+    await draw('M', 'L', 'interaction');
+    expectDrawn([['U', 'M', 'interaction'], ['M', 'L', 'interaction']]);
+    await drawFirst('U', 'M', 'L');
+    expectHeld({ U: [delivered('M', emptied())], M: [delivered('L', emptied())], L: [delivered('M', emptied())] });
+
+    await select('M', pick([2]));
+    expectHeld({ U: [delivered('M', pick([2]))], M: [delivered('L', emptied())], L: [delivered('M', pick([2]))] });
+
+    // L draws again, and reports its select empty. Before, that went on from M to U.
+    await select('L', emptied());
+    expectHeld({ U: [delivered('M', pick([2]))], M: [delivered('L', emptied())], L: [delivered('M', pick([2]))] });
+  });
+
+  test("a new chart's first draw leaves the pick of the chart beyond its neighbour: A keeps B's pick when X, linked to B, draws", async () => {
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('B', VEGA));
+    await draw('A', 'B', 'interaction');
+    await drawFirst('A', 'B');
+    expectHeld({ A: [delivered('B', emptied())], B: [delivered('A', emptied())] });
+    await select('A', pick([1]));
+    expectHeld({ A: [delivered('B', emptied())], B: [delivered('A', pick([1]))] });
+    await select('B', pick([2]));
+    expectHeld({ A: [delivered('B', pick([2]))], B: [delivered('A', pick([1]))] });
+
+    await addNodes(makeNode('X', VEGA));
+    await draw('X', 'B', 'interaction');
+    expectDrawn([['A', 'B', 'interaction'], ['X', 'B', 'interaction']]);
+    expectHeld({
+      A: [delivered('B', pick([2]))],
+      B: [delivered('A', pick([1]))],
+      X: [delivered('A', pick([1])), delivered('B', pick([2]))],
+    });
+
+    // X's first draw reports its select empty. Before, that went on from B to A.
+    await select('X', emptied());
+    expectHeld({
+      A: [delivered('B', pick([2]))],
+      B: [delivered('X', emptied())],
+      X: [delivered('A', pick([1])), delivered('B', pick([2]))],
+    });
+  });
+
+  test("deleting an edge of a chain leaves a view the older pick that still reaches it: B lights A's pick once B-C goes", async () => {
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('B', VEGA), makeNode('C', VEGA), makeNode('D', VEGA));
+    await draw('A', 'B', 'interaction');
+    await draw('B', 'C', 'interaction');
+    await draw('C', 'D', 'interaction');
+    await select('A', pick([1]));
+    expectHeld({ A: [], B: [delivered('A', pick([1]))], C: [delivered('A', pick([1]))], D: [delivered('A', pick([1]))] });
+    await select('D', pick([4]));
+    // Two links from D, B keeps A's pick, and D's comes last.
+    expectHeld({
+      A: [delivered('D', pick([4]))],
+      B: [delivered('A', pick([1])), delivered('D', pick([4]))],
+      C: [delivered('D', pick([4]))],
+      D: [delivered('A', pick([1]))],
+    });
+
+    await unlink('B', 'C');
+    expectDrawn([['A', 'B', 'interaction'], ['C', 'D', 'interaction']]);
+    expectHeld({ A: [], B: [delivered('A', pick([1]))], C: [delivered('D', pick([4]))], D: [] });
+  });
+
+  test("a chart linked after two picks lights the newer one, whichever chart drew first: X lights B's pick", async () => {
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('B', VEGA));
+    await draw('A', 'B', 'interaction');
+    // B draws first.
+    await drawFirst('B', 'A');
+    expectHeld({ A: [delivered('B', emptied())], B: [delivered('A', emptied())] });
+    await select('A', pick([1]));
+    expectHeld({ A: [delivered('B', emptied())], B: [delivered('A', pick([1]))] });
+    await select('B', pick([2]));
+    expectHeld({ A: [delivered('B', pick([2]))], B: [delivered('A', pick([1]))] });
+    await addNodes(makeNode('X', VEGA));
+    await drawFirst('X');
+    expectHeld({ A: [delivered('B', pick([2]))], B: [delivered('A', pick([1]))], X: [] });
+
+    await draw('X', 'B', 'interaction');
+    expectDrawn([['A', 'B', 'interaction'], ['X', 'B', 'interaction']]);
+    // Every pick that reaches X, the newest last.
+    expectHeld({
+      A: [delivered('B', pick([2]))],
+      B: [delivered('A', pick([1]))],
+      X: [delivered('A', pick([1])), delivered('B', pick([2]))],
+    });
+  });
+
+  test("linking two linked pairs leaves each view the newest pick that reaches it: C keeps D's pick when B is linked to C", async () => {
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('B', VEGA), makeNode('C', VEGA), makeNode('D', VEGA));
+    await draw('A', 'B', 'interaction');
+    await draw('C', 'D', 'interaction');
+    await select('A', pick([1]));
+    expectHeld({ A: [], B: [delivered('A', pick([1]))], C: [], D: [] });
+    await select('D', pick([4]));
+    expectHeld({ A: [], B: [delivered('A', pick([1]))], C: [delivered('D', pick([4]))], D: [] });
+
+    await draw('B', 'C', 'interaction');
+    expectDrawn([['A', 'B', 'interaction'], ['C', 'D', 'interaction'], ['B', 'C', 'interaction']]);
+    expectHeld({
+      A: [delivered('D', pick([4]))],
+      B: [delivered('A', pick([1])), delivered('D', pick([4]))],
+      C: [delivered('A', pick([1])), delivered('D', pick([4]))],
+      D: [delivered('A', pick([1]))],
+    });
+  });
+
+  // On main, B was left dark.
+  test("deleting the edge to the chart that picked last lights the older pick that still reaches the view between them: B lights A's", async () => {
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('B', VEGA), makeNode('C', VEGA));
+    await draw('A', 'B', 'interaction');
+    await draw('B', 'C', 'interaction');
+    await select('A', pick([1]));
+    expectHeld({ A: [], B: [delivered('A', pick([1]))], C: [delivered('A', pick([1]))] });
+    await select('C', pick([3]));
+    expectHeld({ A: [delivered('C', pick([3]))], B: [delivered('C', pick([3]))], C: [delivered('A', pick([1]))] });
+
+    await unlink('B', 'C');
+    expectDrawn([['A', 'B', 'interaction']]);
+    expectHeld({ A: [], B: [delivered('A', pick([1]))], C: [] });
+  });
+});
+
+/**
+ * A seeded sweep: random dataflows of three to six nodes (Vega-Lite charts,
+ * Autark nodes of two views, Data Pools and Simple Views), each put through
+ * ten to fifteen random steps: a pick, a report that picks nothing, an edge
+ * drawn on a node's own dot or a view's, an edge deleted, a node deleted.
+ * After every step:
+ * (a) every selection a node holds is one its sender's latest selection
+ *     gives it over the routes as they are;
+ * (b) after a report, a node the selection reaches only past the first hop
+ *     changed only in the reporter's own selections;
+ * (c) after an edge change, a node that is no pool and whose reach changed
+ *     holds exactly the selections that pick something and reach it, the
+ *     newest last.
+ */
+describe('a seeded sweep of random dataflows', () => {
+  /** mulberry32: numbers in [0, 1), the same ones for the same seed. */
+  const mulberry32 = (seed: number) => {
+    let state = seed | 0;
+    return () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+  /** The kinds of node a dataflow is made of, a chart twice as often. */
+  const KINDS = [VEGA, VEGA, AUTARK, POOL, SIMPLE];
+  /** The two views of each Autark node, by their dots. */
+  const VIEWS = ['u', 'v'];
+  /** A seed for each dataflow. */
+  const SEEDS = Array.from({ length: 30 }, (_, index) => 1329 + index);
+
+  /** What a node of *nodeType* reports: a pick when *picks*, else its selects
+   * empty. An Autark node sends every view's select under the view's key, the
+   * one made now at priority 1 (utils/autkSelects). */
+  const reportOf = (nodeType: string, rand: () => number, picks: boolean): Record<string, unknown> => {
+    const row = Math.floor(rand() * 5);
+    if (nodeType === AUTARK) {
+      const made = VIEWS[Math.floor(rand() * VIEWS.length)];
+      const details: Record<string, unknown> = {};
+      for (const view of VIEWS) {
+        const priority = view === made ? 1 : 0;
+        const picked = picks && (view === made || rand() < 0.5);
+        details[`autk_selection@${view}`] = picked
+          ? autkPick([view === made ? row : Math.floor(rand() * 5)], priority)
+          : { ...autkPick([], priority), type: VisInteractionType.UNDETERMINED };
+      }
+      return details;
+    }
+    if (nodeType === SIMPLE) {
+      return picks
+        ? cardClick(row)
+        : { images_click: { type: VisInteractionType.UNDETERMINED, data: [], priority: 1, source: NodeType.VIS_SIMPLE } };
+    }
+    return picks ? pick([row]) : emptied();
+  };
+
+  /** Whether *delivery* holds a select that picks something. */
+  const picksSomething = (delivery: IInteraction) =>
+    Object.values(delivery.details ?? {}).some((detail) => isActiveSelect(detail as SelectDetail));
+
+  /** The selections *held*, each as `sameDelivery` tells two apart. */
+  const told = (held: unknown[]) =>
+    held.map((entry: any) => ({ nodeId: entry?.nodeId, toView: entry?.toView ?? null, details: entry?.details }));
+
+  test.each(SEEDS)('dataflow %i', async (seed) => {
+    const rand = mulberry32(seed);
+    const types = new Map<string, string>();
+    const count = 3 + Math.floor(rand() * 4);
+    for (let index = 0; index < count; index++) types.set(`n${index}`, KINDS[Math.floor(rand() * KINDS.length)]);
+    const isPool = (id: string) => types.get(id) === POOL;
+    const passesOn = (id: string) => types.get(id) !== SIMPLE;
+    // Each node's latest selection, in the order they were made, the newest
+    // last: a report the same as the node's last one keeps its place.
+    const latest = new Map<string, Record<string, unknown>>();
+    /** What the latest selections give each node over *edges*, the newest
+     * selection last; with *live*, only what picks something. */
+    const reachOver = (edges: readonly Edge[], live: boolean) => {
+      const routes = [...interactionRoutes(edges).values()];
+      const reach = new Map<string, IInteraction[]>();
+      for (const [sender, details] of latest) {
+        for (const [receiver, gives] of chainedDeliveries(sender, details, routes, isPool, passesOn)) {
+          const list = reach.get(receiver) ?? [];
+          for (const delivery of gives) {
+            if ((!live || picksSomething(delivery)) && !list.some((held) => sameDelivery(held, delivery))) list.push(delivery);
+          }
+          reach.set(receiver, list);
+        }
+      }
+      return reach;
+    };
+    /** (c), for an edge change from *edgesBefore*. */
+    const expectReachHeld = (edgesBefore: readonly Edge[]) => {
+      const now = reachOver(api.edges, true);
+      const then = reachOver(edgesBefore, true);
+      for (const node of api.nodes) {
+        if (isPool(node.id)) continue;
+        const reaches = now.get(node.id) ?? [];
+        const reached = then.get(node.id) ?? [];
+        const changed = reaches.some((delivery) => !reached.some((other) => sameDelivery(delivery, other)))
+          || reached.some((delivery) => !reaches.some((other) => sameDelivery(delivery, other)));
+        if (changed) expect(told(heldBy(node.id))).toEqual(told(reaches));
+      }
+    };
+
+    await renderFlow();
+    await addNodes(...[...types].map(([id, nodeType]) => makeNode(id, nodeType)));
+    const steps = 10 + Math.floor(rand() * 6);
+    for (let step = 0; step < steps; step++) {
+      const what = rand();
+      const ids = api.nodes.map((node) => node.id);
+      const senders = ids.filter((id) => !isPool(id));
+      if (what < 0.45 && senders.length > 0) {
+        // A pick, or a report that picks nothing.
+        const id = senders[Math.floor(rand() * senders.length)];
+        const details = reportOf(types.get(id)!, rand, what < 0.3);
+        const before = new Map(ids.map((node) => [node, heldBy(node)]));
+        if (JSON.stringify(latest.get(id)) !== JSON.stringify(details)) latest.delete(id);
+        latest.set(id, details);
+        await select(id, details);
+        // (b)
+        const firstHop = new Set<string>();
+        const routes = [...interactionRoutes(api.edges).values()];
+        const reached = chainedDeliveries(id, details, routes, isPool, passesOn, firstHop);
+        const others = (held: unknown[]) => told(held.filter((entry: any) => entry?.nodeId !== id));
+        for (const receiver of reached.keys()) {
+          if (!firstHop.has(receiver)) expect(others(heldBy(receiver))).toEqual(others(before.get(receiver) ?? []));
+        }
+      } else if (what < 0.8) {
+        // An edge drawn, on a node's own dot or a view's.
+        const source = ids[Math.floor(rand() * ids.length)];
+        const rest = ids.filter((id) => id !== source);
+        const target = rest[Math.floor(rand() * rest.length)];
+        const sourceView = types.get(source) === AUTARK && rand() < 0.5 ? VIEWS[Math.floor(rand() * VIEWS.length)] : null;
+        const targetView = types.get(target) === AUTARK && rand() < 0.5 ? VIEWS[Math.floor(rand() * VIEWS.length)] : null;
+        // The canvas refuses an edge between two Simple Views.
+        if (types.get(source) === SIMPLE && types.get(target) === SIMPLE) continue;
+        const edgesBefore = api.edges;
+        await act(async () => {
+          api.onConnect({
+            source,
+            target,
+            sourceHandle: sourceView === null ? 'in/out' : `in/out@${sourceView}`,
+            targetHandle: targetView === null ? 'in/out' : `in/out@${targetView}`,
+          } as Connection);
+        });
+        await flush();
+        expectReachHeld(edgesBefore);
+      } else if (what < 0.92) {
+        // An edge deleted.
+        if (api.edges.length === 0) continue;
+        const gone = api.edges[Math.floor(rand() * api.edges.length)].id;
+        const edgesBefore = api.edges;
+        await act(async () => {
+          canvas.deleteElements({ edges: [{ id: gone }] });
+        });
+        await flush();
+        expectReachHeld(edgesBefore);
+      } else {
+        // A node deleted, with its edges.
+        if (ids.length <= 2) continue;
+        const gone = ids[Math.floor(rand() * ids.length)];
+        const edgesBefore = api.edges;
+        await act(async () => {
+          canvas.deleteElements({ nodes: [{ id: gone }] });
+        });
+        await flush();
+        expectReachHeld(edgesBefore);
+      }
+      // (a)
+      const given = reachOver(api.edges, false);
+      for (const node of api.nodes) {
+        const stale = heldBy(node.id).filter((entry) => !(given.get(node.id) ?? []).some((delivery) => sameDelivery(delivery, entry)));
+        expect(told(stale)).toEqual([]);
+      }
+    }
   });
 });
