@@ -10,7 +10,7 @@ runtime journal, keeps or installs an output, and they run as the person who
 asked: their account, sign-in and saved keys, and the datasets their runs
 may read, in a session of its own (``common/kept_sessions.py``). The values
 are laid over a copy of the dataflow as it is now (``dataflow_docs.read``,
-``viewer._with_values``). The nodes a try names always run; their
+``viewer._with_values``). The code nodes a try names always run; their
 ancestors the values do not reach (``viewer._reached``) hand on the
 outputs the asker's canvas shows them (:func:`_shown`), and the rest run. A
 named view the server hands on, such as a chart, none of whose inputs a
@@ -573,8 +573,8 @@ def _kept(loop_ctx: dict, spec: dict, record: dict, named: list, checks: dict) -
 
 def _plan(asker, user_key: str, project_id: str, spec: dict, named: list, values: dict):
     """The try's plan (``run_engine.plan_run``) of *spec* with *values* laid
-    over it: the nodes *named*, which always run, whatever the canvas shows
-    of them, and their ancestors, less the ancestors the values do not
+    over it: the nodes *named*, the code nodes among them always run,
+    whatever the canvas shows of them, and their ancestors, less the ancestors the values do not
     reach, which hand on what the asker's canvas shows them; and the nodes
     the values reach (``viewer._reached``)."""
     from utk_curio.backend.app.execution.node_names import template_labels
@@ -637,7 +637,9 @@ def for_a_check(user_key: str, project_id: str, loop_ctx: dict, node_id: str, sp
     (:func:`_handed_to`); a code node whose code the check does not judge
     (*own_code* false), one an input of which shows no output, one no place
     is free for among the asker's agent jobs, or one the asker's saved keys
-    could not be read for. Raises on an error on the server."""
+    could not be read for; and the server's error words when the turn has no
+    asker or the agent jobs refuse the try otherwise than as full. Any other
+    error on the server raises."""
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.run_engine import plan_run
     from utk_curio.backend.app.execution.run_plan import node_role

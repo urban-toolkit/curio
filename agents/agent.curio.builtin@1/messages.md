@@ -2569,11 +2569,11 @@ the checks ran on the first of the {count} outputs this node made
 
 ## builders-check.busy
 
-not run: every place the person who asked has for Solves and tries in the background was taken, so Curio did not run the node before this check
+not run: no place for Solves and tries in the background was free for the person who asked, their own or one hosted guests share, so Curio did not run the node before this check
 
 ## builders-check.input-not-shown
 
-not run: {inputs} feeds this node and shows no output yet, and Curio runs no node above the one this check is about
+not run: a run on the server reads no output yet of what feeds this node ({inputs}), and Curio runs no node above the one this check is about
 
 ## builders-check.keys-unread
 

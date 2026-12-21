@@ -273,6 +273,17 @@ function controlsOf(tries: AgentReportTry[]): Control[] {
   return [...seen.values()];
 }
 
+/** *text* with each of its words kept whole on its line, so a line of the
+ * values tried breaks only at a space, never inside a word, at a hyphen of
+ * a date among them. */
+const WholeWords: React.FC<{ text: string }> = ({ text }) => (
+  <>
+    {String(text ?? "").split(/(\s+)/).map((part, at) =>
+      at % 2 ? part : part ? <span key={at} className={styles.word}>{part}</span> : null,
+    )}
+  </>
+);
+
 const ValuesTried: React.FC<{
   tries: AgentReportTry[];
   controls: Control[];
@@ -294,13 +305,13 @@ const ValuesTried: React.FC<{
           <thead>
             <tr>
               {controls.map((control) => (
-                <th key={`${control.nodeId}/${control.widget}`}>{control.label}</th>
+                <th key={`${control.nodeId}/${control.widget}`}><WholeWords text={control.label} /></th>
               ))}
               {[...nodes.entries()].map(([nodeId, title]) => (
-                <th key={nodeId}>{title}</th>
+                <th key={nodeId}><WholeWords text={title} /></th>
               ))}
               {checked ? <th>Checks</th> : null}
-              {noted ? <th>{notesTitle || "Notes"}</th> : null}
+              {noted ? <th><WholeWords text={notesTitle || "Notes"} /></th> : null}
             </tr>
           </thead>
           <tbody>
@@ -312,16 +323,20 @@ const ValuesTried: React.FC<{
                     const set = one.controls.find((c) => c.nodeId === control.nodeId && c.widget === control.widget);
                     const value = set ? set.value : control.now;
                     const now = sameValue(value, control.now) ? ", now" : "";
-                    return <td key={`${control.nodeId}/${control.widget}`}>{`${valueWords(value, control.units)}${now}`}</td>;
+                    return (
+                      <td key={`${control.nodeId}/${control.widget}`}>
+                        <WholeWords text={`${valueWords(value, control.units)}${now}`} />
+                      </td>
+                    );
                   })}
                   {[...nodes.keys()].map((nodeId) => {
                     const made = one.nodes.find((m) => m.nodeId === nodeId);
-                    return <td key={nodeId}>{made ? madeWords(made) : ""}</td>;
+                    return <td key={nodeId}><WholeWords text={made ? madeWords(made) : ""} /></td>;
                   })}
                   {checked ? (
                     <td className={checks ? (checks.failed ? styles.failed : styles.passed) : undefined}>{checks?.words ?? ""}</td>
                   ) : null}
-                  {noted ? <td>{one.note ?? ""}</td> : null}
+                  {noted ? <td><WholeWords text={one.note ?? ""} /></td> : null}
                 </tr>
               );
             })}

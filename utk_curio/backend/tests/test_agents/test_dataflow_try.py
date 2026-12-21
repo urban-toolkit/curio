@@ -1308,6 +1308,21 @@ def test_each_reason_the_check_is_told_names_no_step_for_it_to_take():
             assert step not in reason.lower(), (step, reason)
 
 
+def test_handed_code_is_the_nodes_code_when_its_text_or_its_json_is_the_same():
+    """Clause 3: code handed to the check is the node's code on the canvas
+    when its text is the same but for the spaces around it, or when it is
+    the same JSON, a spec handed as text or as an object; any other code is
+    not, so no run of the node stands for it."""
+    from utk_curio.backend.app.agents.application import builders_check
+
+    assert builders_check._same_code("  return input_0\n", "return input_0")
+    assert builders_check._same_code({"mark": "bar"}, '{"mark": "bar"}')
+    assert builders_check._same_code('{"mark":"bar"}', '{ "mark": "bar" }')
+    assert not builders_check._same_code({"mark": "line"}, '{"mark": "bar"}')
+    assert not builders_check._same_code("return input_1", "return input_0")
+    assert not builders_check._same_code({"mark": "bar"}, "")
+
+
 def test_the_checks_run_holds_first_rows_only_when_everyone_in_the_dataflow_may_see_them(
         client, people, sandbox, shown):
     """Clause 9 (B9): the check's reply is read by everyone in the dataflow.
