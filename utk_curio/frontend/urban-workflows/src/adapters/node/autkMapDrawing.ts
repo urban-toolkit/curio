@@ -30,14 +30,17 @@
  * reads a WebGPU canvas that a 2D canvas draws (`drawImage`) through a copy it
  * makes only while the page composites on the GPU, and draws it transparent
  * where the page composites in software, as headless Chrome on CI's GPU
- * runners does; `toBlob` and `toDataURL` copy the frame's own texture. An
- * agent's picture of a plot is drawn from the SVG autk-plot drew
- * (`plotPicture`).
+ * runners does; `toBlob` and `toDataURL` copy the frame's own texture. The
+ * legend autk-map shows over the map, an element of the page and not of the
+ * canvas, is read from the page's layout in that frame too and drawn into the
+ * picture as plain SVG where the tab shows it (utils/viewPictures
+ * `overlayOf`). An agent's picture of a plot is drawn from the SVG autk-plot
+ * drew (`plotPicture`).
  */
 import type { AutkMap } from '@urban-toolkit/autk-map';
 import {
-    drawFailed, drawsSomething, pictureWithinBounds, pngOf, scaledCopy, scaleWithin, svgPicture, type ImageLoader,
-    type ViewPicture,
+    drawFailed, drawsSomething, loadImage, overlayOf, PICTURE_WARNING, pictureWithinBounds, pngOf, scaledCopy,
+    scaleWithin, svgPicture, type ImageLoader, type Overlay, type ViewPicture,
 } from '../../utils/viewPictures';
 
 type KeptMap = Pick<AutkMap, 'requestRender' | 'destroy'>;
@@ -188,57 +191,97 @@ async function decoded(png: Blob): Promise<ImageBitmap | null> {
     }
 }
 
+/** The legend autk-map shows over *map*'s canvas (its UI's own, an element
+ * of the canvas's parent); null when the map has none. */
+function legendOf(map: unknown): Element | null {
+    try {
+        const legend = (map as { ui?: { _legend?: unknown } } | null | undefined)?.ui?._legend;
+        return legend instanceof Element ? legend : null;
+    } catch {
+        return null;
+    }
+}
+
+/** A read of a map: its canvas copied at *scale*, and the legend the tab
+ * showed over it in the same frame, null when it showed none. */
+type MapRead = { copy: HTMLCanvasElement; legend: Overlay | null; scale: number };
+
 /**
  * One read of *canvas*, which the maps *asked* draw on: in the frame that
- * renders them, the canvas's own PNG, taken before anything else is awaited,
- * then decoded and copied at the scale that brings it within the picture's
- * bounds. 'unread' when the canvas gave no PNG or it could not be decoded;
- * null when the page gives no 2D canvas to copy it onto.
+ * renders them, the canvas's own PNG and *legend*, the legend the tab shows
+ * over it, both taken before anything else is awaited; then the PNG decoded
+ * and copied at the scale that brings it within the picture's bounds.
+ * 'unread' when the canvas gave no PNG or it could not be decoded; null when
+ * the page gives no 2D canvas to copy it onto.
  */
 async function readInFrame(
     canvas: HTMLCanvasElement,
     asked: Array<Pick<AutkMap, 'requestRender'>>,
-): Promise<HTMLCanvasElement | 'unread' | null> {
+    legend: Element | null,
+): Promise<MapRead | 'unread' | null> {
     await renderForReading(asked);
     // toBlob takes its picture as it is called, in this frame, while the
     // canvas holds the one just rendered into it; only the encoding comes later.
-    const png = await pngOf(canvas);
+    const reading = pngOf(canvas);
+    const shown = legend ? overlayOf(legend, canvas) : null;
+    const png = await reading;
     const image = png ? await decoded(png) : null;
     if (!image) return 'unread';
     try {
-        return scaledCopy(image, image.width, image.height, scaleWithin(image.width, image.height));
+        const scale = scaleWithin(image.width, image.height);
+        const copy = scaledCopy(image, image.width, image.height, scale);
+        return copy ? { copy, legend: shown, scale } : null;
     } finally {
         image.close();
     }
 }
 
+/** Draw *legend* over *copy*, a map's canvas copied at *scale*, where the tab
+ * showed it, its markup loaded as an image by *load*. A legend that does not
+ * load leaves the map's picture as it is, and the console says so. */
+async function drawLegend(copy: HTMLCanvasElement, legend: Overlay, scale: number, load: ImageLoader): Promise<void> {
+    try {
+        const image = await load(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(legend.markup)}`);
+        copy.getContext('2d')?.drawImage(
+            image, legend.x * scale, legend.y * scale, legend.width * scale, legend.height * scale,
+        );
+    } catch (error) {
+        console.warn(`${PICTURE_WARNING} the map's legend could not be drawn into its picture:`, error);
+    }
+}
+
 /**
- * An agent's picture of *map*, one of the maps a grammar drew, as its canvas
- * shows it now (utils/viewPictures): read in the frame that renders it, at
- * the scale that brings it within the picture's bounds. A read that gives
- * nothing to see, a canvas that reads back blank or gives no PNG, is made
- * again in a later frame, `MAP_READS` times in all, `MAP_READ_PAUSE_MS`
- * apart. A map whose canvas has no size has drawn nothing; one that no read
- * shows could not be drawn, and the console says how each read went and how
- * many frames the map rendered for them.
+ * An agent's picture of *map*, one of the maps a grammar drew, as the tab
+ * shows it now (utils/viewPictures): its canvas read in the frame that
+ * renders it, with the legend autk-map shows over it drawn in where the tab
+ * shows it (`overlayOf`, its markup loaded by *load*), at the scale that
+ * brings it within the picture's bounds. The map's buttons and panels are
+ * not in it. A read that gives nothing to see, a canvas that reads back blank
+ * or gives no PNG, is made again in a later frame, `MAP_READS` times in all,
+ * `MAP_READ_PAUSE_MS` apart. A map whose canvas has no size has drawn
+ * nothing; one that no read shows could not be drawn, and the console says
+ * how each read went and how many frames the map rendered for them.
  */
-export async function mapPicture(map: unknown): Promise<ViewPicture> {
+export async function mapPicture(map: unknown, load: ImageLoader = loadImage): Promise<ViewPicture> {
     const canvas = (map as { canvas?: unknown } | null | undefined)?.canvas;
     if (!(canvas instanceof HTMLCanvasElement) || !canvas.width || !canvas.height) return { declined: 'not-drawn' };
     // The map itself is asked for each frame, kept by a node or not.
     const asked = typeof (map as { requestRender?: unknown }).requestRender === 'function'
         ? [map as Pick<AutkMap, 'requestRender'>]
         : [];
+    const legend = legendOf(map);
     const framesBefore = framesRendered(map);
     let blank = 0;
     let unread = 0;
     for (let read = 0; read < MAP_READS; read++) {
         if (read > 0) await new Promise((resolve) => setTimeout(resolve, MAP_READ_PAUSE_MS));
-        const copy = await readInFrame(canvas, asked);
-        if (copy === null) return drawFailed('the page gave no 2D canvas to copy the map onto');
-        if (copy === 'unread') unread += 1;
-        else if (drawsSomething(copy)) return pictureWithinBounds(copy);
-        else blank += 1;
+        const got = await readInFrame(canvas, asked, legend);
+        if (got === null) return drawFailed('the page gave no 2D canvas to copy the map onto');
+        if (got === 'unread') unread += 1;
+        else if (drawsSomething(got.copy)) {
+            if (got.legend) await drawLegend(got.copy, got.legend, got.scale, load);
+            return pictureWithinBounds(got.copy);
+        } else blank += 1;
     }
     const framesAfter = framesRendered(map);
     const frames = framesBefore === null || framesAfter === null

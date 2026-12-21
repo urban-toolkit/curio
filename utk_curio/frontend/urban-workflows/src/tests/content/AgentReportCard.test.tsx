@@ -165,6 +165,41 @@ describe("the report's card", () => {
     ).toBeInTheDocument();
   });
 
+  test("the verdict counts the problems and gaps its findings hold, beside the model's own word", () => {
+    // The Evaluator's dev check: a block counted 1 problem where it held 2.
+    const miscounted = render(
+      <AgentReportCard part={report({ verdict: "Mostly right: 1 problem, 1 gap" })} viewerAccount="9" />,
+    );
+    expect(screen.getByText("Mostly right: 2 problems, 1 gap")).toBeInTheDocument();
+    miscounted.unmount();
+
+    const [problem] = report().findings;
+    const one = render(<AgentReportCard part={report({ verdict: "Not right", findings: [problem] })} viewerAccount="9" />);
+    expect(screen.getByText("Not right: 1 problem")).toBeInTheDocument();
+    one.unmount();
+
+    render(<AgentReportCard part={report({ verdict: "Right", findings: [] })} viewerAccount="9" />);
+    expect(screen.getByText("Right")).toBeInTheDocument();
+  });
+
+  // The verdicts the card took a count it could not strip from, or cut a word
+  // of, each with the card's words: the cases the server's line for later
+  // turns runs too (reports.verdict_words, test_report_verdict_cases.py).
+  const VERDICTS: { name: string; verdict: string; problems: number; gaps: number; shown: string }[] = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "../../components/agents/content/reportVerdicts.cases.json"), "utf8"),
+  ).cases;
+
+  test.each(VERDICTS.map((one) => [one.name, one] as const))("the card's verdict: %s", (_name, one) => {
+    const findings = [
+      ...Array.from({ length: one.problems }, (_, i) => ({ kind: "problem" as const, title: `Problem ${i + 1}` })),
+      ...Array.from({ length: one.gaps }, (_, i) => ({ kind: "gap" as const, title: `Gap ${i + 1}` })),
+    ];
+    const { container } = render(
+      <AgentReportCard part={report({ verdict: one.verdict, findings })} viewerAccount="9" />,
+    );
+    expect(container.querySelector("[data-curio-report] > span")?.textContent).toBe(one.shown);
+  });
+
   test("a failed check shows the rows it finds under it", () => {
     const failed = report({
       checks: [{

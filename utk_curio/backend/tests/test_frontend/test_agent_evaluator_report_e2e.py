@@ -113,12 +113,16 @@ class Evaluation:
         self.token = None
         self.project_id = None
         self.attachment_id = None
+        self.nodes = [LOADER, CHART]
 
-    def owner(self):
+    def owner(self, spec: dict | None = None):
+        """Ana's browser on her dataflow, *spec* (Rides and the chart unless
+        named)."""
         context = self.browser.new_context(viewport={"width": 1280, "height": 768}, reduced_motion="reduce")
         self.contexts.append(context)
         page = context.new_page()
-        spec = _spec()
+        spec = spec or _spec()
+        self.nodes = [node["id"] for node in spec["dataflow"]["nodes"]]
         login = stub_db_login(page, frontend_url=self.base, backend_url=self.backend, username=self.username,
                               name=OWNER_NAME, project_name=spec["name"], project_spec=spec)
         self.token, self.project_id = login["token"], login["project"]["id"]
@@ -136,7 +140,7 @@ class Evaluation:
         """Open the dataflow, and wait until its room names this tab its
         owner and the canvas is bound to the dataflow's doc."""
         page.goto(f"{self.base}/dataflow/{self.project_id}", timeout=120000)
-        for node_id in (LOADER, CHART):
+        for node_id in self.nodes:
             node_locator(page, node_id).wait_for(timeout=45000)
         try:
             page.locator('[data-curio-room-role="owner"]').wait_for(state="attached", timeout=30000)
@@ -304,3 +308,209 @@ def test_the_evaluator_reports_a_failed_check_beside_the_charts_picture(evaluati
         evaluation.backend, dataflow=evaluation.project_id) for message in messages
         if isinstance(message, dict) and message.get("role") == "assistant"]
     assert any(REPORT_READ in text for text in read), "the turn that ran the checks again never read the report"
+
+
+# The values tried: Rides, by its own slider, tried at two values with the
+# check of CHECK, and the model's notes on both tries in a column of their own.
+TRIED, TRIED_TITLE = "evaluator-tried-rides", "Rides by hour"
+MINIMUM = {"name": "minimum_rides", "type": "slider", "label": "Minimum rides per hour", "default": 0,
+           "options": {"min": 0, "max": 20, "step": 1}}
+TRIED_CODE = (
+    "import pandas as pd\n"
+    "\n"
+    'rides = pd.DataFrame({"hour": [6, 7, 8, 9, 10], "rides": [3, 9, 14, -2, 5]})\n'
+    'return rides[rides["rides"] >= [!! minimum_rides !!]]\n'
+)
+ASKED_TRIES = "Does Rides keep its counts at zero or above at both ends of its slider?"
+NOTES_TITLE = "Chart and map at both ends of the slider"
+NOTES = {
+    "1": "Every hour but nine keeps its rides, so the chart would draw four bars, all of them above the axis.",
+    "2": "At twenty no hour keeps its rides, so the chart would draw no bar at all and say nothing of why.",
+}
+TRIED_WORDS = "Yes. At both ends the counts stay at zero or above. This is advice: I changed nothing and kept nothing."
+TRIED_REPLY = TRIED_WORDS + "\n\n```curio.v1\n" + json.dumps({"report": {
+    "verdict": "Right", "findings": [], "tried": {"title": NOTES_TITLE, "notes": NOTES},
+}}) + "\n```"
+
+
+def a_try(value: int) -> dict:
+    """The model's native call of dataflow.try on Rides at *value*, with :data:`CHECK`."""
+    return {"text": "", "toolCalls": [{"name": "dataflow.try", "arguments": {
+        "nodeIds": [TRIED], "values": {TRIED: {MINIMUM["name"]: value}}, "checks": {TRIED: [CHECK]}}}]}
+
+
+def _tried_spec() -> dict:
+    node = _node(TRIED, "curio.builtin/python-computation", 0, TRIED_CODE, title=TRIED_TITLE,
+                 metadata={"keywords": [], "widgets": [MINIMUM]})
+    return {"name": PROJECT, "dataflow": {
+        "name": PROJECT, "task": "", "timestamp": 1789193389280, "provenance_id": PROJECT,
+        "nodes": [node], "edges": [],
+    }}
+
+
+# Each word of a table's cells that the page breaks across lines: a word
+# whose letters lie on more than one line.
+_BROKEN_WORDS_JS = """(table) => {
+    const broken = [];
+    for (const cell of table.querySelectorAll('th, td')) {
+        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+            for (const word of text.data.matchAll(/\\S+/g)) {
+                const range = document.createRange();
+                range.setStart(text, word.index);
+                range.setEnd(text, word.index + word[0].length);
+                const lines = new Set([...range.getClientRects()].filter((rect) => rect.width > 0)
+                    .map((rect) => Math.round(rect.top)));
+                if (lines.size > 1) broken.push(word[0]);
+            }
+        }
+    }
+    return broken;
+}"""
+
+
+def test_the_values_tried_break_their_lines_only_between_words(evaluation):
+    """The Evaluator's dev check: with the tries' notes beside them, the
+    Values tried table broke words in two ("Minim um height", "Che cks",
+    "All pas sed"). Ana asks about Rides at both ends of its slider; the
+    model tries both, with a check, and notes each try: every word of the
+    table's headings and cells stays on one line."""
+    page = evaluation.owner(_tried_spec())
+    evaluation.attach()
+    evaluation.open(page)
+
+    evaluation.script(a_try(0), a_try(20), TRIED_REPLY)
+    panel = open_chat(page)
+    send(panel, ASKED_TRIES)
+    expect(panel.get_by_text(TRIED_WORDS)).to_be_visible(timeout=90000)
+
+    tries = panel.locator("[data-curio-report-tries] table")
+    expect(tries).to_be_visible(timeout=30000)
+    expect(tries.locator("th")).to_have_text(["Minimum rides per hour", TRIED_TITLE, "Checks", NOTES_TITLE])
+    expect(tries.locator("tbody tr")).to_have_count(2)
+    expect(tries).to_contain_text(NOTES["2"])
+    broken = tries.evaluate(_BROKEN_WORDS_JS)
+    assert broken == [], f"the Values tried table breaks these words across lines: {broken}"
+
+
+# A Values tried table wider than the chat: three nodes, each tried at once,
+# a date and time and a slider with no label of its own, whose name heads its
+# column, and the notes on both tries.
+NEIGHBORHOODS, ACCESSIBILITY, TEMPERATURES = "evaluator-neighborhoods", "evaluator-accessibility", "evaluator-temperatures"
+WIDE_TITLES = {NEIGHBORHOODS: "Neighborhoods", ACCESSIBILITY: "Accessibility", TEMPERATURES: "Temperatures"}
+START = {"name": "start_time", "type": "datetime", "label": "Start", "default": "2024-01-01T00:00:00"}
+THRESHOLD = {"name": "minimum_rides_per_hour_threshold", "type": "slider", "default": 0,
+             "options": {"min": 0, "max": 20, "step": 1}}
+WIDE_CODE = {
+    NEIGHBORHOODS: (
+        "import pandas as pd\n"
+        "\n"
+        "start = [!! start_time !!]\n"
+        'return pd.DataFrame({"neighborhood": ["Astoria", "Flushing"], "start": [start, start]})\n'
+    ),
+    ACCESSIBILITY: (
+        "import pandas as pd\n"
+        "\n"
+        'rides = pd.DataFrame({"hour": [6, 7, 8], "rides": [3, 9, 14]})\n'
+        'return rides[rides["rides"] >= [!! minimum_rides_per_hour_threshold !!]]\n'
+    ),
+    TEMPERATURES: (
+        "import pandas as pd\n"
+        "\n"
+        'return pd.DataFrame({"hour": [6, 7, 8], "celsius": [18.5, 21.0, 24.5]})\n'
+    ),
+}
+ASKED_WIDE = "Do the three nodes keep their rows from June and from December?"
+WIDE_NOTES_TITLE = "What each try keeps"
+WIDE_NOTES = {
+    "1": "From June every neighborhood keeps its start, and the hours with at least five rides keep their rows.",
+    "2": "From December the same neighborhoods start later, and only the hours with at least ten rides stay.",
+}
+WIDE_WORDS = "Yes. Both tries keep rows in all three nodes. This is advice: I changed nothing and kept nothing."
+WIDE_REPLY = WIDE_WORDS + "\n\n```curio.v1\n" + json.dumps({"report": {
+    "verdict": "Right", "findings": [], "tried": {"title": WIDE_NOTES_TITLE, "notes": WIDE_NOTES},
+}}) + "\n```"
+
+
+def a_wide_try(start: str, minimum: int) -> dict:
+    """The model's native call of dataflow.try on the three nodes, from
+    *start* and at *minimum* rides, with :data:`CHECK` on Accessibility."""
+    return {"text": "", "toolCalls": [{"name": "dataflow.try", "arguments": {
+        "nodeIds": list(WIDE_TITLES),
+        "values": {NEIGHBORHOODS: {START["name"]: start}, ACCESSIBILITY: {THRESHOLD["name"]: minimum}},
+        "checks": {ACCESSIBILITY: [CHECK]}}}]}
+
+
+def _wide_spec() -> dict:
+    widgets = {NEIGHBORHOODS: [START], ACCESSIBILITY: [THRESHOLD], TEMPERATURES: []}
+    nodes = [
+        _node(node_id, "curio.builtin/python-computation", 645 * at, WIDE_CODE[node_id], title=title,
+              metadata={"keywords": [], "widgets": widgets[node_id]})
+        for at, (node_id, title) in enumerate(WIDE_TITLES.items())
+    ]
+    return {"name": PROJECT, "dataflow": {
+        "name": PROJECT, "task": "", "timestamp": 1789193389280, "provenance_id": PROJECT,
+        "nodes": nodes, "edges": [],
+    }}
+
+
+# Where the Values tried table lies: its box (the table's parent), the
+# card's sides, and the chat's scrolling conversation, the closest box above
+# the card that scrolls up and down.
+_WIDE_TABLE_JS = """(table) => {
+    const box = table.parentElement;
+    const card = table.closest('[data-curio-report]');
+    let chat = card.parentElement;
+    while (chat && !['auto', 'scroll'].includes(getComputedStyle(chat).overflowY)) chat = chat.parentElement;
+    const sides = (element) => {
+        const rect = element.getBoundingClientRect();
+        return {left: rect.left, right: rect.right};
+    };
+    return {
+        box: {...sides(box), scrollWidth: box.scrollWidth, clientWidth: box.clientWidth},
+        card: sides(card),
+        chat: chat ? {scrollWidth: chat.scrollWidth, clientWidth: chat.clientWidth} : null,
+    };
+}"""
+
+
+def test_a_values_tried_table_wider_than_the_chat_scrolls_in_its_own_box(evaluation):
+    """The Evaluator's dev check: a Values tried table with several controls
+    and long headings ran past the card's side, and the whole chat scrolled
+    sideways. Ana asks about three nodes; the model tries them twice, from
+    two dates and at two minimums of rides, with a check, and notes each
+    try. The table, wider than the chat, scrolls sideways in its own box,
+    which stays within the card; the chat does not scroll sideways, and no
+    word of the table breaks across lines."""
+    page = evaluation.owner(_wide_spec())
+    evaluation.attach()
+    evaluation.open(page)
+
+    evaluation.script(a_wide_try("2024-06-01T00:00:00", 5), a_wide_try("2024-12-01T00:00:00", 10), WIDE_REPLY)
+    panel = open_chat(page)
+    send(panel, ASKED_WIDE)
+    expect(panel.get_by_text(WIDE_WORDS)).to_be_visible(timeout=180000)
+
+    tries = panel.locator("[data-curio-report-tries] table")
+    expect(tries).to_be_visible(timeout=30000)
+    expect(tries.locator("tbody tr")).to_have_count(2)
+    headings = sorted(tries.locator("th").all_inner_texts())
+    assert headings == sorted(["Start", THRESHOLD["name"], *WIDE_TITLES.values(), "Checks", WIDE_NOTES_TITLE]), (
+        f"the Values tried table is headed {headings}"
+    )
+    expect(tries).to_contain_text(WIDE_NOTES["2"])
+    shown = tries.evaluate(_WIDE_TABLE_JS)
+    box, card, chat = shown["box"], shown["card"], shown["chat"]
+    assert box["scrollWidth"] > box["clientWidth"], (
+        f"the table is {box['scrollWidth']} px wide in a box of {box['clientWidth']} px: it fits, so this test "
+        "would mean nothing"
+    )
+    assert card["left"] - 0.5 <= box["left"] and box["right"] <= card["right"] + 0.5, (
+        f"the table's box runs from {box['left']} to {box['right']}, past the card's sides at "
+        f"{card['left']} and {card['right']}"
+    )
+    assert chat is not None and chat["scrollWidth"] <= chat["clientWidth"], (
+        f"the chat scrolls sideways: {chat}"
+    )
+    broken = tries.evaluate(_BROKEN_WORDS_JS)
+    assert broken == [], f"the Values tried table breaks these words across lines: {broken}"

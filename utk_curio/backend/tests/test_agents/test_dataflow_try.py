@@ -38,6 +38,8 @@ COMPUTE = json.dumps({"compute": [{
     "dataRef": "input_0", "attributes": {"v": "properties.count"},
     "outputColumnName": "doubled", "wgslFunction": ["return v * 2.0;"],
 }]})
+#: A Vega-Lite chart: a step the server hands on, its output what it is given.
+CHART = "curio.builtin/vis-vega"
 BOB_TOKEN = "bob-token-for-tries"
 #: Stand-ins for saved keys' values; none is a real key.
 ALICES_KEY = "not-a-real-weather-key-of-alices"
@@ -111,8 +113,9 @@ class FakeSandbox:
     read (``sandbox/reads/checks.py``) on that table. Each run's body and
     time limit are in :attr:`runs`, each read in :attr:`reads`, each check's
     in :attr:`checked`, each session forgotten in :attr:`forgotten`.
-    *during* is called as each node runs. Anything else goes to the sandbox
-    client as it is."""
+    *during* is called as each node runs. A node in *fails* fails, printing
+    the key it was handed. Anything else goes to the sandbox client as it
+    is."""
 
     def __init__(self, real, folder):
         self.real = real
@@ -125,6 +128,7 @@ class FakeSandbox:
         self.folders = []
         self.handed = {}
         self.slow = set()
+        self.fails = set()
         self.during = None
 
     def body(self, node_id):
@@ -174,6 +178,9 @@ class FakeSandbox:
             except RuntimeError as missing:
                 return Reply({"stdout": [], "stderr": f"RuntimeError: {missing}",
                               "output": {"path": "", "dataType": "str"}})
+        if node_id in self.fails:
+            return Reply({"stdout": [], "stderr": f"ValueError: the service refused the key {' '.join(handed)}",
+                          "output": {"path": "", "dataType": "str"}})
         with self.lock:
             # What the node made holds its input's rows, and any key in them.
             self.handed[made] = handed + self.handed.get(body.get("file_path") or "", [])
@@ -372,6 +379,54 @@ def test_a_try_runs_the_named_nodes_with_its_values_laid_over_the_dataflows(clie
     assert answer["kept"] == _message("dataflow-try.kept-nothing")
 
 
+def test_a_try_runs_the_nodes_it_names_whether_or_not_its_values_reach_them(client, people, sandbox, shown):
+    """alice's canvas shows bob an output of each node. bob's try of Grid
+    with no values runs Grid, on what the canvas shows of Load, and its
+    answer reads what the try's run of Grid made, not what the canvas shows.
+    His try of Chart, a view the server hands on, with no values runs nothing
+    in the sandbox: Chart hands on what the canvas shows of Grid, and the
+    answer reads that, as node.output.read reads Chart, and runs the try's
+    checks on it, as node.check does. A try that names Load and After with
+    Month for Grid, which does not reach Load, runs Load too, and Grid then
+    runs on what it made."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes + [{"id": "chart", "type": CHART, "content": "{}"}],
+                    edges + [_edge("grid", "chart")])
+    shown.update({"load": "saved-load", "grid": "saved-grid", "after": "saved-after"})
+
+    alone = _answer(_try(people, pid, {"nodeIds": ["grid"]}))
+
+    assert sandbox.ran() == ["grid"]
+    assert sandbox.body("grid")["file_path"] == "saved-load"
+    assert [(entry["nodeId"], entry["status"]) for entry in alone["nodes"]] == [("grid", "ran")]
+    assert alone["nodes"][0]["output"]["rowCount"] == 2, alone
+    assert [(params["fileName"], params["sessionId"]) for params, _account in sandbox.reads] == [
+        ("art-grid-1", sandbox.body("grid")["session_id"]),
+    ]
+
+    viewed = _answer(_try(people, pid, {"nodeIds": ["chart"], "checks": {"chart": [{"check": "rows", "min": 1}]}}))
+
+    assert sandbox.ran() == ["grid"], "Chart is handed on, and nothing it is handed runs"
+    [chart] = viewed["nodes"]
+    assert (chart["nodeId"], chart["status"]) == ("chart", "ran"), chart
+    assert (chart.get("output") or {}).get("rowCount") == 2, chart
+    assert [check.get("passed") for check in chart.get("checks") or []] == [True], chart
+    assert [params["fileName"] for params, _account in sandbox.reads[1:]] == ["saved-grid"]
+    assert [params["fileName"] for params, _body, _account in sandbox.checked] == ["saved-grid"]
+
+    beside = _answer(_try(people, pid, {"nodeIds": ["load", "after"], "values": {"grid": {"period": "Month"}}}))
+
+    assert sandbox.ran()[1:] == ["load", "grid", "after"]
+    assert sandbox.body("grid")["file_path"] == "art-load-2"
+    entries = _by_node(beside)
+    assert {node_id: entries[node_id]["status"] for node_id in ("load", "grid", "after")} == {
+        "load": "ran", "grid": "ran", "after": "ran"}
+    session = sandbox.body("load")["session_id"]
+    assert [(params["fileName"], params["sessionId"]) for params, _account in sandbox.reads[2:]] == [
+        ("art-load-2", session), ("art-after-4", session),
+    ]
+
+
 def test_a_try_lays_its_values_over_the_dataflow_as_it_is_now(client, people, sandbox, monkeypatch):
     """The values a try starts from are the dataflow's as it is now, its open
     doc's over the file, as a run on the server reads them: Grid's Period,
@@ -456,7 +511,8 @@ def test_a_tries_checks_run_on_all_of_what_a_named_node_made(client, people, san
     it, on all of Grid's output, read under the try's session for bob's
     account, its failing rows holding none of the key. The try is kept on
     the turn for its report: its number, the value tried with its widget's
-    label and the value it holds now, and Grid's rows and failed checks."""
+    label and the value it holds now, the checks it ran as the call gave
+    them, and Grid's rows and failed checks."""
     from utk_curio.backend.app.agents.application import dataflow_tries
     from utk_curio.backend.app.discovery.application.exec_collections import read_account_for
     from utk_curio.backend.app.users.connection_keys import default_store, storage_key_for
@@ -488,7 +544,41 @@ def test_a_tries_checks_run_on_all_of_what_a_named_node_made(client, people, san
         "try": 1,
         "controls": [{"nodeId": "grid", "widget": "period", "label": "Period", "value": "Month", "now": "Date"}],
         "nodes": [{"nodeId": "grid", "title": grid["title"], "status": "ran", "rows": 2, "checks": 3, "failed": 2}],
+        "checks": {"grid": checks},
     }]
+
+
+def test_a_later_turn_reads_each_trys_checks_as_the_call_gave_them(client, people, sandbox):
+    """The Evaluator's dev check (item 4): Run the checks again ran a try's
+    values again with other checks, as the line a later turn reads of the
+    report held only how many checks each try ran. The line holds each
+    try's checks as its call gave them, so the same call, written from the
+    line alone, runs the same checks on the same nodes."""
+    from utk_curio.backend.app.agents.application import dataflow_tries, in_the_room
+    from utk_curio.backend.app.agents.application import reports as report_turns
+    from utk_curio.backend.app.agents.domain import reports
+
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    checks = {"after": [{"check": "notEmpty", "column": "tree"}, {"check": "range", "column": "tree", "min": 1},
+                        {"check": "rows", "min": 1}]}
+    loop_ctx = {"asker": people.bob, "target": None, "attachment_id": "evaluator-1",
+                "room_asker": in_the_room.Asker({"account": str(people.bob.id), "name": "Bob"})}
+    _answer(dataflow_tries.run(people.alice_key, pid, loop_ctx, {
+        "nodeIds": ["after"], "values": {"grid": {"period": "Month"}}, "checks": checks}))
+
+    [report] = report_turns.completed([], [], loop_ctx)
+    line = reports.said(report)
+    [tried] = json.loads(line[line.index("{"):line.rindex("}") + 1])["tries"]
+
+    assert tried.get("checks") == checks, tried
+    again = {
+        "nodeIds": [node["nodeId"] for node in tried["nodes"]],
+        "values": {control["nodeId"]: {control["widget"]: control["value"]} for control in tried["controls"]},
+        "checks": tried["checks"],
+    }
+    _answer(dataflow_tries.run(people.alice_key, pid, {**loop_ctx, dataflow_tries.KEPT: []}, again))
+    assert [body for _params, body, _account in sandbox.checked] == [{"checks": checks["after"]}] * 2
 
 
 def test_checks_a_try_cannot_run_are_refused_and_nothing_runs(client, people, sandbox):
@@ -772,3 +862,503 @@ def test_the_evaluators_call_runs_through_its_tool_round_on_the_node_it_is_attac
 
     assert refused == "refused"
     assert len(sandbox.runs) == ran
+
+
+# ---------------------------------------------------------------------------
+# The builders' check
+# ---------------------------------------------------------------------------
+
+NODE_BUILDER = "agent.curio.node-builder@1"
+#: Grid's goal, which its code is checked against.
+GRID_GOAL = "Count the street trees in each period the Period widget names"
+#: What a builder's model hands the builders' check of Grid's code.
+CHECK_ASKED = {"intent": "Check that Grid's code keeps every tree, by its period"}
+
+
+def _builders_check(client, people, project_id, node_id, monkeypatch):
+    """alice's Node Builder, attached to *node_id*, hands the code it wrote
+    to the builders' check (``content.quality.evaluate``), as a builder's
+    model does, on a provider stood in for: the builder's request, the
+    check's, then the builder's last. The task the check was handed, as its
+    request holds it, and the turn's answer."""
+    from utk_curio.backend.app.agents.application.turns import titles
+
+    token = people.tokens["alice"]
+    base = f"/api/agents/projects/{project_id}"
+    client.post(f"{base}/install", json={"coord": NODE_BUILDER}, headers=_auth(token))
+    attached = client.post(f"{base}/attachments", json={
+        "coord": NODE_BUILDER, "target": {"kind": "node", "targetId": node_id}}, headers=_auth(token))
+    assert attached.status_code in (200, 201), attached.get_data(as_text=True)
+    replies = [
+        "```curio.v1\n" + json.dumps({"delegateRequest": {
+            "capability": "content.quality.evaluate", "inputs": CHECK_ASKED}}) + "\n```",
+        "[note] The code keeps every tree. Evidence: `return input_0`.\nVerdict: fits",
+        "The check found nothing that contradicts the goal.",
+    ]
+    calls = []
+
+    def _model(config, messages, **kwargs):
+        if messages and messages[0].get("content") == titles.title_prompt():
+            return "Title"
+        calls.append(messages)
+        return replies[min(len(calls), len(replies)) - 1]
+
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", _model)
+    ran = client.post(f"{base}/attachments/{attached.get_json()['attachmentId']}/run",
+                      json={"message": "Check the code you wrote for Grid"}, headers=_auth(token))
+    assert ran.status_code == 200, ran.get_data(as_text=True)
+    assert len(calls) == 3, [message.get("content", "")[:80] for messages in calls for message in messages]
+    task = calls[1][-1]["content"]
+    return json.loads(task[task.index("\n{") + 1:]), ran.get_json()
+
+
+def test_a_builders_check_runs_the_node_once_as_a_try_that_keeps_nothing(client, db, people, sandbox, shown,
+                                                                         monkeypatch):
+    """The Evaluator's dev check (item 5): the builders' check was told to
+    read the node with tools a hand-off cannot call, and was handed none of
+    its code. alice's Node Builder hands the code it wrote for Grid to the
+    check. First, Curio runs Grid once as it is, as a try of no values that
+    keeps nothing, as alice, on what her canvas shows of Load, then forgets
+    it: no run on the server, no runtime record, no kept output, and her
+    dataflow and its widgets as they were. The check is handed Grid's code
+    and goal, and how the run went: Grid ran and made two rows, and each of
+    its columns holds one empty value, counted on all of what it made as
+    node.check counts them. The check's card in the builder's chat keeps its
+    shape, and the turn makes no report."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.runs.models import DataflowRun, KeptStepOutput
+
+    def code_and_widgets():
+        nodes = dataflow_docs.read(people.alice_key, pid)["dataflow"]["nodes"]
+        return {node["id"]: (node.get("content"), (node.get("metadata") or {}).get("widgets")) for node in nodes}
+
+    monkeypatch.setattr(config, "CURIO_DEFAULT_SAVE_NODE_OUTPUT", True)
+    journal = []
+    monkeypatch.setattr("utk_curio.backend.app.execution.runtime_journal.record_execution",
+                        lambda *a, **kw: journal.append(a))
+    monkeypatch.setattr(sandbox, "_table", lambda name: {"tree": [1, None], "species": ["elm", " "]})
+    nodes, edges = _street_trees()
+    nodes[1]["goal"] = GRID_GOAL
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+    before = code_and_widgets()
+
+    task, body = _builders_check(client, people, pid, "grid", monkeypatch)
+    db.session.rollback()
+
+    # One run of Grid, as alice, saving nothing, and then forgotten.
+    assert sandbox.ran() == ["grid"]
+    grid_run = sandbox.body("grid")
+    assert (grid_run["user_key"], grid_run["file_path"], grid_run["save_dataset"]) == (
+        people.alice_key, "saved-load", False)
+    assert grid_run["session_id"] in sandbox.forgotten
+    assert journal == []
+    assert db.session.query(DataflowRun).count() == 0
+    assert db.session.query(KeptStepOutput).count() == 0
+    assert code_and_widgets() == before
+    # The check is handed the code, the goal and how the run went.
+    assert task["intent"] == CHECK_ASKED["intent"]
+    context = task.get("nodeContext") or {}
+    assert (context.get("currentContent"), context.get("intent")) == (nodes[1]["content"], GRID_GOAL), context
+    ran = (task.get("run") or {}).get("nodes")
+    assert [(entry["nodeId"], entry["status"]) for entry in ran or []] == [("grid", "ran")], task.get("run")
+    output = ran[0]["output"]
+    assert output["rowCount"] == 2, output
+    assert [(column["name"], column.get("empty")) for column in output["columns"]] == [("tree", 1), ("species", 1)]
+    [(params, checked, _account)] = sandbox.checked
+    assert (params["fileName"], params["sessionId"]) == ("art-grid-1", grid_run["session_id"])
+    assert checked == {"checks": [{"check": "notEmpty", "column": "tree"}, {"check": "notEmpty", "column": "species"}]}
+    # The check's card keeps its shape, and the turn makes no report.
+    [part] = [one for one in body["content"] if one["type"] == "delegation"]
+    assert (part["capability"], part["status"]) == ("content.quality.evaluate", "ok")
+    assert not [one for one in body["content"] if one["type"] == "report"]
+
+
+def test_a_builders_check_of_a_node_that_cannot_run_is_told_why(client, people, sandbox, shown, monkeypatch):
+    """While Solves of another dataflow of alice's take all her places, Curio
+    cannot run Grid before her builder's check: nothing runs, and the check
+    is handed Grid's code and goal, and why the node did not run, to judge
+    the code alone."""
+    from utk_curio.backend.app.agents.infrastructure import agent_jobs
+
+    nodes, edges = _street_trees()
+    nodes[1]["goal"] = GRID_GOAL
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+    for n in range(agent_jobs.MAX_ACTIVE_JOBS_PER_USER):
+        agent_jobs.register_job(user_key=people.alice_key, project_id="alices-other-dataflow",
+                                attachment_id=f"solving-{n}", kind="solve-batch", job_id=f"alices-solve-{n}")
+
+    task, _body = _builders_check(client, people, pid, "grid", monkeypatch)
+
+    assert sandbox.runs == []
+    context = task.get("nodeContext") or {}
+    assert (context.get("currentContent"), context.get("intent")) == (nodes[1]["content"], GRID_GOAL), context
+    assert task.get("run") == {"notRun": _message("builders-check.busy")}
+
+
+# ---------------------------------------------------------------------------
+# The builders' check's rule: whose hand-off is handed a run, of which code
+# ---------------------------------------------------------------------------
+
+DATAFLOW_BUILDER = "agent.curio.dataflow-builder@1"
+#: A builder's hand-off that carries no code of its own.
+ASKED = {"intent": "Check the node's code against its goal"}
+
+
+def _check(people, project_id, node_id, given=None, *, asker=None, parent=NODE_BUILDER):
+    """What the check of *node_id*, a node of alice's dataflow, is handed
+    (``builders_check.inputs``) for the hand-off *given* (:data:`ASKED`
+    unless named) of a run of *parent* (Node Builder unless named; None for
+    a run with no manifest), asked by *asker* (alice unless named)."""
+    from utk_curio.backend.app.agents.application import builders_check
+    from utk_curio.backend.app.agents.domain import builtin
+
+    loop_ctx = {"manifest": builtin.get_builtin_manifest(parent) if parent else None,
+                "asker": asker or people.alice, "attachment_id": "builder-1"}
+    return builders_check.inputs(people.alice_key, project_id, loop_ctx, dict(given or ASKED), node_id)
+
+
+@pytest.mark.parametrize("parent", [NODE_BUILDER, DATAFLOW_BUILDER])
+def test_a_builders_hand_off_is_handed_a_run_of_its_node(client, people, sandbox, shown, parent):
+    """Clause 1: a builder's hand-off, one whose agent's delegatesTo names
+    the check's agent, read from its manifest, is handed the node's context
+    and a run of the node."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+
+    task = _check(people, pid, "grid", parent=parent)
+
+    assert task["nodeContext"]["currentContent"] == nodes[1]["content"]
+    assert sandbox.ran() == ["grid"]
+    assert [(entry["nodeId"], entry["status"]) for entry in task["run"]["nodes"]] == [("grid", "ran")]
+
+
+@pytest.mark.parametrize("parent", ["agent.curio.researcher@1", "agent.curio.dataset-finder@1", None])
+def test_another_agents_hand_off_is_handed_the_nodes_context_alone(client, people, sandbox, shown, parent):
+    """Clause 1: a Researcher's or a Dataset Finder's hand-off, which reaches
+    the check through the agents it may hand any work to, and a run with no
+    manifest, are handed the node's context alone: nothing runs."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+
+    task = _check(people, pid, "grid", parent=parent)
+
+    assert task["nodeContext"]["currentContent"] == nodes[1]["content"]
+    assert "run" not in task
+    assert sandbox.runs == []
+
+
+def test_a_hand_off_that_names_a_node_is_handed_a_run_of_that_node(client, people, sandbox, shown):
+    """Clause 2: Node Builder attached to Grid hands the check After by its
+    nodeId: the context and the run are After's."""
+    from utk_curio.backend.app.agents.application.turns import delegates
+
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["grid"] = "saved-grid"
+    given = {**ASKED, "nodeId": "after"}
+    node_id = delegates._delegate_target_node_id({"target": {"kind": "node", "targetId": "grid"}}, given)
+
+    task = _check(people, pid, node_id, given)
+
+    assert node_id == "after"
+    assert task["nodeContext"]["currentContent"] == nodes[2]["content"]
+    assert sandbox.ran() == ["after"]
+    assert [entry["nodeId"] for entry in task["run"]["nodes"]] == ["after"]
+
+
+@pytest.mark.parametrize("handed", [
+    {"code": "# node grid\nreturn input_0[:1]"},
+    {"content": "# node grid\nreturn input_0[:1]"},
+    {"spec": {"mark": "bar"}},
+    {"nodeType": CODE, "content": "# node new\nreturn input_0[:1]"},
+], ids=["code", "content", "spec", "a-new-nodes-content"])
+def test_code_handed_with_no_node_named_is_handed_on_as_it_is(client, people, sandbox, shown, handed):
+    """Clause 2: a hand-off that carries code, content or a spec and names no
+    node, such as a new node's content before its node.create, is about no
+    node on the canvas, the one its agent is attached to neither: it is
+    handed on as it is, with no node's context and no run."""
+    from utk_curio.backend.app.agents.application.turns import delegates
+
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+    given = {**ASKED, **handed}
+    node_id = delegates._delegate_target_node_id({"target": {"kind": "node", "targetId": "grid"}}, given)
+
+    assert _check(people, pid, node_id, given) == given
+    assert sandbox.runs == []
+
+
+def test_code_handed_that_is_not_the_nodes_code_on_the_canvas_is_not_run(client, people, sandbox, shown):
+    """Clause 3: a builder whose write was refused hands the check Grid with
+    the code it wrote, which is not Grid's code on the canvas: no run of Grid
+    tells what that code makes, so nothing runs, and the check is told why.
+    The node's own code, handed with spaces around it, runs."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+
+    refused = _check(people, pid, "grid", {**ASKED, "nodeId": "grid", "code": "# node grid\nreturn 'refused'"})
+
+    assert refused["nodeContext"]["currentContent"] == nodes[1]["content"]
+    assert refused["run"] == {"notRun": _message("builders-check.not-the-nodes-code")}
+    assert sandbox.runs == []
+
+    landed = _check(people, pid, "grid", {**ASKED, "nodeId": "grid", "code": f"\n{nodes[1]['content']}\n"})
+
+    assert sandbox.ran() == ["grid"]
+    assert [entry["status"] for entry in landed["run"]["nodes"]] == ["ran"]
+
+
+def test_a_nodes_own_code_longer_than_its_context_holds_is_run(client, people, sandbox, shown):
+    """Clause 3: Grid's code is longer than the node's context holds of it,
+    and the builder hands it whole: it is the node's code on the canvas, so
+    Grid runs, though the context holds only its start."""
+    body = "# " + "one row per street tree, " * 300 + "\nreturn input_0"
+    pid = _dataflow(client, people, [_node("load", "return 'rows'"), _node("grid", body)], [_edge("load", "grid")])
+    shown["load"] = "saved-load"
+    code = f"# node grid\n{body}"
+
+    task = _check(people, pid, "grid", {**ASKED, "nodeId": "grid", "code": code})
+
+    assert not code.startswith(task["nodeContext"]["currentContent"]), "the context holds Grid's code whole"
+    assert sandbox.ran() == ["grid"]
+    assert [entry["status"] for entry in task["run"]["nodes"]] == ["ran"]
+
+
+@pytest.mark.parametrize("node_type, content", [
+    (CHART, json.dumps({"mark": "bar", "encoding": {"x": {"field": "species", "type": "nominal"}}})),
+    (AUTARK, json.dumps({"map": {"layerRefs": [{"dataRef": "input_0"}]}})),
+    (AUTARK, COMPUTE),
+], ids=["vega-lite-chart", "autark-map-of-its-input", "autark-node-only-a-browser-runs"])
+def test_a_charts_or_a_maps_spec_is_not_run_and_the_check_is_told_what_its_input_hands_it(
+        client, people, sandbox, shown, node_type, content):
+    """Clause 4: a Vega-Lite chart, an Autark map that draws its input, and an
+    Autark node only a browser runs are not run, nor is any node above them:
+    the check is told so, and what each input hands the node as the canvas
+    shows it, its columns, their types and its row count, without its rows.
+    Solve says of such a node "validated, not executed"."""
+    pid = _dataflow(client, people, [
+        _node("load", "return 'rows'", title="Load trees"),
+        {"id": "view", "type": node_type, "content": content},
+    ], [_edge("load", "view")])
+    shown["load"] = "saved-load"
+
+    task = _check(people, pid, "view")
+
+    assert sandbox.runs == []
+    assert task["nodeContext"]["currentContent"] == content
+    assert task["run"]["notRun"] == _message("builders-check.spec-not-run")
+    [handed] = task["run"]["inputs"]
+    assert (handed["nodeId"], handed["title"]) == ("load", "Load trees")
+    output = handed["output"]
+    assert output["kind"] == "table" and output["rowCount"] == 2, output
+    assert [column["name"] for column in output["columns"]] == ["tree", "species"]
+    assert "sampleRows" not in output
+
+
+def test_the_check_runs_the_nodes_own_step_alone_on_what_its_inputs_show(client, people, sandbox, shown):
+    """Clause 5: alice's canvas shows an output of Grid and none of Load. The
+    check of After runs After alone, on what her canvas shows of Grid: Load,
+    above an input that shows an output, does not run."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["grid"] = "saved-grid"
+
+    task = _check(people, pid, "after")
+
+    assert sandbox.ran() == ["after"]
+    assert sandbox.body("after")["file_path"] == "saved-grid"
+    assert [(entry["nodeId"], entry["status"]) for entry in task["run"]["nodes"]] == [("after", "ran")]
+
+
+def test_a_node_an_input_of_which_shows_no_output_is_not_run_and_the_check_is_told_which(
+        client, people, sandbox, shown):
+    """Clause 5: alice's canvas shows no output of Load, which feeds Grid. The
+    check of Grid runs nothing, no node above Grid among them, and is told
+    that Load shows no output yet."""
+    pid = _dataflow(client, people, [
+        _node("load", "return 'rows'", title="Load trees"), _node("grid", "return input_0", title="Grid"),
+    ], [_edge("load", "grid")])
+
+    task = _check(people, pid, "grid")
+
+    assert sandbox.runs == []
+    assert task["run"] == {"notRun": _message("builders-check.input-not-shown", inputs='"Load trees"')}
+
+
+def test_the_checks_context_and_its_run_are_of_one_read_of_the_dataflow(client, people, sandbox, shown, monkeypatch):
+    """Clause 6: the check's context and its run read the dataflow once, so
+    an edit that lands between two reads cannot split them: the run is of
+    the code the context holds."""
+    from utk_curio.backend.app.agents.application import builders_check, dataflow_tries
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+    reads = []
+
+    def read(*args, **kwargs):
+        reads.append(args)
+        return dataflow_docs.read(*args, **kwargs)
+
+    for module in (builders_check, dataflow_tries):
+        monkeypatch.setattr(module, "dataflow_docs", SimpleNamespace(read=read))
+
+    task = _check(people, pid, "grid")
+
+    assert reads == [(people.alice_key, pid)]
+    assert task["nodeContext"]["currentContent"] == nodes[1]["content"]
+    assert sandbox.ran() == ["grid"] and "# node grid\n" in sandbox.body("grid")["code"]
+
+
+def test_the_run_the_check_is_handed_is_cut_as_a_chats_try_is_cut(client, people, sandbox, shown, monkeypatch):
+    """Clause 7: a run past what a chat's try answers comes to the check cut
+    by the same rule (``tools._truncate``), and says it was cut."""
+    from utk_curio.backend.app.agents.application import tools
+
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+    monkeypatch.setattr(tools, "TOOL_RESULT_MAX_CHARS", 160)
+    said_cut = "\n" + _message("tools.result-truncated")
+
+    run = _check(people, pid, "grid")["run"]
+
+    assert sandbox.ran() == ["grid"]
+    assert isinstance(run, str) and run.startswith('{"nodes": [{"nodeId": "grid"'), run
+    assert run.endswith(said_cut) and len(run) <= 160 + len(said_cut), run
+
+
+def test_a_node_whose_askers_saved_keys_cannot_be_read_is_not_run(client, people, sandbox, shown, monkeypatch):
+    """Clause 8: when alice's saved keys cannot be read, which a run's answer
+    is kept without, the node is not run, and the check is told so."""
+    from utk_curio.backend.app.agents.application import askers, dataflow_tries
+
+    def unreadable(_person):
+        raise OSError("the store cannot be listed")
+
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+    monkeypatch.setattr(dataflow_tries, "agents_askers", SimpleNamespace(
+        person=askers.person, keys_account=askers.keys_account, saved_key_values=unreadable))
+
+    task = _check(people, pid, "grid")
+
+    assert sandbox.runs == []
+    assert task["run"] == {"notRun": _message("builders-check.keys-unread")}
+
+
+def test_an_error_on_the_server_before_the_node_ran_is_told_as_one(client, people, sandbox, shown, monkeypatch):
+    """Clause 8: an error on the server keeps the node from running, and the
+    check is told so, in its own words, not as a busy place."""
+    from utk_curio.backend.app.agents.application import dataflow_tries
+
+    def broken(_trial, _stopping):
+        raise RuntimeError("the engine broke")
+
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+    monkeypatch.setattr(dataflow_tries, "_driven", broken)
+
+    task = _check(people, pid, "grid")
+
+    assert sandbox.runs == []
+    assert task["nodeContext"]["currentContent"] == nodes[1]["content"]
+    assert task["run"] == {"notRun": _message("builders-check.server-error")}
+
+
+def test_a_run_that_ended_is_kept_when_its_try_cannot_be_forgotten(client, people, sandbox, shown, monkeypatch):
+    """Clause 8 (B3): Grid ran, and forgetting its try then failed: the check
+    is handed the run Grid made, not told it did not run."""
+    from utk_curio.backend.app.agents.application import dataflow_tries
+
+    def unforgotten(_trial, _user_key):
+        raise OSError("the media folder cannot be removed")
+
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+    monkeypatch.setattr(dataflow_tries._Trial, "forget", unforgotten)
+
+    task = _check(people, pid, "grid")
+
+    assert sandbox.ran() == ["grid"]
+    assert [(entry["nodeId"], entry["status"]) for entry in task["run"]["nodes"]] == [("grid", "ran")]
+    assert task["run"]["nodes"][0]["output"]["rowCount"] == 2
+
+
+def test_each_reason_the_check_is_told_names_no_step_for_it_to_take():
+    """Clause 8: the check calls no tool and takes no step, so no reason it
+    is told of a node that did not run asks it to try again, to name fewer
+    nodes or to read what a node is given, as a chat's try's reasons do."""
+    reasons = [_message(f"builders-check.{reason}")
+               for reason in ("busy", "keys-unread", "server-error", "not-the-nodes-code", "spec-not-run")]
+    reasons.append(_message("builders-check.input-not-shown", inputs='"Load trees"'))
+    for reason in reasons:
+        for step in ("try again", "name fewer", "change values", "read what"):
+            assert step not in reason.lower(), (step, reason)
+
+
+def test_handed_code_is_the_nodes_code_when_its_text_or_its_json_is_the_same():
+    """Clause 3: code handed to the check is the node's code on the canvas
+    when its text is the same but for the spaces around it, or when it is
+    the same JSON, a spec handed as text or as an object; any other code is
+    not, so no run of the node stands for it."""
+    from utk_curio.backend.app.agents.application import builders_check
+
+    assert builders_check._same_code("  return input_0\n", "return input_0")
+    assert builders_check._same_code({"mark": "bar"}, '{"mark": "bar"}')
+    assert builders_check._same_code('{"mark":"bar"}', '{ "mark": "bar" }')
+    assert not builders_check._same_code({"mark": "line"}, '{"mark": "bar"}')
+    assert not builders_check._same_code("return input_1", "return input_0")
+    assert not builders_check._same_code({"mark": "bar"}, "")
+
+
+def test_the_checks_run_holds_first_rows_only_when_everyone_in_the_dataflow_may_see_them(
+        client, people, sandbox, shown):
+    """Clause 9 (B9): the check's reply is read by everyone in the dataflow.
+    alice owns it: her check's run holds Grid's first rows. bob, an editor
+    she invited, asks, and his check runs Grid as him: its run holds Grid's
+    columns, their types, its row count and each column's empty values, and
+    none of its rows."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+
+    alices = _check(people, pid, "grid")["run"]["nodes"][0]["output"]
+    bobs = _check(people, pid, "grid", asker=people.bob)["run"]["nodes"][0]["output"]
+
+    assert [body["user_key"] for _node, body, _timeout in sandbox.runs] == [people.alice_key, people.bob_key]
+    assert alices["sampleRows"][0] == {"tree": 1, "species": "elm"}
+    assert "sampleRows" not in bobs
+    assert bobs == {key: value for key, value in alices.items() if key != "sampleRows"}
+    assert [column.get("empty") for column in bobs["columns"]] == [0, 0]
+
+
+def test_a_failed_steps_tail_comes_to_the_check_with_the_askers_saved_keys_taken_out(client, people, sandbox, shown):
+    """Grid reads a key alice saved and fails, printing it: the end of what
+    it printed comes to the check with the key taken out."""
+    from utk_curio.backend.app.users.connection_keys import default_store, storage_key_for
+
+    default_store().put(storage_key_for(people.alice), "weather", "weather.alice.example", ALICES_KEY, "query:key")
+    pid = _dataflow(client, people, [
+        _node("load", "return 'rows'"), _node("grid", 'key = curio_secret("weather")\nreturn input_0'),
+    ], [_edge("load", "grid")])
+    shown["load"] = "saved-load"
+    sandbox.fails.add("grid")
+
+    run = _check(people, pid, "grid")["run"]
+
+    [grid] = run["nodes"]
+    assert grid["status"] == "failed", run
+    assert "«redacted:weather»" in grid["error"], grid
+    assert ALICES_KEY not in json.dumps(run, ensure_ascii=False)
