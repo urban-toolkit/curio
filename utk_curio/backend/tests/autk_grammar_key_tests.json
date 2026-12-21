@@ -2091,6 +2091,9 @@
     "data[geotiff].maxRasterCells": [
       {
         "test": "utk_curio/sandbox/tests/test_autk_server_data_load.py::test_the_server_compiled_load_reads_a_geotiff_of_the_repository_and_hands_it_on_as_a_raster"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_true_color_e2e.py::test_a_geotiff_is_drawn_in_true_color_from_its_three_bands_and_an_image_of_class_colors_as_its_classes"
       }
     ],
     "data[geotiff].outputTableName": [
@@ -2839,6 +2842,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of every layer key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_true_color_e2e.py::test_a_geotiff_is_drawn_in_true_color_from_its_three_bands_and_an_image_of_class_colors_as_its_classes"
       }
     ],
     "map[].layerRefs[].colorMapInterpolator": [
@@ -3085,6 +3091,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of every layer key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_each_building_analysis_measures_the_towers_picked_from_the_start"
       }
     ],
     "map[].layerRefs[].pointSize": [
@@ -3849,6 +3858,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a line chart of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[linechart]": [
@@ -3877,6 +3889,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a linechart of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[line|linechart].color": [
@@ -3913,6 +3928,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a linechart of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[line|linechart].events": [
@@ -4111,6 +4129,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a linechart of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[line|linechart].transform": [
@@ -4129,6 +4150,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a linechart of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[line|linechart].transform.options": [
@@ -4165,6 +4189,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a linechart of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[line|linechart].width": [
@@ -4219,6 +4246,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[parallel coordinates of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[parallel-coordinates].axis": [
@@ -4229,6 +4259,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[parallel coordinates of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[parallel-coordinates].color": [
@@ -4249,6 +4282,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[parallel coordinates of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[parallel-coordinates].events": [
@@ -4359,6 +4395,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[parallel coordinates of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[parallel-coordinates].transform": [
@@ -4427,6 +4466,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a table of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[table].axis": [
@@ -4437,6 +4479,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a table of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[table].color": [
@@ -4457,6 +4502,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a table of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[table].events": [
@@ -4567,6 +4615,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a table of every plot key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[table].transform": [
@@ -7231,6 +7282,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a heatmap smoothed by its smoothingSigma, of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_smoothed_heatmap_spreads_its_counts_over_the_cells_around_them"
       }
     ],
     "links[].action": [
@@ -7255,6 +7309,9 @@
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/behaviors.test.tsx::%s fails the node before anything runs, naming the key[a link whose action filters the map]",
         "refused": true
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_views_e2e.py::test_a_plot_linked_by_links_lights_on_its_map_exactly_the_rows_it_brushes_and_a_pick_selects_its_bar"
       }
     ],
     "map[].buildingAnalysis": [
@@ -7265,6 +7322,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_each_building_analysis_measures_the_towers_picked_from_the_start"
       }
     ],
     "map[].buildingAnalysis(summary)": [
@@ -7275,6 +7335,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_each_building_analysis_measures_the_towers_picked_from_the_start"
       }
     ],
     "map[].buildingAnalysis(summary).buildings": [
@@ -7285,6 +7348,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_each_building_analysis_measures_the_towers_picked_from_the_start"
       }
     ],
     "map[].buildingAnalysis(visibility)": [
@@ -7295,6 +7361,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_each_building_analysis_measures_the_towers_picked_from_the_start"
       }
     ],
     "map[].buildingAnalysis(visibility).buildings": [
@@ -7305,6 +7374,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_each_building_analysis_measures_the_towers_picked_from_the_start"
       }
     ],
     "map[].buildingAnalysis(viewScore)": [
@@ -7315,6 +7387,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_each_building_analysis_measures_the_towers_picked_from_the_start"
       }
     ],
     "map[].buildingAnalysis(viewScore).buildings": [
@@ -7325,6 +7400,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_each_building_analysis_measures_the_towers_picked_from_the_start"
       }
     ],
     "map[].buildingAnalysis(viewScore).parks": [
@@ -7335,6 +7413,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_each_building_analysis_measures_the_towers_picked_from_the_start"
       }
     ],
     "map[].buildingAnalysis(viewScore).water": [
@@ -7345,6 +7426,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_each_building_analysis_measures_the_towers_picked_from_the_start"
       }
     ],
     "map[].camera.fitBounds": [
@@ -7358,6 +7442,9 @@
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkMapCamera.test.ts::a map's camera::repro: a camera that fits the map's bounds keeps the node's framing, with the buildings to their tops, and turns it"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].camera.route": [
@@ -7368,6 +7455,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_camera_route_drives_its_path_and_ends_looking_down_on_its_box_from_its_south"
       }
     ],
     "map[].camera.route.bbox": [
@@ -7378,6 +7468,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_camera_route_drives_its_path_and_ends_looking_down_on_its_box_from_its_south"
       }
     ],
     "map[].camera.route.driveSeconds": [
@@ -7388,6 +7481,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_camera_route_drives_its_path_and_ends_looking_down_on_its_box_from_its_south"
       }
     ],
     "map[].camera.route.eyeHeight": [
@@ -7398,6 +7494,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_camera_route_drives_its_path_and_ends_looking_down_on_its_box_from_its_south"
       }
     ],
     "map[].camera.route.lookAhead": [
@@ -7408,6 +7507,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_camera_route_drives_its_path_and_ends_looking_down_on_its_box_from_its_south"
       }
     ],
     "map[].camera.route.path": [
@@ -7418,6 +7520,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_camera_route_drives_its_path_and_ends_looking_down_on_its_box_from_its_south"
       }
     ],
     "map[].camera.route.riseSeconds": [
@@ -7428,6 +7533,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_camera_route_drives_its_path_and_ends_looking_down_on_its_box_from_its_south"
       }
     ],
     "map[].camera.route.turnSeconds": [
@@ -7438,6 +7546,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_camera_route_drives_its_path_and_ends_looking_down_on_its_box_from_its_south"
       }
     ],
     "map[].flowData": [
@@ -7451,6 +7562,9 @@
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/utils/autkMapAndPassTables.test.ts::a map's flowData::names a table the document reads: the trips its flows draw, though no layer draws it, in its map's workspace"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flowData.dataRef": [
@@ -7464,6 +7578,9 @@
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/utils/autkMapAndPassTables.test.ts::a map's flowData::names a table the document reads: the trips its flows draw, though no layer draws it, in its map's workspace"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flowData.destination": [
@@ -7474,6 +7591,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flowData.limit": [
@@ -7484,6 +7604,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flowData.origin": [
@@ -7494,6 +7617,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flowData.tripSummary": [
@@ -7568,6 +7694,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flows[].a": [
@@ -7578,6 +7707,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flows[].b": [
@@ -7588,6 +7720,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flows[].color": [
@@ -7598,6 +7733,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flows[].from": [
@@ -7608,6 +7746,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flows[].name": [
@@ -7618,6 +7759,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flows[].to": [
@@ -7628,6 +7772,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].layerRefs[].pointSizeUnits": [
@@ -7638,6 +7785,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].layerRefs[].rgbBands": [
@@ -7647,6 +7797,9 @@
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkRasters.test.ts::withOpaqueRasters::repro: a raster drawn in true color from three bands is handed on with no transfer function, which the grammar refuses on it"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_true_color_e2e.py::test_a_geotiff_is_drawn_in_true_color_from_its_three_bands_and_an_image_of_class_colors_as_its_classes"
       }
     ],
     "map[].layerRefs[].widthScale": [
@@ -7657,6 +7810,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].params": [
@@ -7747,6 +7903,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].regions[].color": [
@@ -7757,6 +7916,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].regions[].name": [
@@ -7767,6 +7929,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].regions[].ring": [
@@ -7777,6 +7942,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].showUi.selection": [
@@ -7787,6 +7955,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].terrain.tileSource": [
@@ -7797,6 +7968,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_raises_its_ground_on_elevation_tiles_the_test_answers"
       }
     ],
     "plot[scatter].annotations": [
@@ -7807,6 +7981,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].annotations[line]": [
@@ -7817,6 +7994,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].annotations[line].color": [
@@ -7827,6 +8007,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].annotations[line].id": [
@@ -7837,6 +8020,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].annotations[line].label": [
@@ -7847,6 +8033,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].annotations[line].x": [
@@ -7867,6 +8056,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].annotations[line].fit": [
@@ -7877,6 +8069,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].annotations[point]": [
@@ -7957,6 +8152,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].annotations[band].color": [
@@ -7967,6 +8165,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].annotations[band].id": [
@@ -7977,6 +8178,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].annotations[band].label": [
@@ -7997,6 +8201,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].annotations[band].y": [
@@ -8057,6 +8264,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].scales.dimensions": [
@@ -8087,6 +8297,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].scales.x.domain": [
@@ -8097,6 +8310,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].scales.y": [
@@ -8127,6 +8343,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[scatter].topK": [
@@ -8167,6 +8386,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[line]": [
@@ -8177,6 +8399,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[line].color": [
@@ -8187,6 +8412,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[line].id": [
@@ -8197,6 +8425,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[line].label": [
@@ -8207,6 +8438,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[line].x": [
@@ -8217,6 +8451,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[line].y": [
@@ -8227,6 +8464,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[line].fit": [
@@ -8247,6 +8487,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[point].color": [
@@ -8257,6 +8500,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[point].id": [
@@ -8267,6 +8513,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[point].label": [
@@ -8277,6 +8526,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[point].x": [
@@ -8287,6 +8539,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[point].y": [
@@ -8297,6 +8552,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[point].series": [
@@ -8317,6 +8575,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[band].color": [
@@ -8327,6 +8588,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[band].id": [
@@ -8337,6 +8601,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[band].label": [
@@ -8347,6 +8614,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[band].x": [
@@ -8357,6 +8627,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].annotations[band].y": [
@@ -8367,6 +8640,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].filter": [
@@ -8377,6 +8653,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].filter[].attribute": [
@@ -8387,6 +8666,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].filter[].op": [
@@ -8397,6 +8679,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].filter[].value": [
@@ -8407,6 +8692,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].scales": [
@@ -8417,6 +8705,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].scales.dimensions": [
@@ -8467,6 +8758,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].scales.y.domain": [
@@ -8477,6 +8771,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[bar].series": [
@@ -8527,6 +8824,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[line|linechart].annotations[line]": [
@@ -8607,6 +8907,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[line|linechart].annotations[point].color": [
@@ -8627,6 +8930,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[line|linechart].annotations[point].label": [
@@ -8637,6 +8943,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[line|linechart].annotations[point].x": [
@@ -8647,6 +8956,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[line|linechart].annotations[point].y": [
@@ -8667,6 +8979,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[line|linechart].annotations[band]": [
@@ -8847,6 +9162,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[line|linechart].topK": [
@@ -9137,6 +9455,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[parallel-coordinates].scales.dimensions": [
@@ -9147,6 +9468,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[parallel-coordinates].scales.dimensions.*.domain": [
@@ -9157,6 +9481,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[parallel-coordinates].scales.x": [
@@ -9457,6 +9784,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[table].filter": [
@@ -9467,6 +9797,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[table].filter[].attribute": [
@@ -9477,6 +9810,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[table].filter[].op": [
@@ -9487,6 +9823,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[table].filter[].value": [
@@ -9497,6 +9836,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them"
       }
     ],
     "plot[table].scales": [
@@ -9977,6 +10319,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a hexbin chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[hexbin].annotations": [
@@ -10197,6 +10542,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a hexbin chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[hexbin].axisLabels": [
@@ -10207,6 +10555,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a hexbin chart of every key of a plot's colors, ticks, titles and selection, of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[hexbin].categoricalColorMapInterpolator": [
@@ -10267,6 +10618,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a hexbin chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[hexbin].events": [
@@ -10587,6 +10941,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a hexbin chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[hexbin].topK": [
@@ -10627,6 +10984,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a hexbin chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[hexbin].transform.options": [
@@ -10637,6 +10997,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a hexbin chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[hexbin].transform.preset": [
@@ -10647,6 +11010,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a hexbin chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[hexbin].width": [
@@ -10677,6 +11043,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a box plot of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[boxplot].annotations": [
@@ -10897,6 +11266,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a box plot of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[boxplot].axisLabels": [
@@ -10967,6 +11339,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a box plot of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[boxplot].events": [
@@ -11287,6 +11662,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a box plot of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[boxplot].topK": [
@@ -11327,6 +11705,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a box plot of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[boxplot].transform.options": [
@@ -11337,6 +11718,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a box plot of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[boxplot].transform.preset": [
@@ -11347,6 +11731,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a box plot of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[boxplot].width": [
@@ -11377,6 +11764,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a bubble chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[bubble].annotations": [
@@ -11387,6 +11777,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[bubble].annotations[line]": [
@@ -11397,6 +11790,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[bubble].annotations[line].color": [
@@ -11407,6 +11803,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[bubble].annotations[line].id": [
@@ -11417,6 +11816,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[bubble].annotations[line].label": [
@@ -11427,6 +11829,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[bubble].annotations[line].x": [
@@ -11447,6 +11852,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[bubble].annotations[line].fit": [
@@ -11597,6 +12005,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a bubble chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[bubble].axisLabels": [
@@ -11667,6 +12078,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a bubble chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[bubble].events": [
@@ -11987,6 +12401,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a bubble chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[bubble].topK": [
@@ -12047,6 +12464,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a density chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[density].annotations": [
@@ -12267,6 +12687,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a density chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[density].axisLabels": [
@@ -12337,6 +12760,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a density chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[density].events": [
@@ -12657,6 +13083,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a density chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[density].topK": [
@@ -12697,6 +13126,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a density chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[density].transform.options": [
@@ -12707,6 +13139,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a density chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[density].transform.options.bandwidth": [
@@ -12717,6 +13152,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a density chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[density].transform.options.points": [
@@ -12727,6 +13165,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a density chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[density].transform.preset": [
@@ -12737,6 +13178,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a density chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[density].width": [
@@ -12767,6 +13211,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a pie chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[donut]": [
@@ -12777,6 +13224,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a donut chart of every key of a plot's colors, ticks, titles and selection, of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].annotations": [
@@ -12997,6 +13447,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a pie chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].axisLabels": [
@@ -13067,6 +13520,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a pie chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].events": [
@@ -13087,6 +13543,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].filter[].attribute": [
@@ -13097,6 +13556,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].filter[].op": [
@@ -13107,6 +13569,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].filter[].value": [
@@ -13117,6 +13582,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].height": [
@@ -13387,6 +13855,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a pie chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].topK": [
@@ -13397,6 +13868,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].topK.k": [
@@ -13407,6 +13881,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].topK.others": [
@@ -13417,6 +13894,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a plot of every mark with every plot key autk-grammar 5.7.4 adds]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].transform": [
@@ -13427,6 +13907,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a pie chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].transform.options": [
@@ -13437,6 +13920,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a pie chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].transform.options.reducer": [
@@ -13447,6 +13933,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a pie chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].transform.options.value": [
@@ -13457,6 +13946,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a pie chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].transform.preset": [
@@ -13467,6 +13959,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a pie chart of every plot key of autk-grammar 5.7.4]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_plot_marks_e2e.py::test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them"
       }
     ],
     "plot[pie|donut].width": [
