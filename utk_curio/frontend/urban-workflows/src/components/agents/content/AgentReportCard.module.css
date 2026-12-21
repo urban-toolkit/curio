@@ -161,13 +161,15 @@
   color: var(--curio-text-secondary);
 }
 
-/* The values tried break their lines only between words: the chat's
-   word-break: break-word, which the cells inherit, let a column shrink
-   below its longest word and split it. */
+/* The values tried break their lines only between words, never inside one:
+   the chat's word-break: break-word, which the cells inherit, let a column
+   shrink below its longest word and split it, and in a table cell Chrome
+   splits a word that overflow-wrap: break-word lets break, a date and time
+   among them. A word wider than the card scrolls in the box below. */
 .tried th,
 .tried td {
   word-break: normal;
-  overflow-wrap: break-word;
+  overflow-wrap: normal;
 }
 
 /* A table of values tried whose words need more than the card's width
