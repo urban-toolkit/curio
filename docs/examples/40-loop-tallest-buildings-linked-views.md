@@ -126,9 +126,10 @@ on the map; at 0 m all 123 show.
 
 ## With the agents
 
-The **View Analyst** works with the chart, the map and the dashboard, and the **Node Builder** with
-the Python node's settings. Both are in the **Agent palette**, ready to drag onto a node or onto the
-canvas, and each one's chat opens from its badge.
+The **View Analyst** works with the chart, the map and the dashboard, the **Node Builder** with the
+Python node's settings, and the **Evaluator** judges what the dataflow made. All three are in the
+**Agent palette**, ready to drag onto a node or onto the canvas, and each one's chat opens from its
+badge.
 
 1. **What the chart shows.** Dropped on the chart and asked which buildings it shows, the View
    Analyst reads the chart's data, the 37 buildings of 100 m or more, and looks at the chart as your
@@ -148,3 +149,9 @@ canvas, and each one's chat opens from its badge.
    Node Builder, dropped on the Python node and asked to set the minimum height to 200 m, sets its
    slider, and your tab runs the node, the chart and the map again: buildings 3, 68, 23, 85 and 0
    remain.
+5. **The chart and the map, judged.** Asked whether the chart and the map show where the Loop's
+   tallest buildings stand, the **Evaluator** on the canvas reads both views' data and looks at each
+   as your tab draws it. It checks that every height is there and above 0, and tries the minimum
+   height at its two ends on the server: all 123 buildings at 0 m, the 4 tallest at 230 m. Its
+   answer ends with a report card: the verdict, Right, the two checks, both passed, and a row for
+   each value it tried. A try keeps nothing, so the slider still reads 100 m.
