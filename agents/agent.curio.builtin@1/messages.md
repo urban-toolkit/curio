@@ -2567,6 +2567,18 @@ not run: checks names {nodes}, which the try does not name; add each to nodeIds
 
 the checks ran on the first of the {count} outputs this node made
 
+## dataflow-try.checks-no-output
+
+the checks did not run: this node made no output in this try
+
+## dataflow-try.view-partly-tried
+
+this view is handed what the try made of some of its inputs and what the canvas shows of the others, so its output is not read; name in nodeIds the nodes above it that the try did not run, and the try runs them all
+
+## dataflow-try.stopped-while-running
+
+not run: the turn was stopped while the try ran its nodes, so nothing the try made was read or kept
+
 ## builders-check.busy
 
 not run: no place for Solves and tries in the background was free for the person who asked, their own or one hosted guests share, so Curio did not run the node before this check
@@ -2590,6 +2602,10 @@ not run: the code handed to this check is not the node's code on the canvas, so 
 ## builders-check.spec-not-run
 
 not run: Curio runs no chart's or map's spec, nor a node only a browser runs, before a check; inputs gives the columns, their types and the row count of what each of the node's inputs hands it, as the canvas shows them
+
+## builders-check.stopped-while-running
+
+Stopped while {node} ran for the check. Nothing the run makes is kept, and {node}'s code stays as the builder wrote it.
 
 ## node-check.unknown-params
 

@@ -12,32 +12,42 @@ may read, in a session of its own (``common/kept_sessions.py``). The values
 are laid over a copy of the dataflow as it is now (``dataflow_docs.read``,
 ``viewer._with_values``). The code nodes a try names always run; their
 ancestors the values do not reach (``viewer._reached``) hand on the
-outputs the asker's canvas shows them (:func:`_shown`), and the rest run. A
-named view the server hands on, such as a chart, none of whose inputs a
-step of the try made, hands on what the canvas shows, and is read as
-``node.output.read`` reads it.
+outputs the asker's canvas shows them (:func:`_shown`), and the rest run,
+but a node only above one that hands on what the canvas shows, which no
+step of the try reads (:func:`_read_by_what_runs`). A named view the server
+hands on, such as a chart, none of whose inputs a step of the try made,
+hands on what the canvas shows, and is read as ``node.output.read`` reads
+it; one handed what the try made of some inputs and what the canvas shows
+of others is not read, and its entry says why.
 
 At most the validation's node limit runs (``runner.validation_node_limit``),
 each node within ``--validation-exec-timeout`` (``runner.exec_timeout_s``),
-inside the turn's job, whose Stop cancels the steps not yet started. The
-try holds a place among its asker's agent jobs while it runs
-(``agent_jobs.holding_a_try``). A step only a browser runs is named, not run.
+on a thread of its own that holds a place among its asker's agent jobs
+until the try ends and is forgotten (:class:`TryRun`). The turn waits for
+it, and the turn's Stop or its clock ends that wait at once: the steps not
+yet started never start, nothing more of what the try made is read, and the
+turn is told nothing was kept, while a step that runs in the sandbox ends
+on its own, as a run on the server's Cancel lets it end, its place held
+until then. A step only a browser runs is named, not run.
 The outputs of the named nodes are read and described as
 ``upstream_schema.summarize`` describes an input, holding none of the
 asker's saved keys, and the checks the call gives a named node run on the
-whole of its output, as ``node.check`` runs them (``node_checks``); then the
-session and the folders the steps derived in are forgotten: the dataflow,
-its saved outputs and its widgets are as they were. Each try is kept on the
-turn for its report, numbered in the order the turn ran them, with the
-checks its call gave (:data:`KEPT`).
+whole of its output, as ``node.check`` runs them (``node_checks``), or its
+entry says why they did not; then the session and the folders the steps
+derived in are forgotten: the dataflow, its saved outputs and its widgets
+are as they were. Each try is kept on the turn for its report, numbered in
+the order the turn ran them, with the checks its call gave (:data:`KEPT`).
 
 The builders' check runs a code node's own step as such a try before it
 judges the node's code (:func:`for_a_check`, ``builders_check.py``): once,
 with no values, as the person who asked, on what its inputs show on that
 person's canvas, so no node above it runs, kept on no turn, the node's
 output read with each column's empty values counted as ``node.check``
-counts them. A chart's or a map's spec is not run: the check is told what
-its inputs hand it.
+counts them. What only the asker may see of it, its output's first rows and
+all but the last line of what a failed step printed, comes to the check
+only when everyone in the dataflow may see the asker's own results
+(:func:`_rows_for_everyone`). A chart's or a map's spec is not run: the
+check is told what its inputs hand it.
 """
 
 from __future__ import annotations
@@ -45,7 +55,8 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from typing import Optional
+import time
+from typing import Callable, Optional
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import node_checks
@@ -210,12 +221,15 @@ class _Trial:
     def execute(self, step, code, input_ref):
         """Run *step* as the asker, in the try's session, with no node id and
         nothing saved, within the validation's time limit; what it derives
-        goes in a folder of its own, forgotten with the try."""
+        goes in a folder of its own, forgotten with the try. A test rig's
+        hold of the runs on the server holds it too (``runs/jobs.py``)."""
         from utk_curio.backend.app.discovery.infrastructure import media_dirs
         from utk_curio.backend.app.execution import node_exec, runner
+        from utk_curio.backend.app.runs import jobs as run_jobs
         from utk_curio.backend.app.runs.kept import step_call
         from utk_curio.common.kept_sessions import new_session_id
 
+        run_jobs.hold_point()
         call = step_call(self.plan, step, code, input_ref)
         kept_media = media_dirs.kept_media_name(new_session_id())
         with self._lock:
@@ -300,6 +314,138 @@ def _driven(trial: _Trial, stopping) -> tuple[dict, dict, set]:
                 if all(upstream in made for upstream in plan.spec.upstream_nodes(node_id)):
                     made.add(node_id)
     return settled, outputs, made
+
+
+#: How often a turn that waits for its try looks at its Stop and its clock.
+LOOK_S = 0.25
+
+
+class TryRun:
+    """A try (:class:`_Trial`) driven on a thread of its own, which holds a
+    place among its asker's agent jobs (``agent_jobs.run_a_try``) until the
+    try's steps end (:func:`_driven`), *answer* has read what they made and
+    *forget* has forgotten it, whether or not a turn still waits for it: a
+    turn whose Stop or clock ends its wait (:meth:`wait`) is answered at
+    once, its try starts no step and reads nothing more
+    (``trial.cancelled``), and a step that runs ends on its own in the
+    sandbox, as a run on the server's Cancel lets one end. The person the
+    place is counted for is *person*, the attachment *attachment_id*."""
+
+    def __init__(self, trial: _Trial, person: str, attachment_id: str, answer: Callable, forget: Callable):
+        self.trial = trial
+        self.person = person
+        self.attachment_id = attachment_id
+        self._answer = answer
+        self._forget = forget
+        self._lock = threading.Lock()
+        self.done = threading.Event()
+        # Whether the turn stopped waiting for the try (wait).
+        self.left = False
+        # When the try started, and when its steps ended, by the wall clock.
+        self.started_at: Optional[float] = None
+        self.ended_at: Optional[float] = None
+        self.result = None
+        self.failure: Optional[BaseException] = None
+        # Why the try did not start (agent_jobs.JobRefused), or None.
+        self.refused = None
+
+    def start(self, stopping: Callable[[], bool]) -> bool:
+        """Take the try's place and start it on a thread of its own, or here
+        when the turn is stopping already, so none of its steps runs
+        (``run_engine.run_events``). False, with :attr:`refused`, when no
+        place is free or a reset of the test rig holds the start."""
+        try:
+            place = agent_jobs.a_try_place(self.person, self.trial.project_id, self.attachment_id)
+        except agent_jobs.JobRefused as refused:
+            return self._refuse(refused)
+        self.started_at = time.time()
+        if stopping():
+            try:
+                self._body(stopping)
+            finally:
+                self._end(place)
+            return True
+        body = job_registry.in_app_context(visitor_copies.carrying(lambda: self._body(stopping)))
+
+        def run() -> None:
+            try:
+                body()
+            except Exception as exc:  # noqa: BLE001 - said to the turn that waits, or logged
+                self.failure = self.failure or exc
+            finally:
+                self._end(place)
+
+        try:
+            agent_jobs.run_a_try(place, run)
+        except agent_jobs.JobRefused as refused:
+            return self._refuse(refused)
+        except Exception:
+            # No thread runs the try, whose place went back: nothing waits.
+            self.done.set()
+            raise
+        return True
+
+    def _refuse(self, refused) -> bool:
+        self.refused = refused
+        self.done.set()
+        return False
+
+    def _body(self, stopping: Callable[[], bool]) -> None:
+        """Drive the try's steps, read what they made (*answer*), then forget
+        it; what raised is kept for the turn that waits."""
+        try:
+            ran = _driven(self.trial, stopping)
+            self.ended_at = time.time()
+            self.result = self._answer(ran)
+        except Exception as exc:  # noqa: BLE001 - raised to the turn that waits (outcome), or logged
+            self.failure = exc
+        finally:
+            if self.ended_at is None:
+                self.ended_at = time.time()
+            try:
+                self._forget()
+            except Exception as exc:  # noqa: BLE001 - raised to the turn that waits (outcome), or logged
+                if self.failure is None:
+                    self.failure = exc
+
+    def _end(self, place) -> None:
+        """Give the try's place back, then tell the turn that waits that it
+        ended; what raised in a try no turn waits for any more is logged."""
+        agent_jobs.try_place_back(place)
+        with self._lock:
+            self.done.set()
+            left = self.left
+        if left and self.failure is not None:
+            log.warning("A try whose turn stopped waiting for it failed", exc_info=self.failure)
+
+    def wait(self, stopping: Callable[[], bool]) -> bool:
+        """Wait for the try to end: True once it did, False as soon as
+        *stopping* says the turn stops first. Then the try starts no step
+        and reads nothing more (``trial.cancelled``), and a step that runs
+        ends on its own, its place held until then."""
+        while not self.done.wait(LOOK_S):
+            if not stopping():
+                continue
+            with self._lock:
+                if self.done.is_set():
+                    return True
+                self.left = True
+            self.trial.cancelled.set()
+            return False
+        return True
+
+    def outcome(self):
+        """What *answer* answered, once the try ended; what raised in it is
+        raised here."""
+        if self.failure is not None:
+            raise self.failure
+        return self.result
+
+    def duration_ms(self) -> int:
+        """How long the try's steps ran, until now while they run."""
+        started = self.started_at if self.started_at is not None else time.time()
+        ended = self.ended_at if self.ended_at is not None else time.time()
+        return int(max(ended - started, 0.0) * 1000)
 
 
 def _first_rows(name: str, session: str, *, account, owners) -> Optional[dict]:
@@ -487,15 +633,39 @@ def _entry(step, event: Optional[dict], output: Optional[dict], checked: Optiona
     return entry
 
 
+def _made(trial: _Trial, node_id: str, ref: dict, checks: Optional[list], *, account, owners,
+          empties: bool) -> tuple:
+    """What *node_id*'s step of the try made, *ref*: its output read
+    (:func:`_output`), what *checks* answer on it (:func:`_checked`) and,
+    with *empties*, each column's empty values counted (:func:`_empties`):
+    ``(output, checked)``. Once the try is stopped (``trial.cancelled``),
+    nothing more of it is read."""
+    if trial.cancelled.is_set():
+        return None, None
+    output = _output(trial, ref, account=account, owners=owners)
+    if output is None:
+        output = {"unread": agent_text.message("dataflow-try.output-unread")}
+    if trial.cancelled.is_set():
+        return output, None
+    checked = _checked(trial, node_id, ref, checks, account=account, owners=owners) if checks else None
+    read, parts = _own_read(trial, ref, owners)
+    if empties and read is not None and parts == 1 and not trial.cancelled.is_set():
+        _empties(read, output, account=account)
+    return output, checked
+
+
 def _answer(trial: _Trial, named: list, values: dict, checks: dict, ran: tuple, *, user_key: str, spec: dict,
             empties: bool = False) -> dict:
     """The try's answer: the values tried, then each step's entry in the
     order the plan runs them, a named node's with its output read and its
-    checks run once the try made it, or once it handed on what the canvas
-    shows (:func:`_as_shown`, on *spec*, the dataflow *user_key* stores as
-    it is now), or why it holds none of the try's. With *empties*, each
-    column a named node's output describes holds its count of empty values
-    (:func:`_empties`)."""
+    checks run once the try made it (:func:`_made`), or once it handed on
+    what the canvas shows (:func:`_as_shown`, on *spec*, the dataflow
+    *user_key* stores as it is now), or why it holds none of the try's: a
+    view handed what the try made of some inputs and what the canvas shows
+    of others is not read, and checks that did not run say why. With
+    *empties*, each column a named node's output describes holds its count
+    of empty values (:func:`_empties`). Once the try is stopped, nothing
+    more is read."""
     from utk_curio.backend.app.discovery.application.exec_collections import read_account_for
     from utk_curio.backend.app.execution.node_exec import library_keys_of, owners_packages_for
 
@@ -508,19 +678,19 @@ def _answer(trial: _Trial, named: list, values: dict, checks: dict, ran: tuple, 
     entries = []
     for node_id in order:
         output = checked = None
+        forwarded = (settled.get(node_id) or {}).get("status") == "forwarded"
         if node_id in named and node_id in made and node_id in outputs:
-            output = _output(trial, outputs[node_id], account=account, owners=owners)
-            if output is None:
-                output = {"unread": agent_text.message("dataflow-try.output-unread")}
-            if checks.get(node_id):
-                checked = _checked(trial, node_id, outputs[node_id], checks[node_id], account=account,
-                                   owners=owners)
-            read, parts = _own_read(trial, outputs[node_id], owners)
-            if empties and read is not None and parts == 1:
-                _empties(read, output, account=account)
-        elif node_id in named and node_id in outputs and _handed_on_as_shown(trial, node_id, settled, made):
-            output, checked = _as_shown(trial, node_id, checks.get(node_id), user_key=user_key, spec=spec,
-                                        empties=empties)
+            output, checked = _made(trial, node_id, outputs[node_id], checks.get(node_id), account=account,
+                                    owners=owners, empties=empties)
+        elif node_id in named and node_id in outputs and forwarded and not trial.cancelled.is_set():
+            if _handed_on_as_shown(trial, node_id, settled, made):
+                output, checked = _as_shown(trial, node_id, checks.get(node_id), user_key=user_key, spec=spec,
+                                            empties=empties)
+            else:
+                partly = agent_text.message("dataflow-try.view-partly-tried")
+                output, checked = {"unread": partly}, ({"checksNotRun": partly} if checks.get(node_id) else None)
+        if node_id in named and checks.get(node_id) and checked is None:
+            checked = {"checksNotRun": agent_text.message("dataflow-try.checks-no-output")}
         entries.append(_entry(trial.plan.steps[node_id], settled.get(node_id), output, checked, trial.keys))
     return {"values": values, "nodes": entries, "kept": agent_text.message("dataflow-try.kept-nothing")}
 
@@ -575,8 +745,9 @@ def _plan(asker, user_key: str, project_id: str, spec: dict, named: list, values
     """The try's plan (``run_engine.plan_run``) of *spec* with *values* laid
     over it: the nodes *named*, the code nodes among them always run,
     whatever the canvas shows of them, and their ancestors, less the ancestors the values do not
-    reach, which hand on what the asker's canvas shows them; and the nodes
-    the values reach (``viewer._reached``)."""
+    reach, which hand on what the asker's canvas shows them, and less those
+    above them, which no step of the try reads (:func:`_read_by_what_runs`);
+    and the nodes the values reach (``viewer._reached``)."""
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.run_engine import plan_run
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
@@ -600,7 +771,33 @@ def _plan(asker, user_key: str, project_id: str, spec: dict, named: list, values
     reuse = {node_id: ref for node_id, ref in shown.items() if node_id not in reached}
     plan = plan_run(overlaid, target_node_ids=named, reuse=reuse,
                     templates=templates, labels=labels, packages=packages)
-    return plan, reached
+    return _read_by_what_runs(plan, named), reached
+
+
+def _read_by_what_runs(plan, named: list):
+    """*plan*, a try's plan of the nodes *named* (``run_engine.plan_run``),
+    cut to those nodes and the steps whose outputs they read through the
+    steps the try runs: a node above an ancestor that hands on what the
+    canvas shows (``plan.reuse``) is read by no step of the try, so it does
+    not run, as the builders' check's run is cut to its node's own step
+    (:func:`_its_own_step`)."""
+    from dataclasses import replace
+
+    kept: set = set()
+    waiting = [node_id for node_id in named if node_id in plan.steps]
+    while waiting:
+        node_id = waiting.pop()
+        if node_id in kept:
+            continue
+        kept.add(node_id)
+        waiting += [upstream for upstream in plan.spec.upstream_nodes(node_id)
+                    if upstream in plan.steps and upstream not in plan.reuse]
+    if len(kept) == len(plan.steps):
+        return plan
+    levels = [[node_id for node_id in level if node_id in kept] for level in plan.levels]
+    return replace(plan, steps={node_id: step for node_id, step in plan.steps.items() if node_id in kept},
+                   levels=[level for level in levels if level],
+                   unplanned={node_id: why for node_id, why in plan.unplanned.items() if node_id in kept})
 
 
 def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[str, str]:
@@ -619,27 +816,29 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
 
 
 def for_a_check(user_key: str, project_id: str, loop_ctx: dict, node_id: str, spec: dict, *,
-                own_code: bool = True) -> dict:
+                own_code: bool = True):
     """The run the builders' check is handed of *node_id*, a node of *spec*,
     the dataflow *project_id* that *user_key* stores as the check's context
-    read it (``builders_check.py``), for the person the turn asks for.
+    read it (``builders_check.py``), for the person the turn asks for,
+    decided before anything runs.
 
     Only a node a run executes is run, and only its own step: once, as it
     is, as a try of no values kept on no turn, on what each of its inputs
-    shows on that person's canvas, so no node above it runs. That is
-    ``{"nodes": [its entry]}``, as a try answers it, each column of its
-    output counted for its empty values, its first rows left out unless
-    everyone in the dataflow may see them (:func:`_rows_for_everyone`).
+    shows on that person's canvas, so no node above it runs. That run is
+    returned not yet started (:class:`TryRun`), its place among the asker's
+    agent jobs taken as it starts; its answer is ``{"nodes": [its entry]}``,
+    as a try answers it, each column of its output counted for its empty
+    values, its first rows and all but the last line of what a failed step
+    printed left out unless everyone in the dataflow may see them
+    (:func:`_rows_for_everyone`, :func:`_for_everyone`).
 
     Else ``{"notRun": why}``, in words written for the check: a chart, a map
     or a node only a browser runs, whose spec is not run, with ``inputs``,
     what each of its inputs hands it as the canvas shows it
     (:func:`_handed_to`); a code node whose code the check does not judge
-    (*own_code* false), one an input of which shows no output, one no place
-    is free for among the asker's agent jobs, or one the asker's saved keys
-    could not be read for; and the server's error words when the turn has no
-    asker or the agent jobs refuse the try otherwise than as full. Any other
-    error on the server raises."""
+    (*own_code* false), one an input of which shows no output, or one the
+    asker's saved keys could not be read for; and the server's error words
+    when the turn has no asker. Any other error on the server raises."""
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.run_engine import plan_run
     from utk_curio.backend.app.execution.run_plan import node_role
@@ -672,25 +871,18 @@ def for_a_check(user_key: str, project_id: str, loop_ctx: dict, node_id: str, sp
     except Exception:  # noqa: BLE001 - a run whose keys cannot be read runs nothing, told why
         log.warning("The builders' check could not read the saved keys of %s", user_key, exc_info=True)
         return {"notRun": agent_text.message("builders-check.keys-unread")}
-    try:
-        with agent_jobs.holding_a_try(person, project_id, str(loop_ctx.get("attachment_id") or "")):
-            trial = _Trial(asker.id, project_id, _its_own_step(plan, node_id), saved)
-            try:
-                ran = _driven(trial, loop_ctx.get("stopping") or (lambda: False))
-                record = _answer(trial, [node_id], {}, {}, ran, user_key=user_key, spec=spec, empties=True)
-                everyone = _rows_for_everyone(trial, ran[1].get(node_id) if node_id in ran[2] else None,
-                                              user_key=user_key, project_id=project_id)
-            finally:
-                _forget(trial, asker, node_id)
-    except agent_jobs.JobRefused as exc:
-        if exc.status == 429:
-            return {"notRun": agent_text.message("builders-check.busy")}
-        return {"notRun": agent_text.message("builders-check.server-error")}
-    entries = record["nodes"]
-    if not everyone:
-        for entry in entries:
-            _without_rows(entry.get("output"))
-    return {"nodes": entries}
+    trial = _Trial(asker.id, project_id, _its_own_step(plan, node_id), saved)
+    exec_key = _exec_key(asker)
+
+    def answer(ran: tuple) -> dict:
+        entries = _answer(trial, [node_id], {}, {}, ran, user_key=user_key, spec=spec, empties=True)["nodes"]
+        if not _rows_for_everyone(trial, ran[1].get(node_id) if node_id in ran[2] else None,
+                                  user_key=user_key, project_id=project_id):
+            _for_everyone(entries, trial.keys)
+        return {"nodes": entries}
+
+    return TryRun(trial, person, str(loop_ctx.get("attachment_id") or ""), answer,
+                  lambda: _forget(trial, exec_key, node_id))
 
 
 def _its_own_step(plan, node_id: str):
@@ -751,19 +943,32 @@ def _handed_to(asker, user_key: str, project_id: str, spec: dict, node_id: str, 
 
 
 def _rows_for_everyone(trial: _Trial, ref: Optional[dict], *, user_key: str, project_id: str) -> bool:
-    """Whether the first rows of the output *ref* names, which the try's
-    step made as the asker's own result, may be shown to everyone in the
-    dataflow, by the rule the report's card shows a check's rows by
-    (``node_outputs.shown_to_everyone``). An output the step did not make
-    holds none to show."""
+    """Whether what the try's step made as the asker's own result, the
+    first rows of the output *ref* names, or what a step that made none
+    printed, may be shown to everyone in the dataflow, by the rule the
+    report's card shows a check's rows by (``node_outputs.shown_to_everyone``),
+    asked of the output by its name, and of a step that made none by no
+    name, which no run of the asker's recorded."""
     from utk_curio.backend.app.projects import output_reads
 
     names = node_outputs.output_names(ref or {})
-    if not names:
-        return True
     found = node_outputs.ToRead(None, reader=trial.asker(), dataflow=project_id)
-    read = output_reads.OutputRead(file_name=names[0], session=trial.session, saved_path=None, own=True)
+    read = output_reads.OutputRead(file_name=names[0] if names else "", session=trial.session, saved_path=None,
+                                   own=True)
     return node_outputs.shown_to_everyone(found, read, user_key=user_key, project_id=project_id)
+
+
+def _for_everyone(entries: list, keys: dict) -> None:
+    """Take out of *entries*, a try's answer of the asker's own results,
+    what not everyone in the dataflow may see: each output's first rows
+    (:func:`_without_rows`), and all but the last line of what a failed
+    step printed, that line cut as a failure's words are
+    (``job_registry.failure_text``), holding none of *keys*."""
+    for entry in entries:
+        _without_rows(entry.get("output"))
+        if isinstance(entry.get("error"), str):
+            lines = [line.strip() for line in entry["error"].splitlines() if line.strip()]
+            entry["error"] = job_registry.failure_text(lines[-1] if lines else "", keys)
 
 
 def _without_rows(output) -> None:
@@ -777,12 +982,12 @@ def _without_rows(output) -> None:
         _without_rows(part)
 
 
-def _forget(trial: _Trial, asker, node_id: str) -> None:
-    """Forget what the builders' check's try made (:meth:`_Trial.forget`).
-    A failure to forget is logged, and the run the node made stays the
-    check's."""
+def _forget(trial: _Trial, exec_key: str, node_id: str) -> None:
+    """Forget what the builders' check's try made (:meth:`_Trial.forget`),
+    in the media folder of *exec_key* (:func:`_exec_key`). A failure to
+    forget is logged, and the run the node made stays the check's."""
     try:
-        trial.forget(_exec_key(asker))
+        trial.forget(exec_key)
     except Exception:  # noqa: BLE001 - a run that ended is kept, its leftovers logged
         log.warning("The builders' check could not forget its try of node %s", node_id, exc_info=True)
 
@@ -791,8 +996,10 @@ def _tried(user_key: str, project_id: str, loop_ctx: dict, named: list, values: 
     """The nodes *named* run with *values* laid over the dataflow's
     (:func:`_plan`), as a run of its own (:class:`_Trial`), within the node
     limit and a place among the asker's agent jobs, then answered node by
-    node (:func:`_answer`) and forgotten. ``("ok", the answer, the dataflow
-    as it is now)``, or the status and words of why nothing ran, and None."""
+    node (:func:`_answer`) and forgotten (:class:`TryRun`). ``("ok", the
+    answer, the dataflow as it is now)``, or the status and words of why
+    nothing ran, or why nothing it made is kept when the turn's Stop or its
+    clock came first, and None."""
     from utk_curio.backend.app.execution import runner
     from utk_curio.backend.app.execution.run_engine import PlanError
 
@@ -826,15 +1033,13 @@ def _tried(user_key: str, project_id: str, loop_ctx: dict, named: list, values: 
     # node.check's and dashboard.try's answers hold none. Raises when the
     # store cannot be listed: nothing runs then.
     saved = agents_askers.saved_key_values(person)
-    try:
-        with agent_jobs.holding_a_try(person, project_id, str(loop_ctx.get("attachment_id") or "")):
-            trial = _Trial(asker.id, project_id, plan, saved)
-            try:
-                record = _answer(trial, named, values, checks, _driven(trial, stopping), user_key=user_key,
-                                 spec=spec)
-            finally:
-                trial.forget(_exec_key(asker))
-    except agent_jobs.JobRefused as exc:
+    trial = _Trial(asker.id, project_id, plan, saved)
+    exec_key = _exec_key(asker)
+    running = TryRun(trial, person, str(loop_ctx.get("attachment_id") or ""),
+                     lambda ran: _answer(trial, named, values, checks, ran, user_key=user_key, spec=spec),
+                     lambda: trial.forget(exec_key))
+    if not running.start(stopping):
+        exc = running.refused
         if exc.status == 429 and exc.group == agent_jobs.GUESTS:
             busy = agent_text.message("dataflow-try.guests-busy", count=agent_jobs.MAX_ACTIVE_GUEST_JOBS)
         elif exc.status == 429:
@@ -842,7 +1047,11 @@ def _tried(user_key: str, project_id: str, loop_ctx: dict, named: list, values: 
         else:
             busy = agent_text.message("dataflow-try.not-now")
         return (*_not_run(busy), None)
-    return "ok", record, spec
+    if not running.wait(stopping):
+        # The turn stopped while the try ran: nothing it made is read or
+        # kept, and a step that runs ends on its own, holding its place.
+        return (*_not_run(agent_text.message("dataflow-try.stopped-while-running")), None)
+    return "ok", running.outcome(), spec
 
 
 def _exec_key(asker) -> str:
