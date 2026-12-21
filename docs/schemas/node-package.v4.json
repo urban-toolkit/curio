@@ -184,10 +184,17 @@
       "if": { "required": ["fetch"] },
       "then": {
         "properties": {
-          "runtime": { "const": "transformers" },
+          "runtime": { "enum": ["transformers", "torch"] },
           "entry": { "pattern": "^models/[^/\\\\.][^/\\\\]*$" }
         }
       },
+      "allOf": [
+        {
+          "description": "A torch model's weights are the files its fetch names: no package ships them.",
+          "if": { "required": ["runtime"], "properties": { "runtime": { "const": "torch" } } },
+          "then": { "required": ["fetch"] }
+        }
+      ],
       "properties": {
         "type": {
           "type": "string",
@@ -198,13 +205,13 @@
         },
         "runtime": {
           "type": "string",
-          "enum": ["onnx", "transformers"],
-          "description": "'onnx': one .onnx file, with any external data beside it. 'transformers': a checkpoint folder from_pretrained reads."
+          "enum": ["onnx", "transformers", "torch"],
+          "description": "'onnx': one .onnx file, with any external data beside it. 'transformers': a checkpoint folder from_pretrained reads. 'torch': a folder of PyTorch weights the package's own code loads, which its fetch names."
         },
         "entry": {
           "type": "string",
           "pattern": "^models/[^/\\\\]+(/[^/\\\\]+)*$",
-          "description": "The .onnx file, or the checkpoint folder, under models/."
+          "description": "The .onnx file, or the checkpoint folder or the folder of weights, under models/."
         },
         "input": { "$ref": "#/$defs/modelInput" },
         "labels": {
@@ -214,7 +221,7 @@
           "description": "The class of each output channel, or a model's text prompts. A Transformers checkpoint may leave them to its config.json; a model with no classes names none."
         },
         "fetch": { "$ref": "#/$defs/modelFetch" },
-        "sizeBytes": { "type": "integer", "minimum": 0, "description": "The size of the weights in bytes." },
+        "sizeBytes": { "type": "integer", "minimum": 0, "description": "The size of the weights in bytes: for a fetch by URL, the sum of its files' sizes." },
         "discoverySource": {
           "type": "object",
           "maxProperties": 16,
@@ -227,8 +234,42 @@
       }
     },
     "modelFetch": {
+      "description": "Weights the package ships without, which Curio downloads into the entry folder, a folder directly under models/, the first time a node runs the model (scripts/fetch_model_weights.py fetches them ahead), each file checked against its digest before it is placed where a node reads it. One of two forms, never both: files of a Hugging Face repository at one commit, or files each downloaded from a URL of its own.",
+      "oneOf": [{ "$ref": "#/$defs/modelFetchHuggingFace" }, { "$ref": "#/$defs/modelFetchUrl" }]
+    },
+    "modelFetchUrl": {
       "type": "object",
-      "description": "Weights the package ships without, which Curio downloads into the entry folder, a Transformers checkpoint directly under models/, the first time a node runs the model (scripts/fetch_model_weights.py fetches them ahead): files of a Hugging Face repository at one commit, each with the digest Hugging Face's model API lists for it, which each file is checked against.",
+      "description": "Files each downloaded from the https URL it names, with its size in bytes, which bounds its download and is checked before its sha256. The sizes add up to the model's sizeBytes, at most 2 GiB. Only a package Curio ships may name one: an account's own package that does is refused as it is added.",
+      "required": ["files"],
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1024,
+          "items": { "$ref": "#/$defs/modelFetchUrlFile" }
+        }
+      }
+    },
+    "modelFetchUrlFile": {
+      "type": "object",
+      "description": "One file: its file name in the entry folder, the URL it downloads from (https, a host by its name, no user name, password or fragment), its size in bytes and its sha256.",
+      "required": ["path", "url", "size", "sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 512, "pattern": "^[^/\\\\.][^/\\\\]*$" },
+        "url": {
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?([/?][A-Za-z0-9._~:/?@!$&'()*+,;=%-]*)?$"
+        },
+        "size": { "type": "integer", "minimum": 1, "maximum": 2147483648 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" }
+      }
+    },
+    "modelFetchHuggingFace": {
+      "type": "object",
+      "description": "Files of a Hugging Face repository at one commit, each with the digest Hugging Face's model API lists for it.",
       "required": ["huggingface", "revision", "files"],
       "additionalProperties": false,
       "properties": {
