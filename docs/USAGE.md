@@ -2499,10 +2499,11 @@ the page opens.
   touching the canvas positions.
 - **The View Analyst** pins and unpins nodes when you ask it, and places and sizes tiles
   when the dataflow's owner asks; a pin it makes at your ask saves the outputs feeding the
-  tile, as your own pin does. It also tries the controls: it runs the dashboard with values
-  it picks, as a viewer's change does, and reads the rows each tile then draws from. A try
-  draws nothing, so it tells you what those rows hold, never how a tile would look. A try
-  changes and keeps nothing, and like a viewer's run it uses none of your keys
+  tile, as your own pin does. It and the Evaluator also try the controls: each runs the
+  dashboard with values it picks, as a viewer's change does, and reads the rows each tile
+  then draws from. A try draws nothing, so the agent tells you what those rows hold, never
+  how a tile would look. A try changes and keeps nothing, and like a viewer's run it uses
+  none of your keys
   ([AGENT-CATALOG.md](AGENT-CATALOG.md#dashboards)).
 - **Scenarios** each get a column, framed under a header in the scenario's color. The
   tiles they share (their shared context, and any other tile no scenario feeds) come
