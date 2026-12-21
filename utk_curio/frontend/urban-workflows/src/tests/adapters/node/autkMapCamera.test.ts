@@ -55,18 +55,21 @@ function standingCamera() {
 }
 
 /**
- * An AutkMap with *layers*, its canvas laid out at 480 by 300, its layers drawn
- * from *origin*, and its `fitBounds`. autk-map's own reset (`ownReset`, its R
- * key) puts the camera 10,000 units straight above the origin.
+ * An AutkMap with *layers*, its canvas laid out at 480 by 300 CSS pixels, its
+ * layers drawn from *origin* in EPSG:3395, Curio's default workspace, and its
+ * `fitBounds`. autk-map's own reset (`ownReset`, its R key) puts the camera
+ * 10,000 units straight above the origin.
  */
 function cameraMap(layers: any[], origin: number[] = [1000, 2000]) {
   const canvas = document.createElement("canvas");
   Object.defineProperty(canvas, "offsetWidth", { get: () => WIDTH, configurable: true });
   Object.defineProperty(canvas, "offsetHeight", { get: () => HEIGHT, configurable: true });
+  Object.defineProperty(canvas, "clientHeight", { get: () => HEIGHT, configurable: true });
   const camera = standingCamera();
   const map: any = withFitBounds({
     canvas,
     camera,
+    workspaceCrs: "EPSG:3395",
     renderer: { pixelWidth: WIDTH * 2, pixelHeight: HEIGHT * 2 },
     layerManager: { layers, hasOrigin: true, origin },
     requestRender: jest.fn(),
@@ -93,6 +96,16 @@ const BLOCKS = () => [flatLayer(40, -10, 1200, 700)];
 /** Where the node frames BLOCKS with fitBounds: straight down on (40, -10), as high as fits them. */
 const FRAMED = fittedCamera([-560, -360, 640, 340], 0, WIDTH / HEIGHT, FOVY);
 const HIGH = FRAMED.eye[2];
+
+/**
+ * How far a `zoom` puts the eye from the point it looks at, as a web map's
+ * tiles of 256 CSS pixels show the world at that zoom: the world's width in
+ * EPSG:3395, 2 pi times the earth's radius of 6,378,137 m, over 256 times
+ * 2^zoom pixels, times the pixels of the canvas's height (300) the view's
+ * field of view spans: about 612 units at zoom 16.5 and 306 at 17.5.
+ */
+const zoomDistance = (zoom: number) =>
+  (2 * Math.PI * 6378137) / (256 * 2 ** zoom) * HEIGHT / (2 * Math.tan(FOVY / 2));
 
 /**
  * The view turned round *lookAt* on the ground: the eye *distance* away from
@@ -155,14 +168,48 @@ describe("a map's camera", () => {
     expect(map.requestRender).toHaveBeenCalled();
   });
 
-  test("with a zoom, the eye is 10000 / 2^(zoom - 10) units from the middle: 625 at zoom 14, 312.5 at zoom 15", () => {
+  test("with a zoom, the eye is as far from the middle as a web map's tiles show that zoom on the canvas's height: about 612 units at zoom 16.5, 306 at 17.5", () => {
+    expect(zoomDistance(16.5)).toBeCloseTo(611.6539, 3);
+    expect(zoomDistance(17.5)).toBeCloseTo(305.8270, 3);
+
     const above = cameraMap(BLOCKS());
-    frameMaps(drawn(oneMap({ zoom: 14 }), above.map));
-    expectView(above.map.camera.view, turned(FRAMED.lookAt, 625, 0, 0));
+    frameMaps(drawn(oneMap({ zoom: 16.5 }), above.map));
+    expectView(above.map.camera.view, turned(FRAMED.lookAt, zoomDistance(16.5), 0, 0));
 
     const tilted = cameraMap(BLOCKS());
-    frameMaps(drawn(oneMap({ zoom: 15, pitch: 40, bearing: 300 }), tilted.map));
-    expectView(tilted.map.camera.view, turned(FRAMED.lookAt, 312.5, 40, 300));
+    frameMaps(drawn(oneMap({ zoom: 17.5, pitch: 40, bearing: 300 }), tilted.map));
+    expectView(tilted.map.camera.view, turned(FRAMED.lookAt, zoomDistance(17.5), 40, 300));
+  });
+
+  test("repro: a camera that fits the map's bounds keeps the node's framing, with the buildings to their tops, and turns it", () => {
+    // A tower 90 units tall in the middle of the blocks: the node frames it to its top.
+    const tower = {
+      position: new Float32Array([0, 0, 0, 20, 0, 0, 20, 20, 90, 0, 20, 90]),
+      _dimension: 3,
+    };
+    const { map } = cameraMap([...BLOCKS(), tower]);
+    // autk-map's plain fitBounds() frames the ground of the layer that set the origin: the blocks, in the world's coordinates.
+    map.layerManager.bounds = [440, 1640, 1640, 2340];
+    const plainFit = map.fitBounds;
+    map.fitBounds = jest.fn((...args: any[]) => plainFit(...args));
+    frameMaps(drawn(oneMap({ fitBounds: true, pitch: 50, bearing: 30 }), map));
+
+    // Framed once, on every layer with the tower's top (its `height`), never again with autk-map's plain fit.
+    expect(map.fitBounds).toHaveBeenCalledTimes(1);
+    expect(map.fitBounds.mock.calls[0][1]).toEqual({ height: 90 });
+    const framedTall = fittedCamera([-560, -360, 640, 340], 90, WIDTH / HEIGHT, FOVY);
+    expect(framedTall.eye[2]).toBeGreaterThan(HIGH);
+    expect(map.camera.resetCamera.mock.calls[0]).toEqual([[0, 1, 0], framedTall.lookAt, framedTall.eye, framedTall.far]);
+    // Turned round the framed view's middle, as far from it as the framing put the eye above it.
+    expectView(map.camera.view, turned(framedTall.lookAt, framedTall.eye[2] - framedTall.lookAt[2], 50, 30));
+
+    // Its R key frames and turns it the same way.
+    map.camera.resetCamera([0, 1, 0], [300, 200, 0], [300, 200, 90]);
+    const opened = turned(framedTall.lookAt, framedTall.eye[2] - framedTall.lookAt[2], 50, 30);
+    map.resetCamera();
+    expectView(map.camera.view, opened);
+    expect(map.fitBounds).toHaveBeenCalledTimes(2);
+    expect(map.fitBounds.mock.calls[1][1]).toEqual({ height: 90 });
   });
 
   test("no camera, or one that asks for nothing, leaves the framed view straight down", () => {

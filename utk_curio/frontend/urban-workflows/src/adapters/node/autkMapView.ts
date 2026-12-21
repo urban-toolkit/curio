@@ -37,10 +37,17 @@
  * run keeps for the map) or else the middle of the view, as far from it as the
  * eye is high, so it only ever turns a view that looks straight down: the
  * framed one, or autk-map's own for a map with nothing to frame. A camera's
+ * `fitBounds` is Curio's framing there: the grammar's run fits the map with
+ * autk-map's plain `fitBounds`, on the ground of the first layer it loaded
+ * alone, and Curio frames it again on every layer, with the buildings to
+ * their tops (`withoutFitBounds`). A camera's
  * `motion` is a tour, which the grammar's run starts from its own view, before
  * Curio frames the map, and which would set the camera at every frame: once
  * Curio framed and turned a map, it plays the tour again with the grammar's
- * `playCameraMotion`, from the turned view, which stops the run's.
+ * `playCameraMotion`, from the turned view, which stops the run's. A camera's
+ * `route` is a drive along a path that the grammar's run plays from views of
+ * its own, setting the camera at every frame until it ends: it plays on over
+ * Curio's framing, as the run started it.
  *
  * A map in terrain mode (`terrain`) keeps the view its terrain fits, turned by
  * its camera, as the grammar's run left it, with the run's own tour: Curio
@@ -195,8 +202,21 @@ function stopRunTour(grammar: unknown, index: number): void {
 function turnBySpecCamera(map: any): boolean {
     const turn = map?.[SPEC_CAMERA] as SpecCamera | undefined;
     if (!turn) return false;
-    turn.applyCamera(map, turn.camera);
+    turn.applyCamera(map, withoutFitBounds(turn.camera));
     return true;
+}
+
+/**
+ * *camera* without its `fitBounds`, which asks the grammar's `applyCamera` to
+ * fit the map with autk-map's plain `fitBounds`, on the ground of the first
+ * layer it loaded alone: the view Curio turns stands in for that fit, framed
+ * on every layer with the buildings to their tops (`frameMap`), or autk-map's
+ * own for a map with nothing to frame.
+ */
+function withoutFitBounds(camera: CameraSpec): CameraSpec {
+    if (!('fitBounds' in camera)) return camera;
+    const { fitBounds: _fit, ...turn } = camera;
+    return turn;
 }
 
 /**
