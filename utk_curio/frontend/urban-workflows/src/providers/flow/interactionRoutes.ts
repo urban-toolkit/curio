@@ -10,9 +10,10 @@
  * there (adapters/node/autkGrammarBehavior). An edge saved before views had
  * dots joins two nodes' own handles, and carries what it always did.
  *
- * A selection goes on along a chain of nodes that are no Data Pools
- * (`chainedDeliveries`): what one node receives over a route goes on over
- * that node's routes, still the selection of the node it was made in.
+ * A selection goes on along a chain of nodes that show the selections they
+ * receive and are no Data Pools (`chainedDeliveries`): what one such node
+ * receives over a route goes on over its routes, still the selection of the
+ * node it was made in.
  */
 import { interactionHandleView, isInteractionEdge, type EdgeLike } from '../../contracts/interactionEdges';
 import { selectsOfView } from '../../utils/autkSelects';
@@ -98,22 +99,28 @@ export function deliveriesOver(sender: string, details: unknown, routes: readonl
  * First one hop, over each route out of *sender*, as `deliveriesOver` gives
  * it: a pool takes the selection too, and a pool (*isPool*) sends none, to a
  * pool or to any other node. Then a chain: from each node it reached that is
- * no pool, the selection goes on over that node's routes into nodes that are
- * no pools. It goes on as *sender*'s, with the details and `fromView` its
- * first route gave it, and each delivery names the view its own route goes
- * to (`toView`). A route out of a node carries it on when the route leaves
- * the node's own handle, when the delivery reached the whole node, or when
- * the route leaves the very view the delivery reached: a delivery into one
- * view of a node of several goes on out of that view's handle and the node's
- * own, not out of another view's. It never goes straight back over the edge
- * it came by, nor into *sender*, and a node gets each delivery once, to the
- * whole node or to each of its views, so a cycle ends.
+ * no pool and passes a selection on (*passesOn*), the selection goes on over
+ * that node's routes into nodes that are no pools. A node that passes none
+ * on, such as a Simple View, which shows no selection it receives
+ * (registry/interactionRoles `showsReceivedSelections`), still takes what
+ * reaches it, and the chain goes on from no such node; its own selection
+ * goes over its routes as any sender's does. The selection goes on as
+ * *sender*'s, with the details and `fromView` its first route gave it, and
+ * each delivery names the view its own route goes to (`toView`). A route out
+ * of a node carries it on when the route leaves the node's own handle, when
+ * the delivery reached the whole node, or when the route leaves the very view
+ * the delivery reached: a delivery into one view of a node of several goes on
+ * out of that view's handle and the node's own, not out of another view's. It
+ * never goes straight back over the edge it came by, nor into *sender*, and a
+ * node gets each delivery once, to the whole node or to each of its views, so
+ * a cycle ends.
  */
 export function chainedDeliveries(
   sender: string,
   details: unknown,
   routes: Iterable<InteractionRoute>,
   isPool: (node: string) => boolean,
+  passesOn: (node: string) => boolean,
 ): Map<string, IInteraction[]> {
   const given = new Map<string, IInteraction[]>();
   if (isPool(sender)) return given;
@@ -130,10 +137,11 @@ export function chainedDeliveries(
   };
   // Each step of the chain: a delivery and the route it came by. A route is
   // taken once with each of the selects the first routes gave, which the
-  // view they came from names.
+  // view they came from names. No step starts at a node that passes nothing on.
   const steps: Array<{ came: InteractionRoute; delivery: IInteraction }> = [];
   const taken = new Set<string>();
   const step = (came: InteractionRoute, delivery: IInteraction) => {
+    if (!passesOn(came.to)) return;
     const key = JSON.stringify([delivery.fromView ?? null, routeKey(came)]);
     if (taken.has(key)) return;
     taken.add(key);

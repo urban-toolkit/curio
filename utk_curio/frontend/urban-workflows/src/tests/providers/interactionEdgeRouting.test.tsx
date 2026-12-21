@@ -5,7 +5,8 @@
  * Every view's selection is recorded, whatever its edges, and
  * applyNewInteractions sends it along each interaction edge: to a Data Pool,
  * or to the view at the other end, and from that view on along a chain of
- * views, never through a pool. Two other paths reach views with no
+ * views, never through a pool, nor on from a Simple View, which shows no
+ * selection it receives. Two other paths reach views with no
  * interaction edge, by design: a Data Pool echoes the rows a selection flags
  * to every node it feeds on data edges, and a selection tag reads any view.
  *
@@ -684,6 +685,35 @@ describe('Simple Views', () => {
     expect(heldBy('A')).toEqual([{ nodeId: 'S', details: played, priority: 1 }]);
     expect(heldBy('M')).toEqual([{ nodeId: 'S', details: played, priority: 1 }]);
     expect((played as any)[PLAYER_SELECT].data).toEqual({ t_s: [0, 4.5] });
+  });
+
+  // Example 31 (docs/examples/31-sideseeing-objects-along-a-walk.json) links
+  // its Simple View to its map and to its swimlane. A Simple View shows no
+  // selection it receives, so a chain stops there (registry/interactionRoles
+  // `showsReceivedSelections`): a pick in one view, or the other's empty
+  // report when it draws again, reaches the Simple View and goes no further.
+  test("a chain stops at a Simple View: a chart's pick reaches it and not the chart beyond it, and that chart's empty report leaves the first chart the range played", async () => {
+    await renderFlow();
+    await addNodes(makeNode('S', SIMPLE), makeNode('M', VEGA), makeNode('W', VEGA));
+    await draw('S', 'M', 'interaction');
+    await draw('S', 'W', 'interaction');
+    expectDrawn([['S', 'M', 'interaction'], ['S', 'W', 'interaction']]);
+    const played = latestSelect(cardClick(0), PLAYER_SELECT, playerSelect(playedRange({}, 4.5)));
+    await select('S', played);
+    expect(heldBy('M')).toEqual([{ nodeId: 'S', details: played, priority: 1 }]);
+    expect(heldBy('W')).toEqual([{ nodeId: 'S', details: played, priority: 1 }]);
+
+    await select('M', pick([1]));
+
+    expect(heldBy('S')).toEqual([{ nodeId: 'M', details: pick([1]), priority: 1 }]);
+    expect(heldBy('W')).toEqual([{ nodeId: 'S', details: played, priority: 1 }]);
+
+    // W draws again, and reports its select empty (hook/useVega.ts:1133-1140).
+    const drawnAgain = { pick: { type: VisInteractionType.UNDETERMINED, data: [], source: NodeType.VIS_VEGA } };
+    await select('W', drawnAgain);
+
+    expect(heldBy('S')).toEqual([{ nodeId: 'W', details: drawnAgain, priority: 1 }]);
+    expect(heldBy('M')).toEqual([{ nodeId: 'S', details: played, priority: 1 }]);
   });
 
   test('an interaction edge between two Simple Views is refused, saying why', async () => {

@@ -5,8 +5,9 @@
  * how much: a node's own handle (`in/out`) sends every view's selects and
  * delivers to the whole node; a view's (`in/out@<id>`) sends that view's
  * selection alone and delivers to that view alone. A selection goes on along
- * a chain of nodes that are no Data Pools (`chainedDeliveries`). The module is
- * loaded in each test, so a checkout without it fails each test on its own.
+ * a chain of nodes that pass it on and are no Data Pools (`chainedDeliveries`).
+ * The module is loaded in each test, so a checkout without it fails each test
+ * on its own.
  */
 import { NodeType, VisInteractionType } from "../../constants";
 
@@ -20,7 +21,8 @@ const routes = () =>
     deliveriesOver: (sender: string, details: unknown, over: readonly Route[]) => any[];
     sameDelivery: (a: unknown, b: unknown) => boolean;
     chainedDeliveries: (
-      sender: string, details: unknown, over: Iterable<Route>, isPool: (node: string) => boolean,
+      sender: string, details: unknown, over: Iterable<Route>,
+      isPool: (node: string) => boolean, passesOn: (node: string) => boolean,
     ) => Map<string, any[]>;
   };
 
@@ -139,12 +141,17 @@ describe("what a route delivers", () => {
  * Issue #1329, case 4: what a node receives over a route goes on over its own
  * routes, into nodes that are no pools, still the selection of the node it
  * was made in. Each node gets each delivery once, and the node that selected
- * never gets its own.
+ * never gets its own. A node that passes nothing on, as a Simple View, which
+ * shows no selection it receives, takes what reaches it and sends it no
+ * further.
  */
 describe("a selection goes on along a chain of nodes", () => {
   /** The routes of the interaction edges *edges*. */
   const linked = (...edges: unknown[]) => [...routes().interactionRoutes(edges).values()];
   const noPool = () => false;
+  const allPassOn = () => true;
+  /** Every node passes a selection on but S. */
+  const allButSPassOn = (node: string) => node !== "S";
   /** The chart A's click, delivered to a whole node. */
   const FROM_A = { nodeId: "A", details: PICK, priority: 1 };
 
@@ -152,7 +159,7 @@ describe("a selection goes on along a chain of nodes", () => {
     const given = routes().chainedDeliveries("A", PICK, linked(
       edge("ab", "A", null, "B", null),
       edge("bc", "B", null, "C", null),
-    ), noPool);
+    ), noPool, allPassOn);
 
     expect([...given]).toEqual([["B", [FROM_A]], ["C", [FROM_A]]]);
   });
@@ -162,7 +169,7 @@ describe("a selection goes on along a chain of nodes", () => {
       edge("ab", "A", null, "B", null),
       edge("bc", "B", null, "C", null),
       edge("ca", "C", null, "A", null),
-    ), noPool);
+    ), noPool, allPassOn);
 
     expect([...given]).toEqual([["B", [FROM_A]], ["C", [FROM_A]]]);
   });
@@ -173,16 +180,46 @@ describe("a selection goes on along a chain of nodes", () => {
     expect([...routes().chainedDeliveries("A", PICK, linked(
       edge("in", "A", null, "pool", null),
       edge("out", "pool", null, "C", null),
-    ), isPool)]).toEqual([["pool", [FROM_A]]]);
+    ), isPool, allPassOn)]).toEqual([["pool", [FROM_A]]]);
     expect([...routes().chainedDeliveries("A", PICK, linked(
       edge("ab", "A", null, "B", null),
       edge("in", "B", null, "pool", null),
-    ), isPool)]).toEqual([["B", [FROM_A]]]);
+    ), isPool, allPassOn)]).toEqual([["B", [FROM_A]]]);
     // A pool sends nothing, to a view or to another pool.
     expect(routes().chainedDeliveries("pool", PICK, linked(
       edge("out", "pool", null, "C", null),
       edge("pools", "pool", null, "other", null),
-    ), (node) => node === "pool" || node === "other").size).toBe(0);
+    ), (node) => node === "pool" || node === "other", allPassOn).size).toBe(0);
+  });
+
+  test("a node that passes nothing on takes the selection, and it goes no further: in A to S to C, S gets A's selection, and C nothing", () => {
+    const given = routes().chainedDeliveries("A", PICK, linked(
+      edge("as", "A", null, "S", null),
+      edge("sc", "S", null, "C", null),
+    ), noPool, allButSPassOn);
+
+    expect([...given]).toEqual([["S", [FROM_A]]]);
+  });
+
+  test("further along a chain too: in A to B to S to C, B and S get it, and C does not", () => {
+    const given = routes().chainedDeliveries("A", PICK, linked(
+      edge("ab", "A", null, "B", null),
+      edge("bs", "B", null, "S", null),
+      edge("sc", "S", null, "C", null),
+    ), noPool, allButSPassOn);
+
+    expect([...given]).toEqual([["B", [FROM_A]], ["S", [FROM_A]]]);
+  });
+
+  test("guard: a node that passes nothing on sends its own selection over each of its routes, and on from the nodes it reaches", () => {
+    const FROM_S = { ...FROM_A, nodeId: "S" };
+    const given = routes().chainedDeliveries("S", PICK, linked(
+      edge("sm", "S", null, "M", null),
+      edge("sw", "S", null, "W", null),
+      edge("mx", "M", null, "X", null),
+    ), noPool, allButSPassOn);
+
+    expect([...given]).toEqual([["M", [FROM_S]], ["W", [FROM_S]], ["X", [FROM_S]]]);
   });
 
   // M's own handle links it to Y too, so the edge back from Y would reach
@@ -193,7 +230,7 @@ describe("a selection goes on along a chain of nodes", () => {
       edge("u", "M", "u", "X", null),
       edge("own", "M", null, "Y", null),
       edge("v", "M", "v", "Z", null),
-    ), noPool);
+    ), noPool, allPassOn);
 
     expect([...given]).toEqual([
       ["M", [{ ...FROM_A, toView: "u" }]],
@@ -208,7 +245,7 @@ describe("a selection goes on along a chain of nodes", () => {
       edge("u", "M", "u", "X", null),
       edge("own", "M", null, "Y", null),
       edge("v", "M", "v", "Z", null),
-    ), noPool);
+    ), noPool, allPassOn);
 
     expect([...given]).toEqual([["M", [FROM_A]], ["X", [FROM_A]], ["Y", [FROM_A]], ["Z", [FROM_A]]]);
   });
@@ -220,7 +257,7 @@ describe("a selection goes on along a chain of nodes", () => {
       edge("city", "views", "city", "chart", null),
       edge("heights", "views", "heights", "chart", null),
       edge("on", "chart", null, "M", "parks"),
-    ), noPool);
+    ), noPool, allPassOn);
 
     expect([...given]).toEqual([
       ["chart", [

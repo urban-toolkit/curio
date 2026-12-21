@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef } from "react";
 import type { Edge, Node, ReactFlowInstance } from "reactflow";
 import { NodeType } from "../../constants";
 import { isInteractionEdge } from "../../contracts/interactionEdges";
+import { showsReceivedSelections } from "../../registry/interactionRoles";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { isActiveSelect } from "../../utils/selectionMatch";
 import type { IInteraction, IPropagation } from "./flowTypes";
@@ -18,6 +19,14 @@ function holdsSelection(interaction: IInteraction | undefined): boolean {
 /** The ids of the Data Pools among *nodes*. */
 function poolsAmong(nodes: readonly Node[]): Set<string> {
     return new Set(nodes.filter((node) => getUnversionedFlowNodeType(node) == NodeType.DATA_POOL).map((node) => node.id));
+}
+
+/** The ids of the nodes among *nodes* that show no selection they receive,
+ * such as a Simple View, each node's type read as the canvas reads it to
+ * refuse an interaction edge that carries nothing (useConnect,
+ * registry/interactionRoles `showsReceivedSelections`): a chain stops at each. */
+function stopsAmong(nodes: readonly Node[]): Set<string> {
+    return new Set(nodes.filter((node) => !showsReceivedSelections(getUnversionedFlowNodeType(node))).map((node) => node.id));
 }
 
 /** Whether *deliveries* hold one that *others* do not. */
@@ -62,18 +71,23 @@ export function useInteractions({
     // The selection that just changed (priority 1) goes along the interaction
     // edges, as providers/flow/interactionRoutes routes it
     // (`chainedDeliveries`): over each route out of its node, a pool taking
-    // it too, then on along a chain of nodes that are no pools, never through
-    // a pool. Each selection goes with the node it came from, so a pool's echo
-    // can say whose it is (utils/selectionEcho). A node it reaches holds what
-    // it gives it, each delivery once, however many routes give it; a node it
-    // does not reach keeps what it held.
+    // it too, then on along a chain of views that show the selections they
+    // receive. The chain never goes through a pool, nor on from a view that
+    // shows nothing it receives, such as a Simple View, which still takes
+    // what reaches it (`stopsAmong`). Each selection goes with the node it
+    // came from, so a pool's echo can say whose it is (utils/selectionEcho).
+    // A node it reaches holds what it gives it, each delivery once, however
+    // many routes give it; a node it does not reach keeps what it held.
     const applyNewInteractions = useCallback(() => {
         const pools = poolsAmong(nodes);
+        const stops = stopsAmong(nodes);
         const routes = [...interactionRoutes(edges).values()];
         const toSend = new Map<string, IInteraction[]>();
         for (const interaction of interactions) {
             if (interaction.priority != 1) continue;
-            const given = chainedDeliveries(interaction.nodeId, interaction.details, routes, (id) => pools.has(id));
+            const given = chainedDeliveries(
+                interaction.nodeId, interaction.details, routes, (id) => pools.has(id), (id) => !stops.has(id),
+            );
             for (const [receiver, deliveries] of given) {
                 const list = toSend.get(receiver) ?? [];
                 for (const delivery of deliveries) {
@@ -150,22 +164,23 @@ export function useInteractions({
     // change: drawn, deleted with a node, opened with a dataflow, or received
     // from a collaborator or an agent. Each edge is two routes, one each way,
     // out of a node's own handle or a view's and into one, and a selection
-    // goes on along a chain of nodes that are no pools
-    // (providers/flow/interactionRoutes), by the routing rules above: a pool
-    // takes a chart's selection, two views take each other's, and two pools
-    // exchange none. What each node's latest selection gives every node is
-    // compared over the routes before the change and after it. A node loses
-    // what a selection no longer gives it, as a route that goes takes back
-    // what its sender gave over it, unless a route left still gives it. Only
-    // a selection that picks something is handed over: a pool takes what a
-    // new route of its own gives it, and any other node what each selection
-    // a new route or a chain gives it anew, all at once, the latest last. A
-    // change that gives nothing the receiver does not hold already hands
-    // nothing over.
+    // goes on along a chain of views that show the selections they receive,
+    // never through a pool (providers/flow/interactionRoutes), by the routing
+    // rules above: a pool takes a chart's selection, two views take each
+    // other's, and two pools exchange none. What each node's latest
+    // selection gives every node is compared over the routes before the
+    // change and after it. A node loses what a selection no longer gives it,
+    // as a route that goes takes back what its sender gave over it, unless a
+    // route left still gives it. Only a selection that picks something is
+    // handed over: a pool takes what a new route of its own gives it, and
+    // any other node what each selection a new route or a chain gives it
+    // anew, all at once, the latest last. A change that gives nothing the
+    // receiver does not hold already hands nothing over.
     const routesRef = useRef(new Map<string, InteractionRoute>());
-    // The pools as the routes above found them, to judge the routes of a pool
-    // deleted since.
+    // The pools, and the views a chain stops at, as the routes above found
+    // them, to judge the routes of such a node deleted since.
     const poolsRef = useRef(new Set<string>());
+    const stopsRef = useRef(new Set<string>());
     const interactionsRef = useRef(interactions);
     interactionsRef.current = interactions;
     useEffect(() => {
@@ -175,6 +190,9 @@ export function useInteractions({
         const pools = poolsAmong(nodes);
         const poolsBefore = poolsRef.current;
         poolsRef.current = pools;
+        const stops = stopsAmong(nodes);
+        const stopsBefore = stopsRef.current;
+        stopsRef.current = stops;
         const removed = [...before].filter(([key]) => !routes.has(key)).map(([, route]) => route);
         const added = [...routes].filter(([key]) => !before.has(key)).map(([, route]) => route);
         if (removed.length === 0 && added.length === 0) return;
@@ -182,21 +200,25 @@ export function useInteractions({
         const latest = new Map(interactionsRef.current.map((interaction) => [interaction.nodeId, interaction]));
         const isPool = (id: string) => pools.has(id);
         const wasPool = (id: string) => pools.has(id) || poolsBefore.has(id);
+        const passesOn = (id: string) => !stops.has(id);
+        const passedOn = (id: string) => !stops.has(id) && !stopsBefore.has(id);
         // What *sender*'s latest selection gives each node, through the
         // routes after the change (`now`) and before it (`then`).
-        const chainsOver = (over: Map<string, InteractionRoute>, pool: (id: string) => boolean) => {
+        const chainsOver = (
+            over: Map<string, InteractionRoute>, pool: (id: string) => boolean, passes: (id: string) => boolean,
+        ) => {
             const found = new Map<string, Map<string, IInteraction[]>>();
             return (sender: string) => {
                 let given = found.get(sender);
                 if (!given) {
-                    given = chainedDeliveries(sender, latest.get(sender)?.details, over.values(), pool);
+                    given = chainedDeliveries(sender, latest.get(sender)?.details, over.values(), pool, passes);
                     found.set(sender, given);
                 }
                 return given;
             };
         };
-        const now = chainsOver(routes, isPool);
-        const then = chainsOver(before, wasPool);
+        const now = chainsOver(routes, isPool, passesOn);
+        const then = chainsOver(before, wasPool, passedOn);
 
         // By receiver, then sender: what the sender's latest selection still gives it.
         const takeBack = new Map<string, Map<string, IInteraction[]>>();
