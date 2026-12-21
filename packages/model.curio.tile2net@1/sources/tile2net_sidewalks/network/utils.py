@@ -138,34 +138,6 @@ class AtrousSpatialPyramidPoolingModule(nn.Module):
         return out
 
 
-class ASPP_edge(AtrousSpatialPyramidPoolingModule):
-    def __init__(self, in_dim, reduction_dim=256, output_stride=16,
-                 rates=(6, 12, 18)):
-        super(ASPP_edge, self).__init__(in_dim=in_dim,
-                                        reduction_dim=reduction_dim,
-                                        output_stride=output_stride,
-                                        rates=rates)
-        self.edge_conv = nn.Sequential(
-            nn.Conv2d(1, reduction_dim, kernel_size=1, bias=False),
-            Norm2d(reduction_dim), nn.ReLU(inplace=True))
-
-    def forward(self, x, edge):
-        x_size = x.size()
-
-        img_features = self.img_pooling(x)
-        img_features = self.img_conv(img_features)
-        img_features = Upsample(img_features, x_size[2:])
-        out = img_features
-        edge_features = Upsample(edge, x_size[2:])
-        edge_features = self.edge_conv(edge_features)
-        out = torch.cat((out, edge_features), 1)
-
-        for f in self.features:
-            y = f(x)
-            out = torch.cat((out, y), 1)
-        return out
-
-
 def dpc_conv(in_dim, reduction_dim, dil, separable):
     if separable:
         groups = reduction_dim

@@ -233,6 +233,7 @@ class PedNet:
             ntw = pd.concat(lin_geom)
             smoothed = wrinkle_remover(ntw, 1.5)
             return smoothed
+        return None
 
     def create_sidewalks(self):
         """

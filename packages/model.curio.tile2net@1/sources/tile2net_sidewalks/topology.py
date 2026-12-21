@@ -4,7 +4,9 @@ from math import isclose
 
 from .segmentation import CONTEXT_PIXELS, GRID_CRS, PIXEL_SPAN, STITCH_STEP, TILE_SPAN, WORLD_HALF_WIDTH, ZOOM
 
-__all__ = []
+#: No function, so a node's header lists none of this module's: only
+#: TOPOLOGY_COMMIT, which the run's recipe and city_cache read.
+__all__ = ["TOPOLOGY_COMMIT"]
 
 TOPOLOGY_COMMIT = "beeda45ce2b9697e46c63b510dc5306d0ad0f662"
 MIN_EDGE_LENGTH_M = 1e-6

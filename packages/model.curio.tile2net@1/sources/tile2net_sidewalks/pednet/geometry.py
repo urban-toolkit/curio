@@ -419,9 +419,6 @@ def remove_false_nodes(gdf):
     if isinstance(gdf, (gpd.GeoDataFrame, gpd.GeoSeries)):
         # explode to avoid MultiLineStrings
         # reset index due to the bug in GeoPandas explode
-        # if GPD_10:
-        #     df = gdf.reset_index(drop=True).explode(ignore_index=True)
-        # else:
         df = gdf.reset_index(drop=True).explode().reset_index(drop=True)
 
         # get underlying pygeos geometry
@@ -476,9 +473,6 @@ def remove_false_nodes(gdf):
 
         # remove incorrect geometries and append fixed versions
         df = df.drop(merge)
-        #  if GPD_10:
-        #      final = gpd.GeoSeries(new).explode(ignore_index=True)
-        # else:
         final = gpd.GeoSeries(new).explode().reset_index(drop=True)
         if isinstance(gdf, gpd.GeoDataFrame):
             return pd.concat(
@@ -510,11 +504,6 @@ def get_crosswalk_cnl(geom):
         The centerline of the crosswalk, connecting the centroids of the two shortest edges
 
     """
-    # if geom.area/_minimum_rectangle(geom).area <= 0.4:
-    #     geom_er = geom.buffer(-0.85)
-    #     if geom_er.type == "MultiPolygon":
-    #         mylines = []
-
     rec = list(_minimum_rectangle(geom).exterior.coords)
     lin1 = LineString([Point(rec[0]), Point(rec[3])])
     lin2 = LineString([Point(rec[1]), Point(rec[2])])
@@ -570,9 +559,6 @@ def extend_lines(gdf, tolerance, target=None, barrier=None, extension=0):
 
     # explode to avoid MultiLineStrings
     # reset index due to the bug in GeoPandas explode
-    # if GPD_10:
-    #     df = gdf.reset_index(drop=True).explode(ignore_index=True)
-    # else:
     df = gdf.reset_index(drop=True).explode().reset_index(drop=True)
 
     if target is None:

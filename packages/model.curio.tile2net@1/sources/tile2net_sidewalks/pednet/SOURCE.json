@@ -16,6 +16,7 @@
     "Feed color-class channels directly from the stitched train IDs. Use Tile2Net's geographic XYZ bounds for each stitched context and the native EPSG:3857 topology operations. Exclude raster nodata from input class polygons.",
     "Pass polygons and network in memory instead of using Tile2Net project directories and shapefiles. Preserve native crosswalk, connection and sidewalk order. Add geodesic lengths to the Curio output.",
     "Use GeoPandas SpatialIndex.query in place of query_bulk and assign validity repairs with DataFrame.loc for pandas copy-on-write. Handle empty geometry and single-part dissolves.",
-    "Preserve the native degree-two segment grouping and its unsnapped-sidewalk fallback when only one segment was found. On TooFewRidgesError or QhullError only, retry centerline interpolation at half, quarter and sixth spacing before falling back to the polygon rectangle. Successful native centerlines retain their original parameters."
+    "Preserve the native degree-two segment grouping and its unsnapped-sidewalk fallback when only one segment was found. On TooFewRidgesError or QhullError only, retry centerline interpolation at half, quarter and sixth spacing before falling back to the polygon rectangle. Successful native centerlines retain their original parameters.",
+    "Leave out four blocks of commented-out code: the GPD_10 branches of remove_false_nodes (two) and of extend_lines, and the draft at the top of get_crosswalk_cnl. PedNet.create_lines returns None explicitly when it draws no line, where upstream's fell through to the same None."
   ]
 }

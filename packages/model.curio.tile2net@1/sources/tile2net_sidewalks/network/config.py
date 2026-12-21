@@ -16,7 +16,9 @@ import re
 import torch
 from torch import nn
 
-__all__ = []
+#: No function, so a node's header lists none of this module's: only cfg,
+#: which the network's modules import.
+__all__ = ["cfg"]
 
 
 class Settings(dict):

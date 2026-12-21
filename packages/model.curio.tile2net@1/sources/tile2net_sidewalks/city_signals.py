@@ -10,7 +10,9 @@ from rasterio.windows import Window
 from scipy.ndimage import distance_transform_edt, label
 import shapely
 
-__all__ = []
+#: No function, so a node's header lists none of this module's: only
+#: DESCRIPTORS, which city_discovery reads.
+__all__ = ["DESCRIPTORS"]
 
 TILE = 256
 SIGNAL = "Over 20% of the focal sidewalk mask lies more than 2 m from a sidewalk line"

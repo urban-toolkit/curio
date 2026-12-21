@@ -16,8 +16,9 @@
   },
   "adaptations": [
     "ocrnet.py, hrnetv2.py, mynn.py, utils.py and ocr_utils.py as upstream has them, but for their imports, which are relative, Python's logging in place of Tile2Net's logger, and an empty __all__ in each, so a node's header lists none of their functions.",
+    "utils.py leaves out upstream's ASPP_edge, which nothing in the package constructs: its forward took an edge map that the forward of the class it overrides does not.",
     "hrnetv2.py's init_weights loads no backbone file: the trained checkpoint, satellite_2021.pth, holds every weight of the network, which loads into it with strict=True. The package's module is the only code that loads a file with torch, after checking its size and SHA-256, with weights_only=True.",
-    "config.py holds, under upstream's names, the values the network reads once assert_and_infer_cfg has run for Tile2Net's inference with ocrnet.HRNet_Mscale and its four classes, written anew from src/tile2net/tileseg/config.py, which imports the rest of Tile2Net; and fmt_scale, copied from src/tile2net/tileseg/utils/misc.py.",
+    "config.py holds, under upstream's names, the values the network reads once assert_and_infer_cfg has run for Tile2Net's inference with ocrnet.HRNet_Mscale and its four classes, written anew from src/tile2net/tileseg/config.py, which imports the rest of Tile2Net; and fmt_scale, copied from src/tile2net/tileseg/utils/misc.py. Its __all__ names only cfg, which the network's modules import, so a node's header lists none of its functions.",
     "LICENSE.hrnet is the MIT license of HRNet/HRNet-Semantic-Segmentation (branch HRNet-OCR), which the headers of hrnetv2.py and ocr_utils.py name."
   ]
 }
