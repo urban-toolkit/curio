@@ -2573,7 +2573,7 @@ the checks did not run: this node made no output in this try
 
 ## dataflow-try.view-partly-tried
 
-this view is handed what the try made of some of its inputs and what the canvas shows of the others, so its output is not read; name in nodeIds the nodes above it that the try did not run, and the try runs them all
+this view is handed what the try made of some of its inputs and what the canvas shows of the others, so its output is not read; name in nodeIds the nodes above it that the try did not run, and the try runs those it can run
 
 ## dataflow-try.stopped-while-running
 
