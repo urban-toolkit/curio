@@ -1,8 +1,0 @@
-{
-  "sha256": {
-    "README.md": "17cb474ec45a5157183fb6e6b735dd1d480ec1a78ef5db7c1da376ca652feaef",
-    "manifest.json": "e6541f88c3fcf96aba8b7ec0d40e073dc80aff4eb1b4b24aa941753e39830575",
-    "sources/calibrate.py": "834d52eb8c0b51c073734d10dbbdcf0b4f1ae4874274d877edf1950f114bcb52",
-    "sources/sidewalk_calibration.py": "94f174964b7d701822516f1a07457d1e5118cdeed30b22d06f81f22a351b072d"
-  }
-}
