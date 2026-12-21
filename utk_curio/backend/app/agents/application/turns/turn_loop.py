@@ -1163,9 +1163,9 @@ class AttachmentTurn:
         with the time it started, and its end, with how it ended and how
         long it ran, each naming the delegate and whether Curio ships it
         (*shipped*). A run that does not happen says nothing. Stop, or the
-        clock, ends the wait at once (``dataflow_tries.TryRun``): the run
-        ends on its own, and the turn's record says that nothing of it is
-        kept (``stoppedNote``). Whether the turn goes on."""
+        clock, ends the wait at once and stops the run
+        (``dataflow_tries.TryRun``), and the turn's record says that nothing
+        of it is kept (``stoppedNote``). Whether the turn goes on."""
         if self._stopping():
             return False
         if not check.start(self._stopping):

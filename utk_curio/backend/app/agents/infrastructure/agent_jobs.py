@@ -610,7 +610,7 @@ def a_try_place(user_key: str, project_id: str, attachment_id: str) -> Job:
     counts as a Solve does (:func:`_bounds`). Each try has a key of its own,
     its attachment's with its job's id, so no other job holds it back,
     another try of the same chat among them, and it holds back none: a try
-    whose turn was stopped while its step runs on holds only its own place.
+    whose turn was stopped holds only its own place, until its step ended.
     Refused as a job's start is (:class:`JobRefused`): in a process that
     does not own the dataflow, while a reset of the test rig holds it, and
     when a bound it counts in is full. The try runs on a thread of its own
