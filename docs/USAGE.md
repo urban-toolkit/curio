@@ -2620,6 +2620,15 @@ Agents are AI assistants you attach to your dataflow. The catalog lists six:
 Every dataflow you have or make starts with all six, in the left Tools panel's
 **Agent Catalog** dropdown.
 
+When the Node Builder or the Dataflow Builder hands the Evaluator the code it
+wrote for a node, Curio first runs that node's own code once, as you, on what
+its inputs show on your canvas, and keeps nothing; no node above it runs. The
+check judges what the run made, then the code. A chart's or a map's spec is
+not run: the check judges it against the columns its inputs hand it. When an
+input shows no output yet, or the code handed to the check is not the node's
+code on the canvas, nothing runs, and the check judges the code alone and says
+why.
+
 What each does in chat, the tools it uses, the modes other agents ask it for
 and the skills it reads are in [AGENT-CATALOG.md](AGENT-CATALOG.md#the-agents).
 In an agent's details you add a skill to it or remove one, for your account.

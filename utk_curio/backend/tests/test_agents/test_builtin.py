@@ -1219,7 +1219,7 @@ class TestGeneratedContentEvaluator:
         m = builtin.get_builtin_manifest(self.COORD)
         mode = m.capability("content.quality.evaluate")
         assert mode.instruction == "content.quality.evaluate"
-        assert set(mode.reads) == {"nodeContext", "targetContext"}
+        assert set(mode.reads) == {"nodeContext", "targetContext", "run"}
         assert m.prompts["content.quality.evaluate"].path == "prompts/evaluate_generated_content_prompt.md"
         held = _holds(self.COORD, "content.quality.evaluate")
         assert "## Evaluation" not in held

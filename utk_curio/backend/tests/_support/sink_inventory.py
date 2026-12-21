@@ -78,8 +78,10 @@ REASONS = {
         "values used only to take saved keys out of summaries of what runs read",
     ('agents/application/dashboard_tries.py', 'try_', 'askers.saved_key_values(keys_of)'):
         "values used only to take saved keys out of the summaries of what a dashboard's try made",
+    ('agents/application/dataflow_tries.py', 'for_a_check', 'agents_askers.saved_key_values(person)'):
+        "values used only to take saved keys out of the run the builders' check is handed",
     ('agents/application/dataflow_tries.py', '_tried', 'agents_askers.saved_key_values(person)'):
-        "values used only to take saved keys out of what a try answers, the builders' check's run among them",
+        "values used only to take saved keys out of what a try answers",
     ('agents/application/delegation.py', '_ask_child._ask', 'providers.run_chat_turn( child.config, [system_message, *turns], usage_out=usage_sink, **extra, )'):
         "sent through providers.run_chat_turn, a choke",
     ('agents/application/node_outputs.py', 'to_read', 'askers.saved_key_values(askers.keys_account(user_key, reader))'):
