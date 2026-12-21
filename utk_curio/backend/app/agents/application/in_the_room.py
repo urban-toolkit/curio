@@ -34,7 +34,7 @@ from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.infrastructure import testing_provider
-from utk_curio.backend.app.collaboration import agent_peers
+from utk_curio.backend.app.collaboration import agent_peers, room_state
 from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.packages.domain.package_id import BUILTIN_PACKAGE_ID
 
@@ -66,6 +66,23 @@ def asker_of(loop_ctx: Optional[dict]) -> Asker:
     started (``room_asker``), else the request's."""
     taken = (loop_ctx or {}).get("room_asker")
     return taken if isinstance(taken, Asker) else asker()
+
+
+def a_tab_of_the_asker(project_id: str, loop_ctx: Optional[dict]) -> bool:
+    """Whether a tab of the asker's (:func:`asker_of`) edits the dataflow in
+    its room: one of their account's, and on the guest account one of their
+    sign-in's."""
+    who = asker_of(loop_ctx)
+    account = (who.asked_by or {}).get("account")
+    if account is None:
+        return False
+    room = room_state.room_for(project_id)
+    for entry in room_state.users_in(room):
+        if str(entry.get("user_id")) != str(account) or entry.get("role") not in room_state.EDIT_ROLES:
+            continue
+        if who.sign_in is None or room_state.sign_in_of(room, entry.get("participant_id")) == who.sign_in:
+            return True
+    return False
 
 
 @contextmanager
