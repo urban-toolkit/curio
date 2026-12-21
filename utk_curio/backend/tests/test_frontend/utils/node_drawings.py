@@ -331,7 +331,17 @@ def autark_map_framing(page, node_id: str, *, view: int = 0, min_span: float = A
     if problem:
         return f"{problem}, at the view it was framed at before its camera turned it"
     return _turn_problem(node_id, framed, (page.evaluate(_AUTK_MAP_VIEWS_JS, node_id) or [])[view:view + 1],
-                         first=view)
+                         first=view, canvas_height=autark_canvas_height(page, node_id, view))
+
+
+def autark_canvas_height(page, node_id: str, view: int = 0) -> int | None:
+    """How many CSS pixels high the page lays out the canvas of an Autark
+    node's map number *view*, which a camera's ``zoom`` is turned at; None when
+    the node has no such canvas."""
+    return page.evaluate(
+        "(id) => document.getElementById('autk-grammar-map-' + id)?.clientHeight ?? null",
+        autark_view_element(node_id, view),
+    )
 
 
 def _view_angles(view: dict) -> tuple[float, float, float]:
@@ -375,12 +385,15 @@ def zoom_distance(zoom: float, scale: dict) -> float | None:
     return world / (256 * 2 ** zoom) * scale["height"] / (2 * math.tan(scale["fovy"] / 2))
 
 
-def _turn_problem(node_id: str, framed: list, turned: list, *, first: int = 0) -> str | None:
+def _turn_problem(node_id: str, framed: list, turned: list, *, first: int = 0,
+                  canvas_height: int | None = None) -> str | None:
     """Why a map its camera turns does not stand where the camera puts its
     framed view (*framed*, each map's view before the turn; *turned*, after),
     or None when each does. *first* is the place of the first of them among
     the node's maps. A zoom puts the eye as far as ``zoom_distance`` says at
-    the scale it was turned at, which the view hands on (``zoomScale``)."""
+    the scale it was turned at, which the view hands on (``zoomScale``), and
+    whose height is the one the page lays the map's canvas out at
+    (*canvas_height*, ``autark_canvas_height``)."""
     problems = []
     for index, (before, after) in enumerate(zip(framed, turned), start=first):
         if not before or not after or not after.get("camera"):
@@ -391,6 +404,10 @@ def _turn_problem(node_id: str, framed: list, turned: list, *, first: int = 0) -
         scale = after.get("zoomScale")
         if zoom is not None and not scale:
             problems.append(f"map {index}'s view hands on no scale its zoom {zoom} was turned at (zoomScale)")
+            continue
+        if zoom is not None and scale["height"] != canvas_height:
+            problems.append(f"map {index}'s zoom {zoom} was turned at a canvas {scale['height']} pixels high, which "
+                            f"the page lays out {canvas_height} high")
             continue
         far = zoom_distance(zoom, scale) if zoom is not None else high
         if far is None:

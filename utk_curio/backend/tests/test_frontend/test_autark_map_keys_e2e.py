@@ -55,7 +55,7 @@ from .utils import (
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
-from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS, true_up, zoom_distance
+from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS, autark_canvas_height, true_up, zoom_distance
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
@@ -342,6 +342,10 @@ def test_a_camera_looks_at_its_center_and_ends_its_tour_where_its_steps_add_up(
     scale = view.get("zoomScale")
     assert scale and scale["crs"] == "EPSG:3395" and scale["height"] > 0, (
         f"the map's view hands on {scale!r}, not the scale its zoom was turned at in EPSG:3395 (camera.zoom)"
+    )
+    canvas_height = autark_canvas_height(page, toured)
+    assert scale["height"] == canvas_height, (
+        f"the zoom was turned at a canvas {scale['height']} pixels high, which the page lays out {canvas_height} high"
     )
     zoomed = zoom_distance(ZOOM, scale)
     assert abs(distance - zoomed) < 1, (
