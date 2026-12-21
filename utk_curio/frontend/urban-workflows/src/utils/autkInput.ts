@@ -100,11 +100,11 @@ function asList<T>(value: T | T[] | undefined | null): T[] {
 /**
  * Every table the document reads in the browser, by key (`autkTableKey`): map
  * layers, the raster a map's `terrain` raises its ground to and the table of
- * trips its `flowData` draws, plots (and the
- * map a plot links to), and compute passes: a GPGPU, windows or clusters
- * pass's table and a GPGPU pass's `fromFeature` uniforms, a render pass's
- * viewpoints and the tables of its layers, each in the workspace of the map,
- * plot or pass that names it; and the tables a source that runs in the browser
+ * trips its `flowData` draws, plots (and the map a plot links to), and compute
+ * passes: a GPGPU, windows or clusters pass's table and a GPGPU pass's
+ * `fromFeature` uniforms, a render pass's viewpoints and the tables of its
+ * layers, each in the workspace of the map, plot or pass that names it; and
+ * the tables a source that runs in the browser
  * after the passes reads (`sourcesAfterPasses`, `tablesReadBy`) that the data
  * section does not make (`sectionOwnTables`), in the source's workspace: the
  * tables of the node's input it reads, and those a pass writes.
