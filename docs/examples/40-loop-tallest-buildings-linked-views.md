@@ -127,7 +127,7 @@ on the map; at 0 m all 123 show.
 ## With the agents
 
 The **View Analyst** works with the chart, the map and the dashboard, the **Node Builder** with the
-Python node's settings, and the **Evaluator** judges what the dataflow made. All three are in the
+Python node's settings, and the **Evaluator** tests what the dataflow made. All three are in the
 **Agent palette**, ready to drag onto a node or onto the canvas, and each one's chat opens from its
 badge.
 
@@ -150,10 +150,10 @@ badge.
    slider, and your tab runs the node, the chart and the map again: buildings 3, 68, 23, 85 and 0
    remain.
 5. **The Python node, tested.** Asked whether the dataflow finds where the Loop's tallest buildings
-   stand, the **Evaluator** on the canvas tests the Python node first. It checks the node's rows as
-   your canvas shows them, every height there and at least 100 m, and runs the node on the server at
-   its slider's two ends, with the same checks at each: all 123 buildings at 0 m, the 4 tallest at
-   230 m. It reads the chart's and the map's data only to see that both draw the node's rows. Its
-   answer opens with what it tested and what failed, and ends with a report card: the verdict,
-   Right, the checks, both passed, and a row for each value it tried. A try keeps nothing, so the
-   slider still reads 100 m.
+   stand, the **Evaluator** on the canvas tests the Python node first. It tries the node on the
+   server as it is, at 100 m, then at its slider's two ends, each time with two checks on what the
+   node makes: every height is there and at least the minimum height. The node keeps 37 buildings
+   as it is, all 123 at 0 m and the 4 tallest at 230 m. It reads the chart's and the map's data
+   only to see that both draw the node's rows. Its answer opens with what it ran and what failed,
+   and ends with a report card: the verdict, Right, and a row for each try, its checks all passed.
+   A try keeps nothing, so the slider still reads 100 m.

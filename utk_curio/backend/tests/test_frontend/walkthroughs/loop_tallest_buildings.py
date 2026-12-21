@@ -17,13 +17,12 @@ clip starts:
 4. with Run stale nodes automatically on, the Node Builder, dropped on the
    Python node, sets the Minimum height to 200 m, and the asker's tab runs the
    node, the chart and the map again;
-5. the Evaluator, on the canvas, tests the Python step first: it checks the
-   step's rows as the asker's canvas shows them, every height there and at
-   least the Minimum height, and runs the step at the slider's two ends, 0 m
-   and 230 m, with the same checks at each, which keeps nothing; it reads the
-   chart's and the map's data only to see that both draw the step's rows, and
-   looks at neither; its report card shows the verdict, the checks and the
-   values tried.
+5. the Evaluator, on the canvas, tests the Python step first: it runs the
+   step as it is, at 100 m, then at the slider's two ends, 0 m and 230 m,
+   each run with two checks on what the step makes, every height there and
+   at least the Minimum height, and keeps nothing; it reads the chart's and
+   the map's data only to see that both draw the step's rows, and looks at
+   neither; its report card shows the verdict and the values tried.
 
 The agents' replies are scripted (``utils/scripted_llm.py``), and each scene
 checks the calls its agent made and what its tools gave it. What a clip
@@ -137,25 +136,29 @@ SET_REPLY = (
 )
 SET_TITLE = "A higher minimum height"
 
-#: The ends of the Minimum height's slider, at which scene 5 runs the step.
+#: The ends of the Minimum height's slider, at which scene 5 runs the step
+#: after its run as it is.
 ENDS = (0, 230)
 #: Scene 5 asks whether the dataflow does its job, its task, not how a view
-#: looks. The reply opens with what the Evaluator tested and what failed,
-#: answers in a word, and ends as the evaluation skill says.
+#: looks. The reply opens with what the Evaluator ran and what failed, in
+#: the evaluation skill's form, answers in a word, and ends as the skill says.
 TEST_PROMPT = "Does this dataflow find where the Loop's tallest buildings stand?"
 TEST_WORDS = (
-    "I checked Tall buildings as your canvas shows it, at 100 m, and ran it at 0 m and at 230 m, "
-    "the two ends of its Minimum height, with two checks each; all passed. Yes. Every height is "
-    "there and at least the minimum height: the step keeps all 123 buildings at 0 m and the 4 "
-    "tallest at 230 m, and the chart and the map draw its 37 rows at 100 m, buildings 3 and 68 "
-    "first. This is advice: I changed nothing and kept nothing."
+    "I ran Tall buildings as it is and at 0 m and 230 m with two checks; all passed. Yes. It keeps "
+    "37 buildings as it is, at 100 m, all 123 at 0 m and the 4 tallest at 230 m, every height there "
+    "and at least the minimum height, and the chart and the map draw its 37 rows, buildings 3 and "
+    "68 first. This is advice: I changed nothing and kept nothing."
 )
 #: The verdict in its word alone: with no finding, the card counts nothing
 #: after it.
 VERDICT = "Right"
 #: The Evaluator's note on each try, by its number, judged from the rows the
 #: try gave, as the evaluation skill asks, and the title of their column.
-NOTES = {"1": "123 rows, so both draw all 123 buildings", "2": "4 rows, so both draw the 4 tallest"}
+NOTES = {
+    "1": "37 rows, as both draw them now",
+    "2": "123 rows, so both draw all 123 buildings",
+    "3": "4 rows, so both draw the 4 tallest",
+}
 NOTES_TITLE = "Chart and map"
 TEST_REPLY = TEST_WORDS + "\n\n```curio.v1\n" + json.dumps({"report": {
     "verdict": VERDICT,
@@ -245,8 +248,7 @@ def _checks_at(minimum: int) -> list[dict]:
 
 
 def _checks_said(minimum: int) -> tuple[str, str]:
-    """The words node.check, a try and the report card say the checks of
-    :func:`_checks_at` in."""
+    """The words a try's answer says the checks of :func:`_checks_at` in."""
     return ("height has no empty values", f"height at least {minimum:,}")
 
 
@@ -795,14 +797,14 @@ def loop_tallest_sets_the_control(ctx: Ctx) -> None:
     slug="loop-tallest-tests-the-step",
     title="The Loop's tallest buildings: an agent tests the step",
     premise="Asked whether the dataflow finds where the Loop's tallest buildings stand, the "
-            "Evaluator on the canvas tests the Python step first. It checks the step's rows as "
-            "the asker's canvas shows them, every height there and at least 100 m, and runs the "
-            "step at the Minimum height's two ends, 0 m and 230 m, with the same checks at each, "
-            "which keeps nothing. It reads the chart's and the map's data only to see that both "
-            "draw the step's rows, and looks at neither. Its report card says Right, every check "
-            "passed, and what the step keeps at each end: all 123 buildings, then 4.",
+            "Evaluator on the canvas tests the Python step first. It runs the step on the server "
+            "as it is, at 100 m, then at the Minimum height's two ends, 0 m and 230 m, each run "
+            "with two checks on what the step makes, every height there and at least the Minimum "
+            "height, and keeps nothing. It reads the chart's and the map's data only to see that "
+            "both draw the step's rows, and looks at neither. Its report card says Right, and its "
+            "values tried show what the step keeps, every check passed: 37 buildings as it is, "
+            "all 123 at 0 m, the 4 tallest at 230 m.",
     tests=["test_frontend/test_agent_evaluator_report_e2e.py",
-           "test_agents/test_node_check.py",
            "test_agents/test_dataflow_try.py"],
     example=EXAMPLE,
     dataflow_name=NAME,
@@ -829,25 +831,30 @@ def loop_tallest_tests_the_step(ctx: Ctx) -> None:
     assert current == 100 and (slider["options"]["min"], slider["options"]["max"]) == ENDS, slider
     assert len(kept) == 37 and kept[:3] == [(3, 234.0), (68, 234.0), (23, 230.0)], kept[:3]
     assert [len(rows) for rows in at_ends] == [123, 4], [len(rows) for rows in at_ends]
+    # The step's three tries, in their order: the values each lays over the
+    # dataflow's, none for the try as it is, the Minimum height it runs at,
+    # whose checks it carries, and the rows it keeps there.
+    runs_of_the_step = [({}, current, kept)] + [
+        ({TALL_BUILDINGS: {MIN_HEIGHT: end}}, end, rows) for end, rows in zip(ENDS, at_ends)
+    ]
     use_scripted_llm(ctx.backend, token)
     _install(ctx, token, project_id, evaluator)
     base = f"{ctx.backend}/api/agents/projects/{project_id}"
     attachment = api_json(f"{base}/attachments", token, method="POST",
                           payload={"coord": evaluator.dir_name, "target": {"kind": "canvas"}})["attachmentId"]
-    # The step first: the checks on its rows as the asker's canvas shows them,
-    # at the current Minimum height, then a try of the step alone at each end
-    # of its slider, with the same checks at that end. Then each view's data,
-    # read only to see that it draws the step's rows, the answer with its
-    # report, and the chat's title.
+    # The step first, as the evaluation skill says: a try of the step alone
+    # as it is, with no values, the baseline, then one at each end of its
+    # slider, each with the checks at its Minimum height. Then each view's
+    # data, read only to see that it draws the step's rows, the answer with
+    # its report, and the chat's title.
     tries = [
         _native_call("dataflow.try", {"nodeIds": [TALL_BUILDINGS],
-                                      "values": {TALL_BUILDINGS: {MIN_HEIGHT: end}},
-                                      "checks": {TALL_BUILDINGS: _checks_at(end)}})
-        for end in ENDS
+                                      **({"values": values} if values else {}),
+                                      "checks": {TALL_BUILDINGS: _checks_at(at)}})
+        for values, at, _rows in runs_of_the_step
     ]
     script_agent_replies(
         ctx.backend,
-        _native_call("node.check", {"nodeId": TALL_BUILDINGS, "checks": _checks_at(current)}),
         *tries,
         _native_call("node.output.read", {"nodeId": HEIGHT_CHART}),
         _native_call("node.output.read", {"nodeId": BUILDING_MAP}),
@@ -876,31 +883,25 @@ def loop_tallest_tests_the_step(ctx: Ctx) -> None:
     expect(answer).to_be_visible(timeout=RUN_MS)
     report = panel.locator("[data-curio-report]")
     expect(report).to_have_count(1, timeout=30000)
-    # The card: the verdict in its word alone, with no finding to count; the
-    # two checks on the step's rows at the current Minimum height, both
-    # passed; and a row for each end the step was run at.
+    # The card: the verdict in its word alone, with no finding to count; no
+    # checks on what the canvas shows now, which no node.check ran; and a row
+    # for each try of the step, the one as it is at the current Minimum
+    # height, marked now, then one at each end, every check passed.
     expect(report.get_by_text(VERDICT, exact=True)).to_have_count(1)
     expect(report.locator("[data-curio-finding]")).to_have_count(0)
-    checks = report.locator(f'[data-curio-report-checks="{TALL_BUILDINGS}"]')
-    expect(checks).to_contain_text(f"Checks on {step_title}, at the current {minimum:g} {units}")
-    passed = checks.locator('[data-curio-check="passed"]')
-    expect(passed).to_have_count(len(_checks_said(current)))
-    for row, words in enumerate(_checks_said(current)):
-        expect(passed.nth(row)).to_contain_text(words)
-        expect(passed.nth(row)).to_contain_text("Passed")
-    expect(checks.locator('[data-curio-check="failed"]')).to_have_count(0)
-    values = report.locator("[data-curio-report-tries]")
-    shown = values.evaluate(_TRIES_JS)
+    expect(report.locator("[data-curio-report-checks]")).to_have_count(0)
+    values_tried = report.locator("[data-curio-report-tries]")
+    shown = values_tried.evaluate(_TRIES_JS)
     assert shown == [
         {"try": str(number), "cells": {
-            slider["label"]: f"{end:g} {units}",
+            slider["label"]: f"{at:g} {units}" + ("" if values else ", now"),
             step_title: f"{len(rows)} rows",
             "Checks": "All passed",
             NOTES_TITLE: NOTES[str(number)],
         }}
-        for number, (end, rows) in enumerate(zip(ENDS, at_ends), start=1)
+        for number, (values, at, rows) in enumerate(runs_of_the_step, start=1)
     ], f"the card's Values tried reads {shown}"
-    expect(values).to_contain_text(f"Nothing was kept, and the control still reads {minimum:g} {units}.")
+    expect(values_tried).to_contain_text(f"Nothing was kept, and the control still reads {minimum:g} {units}.")
     # The reply's block shows nowhere, the chip under it runs the checks
     # again, and the chat shows no picture: the agent looked at no view.
     expect(panel.get_by_text("curio.v1")).to_have_count(0)
@@ -908,47 +909,39 @@ def loop_tallest_tests_the_step(ctx: Ctx) -> None:
     expect(panel.get_by_role("button", name="Run the checks again", exact=True)).to_have_count(1)
     expect(panel.locator("[data-curio-picture]")).to_have_count(0)
     ctx.mark("cut", "end")
-    # The reply's opening, what it tested and what failed, then the card.
+    # The reply's opening, what it ran and what failed, then the card.
     answer.evaluate(_TO_THE_TOP_JS)
     ctx.beat(400)
     ctx.focus(answer, hold=2500)
     report.evaluate(_TO_THE_TOP_JS)
     ctx.beat(400)
-    ctx.focus(checks, hold=2200)
-    ctx.focus(values, hold=2500)
+    ctx.focus(report, hold=1800)
+    ctx.focus(values_tried, hold=2500)
     ctx.capture("report", fit_reactflow=False)
     _said_only_what_was_scripted(panel)
     _close_chat(ctx, panel)
     ctx.beat(2500)
     ctx.mark("clip", "end")
 
-    # node.check ran both checks on every row of the step's output as the
-    # asker's canvas shows it, the 37 buildings of 100 m or more, and both
-    # passed.
-    checked = _native_results(ctx, project_id, "node.check")
-    assert len(checked) == 1 and checked[0].get("nodeId") == TALL_BUILDINGS, checked
-    assert checked[0].get("rows") == len(kept), checked
-    assert [(one.get("check"), one.get("passed"), one.get("failing")) for one in checked[0].get("checks") or []] == [
-        (words, True, 0) for words in _checks_said(current)], checked
-    # Each try ran the step alone at its end of the slider: it kept the
-    # buildings at least that tall, the tallest first, and both checks at that
-    # end passed on all of its rows.
+    # Each try ran the step alone, first as it is, then at each end of its
+    # slider: it kept the buildings at least that tall, the tallest first,
+    # and both checks at that Minimum height passed on all of its rows.
     tried = _native_results(ctx, project_id, "dataflow.try")
-    assert [one.get("try") for one in tried] == [1, 2], tried
-    for one, end, rows in zip(tried, ENDS, at_ends):
-        assert one.get("values") == {TALL_BUILDINGS: {MIN_HEIGHT: end}}, one
+    assert [one.get("try") for one in tried] == [1, 2, 3], tried
+    for one, (values, at, rows) in zip(tried, runs_of_the_step):
+        assert one.get("values") == values, one
         entries = one.get("nodes") or []
-        assert [entry.get("nodeId") for entry in entries] == [TALL_BUILDINGS], f"at {end} m the try ran {entries}"
+        assert [entry.get("nodeId") for entry in entries] == [TALL_BUILDINGS], f"at {at} m the try ran {entries}"
         made = entries[0]
         got = made.get("output") or {}
         first = [int(row[BUILDING_ID]) for row in got.get("sampleRows") or []]
         assert (made.get("status") == "ran" and got.get("rowCount") == len(rows)
                 and first and first == [b for b, _ in rows[:len(first)]]), (
-            f"at {end} m the step made {got.get('rowCount')} rows, first {first}, not the "
+            f"at {at} m the step made {got.get('rowCount')} rows, first {first}, not the "
             f"{len(rows)} buildings that tall: {one}"
         )
         assert [(check.get("check"), check.get("passed"), check.get("failing"))
-                for check in made.get("checks") or []] == [(words, True, 0) for words in _checks_said(end)], one
+                for check in made.get("checks") or []] == [(words, True, 0) for words in _checks_said(at)], one
         assert str(one.get("kept") or "").startswith("Nothing was kept"), one
     # node.output.read gave each view's data, the step's rows by their keys:
     # their count and the first of them, the tallest.
@@ -960,9 +953,9 @@ def loop_tallest_tests_the_step(ctx: Ctx) -> None:
         assert got.get("rowCount") == len(kept) and first and first == [b for b, _ in kept[:len(first)]], (
             f"the agent read {got.get('rowCount')} rows of {read.get('nodeId')}, first {first}: {read}"
         )
-    # The chat keeps the report its card shows: no finding, the checks on the
-    # step, each try with the checks its call gave and its note, who asked,
-    # and no picture.
+    # The chat keeps the report its card shows: no finding, no checks of a
+    # node.check, each try with the control it set, none for the try as it
+    # is, the checks its call gave and its note, who asked, and no picture.
     session = api_json(f"{base}/attachments/{attachment}/session", token)
     parts = [part for turn in session["turns"] for part in turn.get("content") or []]
     reports = [part for part in parts if part.get("type") == "report"]
@@ -970,10 +963,13 @@ def loop_tallest_tests_the_step(ctx: Ctx) -> None:
     said = reports[0]
     assert said.get("verdict") == VERDICT and said.get("findings") == [], said
     assert (said.get("askedBy") or {}).get("name"), said
-    assert [node.get("nodeId") for node in said.get("checks") or []] == [TALL_BUILDINGS], said
-    assert [(one.get("try"), one.get("checks"), one.get("note")) for one in said.get("tries") or []] == [
-        (number, {TALL_BUILDINGS: _checks_at(end)}, NOTES[str(number)])
-        for number, end in enumerate(ENDS, start=1)], said
+    assert said.get("checks") == [], said
+    stored = [(one.get("try"), [(set_.get("widget"), set_.get("value")) for set_ in one.get("controls") or []],
+               one.get("checks"), one.get("note")) for one in said.get("tries") or []]
+    assert stored == [
+        (number, [(MIN_HEIGHT, at)] if values else [], {TALL_BUILDINGS: _checks_at(at)}, NOTES[str(number)])
+        for number, (values, at, _rows) in enumerate(runs_of_the_step, start=1)
+    ], said
     assert said.get("notesTitle") == NOTES_TITLE, said
     assert [part for part in parts if part.get("type") == "picture"] == [], parts
     # The tries kept nothing: no run started, the Minimum height is the
