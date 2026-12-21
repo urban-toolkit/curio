@@ -50,6 +50,9 @@ _EXTENSIONS = {"geotiff": "tif"}
 _NAMED = {"geotiff": "a GeoTIFF"}
 
 _TAG_RE = re.compile(r"<[^>]*>")
+#: A page's style sheets and scripts, which say nothing to a person: each to
+#: its closing tag, or to the end of the bytes read when they stop inside it.
+_STYLE_OR_SCRIPT_RE = re.compile(r"<(style|script)\b[^>]*>.*?(?:</\1\s*>|\Z)", re.IGNORECASE | re.DOTALL)
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
 
@@ -169,9 +172,9 @@ def _starts_as(returns: str, head: bytearray) -> bool:
 
 def service_words(head: bytes | bytearray) -> str:
     """What an answer that is not the file says, read from its first bytes:
-    a JSON error's message and details, the text of an XML or HTML page, or
-    plain text, at most :data:`WORDS_CHARS` characters of it. Empty for
-    bytes that are no text."""
+    a JSON error's message and details, the text of an XML or HTML page
+    but its style sheets and scripts, or plain text, at most
+    :data:`WORDS_CHARS` characters of it. Empty for bytes that are no text."""
     raw = bytes(head)
     if b"\x00" in raw[:1024]:
         return ""
@@ -185,7 +188,7 @@ def service_words(head: bytes | bytearray) -> str:
         if words:
             return _cut(words)
     if text.startswith("<"):
-        text = html.unescape(_TAG_RE.sub(" ", text))
+        text = html.unescape(_TAG_RE.sub(" ", _STYLE_OR_SCRIPT_RE.sub(" ", text)))
     return _cut(text)
 
 

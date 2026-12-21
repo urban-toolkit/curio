@@ -282,6 +282,14 @@ class TestWhatTheServiceAnswers:
         (b'{"error": "No such layer"}', "No such layer"),
         (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", ""),
         (b"x" * 1000, "x" * (R.WORDS_CHARS - 1) + "…"),
+        (
+            b'<!DOCTYPE html><html><head><title>503</title><style type="text/css">body { color: #333; }</style>'
+            b"<SCRIPT>window.retry = function () { location.reload(); };</SCRIPT></head>"
+            b"<body><h1>Service Unavailable</h1><p>Try again later.</p></body></html>",
+            "503 Service Unavailable Try again later.",
+        ),
+        # The first bytes read stop inside a style sheet.
+        (b"<html><head><title>Busy</title><style>" + b"p { margin: 0; } " * 100, "Busy"),
     ])
     def test_the_words_of_an_answer_that_is_not_the_file(self, head, words):
         assert R.service_words(head) == words
