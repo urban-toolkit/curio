@@ -22,9 +22,10 @@ import contextlib
 import os
 import threading
 
-from utk_curio.common.exec_pool import js_parallelism, read_parallelism, usable_cpus
+from utk_curio.common.exec_pool import js_parallelism, map_tile_builds, read_parallelism, usable_cpus
 from utk_curio.sandbox import metrics, run_place
 from utk_curio.sandbox.isolation import protocol, supervisor
+from utk_curio.sandbox.isolation.map_tile_places import MapTilePlaces
 from utk_curio.sandbox.isolation.protocol import ProtocolError
 from utk_curio.sandbox.isolation.supervisor import IsolatedExecutionError
 from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, ReadRefused
@@ -496,13 +497,34 @@ DISCOVERY_READS = frozenset({
 RUN_BUDGET_READS = frozenset({"json.wrapper", "media.refs", "carry.paths"}) | DISCOVERY_READS
 
 
+#: The reads with a budget of their own, as ``(MB, seconds)``: a block of map
+#: tiles, which a page waits for, and the smaller copies of a large raster
+#: its tiles are drawn from, which nothing waits for. The seconds are the time
+#: each may take, where any other read has a node run's. Their processes run in
+#: places their caller takes first (:class:`MapTilePlaces`), so
+#: :func:`execute_read` waits for no slot for them.
+READ_BUDGETS = {"map_tiles.block": (512, 8), "map_tiles.overviews": (1024, 300)}
+
+
 def read_limits(config, kind=None):
     """The limits of a read's child, of the kind *kind*: the node runs' own,
     with :data:`READ_MEMORY_MB` as its memory budget, or with their own
-    budget for a read of :data:`RUN_BUDGET_READS`."""
+    budget for a read of :data:`RUN_BUDGET_READS`, or with the one
+    :data:`READ_BUDGETS` gives it."""
     if kind in RUN_BUDGET_READS:
         return dict(config.limits)
+    if kind in READ_BUDGETS:
+        memory_mb, seconds = READ_BUDGETS[kind]
+        # The CPU allowance stays the backstop behind the time limit that it
+        # is for a node run: that time on every CPU.
+        return {**config.limits, "memory_mb": memory_mb, "cpu_seconds": seconds * usable_cpus()}
     return {**config.limits, "memory_mb": READ_MEMORY_MB}
+
+
+def read_timeout(config, kind=None):
+    """The seconds a read of the kind *kind* may take: what
+    :data:`READ_BUDGETS` gives it, else a node run's."""
+    return READ_BUDGETS[kind][1] if kind in READ_BUDGETS else config.wall_timeout
 
 
 #: The reads adds make: those that describe a collection's files, which a
@@ -515,18 +537,34 @@ def read_limits(config, kind=None):
 #: ``test_a_views_read_is_served_while_adds_reads_hold_the_slots_they_may_take``
 #: and ``test_discovery_reads.py``'s
 #: ``test_a_views_read_is_served_while_discovery_reads_hold_the_slots_they_may_take``).
+#: The blocks of map tiles take their read slots from the same share
+#: (:class:`MapTilePlaces`).
 ADD_READS = frozenset({"collection.probe"}) | DISCOVERY_READS
+
+
+class ReadDeath(str):
+    """What a read whose child died answers, and why it died, in
+    ``reason``, as ``supervisor.classify_child_death`` calls it."""
+
+    reason = None
+
+    @classmethod
+    def of(cls, sentence, reason):
+        death = cls(sentence)
+        death.reason = reason
+        return death
 
 
 def execute_read(request, *, config, descriptors=()):
     """Make the read *request* asks for (``protocol.build_read_request``) in
     a child of its own, forked by the zygote and confined as a node run is,
     once a read slot is free, a read of :data:`ADD_READS` once one of the
-    slots those share is free first, with *descriptors*, the files the read
+    slots those share is free first, one of :data:`READ_BUDGETS` in the place
+    its caller took for it, with *descriptors*, the files the read
     takes open, sent with its request. Returns None when the child ended as
     it should, its result in its scratch directory (``reads.read_result``);
-    else what a read whose child died answers (``reads.READ_DEATH_WORDS``),
-    or one whose child could not write its result
+    else what a read whose child died answers (``reads.READ_DEATH_WORDS``,
+    :class:`ReadDeath`), or one whose child could not write its result
     (``child.RESULT_NOT_WRITTEN``, ``reads.RESULT_NOT_WRITTEN_WORDS``),
     counted in the monitor as a node run's death is."""
     from utk_curio.sandbox.isolation.child import RESULT_NOT_WRITTEN
@@ -534,10 +572,11 @@ def execute_read(request, *, config, descriptors=()):
 
     client = supervisor.ZygoteClient(config.socket_path)
     handed = {"descriptors": list(descriptors)} if descriptors else {}
-    with config.add_slot(request["read"]["kind"]), config.read_slot():
-        exit_code, signal_number, timed_out = client.run(
-            request, wall_timeout=config.wall_timeout, **handed,
-        )
+    kind = request["read"]["kind"]
+    seconds = read_timeout(config, kind)
+    slot = contextlib.nullcontext() if kind in READ_BUDGETS else config.read_slot()
+    with config.add_slot(kind), slot:
+        exit_code, signal_number, timed_out = client.run(request, wall_timeout=seconds, **handed)
     if not (timed_out or exit_code not in (0, None) or signal_number is not None):
         return None
     memory = getattr(client, "memory", None)
@@ -546,11 +585,11 @@ def execute_read(request, *, config, descriptors=()):
         sentence = RESULT_NOT_WRITTEN_WORDS
     else:
         sentence = supervisor.describe_death(
-            exit_code, signal_number, timed_out, wall_timeout=config.wall_timeout, limits=request["limits"],
+            exit_code, signal_number, timed_out, wall_timeout=seconds, limits=request["limits"],
             memory=memory, words=READ_DEATH_WORDS,
         )
-    metrics.record_child_death(reason, detail=sentence, context={"read": request["read"]["kind"]})
-    return sentence
+    metrics.record_child_death(reason, detail=sentence, context={"read": kind})
+    return ReadDeath.of(sentence, reason)
 
 
 def _default_parallelism() -> int:
@@ -586,6 +625,9 @@ class IsolationConfig:
         # The read slots an add's reads may take (ADD_READS): every one but
         # one, so another read never waits for them all to end.
         self._add_semaphore = threading.BoundedSemaphore(max(1, self.read_parallelism - 1))
+        # The blocks of map tiles take their slots from that same share, and
+        # the rasters made ready for them have places of their own.
+        self.map_tiles = MapTilePlaces(self.read_parallelism, slots=(self._add_semaphore, self._read_semaphore))
 
     def slot(self):
         """Context manager bounding how many children run at once."""
@@ -633,12 +675,15 @@ class IsolationConfig:
         # A JavaScript node's Node runs as its account's system account under
         # the same limit (worker's _node_command), so its threads count against
         # that account's budget: each Node slot adds the allowance a child has.
-        # So does each read slot, whose child runs as an account too. The
+        # So does each read slot, whose child runs as an account too, and each
+        # place a raster is made ready for map tiles in. The
         # zygote's runs of every account together are held to the same number
         # by their cgroups, where the server can make them (node_cgroups.Places).
         limits["nproc"] = _int(
             "CURIO_EXEC_NPROC",
-            supervisor.DEFAULT_LIMITS["nproc"] * (parallelism + js_parallelism(env) + reads),
+            supervisor.DEFAULT_LIMITS["nproc"] * (
+                parallelism + js_parallelism(env) + reads + sum(map_tile_builds(reads))
+            ),
         )
         wall_timeout = _int(
             "CURIO_EXEC_TIMEOUT", supervisor.DEFAULT_WALL_TIMEOUT_SECONDS
@@ -664,6 +709,23 @@ class IsolationConfig:
             read_parallelism=reads,
             exec_gid=_resolve_exec_gid(env.get("CURIO_EXEC_USER")),
         )
+
+
+#: The places map tiles are made in with isolation off (:func:`map_tile_places`).
+_places_here = None
+_places_lock = threading.Lock()
+
+
+def map_tile_places(config):
+    """The places map tiles are made in: those of *config*, or, with isolation
+    off (None), this process's own, as many, whose reads wait for no slot."""
+    global _places_here
+    if config is not None:
+        return config.map_tiles
+    with _places_lock:
+        if _places_here is None:
+            _places_here = MapTilePlaces(read_parallelism())
+        return _places_here
 
 
 class _Slot:
