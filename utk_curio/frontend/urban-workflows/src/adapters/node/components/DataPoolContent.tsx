@@ -1,13 +1,10 @@
-import React, { useState, useEffect } from "react";
+import React from "react";
 import FrameTabs from './FrameTabs';
-import { TabularPreviewTable } from '../../../components/tables/TabularPreviewTable';
-import { fetchPreviewData } from '../../../services/api';
-import { sandboxArtifactId } from '../../../utils/flowOutputRef';
-import { previewTotalRows, rowsFromParseOutput } from '../../../utils/tabularPreview';
+import { RasterTab, TabTable } from './TabBodies';
 import { NodeEmptyState } from '../../../components/nodes/NodeEmptyState';
 import { isTabularPayload, resolveNodeEmptyReason } from '../../../utils/nodeEmptyState';
-import { poolTabKind, RASTER_TAB_TITLE } from '../../../utils/poolTabs';
-import { rasterBandsText, rasterCutText, rasterOf, rasterSizeText } from '../../../utils/raster/rasterDescription';
+import { previewedInput } from '../../../utils/inputTabs';
+import { poolTabKind } from '../../../utils/poolTabs';
 import { ResolutionType } from '../../../constants';
 import nodeSettings from '../../../contracts/nodeSettings.json';
 
@@ -88,103 +85,6 @@ interface DataPoolContentProps {
   onBetweenChartsModeChange?: (mode: string) => void;
 }
 
-/** The server's preview of an artifact: its first 100 rows, and how many it has. */
-interface Preview {
-  /** The artifact it was read from, once its read has ended. */
-  of: string | null;
-  rows: Record<string, unknown>[];
-  total?: number;
-  /** Each column's dtype, which the preview's envelope names (`schema`). */
-  dtypes?: Record<string, string>;
-}
-
-const ContentComponent = ({
-  outputTable,
-  dtypes,
-  data,
-  selectionShown,
-}: {
-  outputTable: any;
-  /** Each column's dtype, which the envelope of *outputTable*'s tab names (`schema`). */
-  dtypes?: Record<string, string>;
-  data: any;
-  selectionShown: boolean;
-}) => {
-  const [preview, setPreview] = useState<Preview>({ of: null, rows: [] });
-  // The artifact the server previews for the tab's input: none when the tab
-  // is not one table a node returned.
-  const artifact = sandboxArtifactId(data.input);
-
-  useEffect(() => {
-      const fileId = sandboxArtifactId(data.input);
-      if (!fileId) return;
-      let cancelled = false;
-
-      const loadPreviewData = async () => {
-          // A read that fails, or finds no rows, has ended too: the table
-          // stays the pool's own.
-          let read: Preview = { of: fileId, rows: [] };
-          try {
-              const previewData = await fetchPreviewData(fileId);
-              read = {
-                  of: fileId,
-                  rows: rowsFromParseOutput(previewData),
-                  total: previewTotalRows(previewData),
-                  dtypes: previewData?.schema,
-              };
-          } catch (error) {
-              console.log("[ContentComponent] Preview fetch failed, falling back to outputTable:", error);
-          }
-          // Not once the input has moved on.
-          if (!cancelled) setPreview(read);
-      };
-
-      loadPreviewData();
-
-      return () => {
-          cancelled = true;
-      };
-  }, [data.input]);
-
-  // The body shows the server's preview of its input once that has come, and
-  // the pool's own table until then, under "Loading preview...". Only a
-  // selection that reached the pool since its input did shows the pool's own
-  // table in its place, with the flags the selection set. Nothing else does:
-  // not the pool's read of its input, whether it lands before the preview or
-  // after it, nor a run that reads the input again. Either way the table shows
-  // at most 100 rows and says how many there are, and the dtypes of the rows
-  // it shows.
-  const previewRead = artifact !== null && preview.of === artifact;
-  const showingPreview = !selectionShown && previewRead && preview.rows.length > 0;
-  const waitingForPreview = !selectionShown && artifact !== null && !previewRead;
-  const displayTable = showingPreview ? preview.rows : outputTable;
-  const displayTotal = showingPreview ? preview.total : outputTable?.length;
-  const displayDtypes = showingPreview ? preview.dtypes : dtypes;
-
-  return (
-      <div
-          className="nowheel"
-          data-curio-datapool-scroll="true"
-          // Whether the body waits for the preview, shows it, or shows the
-          // pool's own table: the e2e captures wait while it says "loading".
-          data-curio-preview={waitingForPreview ? "loading" : showingPreview ? "shown" : "none"}
-          // overflow:'auto' is what makes this the scroll owner. The outer clamp
-          // below is overflow:'hidden', so without it the rows are simply clipped
-          // and the user has to resize the node to see them (#156).
-          style={{ flex: 1, minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column", overflow: "auto" }}
-      >
-          <TabularPreviewTable
-              rows={displayTable}
-              dtypes={displayDtypes}
-              totalRows={displayTotal}
-              rowKeyPrefix={data.nodeId}
-              loading={waitingForPreview}
-              excludeColumns={[]}
-          />
-      </div>
-  );
-};
-
 export default function DataPoolContent({
   activeTab, onSelectTab, tabData, tableData, selectionShown = false, data = { nodeId: '', input: '' }, connected = false, upstreamErrored = false,
   upstreamRunning = false, upstreamStopped = null, upstreamDownloads, reading = false, onDashboard = false,
@@ -197,39 +97,17 @@ export default function DataPoolContent({
     return [data.input];
   })();
 
-  // A tab is previewed from the server (its first 100 rows, `/get-preview`)
-  // only when it is the one frame its input names: tabs map one to one to
-  // the inputs, and its input is a frame's reference. Tabs a bundle expands
-  // into (a tuple's, a list's, an Autark node's tables; see
-  // useTableData.processDataAsync) are no input of their own: piped the input
-  // at their place, a tab showed another input's rows, or a preview of the
-  // whole bundle, which no table reads (an Autark node's one layer showed a
-  // column "0" of blanks). They use outputTable, which already holds the
-  // active tab's rows.
-  const previewable = (input: any) => !!input && sandboxArtifactId(input) !== null
-    && (input.dataType === undefined || input.dataType === 'dataframe' || input.dataType === 'geodataframe');
-
   // Render only the active tab's content directly instead of via Tab.Pane —
   // react-bootstrap's .tab-pane has display:none/block CSS that fights any
   // attempt to make it a flex child, which broke height propagation to the
   // inner scroll div. Manual rendering keeps a clean flex chain:
-  // outer flex column → flex:1 content area → ContentComponent's overflow:auto.
+  // outer flex column → flex:1 content area → TabTable's overflow:auto.
   const hasData = Array.isArray(tabData) && tabData.length > 0;
   const activeIndex = parseInt(activeTab) || 0;
-  const activeTabInput = hasData && wrappers.length === tabData.length && previewable(wrappers[activeIndex])
-    ? wrappers[activeIndex]
-    : '';
+  const activeTabInput = previewedInput(wrappers, tabData, activeIndex);
   // A raster's tab says it is one, and a value's that it is not tabular: they
-  // have no rows to read or show. A raster's tab then says what it is, in the
-  // words a chip's hover says it in, from what the pool holds of it: an Autark
-  // raster's envelope, or what the sandbox read of a Python one beside its
-  // file. A raster the pool holds by its reference alone is not read for it.
+  // have no rows to read or show (TabBodies).
   const activeKind = hasData ? poolTabKind(tabData[activeIndex]) : 'table';
-  const activeRaster = activeKind === 'raster' ? rasterOf(tabData[activeIndex]) : null;
-  const rasterLines = activeRaster
-    ? [rasterSizeText(activeRaster), rasterBandsText(activeRaster), rasterCutText(activeRaster)]
-      .filter((line): line is string => !!line)
-    : [];
 
   return (
     // overflow:hidden + height:100% pin this component to the parent's box, so
@@ -267,11 +145,11 @@ export default function DataPoolContent({
       />
       <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         {hasData && activeKind === 'raster' ? (
-          <NodeEmptyState reason="not-tabular" title={RASTER_TAB_TITLE} hint="" lines={rasterLines} />
+          <RasterTab tab={tabData[activeIndex]} />
         ) : hasData && activeKind === 'value' ? (
           <NodeEmptyState reason="not-tabular" />
         ) : hasData ? (
-          <ContentComponent
+          <TabTable
             key={activeIndex}
             outputTable={tableData}
             dtypes={tabData[activeIndex]?.schema}
