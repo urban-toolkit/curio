@@ -325,7 +325,10 @@ not match is never placed. A file a URL names downloads up to that size, and
 the files a block names by URL add up to 2 GiB at most. The node runs once
 they are in place, and later runs read them there.
 Until then the model's details in the Model Catalog say *Downloads on first
-use*. SAM 3's 3.4 GB come from an identical copy of Meta's files. While they
+use*. SAM 3's 3.4 GB come from an identical copy of Meta's files, and
+Tile2Net's 578 MB from its authors' figshare, `ndownloader.figshare.com`,
+which redirects to figshare's storage on
+`44c1cec316ec56bca76dfd65d2882b20.r2.cloudflarestorage.com`. While they
 download, the node says which file comes and how far it has come. A download
 a restart cut, such as a deploy's, goes on from where it stopped the next time
 a node needs the model, and the whole file is checked.

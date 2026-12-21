@@ -30,7 +30,7 @@ model.curio.ddrnet23-slim@1/
   models/ddrnet23_slim.data
 ```
 
-The manifest's `model` block says which runtime runs the model (**ONNX**, **Transformers** or **PyTorch**), its type (semantic segmentation: a class for every pixel; image to image: images in, an image out; node regression: a graph in, its node features and edges, and values for each node out; or concept segmentation: text prompts as its labels, and every thing each prompt names found), the **labels** of its classes, and how an image is prepared for it. A node's code names the model it runs; a dataflow lists the model's package with the other packages it uses.
+The manifest's `model` block says which runtime runs the model (**ONNX**, **Transformers** or **PyTorch**), its type (semantic segmentation: a class for every pixel; image to image: images in, an image out; node regression: a graph in, its node features and edges, and values for each node out; concept segmentation: text prompts as its labels, and every thing each prompt names found; or sidewalk extraction: an aerial photo in, the class of each pixel and the pedestrian network drawn from them out), the **labels** of its classes, and how an image is prepared for it. A node's code names the model it runs; a dataflow lists the model's package with the other packages it uses.
 
 Some model packages ship without their weights: their `model` block's `fetch` names the files, on Hugging Face or each at a URL of its own, each with its digest, and Curio downloads them the first time a node runs the model ([DEPLOYMENT.md](DEPLOYMENT.md#model-weights-a-package-fetches)).
 
@@ -42,6 +42,7 @@ Some model packages ship without their weights: their `model` block's `fetch` na
 | Deep Umbra (accumulated shadows) | ONNX | None: image to image, building heights in, the share of a day in shadow out | Used with the permission of SCOUT's authors |
 | SCOUT weather GNN (weather at road nodes) | ONNX | None: node regression, a road graph's nodes and the weather at each in, five weather values at each node out | Used with the permission of SCOUT's authors |
 | SAM 3 (objects found by name) | Transformers | 35 phrases for what a camera looking at a sidewalk sees, such as curb ramp, tactile paving, pole, traffic cone and person; its node takes any short phrase | SAM License |
+| Tile2Net (sidewalks from aerial photos) | PyTorch | sidewalk, road, crosswalk, background | No license stated on figshare |
 
 Each package's code is MIT; its weights keep their own license.
 
@@ -55,6 +56,11 @@ SAM 3, Meta's Segment Anything Model 3, finds every object a short phrase names 
 
 - **Track Objects** follows what its **Labels** widget names through each video of a collection, one frame every **Gap between frames**, and returns two tables: each video's overlay, which Simple View plays, with how many objects of each label it followed, and one row per object, its track. Its Widgets tab holds those settings, and its code one call of `track_objects`, the function of the package's module `sam3_tracking`.
 - **Segment Images** finds what its **Labels** widget names in each image of a collection, or each frame Sample Video Frames sampled, and returns each image with how many objects of each label it holds (`<label>_objects`), how much of it they cover (`<label>_pct`), the label covering the most (`dominant_class`), and an overlay Simple View shows beside the image. Its Widgets tab holds its settings, and its code one call of `find_in_images`, the function of the package's module `sam3_images`. The package is read-only and depends on `transformers` 5, `safetensors`, `torch` and `torchvision`; Curio's images hold the last two, built for CUDA, so adding it there installs neither. See its [README](../packages/model.curio.sam3@1/README.md).
+
+Tile2Net, by NYU's VIDA lab, finds the sidewalks, crosswalks and roads in an aerial photo of about 0.3 m a pixel and draws the pedestrian network from them. Its weights are its authors', 578 MB, so neither git nor the pip package holds them: the first time a node runs Tile2Net, Curio downloads them from the authors' copy on figshare and checks the file against the digest the package's manifest names ([DEPLOYMENT.md](DEPLOYMENT.md#model-weights-a-package-fetches)). Its package, `model.curio.tile2net@1`, has two nodes:
+
+- **Extract Sidewalks** runs Tile2Net on an RGB GeoTIFF, such as an orthophoto, in windows of 4 by 4 map tiles, on the GPU when the machine has one, at most **Maximum windows per run** of them, and returns the class of each pixel with the model's confidence, the sidewalk and crosswalk polygons, the network's lines, each with an id a Map Editor edits it by, and one row per map tile. Its code is one call of `run_tile2net`, the function of the package's module `tile2net_sidewalks`.
+- **Screen Tiles** takes that photo and what Extract Sidewalks returned, and screens each map tile for places where the sidewalk mask and its lines disagree, naming the looks those tiles share as groups for a person to review. Its Widgets tab holds its seed and the tiles it leaves out, and its code one call of `screen_tiles`. The package is read-only and depends on `torch`, `numpy`, `scipy`, `rasterio`, `pyproj`, `shapely`, `geopandas`, `pandas`, `pyarrow`, `centerline`, `networkx` and `tqdm`; Curio's images hold torch, so adding it there does not install it. See its [README](../packages/model.curio.tile2net@1/README.md).
 
 ### Storage layers
 
