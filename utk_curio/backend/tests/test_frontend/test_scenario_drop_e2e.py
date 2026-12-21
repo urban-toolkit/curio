@@ -20,7 +20,8 @@ in a second project:
    scenario's node. Run scenario runs that node, and the scenario reads its
    output. The page draws no animation frame until the loader is framed, so
    the canvas's own fit of the dataflow it opens lands after the framing, as
-   it can on a loaded runner, and zooms out.
+   it can on a loaded runner, and zooms out: a click on the loader's header
+   still selects it.
 
 A second test drops a scenario whose lever needs ``curio.weather`` into a
 project without it: the package is added. One whose package is in no catalog
@@ -72,6 +73,7 @@ from .utils import (
     save_dataflow_and_settle_header,
     save_workflow_test_screenshot,
     scenario_card_button,
+    select_node,
     set_node_code,
     settled_viewport,
     stub_login_and_enter_workflow,
@@ -542,16 +544,9 @@ def test_a_scenario_dragged_into_another_project_brings_its_results_and_its_own_
         f"the fit that landed after the framing drew the loader at {box}, against {framed_box} "
         "when framed: it did not zoom the canvas out, so this step proves nothing"
     )
-    hit = page.evaluate(
-        "([x, y]) => { const el = document.elementFromPoint(x, y);"
-        " return el ? [el.tagName.toLowerCase(), ...el.classList].join('.') : null; }",
-        [box["x"] + 300, box["y"] + 8],
-    )
-    print(
-        f"after the late fit the loader is drawn {box['width']:.0f} px wide "
-        f"({framed_box['width']:.0f} px when framed); at (300, 8) in it the page shows {hit}"
-    )
-    node_locator(page, loader).click(position={"x": 300, "y": 8})
+    # A click 300 px into the loader, chosen at 100% zoom, now falls past its
+    # right edge; the click is read from its header as drawn.
+    select_node(page, loader)
     page.keyboard.press("Delete")
     node_locator(page, loader).wait_for(state="detached", timeout=10000)
     frame_nodes(page, [OWN, scale])
