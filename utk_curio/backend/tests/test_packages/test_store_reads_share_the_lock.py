@@ -12,7 +12,9 @@ So readers take it shared: any number of them at once, never with a writer.
 A writer (the seeder's swap, an install, an uninstall, a metadata edit) still
 takes it alone, and once it waits, a reader that comes after it waits behind
 it, so a stream of reads cannot keep the seeder out. Across processes,
-readers take the lock file shared and writers exclusive.
+readers take the lock file shared and writers exclusive, both through the
+lock's turnstile, so there too a reader that comes after a waiting writer
+waits behind it (issue #1646).
 
 New names are read inside each test, so this module imports on a checkout
 without them and each test fails on its own.

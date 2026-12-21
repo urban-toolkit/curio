@@ -58,18 +58,20 @@ def test_seeder_and_readers_share_the_one_lock_helper():
 
 
 def test_lock_file_path_namespace_and_key_are_the_seeders(tmp_curio, monkeypatch):
-    seen: list[tuple[Path, str, str]] = []
+    seen: list[tuple[Path, str, str, bool]] = []
     real = file_locks.exclusive_lock
 
-    def _spy(lock_path, *, namespace, key):
-        seen.append((Path(lock_path), namespace, key))
-        return real(lock_path, namespace=namespace, key=key)
+    def _spy(lock_path, *, namespace, key, readers=False):
+        seen.append((Path(lock_path), namespace, key, readers))
+        return real(lock_path, namespace=namespace, key=key, readers=readers)
 
     monkeypatch.setattr(locks, "exclusive_lock", _spy)
     with package_seed_lock("guest"):
         pass
+    # readers: the store's readers take its lock too, so its writer queues
+    # them behind it in every backend process (issue #1646).
     assert seen == [
-        (user_packages_dir("guest") / ".seed.lock", "package-seed", "guest")
+        (user_packages_dir("guest") / ".seed.lock", "package-seed", "guest", True)
     ]
     # An absent store is created so the lock file has a home — an empty store
     # still yields an empty listing, so no reader's logical result changes.
