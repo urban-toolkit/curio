@@ -33,7 +33,8 @@
       "instruction": "content.quality.evaluate",
       "reads": [
         "nodeContext",
-        "targetContext"
+        "targetContext",
+        "run"
       ],
       "requiredConfig": [],
       "label": "Check generated node content against its goal"

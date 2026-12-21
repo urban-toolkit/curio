@@ -161,6 +161,33 @@
   color: var(--curio-text-secondary);
 }
 
+/* The values tried break their lines only between words, never inside one:
+   the chat's word-break: break-word, which the cells inherit, let a column
+   shrink below its longest word and split it, and a column at its narrowest
+   still broke a date and time at its hyphens, so each word is kept whole in
+   a span of its own (.word). A word wider than the card scrolls in the box
+   below. */
+.tried th,
+.tried td {
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+.word {
+  white-space: nowrap;
+}
+
+/* A table of values tried whose words need more than the card's width
+   scrolls sideways in its own box, as a code block in the chat does, so the
+   chat never scrolls sideways. The box is a column, as the section around
+   it is, so a table that fits lies in it as it would in the section. */
+.triedBox {
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 .passed {
   font-weight: 600;
   color: var(--curio-success-text);

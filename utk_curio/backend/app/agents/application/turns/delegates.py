@@ -17,6 +17,7 @@ import uuid
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import attachments
+from utk_curio.backend.app.agents.application import builders_check
 from utk_curio.backend.app.agents.application import dataflow_block as agents_dataflow_block
 from utk_curio.backend.app.agents.application import delegation
 from utk_curio.backend.app.agents.application import source_grounding
@@ -1689,6 +1690,11 @@ def _enriched_delegate_inputs(
         return _dataset_discover_inputs(user_key, project_id, inputs, catalog_rows=catalog_rows,
                                         portals=_searches_portals(delegate), asker=loop_ctx.get("asker"),
                                         lookups=loop_ctx.get("lookups"), unlisted=unlisted)
+    if capability == builders_check.CAPABILITY:
+        # The builders' check is handed the node's context and how a try of
+        # it went just now, run before the check reads a word (builders_check).
+        return builders_check.inputs(user_key, project_id, loop_ctx, inputs,
+                                     _delegate_target_node_id(loop_ctx, inputs))
     if capability != "node.content.generate" or "nodeContext" in inputs:
         return inputs
     node_id = _delegate_target_node_id(loop_ctx, inputs)

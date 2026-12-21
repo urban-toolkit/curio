@@ -234,6 +234,8 @@ export interface AgentReportTry {
   try: number;
   controls: Array<{ nodeId: string; widget: string; label: string; value: unknown; now?: unknown; units?: string }>;
   nodes: Array<{ nodeId: string; title: string; status: string; rows?: number; checks?: number; failed?: number }>;
+  /** The checks the try's call gave, by node, which a later turn runs again. */
+  checks?: Record<string, unknown[]>;
   note?: string;
 }
 

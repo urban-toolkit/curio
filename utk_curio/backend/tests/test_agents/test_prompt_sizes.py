@@ -17,7 +17,11 @@ model:
   the first node of each kind in the dataflow that has content, with Solve's
   inputs for that node. The endpoint takes a reply schema, as Anthropic's and
   OpenAI's do, so the Autark node's run is the one held to the Autark
-  document's schema, under its own prompt.
+  document's schema, under its own prompt. The builders' check
+  (``content.quality.evaluate``) runs as a hand-off that names no node, and
+  as a builder hands it the first code node, chart and map, with what
+  ``builders_check.inputs`` adds: the node's context, and the run Curio makes
+  of the node first, stood in for, since this test runs no node.
 
 Each prompt's size in characters and its sha256 are recorded on this test
 (``record_property``), and the CI report shows them. Each prompt must stay
@@ -44,6 +48,8 @@ from pathlib import Path
 
 import pytest
 
+from utk_curio.backend.app.agents.application import builders_check
+from utk_curio.backend.app.agents.application import dataflow_tries
 from utk_curio.backend.app.agents.application import delegation
 from utk_curio.backend.app.agents.application import reply_schemas
 from utk_curio.backend.app.agents.application.turns import prepare
@@ -74,6 +80,10 @@ CONTENT = "node.content.generate"
 AUTARK = "curio.builtin/autk-grammar"
 #: Who hands the delegated runs over. Only the task's frame, a user message, names it.
 PARENT = "agent.curio.dataflow-builder@1"
+#: The builders' check, which a builder hands the node it wrote.
+CHECK = "content.quality.evaluate"
+#: The kinds of node the builders' check is measured of: a code node, a chart and a map.
+CHECKED = ("curio.builtin/python-computation", "curio.builtin/vis-vega", AUTARK)
 #: The scripted endpoint, scripted by ``_script_endpoint``.
 ENDPOINT = ProviderConfig(api_key="", api_type="testing", base_url="", model="scripted",
                           config_id="llm-000000000026")
@@ -192,6 +202,8 @@ def _modes(user_key: str, project_id: str, coord: str, capabilities: list[str]) 
         if capability != CONTENT:
             system, _record = _delegated(user_key, project_id, coord, capability, {"intent": TASK})
             measured[f"{coord} {capability}"] = _system(system, f"{coord} {capability}")
+            if capability == CHECK:
+                measured.update(_checks(user_key, project_id, coord, spec))
             continue
         nodes = _first_of_each_kind(spec)
         assert AUTARK in [node["type"] for node in nodes], "the dataflow has no Autark node to write"
@@ -206,6 +218,33 @@ def _modes(user_key: str, project_id: str, coord: str, capabilities: list[str]) 
             held = record["pins"].get("replySchema")
             assert (held is not None) == (node["type"] == AUTARK), f"{name} ran with the reply schema {held!r}"
             measured[name] = _system(system, name)
+    return measured
+
+
+def _stand_in_run(_user_key: str, _project_id: str, _loop_ctx: dict, node_id: str, _spec: dict, **_kwargs) -> dict:
+    """The run of *node_id* Curio makes before a builder's check, stood in
+    for (``dataflow_tries.for_a_check``): this test runs no node."""
+    return {"nodes": [{"nodeId": node_id, "status": "ran"}]}
+
+
+def _checks(user_key: str, project_id: str, coord: str, spec: dict) -> dict:
+    """The builders' check of the first node of each kind of :data:`CHECKED`
+    in *spec*, as a builder hands it over: ``TASK`` as its intent, with what
+    ``builders_check.inputs`` adds for that node, its context and a run of
+    it (:func:`_stand_in_run`)."""
+    loop_ctx = {"manifest": builtin.get_builtin_manifest(PARENT), "asker": None, "attachment_id": None}
+    measured: dict = {}
+    for node in _first_of_each_kind(spec):
+        if node["type"] not in CHECKED:
+            continue
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(dataflow_tries, "for_a_check", _stand_in_run)
+            inputs = builders_check.inputs(user_key, project_id, loop_ctx, {"intent": TASK}, node["id"])
+        assert {"nodeContext", "run"} <= set(inputs), f"the check of {node['id']} was handed {sorted(inputs)}"
+        name = f"{coord} {CHECK}, {node['type']}"
+        system, _record = _delegated(user_key, project_id, coord, CHECK, inputs)
+        measured[name] = _system(system, name)
+    assert len(measured) == len(CHECKED), f"the dataflow holds no node of some kind of {CHECKED}: {sorted(measured)}"
     return measured
 
 

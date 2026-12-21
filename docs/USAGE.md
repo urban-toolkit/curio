@@ -2608,16 +2608,26 @@ Agents are AI assistants you attach to your dataflow. The catalog lists six:
   a connection, and finds or writes the node packages your nodes need.
 - **Dataset Finder**: finds datasets in the Data Catalog and in portals.
 - **Dataflow Builder**: plans a whole dataflow, then solves its nodes.
-- **Evaluator**: judges what a node or the dataflow made against its goal:
-  reads outputs, sees charts, maps and the images nodes made, checks outputs,
-  tries other values and the dashboard's controls, and reports each finding
-  with its evidence. It changes nothing.
+- **Evaluator**: judges what a node or the dataflow made against its goal,
+  testing it first: runs each node it judges as it is and at its widgets'
+  ends with checks on what it makes, tries the dashboard's controls, reads
+  outputs, sees charts, maps and the images nodes made, and reports each
+  finding with its evidence. It changes nothing.
 - **View Analyst**: looks at what the dataflow made: reads outputs, sees
   charts, maps and the images nodes made, selects in charts and maps for
   everyone, and reads, changes and tries the dashboard.
 
 Every dataflow you have or make starts with all six, in the left Tools panel's
 **Agent Catalog** dropdown.
+
+When the Node Builder or the Dataflow Builder hands the Evaluator the code it
+wrote for a node, Curio first runs that node's own code once, as you, on what
+its inputs show on your canvas, and keeps nothing; no node above it runs. The
+check judges what the run made, then the code. A chart's or a map's spec is
+not run: the check judges it against the columns its inputs hand it. When an
+input shows no output yet, or the code handed to the check is not the node's
+code on the canvas, nothing runs, and the check judges the code alone and says
+why.
 
 What each does in chat, the tools it uses, the modes other agents ask it for
 and the skills it reads are in [AGENT-CATALOG.md](AGENT-CATALOG.md#the-agents).

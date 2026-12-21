@@ -719,6 +719,27 @@ def test_a_run_with_no_tools_is_handed_the_skills_its_task_needs(tmp_curio, coor
     assert run.catalog == () and skill_runs.grants([], run) == []
 
 
+@pytest.mark.parametrize("node_type", [VEGA, AUTK])
+def test_the_check_of_a_chart_or_a_map_calls_none_of_the_tools_its_skills_name(tmp_curio, node_type):
+    """The builders' check of a Vega-Lite chart or of an Autark node holds
+    the skills of its node's kind, which name tools a chat calls. The check
+    holds no tool, and its prompt, which names none, tells it that it calls
+    none of the tools its skills name."""
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.agents.domain import builtin
+
+    skill_runs = _skill_runs()
+    run = skill_runs.for_delegated(KEY, PID, _manifest(EVALUATOR), "content.quality.evaluate",
+                                   {"nodeContext": {"nodeType": node_type}}, None, _preamble(EVALUATOR))
+    held = skill_runs.skills_text(run) or ""
+    prompt = builtin.read_prompt_text(EVALUATOR, "content.quality.evaluate")
+
+    assert [tool for tool in tools.REGISTRY if tool in held], "its skills name no tool: this test would mean nothing"
+    assert run.catalog == () and skill_runs.grants([], run) == []
+    assert "The skills you hold may name tools for a chat: you call none of them." in prompt
+    assert not [tool for tool in tools.REGISTRY if tool in prompt]
+
+
 #: A dataflow whose nodes take part in each feature: Shadow is in a scenario
 #: box over Load, its shared context; Compare, in no box, reads Shadow and
 #: feeds the Comparison chart; Picker is linked to a pool by an interaction
