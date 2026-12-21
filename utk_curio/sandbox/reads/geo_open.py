@@ -698,6 +698,78 @@ def raster_box_in_wgs84(dataset):
     return transform_bounds(dataset.crs, "EPSG:4326", *dataset.bounds)
 
 
+def on_the_web_map(dataset, box, width, height, **options):
+    """The open raster *dataset* as *width* by *height* pixels of *box*,
+    ``(west, south, east, north)`` in EPSG:3857, warped as it is read, each
+    pixel a bilinear mean of the cells it covers (rasterio's
+    ``WarpedVRT``, *options* its own)."""
+    require("raster")
+    from affine import Affine
+    from rasterio.enums import Resampling
+    from rasterio.vrt import WarpedVRT
+
+    west, south, east, north = box
+    across = Affine((east - west) / width, 0.0, west, 0.0, (south - north) / height, north)
+    return WarpedVRT(
+        dataset, crs="EPSG:3857", transform=across, width=width, height=height,
+        resampling=Resampling.bilinear, **options,
+    )
+
+
+def from_the_web_map(crs, xs, ys):
+    """The points *xs* and *ys*, in EPSG:3857, in the coordinate system
+    *crs* names, a raster's own (``EPSG:<code>``, or its WKT): two lists,
+    with an infinity for a point it has no place for."""
+    require("crs")
+    from rasterio.warp import transform
+
+    return transform("EPSG:3857", crs, xs, ys)
+
+
+def box_from_the_web_map(crs, box):
+    """*box*, ``(west, south, east, north)`` in EPSG:3857, in the coordinate
+    system *crs* names, a raster's own: the box of its edges there."""
+    require("crs")
+    from rasterio.warp import transform_bounds
+
+    return transform_bounds("EPSG:3857", crs, *box)
+
+
+def add_levels(path, steps, **options) -> str:
+    """Make smaller copies (GDAL's overviews) of the raster at *path*, a VRT
+    of a read's own making, one for each of *steps*, how many times coarser it
+    is, each cell the mean of those with data under it. GDAL writes them
+    beside *path*, its creation options for them as *options* name them, and
+    leaves every file the VRT names as it is. Returns their file, checked
+    whole (:func:`whole_geotiff`): a write that stopped short raises
+    ``codec.TableNotWritten`` for the error :func:`_why_gdal_stopped` finds,
+    else its own error, or ``codec.RasterNotWhole``."""
+    require("raster")
+    import rasterio
+    from rasterio.enums import Resampling
+
+    from utk_curio.sandbox.util import codec
+
+    made = f"{path}.ovr"
+    try:
+        with rasterio.Env(**options), rasterio.open(path, "r+") as dataset:
+            dataset.build_overviews(steps, Resampling.average)
+        if not whole_geotiff(made):
+            raise codec.RasterNotWhole()
+    except Exception as unwritten:
+        if not os.path.exists(made):
+            raise
+        fd = os.open(made, os.O_RDWR | getattr(os, "O_BINARY", 0))
+        try:
+            number = _why_gdal_stopped(fd, codec.NOT_KEPT_NOW)
+        finally:
+            os.close(fd)
+        if number is None:
+            raise
+        raise codec.TableNotWritten(number, os.strerror(number)) from unwritten
+    return made
+
+
 def crs_label(text):
     """The coordinate system *text* names (``EPSG:<code>``, or the WKT a
     raster's header gave) as a person reads it: the code itself, or the

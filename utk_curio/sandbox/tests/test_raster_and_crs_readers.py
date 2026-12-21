@@ -184,6 +184,12 @@ ALLOWED = {
     ("sandbox/reads/geo_open.py", "crs_label"): (
         1, "names the coordinate system a raster's header gave, as a person reads it",
     ),
+    ("sandbox/reads/geo_open.py", "box_from_the_web_map"): (
+        1, "turns a box of map tiles into a raster's coordinate system",
+    ),
+    ("sandbox/reads/geo_open.py", "add_levels"): (
+        1, "opens a VRT of a read's own making to have GDAL write smaller copies beside it, checked whole",
+    ),
 }
 
 #: Each form of a reference the scan finds, in a function ``f``.
