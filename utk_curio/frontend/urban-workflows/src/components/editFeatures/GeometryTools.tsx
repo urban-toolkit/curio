@@ -1,24 +1,26 @@
 /**
  * The geometry tools of a feature picked in the Map Editor node's Edit (#662):
  * one way at a time of what a drag on the map does, panning it, moving the
- * feature's points or moving it whole, and a part added to it. A feature of
+ * feature's points or moving it whole, and a part added to it. A line can be
+ * split too, where a click on the map lands (`networkTools`). A feature of
  * several parts that no osm_id tells apart keeps its shape: the tools are
  * off, and a tip says why (#1092).
  */
 import React from "react";
-import { faBezierCurve, faHand, faUpDownLeftRight } from "@fortawesome/free-solid-svg-icons";
+import { faBezierCurve, faHand, faScissors, faUpDownLeftRight } from "@fortawesome/free-solid-svg-icons";
 import { KIND_NOUN, type EditedFeature, type GeometryKind } from "../../utils/editFeatures/layerModel";
 import { partsOf } from "../../utils/editFeatures/geometryParts";
 import { ModeSwitch, onTheMap, type ModeOption, type Nouns } from "./workbenchParts";
 import styles from "./EditFeatures.module.css";
 
-/** How the picked feature's shape is changed, or null: neither, and a drag pans the map. */
-export type ShapeMode = "reshape" | "move" | null;
+/** How the picked feature's shape is changed, or null: none, and a drag pans the map. */
+export type ShapeMode = "reshape" | "move" | "split" | null;
 
 export default function GeometryTools({
   kind,
   nouns,
   feature,
+  idColumn,
   refusal = null,
   shapeMode,
   onShapeMode,
@@ -30,6 +32,8 @@ export default function GeometryTools({
   nouns: Nouns;
   /** The feature picked. */
   feature: EditedFeature;
+  /** The column the layer names its features by, whose next value the part after a split takes. */
+  idColumn?: string;
   /** Why its shape cannot be changed on the map, which turns the tools off; null when it can. */
   refusal?: string | null;
   shapeMode: ShapeMode;
@@ -41,11 +45,14 @@ export default function GeometryTools({
 }) {
   const parts = partsOf(feature.geometry).length;
   const off = refusal !== null;
-  const modes: ModeOption<"pan" | "reshape" | "move">[] = [
+  const modes: ModeOption<"pan" | "reshape" | "move" | "split">[] = [
     { value: "pan", label: "Pan", icon: faHand, testId: "interaction-pan" },
     { value: "reshape", label: kind === "points" ? "Move point" : "Move points", icon: faBezierCurve, testId: "interaction-reshape", disabled: off },
     // A point is one corner: moving it whole is moving its point.
     ...(kind === "points" ? [] : [{ value: "move" as const, label: `Move whole ${nouns.one}`, icon: faUpDownLeftRight, testId: "interaction-move", disabled: off }]),
+    ...(kind === "lines"
+      ? [{ value: "split" as const, label: "Split", icon: faScissors, testId: "interaction-split", disabled: off, tooltip: `Split the ${nouns.one} where you click` }]
+      : []),
   ];
   return (
     <div className={styles.section}>
@@ -87,6 +94,8 @@ export default function GeometryTools({
           ? kind === "points"
             ? `Drag the ${nouns.one} ${onTheMap} to move it. The change is kept when you let go.`
             : `Drag its points ${onTheMap}. Click or drag a midpoint to add one, and alt-click a point to delete it${parts > 1 ? ", or inside a part to remove that part" : ""}. Each change is kept when you let go.`
+          : shapeMode === "split"
+          ? `Click the ${nouns.one} ${onTheMap} where it should split. Both parts keep its values; the part after the click gets the next ${idColumn ?? "id"}.`
           : `Hold shift and drag the ${nouns.one} ${onTheMap} to move it. A drag without shift pans the map.`}
       </span>
     </div>

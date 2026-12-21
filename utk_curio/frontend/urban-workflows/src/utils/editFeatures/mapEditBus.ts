@@ -26,8 +26,15 @@ import type { SelectionId } from "../references/selectionTags";
 import type { ReshapeGesture } from "./areaCheck";
 import type { Geometry } from "./editFeatures";
 import type { EditedFeature, GeometryKind } from "./layerModel";
+import type { LinePlace } from "./networkTools";
 
-export type MapEditMode = "select" | "draw" | "reshape" | "move";
+/**
+ * What a click on the map does: pick, draw, reshape or move the picked
+ * feature, and on a layer of lines split the picked line (split), pick every
+ * line that meets at a corner (corner) or every line with a corner in a box
+ * (box) (`networkTools`).
+ */
+export type MapEditMode = "select" | "draw" | "reshape" | "move" | "split" | "corner" | "box";
 
 export interface MapEditActive {
   /** The table the map draws the layer under. */
@@ -43,6 +50,8 @@ export interface MapEditActive {
   features: EditedFeature[];
   /** The shape drawn but not yet added. */
   draft?: Geometry | null;
+  /** Drawing a line: its two ends snap to the corners of the layer's lines near them (Snap ends to corners). */
+  snap?: boolean;
   /** Longitude-latitude coordinates (else the map's own Mercator metres). */
   geographic: boolean;
   /** The column a feature's id is read from, which a pick names it by. */
@@ -78,7 +87,13 @@ export interface MapEditSession {
    * (`areaCheck`); then nothing is written. Null otherwise.
    */
   onReshape: (parts: ReshapedPart[], how?: ReshapeGesture) => string | null;
-  /** Turns the shape mode (reshape, move) off again: the map's Done. */
+  /**
+   * The picked line split at *place*, on its row *row*: one change. Returns
+   * why it is refused, the words the map's tip says, where it does not split
+   * (at an end of the line); null otherwise.
+   */
+  onSplit?: (row: EditedFeature, place: LinePlace) => string | null;
+  /** Turns the shape mode (reshape, move, split) off again: the map's Done. */
   onShapeDone?: () => void;
 }
 
