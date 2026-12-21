@@ -1986,7 +1986,8 @@ own. A box recolored gives the layer its new color on the map's next run.
   road's width. A layer sets `width` or `widthBy`, not both, and a polylines
   layer takes no `widthBy`: draw its table as roads.
 - `widthScale` multiplies the widths a roads layer gives each kind of road:
-  `2` draws them twice as wide.
+  `2` draws them twice as wide. A layer with it takes no `width` and no
+  `widthBy`.
 - `"legend": true` puts the layer's color scale in the map's legend, which
   otherwise shows the last layer colored by value. One layer of a map sets it,
   a layer colored by value or a raster, on a map that shows its legend. A Map
@@ -2161,9 +2162,10 @@ its scale: at the point the view looks at, each pixel of the map's height spans
 what a pixel of a 256-pixel web map tile spans at that zoom, about 4.8 of the
 map's planar units at zoom 15, 3.6 m on the ground in Chicago. Each step up
 halves the distance, and a taller node shows more ground at the same zoom.
-`"fitBounds": true` frames the map on its layers, as it opens without it.
 `center`, `[longitude, latitude]` in degrees, is the point the view looks at,
-in place of the middle of the framed layers.
+in place of the middle of the framed layers. `"fitBounds": true` frames the
+map on its layers, as it opens without it; a camera with it and a `center`, a
+`zoom` or a `route` does not run, and nor does one on a map with a `terrain`.
 
 `motion` is a tour the map plays once it opens, from the view the rest of the
 camera sets: steps one after another, each easing in and out over its
@@ -2203,8 +2205,13 @@ and rises to an overview of that box, looking north at its middle, over
 map with a route and a `terrain` does not run.
 
 ```json
-{"camera": {"route": {"path": [[-87.638, 41.878], [-87.63, 41.88], [-87.622, 41.882]],
-                      "bbox": [-87.64, 41.876, -87.62, 41.884], "driveSeconds": 20}}}
+{
+  "map": {
+    "camera": {"route": {"path": [[-87.638, 41.878], [-87.63, 41.88], [-87.622, 41.882]],
+                         "bbox": [-87.64, 41.876, -87.62, 41.884], "driveSeconds": 20}},
+    "layerRefs": [{"dataRef": "input_0"}]
+  }
+}
 ```
 
 ### Terrain
