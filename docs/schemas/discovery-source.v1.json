@@ -1298,7 +1298,7 @@
           "enum": [
             "geotiff"
           ],
-          "description": "What the answer must be, read from its first bytes. Any other answer, an error page or a JSON error sent with a 200 among them, is refused in the service's own words."
+          "description": "What the answer must be, read from its first bytes. Any other answer, an error page or a JSON error sent with a 200 among them, is refused in the service's own words. A geotiff is georeferenced: a TIFF with no coordinate system is refused."
         },
         "largestImage": {
           "type": "array",

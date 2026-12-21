@@ -152,6 +152,16 @@ class RequestService(BaseProvider):
         return f"{self.manifest.name} did not send {_NAMED[returns]}" + (f": {words}" if words else "")
 
 
+def refuse_unplaced(name: str, rows: list[dict[str, Any]]) -> None:
+    """Refuse the file a request source *name* answered when the read that
+    describes it for the collection's index (``collection.probe``) found no
+    coordinate system in it, as for a TIFF that names none, has no
+    transform or cannot be opened: what ``returns`` names is a GeoTIFF,
+    which a map places by its coordinate system."""
+    if any(not row.get("crs") for row in rows):
+        raise ProviderError(f"{name} sent a TIFF with no coordinate system, so no map can place it.")
+
+
 def _starts_as(returns: str, head: bytearray) -> bool:
     """Whether *head*, an answer's first bytes, starts as *returns* does."""
     return bytes(head[:4]) in _SIGNATURES[returns]
@@ -200,4 +210,4 @@ def _cut(text: str) -> str:
     return words if len(words) <= WORDS_CHARS else words[:WORDS_CHARS - 1].rstrip() + "…"
 
 
-__all__ = ["RequestService", "service_words"]
+__all__ = ["RequestService", "refuse_unplaced", "service_words"]

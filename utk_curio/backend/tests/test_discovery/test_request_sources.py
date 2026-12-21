@@ -88,6 +88,19 @@ def tiny_tif(tmp_path) -> bytes:
 
 
 @pytest.fixture()
+def plain_tif(tmp_path) -> bytes:
+    """A TIFF of 4 by 3 pixels, red, green and blue, that says nothing of
+    where it lies: no coordinate system and no transform."""
+    import numpy as np
+    from PIL import Image
+
+    path = tmp_path / "plain" / "plain.tif"
+    path.parent.mkdir()
+    Image.fromarray(np.arange(36, dtype=np.uint8).reshape(3, 4, 3)).save(path, format="TIFF")
+    return path.read_bytes()
+
+
+@pytest.fixture()
 def out(tmp_path):
     """The empty folder a provider's answer lands in."""
     folder = tmp_path / "out"
@@ -563,6 +576,21 @@ class TestAnAdd:
             "did not send a GeoTIFF: Invalid or missing input parameters. The requested image exceeds the size limit."
             in job["error"]
         )
+        assert {item["id"] for item in catalog_items(client, auth)} == before
+        assert left_behind() == []
+
+    def test_a_tiff_with_no_coordinate_system_adds_nothing_and_leaves_nothing(
+        self, client, auth, live, monkeypatch, plain_tif,
+    ):
+        assert plain_tif[:4] in R.TIFF_SIGNATURES
+        asked = answer_with(monkeypatch, {LOOP_URL: plain_tif})
+        before = {item["id"] for item in catalog_items(client, auth)}
+        job = add(client, auth, LOOP)
+        assert job["status"] == "failed", job
+        assert job["error"] == (
+            "Cook County Aerial Imagery 2025 sent a TIFF with no coordinate system, so no map can place it."
+        )
+        assert asked == [LOOP_URL]
         assert {item["id"] for item in catalog_items(client, auth)} == before
         assert left_behind() == []
 
