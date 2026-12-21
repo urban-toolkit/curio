@@ -165,6 +165,23 @@ describe("the report's card", () => {
     ).toBeInTheDocument();
   });
 
+  test("the verdict counts the problems and gaps its findings hold, beside the model's own word", () => {
+    // The Evaluator's dev check: a block counted 1 problem where it held 2.
+    const miscounted = render(
+      <AgentReportCard part={report({ verdict: "Mostly right: 1 problem, 1 gap" })} viewerAccount="9" />,
+    );
+    expect(screen.getByText("Mostly right: 2 problems, 1 gap")).toBeInTheDocument();
+    miscounted.unmount();
+
+    const [problem] = report().findings;
+    const one = render(<AgentReportCard part={report({ verdict: "Not right", findings: [problem] })} viewerAccount="9" />);
+    expect(screen.getByText("Not right: 1 problem")).toBeInTheDocument();
+    one.unmount();
+
+    render(<AgentReportCard part={report({ verdict: "Right", findings: [] })} viewerAccount="9" />);
+    expect(screen.getByText("Right")).toBeInTheDocument();
+  });
+
   test("a failed check shows the rows it finds under it", () => {
     const failed = report({
       checks: [{

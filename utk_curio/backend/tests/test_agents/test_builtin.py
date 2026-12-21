@@ -4,6 +4,8 @@ took other agents over and run their prompts as modes."""
 
 from __future__ import annotations
 
+import re
+
 from utk_curio.backend.app.agents.domain import agent_text, builtin
 from utk_curio.backend.app.agents.domain.manifest import AgentManifest
 from utk_curio.backend.tests._support.prompt_files import prompt_folders, prompt_path
@@ -385,6 +387,24 @@ class TestManifests:
         manifests = builtin.list_builtin_manifests()
         assert len(manifests) == 8
         assert all(isinstance(m, AgentManifest) for m in manifests)
+
+    def test_no_modes_prompt_asks_for_a_tool(self):
+        """A mode runs as another agent's delegate, with no tools: it reads
+        only what its task hands it, so its prompt names no tool. The
+        builders' check told its run to read the node with node.read and
+        node.runtime.read, and the check said it could read neither (the
+        Evaluator's dev check, item 5)."""
+        from utk_curio.backend.app.agents.application import tools
+
+        asked = {}
+        for m in builtin.list_builtin_manifests():
+            for mode in _modes(m):
+                text = builtin.read_prompt_text(f"{m.agent_id}@1", mode.instruction)
+                named = sorted(tool for tool in tools.REGISTRY
+                               if re.search(rf"(?<![\w.]){re.escape(tool)}(?!\w)", text))
+                if named:
+                    asked[f"{m.agent_id} {mode.id}"] = named
+        assert asked == {}
 
     def test_coords_and_capabilities(self):
         by_id = {m.agent_id: m for m in builtin.list_builtin_manifests()}

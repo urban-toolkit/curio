@@ -19,6 +19,7 @@ scripted model.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 
 import pytest
@@ -124,6 +125,60 @@ def test_a_report_that_writes_what_ran_or_passes_its_bounds_is_no_block(report):
     assert content.parse_parts(json.dumps({"report": report})) is None
 
 
+#: The tries' title and two notes of the Evaluator's dev check (item 3), past
+#: the bounds the parser holds them to.
+LONG_TRIED = {
+    "title": "Minimum height at its two ends (height checks on tall-buildings)",
+    "notes": {
+        "1": "At 0 m all 123 buildings stay, every height present and above zero, but 91 of them are under 105 m, "
+             "so that one check fails.",
+        "2": "At 230 m only 4 buildings stay, from 234 m down to 230 m, and every one of the checks passes, the "
+             "105 m check among them.",
+    },
+}
+ELLIPSIS = "\N{HORIZONTAL ELLIPSIS}"
+
+
+def _cut_at(kept: str, written: str, bound: int) -> bool:
+    """Whether *kept* is *written* cut at *bound*: at most that long, ending
+    in an ellipsis, and the start of what was written."""
+    return len(kept) <= bound and kept.endswith(ELLIPSIS) and written.startswith(kept[:-1])
+
+
+def test_a_report_past_its_bounds_is_kept_with_each_text_cut_at_its_bound():
+    """The Evaluator's dev check (item 3): a block whose tries' title ran to
+    64 characters and two of whose notes ran past 120 was refused whole, and
+    its reply showed it as written. Each text past its bound is cut at it,
+    ending in an ellipsis, and the report is kept: so are a verdict and an
+    evidence past theirs, the first findings and notes of a block that gives
+    more than a report holds, and a finding whose picture names no node, with
+    no picture."""
+    words = "the chart draws each building it is given "
+    verdict = (words * 6).strip()
+    evidence = (words * 30).strip()
+    notes = {**LONG_TRIED["notes"], **{str(number): "Draw" for number in range(3, reports.MAX_NOTES + 2)}}
+    findings = [{"kind": "problem", "title": "A problem.", "evidence": evidence},
+                {"kind": "gap", "title": "A gap.", "picture": "n" * (reports.NODE_ID_CHARS + 1)},
+                *[{"kind": "gap", "title": f"Gap {number}."} for number in range(3, reports.MAX_FINDINGS + 3)]]
+    written = {"verdict": verdict, "findings": findings, "tried": {**LONG_TRIED, "notes": notes}}
+
+    parts = content.parse_parts(json.dumps({"report": written}))
+
+    assert parts is not None and [part["type"] for part in parts] == ["report"], parts
+    [part] = parts
+    assert _cut_at(part["verdict"], verdict, reports.VERDICT_CHARS), part["verdict"]
+    assert len(part["findings"]) == reports.MAX_FINDINGS
+    assert _cut_at(part["findings"][0]["evidence"], evidence, reports.EVIDENCE_CHARS), part["findings"][0]
+    assert part["findings"][1] == {"kind": "gap", "title": "A gap."}
+    assert part["findings"][2:] == findings[2:reports.MAX_FINDINGS]
+    tried = part["tried"]
+    assert _cut_at(tried["title"], LONG_TRIED["title"], reports.NOTES_TITLE_CHARS), tried["title"]
+    assert list(tried["notes"]) == [str(number) for number in range(1, reports.MAX_NOTES + 1)]
+    for number in ("1", "2"):
+        assert _cut_at(tried["notes"][number], notes[number], reports.NOTE_CHARS), tried["notes"][number]
+    assert tried["notes"]["3"] == "Draw"
+
+
 def test_a_report_has_a_budget_of_its_own_and_lends_it_to_nothing_else():
     longest = {**REPORT, "findings": [{"kind": "problem", "title": "t" * reports.TITLE_CHARS,
                                         "evidence": "e" * reports.EVIDENCE_CHARS,
@@ -151,6 +206,28 @@ def test_a_run_that_checks_or_tries_is_told_the_reports_form():
     assert "{{" not in section
     assert f"at most {reports.MAX_FINDINGS} findings" in section
     assert f"at most {reports.TITLE_CHARS} characters" in section
+
+
+def test_the_form_names_each_texts_bound_as_the_parser_holds_it():
+    """The form a run is told names the bound of each text its block holds,
+    the one the parser holds that text to: the dev check's blocks titled
+    their notes within the 200 characters the form gave "each title", past
+    the 60 the parser held the notes' title to (items 3 and 4)."""
+    section = content._protocol("report")
+    [bounds] = [line for line in section.splitlines() if "at most" in line and "characters" in line]
+    held = {
+        "the verdict": reports.VERDICT_CHARS,
+        "a finding's title": reports.TITLE_CHARS,
+        "its evidence": reports.EVIDENCE_CHARS,
+        "the notes' title": reports.NOTES_TITLE_CHARS,
+        "each note": reports.NOTE_CHARS,
+    }
+    named = {}
+    for words in held:
+        found = re.search(rf"{re.escape(words)}\D*(\d+)", bounds)
+        named[words] = int(found.group(1)) if found else None
+    assert named == held, bounds
+    assert f"at most {reports.MAX_FINDINGS} findings" in bounds
 
 
 # ---------------------------------------------------------------------------
