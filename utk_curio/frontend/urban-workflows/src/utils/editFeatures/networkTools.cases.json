@@ -1,0 +1,265 @@
+{
+  "description": "The Map Editor node's tools for a network of lines (networkTools.ts), with the edits each writes. Coordinates are the layer's own, and the reach and the box are measured in the same plane: on the map, in screen pixels. split: the line clicked, the point clicked and the next id, and the two edits Split writes, or null where it splits nothing. snap: the lines, the points drawn and the reach, and the line's points once its ends are snapped; the add is written with the properties asked for next. corner: the lines, the point clicked and the reach, the corner it reaches, the lines that meet there and the removal of them. box: the lines and the box's two corners, the lines with a corner in it and the removal of them.",
+  "split": [
+    {
+      "name": "the board's line: a click beside it splits it at the nearest point, and the rest takes the next id and the line's values",
+      "line": { "id": 1042, "geometry": { "type": "LineString", "coordinates": [[220, 250], [380, 250]] }, "values": { "f_type": "sidewalk" } },
+      "at": [300.6, 252],
+      "newId": 1413,
+      "edits": [
+        { "op": "geometry", "ids": [1042], "geometry": { "type": "LineString", "coordinates": [[220, 250], [300.6, 250]] }, "label": "Split 1042" },
+        { "op": "add", "id": 1413, "geometry": { "type": "LineString", "coordinates": [[300.6, 250], [380, 250]] }, "values": { "f_type": "sidewalk" }, "label": "Split 1042" }
+      ]
+    },
+    {
+      "name": "a click between two corners of a longer line splits the segment it is nearest",
+      "line": { "id": 21, "geometry": { "type": "LineString", "coordinates": [[0, 0], [10, 0], [20, 10]] }, "values": { "f_type": "sidewalk", "length_m": 24.1 } },
+      "at": [15, 4],
+      "newId": 22,
+      "edits": [
+        { "op": "geometry", "ids": [21], "geometry": { "type": "LineString", "coordinates": [[0, 0], [10, 0], [14.5, 4.5]] }, "label": "Split 21" },
+        { "op": "add", "id": 22, "geometry": { "type": "LineString", "coordinates": [[14.5, 4.5], [20, 10]] }, "values": { "f_type": "sidewalk", "length_m": 24.1 }, "label": "Split 21" }
+      ]
+    },
+    {
+      "name": "a click at a corner between the line's ends keeps that corner once in each part",
+      "line": { "id": 7, "geometry": { "type": "LineString", "coordinates": [[0, 0], [10, 0], [10, 10]] }, "values": { "f_type": "crosswalk" } },
+      "at": [10.3, -0.3],
+      "newId": 8,
+      "edits": [
+        { "op": "geometry", "ids": [7], "geometry": { "type": "LineString", "coordinates": [[0, 0], [10, 0]] }, "label": "Split 7" },
+        { "op": "add", "id": 8, "geometry": { "type": "LineString", "coordinates": [[10, 0], [10, 10]] }, "values": { "f_type": "crosswalk" }, "label": "Split 7" }
+      ]
+    },
+    {
+      "name": "a click past the line's first end splits nothing: one part would have no length",
+      "line": { "id": 7, "geometry": { "type": "LineString", "coordinates": [[0, 0], [10, 0]] }, "values": { "f_type": "sidewalk" } },
+      "at": [-2, 1],
+      "newId": 8,
+      "edits": null
+    },
+    {
+      "name": "a click past the line's last end splits nothing either",
+      "line": { "id": 7, "geometry": { "type": "LineString", "coordinates": [[0, 0], [10, 0]] }, "values": { "f_type": "sidewalk" } },
+      "at": [12, 0],
+      "newId": 8,
+      "edits": null
+    },
+    {
+      "name": "a line of one piece in a MultiLineString splits into two of the same type, named by a text id, with no values to copy",
+      "line": { "id": "seg-9", "geometry": { "type": "MultiLineString", "coordinates": [[[0, 0], [10, 0]]] } },
+      "at": [4, 1],
+      "newId": "new-1",
+      "edits": [
+        { "op": "geometry", "ids": ["seg-9"], "geometry": { "type": "MultiLineString", "coordinates": [[[0, 0], [4, 0]]] }, "label": "Split seg-9" },
+        { "op": "add", "id": "new-1", "geometry": { "type": "MultiLineString", "coordinates": [[[4, 0], [10, 0]]] }, "label": "Split seg-9" }
+      ]
+    },
+    {
+      "name": "a line of several pieces is not split",
+      "line": { "id": 9, "geometry": { "type": "MultiLineString", "coordinates": [[[0, 0], [10, 0]], [[20, 0], [30, 0]]] }, "values": { "f_type": "sidewalk" } },
+      "at": [5, 0],
+      "newId": 10,
+      "edits": null
+    }
+  ],
+  "snap": [
+    {
+      "name": "the board's crosswalk: each end within 10 px of a corner lands on it",
+      "lines": [
+        { "id": 1201, "geometry": { "type": "LineString", "coordinates": [[380, 250], [380, 440]] } },
+        { "id": 1202, "geometry": { "type": "LineString", "coordinates": [[380, 440], [220, 440]] } },
+        { "id": 1203, "geometry": { "type": "LineString", "coordinates": [[220, 480], [380, 480]] } },
+        { "id": 1204, "geometry": { "type": "LineString", "coordinates": [[380, 480], [380, 670]] } }
+      ],
+      "points": [[383, 444], [383.5, 476.5]],
+      "reach": 10,
+      "coordinates": [[380, 440], [380, 480]],
+      "edit": { "op": "add", "id": 1413, "geometry": { "type": "LineString", "coordinates": [[380, 440], [380, 480]] }, "values": { "f_type": "crosswalk" } }
+    },
+    {
+      "name": "an end exactly 10 px from a corner snaps",
+      "lines": [
+        { "id": 1201, "geometry": { "type": "LineString", "coordinates": [[380, 250], [380, 440]] } },
+        { "id": 1203, "geometry": { "type": "LineString", "coordinates": [[220, 480], [380, 480]] } }
+      ],
+      "points": [[390, 440], [383.5, 476.5]],
+      "reach": 10,
+      "coordinates": [[380, 440], [380, 480]]
+    },
+    {
+      "name": "an end farther than 10 px from every corner stays where it was placed",
+      "lines": [
+        { "id": 1201, "geometry": { "type": "LineString", "coordinates": [[380, 250], [380, 440]] } },
+        { "id": 1203, "geometry": { "type": "LineString", "coordinates": [[220, 480], [380, 480]] } }
+      ],
+      "points": [[383, 444], [395, 470]],
+      "reach": 10,
+      "coordinates": [[380, 440], [395, 470]]
+    },
+    {
+      "name": "the points between the ends stay where they were placed, even near a corner",
+      "lines": [
+        { "id": 1201, "geometry": { "type": "LineString", "coordinates": [[380, 250], [380, 440]] } },
+        { "id": 1203, "geometry": { "type": "LineString", "coordinates": [[220, 480], [380, 480]] } },
+        { "id": 1204, "geometry": { "type": "LineString", "coordinates": [[380, 480], [380, 670]] } }
+      ],
+      "points": [[383, 444], [381, 481], [300, 600]],
+      "reach": 10,
+      "coordinates": [[380, 440], [381, 481], [300, 600]]
+    },
+    {
+      "name": "an end within reach of two corners goes to the nearer, a corner between a line's ends among them",
+      "lines": [
+        { "id": 1, "geometry": { "type": "LineString", "coordinates": [[-20, 0], [0, 0], [8, 0]] } }
+      ],
+      "points": [[5, 1], [30, 30]],
+      "reach": 10,
+      "coordinates": [[8, 0], [30, 30]]
+    },
+    {
+      "name": "both ends on one corner leave a line of one point",
+      "lines": [
+        { "id": 1202, "geometry": { "type": "LineString", "coordinates": [[380, 440], [220, 440]] } }
+      ],
+      "points": [[383, 444], [384, 443]],
+      "reach": 10,
+      "coordinates": [[380, 440]]
+    },
+    {
+      "name": "a line drawn far from every corner keeps its points",
+      "lines": [
+        { "id": 1202, "geometry": { "type": "LineString", "coordinates": [[380, 440], [220, 440]] } }
+      ],
+      "points": [[100, 100], [150, 100]],
+      "reach": 10,
+      "coordinates": [[100, 100], [150, 100]]
+    }
+  ],
+  "corner": [
+    {
+      "name": "the board's corner: a click near it picks the three lines that meet there",
+      "lines": [
+        { "id": 1207, "geometry": { "type": "LineString", "coordinates": [[60, 80], [100, 110]] } },
+        { "id": 1208, "geometry": { "type": "LineString", "coordinates": [[140, 80], [100, 110]] } },
+        { "id": 1209, "geometry": { "type": "LineString", "coordinates": [[100, 110], [100, 160]] } },
+        { "id": 1210, "geometry": { "type": "LineString", "coordinates": [[200, 200], [260, 200]] } }
+      ],
+      "at": [102, 113],
+      "reach": 10,
+      "corner": [100, 110],
+      "ids": [1207, 1208, 1209],
+      "edit": { "op": "remove", "ids": [1207, 1208, 1209] }
+    },
+    {
+      "name": "a line with a point at the corner between its ends meets there too",
+      "lines": [
+        { "id": 1207, "geometry": { "type": "LineString", "coordinates": [[60, 80], [100, 110]] } },
+        { "id": 1209, "geometry": { "type": "LineString", "coordinates": [[100, 110], [100, 160]] } },
+        { "id": 1210, "geometry": { "type": "LineString", "coordinates": [[200, 200], [260, 200]] } },
+        { "id": 1211, "geometry": { "type": "LineString", "coordinates": [[60, 110], [100, 110], [140, 110]] } }
+      ],
+      "at": [101, 109],
+      "reach": 10,
+      "corner": [100, 110],
+      "ids": [1207, 1209, 1211],
+      "edit": { "op": "remove", "ids": [1207, 1209, 1211] }
+    },
+    {
+      "name": "points less than 1e-8 apart are one corner",
+      "lines": [
+        { "id": 1, "geometry": { "type": "LineString", "coordinates": [[0, 0], [5.000000001, 5]] } },
+        { "id": 2, "geometry": { "type": "LineString", "coordinates": [[5, 5], [10, 0]] } }
+      ],
+      "at": [5, 5],
+      "reach": 10,
+      "corner": [5.000000001, 5],
+      "ids": [1, 2],
+      "edit": { "op": "remove", "ids": [1, 2] }
+    },
+    {
+      "name": "a click on a line between its corners picks nothing",
+      "lines": [
+        { "id": 1207, "geometry": { "type": "LineString", "coordinates": [[60, 80], [100, 110]] } },
+        { "id": 1209, "geometry": { "type": "LineString", "coordinates": [[100, 110], [100, 160]] } }
+      ],
+      "at": [80, 95],
+      "reach": 10,
+      "corner": null,
+      "ids": [],
+      "edit": null
+    },
+    {
+      "name": "a click near no corner picks nothing",
+      "lines": [
+        { "id": 1209, "geometry": { "type": "LineString", "coordinates": [[100, 110], [100, 160]] } },
+        { "id": 1210, "geometry": { "type": "LineString", "coordinates": [[200, 200], [260, 200]] } }
+      ],
+      "at": [180, 140],
+      "reach": 10,
+      "corner": null,
+      "ids": [],
+      "edit": null
+    }
+  ],
+  "box": [
+    {
+      "name": "the board's box: every line with a corner in it goes whole, one partly outside it too",
+      "lines": [
+        { "id": 1301, "geometry": { "type": "LineString", "coordinates": [[50, 300], [100, 300]] } },
+        { "id": 1302, "geometry": { "type": "LineString", "coordinates": [[100, 300], [150, 300]] } },
+        { "id": 1303, "geometry": { "type": "LineString", "coordinates": [[50, 345], [100, 345]] } },
+        { "id": 1304, "geometry": { "type": "LineString", "coordinates": [[100, 345], [150, 345]] } },
+        { "id": 1305, "geometry": { "type": "LineString", "coordinates": [[55, 390], [100, 390]] } },
+        { "id": 1306, "geometry": { "type": "LineString", "coordinates": [[100, 390], [145, 390]] } },
+        { "id": 1307, "geometry": { "type": "LineString", "coordinates": [[75, 290], [75, 400]] } },
+        { "id": 1308, "geometry": { "type": "LineString", "coordinates": [[125, 290], [125, 400]] } },
+        { "id": 1309, "geometry": { "type": "LineString", "coordinates": [[100, 300], [100, 345]] } },
+        { "id": 1310, "geometry": { "type": "LineString", "coordinates": [[100, 345], [100, 390]] } },
+        { "id": 1311, "geometry": { "type": "LineString", "coordinates": [[150, 300], [192, 312]] } },
+        { "id": 1312, "geometry": { "type": "LineString", "coordinates": [[200, 300], [260, 300]] } },
+        { "id": 1313, "geometry": { "type": "LineString", "coordinates": [[30, 250], [30, 440]] } }
+      ],
+      "box": [[40, 270], [165, 420]],
+      "ids": [1301, 1302, 1303, 1304, 1305, 1306, 1307, 1308, 1309, 1310, 1311],
+      "edit": { "op": "remove", "ids": [1301, 1302, 1303, 1304, 1305, 1306, 1307, 1308, 1309, 1310, 1311] }
+    },
+    {
+      "name": "a box dragged from its far corner picks the same lines",
+      "lines": [
+        { "id": 1311, "geometry": { "type": "LineString", "coordinates": [[150, 300], [192, 312]] } },
+        { "id": 1312, "geometry": { "type": "LineString", "coordinates": [[200, 300], [260, 300]] } }
+      ],
+      "box": [[165, 420], [40, 270]],
+      "ids": [1311],
+      "edit": { "op": "remove", "ids": [1311] }
+    },
+    {
+      "name": "a line whose only corner in the box is between its ends goes whole",
+      "lines": [
+        { "id": 1, "geometry": { "type": "LineString", "coordinates": [[0, 0], [50, 50], [100, 0]] } }
+      ],
+      "box": [[40, 40], [60, 60]],
+      "ids": [1],
+      "edit": { "op": "remove", "ids": [1] }
+    },
+    {
+      "name": "a line that crosses the box with no corner in it is not picked",
+      "lines": [
+        { "id": 2, "geometry": { "type": "LineString", "coordinates": [[0, 50], [100, 50]] } }
+      ],
+      "box": [[40, 40], [60, 60]],
+      "ids": [],
+      "edit": null
+    },
+    {
+      "name": "a corner on the box's side is in the box",
+      "lines": [
+        { "id": 3, "geometry": { "type": "LineString", "coordinates": [[40, 45], [0, 45]] } }
+      ],
+      "box": [[40, 40], [60, 60]],
+      "ids": [3],
+      "edit": { "op": "remove", "ids": [3] }
+    }
+  ]
+}
