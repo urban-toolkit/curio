@@ -286,13 +286,12 @@ describe("SafeAgentContent tables", () => {
   });
 
   it("adds tables and nothing else: an address, a ~ and a checkbox read as before", () => {
-    const { container } = render(
-      <SafeAgentContent text={"See https://example.com, ~100 m to ~200 m away.\n\n- [ ] item"} />,
-    );
+    // GitHub's Markdown would link the address, strike out what lies between
+    // the ~ of the two ranges, and draw a checkbox.
+    const words = "See https://example.com, ~100 m to ~200 m away: 100~200 m or 300~400 m.";
+    const { container } = render(<SafeAgentContent text={`${words}\n\n- [ ] item`} />);
     expect(container.querySelector("a, del, input")).toBeNull();
-    expect(container.querySelector("p")?.textContent).toBe(
-      "See https://example.com, ~100 m to ~200 m away.",
-    );
+    expect(container.querySelector("p")?.textContent).toBe(words);
     expect(container.querySelector("li")?.textContent).toBe("[ ] item");
   });
 });

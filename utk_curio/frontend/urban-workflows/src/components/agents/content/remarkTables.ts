@@ -11,8 +11,8 @@ interface ParserData {
 /**
  * Tables, which plain Markdown lacks, and nothing else of GitHub's Markdown.
  * The whole of it (`remark-gfm`) would also turn every bare address into a
- * link, strike out the words between two "~", as in "~100 m to ~200 m", and
- * add checkboxes and footnotes.
+ * link, strike out what lies between two "~", as in "100~200 m or 300~400 m",
+ * and add checkboxes and footnotes.
  */
 export function remarkTables(this: { data(): object }): void {
   const data = this.data() as ParserData;
