@@ -64,9 +64,10 @@
  * instead: `mapViews` takes each map's camera before the redraw, and
  * `keepMapViews` puts it back on the new maps, flat or in terrain mode, and
  * stops the tour the run started on the new map. A map whose entry now writes
- * another camera than the one it was drawn with, its center or its tour
- * included, shows that camera's view and plays its tour. Given the panes of
- * the documents the two draws ran, each view goes back to the map of its key
+ * another camera than the one it was drawn with, its center, its tour or its
+ * route included, shows that camera's view and plays its tour, and the drive
+ * the run started along its route plays on. Given the panes of the documents
+ * the two draws ran, each view goes back to the map of its key
  * (`autkViews.mapKey`: a map's `id`, else its index), so a map with an id
  * keeps its view wherever the document now lists it; without them, by the
  * maps' order.
@@ -130,9 +131,17 @@ function tourKey(map: any): string | undefined {
     return JSON.stringify(motion.map((step: any) => [step?.type ?? null, step?.amount ?? null, step?.seconds ?? null, step?.pan ?? null]));
 }
 
-/** Whether *view* was taken under the camera *map*'s entry writes now: its zoom, pitch and bearing, its center and its tour. */
+/** The drive *map*'s camera writes (`route`), as a key the same however its fields are ordered; none when it writes none. */
+function routeKey(map: any): string | undefined {
+    const route = (map?.[SPEC_CAMERA] as SpecCamera | undefined)?.camera?.route;
+    if (!route || typeof route !== 'object') return undefined;
+    const { path, bbox, driveSeconds, turnSeconds, riseSeconds, eyeHeight, lookAhead } = route;
+    return JSON.stringify([path, bbox, driveSeconds, turnSeconds, riseSeconds, eyeHeight, lookAhead]);
+}
+
+/** Whether *view* was taken under the camera *map*'s entry writes now: its zoom, pitch and bearing, its center, its tour and its route. */
 const sameCamera = (view: MapView, map: any): boolean =>
-    view.camera === cameraKey(map) && view.center === centerKey(map) && view.tour === tourKey(map);
+    view.camera === cameraKey(map) && view.center === centerKey(map) && view.tour === tourKey(map) && view.route === routeKey(map);
 
 /**
  * What tells the person that something failed on a map once its run has
@@ -480,15 +489,15 @@ export function frameMaps(grammar: any, report?: MapProblem): void {
 /**
  * Where a map's camera stands, the origin of the world it stands in, the
  * camera its entry wrote when it was drawn, when it wrote one (`cameraKey`:
- * its zoom, pitch and bearing; `centerKey` and `tourKey`: its center and its
- * tour, when it wrote them), the view Curio framed it at before that camera
- * turned it, when it did, the scale that camera's zoom was turned at, when it
- * writes a zoom (`ZoomScale`), and the map's key in the document it was drawn
- * from, when that was given.
+ * its zoom, pitch and bearing; `centerKey`, `tourKey` and `routeKey`: its
+ * center, its tour and its route, when it wrote them), the view Curio framed
+ * it at before that camera turned it, when it did, the scale that camera's
+ * zoom was turned at, when it writes a zoom (`ZoomScale`), and the map's key
+ * in the document it was drawn from, when that was given.
  */
 export type MapView = {
     eye: number[]; lookAt: number[]; up: number[]; origin: number[] | null; camera?: string;
-    center?: string; tour?: string; framed?: FramedView; zoomScale?: ZoomScale; key?: string | number;
+    center?: string; tour?: string; route?: string; framed?: FramedView; zoomScale?: ZoomScale; key?: string | number;
 };
 
 /**
@@ -530,6 +539,8 @@ export function mapViews(grammar: any, panes?: ViewPanes | null): Array<MapView 
             if (center !== undefined) view.center = center;
             const tour = tourKey(map);
             if (tour !== undefined) view.tour = tour;
+            const route = routeKey(map);
+            if (route !== undefined) view.route = route;
             const framed = map[FRAMED_VIEW] as FramedView | undefined;
             if (framed) view.framed = { eye: [...framed.eye], lookAt: [...framed.lookAt], up: [...framed.up] };
             const scale = map[ZOOM_SCALE] as ZoomScale | undefined;

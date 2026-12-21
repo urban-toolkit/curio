@@ -2195,7 +2195,8 @@ it is.
 Pressing R on the map frames it, turns it by its camera and plays its tour
 again. A map a Map Editor node feeds keeps the view you zoomed or panned to
 when an edit draws it again, and plays no tour; a change to its `camera`, its
-center or its tour shows that camera's view and plays its tour.
+center, its tour or its route shows that camera's view and plays its tour, or
+drives its route.
 
 `route` drives along a street in place of every other field of the camera:
 the eye follows `path`, two or more `[longitude, latitude]` points in driving

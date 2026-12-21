@@ -492,6 +492,47 @@ describe("a camera's center", () => {
   });
 });
 
+// The grammar's run drives a route from views of its own; a draw that puts a
+// view back stops the drive, as it stops a tour.
+describe("a camera's route", () => {
+  const MOVED: View = { eye: [250, 120, 160], lookAt: [300, 200, 0], up: [0, 1, 0] };
+  const ROUTE = {
+    path: [[-87.638, 41.878], [-87.63, 41.88]], bbox: [-87.64, 41.876, -87.62, 41.884],
+    driveSeconds: 20, turnSeconds: 5, riseSeconds: 9, eyeHeight: 14, lookAhead: 50,
+  };
+
+  /** A map drawn with ROUTE, moved to MOVED, then drawn again with *route*: the new map, and the drive its run started. */
+  function drawnAgain(route: Record<string, unknown>) {
+    const before = cameraMap(BLOCKS());
+    const first = drawn(oneMap({ route: ROUTE }), before.map);
+    frameMaps(first);
+    before.map.camera.resetCamera(MOVED.up, MOVED.lookAt, MOVED.eye);
+    const views = mapViews(first);
+
+    const after = cameraMap(BLOCKS());
+    const second = drawn(oneMap({ route }), after.map);
+    const drive = { done: Promise.resolve(), stop: jest.fn() };
+    (second as any).tours = [drive];
+    keepMapViews(second, views);
+    return { map: after.map, drive };
+  }
+
+  test.each(Object.entries({
+    path: [[-87.638, 41.878], [-87.622, 41.882]], bbox: [-87.66, 41.87, -87.6, 41.89],
+    driveSeconds: 30, turnSeconds: 6, riseSeconds: 10, eyeHeight: 20, lookAhead: 60,
+  }))("whose %s the document changed is another camera: the redraw frames the map, and the run's drive plays on", (field, value) => {
+    const { map, drive } = drawnAgain({ ...ROUTE, [field]: value });
+    expectView(map.camera.view, turned(FRAMED.lookAt, HIGH, 0, 0));
+    expect(drive.stop).not.toHaveBeenCalled();
+  });
+
+  test("written with its fields in another order is the same camera: the view is put back, and the run's drive stops", () => {
+    const { map, drive } = drawnAgain(Object.fromEntries(Object.entries(ROUTE).reverse()));
+    expect(map.camera.view).toEqual(MOVED);
+    expect(drive.stop).toHaveBeenCalled();
+  });
+});
+
 // A map drawn again after an edit (one a Map Editor node feeds) keeps its view.
 describe("a draw that keeps the view", () => {
   const TILTED = oneMap({ pitch: 50, bearing: 30 });
