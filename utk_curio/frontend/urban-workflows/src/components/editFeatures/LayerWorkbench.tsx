@@ -34,6 +34,7 @@ import {
 import {
   GEOMETRY_KIND,
   KIND_NOUN,
+  carriedValues,
   editedFeatures,
   formDefaults,
   formValues,
@@ -347,23 +348,17 @@ export default function LayerWorkbench({
     if (parts[0].row.id !== null) setRecent([parts[0].row.id]);
     return null;
   };
-  /** The id the next feature added to *layer* takes. */
-  const nextIdOn = (layer: WorkbenchLayer) =>
-    nextId(layer.fc, edits, layer.key ?? "id", layer.newLayer ? layer.name : layer.name === nodeLayer ? undefined : layer.name);
+  /** The id the next feature added to *layer* takes, after those of the log's adds on it, named or the node's own. */
+  const nextIdOn = (layer: WorkbenchLayer) => nextId(layer.fc, edits, layer.key ?? "id", layer.name, nodeLayer);
   // The picked line split on the map at *place*, on its row *row*: the line
   // redrawn up to that point, and the rest added under the layer's next id
-  // with the line's values, those its form offers, one change, both labelled
-  // "Split" and its id (`networkTools`). Where it does not split, the words
-  // the map's tip says why come back.
+  // with every value the row holds that an edit can (`carriedValues`), one
+  // change, both labelled "Split" and its id (`networkTools`). Where it does
+  // not split, the words the map's tip says why come back.
   const onSplit = (row: EditedFeature, place: LinePlace): string | null => {
     if (!active || row.id === null || !row.geometry) return null;
     const newId = nextIdOn(active);
-    const values: Record<string, EditValue> = {};
-    for (const def of defs) {
-      const value = row.properties[def.name];
-      const kept = typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value));
-      if (kept && def.name !== layerKey) values[def.name] = value as EditValue;
-    }
+    const { values } = carriedValues(row.properties, layerKey);
     const split = splitEdits({ id: row.id, geometry: row.geometry, values }, place, newId);
     if (!split) {
       return piecesOf(row.geometry).length > 1
@@ -395,6 +390,12 @@ export default function LayerWorkbench({
           : action === "edit" && pickedOne && shapeRefusal === null && shape
             ? shape
             : networkPick ?? "select";
+  // The map's Done: Remove's At a point or In a box goes back to Click, and
+  // keeps its pick; a way of changing the shape goes back to Pan.
+  const onShapeDone = () => {
+    if (networkPick) setRemoveBy("click");
+    else setShapeMode(null);
+  };
   // A line drawn in Add ends on the corners near its ends, unless Snap ends to corners is off.
   const snapping = action === "add" && kind === "lines" && snap;
   /** The table *surface*'s map draws *layer* under. */
@@ -432,8 +433,8 @@ export default function LayerWorkbench({
   }, [outgoingKey, active?.name, layerKey, JSON.stringify(surfaces)]);
 
   // Linked to a map: the action is drawn there.
-  const handlers = useRef({ onDrawn, onReshape, onSplit });
-  handlers.current = { onDrawn, onReshape, onSplit };
+  const handlers = useRef({ onDrawn, onReshape, onSplit, onShapeDone });
+  handlers.current = { onDrawn, onReshape, onSplit, onShapeDone };
   // The body's Delete: the features picked to remove or edit, removed as Remove removes them.
   if (removePickedRef) {
     removePickedRef.current = () => {
@@ -474,7 +475,7 @@ export default function LayerWorkbench({
         onDrawn: (geometry, pickedRow) => handlers.current.onDrawn(geometry, pickedRow),
         onReshape: (parts, how) => handlers.current.onReshape(parts, how),
         onSplit: (row, place) => handlers.current.onSplit(row, place),
-        onShapeDone: () => setShapeMode(null),
+        onShapeDone: () => handlers.current.onShapeDone(),
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
