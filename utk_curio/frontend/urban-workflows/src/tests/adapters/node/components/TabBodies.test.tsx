@@ -5,7 +5,8 @@
  * overflows rather than crushing its columns (#203); a cell reads a geometry as
  * WKT and any other object as JSON (#443), a missing value as null, and a
  * duration in words, its count in the tooltip; at most 100 rows show, with how
- * many there are. A raster's tab says what the raster is.
+ * many there are, and a received selection is matched against those alone
+ * (#1329, case 1). A raster's tab says what the raster is.
  */
 import React from 'react';
 import { render, screen } from '@testing-library/react';
@@ -14,6 +15,8 @@ import wire from '../../../../utils/raster/rasterWire.cases.json';
 jest.mock('../../../../services/api', () => ({ fetchPreviewData: jest.fn() }));
 
 import { RasterTab, TabTable } from '../../../../adapters/node/components/TabBodies';
+import { PREVIEW_MAX_ROWS } from '../../../../components/tables/TabularPreviewTable';
+import { VisInteractionType } from '../../../../constants';
 
 const api = jest.requireMock('../../../../services/api') as { fetchPreviewData: jest.Mock };
 
@@ -115,6 +118,27 @@ describe('TabTable', () => {
 
     expect(container.querySelectorAll('tbody tr')).toHaveLength(100);
     expect(screen.getByTestId('tabular-preview-row-notice')).toHaveTextContent('Showing first 100 of 150 rows');
+  });
+
+  test('a received selection is matched against the rows drawn: the last of them lights, and no row past them is read', () => {
+    // The last row drawn and every row past it hold the unit picked. Each row
+    // notes when its unit is read, which the matching alone does past the cap.
+    const read = new Set<number>();
+    const rows = Array.from({ length: PREVIEW_MAX_ROWS + 50 }, (_, index) => ({
+      id: index,
+      get unit_id() {
+        read.add(index);
+        return index >= PREVIEW_MAX_ROWS - 1 ? 103 : 101;
+      },
+    }));
+    const pick = { type: VisInteractionType.POINT, data: [{ unit_id: 103 }], priority: 1 };
+    const { container } = render(
+      <TabTable outputTable={rows} selectionShown={false} data={{ nodeId: 'n1', input: '' }} selections={[{ details: { pick }, priority: 1 }]} />,
+    );
+
+    const lit = Array.from(container.querySelectorAll('tbody tr[data-curio-lit="true"]'));
+    expect(lit.map((row) => row.querySelector('td')?.textContent)).toEqual([String(PREVIEW_MAX_ROWS - 1)]);
+    expect(Math.max(...read)).toBe(PREVIEW_MAX_ROWS - 1);
   });
 });
 

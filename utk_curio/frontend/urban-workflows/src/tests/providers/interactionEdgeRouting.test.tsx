@@ -11,10 +11,10 @@
  *
  * A selection follows its edges as they change: removing an interaction edge,
  * or the node at one end, takes back what it delivered, a Data Pool's echo
- * included, and a new edge delivers the selection already made. An edge that
- * carries nothing, between two views that show no selection they receive, is
- * refused, and a data edge from a pool back into a chart linked to it is no
- * cycle, drawn or loaded: an interaction edge carries selections, never data.
+ * included, and a new edge delivers the selection already made. An edge
+ * between two Simple Views is drawn as any other, and a data edge from a pool
+ * back into a chart linked to it is no cycle, drawn or loaded: an interaction
+ * edge carries selections, never data.
  *
  * Harness as in growingInputPropagation.test.tsx. <ReactFlow> is wired as
  * MainCanvas wires it, so a delete takes the Delete key's path
@@ -323,12 +323,6 @@ const frame = () => ({
 /** The `interacted` flag of each row of a node's input, as a Data Pool sets them. */
 const flags = (nodeId: string) => Object.values(dataOf(nodeId)?.input?.data?.interacted ?? {});
 
-/** What onConnect says when it refuses an interaction edge between two nodes
- * that show no selection they receive, such as two Simple Views. */
-const CARRIES_NOTHING =
-  'Neither node shows the selections it receives, so this interaction edge would carry nothing. ' +
-  'Link one to a Data Pool and feed the other from the pool.';
-
 /** An edge as a saved dataflow holds it. */
 const saved = (id: string, source: string, target: string, kind: 'data' | 'interaction') =>
   kind === 'data'
@@ -592,8 +586,8 @@ describe('a selection follows its edges as they change', () => {
 });
 
 describe('Simple Views', () => {
-  // A Simple View marks only the rows whose `interacted` flag a Data Pool set
-  // (adapters/node/simpleVisBehavior.tsx, `interacted`); it never reads data.interactions.
+  // A Simple View lights what it receives in its own view and writes nothing
+  // on its rows (adapters/node/simpleVisBehavior.tsx): its input stays as it came.
   test("a Simple View linked to a chart sends its clicks to the chart, and none of the Simple View's rows is flagged", async () => {
     await renderFlow();
     await addNodes(makeNode('rows', LOADER), makeNode('S', SIMPLE), makeNode('A', VEGA));
@@ -632,17 +626,36 @@ describe('Simple Views', () => {
     expect((played as any)[PLAYER_SELECT].data).toEqual({ t_s: [0, 4.5] });
   });
 
-  test('an interaction edge between two Simple Views is refused, saying why', async () => {
+  // A Simple View linked to two charts lights the newest selection that
+  // reaches it (adapters/node/simpleVisBehavior), as a chart linked to two does.
+  test("a Simple View linked to two charts holds the newest pick: B's, once B picks after A", async () => {
+    await renderFlow();
+    await addNodes(makeNode('S', SIMPLE), makeNode('A', VEGA), makeNode('B', VEGA));
+    await draw('A', 'S', 'interaction');
+    await draw('B', 'S', 'interaction');
+    expectDrawn([['A', 'S', 'interaction'], ['B', 'S', 'interaction']]);
+
+    await select('A', pick([0]));
+    expect(heldBy('S')).toEqual([{ nodeId: 'A', details: pick([0]), priority: 1 }]);
+
+    await select('B', pick([2]));
+    expect(heldBy('S')).toEqual([{ nodeId: 'B', details: pick([2]), priority: 1 }]);
+  });
+
+  // A Simple View lights what it receives, so an edge between two of them
+  // carries something: a click on a card of one reaches the other.
+  test('an interaction edge between two Simple Views is drawn, and a card clicked in one reaches the other', async () => {
     await renderFlow();
     await addNodes(makeNode('S1', SIMPLE), makeNode('S2', SIMPLE));
 
     await draw('S1', 'S2', 'interaction');
 
-    expect(drawn()).toEqual([]);
-    expect(mockShowToast).toHaveBeenCalledWith(CARRIES_NOTHING, 'warning');
+    expectDrawn([['S1', 'S2', 'interaction']]);
+    await select('S1', cardClick(2));
+    expect(heldBy('S2')).toEqual([{ nodeId: 'S1', details: cardClick(2), priority: 1 }]);
   });
 
-  test('guard: a saved interaction edge between two Simple Views still opens, with no message', async () => {
+  test('guard: a saved interaction edge between two Simple Views opens', async () => {
     await renderFlow();
     await addNodes(makeNode('S1', SIMPLE), makeNode('S2', SIMPLE));
 
