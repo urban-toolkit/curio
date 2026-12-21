@@ -4,11 +4,14 @@ import type { Edge, Node, ReactFlowInstance } from "reactflow";
 import { NodeType } from "../../constants";
 import { isInteractionEdge } from "../../contracts/interactionEdges";
 import { showsReceivedSelections } from "../../registry/interactionRoles";
+import { viewDotIds } from "../../utils/autkDocumentViews";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { isActiveSelect } from "../../utils/selectionMatch";
+import { isEmptySpecBuffer } from "../../utils/starterSpec";
 import type { IInteraction, IPropagation } from "./flowTypes";
 import {
-    chainedDeliveries, interactionRoutes, sameDelivery, type InteractionRoute,
+    chainedDeliveries, interactionRoutes, newestStamp, resolveDeliveries, routeKey, sameDelivery, stampReport,
+    type InteractionRoute,
 } from "./interactionRoutes";
 
 /** Whether *interaction* holds a selection that picks something. */
@@ -29,6 +32,22 @@ function stopsAmong(nodes: readonly Node[]): Set<string> {
     return new Set(nodes.filter((node) => !showsReceivedSelections(getUnversionedFlowNodeType(node))).map((node) => node.id));
 }
 
+/** Whether a selection goes on along a chain from the node *id*: one on the
+ * canvas (*nodes*) that is no stop (`stopsAmong`). A node gone from it, whose
+ * edges a later render takes, passes nothing on. */
+function passesOnAmong(nodes: readonly Node[]): (id: string) => boolean {
+    const stops = stopsAmong(nodes);
+    const here = new Set(nodes.map((node) => node.id));
+    return (id) => here.has(id) && !stops.has(id);
+}
+
+/** The document an Autark node holds, as its run reads it: what its editor
+ * holds, else what it loaded with (adapters/node/autkGrammarBehavior). */
+function documentOf(node: Node): unknown {
+    const data: any = node.data;
+    return typeof data?.code === "string" && !isEmptySpecBuffer(data.code) ? data.code : data?.defaultCode;
+}
+
 /** Whether *deliveries* hold one that *others* do not. */
 function holdsMore(deliveries: readonly IInteraction[], others: readonly IInteraction[]): boolean {
     return deliveries.some((delivery) => !others.some((other) => sameDelivery(other, delivery)));
@@ -45,6 +64,22 @@ function heldBy(node: any): IInteraction[] {
     return Array.isArray(node?.data?.interactions) ? node.data.interactions : [];
 }
 
+/** *node* holding *deliveries*: as it was when it holds the same, in the same order, so its effects do not run. */
+function holding(node: any, deliveries: IInteraction[]): any {
+    return sameList(heldBy(node), deliveries) ? node : { ...node, data: { ...node.data, interactions: deliveries } };
+}
+
+/** *nodes*, each as *change* gives it: the same list when none changed. */
+function eachNode(nodes: any[], change: (node: any) => any): any[] {
+    let any = false;
+    const next = nodes.map((node) => {
+        const after = change(node);
+        if (after !== node) any = true;
+        return after;
+    });
+    return any ? next : nodes;
+}
+
 export function useInteractions({
     interactions, setInteractions, nodes, edges, reactFlow, setNodes,
 }: {
@@ -57,82 +92,118 @@ export function useInteractions({
 }) {
     // Every node records its selections through this one callback, whether
     // it was built here or received from a collaborator: the node that
-    // changed gets priority 1, every other node's latest selection 0. The
-    // list holds them in the order they were made, the newest last: the
-    // node's selection moves to the end, but for a report the same as its
-    // last one (`sameDelivery`), which keeps its place, so a chart that tells
-    // again what it held is no newer.
+    // changed gets priority 1, every other node's latest selection 0, each in
+    // its place. Each view's selects are stamped from one count
+    // (interactionRoutes `stampReport`): a view whose selects changed takes
+    // the next, and one that tells again what it held, at whatever priority,
+    // keeps its own, as does a selection a chart puts back after a run.
     const interactionsCallback = useCallback((details: any, nodeId: string) => {
         setInteractions((prevInteractions: IInteraction[]) => {
-            const reported: IInteraction = { nodeId, details, priority: 1 };
             const previous = prevInteractions.find((interaction) => interaction.nodeId == nodeId);
-            const keepsPlace = previous !== undefined && sameDelivery(previous, reported);
-            const newInteractions: IInteraction[] = [];
-            for (const interaction of prevInteractions) {
-                if (interaction.nodeId != nodeId) newInteractions.push({ ...interaction, priority: 0 });
-                else if (keepsPlace && interaction === previous) newInteractions.push(reported);
-            }
-            if (!keepsPlace) newInteractions.push(reported);
+            const newest = newestStamp(prevInteractions);
+            const stamps = stampReport(details, previous, newest);
+            const reported: IInteraction = {
+                nodeId, details, priority: 1, stamps,
+                newest: Math.max(newest, ...Object.values(stamps).map((stamp) => stamp.at)),
+            };
+            let known = false;
+            const newInteractions = prevInteractions.map((interaction) => {
+                if (interaction.nodeId != nodeId) return { ...interaction, priority: 0 };
+                known = true;
+                return reported;
+            });
+            if (!known) newInteractions.push(reported);
             return newInteractions;
         });
     }, [setInteractions]);
 
-    // The selection that just changed (priority 1) goes along the interaction
-    // edges, as providers/flow/interactionRoutes routes it
-    // (`chainedDeliveries`): over each route out of its node, a pool taking
-    // it too, then on along a chain of nodes that use the selections they
-    // receive. The chain never goes through a pool, nor on from a view that
-    // shows nothing it receives, such as a Simple View, which still takes
-    // what reaches it (`stopsAmong`). Each selection goes with the node it
-    // came from, so a pool's echo can say whose it is (utils/selectionEcho).
-    // A view lights the latest selection that reaches it, the last one it
-    // holds. A pool, and a node a route straight from the selection's node
-    // gives it to (the first hop), hold what it gives them in place of what
-    // they held, each delivery once, however many routes give it, as on
-    // main: a cleared selection, or a chart drawn again, clears them. Further
-    // along the chain, a node keeps every other node's selection it holds:
-    // what this selection gave it before goes, and what it gives it now that
-    // picks something comes last, so a report that picks nothing leaves the
-    // rest. A node it gives again just what it gave keeps what it holds, in
-    // its order, and a node it does not reach keeps what it held.
+    // The views of each Autark node of several views that an edge can name,
+    // by its document (utils/autkDocumentViews `viewDotIds`, its dots), each
+    // document read once.
+    const viewsReadRef = useRef(new Map<unknown, readonly string[]>());
+    const viewsAmong = (all: readonly Node[]) => {
+        const read = viewsReadRef.current;
+        const views = new Map<string, readonly string[]>();
+        for (const node of all) {
+            if (getUnversionedFlowNodeType(node) != NodeType.AUTK_GRAMMAR) continue;
+            const written = documentOf(node);
+            let ids = read.get(written);
+            if (ids === undefined) {
+                ids = viewDotIds(written) ?? [];
+                if (read.size >= 64) read.clear();
+                read.set(written, ids);
+            }
+            views.set(node.id, ids);
+        }
+        return (id: string): readonly string[] => views.get(id) ?? [];
+    };
+
+    // The newest stamp given when each route came (`routeKey`), set as the
+    // edges change (below): a selection that picks nothing darkens only what
+    // a route that was there when it was told reaches. A route not stamped
+    // yet came after every selection. When the selections are cleared, as a
+    // dataflow opens, the count starts again, and every route came before
+    // every selection.
+    const routeStampsRef = useRef(new Map<string, number>());
+    const newestSeenRef = useRef(0);
+    const routeStampOf = (all: readonly IInteraction[]) => {
+        const newest = newestStamp(all);
+        const routeStamps = routeStampsRef.current;
+        if (newest < newestSeenRef.current) for (const key of routeStamps.keys()) routeStamps.set(key, 0);
+        newestSeenRef.current = newest;
+        return (route: InteractionRoute): number => routeStamps.get(routeKey(route)) ?? newest;
+    };
+
+    // A selection goes along the interaction edges, as
+    // providers/flow/interactionRoutes routes it (`chainedDeliveries`): over
+    // each route out of its node, a pool taking it too, then on along a chain
+    // of nodes that use the selections they receive. The chain never goes
+    // through a pool, nor on from a view that shows nothing it receives, such
+    // as a Simple View, which still takes what reaches it (`stopsAmong`). Each
+    // selection goes with the node it came from, so a pool's echo can say
+    // whose it is (utils/selectionEcho).
+    // A view lights the newest selection that reaches it: every node that is
+    // no pool holds, for the whole node or for each view of a node of several
+    // views, the newest of what every node's latest selection gives it
+    // (`resolveDeliveries`). A selection made or cleared in a view replaces
+    // what the views linked straight to it lit, view by view. Further along
+    // a chain, a cleared selection or a redraw takes back only its own, and
+    // the view falls back to what still reaches it. A selection told again,
+    // or put back after a run, is no new selection. A node that holds the
+    // same keeps its array, so its effects do not run.
+    // A pool, as on main, holds what the selection that just changed (priority
+    // 1) gives it over a route straight from its node, in place of what it
+    // held, each delivery once, however many routes give it.
     const applyNewInteractions = useCallback(() => {
         const pools = poolsAmong(nodes);
-        const stops = stopsAmong(nodes);
+        const isPool = (id: string) => pools.has(id);
+        const passesOn = passesOnAmong(nodes);
         const routes = [...interactionRoutes(edges).values()];
-        // By receiver, then sender: what each selection that changed gives it.
+        // By pool, then sender: what each selection that changed gives it.
         const given = new Map<string, Map<string, IInteraction[]>>();
-        // The nodes their first hop reaches, every pool they reach among them.
-        const firstHop = new Set<string>();
         for (const interaction of interactions) {
             if (interaction.priority != 1) continue;
-            const reached = chainedDeliveries(
-                interaction.nodeId, interaction.details, routes, (id) => pools.has(id), (id) => !stops.has(id), firstHop,
-            );
-            for (const [receiver, deliveries] of reached) {
+            for (const [receiver, deliveries] of chainedDeliveries(interaction.nodeId, interaction.details, routes, isPool, passesOn)) {
+                if (!pools.has(receiver)) continue;
                 const bySender = given.get(receiver) ?? new Map<string, IInteraction[]>();
                 bySender.set(interaction.nodeId, deliveries);
                 given.set(receiver, bySender);
             }
         }
+        const resolved = resolveDeliveries(interactions, routes, isPool, passesOn, viewsAmong(nodes), routeStampOf(interactions));
 
         setNodes((nds: any) =>
-            nds.map((node: any) => {
+            eachNode(nds, (node: any) => {
+                if (!pools.has(node.id)) return holding(node, resolved.get(node.id) ?? []);
                 const bySender = given.get(node.id);
                 if (!bySender) return node;
-                if (firstHop.has(node.id)) {
-                    const list: IInteraction[] = [];
-                    for (const deliveries of bySender.values()) {
-                        for (const delivery of deliveries) {
-                            if (!list.some((held) => sameDelivery(held, delivery))) list.push(delivery);
-                        }
+                const list: IInteraction[] = [];
+                for (const deliveries of bySender.values()) {
+                    for (const delivery of deliveries) {
+                        if (!list.some((held) => sameDelivery(held, delivery))) list.push(delivery);
                     }
-                    return { ...node, data: { ...node.data, interactions: list } };
                 }
-                const held = heldBy(node);
-                const passed = [...bySender.values()].flat().filter((delivery) => holdsSelection(delivery));
-                if (sameList(held.filter((entry) => bySender.has(entry?.nodeId)), passed)) return node;
-                const kept = held.filter((entry) => !bySender.has(entry?.nodeId));
-                return { ...node, data: { ...node.data, interactions: [...kept, ...passed] } };
+                return { ...node, data: { ...node.data, interactions: list } };
             })
         );
     }, [interactions]);
@@ -198,20 +269,14 @@ export function useInteractions({
     // out of a node's own handle or a view's and into one, and a selection
     // goes on along a chain of nodes that use the selections they receive,
     // never through a pool (providers/flow/interactionRoutes), by the routing
-    // rules above: a pool takes a chart's selection, two views take each
-    // other's, and two pools exchange none. What each node's latest
-    // selection gives every node is compared over the routes before the
-    // change and after it. A node loses what a selection no longer gives it,
-    // as a route that goes takes back what its sender gave over it, unless a
-    // route left still gives it, and a pool takes what a new route of its
-    // own gives it, when its sender's selection picks something, as on main.
-    // Any other node whose reach changed, the deliveries that pick something
-    // which the latest selections give it, holds every one that reaches it
-    // now, over the first hop or along the chain, in the order the
-    // selections were made, the newest last: that one change takes back what
-    // no longer reaches it, hands it what now does, and falls back to an
-    // older selection that still reaches it. A node whose reach did not
-    // change keeps what it held, less what no selection gives it any more.
+    // rules above. Every node that is no pool holds again the newest of what
+    // reaches it after the change, view by view (`resolveDeliveries`): that
+    // takes back what no longer reaches it, hands it what now does, and falls
+    // back to an older selection that still reaches it. A pool, as on main,
+    // loses what a selection no longer gives it, as a route that goes takes
+    // back what its sender gave over it, unless a route left still gives it,
+    // and takes what a new route of its own gives it, when its sender's
+    // selection picks something.
     const routesRef = useRef(new Map<string, InteractionRoute>());
     // The pools, and the views a chain stops at, as the routes above found
     // them, to judge the routes of such a node deleted since.
@@ -232,8 +297,11 @@ export function useInteractions({
         const removed = [...before].filter(([key]) => !routes.has(key)).map(([, route]) => route);
         const added = [...routes].filter(([key]) => !before.has(key)).map(([, route]) => route);
         if (removed.length === 0 && added.length === 0) return;
+        const routeStamps = routeStampsRef.current;
+        for (const route of removed) routeStamps.delete(routeKey(route));
+        for (const route of added) routeStamps.set(routeKey(route), newestStamp(interactionsRef.current));
 
-        // Each node's latest selection, in the order they were made, the newest last.
+        // Each node's latest selection.
         const latest = new Map(interactionsRef.current.map((interaction) => [interaction.nodeId, interaction]));
         const isPool = (id: string) => pools.has(id);
         const wasPool = (id: string) => pools.has(id) || poolsBefore.has(id);
@@ -257,17 +325,17 @@ export function useInteractions({
         const now = chainsOver(routes, isPool, passesOn);
         const then = chainsOver(before, wasPool, passedOn);
 
-        // By receiver, then sender: what the sender's latest selection still gives it.
+        // By pool, then sender: what the sender's latest selection still gives it.
         const takeBack = new Map<string, Map<string, IInteraction[]>>();
         const keepOnly = (receiver: string, sender: string) => {
             const bySender = takeBack.get(receiver) ?? new Map<string, IInteraction[]>();
             bySender.set(sender, now(sender).get(receiver) ?? []);
             takeBack.set(receiver, bySender);
         };
-        for (const { from, to } of removed) keepOnly(to, from);
+        for (const { from, to } of removed) if (isPool(to)) keepOnly(to, from);
         for (const sender of latest.keys()) {
             for (const [receiver, gave] of then(sender)) {
-                if (holdsMore(gave, now(sender).get(receiver) ?? [])) keepOnly(receiver, sender);
+                if (isPool(receiver) && holdsMore(gave, now(sender).get(receiver) ?? [])) keepOnly(receiver, sender);
             }
         }
 
@@ -278,38 +346,15 @@ export function useInteractions({
             const given = now(from).get(to) ?? [];
             if (given.length > 0) deliver.set(to, given);
         }
-        // Every node that is no pool: the deliveries that pick something
-        // which the latest selections give it, after the change, the newest
-        // selection last, and before it.
-        const reach = new Map<string, IInteraction[]>();
-        const reachBefore = new Map<string, IInteraction[]>();
-        const addLive = (into: Map<string, IInteraction[]>, receiver: string, deliveries: readonly IInteraction[]) => {
-            if (isPool(receiver)) return;
-            const list = into.get(receiver) ?? [];
-            for (const delivery of deliveries) {
-                if (holdsSelection(delivery) && !list.some((held) => sameDelivery(held, delivery))) list.push(delivery);
-            }
-            into.set(receiver, list);
-        };
-        for (const sender of latest.keys()) {
-            for (const [receiver, gives] of now(sender)) addLive(reach, receiver, gives);
-            for (const [receiver, gave] of then(sender)) addLive(reachBefore, receiver, gave);
-        }
-        // The nodes whose reach changed: each holds its reach now.
-        const reachChanged = new Set([...reach.keys(), ...reachBefore.keys()].filter((id) => {
-            const reachesNow = reach.get(id) ?? [];
-            const reachedThen = reachBefore.get(id) ?? [];
-            return holdsMore(reachesNow, reachedThen) || holdsMore(reachedThen, reachesNow);
-        }));
-        if (takeBack.size === 0 && deliver.size === 0 && reachChanged.size === 0) return;
+        const resolved = resolveDeliveries(
+            interactionsRef.current, [...routes.values()], isPool, passesOnAmong(nodes), viewsAmong(nodes),
+            routeStampOf(interactionsRef.current),
+        );
 
         setNodes((nds: any) =>
-            nds.map((node: any) => {
+            eachNode(nds, (node: any) => {
+                if (!pools.has(node.id)) return holding(node, resolved.get(node.id) ?? []);
                 const held = heldBy(node);
-                if (reachChanged.has(node.id)) {
-                    const reaches = reach.get(node.id) ?? [];
-                    return sameList(held, reaches) ? node : { ...node, data: { ...node.data, interactions: reaches } };
-                }
                 const given = deliver.get(node.id);
                 if (given && !given.every((delivery) => held.some((entry) => sameDelivery(entry, delivery)))) {
                     return { ...node, data: { ...node.data, interactions: given } };
