@@ -279,7 +279,7 @@ def install_package_from_archive(
         _purge_stale_staging(user_key, keep=staging_root)
         try:
             _extract_into(zf, staging_root)
-            manifest = _staged_manifest(staging_root, putting_back=putting_back)
+            manifest = _staged_manifest(staging_root, putting_back=putting_back, from_catalog=from_catalog)
 
             dir_name = manifest.dir_name
             if not PACKAGE_DIR_RE.match(dir_name):
@@ -358,12 +358,24 @@ def _open_archive(archive: bytes | IO[bytes]) -> zipfile.ZipFile:
         raise InstallerError(f"archive is not a valid zip: {exc}") from exc
 
 
-def _staged_manifest(staged: Path, *, putting_back: bool):
+#: Why an install refuses a model package whose ``fetch`` names the URL each
+#: file downloads from, which only a package Curio ships may name.
+FETCH_BY_URL_REFUSED = (
+    "{name} names the URLs its model's weights download from, which only a model package Curio ships "
+    "may do, so it cannot be added to an account's packages"
+)
+
+
+def _staged_manifest(staged: Path, *, putting_back: bool, from_catalog: bool):
     """The manifest of the package extracted into *staged*. Raises
-    :class:`InstallerError` for one that does not load, and, but for a copy
-    put back, for one with a backend part where this Curio runs no package's
-    server code (``server_code.refusal_for``): every install path comes here,
-    so each refuses that package before anything lands in the store."""
+    :class:`InstallerError` for one that does not load; but for a copy put
+    back, for one with a backend part where this Curio runs no package's
+    server code (``server_code.refusal_for``); and but for a copy of the
+    catalog's (*from_catalog*) or one put back, for a model package whose
+    ``fetch`` names the URL each file downloads from (``model_fetch.py``'s
+    URL form, :data:`FETCH_BY_URL_REFUSED`), which only a package Curio
+    ships may name. Every install path comes here, so each refuses such a
+    package before anything lands in the store."""
     try:
         manifest = load_package_manifest_from_dir(staged)
     except ManifestError as exc:
@@ -371,6 +383,9 @@ def _staged_manifest(staged: Path, *, putting_back: bool):
     refusal = None if putting_back else packages_server_code.refusal_for(manifest)
     if refusal:
         raise InstallerError(refusal)
+    fetch = manifest.model.fetch if manifest.model is not None else None
+    if fetch is not None and fetch.by_url and not (from_catalog or putting_back):
+        raise InstallerError(FETCH_BY_URL_REFUSED.format(name=manifest.name or manifest.dir_name))
     return manifest
 
 

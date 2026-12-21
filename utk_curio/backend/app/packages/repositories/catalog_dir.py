@@ -71,11 +71,19 @@ def model_weights_dir() -> Path | None:
     """Where this Curio keeps the weights its model packages' ``fetch`` names
     (``domain/model_fetch.py``), downloads them on first use and reads them:
     the folder ``--model-weights-dir`` names, whose
-    ``<package id>@<major>/<revision>/`` holds each package's entry at each
-    revision of its weights. None without the flag: each package's are then
-    kept in its own folder."""
+    ``<package id>@<major>/<key>/`` holds each package's entry for each key
+    of its weights, its revision or the digest of the files a URL form
+    names. None without the flag: each package's are then kept in its own
+    folder."""
     value = os.environ.get(_MODEL_WEIGHTS_ENV, "").strip()
     return Path(value).expanduser().resolve() if value else None
+
+
+#: Why the catalog takes no model package whose ``fetch`` names its weights.
+FETCH_REFUSED = (
+    "{name} names the weights its model downloads on first use (its fetch), which only a model "
+    "package Curio ships may do, so it is not published to the catalog"
+)
 
 
 def publish_package_archive_to_catalog_dir(
@@ -103,7 +111,9 @@ def publish_package_archive_to_catalog_dir(
     ------
     InstallerError
         Same category of failures as the sideload installer (unsafe zip layout,
-        bad manifest, existing dir when ``replace=False``).
+        bad manifest, existing dir when ``replace=False``), and for a model
+        package whose ``fetch`` names its weights (:data:`FETCH_REFUSED`), as
+        the manifest it would move in has it.
     """
     if isinstance(archive, (bytes, bytearray)):
         stream: IO[bytes] = io.BytesIO(archive)
@@ -128,6 +138,10 @@ def publish_package_archive_to_catalog_dir(
                 manifest = load_package_manifest_from_dir(staging_root)
             except ManifestError as exc:
                 raise InstallerError(str(exc)) from exc
+            if manifest.model is not None and manifest.model.fetch is not None:
+                # A download on first use trusts the catalog's copy of a
+                # fetch block: only the packages Curio ships name one.
+                raise InstallerError(FETCH_REFUSED.format(name=manifest.name or manifest.dir_name))
 
             dir_name = manifest.dir_name
             if not PACKAGE_DIR_RE.match(dir_name):

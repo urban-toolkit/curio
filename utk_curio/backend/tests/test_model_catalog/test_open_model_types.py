@@ -1,8 +1,9 @@
 """A model package names any type, and nothing in Curio's core keys on one.
 
-A model package's ``model.type`` is any lowercase name: the four Curio's own
+A model package's ``model.type`` is any lowercase name: the five Curio's own
 packages run (``semantic-segmentation``, ``image-to-image``,
-``node-regression``, ``concept-segmentation``) and any other, such as
+``node-regression``, ``concept-segmentation``, ``sidewalk-extraction``) and
+any other, such as
 ``depth-estimation``, read alike by the parser (``domain/model_block.py``)
 and the schema (``docs/schemas/node-package.v4.json``).
 
@@ -17,8 +18,8 @@ and the schema (``docs/schemas/node-package.v4.json``).
   ``test_packages/test_segmentation_package.py``).
 - What a dataflow that uses a model is filed under is what the model's
   package declares (``dataflowCategories``): ``projects/category_rules.json``
-  gives a model type nothing. DDRNet23-Slim and SAM 3 declare Computer
-  vision and Imagery themselves.
+  gives a model type nothing. DDRNet23-Slim, SAM 3 and Tile2Net declare
+  Computer vision and Imagery themselves.
 
 The code under test is imported inside each test.
 """
@@ -161,11 +162,11 @@ def test_a_transformers_models_template_names_its_source_whatever_its_type(model
 # What a dataflow that uses a model is filed under
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("folder", ["model.curio.ddrnet23-slim@1", "model.curio.sam3@1"])
+@pytest.mark.parametrize("folder", ["model.curio.ddrnet23-slim@1", "model.curio.sam3@1", "model.curio.tile2net@1"])
 def test_a_segmentation_model_curio_ships_declares_what_its_dataflows_are_filed_under(folder):
-    """DDRNet23-Slim's and SAM 3's manifests file a dataflow that uses them
-    under Computer vision and Imagery themselves, as SAM 3 declares PyTorch:
-    the category table names no model type."""
+    """DDRNet23-Slim's, SAM 3's and Tile2Net's manifests file a dataflow that
+    uses them under Computer vision and Imagery themselves, as SAM 3 and
+    Tile2Net declare PyTorch: the category table names no model type."""
     raw = json.loads((PACKAGES / folder / "manifest.json").read_text(encoding="utf-8"))
     declared = raw.get("dataflowCategories") or {}
     assert "Computer vision" in declared.get("tags", []), (folder, declared)

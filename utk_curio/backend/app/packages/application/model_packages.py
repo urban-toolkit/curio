@@ -22,7 +22,8 @@ A package the store does not hold gives the node no model, and the sandbox's
   package: a node's first run downloads them through the same code
   (``infrastructure/fetched_weights.py``), into the catalog's copy of the
   package, or under the folder ``--model-weights-dir`` names, in a folder of
-  their revision, where a node reads them in place
+  their key (their revision, or the digest of the files a URL form names),
+  where a node reads them in place
   (:func:`fetched_weights_folder`), each file stamped with its digest, so a
   later version of the package that names other digests downloads them
   again, and stacks that share the folder keep each version's.
@@ -49,6 +50,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from utk_curio import shipped as shipped_folders
+from utk_curio.backend.app.common.egress_policy import url_host
 from utk_curio.backend.app.packages.domain.default_cells import run_skeleton
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
 from utk_curio.backend.app.packages.domain.manifest import ManifestError, PackageManifest
@@ -91,17 +93,18 @@ def is_model_package(folder: Path) -> bool:
 def fetched_weights_probe_url() -> str | None:
     """Where Hugging Face serves one file that a model package Curio ships
     names in its model block's ``fetch``: /monitor's status row asks it with
-    a HEAD. Of the first such package by folder name, the first file it lists
-    in git rather than Git LFS, else its first file. Read from the packages
-    Curio ships alone, never an account's or another catalog root's, so no
-    package anyone added sets where the row asks. None when no shipped package
-    names weights to fetch."""
+    a HEAD. Of the first such package by folder name whose ``fetch`` reads
+    from Hugging Face, never one whose files each name a URL of their own, the
+    first file it lists in git rather than Git LFS, else its first file. Read
+    from the packages Curio ships alone, never an account's or another catalog
+    root's, so no package anyone added sets where the row asks. None when no
+    shipped package names weights to fetch from Hugging Face."""
     root = shipped_folders.path("packages")
     folders = sorted(folder for folder in root.iterdir() if folder.is_dir()) if root.is_dir() else []
     for folder in folders:
         manifest = _model_manifest(folder)
         fetch = manifest.model.fetch if manifest is not None else None
-        if fetch is None:
+        if fetch is None or fetch.by_url:
             continue
         item = next((each for each in fetch.files if each.git_sha1 is not None), fetch.files[0])
         return source_url(fetch, item.path)
@@ -122,13 +125,14 @@ def holds_weights(folder: Path, manifest: PackageManifest) -> bool:
 def fetched_weights_root(manifest: PackageManifest, shipped: Path) -> Path:
     """Where this Curio keeps the weights the catalog's model package
     *manifest*, in *shipped*, names in its model block's ``fetch``: the
-    folder of the block's revision in the package's folder under
+    folder of the block's key (``ModelFetch.key``, its revision or the digest
+    of the files a URL form names) in the package's folder under
     ``--model-weights-dir`` when that flag is set, else *shipped* itself,
     each laid out as the package is, its entry under it."""
     weights_dir = packages_catalog_dir.model_weights_dir()
     if weights_dir is None:
         return shipped
-    return fetched_root(weights_dir, manifest.package_id, manifest.major, manifest.model.fetch.revision)
+    return fetched_root(weights_dir, manifest.package_id, manifest.major, manifest.model.fetch.key)
 
 
 def fetched_weights_folder(manifest: PackageManifest, shipped: Path) -> Path | None:
@@ -373,10 +377,19 @@ def refuse_fetched_weights(manifest: PackageManifest | None, refused: str) -> No
     raise PackageServiceError(
         FETCHED_WEIGHTS_REFUSED.format(
             refused=refused.format(name=manifest.name or manifest.dir_name),
-            publisher=manifest.model.publisher or f"Hugging Face ({manifest.model.fetch.huggingface})",
+            publisher=manifest.model.publisher or _served_by(manifest.model.fetch),
         ),
         409,
     )
+
+
+def _served_by(fetch) -> str:
+    """Who serves the weights *fetch* names, for a block that names no
+    publisher: its Hugging Face repository, or the hosts its files' URLs
+    name."""
+    if not fetch.by_url:
+        return f"Hugging Face ({fetch.huggingface})"
+    return ", ".join(sorted({url_host(item.url) or item.url for item in fetch.files}))
 
 
 def refuse_fetched_weights_in(folder: Path, refused: str) -> None:

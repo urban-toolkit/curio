@@ -1,0 +1,234 @@
+---
+name: tile2net
+description: >-
+  Use this skill when a dataflow uses Tile2Net (model.curio.tile2net@1) and a task writes, wires or
+  fixes its Extract Sidewalks node, which finds the sidewalks, crosswalks and roads of an aerial RGB
+  GeoTIFF and draws the pedestrian network from them, or its Screen Tiles node, which screens each
+  map tile for places where the sidewalk mask and its lines disagree, or reads, maps, reviews or
+  analyzes what either returns. It gives each node's input and settings, its outputs' tables and
+  id columns, how to review the screen's tiles in an Autark plot and map with a findings layer, the
+  analyses of the network, street-level images near its tiles, and what each of its stops means.
+license: MIT
+compatibility: Written for Curio's agents, on a dataflow that uses Curio's Tile2Net model package, model.curio.tile2net@1.
+metadata:
+  author: curio
+  version: "1.0.0"
+  curio-templates: extract-sidewalks screen-tiles
+  curio-asks: sidewalk, sidewalks, crosswalk, tile2net
+---
+## Tile2Net, Extract Sidewalks and Screen Tiles
+
+Tile2Net, by VIDA-NYU, is a model of the Model Catalog that finds the sidewalks, crosswalks and roads in an aerial photo and draws the pedestrian network from them. Its package has two nodes: Extract Sidewalks, `model.curio.tile2net/extract-sidewalks`, runs the model on a photo, and Screen Tiles, `model.curio.tile2net/screen-tiles`, screens the result's map tiles for places where the sidewalk mask and its lines disagree, for a person to review. Both call the package's module, `tile2net_sidewalks`, which a Python Computation node cannot import: the screen is always a Screen Tiles node.
+
+### What Extract Sidewalks needs
+
+- One input: an RGB GeoTIFF with 8-bit red, green and blue bands, a coordinate system and a georeferencing transform, at about 0.3 m a pixel. For an area in Cook County, Illinois, the photo comes from the Discovery Catalog's Cook County Aerial Imagery 2025 source (Aerial photo, 0.3 m a pixel by default), which the person downloads on that source's page, since no tool reaches it. It lands in the Data Catalog as a collection of one raster: a Data Loading node gives its row, and Media's Mosaic Rasters node (`curio.media/mosaic-rasters`), wired from that node, gives the raster wired into Extract Sidewalks. Elsewhere, the photo is a GeoTIFF uploaded to the Data Catalog, or fetched from its link by the Discovery Catalog's Direct URL source, and its Data Loading node is wired into Extract Sidewalks. A coarser photo runs, and the run prints a note: narrow sidewalks may be missed.
+- Its code is one call of `run_tile2net`, handed `curio_load_model("model.curio.tile2net")` and `curio_output_file`. Keep the call; change what it does through its widget.
+- `max_windows`, a number, 48 by default: the most windows one run reads. The photo is read on the zoom-19 map tiles, about 57 m a side at Chicago's latitude, 4 by 4 tiles a window, so an area needs about one window for each 230 by 230 m there. A window takes about ten seconds on a CPU and far less with a GPU, so 48 windows take eight minutes or more where Curio runs on a CPU.
+- `run_tile2net` reads at most `max_windows`. The package's `run_city_tile2net`, called with the same first three arguments, reads up to 16 batches of 48 windows in one run, for a city's photo where the run may take that long.
+
+The first run downloads the weights, 578 MB, from Tile2Net's authors, checked against their digest, and later runs read them.
+
+### What Extract Sidewalks returns
+
+A dict, each part read by its key with a chip, such as `[!! input_0:pedestrian_network !!]`:
+
+- `pedestrian_network`: the network's lines in longitude and latitude (EPSG:4326), one line a row: `segment_id`, `f_type` (`sidewalk`, `crosswalk` or `sidewalk_connection`, a short line that joins a crosswalk to a sidewalk), `length_m`, its length on the ground in meters, and its geometry. Analyses read this one.
+- `pedestrian_network_map`: the same lines in Autark's map coordinates (EPSG:3395, to the centimeter), with `segment_id` and `f_type`: the one a map draws and a Map Editor edits.
+- `sidewalk_polygons`, each with `sidewalk_id` and `f_type`, and `crossing_polygons`, each with `crossing_id` and `f_type`: the areas the model found, in longitude and latitude.
+- `coverage`: one row per map tile, in Web Mercator (EPSG:3857): `tile_id` (`19/x/y`), `tile_x`, `tile_y`, `zoom`, `coverage_fraction` (the share of the tile the photo covers), `sidewalk_pixels`, `vectorized_context` (false where more than a quarter of its window is black, as outside the photo: its pixels have classes, and no polygon or line is drawn from them) and the tile's square.
+- `classes`: a GeoTIFF on the zoom-19 Web Mercator grid, each pixel's class: 0 sidewalk, 1 road, 2 crosswalk, 3 background, 255 where the photo has none. `confidence`: 255 times the probability of that class, 0 where the photo has none. A map draws each by its band, `band_1`.
+- `provenance`: one row, `run_id` and `recipe`, the photo, the weights and every setting of the run as JSON text.
+
+Each id comes from its feature's shape: `seg-`, `sw-` or `cw-` and 12 hexadecimal digits, with `-2`, `-3` and on for a shape that repeats. A rerun gives each feature the id it had on the same photo with the same torch build and device, so a Map Editor's edits by `segment_id` find their lines again. On another build or device, a pixel near a tie between two classes can move a line, and a Map Editor then reports an edit of it as matching no feature, never applying it to another line.
+
+## Screen Tiles
+
+Wire the node that hands Extract Sidewalks its photo, its Data Loading node or Mosaic Rasters, to its first circle and Extract Sidewalks to its second: the photo must be the one Extract Sidewalks read. Its code is one call of `screen_tiles`, and its widgets:
+
+- `seed`, a number, 709 by default: fixes every draw, so a rerun gives the same screen.
+- `excluded`, a text list, empty by default: tiles kept out of the screen with their neighbors, each by its `tile_id`, such as tiles already reviewed.
+
+The screen measures each tile the photo covers at one seeded point on its sidewalk mask: what the photo shows there (`Green`, `Dark`, `Light`, `Mixed` or `Gray` pixels, the road near the strip of mask around the point, `Road` or `Edge`, a crosswalk, `Cross`, or the strip's shape, `Bend` or `Fork`), and whether more than a fifth of the mask within 5 m of the point, the strip, lies over 2 m from a sidewalk line: a disagreement between the mask and its lines. It works on blocks of 3 by 3 tiles, each measured at its middle tile, and a look, one or two of those words, whose blocks disagree more often than matched blocks without it, in at least three blocks, becomes a candidate, titled by its words, such as `Green + Road`. It returns a dict:
+
+- `tiles`: one row per tile the photo covers, its square in Autark's map coordinates: `tile_id`; `case_id`, `A01` to `A06` for the six spot checks the screen keeps apart, `T` and a number for the others; `sidewalk_pixels`; `uncertain_pixels`, those the model was less than 200/255 sure of; `unresolved`, 1 for a tile it could not measure, with its `reason` (`incomplete raster`, `vectorization skipped`, `no interior sidewalk mask` or `focal mask below 4 m²`); `strip_pixels`, the strip's pixels, and `unsupported_pixels`, those over 2 m from a sidewalk line; `flagged`, 1 when the tile shows a candidate's look and disagrees; and one column per candidate, named by its title: 1 when the tile shows its look, 0 when not, -1 when unresolved.
+- `candidates`: `candidate_id`, `title`, `condition` (its look in words), `discrepancy` (the disagreement), `blocks`, `tiles` (those that show its look), `with_signal` and `without_signal` (how many of its blocks disagree, and how many of the matched blocks without its look do) and `pairs`.
+- `screen`: one row, `run_id`, `snapshot`, `status`, `audit_ids` and `unresolved`, the count of each reason as JSON.
+
+A tile disagrees when its `unsupported_pixels` are more than a fifth of its `strip_pixels`. A disagreement is between the mask and its lines, not a verified error, and a candidate is a pattern for people to check: the status says *saturation unestablished*, so never report a disagreement, a flag or a candidate as an error, a cause or a rate. A small area holds few blocks: below 108 it screens those it has and its status says *insufficient exploration blocks*.
+
+### A review, with nodes Curio has
+
+A Map Editor edits layers or tables, not a node's dict, so each table it takes comes through a Python Computation node: one wired from Extract Sidewalks, `return [!! input_0:pedestrian_network_map !!]`, and one wired from Screen Tiles, `return [!! input_0:tiles !!]`. Wire both into a Map Editor, the network on its first circle, whose call keeps the judgments in a new layer, `findings`, in these words:
+
+```python
+return curio_edit_features([input_0, input_1], [], key="segment_id", layer="input_0", keys={"input_1": "tile_id"}, new_layers=[{"name": "findings", "geometry": "Polygon", "properties": [{"name": "verdict", "type": "choice", "required": True, "choices": ["Looks right", "Unclear", "Mapping issue"]}, {"name": "discrepancy", "type": "choice", "choices": ["Missing or broken", "Extra mapping", "Misaligned", "Wrong connection", "Other issue"]}, {"name": "condition", "type": "choice", "choices": ["Driveway apron", "Open paving", "Tree canopy", "Shadows", "Raised curb", "Crossing", "Unpaved edge", "Other", "Condition unclear"]}, {"name": "observation", "type": "text"}, {"name": "tile_id", "type": "text"}]}], by_input=True)
+```
+
+A finding is drawn around the place judged, with its verdict, for a mapping issue what differs from the photo and what is visible there, the tile, and an observation in words. Wire the Map Editor into an Autark node, with a data edge and an interaction edge, whose document draws the tiles, the network and the findings on a map and the tiles in a parallel coordinates plot, linked by `tile_id`:
+
+```json
+{
+  "layout": {"type": "grid", "columns": 2, "gap": 8},
+  "map": {"id": "review-map", "layerRefs": [
+    {"dataRef": "[!! input_0:input_1 !!]", "title": "Tiles", "isPick": true, "selectFields": ["tile_id"], "opacity": 0.3},
+    {"dataRef": "[!! input_0:input_0 !!]", "title": "Network"},
+    {"dataRef": "[!! input_0:findings !!]", "title": "Findings"}
+  ]},
+  "plot": {"mark": "parallel-coordinates", "id": "review-plot", "dataRef": "[!! input_0:input_1 !!]",
+    "axis": ["sidewalk_pixels", "uncertain_pixels", "strip_pixels", "unsupported_pixels", "flagged"],
+    "events": ["brushY"], "selectFields": ["tile_id"]},
+  "links": [{"source": "review-plot", "target": "review-map", "layer": "Tiles"}]
+}
+```
+
+Tiles brushed in the plot light on the map. Add a candidate's column to the plot's `axis` to brush by its look.
+
+### The reviewer's job
+
+Asked to group what the screen found, read `tiles` and `candidates`, look at the tiles that disagree on the map, and name at most three groups, each a look the photo shows with the same disagreement on the same kind of feature, such as sidewalk lines that leave the mask under trees. A group needs at least two tiles, each a case of its own, that show both; name as its contrast the tiles of the same look whose lines agree, or none when the screen holds none, and count a feature two tiles show once. Title each group by its look and its disagreement, such as *Tree canopy: line off the mask*, and select its tiles in the plot by `tile_id` with view.select, one group at a time, for the person to judge. Leave out a look that recurs without the same disagreement. Assume no cause and no rate across the city, never a sidewalk under trees or shadows the photo does not show, and keep a group that rests on the photo alone provisional. With no such group, say so and select nothing.
+
+### Proposals of other models
+
+A model that proposes features for this network, such as missing sidewalks, gives each proposal `proposal_id`, `model`, `score` (0 to 1), `tile_id` (the zoom-19 tile it lies in, `19/x/y`) and `review_status` (`unreviewed`, then `accepted` or `rejected`), in a layer of its own. An accepted proposal becomes a Map Editor `add` edit on the layer it adds to.
+
+## Analyses of the network
+
+Each is a Python Computation node wired from Extract Sidewalks. The length of each kind of line, which a Vega-Lite bar chart draws (`length_m` by `f_type`):
+
+```python
+lines = [!! input_0:pedestrian_network !!]
+
+return lines.groupby("f_type", as_index=False).agg(lines=("segment_id", "size"), length_m=("length_m", "sum"))
+```
+
+Its connected parts, each with its junctions and its dangling ends, those at the photo's edge among them. Lines meet where they touch, so the network is split there first, with networkx, which the package installs:
+
+```python
+import networkx as nx
+import pandas as pd
+import shapely
+
+lines = [!! input_0:pedestrian_network !!]
+# Split the lines where they cross or touch, to the centimeter, in meters in
+# the area's UTM zone: pieces meet where they share an end.
+metric = lines.to_crs(lines.estimate_utm_crs())
+graph = nx.MultiGraph()
+for piece in shapely.get_parts(shapely.union_all(metric.geometry.values, grid_size=0.01)):
+    graph.add_edge(piece.coords[0], piece.coords[-1], length_m=piece.length)
+parts = [
+    {
+        "length_m": sum(length for _, _, length in part.edges(data="length_m")),
+        "junctions": sum(1 for _, degree in part.degree() if degree >= 3),
+        "dangling_ends": sum(1 for _, degree in part.degree() if degree == 1),
+    }
+    for part in (graph.subgraph(corners) for corners in nx.connected_components(graph))
+]
+return pd.DataFrame(parts).sort_values("length_m", ascending=False, ignore_index=True)
+```
+
+The shortest walk between two points, each moved to the nearest junction or end, over the same split network. Two points on different parts have no walk: networkx stops with *No path between*. Make START and END widgets for a person to change:
+
+```python
+import geopandas as gpd
+import networkx as nx
+import numpy as np
+import shapely
+
+# Where the walk starts and ends, as longitude and latitude.
+START = (-87.6510, 41.8870)
+END = (-87.6447, 41.8815)
+
+lines = [!! input_0:pedestrian_network !!]
+utm = lines.estimate_utm_crs()
+# Split the lines where they cross or touch, to the centimeter, and keep the
+# shorter of two pieces between the same ends.
+graph = nx.Graph()
+for piece in shapely.get_parts(shapely.union_all(lines.to_crs(utm).geometry.values, grid_size=0.01)):
+    a, b = piece.coords[0], piece.coords[-1]
+    if a != b and piece.length < graph.get_edge_data(a, b, {"length_m": np.inf})["length_m"]:
+        graph.add_edge(a, b, length_m=piece.length, piece=piece)
+corners = list(graph.nodes)
+xy = np.array(corners)
+ends = gpd.GeoSeries(gpd.points_from_xy(*zip(START, END)), crs=4326).to_crs(utm)
+start, end = (corners[int(np.argmin(np.hypot(xy[:, 0] - p.x, xy[:, 1] - p.y)))] for p in ends)
+path = nx.shortest_path(graph, start, end, weight="length_m")
+steps = [graph.edges[a, b] for a, b in zip(path, path[1:])]
+return gpd.GeoDataFrame(
+    {"step": range(1, len(steps) + 1), "length_m": [s["length_m"] for s in steps]},
+    geometry=[s["piece"] for s in steps], crs=utm,
+).to_crs(4326)
+```
+
+A comparison with OpenStreetMap: wire, as the second input, a Data Loading node of OpenStreetMap's mapped sidewalks and crossings, `footway=sidewalk` and `footway=crossing` from the Discovery Catalog's OpenStreetMap source (Features by tag). A line is found by the other source when at least half of it lies within 5 m of the other's lines:
+
+```python
+import pandas as pd
+
+lines = [!! input_0:pedestrian_network !!]
+osm = input_1[input_1.geom_type.isin(["LineString", "MultiLineString"])]
+# In meters, in the area's UTM zone: a line is found by the other when at
+# least half of it lies within 5 m of the other's lines.
+utm = lines.estimate_utm_crs()
+ours, theirs = lines.to_crs(utm), osm.to_crs(utm)
+ours_near = ours.intersection(theirs.buffer(5).union_all()).length / ours.length
+theirs_near = theirs.intersection(ours.buffer(5).union_all()).length / theirs.length
+only_ours = ours.loc[ours_near < 0.5, ["segment_id", "f_type", "length_m", "geometry"]]
+only_theirs = theirs.loc[theirs_near < 0.5, ["geometry"]]
+return pd.concat([
+    only_ours.assign(found_by="Tile2Net only"),
+    only_theirs.assign(found_by="OpenStreetMap only", length_m=only_theirs.length),
+], ignore_index=True).to_crs(4326)
+```
+
+Project Sidewalk's labels per line: wire, as the second input, a Data Loading node of a city's labels, such as Chicago's, `data.projectsidewalk.chicago-labels`: points with `label_type` (`CurbRamp`, `NoCurbRamp`, `Obstacle`, `SurfaceProblem` and others), `severity`, and `agree_count` and `disagree_count`, its validators' votes. Each label counts on the line nearest it, within 10 m, and each line gets a column per label type and their sum, `labels`:
+
+```python
+import geopandas as gpd
+import pandas as pd
+
+lines = [!! input_0:pedestrian_network !!]
+# Each label counts on the line nearest it, within 10 m.
+utm = lines.estimate_utm_crs()
+near = gpd.sjoin_nearest(input_1.to_crs(utm), lines.to_crs(utm)[["segment_id", "geometry"]], max_distance=10)
+counts = pd.crosstab(near["segment_id"], near["label_type"])
+counts["labels"] = counts.sum(axis=1)
+out = lines.join(counts, on="segment_id")
+out[list(counts.columns)] = out[list(counts.columns)].fillna(0).astype(int)
+return out
+```
+
+## Street-level images
+
+The Discovery Catalog's Mapillary source (Street-level images) and Google Street View source (Street View images) add the photos taken along an area's streets to the Data Catalog as a collection; each needs its key, a Mapillary access token or a Google Maps API key, saved in API Settings. A Data Loading node loads the collection (`curio_load_collection`), one row per photo, where it was taken in `gps_lon` and `gps_lat`, and a Simple View shows its rows. To see the photos near the tiles a person picks on the review map, wire the collection's Data Loading node and the tiles' Python Computation node into a Python Computation node, and have the person add a selection tag, `picked`, on the map's Tiles layer by `tile_id`, in that node's Widgets tab:
+
+```python
+import geopandas as gpd
+
+picked = [!! selection picked !!]
+tiles = input_1[input_1["tile_id"].isin(picked)].to_crs(4326)
+photos = input_0.dropna(subset=["gps_lon", "gps_lat"])
+images = gpd.GeoDataFrame(
+    photos.drop(columns="geometry", errors="ignore"),
+    geometry=gpd.points_from_xy(photos["gps_lon"], photos["gps_lat"]), crs=4326,
+)
+# Within about 20 m of a picked tile, in the area's UTM zone.
+utm = tiles.estimate_utm_crs()
+return images[images.to_crs(utm).intersects(tiles.to_crs(utm).buffer(20).union_all())]
+```
+
+A Simple View wired from it shows those photos.
+
+## When it stops
+
+- *Install the pinned Tile2Net weights (satellite_2021.pth) before running this node*, *Curio could not download satellite_2021.pth, a file of the weights of model.curio.tile2net*, *Curio could not write the weights of model.curio.tile2net*, or *The weights of model 'model.curio.tile2net' are not on this Curio*: the first run's download failed, for the reason the message gives. Whoever runs this Curio can fetch them once, with `python scripts/fetch_model_weights.py model.curio.tile2net`. No change to the dataflow helps: say so, and change no node.
+- *The installed Tile2Net weights do not match the pinned checksum*, or *The Tile2Net checkpoint holds something other than the network's weights*: the file in place is not the one Tile2Net's authors publish, and is not loaded; whoever runs this Curio fetches the weights again as above.
+- *Tile2Net loads its weights with torch 2.6 or later*: this Curio's torch is older, and whoever runs it upgrades torch.
+- *Load a georeferenced RGB GeoTIFF with a defined CRS*, *The orthophoto needs a valid georeferencing transform*, *Load an RGB GeoTIFF with identifiable red, green and blue bands*, or *Load an 8-bit RGB GeoTIFF for the pinned Tile2Net model*: the input is not such a photo; load an aerial orthophoto as above.
+- *The orthophoto CRS could not be projected to the Tile2Net grid*, *The mapped area must lie within one continuous Web Mercator extent*, *The selected area contains no Tile2Net tiles*, or *The selected orthophoto contains no usable RGB coverage on the Tile2Net grid*: the photo covers no area of the map Tile2Net reads.
+- *The selected area needs N Tile2Net inference windows. Load an orthophoto covering up to M windows for this run, or raise Maximum windows per run*: set `max_windows` to N or more where the run's time allows, or load a smaller area. `run_city_tile2net`'s *The city workflow supports up to 16 batches of 48 windows*: load a smaller area.
+- *The orthophoto window is too large to resample for a single tile*: the photo is far finer than 0.3 m a pixel; load it resampled to about 0.3 m.
+- *max_windows is a whole number of windows, 1 or more*: set the widget to such a number.
+- Screen Tiles' *Need six fresh check blocks and at least one discovery block*: the area holds fewer than seven full blocks of 3 by 3 tiles the screen may use; screen a larger area, or keep fewer tiles out.
+- *Use a JSON array of excluded z19 x_y strings*: an entry of `excluded` names no tile; write each as its `tile_id`, such as `19/134493/194847`.
+- *Check the aerial, class and confidence rasters against this extraction*, *Tile counts do not match the supplied class and confidence rasters*, or *Check duplicate or out-of-grid Tile2Net coverage*: Screen Tiles' circles do not hold one photo and the extraction made from it; wire the photo Extract Sidewalks read and Extract Sidewalks itself.

@@ -1,0 +1,60 @@
+{
+  "dataflow": {
+    "name": "West Loop pedestrian network",
+    "description": "An aerial photo of Chicago's West Loop, its sidewalks, crosswalks and pedestrian network drawn by Tile2Net's Extract Sidewalks.",
+    "task": "Map the West Loop's pedestrian network from an aerial photo.",
+    "timestamp": 0,
+    "provenance_id": "tile2net-west-loop",
+    "packages": [
+      "model.curio.tile2net@1"
+    ],
+    "datasets": [],
+    "nodes": [
+      {
+        "id": "west-loop-photo",
+        "type": "curio.builtin/data-loading",
+        "x": 0,
+        "y": 215,
+        "content": "src = curio_load_data(\"local.data.west-loop-orthophoto\", bounds=None)\nreturn src\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the West Loop's aerial photo, 0.3 m a pixel.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "west-loop-sidewalks",
+        "type": "model.curio.tile2net/extract-sidewalks",
+        "x": 645,
+        "y": 215,
+        "content": "from tile2net_sidewalks import run_tile2net\n\nmodel = curio_load_model(\"model.curio.tile2net\")\nreturn run_tile2net(input_0, model, curio_output_file, max_windows=int([!! max_windows !!]))\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Find the sidewalks and crosswalks in the photo and draw the pedestrian network.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "max_windows",
+              "type": "number",
+              "label": "Maximum windows per run",
+              "default": 48,
+              "options": {
+                "min": 1,
+                "step": 1
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-west-loop-photoout-west-loop-sidewalksin",
+        "source": "west-loop-photo",
+        "target": "west-loop-sidewalks"
+      }
+    ]
+  }
+}

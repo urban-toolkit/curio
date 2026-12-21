@@ -9,7 +9,7 @@ This guide is in six parts, plus operator notes:
 - [1. What is the Model Catalog?](#1-what-is-the-model-catalog): models, what ships, and where they are stored.
 - [2. Surfaces and workflows](#2-surfaces-and-workflows): the page, the canvas drawer and palette, the action matrix, and walkthroughs.
 - [3. Using a model in a dataflow](#3-using-a-model-in-a-dataflow): dragging a model onto the canvas or a node, and what the node does with it.
-- [4. Runtimes and libraries](#4-runtimes-and-libraries): ONNX and Transformers, and what each needs.
+- [4. Runtimes and libraries](#4-runtimes-and-libraries): ONNX, Transformers and PyTorch, and what each needs.
 - [5. Importing, publishing, and sharing](#5-importing-publishing-and-sharing): where models come from, exporting and publishing one, and sharing a dataflow that names one.
 - [6. The manifest](#6-the-manifest): the fields a model package declares.
 - [Operator notes](#operator-notes): shipping a model of your own.
@@ -30,9 +30,9 @@ model.curio.ddrnet23-slim@1/
   models/ddrnet23_slim.data
 ```
 
-The manifest's `model` block says which runtime runs the model (**ONNX** or **Transformers**), its type (semantic segmentation: a class for every pixel; image to image: images in, an image out; node regression: a graph in, its node features and edges, and values for each node out; or concept segmentation: text prompts as its labels, and every thing each prompt names found), the **labels** of its classes, and how an image is prepared for it. A node's code names the model it runs; a dataflow lists the model's package with the other packages it uses.
+The manifest's `model` block says which runtime runs the model (**ONNX**, **Transformers** or **PyTorch**), its type (semantic segmentation: a class for every pixel; image to image: images in, an image out; node regression: a graph in, its node features and edges, and values for each node out; concept segmentation: text prompts as its labels, and every thing each prompt names found; or sidewalk extraction: an aerial photo in, the class of each pixel and the pedestrian network drawn from them out), the **labels** of its classes, and how an image is prepared for it. A node's code names the model it runs; a dataflow lists the model's package with the other packages it uses.
 
-Some model packages ship without their weights: their `model` block's `fetch` names the files on Hugging Face, each with its digest, and Curio downloads them the first time a node runs the model ([DEPLOYMENT.md](DEPLOYMENT.md#model-weights-a-package-fetches)).
+Some model packages ship without their weights: their `model` block's `fetch` names the files, on Hugging Face or each at a URL of its own, each with its digest, and Curio downloads them the first time a node runs the model ([DEPLOYMENT.md](DEPLOYMENT.md#model-weights-a-package-fetches)).
 
 ### What ships with Curio
 
@@ -42,6 +42,7 @@ Some model packages ship without their weights: their `model` block's `fetch` na
 | Deep Umbra (accumulated shadows) | ONNX | None: image to image, building heights in, the share of a day in shadow out | Used with the permission of SCOUT's authors |
 | SCOUT weather GNN (weather at road nodes) | ONNX | None: node regression, a road graph's nodes and the weather at each in, five weather values at each node out | Used with the permission of SCOUT's authors |
 | SAM 3 (objects found by name) | Transformers | 35 phrases for what a camera looking at a sidewalk sees, such as curb ramp, tactile paving, pole, traffic cone and person; its node takes any short phrase | SAM License |
+| Tile2Net (sidewalks from aerial photos) | PyTorch | sidewalk, road, crosswalk, background | No license stated on figshare |
 
 Each package's code is MIT; its weights keep their own license.
 
@@ -55,6 +56,11 @@ SAM 3, Meta's Segment Anything Model 3, finds every object a short phrase names 
 
 - **Track Objects** follows what its **Labels** widget names through each video of a collection, one frame every **Gap between frames**, and returns two tables: each video's overlay, which Simple View plays, with how many objects of each label it followed, and one row per object, its track. Its Widgets tab holds those settings, and its code one call of `track_objects`, the function of the package's module `sam3_tracking`.
 - **Segment Images** finds what its **Labels** widget names in each image of a collection, or each frame Sample Video Frames sampled, and returns each image with how many objects of each label it holds (`<label>_objects`), how much of it they cover (`<label>_pct`), the label covering the most (`dominant_class`), and an overlay Simple View shows beside the image. Its Widgets tab holds its settings, and its code one call of `find_in_images`, the function of the package's module `sam3_images`. The package is read-only and depends on `transformers` 5, `safetensors`, `torch` and `torchvision`; Curio's images hold the last two, built for CUDA, so adding it there installs neither. See its [README](../packages/model.curio.sam3@1/README.md).
+
+Tile2Net, by VIDA-NYU, finds the sidewalks, crosswalks and roads in an aerial photo of about 0.3 m a pixel and draws the pedestrian network from them. Its weights are its authors', 578 MB, so neither git nor the pip package holds them: the first time a node runs Tile2Net, Curio downloads them from the authors' copy on figshare and checks the file against the digest the package's manifest names ([DEPLOYMENT.md](DEPLOYMENT.md#model-weights-a-package-fetches)). Its package, `model.curio.tile2net@1`, has two nodes:
+
+- **Extract Sidewalks** runs Tile2Net on an RGB GeoTIFF, such as an orthophoto, in windows of 4 by 4 map tiles, on the GPU when the machine has one, at most **Maximum windows per run** of them, and returns the class of each pixel with the model's confidence, the sidewalk and crosswalk polygons, the network's lines, each with an id a Map Editor edits it by, and one row per map tile. Its code is one call of `run_tile2net`, the function of the package's module `tile2net_sidewalks`.
+- **Screen Tiles** takes that photo and what Extract Sidewalks returned, and screens each map tile for places where the sidewalk mask and its lines disagree, naming the looks those tiles share as groups for a person to review. Its Widgets tab holds its seed and the tiles it leaves out, and its code one call of `screen_tiles`. The package is read-only and depends on `torch`, `numpy`, `scipy`, `rasterio`, `pyproj`, `shapely`, `geopandas`, `pandas`, `pyarrow`, `centerline`, `networkx` and `tqdm`; Curio's images hold torch, so adding it there does not install it. See its [README](../packages/model.curio.tile2net@1/README.md).
 
 ### Storage layers
 
@@ -160,6 +166,7 @@ The first run of a node that loads a model whose `fetch` names its weights downl
 |---|---|---|
 | **ONNX** | `onnxruntime`, on the CPU | `onnxruntime`, installed when you add the model. |
 | **Transformers** | Hugging Face Transformers, on the CPU; a node that loads the model itself, as SAM 3's Track Objects and Segment Images do, picks its device | `torch`, `transformers` and `safetensors` (SAM 3 adds `torchvision`), installed when you add the model; Curio's images already hold torch and torchvision. |
+| **PyTorch** | The code its package ships, which loads the weights its `fetch` names with torch and picks its device | The libraries its manifest names, such as `torch`, installed when you add the model; Curio's images already hold torch and torchvision. |
 
 A model's libraries install the way a node package's do. When they do not install, the model is still added, and the message says why; the node then says what to install when it runs. An account that may not install libraries cannot add a model.
 
@@ -190,10 +197,10 @@ A model package's `manifest.json` is a node package's ([NODE-CATALOG.md](NODE-CA
 | `kind` | Yes | `model`. |
 | `id`, `name`, `version`, `compatibility.major`, `publisher`, `license`, `templates` | Yes | As every node package declares them. `license` is the license of the package's code; `id` is the id a node loads the model by. |
 | `model.type` | Yes | What the model does: a lowercase name of words joined by hyphens, up to 64 characters, such as `semantic-segmentation`, `image-to-image`, `node-regression` or `concept-segmentation`, the types Curio's own models are, or any other, such as `depth-estimation`. A model dropped on a node swaps its model only when both are of one type. |
-| `model.runtime` | Yes | `onnx` or `transformers`. |
-| `model.entry` | Yes | For `onnx`, the graph file; for `transformers`, the folder of the checkpoint. A path under `models/`. |
+| `model.runtime` | Yes | `onnx`, `transformers` or `torch`. |
+| `model.entry` | Yes | For `onnx`, the graph file; for `transformers`, the folder of the checkpoint; for `torch`, the folder its `fetch` fills. A path under `models/`. |
 | `model.labels` | | The classes, in the order the model numbers them, or a model's text prompts, such as a `concept-segmentation` model's. A model with no classes has none; an `onnx` model that **Image Segmentation** runs names one per output channel. |
-| `model.fetch` | | Weights the package ships without, which Curio downloads into the entry folder, a `transformers` checkpoint directly under `models/`, such as `models/checkpoint`, the first time a node runs the model: `huggingface`, the repository, `<owner>/<name>`; `revision`, the full 40-digit hash of the commit the files are read at; and `files`, each file to download by its `path` in the repository, with the digest Hugging Face's model API lists for it: `sha256` for a file stored with Git LFS, `gitSha1` for any other. Each file is checked against its digest and stamped with it, so a later version of the package that names another digest for a file downloads that file again; `model.sizeBytes` bounds each. List the files the runtime reads, not the whole repository. Git, the Docker image and the pip package leave the entry folder out, and so does `integrity.json`. Only a model that ships with Curio downloads them. |
+| `model.fetch` | For `torch` | Weights the package ships without, which Curio downloads into the entry folder, a folder directly under `models/`, such as `models/checkpoint`, the first time a node runs the model, named in one of two forms. From Hugging Face: `huggingface`, the repository, `<owner>/<name>`; `revision`, the full 40-digit hash of the commit the files are read at; and `files`, each file to download by its `path` in the repository, with the digest Hugging Face's model API lists for it: `sha256` for a file stored with Git LFS, `gitSha1` for any other; `model.sizeBytes` bounds each. Or each file at a URL of its own: `files` alone, each with its `path`, one file name, its `url`, an https URL of a host named by its name, its `size` in bytes and its `sha256`; the sizes add up to `model.sizeBytes`, 2 GiB at most, and each bounds its file's download. Each file is checked against its digest, a file at a URL against its size first, before it is placed where a node reads it, and stamped with its digest, so a later version of the package that names another digest for a file downloads that file again. List the files the runtime reads, not the whole repository. Git, the Docker image and the pip package leave the entry folder out, and so does `integrity.json`. Only a model that ships with Curio downloads them: **Import package**, and every other way a package of an account's own is made, refuses a package whose `fetch` names URLs. |
 | `model.input` | | How an image is prepared for an image model: `width` and `height` (8 to 8192 pixels), `dtype` (`uint8` or `float32`), `layout` (`NCHW` or `NHWC`), `scale`, and an optional `mean` and `std` of three numbers each. A model that reads no image has none; an `onnx` model that **Image Segmentation** runs gives one, in `NCHW`. |
 | `model.license`, `model.licenseFile` | `model.license` | The weights' license, and the file in the package that holds its text. |
 | `model.publisher`, `model.homepage`, `model.sizeBytes` | | Who published the weights, where they are described, and their size. Shown on the card and in the details. |
@@ -201,7 +208,7 @@ A model package's `manifest.json` is a node package's ([NODE-CATALOG.md](NODE-CA
 | `dataflowCategories` | | The tags and data types a dataflow is filed under on the **Projects** page when it has a node of the package or loads the model with `curio_load_model`, as in a node package ([NODE-CATALOG.md](NODE-CATALOG.md#6-the-manifest)). A model's type gives none of its own: DDRNet23-Slim and SAM 3 declare Computer vision and Imagery, and a model added from the Discovery Catalog declares what the package of the node it gets declares. |
 | `dependencies.packages` | | The packages the model's node needs, named as a node package names them ([NODE-CATALOG.md](NODE-CATALOG.md#6-the-manifest)). Adding the model adds them too, and the packages they name in turn, and its node can import the Python modules they ship. A model whose needed package is in neither your account nor the catalog is not added, and the message names that package. |
 
-A template with no `source` opens with the cell Curio writes for a model package's node: the model's ONNX file in an onnxruntime session and a `session.run` skeleton naming the arrays its graph takes, whatever the model's type. A `transformers` model's templates each name their `source`, and a manifest whose template does not is refused. A model package defines at least one template; a package of modules alone, such as Segmentation, defines none.
+A template with no `source` opens with the cell Curio writes for a model package's node: the model's ONNX file in an onnxruntime session and a `session.run` skeleton naming the arrays its graph takes, whatever the model's type. A `transformers` or `torch` model's templates each name their `source`, and a manifest whose template does not is refused. A model package defines at least one template; a package of modules alone, such as Segmentation, defines none.
 
 ---
 
@@ -209,7 +216,7 @@ A template with no `source` opens with the cell Curio writes for a model package
 
 **Shipping a model.** Add its model package to `packages/` and restart; `--packages-root` moves that folder. The Docker image bakes `packages/` in. A model there must be one Curio may redistribute, with the weights' license in the package; weights in git are files directly in `models/`.
 
-**A model whose weights Curio fetches.** Curio downloads them the first time a node runs the model, into the package's folder, or into the folder `--model-weights-dir` names, a folder per revision of them in it, which the server writes and every account reads. `scripts/fetch_model_weights.py <package id>` fetches them there ahead, as [DEPLOYMENT.md](DEPLOYMENT.md#model-weights-a-package-fetches) says.
+**A model whose weights Curio fetches.** Curio downloads them the first time a node runs the model, into the package's folder, or into the folder `--model-weights-dir` names, a folder per revision of them in it, or per set of files a `fetch` names by URL, which the server writes and every account reads. `scripts/fetch_model_weights.py <package id>` fetches them there ahead, as [DEPLOYMENT.md](DEPLOYMENT.md#model-weights-a-package-fetches) says.
 
 ---
 

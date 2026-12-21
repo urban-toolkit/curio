@@ -56,7 +56,7 @@ Pick the path that fits your model:
 | A scikit-learn model, or plain Python | A node package: put the code in its `sources/` and call it from the node's code ([AUTHORING-NODES.md](AUTHORING-NODES.md)). |
 
 A model package names its model's type, any lowercase name such as
-`depth-estimation`. Curio's own packages run four:
+`depth-estimation`. Curio's own packages run five:
 
 | Type | In | Out | Example |
 |---|---|---|---|
@@ -64,6 +64,7 @@ A model package names its model's type, any lowercase name such as
 | `image-to-image` | images or rasters | an image or a raster | Deep Umbra, run by **Accumulated Shadow**; Local Relief, below |
 | `node-regression` | a graph: node features and edges | values for each node | the weather GNN, run by **Weather Routing** |
 | `concept-segmentation` | images or video, and text prompts, its labels | every thing each prompt names | SAM 3, a Transformers checkpoint its package's modules load from `model.path`, run by **Track Objects** on videos and **Segment Images** on images |
+| `sidewalk-extraction` | an aerial photo | the class of each pixel, and the sidewalks, crosswalks and pedestrian network drawn from them | Tile2Net, a PyTorch checkpoint its package's module loads from `model.path`, run by **Extract Sidewalks** |
 
 A segmentation model runs in an **Image Segmentation** node, whose code calls
 the Segmentation package's `segment_images` and needs no code of yours: drop
@@ -275,7 +276,8 @@ The `model` block describes the weights:
   they are described, and their size in bytes. The card and the details show
   them.
 - `fetch`: for weights the package ships without, which whoever runs Curio
-  fetches from Hugging Face ([MODEL-CATALOG.md, The manifest](MODEL-CATALOG.md#6-the-manifest)).
+  fetches from Hugging Face or from a URL for each file
+  ([MODEL-CATALOG.md, The manifest](MODEL-CATALOG.md#6-the-manifest)).
 
 Every field is in [MODEL-CATALOG.md, The manifest](MODEL-CATALOG.md#6-the-manifest)
 and in the [node package schema](schemas/node-package.v4.json).
