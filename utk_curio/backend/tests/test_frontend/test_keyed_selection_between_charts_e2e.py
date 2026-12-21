@@ -23,6 +23,12 @@ that exactly the picked units' readings light up:
   their six readings in the readings plot. 103 and 105 are not consecutive,
   so a brush sent as a range over unit_id would light 104's too.
 
+A selection goes on along a chain of views (issue #1329, case 4): the units
+chart linked to a view of the readings, and that view to a second readings
+chart, with no edge from the units chart to the last and no Data Pool. A
+click on unit 103's bar lights its three readings in the view in the middle
+and in the last chart, a Vega-Lite chart or an Autark plot in the middle.
+
 The Autark tests fail without a WebGPU adapter.
 
 Run::
@@ -64,6 +70,9 @@ UNITS_ID = "keyed-units"
 READINGS_ID = "keyed-readings"
 SENDER_ID = "keyed-sender"
 RECEIVER_ID = "keyed-receiver"
+#: Along a chain: the view linked to the sender, and the chart linked to that view alone.
+MIDDLE_ID = "keyed-middle"
+LAST_ID = "keyed-last"
 
 #: The units in input order, which is the order an Autark plot draws their bars
 #: in: the bars of 103 and 105 sit side by side.
@@ -215,6 +224,29 @@ def _spec(name: str, sender: tuple[str, str], receiver: tuple[str, str]) -> dict
     }}
 
 
+def _chain_spec(name: str, middle: tuple[str, str]) -> dict:
+    """The Vega-Lite units chart linked to the view *middle* of the readings,
+    and that view linked to a Vega-Lite readings chart: no edge joins the
+    units chart to the last, and no Data Pool sits anywhere."""
+    return {"dataflow": {
+        "name": name, "task": "", "timestamp": 1789193389280, "provenance_id": name,
+        "nodes": [
+            _node(UNITS_ID, "curio.builtin/data-loading", 0, 0, UNITS_CODE),
+            _node(READINGS_ID, "curio.builtin/data-loading", 0, 600, READINGS_CODE),
+            _node(SENDER_ID, VEGA, 650, 0, VEGA_UNITS),
+            _node(MIDDLE_ID, middle[0], 650, 600, middle[1]),
+            _node(LAST_ID, VEGA, 1300, 600, VEGA_READINGS),
+        ],
+        "edges": [
+            _edge(UNITS_ID, SENDER_ID),
+            _edge(READINGS_ID, MIDDLE_ID),
+            _edge(READINGS_ID, LAST_ID),
+            _interaction(SENDER_ID, MIDDLE_ID),
+            _interaction(MIDDLE_ID, LAST_ID),
+        ],
+    }}
+
+
 def _open(page, app_frontend, current_server, *, username: str, spec: dict, autark: bool) -> None:
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
@@ -265,15 +297,15 @@ _RED_BARS_JS = """([id, count]) => {
 }"""
 
 
-def _vega_lit(page) -> list[str] | None:
-    """The readings the Vega-Lite readings chart shows red, sorted."""
-    red = page.evaluate(_RED_BARS_JS, [RECEIVER_ID, len(READINGS)])
+def _vega_lit(page, node_id: str = RECEIVER_ID) -> list[str] | None:
+    """The readings the Vega-Lite readings chart *node_id* shows red, sorted."""
+    red = page.evaluate(_RED_BARS_JS, [node_id, len(READINGS)])
     return None if red is None else sorted(r for r, lit in zip(READINGS, red) if lit)
 
 
-def _autark_lit(page) -> list[str] | None:
-    """The readings the Autark readings plot lights, sorted."""
-    return lit_labels(page, f"#autk-grammar-plot-{RECEIVER_ID}")
+def _autark_lit(page, node_id: str = RECEIVER_ID) -> list[str] | None:
+    """The readings the Autark readings plot *node_id* lights, sorted."""
+    return lit_labels(page, f"#autk-grammar-plot-{node_id}")
 
 
 def _wait_for_lit(page, read, expected: list[str], what: str, *, timeout_ms: int = 30000) -> None:
@@ -385,3 +417,45 @@ def test_a_brush_on_a_keyed_autark_plot_lights_the_readings_of_an_autark_plot(
     page.mouse.up()
 
     _wait_for_lit(page, _autark_lit, _readings_of(103, 105), "After a brush across the bars of units 103 and 105")
+
+
+def test_a_vega_lite_point_select_lights_the_readings_of_a_chart_two_links_away(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """Issue #1329, case 4: the selection goes on from the readings chart
+    linked to the units chart to the readings chart linked to it alone."""
+    _assert_positions_name_other_units(103)
+    spec = _chain_spec("Keyed selection along a chain of Vega-Lite charts", (VEGA, VEGA_READINGS))
+    _open(page, app_frontend, current_server, username="keyed_chain_vega", spec=spec, autark=False)
+    for node_id in (MIDDLE_ID, LAST_ID):
+        page.locator(f"#vega{node_id} canvas").first.wait_for(state="attached", timeout=60000)
+    _wait_for_lit(page, lambda p: _vega_lit(p, MIDDLE_ID), [], "Before any click, the chart in the middle")
+    _wait_for_lit(page, lambda p: _vega_lit(p, LAST_ID), [], "Before any click, the last chart")
+
+    _click_unit_bar(page, 103)
+
+    _wait_for_lit(page, lambda p: _vega_lit(p, MIDDLE_ID), _readings_of(103),
+                  "After a click on unit 103's bar, the chart in the middle")
+    _wait_for_lit(page, lambda p: _vega_lit(p, LAST_ID), _readings_of(103),
+                  "After a click on unit 103's bar, the last chart")
+
+
+def test_a_vega_lite_point_select_lights_the_readings_of_a_chart_two_links_away_through_an_autark_plot(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """Issue #1329, case 4: the same chain with an Autark plot of the readings
+    in the middle, which lights them and hands the selection on."""
+    _assert_positions_name_other_units(103)
+    spec = _chain_spec("Keyed selection along a chain through Autark", (AUTARK, AUTARK_READINGS_PLOT))
+    _open(page, app_frontend, current_server, username="keyed_chain_autark", spec=spec, autark=True)
+    _wait_for_autark_plot(page, MIDDLE_ID, len(READINGS))
+    page.locator(f"#vega{LAST_ID} canvas").first.wait_for(state="attached", timeout=60000)
+    _wait_for_lit(page, lambda p: _autark_lit(p, MIDDLE_ID), [], "Before any click, the Autark plot in the middle")
+    _wait_for_lit(page, lambda p: _vega_lit(p, LAST_ID), [], "Before any click, the last chart")
+
+    _click_unit_bar(page, 103)
+
+    _wait_for_lit(page, lambda p: _autark_lit(p, MIDDLE_ID), _readings_of(103),
+                  "After a click on unit 103's bar, the Autark plot in the middle")
+    _wait_for_lit(page, lambda p: _vega_lit(p, LAST_ID), _readings_of(103),
+                  "After a click on unit 103's bar, the last chart")

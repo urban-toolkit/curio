@@ -4,8 +4,9 @@
  * node at one end and into the node at the other. The handle at each end says
  * how much: a node's own handle (`in/out`) sends every view's selects and
  * delivers to the whole node; a view's (`in/out@<id>`) sends that view's
- * selection alone and delivers to that view alone. The module is loaded in each
- * test, so a checkout without it fails each test on its own.
+ * selection alone and delivers to that view alone. A selection goes on along
+ * a chain of nodes that are no Data Pools (`chainedDeliveries`). The module is
+ * loaded in each test, so a checkout without it fails each test on its own.
  */
 import { NodeType, VisInteractionType } from "../../constants";
 
@@ -18,6 +19,9 @@ const routes = () =>
     routeKey: (route: Route) => string;
     deliveriesOver: (sender: string, details: unknown, over: readonly Route[]) => any[];
     sameDelivery: (a: unknown, b: unknown) => boolean;
+    chainedDeliveries: (
+      sender: string, details: unknown, over: Iterable<Route>, isPool: (node: string) => boolean,
+    ) => Map<string, any[]>;
   };
 
 /** An interaction edge as a saved dataflow holds it, a node's own handle at an end with no view. */
@@ -128,5 +132,105 @@ describe("what a route delivers", () => {
     expect(routes().sameDelivery(one, { ...one, toView: "city" })).toBe(false);
     expect(routes().sameDelivery(one, { ...one, nodeId: "other" })).toBe(false);
     expect(routes().sameDelivery(one, { ...one, details: PICK })).toBe(false);
+  });
+});
+
+/**
+ * Issue #1329, case 4: what a node receives over a route goes on over its own
+ * routes, into nodes that are no pools, still the selection of the node it
+ * was made in. Each node gets each delivery once, and the node that selected
+ * never gets its own.
+ */
+describe("a selection goes on along a chain of nodes", () => {
+  /** The routes of the interaction edges *edges*. */
+  const linked = (...edges: unknown[]) => [...routes().interactionRoutes(edges).values()];
+  const noPool = () => false;
+  /** The chart A's click, delivered to a whole node. */
+  const FROM_A = { nodeId: "A", details: PICK, priority: 1 };
+
+  test("over A to B to C, C gets A's selection, as A's", () => {
+    const given = routes().chainedDeliveries("A", PICK, linked(
+      edge("ab", "A", null, "B", null),
+      edge("bc", "B", null, "C", null),
+    ), noPool);
+
+    expect([...given]).toEqual([["B", [FROM_A]], ["C", [FROM_A]]]);
+  });
+
+  test("around a cycle A to B to C to A, B and C get it once each, and A never", () => {
+    const given = routes().chainedDeliveries("A", PICK, linked(
+      edge("ab", "A", null, "B", null),
+      edge("bc", "B", null, "C", null),
+      edge("ca", "C", null, "A", null),
+    ), noPool);
+
+    expect([...given]).toEqual([["B", [FROM_A]], ["C", [FROM_A]]]);
+  });
+
+  test("a pool is never passed through: in A to pool to C, C gets nothing, and in A to B to pool, the pool gets nothing", () => {
+    const isPool = (node: string) => node === "pool";
+
+    expect([...routes().chainedDeliveries("A", PICK, linked(
+      edge("in", "A", null, "pool", null),
+      edge("out", "pool", null, "C", null),
+    ), isPool)]).toEqual([["pool", [FROM_A]]]);
+    expect([...routes().chainedDeliveries("A", PICK, linked(
+      edge("ab", "A", null, "B", null),
+      edge("in", "B", null, "pool", null),
+    ), isPool)]).toEqual([["B", [FROM_A]]]);
+    // A pool sends nothing, to a view or to another pool.
+    expect(routes().chainedDeliveries("pool", PICK, linked(
+      edge("out", "pool", null, "C", null),
+      edge("pools", "pool", null, "other", null),
+    ), (node) => node === "pool" || node === "other").size).toBe(0);
+  });
+
+  // M's own handle links it to Y too, so the edge back from Y would reach
+  // all of M: the selection never goes straight back over the edge it came by.
+  test("into view u of a node of several views, it goes on out of u's handle and the node's own, not out of view v's", () => {
+    const given = routes().chainedDeliveries("A", PICK, linked(
+      edge("in", "A", null, "M", "u"),
+      edge("u", "M", "u", "X", null),
+      edge("own", "M", null, "Y", null),
+      edge("v", "M", "v", "Z", null),
+    ), noPool);
+
+    expect([...given]).toEqual([
+      ["M", [{ ...FROM_A, toView: "u" }]],
+      ["X", [FROM_A]],
+      ["Y", [FROM_A]],
+    ]);
+  });
+
+  test("into the whole node, it goes on out of every handle", () => {
+    const given = routes().chainedDeliveries("A", PICK, linked(
+      edge("in", "A", null, "M", null),
+      edge("u", "M", "u", "X", null),
+      edge("own", "M", null, "Y", null),
+      edge("v", "M", "v", "Z", null),
+    ), noPool);
+
+    expect([...given]).toEqual([["M", [FROM_A]], ["X", [FROM_A]], ["Y", [FROM_A]], ["Z", [FROM_A]]]);
+  });
+
+  test("it goes on with the selects and the view its first route gave, each delivery naming the view its own route reaches", () => {
+    const city = { "autk_selection@city": { ...VIEWS["autk_selection@city"], priority: 1 } };
+    const heights = { "autk_selection@heights": VIEWS["autk_selection@heights"] };
+    const given = routes().chainedDeliveries("views", VIEWS, linked(
+      edge("city", "views", "city", "chart", null),
+      edge("heights", "views", "heights", "chart", null),
+      edge("on", "chart", null, "M", "parks"),
+    ), noPool);
+
+    expect([...given]).toEqual([
+      ["chart", [
+        { nodeId: "views", details: city, priority: 1, fromView: "city" },
+        { nodeId: "views", details: heights, priority: 1, fromView: "heights" },
+      ]],
+      ["M", [
+        { nodeId: "views", details: city, priority: 1, fromView: "city", toView: "parks" },
+        { nodeId: "views", details: heights, priority: 1, fromView: "heights", toView: "parks" },
+      ]],
+    ]);
   });
 });

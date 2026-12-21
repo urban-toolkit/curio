@@ -9,6 +9,10 @@
  * that view alone, which the delivery names (`toView`), so the node lights it
  * there (adapters/node/autkGrammarBehavior). An edge saved before views had
  * dots joins two nodes' own handles, and carries what it always did.
+ *
+ * A selection goes on along a chain of nodes that are no Data Pools
+ * (`chainedDeliveries`): what one node receives over a route goes on over
+ * that node's routes, still the selection of the node it was made in.
  */
 import { interactionHandleView, isInteractionEdge, type EdgeLike } from '../../contracts/interactionEdges';
 import { selectsOfView } from '../../utils/autkSelects';
@@ -85,4 +89,79 @@ export function deliveriesOver(sender: string, details: unknown, routes: readonl
     out.push(delivery);
   }
   return out;
+}
+
+/**
+ * What the node *sender*'s selection *details* gives each node over *routes*,
+ * by receiver, in the order the selection reaches them.
+ *
+ * First one hop, over each route out of *sender*, as `deliveriesOver` gives
+ * it: a pool takes the selection too, and a pool (*isPool*) sends none, to a
+ * pool or to any other node. Then a chain: from each node it reached that is
+ * no pool, the selection goes on over that node's routes into nodes that are
+ * no pools. It goes on as *sender*'s, with the details and `fromView` its
+ * first route gave it, and each delivery names the view its own route goes
+ * to (`toView`). A route out of a node carries it on when the route leaves
+ * the node's own handle, when the delivery reached the whole node, or when
+ * the route leaves the very view the delivery reached: a delivery into one
+ * view of a node of several goes on out of that view's handle and the node's
+ * own, not out of another view's. It never goes straight back over the edge
+ * it came by, nor into *sender*, and a node gets each delivery once, to the
+ * whole node or to each of its views, so a cycle ends.
+ */
+export function chainedDeliveries(
+  sender: string,
+  details: unknown,
+  routes: Iterable<InteractionRoute>,
+  isPool: (node: string) => boolean,
+): Map<string, IInteraction[]> {
+  const given = new Map<string, IInteraction[]>();
+  if (isPool(sender)) return given;
+  const outOf = new Map<string, InteractionRoute[]>();
+  for (const route of routes) {
+    const out = outOf.get(route.from);
+    if (out) out.push(route);
+    else outOf.set(route.from, [route]);
+  }
+  const give = (receiver: string, delivery: IInteraction) => {
+    const held = given.get(receiver);
+    if (!held) given.set(receiver, [delivery]);
+    else if (!held.some((made) => sameDelivery(made, delivery))) held.push(delivery);
+  };
+  // Each step of the chain: a delivery and the route it came by. A route is
+  // taken once with each of the selects the first routes gave, which the
+  // view they came from names.
+  const steps: Array<{ came: InteractionRoute; delivery: IInteraction }> = [];
+  const taken = new Set<string>();
+  const step = (came: InteractionRoute, delivery: IInteraction) => {
+    const key = JSON.stringify([delivery.fromView ?? null, routeKey(came)]);
+    if (taken.has(key)) return;
+    taken.add(key);
+    steps.push({ came, delivery });
+  };
+  for (const route of outOf.get(sender) ?? []) {
+    for (const delivery of deliveriesOver(sender, details, [route])) {
+      give(route.to, delivery);
+      if (route.to !== sender && !isPool(route.to)) step(route, delivery);
+    }
+  }
+  for (let next = 0; next < steps.length; next++) {
+    const { came, delivery } = steps[next];
+    for (const route of outOf.get(came.to) ?? []) {
+      if (route.to === sender || isPool(route.to)) continue;
+      const back = route.to === came.from && route.fromView === came.toView && route.toView === came.fromView;
+      if (back) continue;
+      if (route.fromView !== null && came.toView !== null && route.fromView !== came.toView) continue;
+      const passed: IInteraction = {
+        nodeId: sender,
+        details: delivery.details,
+        priority: 1,
+        ...(delivery.fromView === undefined ? {} : { fromView: delivery.fromView }),
+        ...(route.toView === null ? {} : { toView: route.toView }),
+      };
+      give(route.to, passed);
+      step(route, passed);
+    }
+  }
+  return given;
 }

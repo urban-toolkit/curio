@@ -3,9 +3,9 @@
  * routing (providers/flow/useInteractions.ts).
  *
  * Every view's selection is recorded, whatever its edges, and
- * applyNewInteractions, the one writer of a node's `data.interactions`, sends
- * it along each edge whose both handles are `in/out`: to a Data Pool, or to
- * the view at the other end, one hop. Two other paths reach views with no
+ * applyNewInteractions sends it along each interaction edge: to a Data Pool,
+ * or to the view at the other end, and from that view on along a chain of
+ * views, never through a pool. Two other paths reach views with no
  * interaction edge, by design: a Data Pool echoes the rows a selection flags
  * to every node it feeds on data edges, and a selection tag reads any view.
  *
@@ -367,7 +367,7 @@ afterEach(() => {
   jest.clearAllMocks();
 });
 
-describe('a selection goes along interaction edges, one hop', () => {
+describe('a selection goes along interaction edges', () => {
   test('a selection in view A reaches view B, linked to A by an interaction edge', async () => {
     await renderFlow();
     await addNodes(makeNode('A', VEGA), makeNode('B', VEGA));
@@ -406,7 +406,8 @@ describe('a selection goes along interaction edges, one hop', () => {
     expect(dataOf('D').input).toBe('');
   });
 
-  test("with A linked to B and B linked to C, A's selection reaches B but not C", async () => {
+  // Issue #1329, case 4: on main the selection stopped at B, one hop.
+  test("with A linked to B and B linked to C, A's selection reaches B and goes on to C, as A's", async () => {
     await renderFlow();
     await addNodes(makeNode('A', VEGA), makeNode('B', VEGA), makeNode('C', VEGA));
     await draw('A', 'B', 'interaction');
@@ -415,8 +416,9 @@ describe('a selection goes along interaction edges, one hop', () => {
 
     await select('A', pick([1]));
 
-    expect(picksFrom('B', 'A')).toEqual([1]);
-    expect(heldBy('C')).toEqual([]);
+    expect(heldBy('B')).toEqual([{ nodeId: 'A', details: pick([1]), priority: 1 }]);
+    expect(heldBy('C')).toEqual([{ nodeId: 'A', details: pick([1]), priority: 1 }]);
+    expect(heldBy('A')).toEqual([]);
   });
 });
 
@@ -588,6 +590,58 @@ describe('a selection follows its edges as they change', () => {
     expect(drawn()).toEqual([['rows', 'pool', 'data'], ['pool', 'A', 'data'], ['pool', 'C', 'data']]);
 
     await waitFor(() => expect(flags('C')).toEqual(['0', '0', '0']));
+  });
+});
+
+// Issue #1329, case 4: along a chain of views the selection follows the
+// chain's edges as they change, as it follows one edge's.
+describe('a selection along a chain of views follows its edges as they change', () => {
+  test("deleting the edge from A to B takes A's selection back from C too", async () => {
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('B', VEGA), makeNode('C', VEGA));
+    await draw('A', 'B', 'interaction');
+    await draw('B', 'C', 'interaction');
+    expectDrawn([['A', 'B', 'interaction'], ['B', 'C', 'interaction']]);
+    await select('A', pick([1]));
+    expect(picksFrom('C', 'A')).toEqual([1]);
+
+    const ab = api.edges.find((e) => e.source === 'A')!.id;
+    await act(async () => {
+      canvas.deleteElements({ edges: [{ id: ab }] });
+    });
+    await flush();
+    expect(drawn()).toEqual([['B', 'C', 'interaction']]);
+
+    expect(picksFrom('B', 'A')).toEqual([]);
+    expect(picksFrom('C', 'A')).toEqual([]);
+  });
+
+  test("drawing the edge from B to C after A selected hands C A's selection", async () => {
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('B', VEGA), makeNode('C', VEGA));
+    await draw('A', 'B', 'interaction');
+    await select('A', pick([1]));
+    expect(picksFrom('B', 'A')).toEqual([1]);
+    expect(heldBy('C')).toEqual([]);
+
+    await draw('B', 'C', 'interaction');
+    expectDrawn([['A', 'B', 'interaction'], ['B', 'C', 'interaction']]);
+
+    expect(heldBy('C')).toEqual([{ nodeId: 'A', details: pick([1]), priority: 1 }]);
+    expect(picksFrom('B', 'A')).toEqual([1]);
+  });
+
+  test('guard: a Data Pool between A and C takes A\'s selection and passes none of it on to C', async () => {
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('pool', POOL), makeNode('C', VEGA));
+    await draw('A', 'pool', 'interaction');
+    await draw('pool', 'C', 'interaction');
+    expectDrawn([['A', 'pool', 'interaction'], ['pool', 'C', 'interaction']]);
+
+    await select('A', pick([1]));
+
+    expect(heldBy('pool')).toEqual([{ nodeId: 'A', details: pick([1]), priority: 1 }]);
+    expect(heldBy('C')).toEqual([]);
   });
 });
 
