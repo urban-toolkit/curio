@@ -269,6 +269,41 @@ def test_a_concept_segmentation_model_with_a_fetch_block_reads_and_round_trips()
     assert list(_validator().iter_errors(_manifest())) == []
 
 
+def test_a_torch_model_whose_fetch_names_a_url_for_each_file_reads_and_round_trips():
+    """The URL form: each file's name, URL, size and sha256, and no
+    repository or revision; a listing's block reads back as the manifest's,
+    and the schema takes the manifest. Its folder key under
+    ``--model-weights-dir`` is the SHA-1 of a line per file, in the order of
+    their names, of its name, size and sha256: the same files at other URLs
+    keep it, another digest changes it. A Hugging Face form's key is its
+    revision."""
+    from utk_curio.backend.app.packages.domain.model_block import model_block_dict, parse_model_block
+
+    config = {"path": "config.json", "url": "https://ndownloader.example.org/files/1",
+              "size": len(CONFIG), "sha256": hashlib.sha256(CONFIG).hexdigest()}
+    change = _by_url(URL_FILE, config)
+    block = _parse(_manifest(model=_block(**change))).model
+
+    assert (block.runtime, block.fetch.huggingface, block.fetch.revision, block.fetch.by_url) == (
+        "torch", None, None, True)
+    assert [(item.path, item.url, item.size, item.sha256, item.git_sha1) for item in block.fetch.files] == [
+        ("network.pth", URL_FILE["url"], len(WEIGHTS), URL_FILE["sha256"], None),
+        ("config.json", config["url"], len(CONFIG), config["sha256"], None),
+    ]
+    assert block.size_bytes == len(WEIGHTS) + len(CONFIG)
+    assert model_block_dict(block)["fetch"] == change["fetch"]
+    assert parse_model_block(model_block_dict(block)) == block
+    assert list(_validator().iter_errors(_manifest(model=_block(**change)))) == []
+
+    lines = "".join(f"{item['path']}\t{item['size']}\t{item['sha256']}\n" for item in (config, URL_FILE))
+    assert block.fetch.key == hashlib.sha1(lines.encode("utf-8"), usedforsecurity=False).hexdigest()
+    moved = _by_url({**config, "url": "https://mirror.example.net/config.json"}, URL_FILE)
+    assert _parse(_manifest(model=_block(**moved))).model.fetch.key == block.fetch.key
+    other = _by_url(URL_FILE, {**config, "sha256": "c" * 64})
+    assert _parse(_manifest(model=_block(**other))).model.fetch.key != block.fetch.key
+    assert _parse(_manifest()).model.fetch.key == REVISION
+
+
 def test_the_schema_and_the_parser_read_the_same_model_types():
     """Any lowercase name, concept-segmentation among them: the schema's
     pattern and length are the parser's, and its examples are names both read."""
@@ -282,6 +317,32 @@ def test_the_schema_and_the_parser_read_the_same_model_types():
 
 def _files(*files) -> dict:
     return {"fetch": {**FETCH, "files": list(files)}}
+
+
+#: A file of the URL form of ``fetch``: its name, the URL it downloads from,
+#: its size and its sha256.
+URL_FILE = {
+    "path": "network.pth", "url": "https://ndownloader.example.org/files/67765602",
+    "size": len(WEIGHTS), "sha256": hashlib.sha256(WEIGHTS).hexdigest(),
+}
+
+
+def _by_url(*files, **change) -> dict:
+    """A change to the model block that makes it a torch model whose fetch
+    names a URL for each of *files*, URL_FILE by default, its sizeBytes
+    their sum; *change* changes the block further."""
+    listed = list(files) or [URL_FILE]
+    sizes = [item.get("size") for item in listed]
+    total = sum(size for size in sizes if isinstance(size, int) and not isinstance(size, bool))
+    return {"runtime": "torch", "fetch": {"files": listed}, "sizeBytes": total or 1, **change}
+
+
+def _url(url: str) -> dict:
+    return _by_url({**URL_FILE, "url": url})
+
+
+def _without(key: str) -> dict:
+    return _by_url({name: value for name, value in URL_FILE.items() if name != key})
 
 
 #: (change to the model block, what the parser says, whether the schema
@@ -313,6 +374,53 @@ REFUSED = [
     pytest.param({"entry": "models/a/checkpoint"}, "a folder directly under models/", True, id="a deeper entry"),
     pytest.param({"runtime": "onnx", "entry": "models/m.onnx"}, "runtime is transformers", True,
                  id="an onnx model"),
+    # The URL form: a torch model whose fetch names a URL for each file.
+    pytest.param(_by_url(fetch={**FETCH, "files": [URL_FILE]}), "never both", True, id="both forms"),
+    pytest.param(_by_url(fetch={"revision": REVISION, "files": [URL_FILE]}), "<owner>/<name>", True,
+                 id="a revision with urls"),
+    pytest.param(_url("http://ndownloader.example.org/files/1"), "url is an https URL", True, id="an http url"),
+    pytest.param(_url("https://user@ndownloader.example.org/files/1"), "url is an https URL", True, id="a user"),
+    pytest.param(_url("https://user:pass@ndownloader.example.org/files/1"), "url is an https URL", True,
+                 id="a password"),
+    pytest.param(_url("https://ndownloader.example.org/files/1#part"), "url is an https URL", True,
+                 id="a fragment"),
+    pytest.param(_url("https://ndownloader.example.org/files/1 2"), "url is an https URL", True, id="a space"),
+    pytest.param(_url("https://ndownloader.example.org/files/\x7f"), "url is an https URL", True,
+                 id="a control character"),
+    pytest.param(_url("https://ndownloader.example.org\\@evil.example/x"), "url is an https URL", True,
+                 id="a backslash in a url"),
+    pytest.param(_url("https://ndownloader.example.org/files/1\n"), "url is an https URL", False,
+                 id="a newline at its end"),
+    pytest.param(_url("https://10.0.0.7/files/1"), "url is an https URL", False, id="an address"),
+    pytest.param(_url("https://[::1]/files/1"), "url is an https URL", True, id="an ipv6 address"),
+    pytest.param(_url("https://localhost/files/1"), "url is an https URL", False, id="a host of one label"),
+    pytest.param(_url("https://ndownloader.example.org:99999/x"), "url is an https URL", False, id="no such port"),
+    pytest.param(_url("https://ndownloader.example.org/" + "a" * 2048), "url is an https URL", True,
+                 id="a url too long"),
+    pytest.param(_url("https://ndownloader.ex%61mple.org/x"), "url is an https URL", True,
+                 id="an escape in its host"),
+    pytest.param(_without("size"), "is an object of its path, url, size and sha256", True, id="no size"),
+    pytest.param(_without("sha256"), "is an object of its path, url, size and sha256", True, id="no sha256"),
+    pytest.param(_by_url({**URL_FILE, "gitSha1": "a" * 40}), "never a gitSha1", True, id="a gitSha1 beside it"),
+    pytest.param(_by_url({**_without("sha256")["fetch"]["files"][0], "gitSha1": "a" * 40}), "never a gitSha1", True,
+                 id="a gitSha1 for its sha256"),
+    pytest.param(_by_url({**URL_FILE, "path": "weights/network.pth"}), "one file name", True,
+                 id="a path with a folder"),
+    pytest.param(_by_url({**URL_FILE, "path": ".network.pth"}), "starts with a dot", True, id="a dot file"),
+    pytest.param(_by_url({**URL_FILE, "size": 0}), "size is its number of bytes", True, id="no byte"),
+    pytest.param(_by_url({**URL_FILE, "size": True}), "size is its number of bytes", True, id="a size not a number"),
+    pytest.param(_by_url({**URL_FILE, "size": 2 ** 31 + 1}), "size is its number of bytes", True,
+                 id="a file over 2 GiB"),
+    pytest.param(_by_url({**URL_FILE, "sha256": "a" * 63}), "sha256 is 64", True, id="a short sha256 by its url"),
+    pytest.param(_by_url({**URL_FILE, "path": "a.pth", "size": 3 * 2 ** 29}, {**URL_FILE, "path": "b.pth",
+                                                                               "size": 3 * 2 ** 29}),
+                 "add up to 3221225472 bytes, over the 2147483648 (2 GiB)", False, id="files over 2 GiB in all"),
+    pytest.param(_by_url(sizeBytes=len(WEIGHTS) + 1), f"sizeBytes is {len(WEIGHTS) + 1}, not {len(WEIGHTS)}, the sum",
+                 False, id="a sizeBytes not their sum"),
+    pytest.param(_by_url(URL_FILE, URL_FILE), "lists a path twice", False, id="a file named twice"),
+    pytest.param(_by_url(fetch={"files": []}), "files must list", True, id="no file by url"),
+    pytest.param({"runtime": "torch", "fetch": None}, "a torch model's weights are the files its fetch names", True,
+                 id="a torch model with no fetch"),
 ]
 
 
