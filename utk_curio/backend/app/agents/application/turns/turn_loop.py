@@ -48,7 +48,12 @@ record (``endedBy``, beside the model's replies, ``rounds``):
   for, its own or a delegate's, whole or streamed, ends within seconds
   (``providers.bounded``), the native-tools trial its preparation or a
   delegate's asks among them, which then keeps no answer, so the next turn
-  asks again. Its record names who stopped it (``stoppedBy``).
+  asks again. So does a try it waits for (``dataflow_tries.TryRun``), the
+  builders' check's run of its node among them: the step that runs ends on
+  its own and nothing it makes is kept, and, for the builders' check, the
+  delegate is not asked and the record says so (``stoppedNote``,
+  :meth:`AttachmentTurn._check_run`). Its record names who stopped it
+  (``stoppedBy``).
 - The clock (``policy.TURN_DEADLINE_S``, 15 minutes from the turn's start,
   its delegates' runs counted): the turn ends as at Stop, at its next step
   or within seconds of a call it waits for, with ``turn.ended-at-deadline``.
@@ -115,6 +120,7 @@ from contextlib import ExitStack
 
 from utk_curio.backend.app.agents.application.tool_rounds import _RunConversation
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import builtin
 from utk_curio.backend.app.agents.domain import content
 from utk_curio.backend.app.agents.domain import tool_names
 from utk_curio.backend.app.agents.domain.counts import count_label
@@ -125,6 +131,7 @@ from utk_curio.backend.app.agents.infrastructure.providers import NativeToolsRef
 from utk_curio.backend.app.agents.infrastructure.providers import PicturesRefused
 from utk_curio.backend.app.agents.infrastructure.providers import ToolCall
 from utk_curio.backend.app.agents.repositories import ledger
+from utk_curio.backend.app.agents.application import builders_check as agents_builders_check
 from utk_curio.backend.app.agents.application import dataflow_block as agents_dataflow_block
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
@@ -369,6 +376,9 @@ class AttachmentTurn:
         # (_note_made): one asked again is told its result still holds.
         self.checks: set[str] = set()
         self.delegated: str | None = None
+        # Why nothing of what the turn ran when its Stop or its clock came is
+        # kept, in words its agent reads again (_check_run).
+        self.stopped_note: str | None = None
         # The server refused the latest request as too long for the model's
         # context window, which is asked once more with less (rounds).
         self.context_refused = False
@@ -521,6 +531,11 @@ class AttachmentTurn:
                 changed = yield from self._tool_round(req, result, native_calls)
             yield from self._emit_landed()
             self._note_made(req, key, landed, minted)
+            if self._stopping():
+                # Stop, or the clock, came while the round ran, such as while
+                # the builders' check ran its node: the turn ends here.
+                self._stop_here()
+                break
             if self._unchanged(changed or len(self.landed) > landed):
                 self._end_unchanged()
                 break
@@ -1092,11 +1107,29 @@ class AttachmentTurn:
                 self.user_key, self.project_id, self.loop_ctx, req, self.minted
             )
         if resolution is not None:
-            yield from self._emit("delegate_started", {"capability": req["capability"], "coord": resolution.coord})
+            name = getattr(resolution.manifest, "name", None) if resolution.manifest else None
+            # Whether Curio ships the agent asked: its lines name it with
+            # "the", and an agent of the account's own by its name alone.
+            shipped = builtin.is_shipped(resolution.coord)
+            # The builders' check, decided before anything runs: the node it
+            # is about, and the run of that node it waits for.
+            check = agents_builders_check.decided(
+                self.user_key, self.project_id, self.loop_ctx, req.get("inputs") or {},
+                agents_delegates._delegate_target_node_id(self.loop_ctx, req.get("inputs") or {}),
+            ) if req["capability"] == agents_builders_check.CAPABILITY else None
+            yield from self._emit("delegate_started", {
+                "capability": req["capability"], "coord": resolution.coord, "name": name, "shipped": shipped,
+                **({"checkOf": check.title} if check is not None and check.title else {}),
+            })
+            if check is not None and not (yield from self._check_run(check, name, shipped)):
+                # Stop, or the clock, came first: the delegate is not asked,
+                # and nothing of the run is kept.
+                self.delegated = "stopped"
+                return False
             # The delegate is at work in the room from its run until what it
             # made has landed.
             with ExitStack() as stay:
-                status, text, child, home_att, delegate_summary = self._run_delegate(req, resolution, stay)
+                status, text, child, home_att, delegate_summary = self._run_delegate(req, resolution, stay, check)
             # dev/72: the parent keeps the compact, linkable entry.
             self.minted.append(agents_delegates._delegation_part_for(
                 resolution, req["capability"], status, delegate_summary, home_att,
@@ -1107,7 +1140,7 @@ class AttachmentTurn:
                 "coord": resolution.coord,
                 # dev/72: the live line can link too.
                 "attachmentId": home_att,
-                "name": getattr(resolution.manifest, "name", None) if resolution.manifest else None,
+                "name": name,
                 "status": status,
                 "durationMs": child.get("durationMs"),
                 # What the child ran on, which may not be the parent's.
@@ -1124,11 +1157,35 @@ class AttachmentTurn:
         self._re_prompt(result, native_calls, req, status, text, result_msg=result_msg)
         return self._changed_by(req, status, text)
 
-    def _run_delegate(self, req: dict, resolution, stay=None):
+    def _check_run(self, check, name, shipped):
+        """Run the node the builders' check *check* is about before the
+        delegate *name* reads a word, and say so as it happens: its start,
+        with the time it started, and its end, with how it ended and how
+        long it ran, each naming the delegate and whether Curio ships it
+        (*shipped*). A run that does not happen says nothing. Stop, or the
+        clock, ends the wait at once (``dataflow_tries.TryRun``): the run
+        ends on its own, and the turn's record says that nothing of it is
+        kept (``stoppedNote``). Whether the turn goes on."""
+        if self._stopping():
+            return False
+        if not check.start(self._stopping):
+            return True
+        said = {"capability": agents_builders_check.CAPABILITY, "name": name, "shipped": shipped,
+                "nodeId": check.node_id, "nodeTitle": check.title}
+        yield from self._emit("check_run_started", {**said, "startedAt": check.started_at})
+        stopped = not check.wait(self._stopping)
+        yield from self._emit("check_run_ended", {
+            **said, "outcome": "stopped" if stopped else check.outcome(), "durationMs": check.duration_ms(),
+        })
+        if stopped:
+            self.stopped_note = agent_text.message("builders-check.stopped-while-running", node=check.title)
+        return not stopped
+
+    def _run_delegate(self, req: dict, resolution, stay=None, check=None):
         """Run the resolved delegate and mint what its success PROVES exists
         (dev/73 content, dev/90 draft, dev/114 candidates, dev/95 notes),
-        runtime-minted, never the model's second step. The delegate is at work
-        in the dataflow's room while *stay*, the caller's ``ExitStack``, holds
+        runtime-minted, never the model's second step, the delegate at work in
+        the room while *stay* holds it, the builders' check as *check* decided
         it. Returns (status, text, child, home_att, summary)."""
         loop_ctx = self.loop_ctx
         inputs = req.get("inputs") or {}
@@ -1152,7 +1209,7 @@ class AttachmentTurn:
         )
         enriched = agents_delegates._enriched_delegate_inputs(
             self.user_key, self.project_id, loop_ctx, req["capability"], inputs,
-            catalog_rows=catalog_rows, listing=listing, delegate=getattr(resolution, "manifest", None),
+            catalog_rows=catalog_rows, listing=listing, delegate=getattr(resolution, "manifest", None), check=check,
         )
         status, text, child, home_att = agents_delegates._run_delegate_traced(
             self.user_key,
@@ -1363,11 +1420,14 @@ class AttachmentTurn:
         when this is its first exchange; returns the run's result payload. A
         stopped turn settles as ``stopped``, its record naming who stopped it
         (``stoppedBy``), with what it said and landed until then, and asks
-        the model for no title. A turn its server cut (:meth:`_cut`) says so
-        in its record, its payload and its ``done`` (``cutAtOutputLimit``).
-        The record counts the model's replies (``rounds``) and names what
-        ended the turn (``endedBy``, the module docstring's "What ends a
-        turn")."""
+        the model for no title. A turn its Stop or its clock ended while the
+        builders' check ran its node says why nothing of that run is kept,
+        in its record, its payload and its ``done`` (``stoppedNote``), which
+        later turns read (``sessions.context_messages``). A turn its server
+        cut (:meth:`_cut`) says so in its record, its payload and its
+        ``done`` (``cutAtOutputLimit``). The record counts the model's
+        replies (``rounds``) and names what ended the turn (``endedBy``, the
+        module docstring's "What ends a turn")."""
         # A copy of a call the turn ran, which a model may write mid-reply
         # beside the block that runs, leaves the words.
         reply_text = content.without_copies_of("\n\n".join(self.folded), self.ran_calls)
@@ -1391,6 +1451,8 @@ class AttachmentTurn:
         stopped = {"by": self.stop.by} if self.stopped and self.stop is not None else None
         if stopped is not None:
             execution["stoppedBy"] = stopped["by"]
+        if self.stopped_note:
+            execution["stoppedNote"] = self.stopped_note
         if self.cut:
             execution["cutAtOutputLimit"] = True
         offered = self._name_its_offers(run_parts)
@@ -1440,6 +1502,7 @@ class AttachmentTurn:
             **({"skills": held} if held else {}),
             **({"skillsLoaded": execution["skillsLoaded"]} if execution.get("skillsLoaded") else {}),
             **({"stopped": stopped} if stopped is not None else {}),
+            **({"stoppedNote": self.stopped_note} if self.stopped_note else {}),
             **({"cutAtOutputLimit": True} if self.cut else {}),
             # What the stream sends as change events, for a tab no doc binds.
             **({"changes": list(self.landed)} if self.landed else {}),
@@ -1494,8 +1557,10 @@ class AttachmentTurn:
                 "durationMs": payload["durationMs"],
                 "content": payload["content"],
                 # The skills the reply's line names, as the blocking answer
-                # carries them, who stopped it, and whether its server cut it.
-                **{key: payload[key] for key in ("skills", "skillsLoaded", "stopped", "cutAtOutputLimit")
+                # carries them, who stopped it and why nothing it ran then is
+                # kept, and whether its server cut it.
+                **{key: payload[key]
+                   for key in ("skills", "skillsLoaded", "stopped", "stoppedNote", "cutAtOutputLimit")
                    if key in payload},
             },
         )

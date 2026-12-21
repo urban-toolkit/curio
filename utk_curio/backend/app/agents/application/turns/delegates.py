@@ -1601,7 +1601,7 @@ _NO_LISTING = object()
 
 def _enriched_delegate_inputs(
     user_key: str, project_id: str, loop_ctx: dict, capability: str, inputs: dict,
-    *, catalog_rows: list | None = None, delegate=None, unlisted=None, listing=_NO_LISTING,
+    *, catalog_rows: list | None = None, delegate=None, unlisted=None, listing=_NO_LISTING, check=None,
 ) -> dict:
     """dev/67-6: content-generation delegates get the composed node context
     appended server-side (never overwriting the model's own keys) — the child
@@ -1621,7 +1621,10 @@ def _enriched_delegate_inputs(
     same reading (``grounding.unlisted_for``), against *listing*, the listing
     as the dataflow lists it, when the caller read it with *catalog_rows*
     (``grounding._discovery_listing``, None when it could not be read), so a
-    delegation reads the Data Catalog once."""
+    delegation reads the Data Catalog once. *check*, for the builders'
+    check, is what the turn decided it is handed and whose run it waited for
+    (``builders_check.decided``); without it, the check is decided and its
+    run waited for here (``builders_check.inputs``)."""
     if capability == "research.verify" and "verification" not in inputs:
         # dev/67-4: DEC-046 children are structurally tool-less — the runtime
         # runs the deterministic validators and the child synthesizes over
@@ -1693,6 +1696,8 @@ def _enriched_delegate_inputs(
     if capability == builders_check.CAPABILITY:
         # The builders' check is handed the node's context and how a try of
         # it went just now, run before the check reads a word (builders_check).
+        if check is not None:
+            return check.handed()
         return builders_check.inputs(user_key, project_id, loop_ctx, inputs,
                                      _delegate_target_node_id(loop_ctx, inputs))
     if capability != "node.content.generate" or "nodeContext" in inputs:

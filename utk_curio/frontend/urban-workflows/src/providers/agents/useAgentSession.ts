@@ -109,6 +109,7 @@ interface TurnEnd {
   skills?: AgentRunSkillPins;
   skillsLoaded?: string[];
   stopped?: { by: AgentTurnWriter | null };
+  stoppedNote?: string;
 }
 
 export function useAgentSession(
@@ -331,8 +332,9 @@ export function useAgentSession(
 
   /** The ask's turn ended (`done`): its reply lands with its execution record
    * (memo dev/37), its duration (dev/80), its tool calls (#447), the skills
-   * it held and loaded, its content parts (memo dev/39) and who stopped it,
-   * so the transcript matches the persisted one. */
+   * it held and loaded, its content parts (memo dev/39), who stopped it and
+   * why nothing its builders' check ran is kept, so the transcript matches
+   * the persisted one. */
   const endAsk = useCallback(
     (ask: LiveAsk, end: TurnEnd) => {
       const attachmentId = ask.attachmentId;
@@ -347,6 +349,7 @@ export function useAgentSession(
             ...(end.skills ? { pins: { skills: end.skills } } : {}),
             ...(end.skillsLoaded?.length ? { skillsLoaded: [...end.skillsLoaded] } : {}),
             ...(end.stopped ? { stoppedBy: end.stopped.by ?? null } : {}),
+            ...(end.stoppedNote ? { stoppedNote: end.stoppedNote } : {}),
           }
         : undefined;
       const content = end.content && end.content.length ? end.content : undefined;
@@ -472,6 +475,19 @@ export function useAgentSession(
       if (name === "tool_result") ask.toolCalls.push(toolCallOf(data));
       if (name === "review_required") ask.sawProposal = true;
       if (name === "delegate_requested" || name === "delegate_result") ask.delegated = true;
+      // A builder's check runs its node once: the status names the node and
+      // counts the run's own time, until the run ends.
+      if (name === "check_run_started" || name === "check_run_ended") {
+        const checkRun =
+          name === "check_run_started" && typeof data.nodeTitle === "string" && data.nodeTitle
+            ? { title: data.nodeTitle, startedAt: typeof data.startedAt === "number" ? data.startedAt * 1000 : Date.now() }
+            : null;
+        setRunStatus((prev) => {
+          const cur = prev[attachmentId];
+          if (!cur || cur.phase !== "running") return prev;
+          return { ...prev, [attachmentId]: { ...cur, checkRun } };
+        });
+      }
       const line = toolActivityLine(name, data);
       if (line)
         setToolActivity((prev) => ({

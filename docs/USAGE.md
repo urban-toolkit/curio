@@ -2791,6 +2791,17 @@ input shows no output yet, or the code handed to the check is not the node's
 code on the canvas, nothing runs, and the check judges the code alone and says
 why.
 
+The builder's chat says so as it goes: *Asking the Evaluator to check Grid's
+code …*, then, while the node runs, *Running Grid once for the Evaluator's
+check. Nothing it makes is kept.*, with a status that counts the run's own time
+(*Running Grid for the check… · 0:50*), then how the run ended, such as *Grid
+ran in 58s. The Evaluator checks what it made, then its code …*. **Stop**, or
+the message's 15 minutes, ends the message at once while the node runs or while
+the check reads what it made: nothing the run makes is used or kept, the node's
+code stays as the builder wrote it, and the reply says so. The node's run ends
+on its own, as a node already running does when **Run All** stops a run, and
+until then it counts among the Solves and tries you may run at once.
+
 What each does in chat, the tools it uses, the modes other agents ask it for
 and the skills it reads are in [AGENT-CATALOG.md](AGENT-CATALOG.md#the-agents).
 In an agent's details you add a skill to it or remove one, for your account.
@@ -2876,8 +2887,9 @@ runs waits its turn (*Waiting its turn*), and **Withdraw** takes it back before
 it starts. A message Curio refuses stays in your chat with the reason under
 it, until you or someone else clears the chat. While a message runs and the
 box is empty, **Stop** is in **Send**'s place: it stops the message at its next
-step, within seconds while the model is still writing, keeping what it said and
-changed so far. The agent works on a message until it answers, calling its tools as
+step, within seconds while the model is still writing, and at once while the
+agent waits on nodes it runs on the server, keeping what it said and changed so
+far. The agent works on a message until it answers, calling its tools as
 many times as it needs. A message also ends after 15 minutes, after 4 rounds in
 a row that change nothing, or when the conversation, its older tool results
 left out, still grows past what the model can read at once: what it did until
