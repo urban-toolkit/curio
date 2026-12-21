@@ -1,6 +1,6 @@
 # Discovery Catalog
 
-The Discovery Catalog is where Curio lists the **open data portals**, the **storage**, the **services** and the **models** it can reach: folders on the Curio machine, public S3 buckets, Hugging Face dataset repositories, OpenStreetMap, street-level images from Mapillary and Google Street View, and image segmentation models on Hugging Face. You search a portal and download a dataset, open a storage source and add one of the resources it declares, tell a service where and what and download its answer, or add a model. A dataset lands in your Data Catalog, and a model in your Model Catalog.
+The Discovery Catalog is where Curio lists the **open data portals**, the **storage**, the **services** and the **models** it can reach: folders on the Curio machine, public S3 buckets, Hugging Face dataset repositories, OpenStreetMap, street-level images from Mapillary and Google Street View, aerial photos of Cook County, and image segmentation models on Hugging Face. You search a portal and download a dataset, open a storage source and add one of the resources it declares, tell a service where and what and download its answer, or add a model. A dataset lands in your Data Catalog, and a model in your Model Catalog.
 
 Curio has seven catalogs: the [Node Catalog](NODE-CATALOG.md) holds the nodes you drop on the canvas, the [Data Catalog](DATA-CATALOG.md) the datasets they read, the [Model Catalog](MODEL-CATALOG.md) the models they run, the [Agent Catalog](AGENT-CATALOG.md) the assistants you attach to them, the [Skill Catalog](SKILL-CATALOG.md) the skills those assistants read, the Discovery Catalog the portals, storage, services and models you take datasets and models from, and the [Scenario Catalog](SCENARIO-CATALOG.md) the scenarios saved in your projects.
 
@@ -9,7 +9,7 @@ This guide is in eight parts, plus operator notes:
 - [1. What is the Discovery Catalog?](#1-what-is-the-discovery-catalog): sources, what ships, and where things are stored.
 - [2. Surfaces and workflows](#2-surfaces-and-workflows): the two pages, the action matrix, and walkthroughs.
 - [3. Using a discovered dataset in a dataflow](#3-using-a-discovered-dataset-in-a-dataflow): tables and collections are Data Catalog datasets.
-- [4. Downloading and adding](#4-downloading-and-adding): what a download asks, progress, formats, limits, what is copied and what is referenced, street-level images, and models.
+- [4. Downloading and adding](#4-downloading-and-adding): what a download asks, progress, formats, limits, what is copied and what is referenced, street-level images, aerial photos, and models.
 - [5. API tokens](#5-api-tokens): sources that take a key, how to set yours step by step, and what a card says.
 - [6. The Dataset Finder](#6-the-dataset-finder): letting an agent search the portals for you.
 - [7. Importing, publishing, and sharing](#7-importing-publishing-and-sharing): how sources are added.
@@ -26,7 +26,7 @@ The unit of this catalog is a **source**. A source is not a dataset. There are f
 
 - **A portal**, such as a city's open data site. Its datasets are found live, when you search it, and you download the ones you want.
 - **A storage source**: a folder on the Curio machine, a public S3 bucket, or a Hugging Face dataset repository. Its manifest declares its **resources**, and how the files of each are organized, the way a portal's manifest declares its endpoints. Curio lists what the manifest declares and never guesses a layout.
-- **A service**, such as OpenStreetMap, Mapillary or Google Street View. It has nothing to browse: you say where (an area) and what (one of the resources its manifest declares, such as Buildings or Street-level images), and it answers with one download.
+- **A service**, such as OpenStreetMap, Mapillary, Google Street View or Cook County's aerial photos. It has nothing to browse: you say where (an area) and what (one of the resources its manifest declares, such as Buildings or Street-level images), and it answers with one download.
 - **A model source**, **Hugging Face models**. You search it as you search a portal, and **Add to Model Catalog** puts a model in your [Model Catalog](MODEL-CATALOG.md), for a node to run.
 
 A storage resource is one of two things:
@@ -63,6 +63,7 @@ discovery/
 | Mapillary | Mapillary | Token needed. Street-level photos for a box, each credited to its photographer (CC BY-SA 4.0), and the signs and objects detected in them, as points |
 | Google Street View | Google | Key needed; Google bills its requests to you. Street View images for a box, one per panorama and heading |
 | Overture Maps | Overture Maps | Public. Buildings, building parts, places and road segments for a box, from Overture's latest release |
+| Cook County Aerial Imagery 2025 | Request (an ArcGIS image service) | Public. One color aerial photo of a box in Cook County, Illinois, at the pixel size you choose, from the county's 2025 flight at 0.15 m. It names no license; its details quote the county's terms |
 | Hugging Face models | Hugging Face | Public; a token opens the gated models your account can read. Image segmentation models a node can run |
 
 ### Storage layers
@@ -73,7 +74,7 @@ discovery/
 | **Your token**, for sources that take one | Your account | You, on the **API keys** tab of **API Settings**. |
 | **Downloaded and added datasets** | Your Data Catalog store, `.curio/users/<user-key>/datasets/` | **Download** and **Add to Data Catalog**. A table is an ordinary imported dataset; a collection is its index. |
 | **A collection's files** | Where the source keeps them | Nobody. Curio reads them in place: a folder's on the Curio machine, and a bucket's through the deployment's mount of it, on a deployment that mounts buckets. |
-| **A service's images**, from Mapillary or Google Street View | Your Data Catalog store, with the collection | **Download**. |
+| **A service's images**, from Mapillary, Google Street View or a request source such as Cook County's aerial photos | Your Data Catalog store, with the collection | **Download**. |
 | **A bucket collection's cached files** | Your account's media folder | **Cache files**, up to a limit per file and one per account, for a bucket the deployment does not mount. |
 | **Added models** | Your package store, each model as a model package with its weights and an **Image Segmentation** node | **Add to Model Catalog**. |
 
@@ -138,6 +139,8 @@ On a Curio started with `--deploy`, a dataset a guest downloads or adds from her
 **I want street-level photos of an area.** Set your Mapillary access token ([part 5](#5-api-tokens)), open the Mapillary card's page, and click **Download** on **Street-level images**. Set the **Area**, and if you like **Taken between**, **Images** (all, panoramas only, or no panoramas), **Size** and **Most images**. The photos land as one collection of images, each row with its photographer (`creator`), `captured_at`, `compass_angle`, `is_pano`, `sequence` and position. **Map features** downloads the signs and objects Mapillary detected in a box, as a table of points. [Example 10](examples/10-street-vision-cv-analysis.md) segments a set of these photos.
 
 **I want Google Street View images.** Set your Google Maps API key, with the Street View Static API enabled on it ([part 5](#5-api-tokens)). Open the Google Street View card's page and click **Download** on **Street View images**. Set the **Area**, the **Spacing** of the points Curio asks for a panorama, the **Headings**, **Field of view**, **Pitch** and **Size** of each image, and **Most images**. The images land as one collection, a row per panorama and heading, each with its `pano_id`, `heading`, the month it was `captured`, and its position. Google bills each request to your key.
+
+**I want an aerial photo of a block.** Open the Cook County Aerial Imagery 2025 card's page and click **Download** on **Aerial photo**. Set the **Area** to a box in Cook County and, if you like, the **Pixel size**, 0.3 m unless you change it. The photo lands as a collection of one raster: one GeoTIFF with red, green and blue bands, in UTM zone 16N (EPSG:32616) ([Downloading an aerial photo](#downloading-an-aerial-photo)).
 
 **I want a model a node can run.** Open the **Hugging Face models** card's page and search it, for example for `segformer`. Each row names the model's task, its weights (ONNX or safetensors), its downloads and its license. Click **Add to Model Catalog**; when it is done, the row offers **View model**. On the canvas, open the Model Catalog drawer and drag the model's card onto an **Image Segmentation** node: see [MODEL-CATALOG.md](MODEL-CATALOG.md).
 
@@ -265,6 +268,13 @@ A Direct URL link to a `.parquet` file, and a bucket or Hugging Face row of `par
 - **Both** land as a collection of images whose files are copied to your Data Catalog store. Downloading again with the same answers fetches nothing and keeps the dataset you have. Such a collection does not offer **Cache files**, and a request to cache it is refused with *"`<title>` is already on this machine"*.
 - **An image that cannot be fetched** is skipped, and the download keeps the rest. The message when the download finishes says how many could not be fetched, and so does the dataset's description on its Data Catalog card. When none can be fetched, the download fails.
 
+### Downloading an aerial photo
+
+- **One request, one file.** Curio sends the one request the source's manifest describes ([Request sources](#request-sources)) and keeps the one GeoTIFF the service answers, as a collection of one raster whose file is copied to your Data Catalog store.
+- **Its size.** The image is the box's ground size at the **Pixel size**, in pixels: a box 100 m wide at 0.3 m is about 333 pixels wide. Cook County's image service makes images of up to 15,000 by 4,100 pixels. A larger one is refused before the service is asked, with the largest box the source takes at that pixel size: draw a smaller box or choose a larger pixel size. The box is also at most 100 km².
+- **What is refused.** An answer that is not a GeoTIFF is refused in the service's own words, such as *Cook County Aerial Imagery 2025 did not send a GeoTIFF: Invalid or missing input parameters. The requested image exceeds the size limit.*, and nothing is kept.
+- **The terms.** The dataset's description ends with the source's license as its manifest gives it. Cook County names no license for the photos: the description quotes its announcement of free GIS data and the photos' "as is" disclaimer, and gives the credit line *Cook County GIS 2025 Imagery*.
+
 ### Adding a model
 
 - **What Curio runs.** Semantic segmentation models, as ONNX graphs or as Transformers checkpoints with safetensors weights. A model with only `.bin` weights is refused, since loading those runs code from the model; so is a model of another task, one whose `config.json` names no labels, and one larger than 2 GB. The row says why.
@@ -363,8 +373,8 @@ What you download is yours, like any imported dataset. To offer it to everyone o
 | `compatibility.major` | | Defaults to 1. Together with `id` it forms the folder name. |
 | `description`, `publisher`, `homepage`, `license`, `tags` | | Shown on the card and in the details. |
 | `icon` | | A `.png` file in the source's folder, at most 256 KiB. Without one, the card shows the catalog's source glyph. |
-| `provider.type` | Yes | A portal: `socrata`, `ckan`, `arcgis`, `wfs`, or `direct`. Storage: `folder`, `s3`, or `huggingface`. A service: `autark-osm`, `mapillary`, `google-streetview`, or `overture`. A model source: `huggingface-models`. |
-| `provider.baseUrl` | Yes, except for `direct` and `folder` | The portal's https address, the bucket's endpoint, or `https://huggingface.co`, with no trailing slash. `https://overpass-api.de` for `autark-osm`, where Autark sends its requests; `https://graph.mapillary.com` for `mapillary`; `https://maps.googleapis.com` for `google-streetview`; `https://stac.overturemaps.org`, Overture's catalog, for `overture`. |
+| `provider.type` | Yes | A portal: `socrata`, `ckan`, `arcgis`, `wfs`, or `direct`. Storage: `folder`, `s3`, or `huggingface`. A service: `autark-osm`, `mapillary`, `google-streetview`, `overture`, or `request`, a service whose resources each describe the one request it sends ([Request sources](#request-sources)). A model source: `huggingface-models`. |
+| `provider.baseUrl` | Yes, except for `direct` and `folder` | The portal's https address, the bucket's endpoint, or `https://huggingface.co`, with no trailing slash. `https://overpass-api.de` for `autark-osm`, where Autark sends its requests; `https://graph.mapillary.com` for `mapillary`; `https://maps.googleapis.com` for `google-streetview`; `https://stac.overturemaps.org`, Overture's catalog, for `overture`; for `request`, the service's address, which every request goes to or under. |
 | `provider.root` | For `folder` | The folder, as an absolute path. A source shipped in `discovery/` may give one relative to the repository. |
 | `provider.options` | | Settings for that software: the API path, `landingBase` for a CKAN portal whose pages live on another host, `prefix` for a bucket, `repo` and `revision` for a Hugging Face dataset repository, `imageHosts` for `mapillary` (the hosts its images come from; a domain covers its subdomains), `dataHosts` for `overture` (the hosts its GeoParquet files are read from), and `pipelineTag` and `node` for `huggingface-models`: the Hub task searched, `image-segmentation` by default, and the node a model it adds gets, a template of the Node or Model Catalog as `<packageId>/<templateId>`. That template's code, which must ship as its `source`, becomes the model's node with its `curio_load_model` call naming the model, and the model's package names the packages that template's package names in `dependencies.packages`, so adding the model adds them too. `source.huggingface.models` names DDRNet23-Slim's Image Segmentation, which calls the Segmentation package's `segment_images`. |
 | `auth.mode` | | `public`, `optional-token`, or `required-token`. |
@@ -392,12 +402,12 @@ Each entry of `parameters` is one question the **Download** dialog asks, and the
 
 | Field | What it declares |
 |---|---|
-| `id` | What the answer is called. A source may declare only the ids its provider reads: `area` for `socrata`, `wfs` and `autark-osm`, and `tags` for one `autark-osm` resource at a time, declared on that resource and required; `area`, `captured`, `imageType`, `size` and `maxImages` for `mapillary`; `area`, `spacing`, `headings`, `fov`, `pitch`, `size`, `outdoorOnly` and `maxImages` for `google-streetview`; `area` for `overture`, `direct`, `s3` and `huggingface`, where only a GeoParquet link or a `parquet` table row asks it; none for the others. |
+| `id` | What the answer is called. A source may declare only the ids its provider reads: `area` for `socrata`, `wfs` and `autark-osm`, and `tags` for one `autark-osm` resource at a time, declared on that resource and required; `area`, `captured`, `imageType`, `size` and `maxImages` for `mapillary`; `area`, `spacing`, `headings`, `fov`, `pitch`, `size`, `outdoorOnly` and `maxImages` for `google-streetview`; `area` for `overture`, `direct`, `s3` and `huggingface`, where only a GeoParquet link or a `parquet` table row asks it; for `request`, the ids its resource's request reads ([Request sources](#request-sources)); none for the others. |
 | `type` | `area`, `dateRange`, `choice` (one, or several with `multiple`), `number`, `integer`, `boolean`, `text` (with a `pattern`), `url` (https), or `tags` (1 to 16 OpenStreetMap tags, each `key=value` or `key=*`, in any order). |
 | `label`, `description` | What the dialog says. |
 | `required` | Whether the download needs an answer. |
 | `default`, `min`, `max`, `step`, `unit`, `options` | A number's range and a choice's options. |
-| `accepts` | For an `area`: `box`, `names`, or both. `socrata`, `wfs`, `mapillary`, `google-streetview`, `overture`, `direct`, `s3` and `huggingface` take a box; `autark-osm` takes both. |
+| `accepts` | For an `area`: `box`, `names`, or both. `socrata`, `wfs`, `mapillary`, `google-streetview`, `overture`, `request`, `direct`, `s3` and `huggingface` take a box; `autark-osm` takes both. |
 | `maxAreaKm2` | For an `area`: the largest box, in km². |
 | `suggestions` | For `tags`: OpenStreetMap keys the field offers as you type, such as `amenity` or `shop`. |
 
@@ -405,7 +415,7 @@ A Socrata dataset takes an area when it has a point, location, line or polygon c
 
 ### Resources
 
-A service's `resources` say what it can be asked for: each has an `id`, a `name` and `description`, and a `kind`. A `table` resource has `format` `geojson`, or `parquet` for `overture`; an `images` resource lands as a collection. For `autark-osm`, each has one of: `options.layers`, the Autark layers it loads (`buildings`, `roads`, `parks`, `water`, `surface`); `options.tags`, the tags whose features it loads, each `key=value` or `key=*`; or a required `tags` parameter, the tags a person enters. For `mapillary`, `options.endpoint` is `images` for an `images` resource and `map_features` for a table. For `overture`, `options.theme` and `options.type` name the feature type as Overture's catalog does (`buildings` and `building`, `transportation` and `segment`), `options.subtype` keeps one subtype of it, and `options.layer` is the Autark layer an Autark map draws it as. A service resource has no `path`. A model source declares no resources: its models are found by searching it.
+A service's `resources` say what it can be asked for: each has an `id`, a `name` and `description`, and a `kind`. A `table` resource has `format` `geojson`, or `parquet` for `overture`; an `images` resource lands as a collection. For `autark-osm`, each has one of: `options.layers`, the Autark layers it loads (`buildings`, `roads`, `parks`, `water`, `surface`); `options.tags`, the tags whose features it loads, each `key=value` or `key=*`; or a required `tags` parameter, the tags a person enters. For `mapillary`, `options.endpoint` is `images` for an `images` resource and `map_features` for a table. For `overture`, `options.theme` and `options.type` name the feature type as Overture's catalog does (`buildings` and `building`, `transportation` and `segment`), `options.subtype` keeps one subtype of it, and `options.layer` is the Autark layer an Autark map draws it as. For `request`, each is a `rasters` resource with a `request` and no `options` ([Request sources](#request-sources)). A service resource has no `path`. A model source declares no resources: its models are found by searching it.
 
 A storage source's `resources` say how its files are organized. `provider` says where they are.
 
@@ -492,6 +502,50 @@ A bucket or a Hugging Face dataset repository is declared the same way, with the
 Curio reads public S3 buckets, and Hugging Face dataset repositories, with your token for one that needs it. It does not sign S3 requests, reach buckets on a private network, or read images stored inside Parquet files.
 
 [`discovery/ICONS.md`](../discovery/ICONS.md) records where each shipped icon came from. Replacing or removing one is a PNG and a manifest line.
+
+### Request sources
+
+A `request` source is a service that answers one request with one file. Each of its resources is a `rasters` resource with a `request`: where the request goes, its query, and what the answer must be. A **Download** of it sends the request once, under the source's `limits.requestsPerMinute`, and the file lands as a collection of one raster. Cook County's aerial photos (abridged):
+
+```jsonc
+{
+  "id": "source.cookcounty.aerial-imagery-2025", "name": "Cook County Aerial Imagery 2025",
+  "provider": { "type": "request",
+                "baseUrl": "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer" },
+  "auth": { "mode": "public" },
+  "limits": { "requestsPerMinute": 10 },
+  "resources": [ {
+    "id": "orthophotos", "name": "Aerial photo", "kind": "rasters",
+    "request": {
+      "path": "exportImage",
+      "query": { "bbox": "{area.west},{area.south},{area.east},{area.north}", "bboxSR": "4326",
+                 "imageSR": "32616", "size": "{width},{height}", "bandIds": "0,1,2",
+                 "format": "tiff", "compression": "LZ77", "f": "image" },
+      "returns": "geotiff",
+      "largestImage": [15000, 4100]
+    },
+    "parameters": [
+      { "id": "area", "type": "area", "label": "Area", "required": true, "accepts": ["box"],
+        "maxAreaKm2": 100 },
+      { "id": "pixelSize", "type": "number", "label": "Pixel size", "unit": "m", "default": 0.3,
+        "min": 0.15, "max": 10, "step": 0.05 }
+    ]
+  } ]
+}
+```
+
+For a box in the Loop at 0.3 m, it asks `.../ImageServer/exportImage?bbox=-87.6305%2C41.8835%2C-87.6295%2C41.8843&bboxSR=4326&imageSR=32616&size=277%2C296&bandIds=0%2C1%2C2&format=tiff&compression=LZ77&f=image`.
+
+| Field | What it declares |
+|---|---|
+| `path` | Where the request goes, under `baseUrl`: names of letters, digits and `._~-` joined by `/`, none starting with a dot. Without it, the request goes to `baseUrl` itself. |
+| `query` | The query's names and values, sent in this order, each percent-encoded. A value may be empty, and may hold placeholders: `{area.west}`, `{area.south}`, `{area.east}` and `{area.north}`, the area's box in degrees (EPSG:4326); `{width}` and `{height}`, the box's ground size in pixels at the `pixelSize` parameter's metres a pixel; and `{<id>}`, the answer to another parameter of the resource, a number in plain decimals, a yes or no as `true` or `false`, and several choices joined by commas. |
+| `returns` | What the answer must be: `geotiff`. Curio reads it from the answer's first bytes, whatever its Content-Type says, and refuses any other answer in the service's words: a JSON error's message, or an error page's text. |
+| `largestImage` | `[width, height]`: the largest image the service makes, in pixels. Required with `{width}` or `{height}`, and only then. A box whose image would be larger is refused before the service is asked. |
+
+The manifest is refused when a placeholder has no parameter to fill it, a parameter fills no placeholder, a parameter a placeholder reads is neither required nor given a default, or `{width}` or `{height}` is used without an `area` parameter and a `pixelSize` parameter in metres (`"unit": "m"`) whose `min` is above 0. Ask the service for a coordinate system with an EPSG code, as `imageSR` 32616 (UTM zone 16N) does here: an Autark map places only a raster whose coordinate system has one.
+
+A WMS takes the same form with a GetMap query: `{ "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": "<layer>", "STYLES": "", "CRS": "CRS:84", "BBOX": "{area.west},{area.south},{area.east},{area.north}", "WIDTH": "{width}", "HEIGHT": "{height}", "FORMAT": "image/tiff" }`.
 
 ### JSON Lines tables
 
