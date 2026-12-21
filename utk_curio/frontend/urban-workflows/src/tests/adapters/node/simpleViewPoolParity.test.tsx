@@ -58,8 +58,9 @@ const layer = (name: string, features: unknown[]) => ({
   dataType: "dict",
   data: { name, type: name, geojson: { type: "FeatureCollection", features } },
 });
+// Names of at most 15 characters, which a table shows whole (`shortenString` cuts a longer one).
 const PARKS = [{ type: "Feature", geometry: { type: "Point", coordinates: [-87.62, 41.88] }, properties: { name: "Grant Park" } }];
-const ROADS = [{ type: "Feature", geometry: { type: "Point", coordinates: [-87.61, 41.89] }, properties: { name: "Lake Shore Drive" } }];
+const ROADS = [{ type: "Feature", geometry: { type: "Point", coordinates: [-87.61, 41.89] }, properties: { name: "Lake Shore Dr" } }];
 
 /** What `/get` answers for each artifact (sandbox/util/parsers.py `parseOutput`). */
 const READ: Record<string, any> = {
@@ -196,7 +197,7 @@ describe("Simple View shows its inputs as a Data Pool does", () => {
 
   test("an Autark node's tables, a tab per table, the one with no rows left out", async () => {
     const { view } = await sameTabs({ path: "art-tables", dataType: "list" }, ["parks", "roads"], [{ name: "Grant Park" }]);
-    expect(tableIn(view)).toEqual([{ name: "Lake Shore Drive" }]);
+    expect(tableIn(view)).toEqual([{ name: "Lake Shore Dr" }]);
   });
 
   test("a raster held by its reference: a raster, read by neither", async () => {
