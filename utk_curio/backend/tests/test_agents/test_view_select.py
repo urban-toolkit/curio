@@ -690,6 +690,25 @@ def test_with_a_tab_of_the_askers_open_no_line_says_the_tags_stay(client, flow, 
     assert _message("view-select.tags-stay", name="Alice") not in card["lines"]
 
 
+def test_a_tab_of_the_askers_that_only_watches_writes_no_tags_so_the_line_says_they_stay(client, flow, script):
+    """Only a tab that edits the dataflow writes a view's tags: a tab of
+    bob's account that only watches it, as each of his tabs does once alice
+    takes his editing away, writes none, so the card still says his
+    selection tags stay as they are."""
+    from utk_curio.backend.app.collaboration import room_state
+
+    _saved(flow)
+    room_state.add_user(room_state.room_for(flow.pid), "bobs-tab",
+                        {"user_id": flow.bob.id, "participant_id": "p-bob", "role": "watcher"})
+    try:
+        card = _card(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "chart", "where": {"column": "height_m",
+                                                                                        "op": ">=", "value": 250}}))
+    finally:
+        room_state.remove_user(room_state.room_for(flow.pid), "bobs-tab")
+
+    assert card["lines"][-1] == _message("view-select.tags-stay", name="Bob"), card["lines"]
+
+
 @pytest.mark.parametrize("params, message_id, named", [
     ({"nodeId": "chart"}, "view-select.one-way", {}),
     ({"nodeId": "chart", "values": [1], "clear": True}, "view-select.one-way", {}),
