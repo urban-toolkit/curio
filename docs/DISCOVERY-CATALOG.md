@@ -271,7 +271,7 @@ A Direct URL link to a `.parquet` file, and a bucket or Hugging Face row of `par
 ### Downloading an aerial photo
 
 - **One request, one file.** Curio sends the one request the source's manifest describes ([Request sources](#request-sources)) and keeps the one GeoTIFF the service answers, as a collection of one raster whose file is copied to your Data Catalog store.
-- **Its size.** The image is the box's ground size at the **Pixel size**, in pixels: a box 100 m wide at 0.3 m is about 333 pixels wide. Cook County's image service makes images of up to 15,000 by 4,100 pixels. A larger one is refused before the service is asked, with the largest box the source takes at that pixel size: draw a smaller box or choose a larger pixel size. The box is also at most 100 km².
+- **Its size.** The image is the box's ground size at the **Pixel size**, in pixels: a box 100 m wide at 0.3 m is about 333 pixels wide. Cook County's image service makes images of up to 15,000 by 4,100 pixels. A larger one is refused before the service is asked, with the largest box the source takes at that pixel size: draw a smaller box or choose a larger pixel size. The box is also at most 100 km². An Autark map loads a photo of at most 8,192 pixels a side and 4,096 by 4,096 pixels in all: at 0.3 m, a box of at most about 2.46 km west to east and 1.5 km².
 - **What is refused.** An answer that is not a GeoTIFF is refused in the service's own words, such as *Cook County Aerial Imagery 2025 did not send a GeoTIFF: Invalid or missing input parameters. The requested image exceeds the size limit.* A TIFF with no coordinate system is refused too. Nothing is kept.
 - **The terms.** The dataset's description ends with the source's license as its manifest gives it. Cook County names no license for the photos: the description quotes its announcement of free GIS data and the photos' "as is" disclaimer, and gives the credit line *Cook County GIS 2025 Imagery*.
 
@@ -545,7 +545,7 @@ For a box in the Loop at 0.3 m, it asks `.../ImageServer/exportImage?bbox=-87.63
 
 The manifest is refused when a placeholder has no parameter to fill it, a parameter fills no placeholder, a parameter a placeholder reads is neither required nor given a default, or `{width}` or `{height}` is used without an `area` parameter and a `pixelSize` parameter in metres (`"unit": "m"`) whose `min` is above 0. Ask the service for a coordinate system with an EPSG code, as `imageSR` 32616 (UTM zone 16N) does here: an Autark map places only a raster whose coordinate system has one.
 
-A WMS takes the same form with a GetMap query: `{ "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": "<layer>", "STYLES": "", "CRS": "CRS:84", "BBOX": "{area.west},{area.south},{area.east},{area.north}", "WIDTH": "{width}", "HEIGHT": "{height}", "FORMAT": "image/tiff" }`.
+A WMS takes the same form with a GetMap query, its `FORMAT` one the server answers with a GeoTIFF (an ArcGIS WMS answers `image/tiff` with one): `{ "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": "<layer>", "STYLES": "", "CRS": "CRS:84", "BBOX": "{area.west},{area.south},{area.east},{area.north}", "WIDTH": "{width}", "HEIGHT": "{height}", "FORMAT": "image/tiff" }`.
 
 ### JSON Lines tables
 

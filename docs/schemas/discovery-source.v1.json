@@ -1274,7 +1274,7 @@
         "returns"
       ],
       "additionalProperties": false,
-      "description": "A 'request' source's resource: the request it sends, to the source's baseUrl joined with path, and the one file the service answers it with, which lands in the Data Catalog as a collection of one raster. A query value may hold placeholders, each filled with an answer: {area.west}, {area.south}, {area.east} and {area.north}, the area's box in degrees (EPSG:4326); {width} and {height}, the box's ground size in pixels at the pixelSize parameter's metres a pixel; and {<id>}, the answer to any other parameter of the resource. Each placeholder is filled by a parameter, each parameter fills one, and each parameter a placeholder reads is required or has a default.",
+      "description": "A 'request' source's resource: the request it sends, to the source's baseUrl joined with path, and the one file the service answers it with, which lands in the Data Catalog as a collection of one raster. A query value may hold placeholders, each filled with an answer: {area.west}, {area.south}, {area.east} and {area.north}, the area's box in degrees (EPSG:4326); {width} and {height}, the box's ground size in pixels at the pixelSize parameter's metres a pixel; and {<id>}, the answer to any other parameter of the resource. Each placeholder is filled by a parameter, each parameter fills one, and each parameter a placeholder reads is required or has a default. {width} and {height} need the area parameter and a number parameter pixelSize in metres (unit m) whose min is above 0, a {<id>} reads only a parameter of one value (number, integer, boolean, choice, text or url), and no parameter is named width or height.",
       "properties": {
         "path": {
           "type": "string",
