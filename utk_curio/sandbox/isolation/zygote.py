@@ -52,7 +52,8 @@ peak where the kernel can say it. A zygote started with
 ``--cgroup-memory-mb`` keeps its places under ``nodes/<its pid>/`` and says on
 its stdout, before it is ready, whether it could make them.
 
-This process enforces ``wall_timeout`` itself, because it is the child's parent:
+This process enforces ``wall_timeout`` itself, and ends a run that was stopped
+(a caller that hangs up, below), because it is the child's parent:
 while the child is unreaped its pid cannot be recycled, so a kill is guaranteed
 to hit the right process. For the same reason it kills a child's process group
 once the child has exited, before it reaps it, so nothing a node started
@@ -67,10 +68,20 @@ It learns that a child has exited from a pidfd of the child, which its select
 watches beside the connections: the select returns as the child exits, and the
 child is reaped and reported then (``Zygote._watch``). Without a pidfd the loop
 finds the child at its next poll, every ``_REAP_POLL_SECONDS``, as it found
-every child before; deadlines are checked on that poll too.
+every child before; deadlines are checked on that poll too, and so is whether
+each child's caller is still there.
 
-A caller can hang up before its answer comes: ``ZygoteClient`` gives up on the
-pid after ``connect_timeout``. The answer that fails then closes that one
+A caller that hangs up ends its run. A caller sends nothing after its request,
+so one whose stream ends has hung up, and its child is killed with everything
+it started, as at the deadline (``Zygote._enforce_deadlines``). That is how a
+run is stopped (``ZygoteClient.run``): the sandbox shuts its writing side and
+goes on reading, so the run's report still reaches it, once the child is reaped
+and nothing is left in its place. A caller that is gone altogether, one that
+gave up or whose process ended, ends its run the same way, and its report goes
+nowhere.
+
+A caller can hang up before its answer comes, too: ``ZygoteClient`` gives up on
+the pid after ``connect_timeout``. The answer that fails then closes that one
 connection, and the loop serves the others; a child whose caller never learned
 its pid is stopped, since nothing will read its result.
 """
@@ -358,21 +369,30 @@ class Zygote:
                     self._unwatch(state)
 
     def _enforce_deadlines(self):
-        """Kill any child that has outlived its wall-clock allowance.
+        """Kill any child that has outlived its wall-clock allowance, and any
+        whose caller has hung up (:func:`_hung_up`), which is how a run is
+        stopped (``ZygoteClient.run``).
 
         Done here rather than in the sandbox because this process is the child's
         parent: it has not reaped the child, so the pid is still reserved and
         cannot have been recycled. A kill from anywhere else races pid reuse.
+
+        Either way the child is then reaped and reported as every child is
+        (``_reap_children``). One whose caller hung up did not time out, and
+        its report does not say it did.
         """
         import time as _time
 
         now = _time.monotonic()
         for pid, state in list(self._pending.items()):
+            if state.get("killed"):
+                continue
             deadline = state.get("deadline")
-            if deadline is None or now < deadline or state.get("killed"):
+            if deadline is not None and now >= deadline:
+                state["timed_out"] = True
+            elif not _hung_up(state["connection"]):
                 continue
             state["killed"] = True
-            state["timed_out"] = True
             _kill_group(pid)
             _kill_place(state)
 
@@ -381,6 +401,10 @@ class Zygote:
             connection, _address = self._listener.accept()
         except OSError:
             return
+        # Blocking, and never to be given a timeout: with one, Python waits
+        # that long for a byte whatever flags a recv has, and the look at each
+        # running child's caller (_hung_up) would hold this loop, and with it
+        # every other run, for as long.
         connection.setblocking(True)
         import selectors
 
@@ -639,7 +663,8 @@ class Zygote:
         closed once the child is reaped.
 
         Every process a node starts ends when the node does, whichever way it
-        ended: it returned, it raised, or its deadline killed it. So a child's
+        ended: it returned, it raised, it was stopped, or its deadline killed
+        it. So a child's
         process group is killed before the child is reaped. ``WNOWAIT`` finds
         an exited child without reaping it, and until the reap after the kill
         its pid, which is its group's id, can go to no other process, so the
@@ -802,6 +827,24 @@ def _reply(connection, payload):
     return True
 
 
+def _hung_up(connection):
+    """Whether the caller of a running child has hung up.
+
+    One look, which waits for nothing and takes nothing from the stream. A
+    caller sends nothing after its request, so only "nothing there yet" says
+    it is still there: the end of its stream, a byte and any other error all
+    say it hung up. The connection has no timeout, which would make this wait
+    (``Zygote._accept``).
+    """
+    try:
+        connection.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+    except BlockingIOError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def _kill_group(pid):
     """SIGKILL the child *pid* and anything it spawned.
 
@@ -811,9 +854,10 @@ def _kill_group(pid):
     window between ``fork`` and the child reaching ``setsid``, where no
     process group with that id exists yet.
 
-    Called at the child's deadline, when its caller hung up before its pid,
-    and once it has exited, before it is reaped (``_reap_children``). The
-    child is unreaped each time, so its pid can be no other process's.
+    Called at the child's deadline, when its caller hangs up, before its pid
+    or after, and once it has exited, before it is reaped
+    (``_reap_children``). The child is unreaped each time, so its pid can be
+    no other process's.
     """
     for killer, target in ((os.killpg, pid), (os.kill, pid)):
         try:
