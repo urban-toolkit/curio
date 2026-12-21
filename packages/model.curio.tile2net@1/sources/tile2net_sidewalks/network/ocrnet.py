@@ -29,14 +29,15 @@ POSSIBILITY OF SUCH DAMAGE.
 """
 from torch import nn
 
-from tile2net.tileseg.network.mynn import initialize_weights, Upsample, scale_as
-from tile2net.tileseg.network.mynn import ResizeX
-from tile2net.tileseg.network.utils import get_trunk
-from tile2net.tileseg.network.utils import BNReLU, get_aspp
-from tile2net.tileseg.network.utils import make_attn_head
-from tile2net.tileseg.network.ocr_utils import SpatialGather_Module, SpatialOCR_Module
-from tile2net.tileseg.config import cfg
-from tile2net.tileseg.utils.misc import fmt_scale
+from .mynn import initialize_weights, Upsample, scale_as
+from .mynn import ResizeX
+from .utils import get_trunk
+from .utils import BNReLU, get_aspp
+from .utils import make_attn_head
+from .ocr_utils import SpatialGather_Module, SpatialOCR_Module
+from .config import cfg, fmt_scale
+
+__all__ = []
 
 
 class OCR_block(nn.Module):

@@ -5,7 +5,9 @@ initialization
 # import re
 import torch
 import torch.nn as nn
-from tile2net.tileseg.config import cfg
+from .config import cfg
+
+__all__ = []
 
 align_corners = cfg.MODEL.ALIGN_CORNERS
 

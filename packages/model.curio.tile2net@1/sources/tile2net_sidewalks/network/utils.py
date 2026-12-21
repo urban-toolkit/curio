@@ -28,15 +28,18 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 """
 from collections import OrderedDict
+import logging
 
 import torch
 import torch.nn.functional as F
 from torch import nn
-from tile2net.tileseg.network.mynn import Norm2d, Upsample
-import tile2net.tileseg.network.hrnetv2 as hrnetv2
-from tile2net.logger import  logger
-from tile2net.logger import logger
-from tile2net.tileseg.config import cfg
+from .mynn import Norm2d, Upsample
+from . import hrnetv2
+from .config import cfg
+
+__all__ = []
+
+logger = logging.getLogger(__name__)
 
 
 def get_trunk(trunk_name, output_stride=8):

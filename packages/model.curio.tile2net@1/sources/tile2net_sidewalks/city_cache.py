@@ -27,7 +27,7 @@ def _check_baseline(baseline):
     recipe = baseline["recipe"]
     encoded = json.dumps(recipe, sort_keys=True, allow_nan=False)
     if (sha256(encoded.encode()).hexdigest() != baseline["run_id"]
-            or recipe["inference"]["onnx_sha256"] != MODEL_SHA256
+            or recipe["inference"]["weights_sha256"] != MODEL_SHA256
             or recipe["topology"]["tile2net_commit"] != TOPOLOGY_COMMIT):
         raise ValueError("The prepared baseline does not match the recorded Tile2Net recipe.")
     return encoded

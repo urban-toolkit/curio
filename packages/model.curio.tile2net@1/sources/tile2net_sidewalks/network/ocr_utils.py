@@ -10,8 +10,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from tile2net.tileseg.config import cfg
-from tile2net.tileseg.network.utils import BNReLU, get_aspp
+from .config import cfg
+from .utils import BNReLU, get_aspp
+
+__all__ = []
 
 
 class SpatialGather_Module(nn.Module):

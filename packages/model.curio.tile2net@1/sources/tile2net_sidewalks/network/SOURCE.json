@@ -1,0 +1,23 @@
+{
+  "upstream": "https://github.com/VIDA-NYU/tile2net",
+  "commit": "c737a4e8c8b907ee3c80739673c67140ce95483d",
+  "archive_sha256": "b819c51ab9dad23d62a4e70fb99542ac8b2790a430f2e5ed05e7ec0e901c1266",
+  "license": "BSD-3-Clause (LICENSE.tile2net, LICENSE.tileseg) and MIT (LICENSE.hrnet)",
+  "files": {
+    "src/tile2net/tileseg/network/ocrnet.py": "980f56113bd8044bb3757923abc2d5e0b38727984b4971e605c1235f441a2a2b",
+    "src/tile2net/tileseg/network/hrnetv2.py": "0ca8eddb0f49924acf9768e831920a5fc4068ac70d5e042bc491a71a92a6cd33",
+    "src/tile2net/tileseg/network/mynn.py": "6803c9c80035b9c854d9721402992861e065de913d57a9bc9a65df854cd63235",
+    "src/tile2net/tileseg/network/utils.py": "fad26cf0b1d45351e4a563a71ae25656a2d220695f180e127f0f27950b1d90f8",
+    "src/tile2net/tileseg/network/ocr_utils.py": "f395f49308c8aa8fae9f07caecac13637c990b44c49fed9058ed3a05560eadd5",
+    "src/tile2net/tileseg/config.py": "a3e65b761a31b36694d6d037ac024b7393d227701ad39fb457ba543213048879",
+    "src/tile2net/tileseg/utils/misc.py": "50fd4782cee7e9ae194eab3c0f900965deb3c208a836dbafc933b2de62e3773b",
+    "src/tile2net/tileseg/LICENSE": "dca33b7f4879f6215134d79223d0018c6cd9c9fb2779c813761fe9292b8e7550",
+    "LICENSE": "1b8e744ff480e0530a389df11276461a49855a56d3aa64895e67d1606e1f4756"
+  },
+  "adaptations": [
+    "ocrnet.py, hrnetv2.py, mynn.py, utils.py and ocr_utils.py as upstream has them, but for their imports, which are relative, Python's logging in place of Tile2Net's logger, and an empty __all__ in each, so a node's header lists none of their functions.",
+    "hrnetv2.py's init_weights loads no backbone file: the trained checkpoint, satellite_2021.pth, holds every weight of the network, which loads into it with strict=True. The package's module is the only code that loads a file with torch, after checking its size and SHA-256, with weights_only=True.",
+    "config.py holds, under upstream's names, the values the network reads once assert_and_infer_cfg has run for Tile2Net's inference with ocrnet.HRNet_Mscale and its four classes, written anew from src/tile2net/tileseg/config.py, which imports the rest of Tile2Net; and fmt_scale, copied from src/tile2net/tileseg/utils/misc.py.",
+    "LICENSE.hrnet is the MIT license of HRNet/HRNet-Semantic-Segmentation (branch HRNet-OCR), which the headers of hrnetv2.py and ocr_utils.py name."
+  ]
+}

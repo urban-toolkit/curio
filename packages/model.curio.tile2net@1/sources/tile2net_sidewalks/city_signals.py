@@ -1,15 +1,16 @@
-"""Local image descriptors and one mask–line consistency check per z19 tile."""
+"""Local image descriptors and one check per z19 tile that its sidewalk mask and lines agree."""
 
 import math
 from pathlib import Path
 import random
-import sys
 
 import geopandas as gpd
 import numpy as np
 from rasterio.windows import Window
 from scipy.ndimage import distance_transform_edt, label
 import shapely
+
+__all__ = []
 
 TILE = 256
 SIGNAL = "Over 20% of the focal sidewalk mask lies more than 2 m from a sidewalk line"
@@ -29,36 +30,31 @@ DESCRIPTORS = {
 }
 
 
-def verify(image, classes, confidence, folder):
-    """Reject unrelated orthophotos, incompatible grids and shifted overlays."""
-    # Share the reference model's exact source fingerprint.
-    src = Path(__file__).resolve().parents[2] / "bring-your-own-model/tile2net/sources"
-    sys.path.insert(0, str(src))
-    try:
-        from curio_tile2net_reference.segmentation import _rgb_bands, _source_provenance
-        from curio_tile2net_reference import city_cache
-    finally:
-        sys.path.pop(0)
-    baseline = city_cache.verify(folder)
-    recipe = baseline["recipe"]
+def verify(image, classes, confidence, recipe):
+    """Reject unrelated orthophotos, incompatible grids and shifted overlays.
+
+    *image* is the orthophoto Extract Sidewalks read, *classes* and
+    *confidence* the rasters it wrote, and *recipe* its provenance's recipe.
+    """
+    # Share the extraction's exact source fingerprint.
+    from .segmentation import _rgb_bands, _source_provenance
+
     grid = recipe["grid"]
     x, y, right, bottom = grid["tile_bounds"]
     step = math.pi * 6378137 / 2**26
     expected = (step, 0, (x - 2**18) * TILE * step, 0, -step, (2**18 - y) * TILE * step)
     if (
-        image.crs != "EPSG:3857"
-        or image.shape != ((bottom - y) * TILE, (right - x) * TILE)
-        or grid["zoom"] != 19
+        grid["zoom"] != 19
         or grid["tile_pixels"] != TILE
         or classes.shape != confidence.shape
         or classes.nodata != 255
         or confidence.nodata != 0
-        or classes.width < image.width
-        or classes.height < image.height
+        or classes.width < (right - x) * TILE
+        or classes.height < (bottom - y) * TILE
         or any(
-            r.crs != image.crs
+            r.crs != "EPSG:3857"
             or not np.allclose(r.transform[:6], expected, rtol=0, atol=1e-6)
-            for r in (image, classes, confidence)
+            for r in (classes, confidence)
         )
         or recipe["inference"]["classes"]
         != ["sidewalk", "road", "crosswalk", "background"]
@@ -66,9 +62,9 @@ def verify(image, classes, confidence, folder):
         != recipe["imagery"]["sha256"]
     ):
         raise ValueError(
-            "Check the local aerial, class and confidence rasters against this baseline."
+            "Check the aerial, class and confidence rasters against this extraction."
         )
-    return baseline
+    return recipe
 
 
 def arms(strip, scale):
@@ -190,8 +186,11 @@ def inventory(classes, confidence, coverage, bounds, seed):
 
 
 def signal_index(path):
-    """Keep the street crossing links out of sidewalk-line support."""
-    network = gpd.read_parquet(path).to_crs(3857)
+    """Keep the street crossing links out of sidewalk-line support.
+
+    *path* is the network's lines, or a GeoParquet file of them.
+    """
+    network = (gpd.read_parquet(path) if isinstance(path, (str, Path)) else path).to_crs(3857)
     return shapely.STRtree(
         network.geometry[network.f_type.isin(("sidewalk", "sidewalk_connection"))]
     )

@@ -10,7 +10,7 @@ from __future__ import absolute_import
 from __future__ import division
 from __future__ import print_function
 
-import os
+import logging
 import numpy as np
 
 import torch
@@ -18,10 +18,12 @@ import torch.nn as nn
 import torch._utils
 import torch.nn.functional as F
 
-from tile2net.tileseg.network.mynn import Norm2d
-from tile2net.logger import logger
-from tile2net.logger import logger
-from tile2net.tileseg.config import cfg
+from .mynn import Norm2d
+from .config import cfg
+
+__all__ = []
+
+logger = logging.getLogger(__name__)
 
 
 BN_MOMENTUM = 0.1
@@ -451,10 +453,9 @@ class HighResolutionNet(nn.Module):
 
     # def init_weights(self, pretrained=cfg.MODEL.HRNET_CHECKPOINT):
     def init_weights(self, pretrained=None):
-        # @Maryam-h86 hrnet_checkpoint is None under CFG and not modified until Namespace is initiated
-        # which occurs later than the importation of this file
-        if pretrained is None:
-            pretrained = cfg.MODEL.HRNET_CHECKPOINT
+        # Curio: the ImageNet backbone file is not loaded here. The trained
+        # checkpoint holds every weight of the network, and the package's
+        # module loads it, after checking its digest, with weights_only=True.
 
         # logger.debug('=> init weights from normal distribution')
         logger.info('init weights from normal distribution')
@@ -467,23 +468,6 @@ class HighResolutionNet(nn.Module):
             elif isinstance(m, cfg.MODEL.BNFUNC):
                 nn.init.constant_(m.weight, 1)
                 nn.init.constant_(m.bias, 0)
-        if os.path.isfile(pretrained):
-            pretrained_dict = torch.load(pretrained,
-                                         map_location={'cuda:0': 'cpu'})
-            # logger.debug('=> loading pretrained model {}'.format(pretrained))
-            logger.info('loading pretrained model {}'.format(pretrained))
-            model_dict = self.state_dict()
-            pretrained_dict = {k.replace('last_layer',
-                                         'aux_head').replace('model.', ''): v
-                               for k, v in pretrained_dict.items()}
-            #print(set(model_dict) - set(pretrained_dict))
-            #print(set(pretrained_dict) - set(model_dict))
-            pretrained_dict = {k: v for k, v in pretrained_dict.items()
-                               if k in model_dict.keys()}
-            model_dict.update(pretrained_dict)
-            self.load_state_dict(model_dict)
-        elif pretrained:
-            raise RuntimeError('No such file {}'.format(pretrained))
 
 
 def get_seg_model():

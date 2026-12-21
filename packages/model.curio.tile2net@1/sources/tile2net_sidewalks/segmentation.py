@@ -1,4 +1,4 @@
-"""Run the pinned Tile2Net segmentation export on georeferenced RGB imagery."""
+"""Run Tile2Net's segmentation network, with its pinned weights, on georeferenced RGB imagery."""
 
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
@@ -6,6 +6,7 @@ import json
 from itertools import batched, product
 import math
 from pathlib import Path
+import re
 
 import geopandas as gpd
 import numpy as np
@@ -21,8 +22,13 @@ from shapely.geometry import box
 __all__ = []
 
 TILE2NET_COMMIT = "c737a4e8c8b907ee3c80739673c67140ce95483d"
-MODEL_SHA256 = "b7e5763174bc3b96b252d62ec460bae5914d2db23e892dc48e705e294f2c809a"
-MODEL_BYTES = 289081352
+#: Tile2Net's trained checkpoint, as its authors publish it on figshare and
+#: the package's manifest fetches it: every weight of the network.
+MODEL_FILE = "satellite_2021.pth"
+MODEL_SHA256 = "745f8c099e98f112a152aedba493f61fb6d80c1761e5866f936eb5f361c7ab4d"
+MODEL_BYTES = 578433769
+#: The oldest torch whose weights-only load takes a global by another name.
+MIN_TORCH = (2, 6)
 CLASSES = ("sidewalk", "road", "crosswalk", "background")
 CLASS_NODATA = 255
 CONFIDENCE_NODATA = 0
@@ -51,29 +57,94 @@ class _Segmentation:
 
 def _verified_model(model_path):
     path = Path(model_path)
+    if path.is_dir():
+        path = path / MODEL_FILE
     if not path.is_file() or path.stat().st_size != MODEL_BYTES:
-        raise ValueError("Install the pinned Tile2Net ONNX model before running this node.")
+        raise ValueError(f"Install the pinned Tile2Net weights ({MODEL_FILE}) before running this node: "
+                         "Curio downloads them the first time the node runs.")
     with path.open("rb") as stream:
         if file_digest(stream, "sha256").hexdigest() != MODEL_SHA256:
-            raise ValueError("The installed Tile2Net ONNX model does not match the pinned checksum.")
+            raise ValueError("The installed Tile2Net weights do not match the pinned checksum.")
     return path
 
 
-def _cpu_session(model_path):
-    import onnxruntime as ort
+def _float32_number(dtype, data):
+    """A float32 number the checkpoint keeps beside its weights, its score, from its four bytes.
 
-    path = _verified_model(model_path)
-    ort.disable_telemetry_events()
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = 4
-    options.inter_op_num_threads = 1
-    session = ort.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
-    expected_input = [("rgb", [1, 3, CONTEXT_PIXELS, CONTEXT_PIXELS], "tensor(float)")]
-    expected_output = [("logits", [1, len(CLASSES), CONTEXT_PIXELS, CONTEXT_PIXELS], "tensor(float)")]
-    if ([(item.name, item.shape, item.type) for item in session.get_inputs()] != expected_input
-            or [(item.name, item.shape, item.type) for item in session.get_outputs()] != expected_output):
-        raise ValueError("The installed Tile2Net ONNX model has an unexpected input or output shape.")
-    return session
+    numpy's pickles build such a number with ``numpy.core.multiarray.scalar``,
+    which builds a value of any kind; the checkpoint's load is handed this
+    function under that name instead, and it builds nothing else.
+    """
+    if (not isinstance(dtype, np.dtype) or dtype != np.dtype("float32")
+            or not isinstance(data, bytes) or len(data) != dtype.itemsize):
+        raise ValueError("The Tile2Net checkpoint holds a value other than a float32 number beside its weights.")
+    return np.frombuffer(data, dtype=np.float32)[0]
+
+
+def _checkpoint_globals():
+    """What the checkpoint's weights-only load may name besides tensors: its
+    score's dtype and the function its number is read with, under the name
+    numpy 1 pickles it by and the one numpy 2 does. Nothing it names is run
+    but :func:`_float32_number`."""
+    return [
+        (_float32_number, "numpy.core.multiarray.scalar"),
+        (_float32_number, "numpy._core.multiarray.scalar"),
+        np.dtype,
+        np.dtypes.Float32DType,
+    ]
+
+
+def _torch_version(text):
+    numbers = re.match(r"(\d+)\.(\d+)", text)
+    return (int(numbers[1]), int(numbers[2])) if numbers else (0, 0)
+
+
+class _Session:
+    """Tile2Net's network with the pinned weights, run as an ONNX session is:
+    ``run(["logits"], {"rgb": RGB / 255})``. It runs on CUDA when the machine
+    has it, else on the CPU, in float32 either way."""
+
+    def __init__(self, path):
+        import torch
+
+        from .network.config import cfg
+        from .network.ocrnet import HRNet_Mscale
+
+        if _torch_version(torch.__version__) < MIN_TORCH or not hasattr(torch.serialization, "safe_globals"):
+            raise ValueError(f"Tile2Net loads its weights with torch {MIN_TORCH[0]}.{MIN_TORCH[1]} or later; "
+                             f"this Curio has torch {torch.__version__}.")
+        try:
+            with torch.serialization.safe_globals(_checkpoint_globals()):
+                snapshot = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+            state = {key.removeprefix("module."): value for key, value in snapshot["state_dict"].items()}
+        except Exception as refused:
+            raise ValueError("The Tile2Net checkpoint holds something other than the network's weights "
+                             "and its float32 score, so it was not loaded.") from refused
+        network = HRNet_Mscale(num_classes=len(CLASSES), criterion=None)
+        network.load_state_dict(state, strict=True)
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self._torch = torch
+        self._network = network.to(self.device).eval()
+        self._mean = torch.tensor(cfg.DATASET.MEAN, dtype=torch.float32, device=self.device).view(1, 3, 1, 1)
+        self._std = torch.tensor(cfg.DATASET.STD, dtype=torch.float32, device=self.device).view(1, 3, 1, 1)
+
+    def run(self, outputs, inputs):
+        """``[logits]``: the network's score of each class for each pixel of
+        ``inputs["rgb"]``, one 1,024-pixel window of RGB / 255 in float32,
+        normalized by ImageNet's mean and deviation as Tile2Net reads it."""
+        rgb = inputs["rgb"]
+        if (outputs != ["logits"] or rgb.dtype != np.float32
+                or rgb.shape != (1, 3, CONTEXT_PIXELS, CONTEXT_PIXELS)):
+            raise ValueError("Tile2Net reads one 1,024-pixel RGB window at a time, as float32 values from 0 to 1.")
+        torch = self._torch
+        with torch.inference_mode():
+            images = (torch.from_numpy(rgb).to(self.device) - self._mean) / self._std
+            logits = self._network({"images": images})["pred"]
+        return [logits.float().cpu().numpy()]
+
+
+def _session(model_path):
+    return _Session(_verified_model(model_path))
 
 
 def _rgb_bands(src):
@@ -95,7 +166,8 @@ def _rgb_bands(src):
     return bands
 
 
-def _tile_plan(src, *, city=False):
+def _tile_plan(src, *, city=False, max_contexts=None):
+    limit = MAX_CONTEXTS if max_contexts is None else max_contexts
     try:
         west, south, east, north = transform_bounds(src.crs, GRID_CRS, *src.bounds, densify_pts=21)
     except RasterioError as error:
@@ -119,9 +191,10 @@ def _tile_plan(src, *, city=False):
     contexts = math.ceil((x1 - x0) / STITCH_STEP) * math.ceil((y1 - y0) / STITCH_STEP)
     if city and contexts > MAX_CITY_BATCHES * MAX_CONTEXTS:
         raise ValueError(f"The city workflow supports up to {MAX_CITY_BATCHES} batches of {MAX_CONTEXTS} windows.")
-    if not city and contexts > MAX_CONTEXTS:
+    if not city and contexts > limit:
         raise ValueError(f"The selected area needs {contexts:,} Tile2Net inference windows. "
-                         f"Load an orthophoto covering up to {MAX_CONTEXTS} windows for this run.")
+                         f"Load an orthophoto covering up to {limit} windows for this run, "
+                         "or raise Maximum windows per run.")
     return x0, y0, x1, y1
 
 
@@ -229,15 +302,16 @@ def _source_provenance(src, bands):
     return metadata
 
 
-def segment(orthophoto, model_path, output_file, *, city=False, checkpoints=None):
+def segment(orthophoto, model_path, output_file, *, city=False, checkpoints=None, max_windows=None):
     """Write stitched Tile2Net class and confidence rasters and return their tile index.
 
     Accepts an open 8-bit RGB GeoTIFF from Curio's Data Loading node and the
-    pinned ONNX model supplied by Curio's Model Catalog or as a local file.
-    Requests output paths through the provided Curio output-file function.
+    pinned weights supplied by Curio's Model Catalog (``model.path``, their
+    folder) or as a local file. Requests output paths through the provided
+    Curio output-file function.
     """
     bands = _rgb_bands(orthophoto)
-    x0, y0, x1, y1 = _tile_plan(orthophoto, city=city)
+    x0, y0, x1, y1 = _tile_plan(orthophoto, city=city, max_contexts=max_windows)
     padded_x1 = x0 + math.ceil((x1 - x0) / STITCH_STEP) * STITCH_STEP
     padded_y1 = y0 + math.ceil((y1 - y0) / STITCH_STEP) * STITCH_STEP
     transform = from_origin(
@@ -277,7 +351,7 @@ def segment(orthophoto, model_path, output_file, *, city=False, checkpoints=None
 
                 if valid.any():
                     if session is None:
-                        session = _cpu_session(getattr(model_path, "path", model_path))
+                        session = _session(getattr(model_path, "path", model_path))
                     if checkpoints is None:
                         classes, confidence = _predict(session, rgb, valid)
                     else:
@@ -321,8 +395,10 @@ def segment(orthophoto, model_path, output_file, *, city=False, checkpoints=None
     provenance = {
         "imagery": imagery,
         "inference": {
-            "tile2net_commit": TILE2NET_COMMIT, "onnx_sha256": MODEL_SHA256,
-            "provider": "CPUExecutionProvider", "input": "RGB / 255, float32 NCHW",
+            "tile2net_commit": TILE2NET_COMMIT, "weights": MODEL_FILE, "weights_sha256": MODEL_SHA256,
+            "runtime": "torch", "device": getattr(session, "device", None),
+            "input": "RGB / 255 normalized by ImageNet's mean and deviation, float32 NCHW",
+            "scales": "1.0, with the network's own 0.5 scale joined by its attention",
             "classes": list(CLASSES), "class_nodata": CLASS_NODATA,
             "confidence": "floor(255 * maximum class softmax probability)", "confidence_nodata": CONFIDENCE_NODATA,
             "resampling": "bilinear with source coverage alpha",

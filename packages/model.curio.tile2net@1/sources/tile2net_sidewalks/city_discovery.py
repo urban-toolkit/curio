@@ -1,6 +1,5 @@
-"""Screen a private city baseline, freeze exploratory rules, then project every tile."""
+"""Screen a city's Tile2Net extraction, freeze exploratory rules, then project every tile."""
 
-import argparse
 from collections import Counter
 import json
 from pathlib import Path
@@ -8,17 +7,12 @@ import random
 import re
 
 import geopandas as gpd
-import rasterio
 
-if __package__:
-    from . import city_signals as signals
-    from .protocol.sidewalk_stats import attempt_boundary
-    from .screen import balanced, digest, mine
-else:
-    import city_signals as signals
-    from protocol.sidewalk_stats import attempt_boundary
-    from screen import balanced, digest, mine
+from . import city_signals as signals
+from .screen import balanced, digest, mine
+from .sidewalk_stats import attempt_boundary
 
+__all__ = []
 
 BANDS = ("easy", "medium", "hard")
 EXPLORATION = 108
@@ -296,24 +290,44 @@ def project(run_id, packet, snapshot, rows, checks, measure):
     return report, table, plan
 
 
-def run(photo, extraction, out, excluded, seed=709):
-    """Write discovery and all-tile results before preparing the six audit crops."""
-    if out.resolve().is_relative_to(Path(__file__).resolve().parents[3]):
-        raise ValueError("Keep the private study directory outside the checkout.")
-    if out.exists():
-        raise FileExistsError(out)
-    with (
-        rasterio.open(photo) as image,
-        rasterio.open(extraction / "tile2net-classes.tif") as classes,
-        rasterio.open(extraction / "tile2net-confidence.tif") as confidence,
-    ):
-        baseline = signals.verify(image, classes, confidence, extraction)
-        run_id, recipe = baseline["run_id"], baseline["recipe"]
-        bounds = recipe["grid"]["tile_bounds"]
-        coverage = gpd.read_parquet(extraction / "coverage.parquet")
-        rows = signals.inventory(classes, confidence, coverage, bounds, seed)
-        plan, checks, explore, stream = partition(rows, bounds[:2], excluded, seed)
-        lines = signals.signal_index(extraction / "pedestrian_network_map.parquet")
+def screen_tiles(orthophoto, extraction, *, seed=709, excluded=()):
+    """Screen every map tile of a Tile2Net extraction for places where its
+    sidewalk mask and its lines disagree, and name the looks those tiles share.
+
+    *orthophoto* is the RGB GeoTIFF Extract Sidewalks read, and *extraction*
+    the dict it returned. Each tile is measured at one seeded point on its
+    sidewalk mask: what the photo shows around it (green, dark, light, mixed or
+    gray pixels, the road or a crosswalk near it, a bend or a fork) and whether
+    more than a fifth of that strip lies over 2 m from a sidewalk line. Looks
+    that come with that disagreement more often than without it, in at least
+    three tiles, become candidates. *excluded* are tiles, ``"x_y"`` at zoom
+    19, kept out of the screen with their neighbors, and *seed* fixes every
+    draw. It needs seven full 3 by 3 blocks of tiles at least.
+
+    Returns a dict: ``tiles``, one row per tile with sidewalk pixels (``tile_id``,
+    ``case_id``, ``sidewalk_pixels``, ``uncertain_pixels``, ``unresolved`` 1
+    or 0 with its ``reason``, ``strip_pixels``, ``unsupported_pixels``,
+    ``flagged`` and one column per candidate, named by its title: 1 when the
+    tile shows its look, 0 when not, -1 when the tile could not be measured),
+    its tile's square in EPSG:3395; ``candidates``, one row per candidate;
+    and ``screen``, the run's status.
+    """
+    from rasterio.enums import Resampling
+    from rasterio.vrt import WarpedVRT
+
+    provenance = extraction["provenance"].iloc[0]
+    run_id, recipe = str(provenance["run_id"]), json.loads(provenance["recipe"])
+    classes, confidence = extraction["classes"], extraction["confidence"]
+    signals.verify(orthophoto, classes, confidence, recipe)
+    bounds = recipe["grid"]["tile_bounds"]
+    rows = signals.inventory(classes, confidence, extraction["coverage"], bounds, seed)
+    plan, checks, explore, stream = partition(rows, bounds[:2], list(excluded), seed)
+    lines = signals.signal_index(extraction["pedestrian_network_map"])
+    # The photo is read on the extraction's grid, pixel for pixel with its classes.
+    with WarpedVRT(
+        orthophoto, crs=classes.crs, transform=classes.transform,
+        width=classes.width, height=classes.height, resampling=Resampling.bilinear,
+    ) as image:
         cache = {}
 
         def measure(row):
@@ -335,51 +349,88 @@ def run(photo, extraction, out, excluded, seed=709):
             detector="local-mask-line-v1",
             code=digest(
                 [
-                    (Path(__file__).parent / file).read_text()
+                    (Path(__file__).parent / file).read_text(encoding="utf-8")
                     for file in (
                         "city_discovery.py",
                         "city_signals.py",
                         "screen.py",
-                        "protocol/sidewalk_stats.py",
+                        "sidewalk_stats.py",
                     )
                 ]
             ),
         )
         packet = f"city-{run_id[:12]}-{digest(snapshot)[:12]}"
-        report, table, checks_plan = project(
+        report, table, _plan = project(
             run_id, packet, snapshot, rows.values(), checks, measure
         )
-        out.mkdir(mode=0o700, parents=True)
-        for name, value in (
-            ("screen-snapshot", snapshot),
-            ("agent-report", report),
-            ("tile-classification", table),
-            ("plan", checks_plan),
-        ):
-            with (out / (name + ".json")).open("x") as dest:
-                json.dump(value, dest, allow_nan=False, ensure_ascii=False, indent=2)
-                dest.write("\n")
-        print(report["status"])
-        print(
-            len(table["tiles"]),
-            "covered tiles,",
-            len(report["candidates"]),
-            "provisional candidates",
-        )
-        print("Unresolved", table["unresolved"])
+    return _outputs(report, table, extraction["coverage"])
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ("image", "extraction", "output"):
-        parser.add_argument(arg, type=Path)
-    parser.add_argument("--exclude", type=Path)
-    parser.add_argument("--seed", type=int, default=709)
-    args = parser.parse_args()
-    run(
-        args.image,
-        args.extraction,
-        args.output,
-        json.loads(args.exclude.read_text()) if args.exclude else [],
-        args.seed,
+#: The tile table's own columns, which a candidate's title never takes.
+_TILE_COLUMNS = (
+    "tile_id", "case_id", "sidewalk_pixels", "uncertain_pixels", "unresolved", "reason",
+    "strip_pixels", "unsupported_pixels", "flagged", "geometry",
+)
+
+
+def _outputs(report, table, coverage):
+    """The screen's tables: a tile's row for each tile, a row for each candidate."""
+    import pandas as pd
+
+    titles = {}
+    for candidate in report["candidates"]:
+        title = candidate["title"]
+        for suffix in range(2, len(report["candidates"]) + len(_TILE_COLUMNS) + 2):
+            if title not in _TILE_COLUMNS and title not in titles.values():
+                break
+            title = f"{candidate['title']} ({suffix})"
+        titles[candidate["id"]] = title
+    squares = dict(zip(coverage["tile_id"], coverage.geometry))
+    rows = []
+    for tile in table["tiles"]:
+        tile_id = "19/" + tile["tileId"].replace("_", "/")
+        unresolved = not tile["assessable"]
+        rows.append({
+            "tile_id": tile_id,
+            "case_id": tile["caseId"],
+            "sidewalk_pixels": tile["sidewalkPixels"],
+            "uncertain_pixels": tile["uncertainPixels"],
+            "unresolved": int(unresolved),
+            "reason": tile["unresolved"],
+            "strip_pixels": tile["stripPixels"],
+            "unsupported_pixels": tile["unsupportedPixels"],
+            "flagged": int(bool(tile["flaggedCandidateIds"])),
+            **{title: -1 if unresolved else int(key in tile["candidateIds"]) for key, title in titles.items()},
+            "geometry": squares[tile_id],
+        })
+    tiles = gpd.GeoDataFrame(
+        rows, columns=[*_TILE_COLUMNS[:-1], *titles.values(), "geometry"], geometry="geometry", crs=coverage.crs,
+    ).to_crs("EPSG:3395")
+    candidates = pd.DataFrame(
+        [
+            {
+                "candidate_id": candidate["id"],
+                "title": titles[candidate["id"]],
+                "condition": candidate["condition"],
+                "discrepancy": candidate["discrepancy"],
+                "blocks": candidate["blocks"],
+                "tiles": len(candidate["caseIds"]),
+                "with_signal": candidate["comparison"]["with"],
+                "without_signal": candidate["comparison"]["without"],
+                "pairs": candidate["comparison"]["pairs"],
+            }
+            for candidate in report["candidates"]
+        ],
+        columns=[
+            "candidate_id", "title", "condition", "discrepancy", "blocks", "tiles",
+            "with_signal", "without_signal", "pairs",
+        ],
     )
+    screen = pd.DataFrame([{
+        "run_id": report["runId"],
+        "snapshot": report["snapshot"],
+        "status": report["status"],
+        "audit_ids": ", ".join(report["auditIds"]),
+        "unresolved": json.dumps(table["unresolved"], sort_keys=True),
+    }])
+    return {"tiles": tiles, "candidates": candidates, "screen": screen}

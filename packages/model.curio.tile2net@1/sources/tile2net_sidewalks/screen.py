@@ -7,10 +7,10 @@ without looking at signals. The screen has no authority to confirm a type.
 from collections import defaultdict
 from hashlib import sha256
 from itertools import combinations
-from pathlib import Path
-import argparse
 import json
 import random
+
+__all__ = []
 
 
 def digest(value):
@@ -218,33 +218,3 @@ def screen(data, measurements, *, seed, audit, explore, min_blocks=3):
         "status": status,
         "snapshot": frozen,
     }, snapshot
-
-
-if __name__ == "__main__":
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("packet", type=Path)
-    p.add_argument("observations", type=Path)
-    for key in ["seed", "audit", "explore"]:
-        p.add_argument("--" + key, required=True, type=int)
-    p.add_argument("--min-blocks", default=3, type=int)
-    args = p.parse_args()
-    metrics = args.packet / "morphology-metrics.json"
-    if not metrics.exists():
-        metrics = args.packet / "baseline-metrics.json"
-    report, snapshot = screen(
-        json.loads(args.observations.read_text()),
-        json.loads(metrics.read_text()),
-        seed=args.seed,
-        audit=args.audit,
-        explore=args.explore,
-        min_blocks=args.min_blocks,
-    )
-    output = args.packet / "agent-report.json"
-    if output.exists():
-        p.error("Use a fresh packet directory to preserve the earlier report.")
-    for name, record in [
-        ("screen-snapshot.json", snapshot),
-        ("agent-report.json", report),
-    ]:
-        with (args.packet / name).open("x") as dest:
-            dest.write(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
