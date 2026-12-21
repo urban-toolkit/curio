@@ -674,7 +674,7 @@ export default function LayerWorkbench({
               feature={pickedOne}
               idColumn={layerKey}
               refusal={shapeRefusal}
-              shapeMode={shapeMode}
+              shapeMode={shape}
               onShapeMode={setShapeMode}
               partFor={partFor}
               onAddPart={() => {
