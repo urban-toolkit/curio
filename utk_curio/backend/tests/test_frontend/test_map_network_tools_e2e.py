@@ -136,8 +136,9 @@ SPLIT_AT = _at(3, 2)
 #: 109's north end is outside it.
 BOX_FROM, BOX_TO = _at(7.6, 4.7), _at(10.4, 2.5)
 IN_THE_BOX = [105, 106, 107, 108, 109]
-#: How near a point a tool takes one, in degrees: a pixel of this map is
-#: about 0.00002 of them.
+#: How near two points are to be one, in degrees: a pixel of this map is
+#: about 0.00002 of them, so an end left where it was clicked, 5 px off a
+#: corner, is far from it.
 NEAR = 1e-7
 
 LOAD_CODE = (
@@ -277,8 +278,10 @@ def test_split_cuts_the_picked_line_where_it_is_clicked_and_both_parts_keep_its_
     edit = node_locator(page, EDIT)
     overlay = _overlay(page, MAP)
     _open(page, EDIT, "edit")
+    expect(overlay).to_have_attribute("data-edit-mode", "select")
     frame_nodes(page, [EDIT, MAP])
     dismiss_toasts(page)
+    wait_for_node_still(page, MAP)
     page.mouse.click(*_shown_at(page, SPLIT_AT, "line 101"))
     edit.get_by_test_id("interaction-selection").wait_for(state="visible", timeout=10000)
     _wait_for_selection(page, MAP, EDIT, {101}, "a click on line 101", key=KEY)
@@ -368,6 +371,7 @@ def test_a_line_added_with_snap_ends_to_corners_ends_on_the_corners_near_its_end
     with canvas_painted_at_shown_zoom(page):
         frame_nodes(page, [EDIT, MAP])
         dismiss_toasts(page)
+        wait_for_node_still(page, MAP)
         first = _shown_at(page, MIDDLE_101, "a point 5 px off line 101's middle corner", by=(4, -3))
         last = _shown_at(page, MEETING, "a point 5 px off the corner where three lines meet", by=(4, 3))
         page.mouse.click(*first)
@@ -477,9 +481,9 @@ def test_remove_in_a_box_picks_every_line_with_a_corner_in_a_box_dragged_with_sh
     with canvas_painted_at_shown_zoom(page):
         frame_nodes(page, [EDIT, MAP])
         dismiss_toasts(page)
+        before = wait_for_node_still(page, MAP)
         start = _shown_at(page, BOX_FROM, "the box's north west corner")
         end = _shown_at(page, BOX_TO, "the box's south east corner")
-        before = wait_for_node_still(page, MAP)
         page.mouse.move(*start)
         page.keyboard.down("Shift")
         page.mouse.down()
