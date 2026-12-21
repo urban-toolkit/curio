@@ -414,7 +414,7 @@ The Evaluator answers your question in a short paragraph, then shows its report 
 
 ### Pictures an agent sees
 
-The View Analyst and the Evaluator see a chart, a map or a plot as your open tab draws it now, over your own results: the agent asks a tab of yours that has the dataflow open, which draws the view with the view's own code and sends the picture. With no such tab open, or a view that has drawn nothing yet, the agent gets no picture and reads the node and its output instead. They also see an image a node made, a photo, a video's frame, a recording's spectrogram or a raster, which Curio draws on the server. A turn sees at most 6 pictures.
+The View Analyst and the Evaluator see a chart, a map or a plot as your open tab draws it now, over your own results: the agent asks a tab of yours that has the dataflow open, which draws the view with the view's own code and sends the picture. With no such tab open, or a view that has drawn nothing yet, the agent gets no picture and reads the node and its output instead. They also see an image a node made, a photo, a video's frame, a recording's spectrogram or a raster, which Curio draws on the server. A turn sees at most 6 pictures ([Agent tools](AGENT-TOOLS.md) says more of `view.picture` and `node.output.picture`).
 
 Each picture is a card in the chat, *Looked at* and the node's name, and only whoever asked sees the picture on it: everyone else in the dataflow reads that it showed that person's own results. Pictures go after 30 days, when the chat is cleared, or when the agent or the dataflow is removed.
 
