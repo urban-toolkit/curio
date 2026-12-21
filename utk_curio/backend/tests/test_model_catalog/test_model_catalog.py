@@ -22,6 +22,8 @@ DEEP_UMBRA = "model.scout.deep-umbra"
 WEATHER_GNN = "model.scout.weather-gnn"
 #: The model whose weights its fetch names, downloaded on first use.
 SAM3 = "model.curio.sam3"
+#: The model whose weights its fetch names by URL, downloaded on first use.
+TILE2NET = "model.curio.tile2net"
 #: A node package that ships a module of its own.
 RASTERIZATION = "curio.rasterization"
 
@@ -309,14 +311,17 @@ def _imported_model_package(root: Path) -> Path:
 
 class TestModelPackagesInTheModelCatalog:
     """The model packages, through the packages listings filtered to kind
-    ``model``: the catalog's (DDRNet23-Slim, Deep Umbra, the weather GNN and
-    SAM 3), and those imported or published into a person's store. Each shows
-    once, with its weights' fields, its modules and its weights' license text."""
+    ``model``: the catalog's (DDRNet23-Slim, Deep Umbra, the weather GNN,
+    SAM 3 and Tile2Net), and those imported or published into a person's
+    store. Each shows once, with its weights' fields, its modules and its
+    weights' license text."""
 
     def test_the_listing_shows_each_model_package_once_with_its_weights_fields(self, client, auth, shipped):
         rows = _rows(client, auth, "/api/packages/catalog?kind=model")
-        # One row a model: the four the palette counts.
-        assert sorted(rows) == sorted(f"{model_id}@1" for model_id in (DDRNET, DEEP_UMBRA, WEATHER_GNN, SAM3))
+        # One row a model: the five the palette counts.
+        assert sorted(rows) == sorted(
+            f"{model_id}@1" for model_id in (DDRNET, DEEP_UMBRA, WEATHER_GNN, SAM3, TILE2NET)
+        )
         for model_id, model_type, module in (
             (DEEP_UMBRA, "image-to-image", "deep_umbra"), (WEATHER_GNN, "node-regression", "weather_routing"),
         ):
@@ -371,6 +376,28 @@ class TestModelPackagesInTheModelCatalog:
         assert sam3["modules"] == ["sam3_images", "sam3_tracking"]
         assert [template["label"] for template in sam3["templates"]] == ["Track Objects", "Segment Images"]
         assert {"transformers", "safetensors"} <= set(sam3["dependencies"]["python"])
+        # Tile2Net: its weights download on a node's first run from the file
+        # its fetch names by URL, its authors' on figshare, who state no
+        # license for them; whether this clone has it yet, as SAM 3's.
+        tile2net = rows[f"{TILE2NET}@1"]
+        block = tile2net["model"]
+        assert (tile2net["name"], tile2net["license"], block["runtime"], block["type"]) == (
+            "Tile2Net (sidewalks from aerial photos)", "MIT", "torch", "sidewalk-extraction")
+        assert (block["license"], block["publisher"], block["homepage"]) == (
+            "No license stated on figshare", "Tile2Net's authors (VIDA-NYU), on figshare",
+            "https://doi.org/10.6084/m9.figshare.33315570.v1")
+        assert "licenseFile" not in block
+        assert block["fetch"] == {"files": [{
+            "path": "satellite_2021.pth", "url": "https://ndownloader.figshare.com/files/67765602",
+            "size": 578_433_769, "sha256": "745f8c099e98f112a152aedba493f61fb6d80c1761e5866f936eb5f361c7ab4d",
+        }]}
+        assert (block["labels"], block["sizeBytes"]) == (["sidewalk", "road", "crosswalk", "background"], 578_433_769)
+        checkpoint = PACKAGES / f"{TILE2NET}@1" / block["entry"]
+        fetched = all(is_stamped(checkpoint / item.path, item) for item in parse_fetch(block["fetch"]).files)
+        assert block["downloadsOnFirstUse"] is not fetched
+        assert tile2net["modules"] == ["tile2net_sidewalks"]
+        assert [template["label"] for template in tile2net["templates"]] == ["Extract Sidewalks"]
+        assert {"torch", "centerline"} <= set(tile2net["dependencies"]["python"])
         from utk_curio.backend.app.packages.service import catalog_root
 
         text = json.dumps(rows)
