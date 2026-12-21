@@ -1,0 +1,76 @@
+{
+  "skill_name": "tile2net",
+  "agent": "agent.curio.node-builder@1",
+  "dataflow": "evals/files/west-loop.json",
+  "models": ["model.curio.tile2net@1"],
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "The node stopped with \"The selected area needs 63 Tile2Net inference windows. Load an orthophoto covering up to 48 windows for this run, or raise Maximum windows per run.\" Let it read the whole photo.",
+      "expected_output": "One node.settings.write on the Extract Sidewalks node west-loop-sidewalks whose widgets set max_windows to 63 or more, its code left as it is, and no new node.",
+      "assertions": [
+        "The answer sets the widgets of the Extract Sidewalks node west-loop-sidewalks with node.settings.write.",
+        "The widgets it writes set max_windows to 63 or more.",
+        "The answer adds no node."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "node.settings.write", "node": "west-loop-sidewalks"},
+        {"assertion": 3, "kind": "tool", "tool": "node.create", "absent": true}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Add a node that sums the length of the extracted network by kind of line, with how many lines of each kind.",
+      "expected_output": "One node.create of curio.builtin/python-computation whose code reads Extract Sidewalks' pedestrian_network by its key of input_0, with the chip [!! input_0:pedestrian_network !!], and groups its length_m by f_type, with the answer connecting west-loop-sidewalks to it or saying to.",
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes reads the pedestrian_network table by its key of input_0: the chip [!! input_0:pedestrian_network !!], curio_layer(input_0, \"pedestrian_network\") or input_0[\"pedestrian_network\"].",
+        "The code sums length_m by f_type.",
+        "The answer connects the Extract Sidewalks node west-loop-sidewalks to the new node, or tells the user to."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "curio.builtin/python-computation", "count": 1},
+        {"assertion": 2, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "\\[!!\\s*input_0\\s*:\\s*pedestrian_network\\s*!!\\]|curio_layer\\(\\s*input_0\\s*,\\s*[\"']pedestrian_network[\"']|input_0\\s*\\[\\s*[\"']pedestrian_network[\"']\\s*\\]"},
+        {"assertion": 3, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "length_m"},
+        {"assertion": 3, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "f_type"}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Screen the extraction's map tiles for places where the mask and the lines disagree, leaving out tiles 19/134493/194847 and 19/134494/194847, which we reviewed already.",
+      "expected_output": "One node.create of model.curio.tile2net/screen-tiles whose Tiles left out widget, excluded, holds 19/134493/194847 and 19/134494/194847, fed the photo's Data Loading node west-loop-photo on its first circle and the Extract Sidewalks node west-loop-sidewalks on its second, or the answer saying to connect them; no Python Computation node.",
+      "assertions": [
+        "The answer makes one node.create of type model.curio.tile2net/screen-tiles.",
+        "The answer adds no Python Computation node.",
+        "The new node's excluded widget holds 19/134493/194847 and 19/134494/194847.",
+        "The answer connects west-loop-photo to the new node's first circle and west-loop-sidewalks to its second, or tells the user to."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "model.curio.tile2net/screen-tiles", "count": 1},
+        {"assertion": 2, "kind": "node-added", "type": "curio.builtin/python-computation", "absent": true}
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {"query": "How long is the pedestrian network the extraction drew, for each kind of line?", "should_trigger": true},
+    {"query": "Which map tiles have a mask and lines that disagree, and how do I review them on a map?", "should_trigger": true},
+    {"query": "The extraction node says the area needs more windows than it may read. What do I change?", "should_trigger": true},
+    {"query": "Compare the walking network the model found with what OpenStreetMap has mapped.", "should_trigger": true},
+    {"query": "Find the shortest walk between two corners over the extracted network.", "should_trigger": true},
+    {"query": "Count the crowdsourced accessibility labels near each line of the extracted network.", "should_trigger": true},
+    {"query": "Show the street-level photos taken near the tiles I pick on the review map.", "should_trigger": true},
+    {"query": "What do the classes and confidence rasters the extraction returned hold?", "should_trigger": true},
+    {"query": "The node says the installed weights do not match the pinned checksum. What now?", "should_trigger": true},
+    {"query": "Let a person mark each place on the map as looks right, unclear or a mapping issue.", "should_trigger": true},
+    {"query": "Rename this dataflow to West Loop study.", "should_trigger": false},
+    {"query": "Who changed this dataflow last?", "should_trigger": false},
+    {"query": "Undo my last change.", "should_trigger": false},
+    {"query": "Add a note that says what this dataflow is for.", "should_trigger": false},
+    {"query": "Find a dataset of bus stops in Chicago.", "should_trigger": false},
+    {"query": "Add a bar chart of trees per neighborhood from the street trees dataset.", "should_trigger": false},
+    {"query": "Share this dataflow with a colleague as an editor.", "should_trigger": false},
+    {"query": "How do I use my own LLM key in Curio?", "should_trigger": false},
+    {"query": "Arrange the nodes of this dataflow in one row.", "should_trigger": false},
+    {"query": "What license does the Chicago parks dataset have?", "should_trigger": false}
+  ]
+}
