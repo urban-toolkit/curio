@@ -396,8 +396,8 @@ class TestModelPackagesInTheModelCatalog:
         fetched = all(is_stamped(checkpoint / item.path, item) for item in parse_fetch(block["fetch"]).files)
         assert block["downloadsOnFirstUse"] is not fetched
         assert tile2net["modules"] == ["tile2net_sidewalks"]
-        assert [template["label"] for template in tile2net["templates"]] == ["Extract Sidewalks"]
-        assert {"torch", "centerline"} <= set(tile2net["dependencies"]["python"])
+        assert [template["label"] for template in tile2net["templates"]] == ["Extract Sidewalks", "Screen Tiles"]
+        assert {"torch", "centerline", "networkx"} <= set(tile2net["dependencies"]["python"])
         from utk_curio.backend.app.packages.service import catalog_root
 
         text = json.dumps(rows)

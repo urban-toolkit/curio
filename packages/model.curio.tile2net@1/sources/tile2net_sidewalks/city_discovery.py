@@ -298,16 +298,19 @@ def screen_tiles(orthophoto, extraction, *, seed=709, excluded=()):
     the dict it returned. Each tile is measured at one seeded point on its
     sidewalk mask: what the photo shows around it (green, dark, light, mixed or
     gray pixels, the road or a crosswalk near it, a bend or a fork) and whether
-    more than a fifth of that strip lies over 2 m from a sidewalk line. Looks
-    that come with that disagreement more often than without it, in at least
-    three tiles, become candidates. *excluded* are tiles, ``"x_y"`` at zoom
-    19, kept out of the screen with their neighbors, and *seed* fixes every
-    draw. It needs seven full 3 by 3 blocks of tiles at least.
+    more than a fifth of the mask within 5 m of it lies over 2 m from a
+    sidewalk line, a disagreement. Looks that come with that disagreement more
+    often than without it, in at least three of its blocks of 3 by 3 tiles,
+    become candidates. *excluded* are tiles kept out of the screen with their
+    neighbors, each by its ``tile_id`` (``"19/x/y"``) or as ``"x_y"`` at zoom
+    19, and *seed* fixes every draw. It needs seven full 3 by 3 blocks of
+    tiles at least.
 
-    Returns a dict: ``tiles``, one row per tile with sidewalk pixels (``tile_id``,
+    Returns a dict: ``tiles``, one row per tile the photo covers (``tile_id``,
     ``case_id``, ``sidewalk_pixels``, ``uncertain_pixels``, ``unresolved`` 1
     or 0 with its ``reason``, ``strip_pixels``, ``unsupported_pixels``,
-    ``flagged`` and one column per candidate, named by its title: 1 when the
+    ``flagged``, 1 when the tile shows a candidate's look and that
+    disagreement, and one column per candidate, named by its title: 1 when the
     tile shows its look, 0 when not, -1 when the tile could not be measured),
     its tile's square in EPSG:3395; ``candidates``, one row per candidate;
     and ``screen``, the run's status.
@@ -321,7 +324,7 @@ def screen_tiles(orthophoto, extraction, *, seed=709, excluded=()):
     signals.verify(orthophoto, classes, confidence, recipe)
     bounds = recipe["grid"]["tile_bounds"]
     rows = signals.inventory(classes, confidence, extraction["coverage"], bounds, seed)
-    plan, checks, explore, stream = partition(rows, bounds[:2], list(excluded), seed)
+    plan, checks, explore, stream = partition(rows, bounds[:2], [_grid_name(tile) for tile in excluded], seed)
     lines = signals.signal_index(extraction["pedestrian_network_map"])
     # The photo is read on the extraction's grid, pixel for pixel with its classes.
     with WarpedVRT(
@@ -364,6 +367,13 @@ def screen_tiles(orthophoto, extraction, *, seed=709, excluded=()):
             run_id, packet, snapshot, rows.values(), checks, measure
         )
     return _outputs(report, table, extraction["coverage"])
+
+
+def _grid_name(tile):
+    """A tile as the screen's plan names it, ``"x_y"`` at zoom 19: from its
+    ``tile_id``, ``"19/x/y"``, or as it is written."""
+    found = re.fullmatch(r"19/([0-9]+)/([0-9]+)", tile) if isinstance(tile, str) else None
+    return f"{found.group(1)}_{found.group(2)}" if found else tile
 
 
 #: The tile table's own columns, which a candidate's title never takes.

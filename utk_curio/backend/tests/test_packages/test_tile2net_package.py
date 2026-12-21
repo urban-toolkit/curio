@@ -1,5 +1,6 @@
 """Tile2Net's model package, ``model.curio.tile2net@1``: its Extract Sidewalks
-node, its pedestrian network and the screen of its tiles, offline.
+and Screen Tiles nodes, its pedestrian network and the screen of its tiles,
+offline.
 
 Luiza Melo's tests of her Tile2Net module, of its topology and of its screen
 run on the module as the package ships it, ``tile2net_sidewalks``, staged and
@@ -672,6 +673,50 @@ def test_the_screen_tables_every_tile_of_an_extraction_in_one_call(t2n, seg, tmp
         changed.write(np.zeros((3, 1, 1), dtype=np.uint8), window=Window(0, 0, 1, 1))
     with rasterio.open(other) as orthophoto, pytest.raises(ValueError, match="against this extraction"):
         t2n.screen_tiles(orthophoto, extraction)
+    extraction["classes"].close()
+    extraction["confidence"].close()
+
+
+def test_the_screen_tiles_node_screens_the_photo_on_its_first_circle_and_the_extraction_on_its_second(
+        t2n, seg, tmp_path, monkeypatch):
+    """The Screen Tiles node's code, its widgets written in as a run writes
+    them, run as the sandbox runs a node of two circles: the photo on the
+    first, Extract Sidewalks' dict on the second. At its widgets' defaults it
+    gives the tables ``screen_tiles`` gives. A tile left out by its
+    ``tile_id`` is left out as by ``x_y`` at zoom 19, which changes the
+    screen, and an entry that names no tile is refused."""
+    from utk_curio.backend.app.execution.code_references import resolve_references
+    from utk_curio.sandbox.util.input_names import call_as_node
+
+    manifest = json.loads((PACKAGE / "manifest.json").read_text(encoding="utf-8"))
+    (template,) = [t for t in manifest["templates"] if t["id"] == "screen-tiles"]
+    source = (PACKAGE / template["source"]).read_text(encoding="utf-8")
+
+    def node(orthophoto, extraction, **values):
+        widgets = [{**w, "value": values[w["name"]]} if w["name"] in values else w for w in template["widgets"]]
+        code, problems = resolve_references(source, widgets)
+        assert problems == [], problems
+        body = "\n".join("    " + line for line in code.splitlines())
+        return call_as_node(body, {}, [orthophoto, extraction], [0, 1])
+
+    monkeypatch.setattr(seg, "_session", lambda _: FixtureSession())
+    imagery = _striped(seg, tmp_path, 3072, 2048)
+    output = tmp_path / "run"
+    output.mkdir()
+    with rasterio.open(imagery) as orthophoto:
+        extraction = t2n.run_tile2net(orthophoto, tmp_path / "tile2net", output.joinpath)
+        screened = node(orthophoto, extraction)
+        called = t2n.screen_tiles(orthophoto, extraction)
+        # The corner tile, left out with its neighbors.
+        by_id = node(orthophoto, extraction, excluded=[f"19/{TILE_X}/{TILE_Y}"])
+        by_grid = node(orthophoto, extraction, excluded=[f"{TILE_X}_{TILE_Y}"])
+        with pytest.raises(ValueError, match="JSON array of excluded z19 x_y strings"):
+            node(orthophoto, extraction, excluded=["19-1-2"])
+    assert set(screened) == {"tiles", "candidates", "screen"}
+    for key in ("tiles", "candidates", "screen"):
+        assert screened[key].equals(called[key]), key
+        assert by_id[key].equals(by_grid[key]), key
+    assert not by_id["screen"].equals(screened["screen"])
     extraction["classes"].close()
     extraction["confidence"].close()
 

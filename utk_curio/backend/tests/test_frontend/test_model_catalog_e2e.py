@@ -206,7 +206,8 @@ def test_the_model_catalog_button_opens_its_own_drawer_and_a_card_its_details(
 
     # Tile2Net's weights download on a node's first run too, from its
     # authors' files on figshare, which state no license: the card and the
-    # details say so, with no license text to view.
+    # details say so, with no license text to view, and name both nodes its
+    # card makes.
     expect(_card(drawer, TILE2NET)).to_contain_text("No license stated on figshare")
     _card(drawer, TILE2NET).get_by_role("button", name="View details", exact=True).click()
     modal = page.get_by_role("dialog", name="Model details")
@@ -215,7 +216,8 @@ def test_the_model_catalog_button_opens_its_own_drawer_and_a_card_its_details(
     expect(_row(modal, "Runtime")).to_have_text("PyTorch")
     expect(_row(modal, "Labels")).to_have_text("4")
     expect(_row(modal, "Weights license")).to_have_text("No license stated on figshare")
-    expect(_row(modal, "Node")).to_have_text("Extract Sidewalks")
+    expect(_row(modal, "Node")).to_have_text("Extract Sidewalks or Screen Tiles")
+    expect(_row(modal, "Nodes")).to_have_text("2")
     expect(_row(modal, "Weights")).to_have_text("Downloads on first use")
     expect(modal.get_by_role("button", name="View license")).to_have_count(0)
     modal.get_by_role("button", name="Close").click()
