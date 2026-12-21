@@ -342,6 +342,9 @@ export const agentsApi = {
     skillsLoaded?: string[];
     /** Who stopped the turn, when someone did. */
     stopped?: { by: AgentTurnWriter | null };
+    /** Why nothing the turn's builders' check ran is kept, when its Stop or
+     * its clock came while the check ran its node. */
+    stoppedNote?: string;
   }> {
     let reply: string | null = null;
     let executionId: string | undefined;
@@ -351,6 +354,7 @@ export const agentsApi = {
     let skills: AgentRunSkillPins | undefined;
     let skillsLoaded: string[] | undefined;
     let stopped: { by: AgentTurnWriter | null } | undefined;
+    let stoppedNote: string | undefined;
 
     await postSseStream(
       `/api/agents/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}/run/stream`,
@@ -368,6 +372,7 @@ export const agentsApi = {
           skills?: AgentRunSkillPins;
           skillsLoaded?: string[];
           stopped?: { by: AgentTurnWriter | null };
+          stoppedNote?: string;
         };
         if (event === "delta" && payload.text) onDelta(payload.text);
         else if (event === "execution") {
@@ -384,6 +389,9 @@ export const agentsApi = {
           event === "delegate_requested" ||
           event === "delegate_started" ||
           event === "delegate_result" ||
+          // A builder's check that runs its node once: its start and its end.
+          event === "check_run_started" ||
+          event === "check_run_ended" ||
           event === "plan_revision" ||
           // dev/80: interim provider-reported usage sums, once per loop round.
           event === "usage" ||
@@ -400,11 +408,16 @@ export const agentsApi = {
           skills = payload.skills;
           skillsLoaded = payload.skillsLoaded;
           stopped = payload.stopped;
+          stoppedNote = payload.stoppedNote;
         } else if (event === "error") throw new Error(payload.error || "agent run failed");
       }
     );
     if (reply === null) throw new Error("stream ended without a reply");
-    return { reply, executionId, usage, durationMs, content, skills, skillsLoaded, ...(stopped ? { stopped } : {}) };
+    return {
+      reply, executionId, usage, durationMs, content, skills, skillsLoaded,
+      ...(stopped ? { stopped } : {}),
+      ...(stoppedNote ? { stoppedNote } : {}),
+    };
   },
 
   /**

@@ -61,6 +61,9 @@ export interface AgentExecution {
   status: "ok" | "error" | "stopped";
   /** Who stopped a stopped turn; null when the server ended it. */
   stoppedBy?: AgentTurnWriter | null;
+  /** Why nothing a stopped turn's builders' check ran is kept, when the Stop
+   * or the turn's clock came while the check ran its node. */
+  stoppedNote?: string;
   /** The tool calls the run made, in order; absent when it made none. */
   toolCalls?: AgentToolCall[];
   /** The skills skill.read loaded during the run; absent when it loaded none. */

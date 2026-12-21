@@ -412,8 +412,9 @@ def run_events(
     node fails, saying its input has no value yet. *keys(step, code)* gives
     the keys *execute* hands the step's run, which the end of what it printed
     is kept without (:func:`_tail`); without it, a step's run is handed none.
-    Once *cancelled* is set, nothing new starts, and a node that finishes
-    afterwards is cancelled and its output dropped.
+    Once *cancelled* is set, nothing new starts, a step set as it is told
+    it starts among it, and a node that finishes afterwards is cancelled and
+    its output dropped.
     """
     cancelled = cancelled or threading.Event()
     outputs: dict = {node_id: dict(ref) for node_id, ref in plan.reuse.items()}
@@ -474,6 +475,11 @@ def run_events(
                     yield settle(step, "cancelled")
                     continue
                 yield "step_started", {"nodeId": step.node_id, "startedAt": _now()}
+                if cancelled.is_set():
+                    # A Stop that came as the step was told it starts: it
+                    # never runs.
+                    yield settle(step, "cancelled")
+                    continue
                 work = wrap(lambda s=step, i=input_ref: _execute_step(
                     plan, s, i, execute, report=lambda progress, s=s: arrivals.put(("progress", s, progress)),
                     read=read, keys=keys,

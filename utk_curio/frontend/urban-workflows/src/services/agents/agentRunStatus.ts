@@ -18,6 +18,10 @@ export interface AgentRunStatus {
   /** Interim provider-reported sums from the stream's `usage` events —
    * meaningful only while `phase === "running"`. */
   liveUsage?: AgentUsage | null;
+  /** The builders' check runs its node now (from `check_run_started` until
+   * `check_run_ended`): the node's name and when its run started (epoch
+   * ms), whose own time the status counts in place of the turn's. */
+  checkRun?: { title: string; startedAt: number } | null;
 }
 
 /** Rotating processing labels for the live indicator. The index derives from
@@ -106,7 +110,8 @@ export function sessionTokenTotals(
 
 /** What the status line renders — live phases plus the rehydrated fallback. */
 export type RunStatusDisplay =
-  | { kind: "running"; startedAt: number }
+  /** `label`, when given, says what runs in place of the rotating word. */
+  | { kind: "running"; startedAt: number; label?: string }
   | {
       kind: "done";
       durationMs?: number;
@@ -120,6 +125,17 @@ export type RunStatusDisplay =
   | { kind: "error"; durationMs?: number }
   /** Someone stopped the turn; what it said and landed until then stays. */
   | { kind: "stopped"; durationMs?: number; by?: string };
+
+/**
+ * What a running turn's status shows: the rotating word and the turn's own
+ * time, or, while the builders' check runs its node (`checkRun`), that run
+ * by the node's name ("Running Grid for the check") and the run's own time.
+ */
+export function runningDisplay(status: AgentRunStatus): RunStatusDisplay {
+  return status.checkRun
+    ? { kind: "running", startedAt: status.checkRun.startedAt, label: `Running ${status.checkRun.title} for the check` }
+    : { kind: "running", startedAt: status.startedAt };
+}
 
 /**
  * ONE agent turn's execution status (dev/80 amendment: the status is
