@@ -11,7 +11,6 @@ from shapely.geometry import MultiLineString, Point
 
 from .geodata import buffer_union_erode, geo2geodf
 from .geometry import (
-    UnpairedNetworkNodes,
     clean_deadend_dangles,
     extend_lines,
     get_crosswalk_cnl,
@@ -269,8 +268,10 @@ class PedNet:
                 sw_cleaned.geometry = sw_cleaned.geometry.set_crs(3857)
 
                 self.sidewalk = sw_cleaned
-            except UnpairedNetworkNodes:
-                logging.getLogger(__name__).warning("PedNet retained unsnapped sidewalks because degree-two segments could not be paired.")
+            except Exception as error:
+                # Tile2Net's bare except, but for an interrupt: any failure of
+                # the cleanup, UnpairedNetworkNodes among them, keeps the lines.
+                logging.getLogger(__name__).warning("PedNet retained unsnapped sidewalks because their cleanup failed: %s", error)
                 self.sidewalk = sw_uni_lines
 
         self.sidewalk['f_type'] = 'sidewalk'

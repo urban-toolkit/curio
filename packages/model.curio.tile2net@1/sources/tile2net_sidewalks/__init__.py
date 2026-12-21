@@ -19,8 +19,9 @@ def run_tile2net(orthophoto, model, output_file, *, max_windows=None):
     *max_windows* is the most 1,024-pixel windows of 4 by 4 zoom-19 tiles one
     run reads, 48 when None. Each network line has a ``segment_id``, each
     sidewalk polygon a ``sidewalk_id`` and each crossing polygon a
-    ``crossing_id``, made from its shape, so a rerun on the same photo gives
-    every feature the id it had and a Map Editor's edits find it again.
+    ``crossing_id``, made from its shape, so a rerun on the same photo, with
+    the same torch build and device, gives every feature the id it had and a
+    Map Editor's edits find it again.
     """
     if max_windows is not None and (isinstance(max_windows, bool) or not isinstance(max_windows, int) or max_windows < 1):
         raise ValueError("max_windows is a whole number of windows, 1 or more.")

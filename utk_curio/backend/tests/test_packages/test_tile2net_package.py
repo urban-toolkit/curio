@@ -17,6 +17,7 @@ import ast
 import hashlib
 import importlib
 import json
+import logging
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -448,6 +449,37 @@ def test_degenerate_pednet_edge_is_omitted_from_publication(t2n, topology, monke
     assert published.geometry.tolist() == [sidewalk]
 
 
+def test_a_failed_sidewalk_cleanup_keeps_the_lines_and_an_interrupt_stops_the_run(t2n, topology, monkeypatch, caplog):
+    network = _part(t2n, "pednet.network")
+    build_geometry, transform = topology
+    classes = np.full((1024, 1024), 3, dtype=np.uint8)
+    classes[70:80, 20:480] = 0
+    classes[160:170, 20:480] = 0
+
+    def fails(_lines):
+        raise RuntimeError("a cleanup that fails")
+
+    monkeypatch.setattr(network, "clean_deadend_dangles", fails)
+    with caplog.at_level(logging.WARNING, logger=network.__name__):
+        kept = build_geometry(classes, transform, "EPSG:3857")["pedestrian_network"]
+    assert kept.f_type.tolist() == ["sidewalk", "sidewalk"]
+    assert kept.length_m.between(100, 105).all()
+    assert [record.getMessage() for record in caplog.records if record.name == network.__name__] == [
+        "PedNet retained unsnapped sidewalks because their cleanup failed: a cleanup that fails",
+    ]
+
+    # An interrupt is no failure of the cleanup: it stops the run.
+    class Interrupt(BaseException):
+        pass
+
+    def interrupted(_lines):
+        raise Interrupt()
+
+    monkeypatch.setattr(network, "clean_deadend_dangles", interrupted)
+    with pytest.raises(Interrupt):
+        build_geometry(classes, transform, "EPSG:3857")
+
+
 # ---------------------------------------------------------------------------
 # The screen of every tile
 # ---------------------------------------------------------------------------
@@ -590,6 +622,18 @@ def test_reversed_matching_guard_and_budget(city, signals):
     assert result["stopReason"] == "budget exhausted"
     assert len(result["discovery"]) == 360 and not result["patterns"]
     assert result["attempts"][0]["zeros"] == 0
+
+
+def test_boundaries_and_risks_match_the_protocol(t2n):
+    stats = _part(t2n, "sidewalk_stats")
+    attempts = range(1, 6)
+    boundaries = [stats.attempt_boundary(j) for j in attempts]
+    risks = [stats.attempt_risk(j) for j in attempts]
+    assert boundaries == [86, 107, 121, 131, 139]
+    assert [round(risk * 100, 3) for risk in risks] == [1.25, 0.417, 0.208, 0.125, 0.083]
+    for boundary, risk in zip(boundaries, risks):  # each boundary is the smallest n with (1 - delta)^n <= alpha_j
+        assert 0.95 ** boundary <= risk < 0.95 ** (boundary - 1)
+    assert sum(stats.attempt_risk(j) for j in range(1, 10_000)) == pytest.approx(0.025, rel=1e-3)
 
 
 def test_mask_arms_and_line_signal(signals, tmp_path):

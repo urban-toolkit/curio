@@ -8,7 +8,6 @@ from collections import defaultdict
 from hashlib import sha256
 from itertools import combinations
 import json
-import random
 
 __all__ = []
 
@@ -32,79 +31,6 @@ def balanced(rows, rng):
         for group in queues:
             yield group.pop()
         queues = [group for group in queues if group]
-
-
-def parse(data, measurements):
-    if (
-        set(data) != {"runId", "observations", "bandCuts", "detector"}
-        or data["runId"] != measurements["baselineRunId"]
-    ):
-        raise ValueError("Provide only pre-review evidence on the same baseline.")
-    low, high = data["bandCuts"]
-    if (
-        not 0 <= low < high < 65536
-        or not isinstance(data["detector"], str)
-        or not data["detector"].strip()
-    ):
-        raise ValueError("Identify the detector and freeze two confidence-count cuts.")
-    measures = {r["caseId"]: r for r in measurements["cases"]}
-    if (
-        len(measures) != len(measurements["cases"])
-        or measurements["method"]["confidenceMaximumByteExclusive"] != 200
-    ):
-        raise ValueError("Expected distinct cases and confidence counts below 200.")
-    rows = []
-    for item in data["observations"]:
-        if set(item) != {
-            "id",
-            "tileId",
-            "block",
-            "sector",
-            "quality",
-            "relations",
-            "signals",
-        }:
-            raise ValueError(
-                "Do not include judgments, registry labels or reference fields."
-            )
-        for k in ("id", "tileId", "block", "sector", "quality"):
-            if not isinstance(item[k], str) or not item[k].strip():
-                raise ValueError("Missing observation identity or matching field.")
-        m = measures.pop(item["id"], None)
-        if (
-            not m
-            or item["tileId"] != m["tileId"]
-            or m["confidenceValidPixels"] != 65536
-        ):
-            raise ValueError("Use each measured, fully covered tile exactly once.")
-        count = m["uncertainPixels"]
-        if type(count) is not int or not 0 <= count <= 65536:
-            raise ValueError("Invalid confidence count.")
-        for key in ["relations", "signals"]:
-            terms = item[key]
-            if terms is None and key == "signals":
-                continue
-            if (
-                not isinstance(terms, list)
-                or len(terms) > 24
-                or not all(
-                    isinstance(t, str) and 0 < len(t.strip()) <= 80 and t.strip() == t
-                    for t in terms
-                )
-                or len(set(terms)) != len(terms)
-            ):
-                raise ValueError("Use distinct, concise evidence terms.")
-        rows.append(
-            dict(
-                item,
-                band="easy" if count <= low else "medium" if count <= high else "hard",
-            )
-        )
-    if measures or len({row["tileId"] for row in rows}) != len(rows):
-        raise ValueError(
-            "Every tile needs one observation or an explicit unresolved result."
-        )
-    return rows
 
 
 def mine(assessed, min_blocks):
@@ -151,70 +77,3 @@ def mine(assessed, min_blocks):
                 }
             )
     return patterns
-
-
-def screen(data, measurements, *, seed, audit, explore, min_blocks=3):
-    """Use disjoint blocks for a small usability audit and a matched discovery screen."""
-    rows = parse(data, measurements)
-    if min_blocks < 2 or min(audit, explore) < 1:
-        raise ValueError("Set positive budgets and require recurrence across blocks.")
-    rng = random.Random(seed)
-    representatives = {}
-    for row in balanced(rows, rng):
-        representatives.setdefault(row["block"], row)
-    units = list(representatives.values())
-    if len(units) <= audit:
-        raise ValueError("Too few disjoint blocks to reserve this audit.")
-    checks = list(balanced(units, rng))[:audit]
-    held = {r["block"] for r in checks}
-    discovery = list(balanced([r for r in units if r["block"] not in held], rng))[
-        :explore
-    ]
-    assessed = [r for r in discovery if r["signals"] is not None]
-    patterns = mine(assessed, min_blocks)
-    # Freeze identities before matching the full packet. Neither held-out
-    # detector signals nor later judgments can influence the definitions.
-    snapshot = {
-        "runId": data["runId"],
-        "detector": data["detector"],
-        "seed": seed,
-        "bandCuts": data["bandCuts"],
-        "minBlocks": min_blocks,
-        "discovery": discovery,
-        "patterns": patterns,
-        "auditIds": [r["id"] for r in checks],
-    }
-    frozen = digest(snapshot)
-    candidates = []
-    for idx, pattern in enumerate(patterns, 1):
-        relations = set(pattern["relations"])
-        supported = [r for r in rows if relations.issubset(r["relations"])]
-        total = len(pattern["matchedPairs"])
-        label = " + ".join(pattern["relations"])
-        title = f"P{idx:02} · {label[:25]}" + ("…" if len(label) > 25 else "")
-        candidates.append(
-            {
-                "id": pattern["id"],
-                "title": title,
-                "condition": label,
-                "discrepancy": pattern["discrepancy"],
-                "blocks": len({r["block"] for r in supported}),
-                "caseIds": sorted(r["id"] for r in supported),
-                "comparison": {
-                    "with": pattern["signalsWith"],
-                    "without": pattern["signalsWithout"],
-                    "pairs": total,
-                },
-            }
-        )
-    status = (
-        f"Exploratory screen · {len(assessed)} assessed blocks · {len(discovery) - len(assessed)} unresolved · "
-        f"{audit} spot checks · saturation unestablished"
-    )
-    return {
-        "runId": data["runId"],
-        "candidates": candidates,
-        "auditIds": snapshot["auditIds"],
-        "status": status,
-        "snapshot": frozen,
-    }, snapshot

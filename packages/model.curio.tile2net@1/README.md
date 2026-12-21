@@ -64,9 +64,11 @@ It returns a dict, each part read by its key with a chip such as
 | `confidence` | A GeoTIFF of 255 times the probability of that class, 0 where the photo has none |
 | `provenance` | One row: `run_id` and `recipe`, the photo, the weights and every setting of the run as JSON text |
 
-Each id comes from its feature's shape, so a rerun on the same photo gives
-each feature the id it had, and a Map Editor's edits find their features
-again.
+Each id comes from its feature's shape, so a rerun gives each feature the id it
+had on the same photo with the same torch build and device, and a Map Editor's
+edits find their features again. On another build or device, a pixel near a
+tie between two classes can move a line, and a Map Editor then reports an edit
+of it as matching no feature, never applying it to another line.
 
 **Screen Tiles** screens each tile of an extraction for places where the
 sidewalk mask and its lines disagree. It measures each tile at one seeded
