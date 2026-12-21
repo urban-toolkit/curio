@@ -206,7 +206,9 @@ def autk_view_problem(document: object) -> str | None:
     is known by its ``dataRef``, so no two plots are known by one name. Each
     link names a plot (its ``id``, else its ``dataRef``), a map by its ``id``
     and a layer of that map: its ``layer``, a layer's ``title``, else its
-    ``dataRef``, or without it a layer that draws the plot's table. Links
+    ``dataRef``, or without it a layer that draws the plot's table. A link
+    whose target names a plot and no map links two plots, which the grammar
+    draws and a node does not run yet (``autk_plot_link_problem``). Links
     join views: a document that draws none is told it runs nothing, not of
     its links. ``autkViewProblem`` is the node's twin, held to this function by the
     cases in ``autkGrammar.cases.json``."""
@@ -241,6 +243,8 @@ def autk_view_problem(document: object) -> str | None:
         if plot is None:
             return _fill(AUTK_VIEW_RULES["linkSource"], source=source)
         target_map = next((m for m in maps if _field_of(m, "id") == target), None)
+        if target_map is None and any(_plot_name(p) == target for p in plots):
+            continue
         if target_map is None:
             return _fill(AUTK_VIEW_RULES["linkTarget"], target=target)
         layer, table = _field_of(link, "layer"), _field_of(plot, "dataRef")
@@ -447,14 +451,35 @@ def autk_osm_elements_problem(document: object) -> str | None:
     return None
 
 
+def autk_plot_link_problem(document: object) -> str | None:
+    """What a document is told when one of its links joins two plots, else
+    None: the first link whose target names a plot (its ``id``, else its
+    ``dataRef``) and no map (by its ``id``), with where it is written, as a key
+    a node does not run yet is told (the file's ``plotToPlotLink``).
+    autk-grammar 5.7.4 draws such a link, and a node links a plot to a map
+    only. ``autkPlotLinkProblem`` is the node's twin."""
+    if not isinstance(document, dict):
+        return None
+    maps, plots = _list_of(document.get("map")), _list_of(document.get("plot"))
+    for path, link in _objects_at(document, "links[]"):
+        target = _field_of(link, "target")
+        if target is None or any(_field_of(m, "id") == target for m in maps):
+            continue
+        if any(_plot_name(p) == target for p in plots):
+            what = _fill(_AUTK_GRAMMAR["plotToPlotLink"], source=_shown(_field_of(link, "source")), target=target)
+            return _not_run_yet(what, path)
+    return None
+
+
 def autk_key_problem(document: object) -> str | None:
     """What a document that writes a key a node does not run is told, else
     None: a key autk-grammar 5 renamed first, named with its new name
     (``AUTK_RENAMED_KEYS``), then a key a node does not run yet
     (``AUTK_NOT_RUN_YET``), the first the document writes, with where it is
-    written, then an OpenStreetMap table of its own read both as elements and
-    row by row (``autk_osm_elements_problem``), and last a compute pass over a
-    raster the document's own data writes (``autk_raster_pass_problem``).
+    written, then a link from one plot to another (``autk_plot_link_problem``),
+    then an OpenStreetMap table of its own read both as elements and row by
+    row (``autk_osm_elements_problem``), and last a compute pass over a raster
+    the document's own data writes (``autk_raster_pass_problem``).
     ``autkKeyProblem`` is the node's twin, held to this function by the cases
     in ``autkGrammar.cases.json``."""
     if not isinstance(document, dict):
@@ -471,7 +496,8 @@ def autk_key_problem(document: object) -> str | None:
         path = _written(document, rule)
         if path is not None:
             return _not_run_yet(rule["what"], path)
-    return autk_osm_elements_problem(document) or autk_raster_pass_problem(document, _own_rasters(document))
+    return (autk_plot_link_problem(document) or autk_osm_elements_problem(document)
+            or autk_raster_pass_problem(document, _own_rasters(document)))
 
 
 #: autk-grammar's own words for what its run refuses in a document

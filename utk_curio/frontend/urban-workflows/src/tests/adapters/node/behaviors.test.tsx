@@ -3478,6 +3478,54 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         },
         'Two maps or plots have the id "a"; an id names one view.',
       ],
+      [
+        'a map whose params show controls beside it',
+        {
+          map: {
+            params: [{ name: 'Roads', target: 'opacity', layer: 'input_0', value: 0.5 }],
+            layerRefs: [{ dataRef: 'input_0' }],
+          },
+        },
+        'This spec uses "params" (their controls show beside the map, in a part of the page an Autark node does not have) '
+          + 'at map, which Curio does not run yet.',
+      ],
+      [
+        'a map whose flowData sums its trips up in a tripSummary',
+        {
+          map: {
+            regions: [{ name: 'West', color: '#1f77b4', ring: [[-87.64, 41.87], [-87.63, 41.87], [-87.63, 41.88], [-87.64, 41.87]] }],
+            flowData: {
+              dataRef: 'input_0', origin: ['olon', 'olat'], destination: ['dlon', 'dlat'],
+              tripSummary: { hour: 'hour', durationSeconds: 'seconds', fareUsd: 'fare' },
+            },
+            layerRefs: [{ dataRef: 'input_0' }],
+          },
+        },
+        'This spec uses "tripSummary" (its charts show beside the map, in a part of the page an Autark node does not have) '
+          + 'at map.flowData, which Curio does not run yet.',
+      ],
+      [
+        'a link whose action filters the map',
+        {
+          map: { id: 'city', layerRefs: [{ dataRef: 'input_0' }] },
+          plot: { id: 'heights', dataRef: 'input_0', mark: 'bar', axis: ['height'] },
+          links: [{ source: 'heights', target: 'city', action: 'filter' }],
+        },
+        'This spec uses a link\'s "action": "filter" (an Autark node\'s link lights on the map what the plot selects, '
+          + 'and hides nothing) at links[0], which Curio does not run yet.',
+      ],
+      [
+        'a link from one plot to another',
+        {
+          plot: [
+            { id: 'heights', dataRef: 'input_0', mark: 'bar', axis: ['height'] },
+            { id: 'floors', dataRef: 'input_0', mark: 'scatter', axis: ['height', 'floors'] },
+          ],
+          links: [{ source: 'heights', target: 'floors' }],
+        },
+        'This spec uses a link from the plot "heights" to the plot "floors" (an Autark node links a plot to a map only) '
+          + 'at links[0], which Curio does not run yet.',
+      ],
     ])('%s fails the node before anything runs, naming the key', async (_what, spec, said) => {
       // The sandbox answers, as it does for any data-only node, so a node that
       // does not refuse fails the checks below at once instead of waiting.

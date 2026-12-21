@@ -158,9 +158,19 @@
       "says": "Link target \"0\" is not the id of a map of this specification."
     },
     {
-      "name": "a link whose target is a plot",
+      "name": "a link whose target is a plot links two plots, which the key check tells",
       "spec": {"map": {"id": "city", "layerRefs": [{"dataRef": "buildings"}]}, "plot": [{"id": "heights", "dataRef": "buildings", "mark": "bar", "axis": ["height"]}, {"id": "floors", "dataRef": "buildings", "mark": "bar", "axis": ["height"]}], "links": [{"source": "heights", "target": "floors"}]},
-      "says": "Link target \"floors\" is not the id of a map of this specification."
+      "says": null
+    },
+    {
+      "name": "a link whose target is a plot known by its table links two plots",
+      "spec": {"plot": [{"id": "heights", "dataRef": "buildings", "mark": "bar", "axis": ["height"]}, {"dataRef": "parks", "mark": "bar", "axis": ["area"]}], "links": [{"source": "heights", "target": "parks"}]},
+      "says": null
+    },
+    {
+      "name": "a link whose target names no map and no plot",
+      "spec": {"plot": [{"id": "heights", "dataRef": "buildings", "mark": "bar", "axis": ["height"]}, {"id": "floors", "dataRef": "buildings", "mark": "bar", "axis": ["height"]}], "links": [{"source": "heights", "target": "buildings"}]},
+      "says": "Link target \"buildings\" is not the id of a map of this specification."
     },
     {
       "name": "a link to a layer its map does not draw",
@@ -244,7 +254,52 @@
     },
     {
       "name": "a camera in a list of one map is run",
-      "spec": { "map": [{ "camera": { "zoom": 14 }, "layerRefs": [{ "dataRef": "input_0" }] }] },
+      "spec": { "map": [{ "camera": { "zoom": 16.5 }, "layerRefs": [{ "dataRef": "input_0" }] }] },
+      "says": null
+    },
+    {
+      "name": "a camera that fits the map's bounds, and one that drives a route, are run",
+      "spec": { "map": [{ "id": "a", "camera": { "fitBounds": true, "pitch": 30 }, "layerRefs": [{ "dataRef": "input_0" }] }, { "id": "b", "camera": { "route": { "path": [[-87.63, 41.88], [-87.62, 41.881]], "driveSeconds": 2 } }, "layerRefs": [{ "dataRef": "input_0" }] }] },
+      "says": null
+    },
+    {
+      "name": "a raster drawn in true color from three bands is run",
+      "spec": { "data": [{ "type": "geotiff", "geotiffFileUrl": "photo.tif", "outputTableName": "photo", "resampleMethod": "bilinear", "maxRasterCells": 600 }], "map": { "layerRefs": [{ "dataRef": "photo", "rgbBands": ["band_1", "band_2", "band_3"] }] } },
+      "says": null
+    },
+    {
+      "name": "a map's regions, flows and the trips its flowData draws are run",
+      "spec": { "map": { "regions": [{ "name": "West", "color": "#1f77b4", "ring": [[-87.64, 41.87], [-87.63, 41.87], [-87.63, 41.88], [-87.64, 41.87]] }, { "name": "East", "color": "#ff7f0e", "ring": [[-87.62, 41.87], [-87.61, 41.87], [-87.61, 41.88], [-87.62, 41.87]] }], "flows": [{ "name": "West to east", "color": "#2ca02c", "from": "West", "to": "East", "a": [-87.635, 41.875], "b": [-87.615, 41.875] }], "flowData": { "dataRef": "input_1", "origin": ["olon", "olat"], "destination": ["dlon", "dlat"], "limit": 100 }, "layerRefs": [{ "dataRef": "input_0" }] } },
+      "says": null
+    },
+    {
+      "name": "a map's params are not run yet",
+      "spec": { "map": { "params": [{ "name": "Roads", "target": "opacity", "layer": "input_0", "value": 0.5 }], "layerRefs": [{ "dataRef": "input_0" }] } },
+      "says": "This spec uses \"params\" (their controls show beside the map, in a part of the page an Autark node does not have) at map, which Curio does not run yet."
+    },
+    {
+      "name": "the summary of the trips a second map's flowData draws is not run yet",
+      "spec": { "map": [{ "id": "a", "layerRefs": [{ "dataRef": "input_0" }] }, { "id": "b", "flowData": { "dataRef": "input_1", "origin": ["olon", "olat"], "destination": ["dlon", "dlat"], "tripSummary": { "hour": "hour", "durationSeconds": "seconds", "fareUsd": "fare" } }, "layerRefs": [{ "dataRef": "input_0" }] }] },
+      "says": "This spec uses \"tripSummary\" (its charts show beside the map, in a part of the page an Autark node does not have) at map[1].flowData, which Curio does not run yet."
+    },
+    {
+      "name": "a link that filters the map is not run yet",
+      "spec": { "map": { "id": "city", "layerRefs": [{ "dataRef": "buildings" }] }, "plot": { "id": "heights", "dataRef": "buildings", "mark": "bar", "axis": ["height"] }, "links": [{ "source": "heights", "target": "city", "action": "highlight" }, { "source": "heights", "target": "city", "action": "filter" }] },
+      "says": "This spec uses a link's \"action\": \"filter\" (an Autark node's link lights on the map what the plot selects, and hides nothing) at links[1], which Curio does not run yet."
+    },
+    {
+      "name": "a link that highlights the map is run",
+      "spec": { "map": { "id": "city", "layerRefs": [{ "dataRef": "buildings" }] }, "plot": { "id": "heights", "dataRef": "buildings", "mark": "bar", "axis": ["height"] }, "links": [{ "source": "heights", "target": "city", "action": "highlight" }] },
+      "says": null
+    },
+    {
+      "name": "a link from one plot to another is not run yet",
+      "spec": { "plot": [{ "id": "heights", "dataRef": "buildings", "mark": "bar", "axis": ["height"] }, { "id": "floors", "dataRef": "buildings", "mark": "scatter", "axis": ["height", "floors"] }], "links": [{ "source": "heights", "target": "floors" }] },
+      "says": "This spec uses a link from the plot \"heights\" to the plot \"floors\" (an Autark node links a plot to a map only) at links[0], which Curio does not run yet."
+    },
+    {
+      "name": "a link to a map whose id is the table of a plot links the map",
+      "spec": { "map": { "id": "buildings", "layerRefs": [{ "dataRef": "buildings" }] }, "plot": { "dataRef": "buildings", "mark": "bar", "axis": ["height"] }, "links": [{ "source": "buildings", "target": "buildings" }] },
       "says": null
     },
     {
