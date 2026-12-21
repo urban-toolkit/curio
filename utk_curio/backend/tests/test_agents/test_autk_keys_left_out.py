@@ -15,8 +15,9 @@ import json
 import pytest
 
 #: Where each place of a rule is in the schema: the root's property it names,
-#: or a list in each object that property holds (``map[].layerRefs[]``).
-_PLACES = ("", "data[]", "compute[]", "map[]", "plot[]", "map[].layerRefs[]")
+#: or a list or an object in each object that property holds
+#: (``map[].layerRefs[]``, ``map[].flowData``).
+_PLACES = ("", "data[]", "compute[]", "map[]", "plot[]", "links[]", "map[].layerRefs[]", "map[].flowData")
 
 #: Rules of the shape ``notRunYet`` holds, for the keys a node ran last, a
 #: document's ``layout`` and ``links``: what leaves a key out is tested on
