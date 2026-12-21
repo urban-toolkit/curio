@@ -22,11 +22,14 @@
  * the newest of what reaches it. A selection made or cleared in a view
  * replaces what the views linked straight to it lit, view by view; further
  * along a chain, a cleared selection or a redraw takes back only its own, and
- * the view falls back to what still reaches it. A selection told again, or
- * put back after a run, is no new selection.
+ * the view falls back to what still reaches it. A pick or a clear a person
+ * makes is a new selection, made again or not; a redraw with no selection of
+ * its own, a selection put back after a run, and a view's selection sent
+ * again beside another view's pick are not. A view an Autark node's redraw
+ * forgot keeps what it last held (`keptSelects`).
  */
 import { interactionHandleView, isInteractionEdge, type EdgeLike } from '../../contracts/interactionEdges';
-import { isAutkSelectionKey, selectsOfView } from '../../utils/autkSelects';
+import { autkSelectionView, isAutkSelectionKey, selectsOfView } from '../../utils/autkSelects';
 import { DRAWN_AGAIN } from '../../utils/references/selectionTags';
 import { isActiveSelect } from '../../utils/selectionMatch';
 import type { IInteraction, SelectStamp } from './flowTypes';
@@ -82,14 +85,21 @@ export function sameDelivery(a: unknown, b: unknown): boolean {
  * (every one out of the sender's own handle, one view's out of that view's),
  * named with the view each came from and the view each goes to. Out of a
  * node's own handle the details go as they were sent, as before; out of a view
- * that sent no select, nothing. Two routes that give the same selects to the
+ * that sent no select, the select the sender keeps of it (*kept*,
+ * `keptSelects`), else nothing. Two routes that give the same selects to the
  * same view give them once.
  */
-export function deliveriesOver(sender: string, details: unknown, routes: readonly InteractionRoute[]): IInteraction[] {
+export function deliveriesOver(
+  sender: string,
+  details: unknown,
+  routes: readonly InteractionRoute[],
+  kept?: Record<string, unknown>,
+): IInteraction[] {
   const out: IInteraction[] = [];
+  const ofViews = kept === undefined ? details : { ...kept, ...(details as object) };
   for (const route of routes) {
     if (details === undefined || details === null) continue;
-    const carried = route.fromView === null ? details : selectsOfView(details, route.fromView);
+    const carried = route.fromView === null ? details : selectsOfView(ofViews, route.fromView);
     if (route.fromView !== null && Object.keys(carried as object).length === 0) continue;
     const delivery: IInteraction = {
       nodeId: sender,
@@ -135,7 +145,9 @@ export function deliveriesOver(sender: string, details: unknown, routes: readonl
  * those deliveries, as the map holds them, with the routes straight from
  * *sender* that gave it: a node a route straight from *sender* reaches in one
  * view can still be reached along the chain in another, and that delivery is
- * not added.
+ * not added. *kept*, when given, holds the selects *sender* keeps of the
+ * views *details* leaves out (`keptSelects`), which a route out of such a
+ * view carries (`deliveriesOver`).
  */
 export function chainedDeliveries(
   sender: string,
@@ -145,6 +157,7 @@ export function chainedDeliveries(
   passesOn: (node: string) => boolean,
   firstHop?: Set<string>,
   firstHops?: Map<IInteraction, InteractionRoute[]>,
+  kept?: Record<string, unknown>,
 ): Map<string, IInteraction[]> {
   const given = new Map<string, IInteraction[]>();
   if (isPool(sender)) return given;
@@ -179,7 +192,7 @@ export function chainedDeliveries(
     steps.push({ came, delivery });
   };
   for (const route of outOf.get(sender) ?? []) {
-    for (const delivery of deliveriesOver(sender, details, [route])) {
+    for (const delivery of deliveriesOver(sender, details, [route], kept)) {
       const held = give(route.to, delivery);
       firstHops?.set(held, [...(firstHops.get(held) ?? []), route]);
       firstHop?.add(route.to);
@@ -265,10 +278,23 @@ export function newestStamp(reports: readonly IInteraction[]): number {
   return newest;
 }
 
-/** What *selects* hold, as a stamp compares them: each select but its priority and its put-back mark. */
+/** Whether one of *selects* picks something. */
+function picks(selects: Array<[string, any]>): boolean {
+  return selects.some(([, select]) => isActiveSelect(select));
+}
+
+/**
+ * What *selects* hold, as a stamp compares them: each select but its priority
+ * and its put-back mark. A select that picks nothing holds what any other
+ * that picks nothing holds, whatever its type, so a chart's click between its
+ * marks (`{POINT, []}`, hook/useVega) and its compile's empty select
+ * (`{UNDETERMINED, []}`) hold the same, and so do the selects of two views
+ * that pick nothing at all.
+ */
 function heldText(selects: Array<[string, any]>): string {
+  if (!picks(selects)) return '';
   return JSON.stringify(selects.map(([key, select]) => {
-    if (!select || typeof select !== 'object') return [key, select];
+    if (!isActiveSelect(select)) return [key, null];
     const held = { ...select };
     delete held.priority;
     delete held[DRAWN_AGAIN];
@@ -276,37 +302,60 @@ function heldText(selects: Array<[string, any]>): string {
   }));
 }
 
-/** Whether one of *selects* picks something. */
-function picks(selects: Array<[string, any]>): boolean {
-  return selects.some(([, select]) => isActiveSelect(select));
+/**
+ * Whether the view *view* of *details*, a node's report as the node sent it,
+ * holds the select made now: one sent at priority 1 with no put-back mark, a
+ * person's pick or clear (a chart's click, hook/useVega; an Autark view's
+ * pick, adapters/node/autkGrammarBehavior; a Map Editor node's pick), or a
+ * redraw's or an agent's change of a view.
+ */
+function madeNow(details: unknown, view: string): boolean {
+  return viewSelects(details, view).some(([, select]) => select?.priority === 1 && select?.[DRAWN_AGAIN] !== true);
 }
 
 /**
- * The stamps of *details*, a node's report, by view (`selectView`), from the
- * node's last report (*previous*) and the newest stamp the flow holds
- * (*newest*):
- * - a view whose selects hold what they held keeps its stamp: a selection
- *   told again is no new selection, at whatever priority;
+ * The stamps of *details*, a node's report as the node sent it, by view
+ * (`selectView`), from the node's last report (*previous*, with the selects
+ * it kept), the newest stamp the flow holds (*newest*) and the selects the
+ * node keeps now (*kept*, `keptSelects`):
+ * - a view whose select was made now (`madeNow`) takes the next stamp,
+ *   whatever it holds: a pick or a clear a person makes again is a new
+ *   selection;
+ * - every other view whose selects hold what they held (`heldText`) keeps its
+ *   stamp: a chart drawn again with no selection of its own (a compile sends
+ *   its selects with no priority, hook/useVega), and a view's select an
+ *   Autark node sends again at priority 0 beside another view's pick, are no
+ *   new selection;
  * - a view whose selects a chart puts back after a run (#884, marked
  *   `drawnAgain`, utils/references/selectionTags) takes the stamp it had
  *   before a draw emptied it, so it is no new selection either; with none, it
  *   is the first the flow holds of it, and new;
  * - every other view whose selects changed takes the next stamp, the one
- *   made now (at priority 1) last, and one that picked something and no
- *   longer does keeps the stamp it had then (`cleared`).
+ *   made now last, and one that picked something and no longer does keeps
+ *   the stamp it had then (`cleared`);
+ * - a view the node keeps the select of keeps its stamp.
  */
 export function stampReport(
   details: unknown,
-  previous: Pick<IInteraction, 'details' | 'stamps'> | undefined,
+  previous: Pick<IInteraction, 'details' | 'stamps' | 'kept'> | undefined,
   newest: number,
+  kept?: Record<string, unknown>,
 ): Record<string, SelectStamp> {
   const stamps: Record<string, SelectStamp> = {};
+  for (const key of Object.keys(kept ?? {})) {
+    const before = previous?.stamps?.[selectView(key)];
+    if (before !== undefined) stamps[selectView(key)] = before;
+  }
+  // What the node told last of each view, a view it kept among them.
+  const told = { ...(previous?.kept ?? {}), ...(previous?.details ?? {}) };
   const changed: string[] = [];
   for (const view of new Set(selectsIn(details).map(([key]) => selectView(key)))) {
     const before = previous?.stamps?.[view];
     const putBackAt = before?.cleared;
     const selects = viewSelects(details, view);
-    if (before !== undefined && heldText(selects) === heldText(viewSelects(previous?.details, view))) {
+    if (madeNow(details, view)) {
+      changed.push(view);
+    } else if (before !== undefined && heldText(selects) === heldText(viewSelects(told, view))) {
       stamps[view] = before;
     } else if (putBackAt !== undefined && selects.some(([, select]) => select?.[DRAWN_AGAIN] === true)) {
       stamps[view] = { at: putBackAt, cleared: putBackAt };
@@ -314,12 +363,11 @@ export function stampReport(
       changed.push(view);
     }
   }
-  const madeNow = (view: string) => viewSelects(details, view).some(([, select]) => select?.priority === 1);
-  changed.sort((a, b) => Number(madeNow(a)) - Number(madeNow(b)));
+  changed.sort((a, b) => Number(madeNow(details, a)) - Number(madeNow(details, b)));
   let next = newest;
   for (const view of changed) {
     const before = previous?.stamps?.[view];
-    const emptied = picks(viewSelects(previous?.details, view)) && !picks(viewSelects(details, view));
+    const emptied = picks(viewSelects(told, view)) && !picks(viewSelects(details, view));
     const cleared = before !== undefined && emptied ? before.at : before?.cleared;
     next += 1;
     stamps[view] = cleared === undefined ? { at: next } : { at: next, cleared };
@@ -327,8 +375,48 @@ export function stampReport(
   return stamps;
 }
 
+/**
+ * The selects an Autark node of several views keeps of the views its report
+ * *details* leaves out: the select of each view with an `id` that its last
+ * report (*previous*, with the selects that kept) held, as last told, while
+ * the node's document has that view (*dots*, its views' ids,
+ * utils/autkDocumentViews `viewDotIds`; null when the document does not read,
+ * which drops none). A redraw sends every view that held a selection empty
+ * and forgets it (adapters/node/autkGrammarBehavior), so the node's later
+ * reports leave it out: the view keeps that empty select and its stamp
+ * (`stampReport`), and a route out of its dot still carries it
+ * (`deliveriesOver`), so what it lit stays dark. Only `resolveDeliveries`
+ * reads what a report keeps: a pool sees the report as sent. A view with no
+ * `id` has no dot, so no route needs what it held, and none is kept.
+ * Undefined when the node keeps none.
+ */
+export function keptSelects(
+  details: unknown,
+  previous: Pick<IInteraction, 'details' | 'kept'> | undefined,
+  dots: readonly string[] | null,
+): Record<string, unknown> | undefined {
+  const sent = new Set(selectsIn(details).map(([key]) => key));
+  const kept: Record<string, unknown> = {};
+  for (const [key, select] of [...selectsIn(previous?.kept), ...selectsIn(previous?.details)]) {
+    const view = autkSelectionView(key);
+    if (view === null || sent.has(key) || (dots !== null && !dots.includes(view))) continue;
+    kept[key] = select;
+  }
+  return Object.keys(kept).length > 0 ? kept : undefined;
+}
+
+/** What *kept*, the selects a report keeps, holds of the views *dots* names; all of it when *dots* names none, as for a document that does not read. */
+function keptOn(kept: Record<string, unknown> | undefined, dots: readonly string[]): Record<string, unknown> | undefined {
+  if (kept === undefined || dots.length === 0) return kept;
+  const on = Object.entries(kept).filter(([key]) => dots.includes(autkSelectionView(key) ?? ''));
+  return on.length > 0 ? Object.fromEntries(on) : undefined;
+}
+
 /** A delivery a target can light, with its stamp. */
 type Candidate = { delivery: IInteraction; stamp: number };
+
+/** What a node holds of the selections: its deliveries, each with the stamp it was chosen by (`resolveDeliveries`). */
+export type HeldDeliveries = { deliveries: IInteraction[]; stamps: number[] };
 
 /** The newest of *candidates*, the first of those of one stamp; none when there are none. */
 function newestOf(candidates: readonly Candidate[]): Candidate | undefined {
@@ -341,25 +429,31 @@ function newestOf(candidates: readonly Candidate[]): Candidate | undefined {
 
 /**
  * What each node that is no pool holds of the selections, from every node's
- * latest report (*reports*, each with its `stamps`) over *routes*: by node,
- * one delivery for each of its targets, the oldest first.
+ * latest report (*reports*, each with its `stamps` and the selects it keeps,
+ * `kept`) over *routes*: by node, its deliveries, each with the stamp it was
+ * chosen by, which tell a selection made again from the one before
+ * (providers/flow/useInteractions).
  *
  * A target is the whole node, or each view of a node of several views: those
  * *viewsOf* gives (an Autark node's dots, read from its document) and each a
  * delivery names (`toView`). Its candidates are every delivery a route
  * straight from a report's node gives it (`chainedDeliveries`' first hop) and
  * every delivery along a chain that lights something (`lightsSomething`), and
- * it holds the newest (`deliveryStamp`). One straight from its node that
- * lights nothing is a candidate over a route that was there when the node
- * told it (*routeStamp*, the newest stamp given when the route came, against
- * the delivery's): it darkens what it reached then, as on main, and a route
- * drawn since hands on no selection that picks nothing. A delivery to the
- * whole node counts for each of its views, before a view's own of the same
- * stamp. When it is the newest for every view, the node holds it once, to the
- * whole node, as a node of one view does. Else each view holds its newest as
- * its own, a delivery to the whole node named as that view's (`toView`), so
- * no view holds one beside its own (adapters/node/autkViews
- * `receivedByView`).
+ * it holds the newest (`deliveryStamp`). A route out of a view the report
+ * leaves out carries the select its node keeps of that view, while the node's
+ * document has it (`keptSelects`). One straight from its node that lights
+ * nothing is a candidate over a route that was there when the node told it
+ * (*routeStamp*, the newest stamp given when the route came, against the
+ * delivery's): it darkens what it reached then, as on main, and a route drawn
+ * since hands on no selection that picks nothing. A delivery to the whole
+ * node counts for each of its views, before a view's own of the same stamp.
+ * When it is the newest for every view, the node holds it once, to the whole
+ * node, as a node of one view does. Else each view holds its newest as its
+ * own, the oldest first, a delivery to the whole node named as that view's
+ * (`toView`), and the node also holds the newest delivery to the whole node,
+ * an empty one included, once and first, for its views with no dot: a view
+ * lights the deliveries for it alone when it has any, else those for the
+ * whole node (adapters/node/autkViews `receivedByView`).
  */
 export function resolveDeliveries(
   reports: readonly IInteraction[],
@@ -368,11 +462,12 @@ export function resolveDeliveries(
   passesOn: (node: string) => boolean,
   viewsOf: (node: string) => readonly string[],
   routeStamp: (route: InteractionRoute) => number,
-): Map<string, IInteraction[]> {
+): Map<string, HeldDeliveries> {
   const reaching = new Map<string, Candidate[]>();
   for (const report of reports) {
     const firstHops = new Map<IInteraction, InteractionRoute[]>();
-    const given = chainedDeliveries(report.nodeId, report.details, routes, isPool, passesOn, undefined, firstHops);
+    const kept = keptOn(report.kept, viewsOf(report.nodeId));
+    const given = chainedDeliveries(report.nodeId, report.details, routes, isPool, passesOn, undefined, firstHops, kept);
     for (const [receiver, deliveries] of given) {
       if (isPool(receiver)) continue;
       const candidates = reaching.get(receiver) ?? [];
@@ -385,7 +480,7 @@ export function resolveDeliveries(
       reaching.set(receiver, candidates);
     }
   }
-  const held = new Map<string, IInteraction[]>();
+  const held = new Map<string, HeldDeliveries>();
   for (const [receiver, candidates] of reaching) {
     const whole = newestOf(candidates.filter(({ delivery }) => delivery.toView === undefined));
     const views = [...new Set([
@@ -397,14 +492,16 @@ export function resolveDeliveries(
       chosen: newestOf([...(whole ? [whole] : []), ...candidates.filter(({ delivery }) => delivery.toView === view)]),
     }));
     if (newest.every(({ chosen }) => chosen === whole)) {
-      held.set(receiver, whole ? [whole.delivery] : []);
+      held.set(receiver, whole ? { deliveries: [whole.delivery], stamps: [whole.stamp] } : { deliveries: [], stamps: [] });
       continue;
     }
     const each = newest.flatMap(({ view, chosen }) => (chosen === undefined ? [] : [{
       stamp: chosen.stamp,
       delivery: chosen === whole ? { ...chosen.delivery, toView: view } : chosen.delivery,
     }]));
-    held.set(receiver, each.sort((a, b) => a.stamp - b.stamp).map(({ delivery }) => delivery));
+    each.sort((a, b) => a.stamp - b.stamp);
+    const all = whole ? [whole, ...each] : each;
+    held.set(receiver, { deliveries: all.map(({ delivery }) => delivery), stamps: all.map(({ stamp }) => stamp) });
   }
   return held;
 }

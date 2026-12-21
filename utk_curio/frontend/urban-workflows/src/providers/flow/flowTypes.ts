@@ -57,6 +57,14 @@ export interface IInteraction {
      */
     stamps?: Record<string, SelectStamp>;
     /**
+     * On an Autark node's own selection, as the flow keeps it: the select of
+     * each view with an id that an earlier report held and this one leaves
+     * out, as last told, such as the empty one a redraw sent before it forgot
+     * the view (interactionRoutes `keptSelects`). Only the resolver reads it,
+     * for a route out of that view's dot; `details` stays as the node sent it.
+     */
+    kept?: Record<string, any>;
+    /**
      * On a node's own selection, as the flow keeps it: the newest stamp given
      * by the time it came, its own among them, so the count only grows,
      * though a selection put back takes an older stamp again.

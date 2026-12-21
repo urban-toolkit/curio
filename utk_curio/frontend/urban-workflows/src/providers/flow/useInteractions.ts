@@ -10,8 +10,8 @@ import { isActiveSelect } from "../../utils/selectionMatch";
 import { isEmptySpecBuffer } from "../../utils/starterSpec";
 import type { IInteraction, IPropagation } from "./flowTypes";
 import {
-    chainedDeliveries, interactionRoutes, newestStamp, resolveDeliveries, routeKey, sameDelivery, stampReport,
-    type InteractionRoute,
+    chainedDeliveries, interactionRoutes, keptSelects, newestStamp, resolveDeliveries, routeKey, sameDelivery, stampReport,
+    type HeldDeliveries, type InteractionRoute,
 } from "./interactionRoutes";
 
 /** Whether *interaction* holds a selection that picks something. */
@@ -64,9 +64,28 @@ function heldBy(node: any): IInteraction[] {
     return Array.isArray(node?.data?.interactions) ? node.data.interactions : [];
 }
 
-/** *node* holding *deliveries*: as it was when it holds the same, in the same order, so its effects do not run. */
-function holding(node: any, deliveries: IInteraction[]): any {
-    return sameList(heldBy(node), deliveries) ? node : { ...node, data: { ...node.data, interactions: deliveries } };
+/** Whether *stamps* and *others* are the same stamps, in the same order; none known is not the same. */
+function sameStamps(stamps: readonly number[] | undefined, others: readonly number[]): boolean {
+    return stamps !== undefined && stamps.length === others.length && stamps.every((stamp, index) => stamp === others[index]);
+}
+
+/** What a node holds that no selection reaches. */
+const NOTHING: HeldDeliveries = { deliveries: [], stamps: [] };
+
+/**
+ * *node* holding *held*: as it was when it holds the same deliveries, in the
+ * same order, chosen by the same stamps, so its effects do not run. Else with
+ * a list of its own, whose stamps *stampsOf* keeps by the list, so every
+ * effect on the list runs: the same pick made again reaches it as the same
+ * deliveries by a newer stamp, and a reader keyed on the list, as the Map
+ * Editor's (components/editFeatures/LayerWorkbench), reads it again.
+ */
+function holding(node: any, { deliveries, stamps }: HeldDeliveries, stampsOf: WeakMap<object, readonly number[]>): any {
+    const list = heldBy(node);
+    if (sameList(list, deliveries) && (deliveries.length === 0 || sameStamps(stampsOf.get(list), stamps))) return node;
+    const given = [...deliveries];
+    stampsOf.set(given, stamps);
+    return { ...node, data: { ...node.data, interactions: given } };
 }
 
 /** *nodes*, each as *change* gives it: the same list when none changed. */
@@ -90,21 +109,53 @@ export function useInteractions({
     reactFlow: ReactFlowInstance;
     setNodes: React.Dispatch<React.SetStateAction<Node[]>>;
 }) {
+    // The views of each Autark node of several views that an edge can name,
+    // by its document (utils/autkDocumentViews `viewDotIds`, its dots), each
+    // document read once: null while it does not read, as while it is typed.
+    const viewsReadRef = useRef(new Map<unknown, readonly string[] | null>());
+    const dotsOf = (node: Node | undefined): readonly string[] | null => {
+        if (node === undefined || getUnversionedFlowNodeType(node) != NodeType.AUTK_GRAMMAR) return null;
+        const read = viewsReadRef.current;
+        const written = documentOf(node);
+        if (!read.has(written)) {
+            if (read.size >= 64) read.clear();
+            read.set(written, viewDotIds(written));
+        }
+        return read.get(written) ?? null;
+    };
+    const viewsAmong = (all: readonly Node[]) => {
+        const views = new Map<string, readonly string[]>();
+        for (const node of all) {
+            const ids = dotsOf(node);
+            if (ids !== null) views.set(node.id, ids);
+        }
+        return (id: string): readonly string[] => views.get(id) ?? [];
+    };
+    const nodesRef = useRef(nodes);
+    nodesRef.current = nodes;
+
     // Every node records its selections through this one callback, whether
     // it was built here or received from a collaborator: the node that
     // changed gets priority 1, every other node's latest selection 0, each in
     // its place. Each view's selects are stamped from one count
-    // (interactionRoutes `stampReport`): a view whose selects changed takes
-    // the next, and one that tells again what it held, at whatever priority,
-    // keeps its own, as does a selection a chart puts back after a run.
+    // (interactionRoutes `stampReport`): a view whose select was made now, a
+    // pick or a clear a person makes, takes the next, made again or not; a
+    // chart drawn again with no selection of its own and a view's select sent
+    // again beside another view's pick keep theirs, and a selection a chart
+    // puts back after a run takes back the one it had. A view of an Autark
+    // node the report leaves out, as a redraw forgets one, keeps its last
+    // select and its stamp while the node's document has it (`keptSelects`).
     const interactionsCallback = useCallback((details: any, nodeId: string) => {
+        const dots = dotsOf(nodesRef.current.find((node) => node.id === nodeId));
         setInteractions((prevInteractions: IInteraction[]) => {
             const previous = prevInteractions.find((interaction) => interaction.nodeId == nodeId);
             const newest = newestStamp(prevInteractions);
-            const stamps = stampReport(details, previous, newest);
+            const kept = keptSelects(details, previous, dots);
+            const stamps = stampReport(details, previous, newest, kept);
             const reported: IInteraction = {
                 nodeId, details, priority: 1, stamps,
                 newest: Math.max(newest, ...Object.values(stamps).map((stamp) => stamp.at)),
+                ...(kept === undefined ? {} : { kept }),
             };
             let known = false;
             const newInteractions = prevInteractions.map((interaction) => {
@@ -117,26 +168,9 @@ export function useInteractions({
         });
     }, [setInteractions]);
 
-    // The views of each Autark node of several views that an edge can name,
-    // by its document (utils/autkDocumentViews `viewDotIds`, its dots), each
-    // document read once.
-    const viewsReadRef = useRef(new Map<unknown, readonly string[]>());
-    const viewsAmong = (all: readonly Node[]) => {
-        const read = viewsReadRef.current;
-        const views = new Map<string, readonly string[]>();
-        for (const node of all) {
-            if (getUnversionedFlowNodeType(node) != NodeType.AUTK_GRAMMAR) continue;
-            const written = documentOf(node);
-            let ids = read.get(written);
-            if (ids === undefined) {
-                ids = viewDotIds(written) ?? [];
-                if (read.size >= 64) read.clear();
-                read.set(written, ids);
-            }
-            views.set(node.id, ids);
-        }
-        return (id: string): readonly string[] => views.get(id) ?? [];
-    };
+    // The stamps each list a node holds was chosen by, by the list, to tell
+    // the same deliveries by a newer stamp, a selection made again (`holding`).
+    const stampsOfRef = useRef(new WeakMap<object, readonly number[]>());
 
     // The newest stamp given when each route came (`routeKey`), set as the
     // edges change (below): a selection that picks nothing darkens only what
@@ -168,9 +202,12 @@ export function useInteractions({
     // (`resolveDeliveries`). A selection made or cleared in a view replaces
     // what the views linked straight to it lit, view by view. Further along
     // a chain, a cleared selection or a redraw takes back only its own, and
-    // the view falls back to what still reaches it. A selection told again,
-    // or put back after a run, is no new selection. A node that holds the
-    // same keeps its array, so its effects do not run.
+    // the view falls back to what still reaches it. A pick or a clear made
+    // again is a new selection; a redraw with no selection of its own, a
+    // selection put back after a run, and a view's selection sent again
+    // beside another view's pick are not. A node that holds the same
+    // deliveries, chosen by the same stamps, keeps its array, so its effects
+    // do not run; one that holds a selection made again gets a new array.
     // A pool, as on main, holds what the selection that just changed (priority
     // 1) gives it over a route straight from its node, in place of what it
     // held, each delivery once, however many routes give it.
@@ -191,10 +228,11 @@ export function useInteractions({
             }
         }
         const resolved = resolveDeliveries(interactions, routes, isPool, passesOn, viewsAmong(nodes), routeStampOf(interactions));
+        const stampsOf = stampsOfRef.current;
 
         setNodes((nds: any) =>
             eachNode(nds, (node: any) => {
-                if (!pools.has(node.id)) return holding(node, resolved.get(node.id) ?? []);
+                if (!pools.has(node.id)) return holding(node, resolved.get(node.id) ?? NOTHING, stampsOf);
                 const bySender = given.get(node.id);
                 if (!bySender) return node;
                 const list: IInteraction[] = [];
@@ -350,10 +388,11 @@ export function useInteractions({
             interactionsRef.current, [...routes.values()], isPool, passesOnAmong(nodes), viewsAmong(nodes),
             routeStampOf(interactionsRef.current),
         );
+        const stampsOf = stampsOfRef.current;
 
         setNodes((nds: any) =>
             eachNode(nds, (node: any) => {
-                if (!pools.has(node.id)) return holding(node, resolved.get(node.id) ?? []);
+                if (!pools.has(node.id)) return holding(node, resolved.get(node.id) ?? NOTHING, stampsOf);
                 const held = heldBy(node);
                 const given = deliver.get(node.id);
                 if (given && !given.every((delivery) => held.some((entry) => sameDelivery(entry, delivery)))) {
