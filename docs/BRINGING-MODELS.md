@@ -275,7 +275,8 @@ The `model` block describes the weights:
   they are described, and their size in bytes. The card and the details show
   them.
 - `fetch`: for weights the package ships without, which whoever runs Curio
-  fetches from Hugging Face ([MODEL-CATALOG.md, The manifest](MODEL-CATALOG.md#6-the-manifest)).
+  fetches from Hugging Face or from a URL for each file
+  ([MODEL-CATALOG.md, The manifest](MODEL-CATALOG.md#6-the-manifest)).
 
 Every field is in [MODEL-CATALOG.md, The manifest](MODEL-CATALOG.md#6-the-manifest)
 and in the [node package schema](schemas/node-package.v4.json).
