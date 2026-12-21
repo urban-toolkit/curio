@@ -179,6 +179,31 @@ def test_two_processes_adding_at_once_sum_exactly(histories, clock, monkeypatch)
     ]
 
 
+def test_a_read_in_another_process_waits_behind_a_write_that_waits(histories, clock, monkeypatch):
+    """dhruv's order (issue #1646) at a history, which the monitor's routes
+    read shared: a read of another process holds the file, a write here waits
+    for it, and then a read of a third process asks. That read sees the
+    write: it gets in only after the write that waited for the first read."""
+    from utk_curio.backend.tests._support.two_processes import read_after_a_waiting_write
+
+    usage = _tally()
+    usage.add({"key": "request", "count": 1, "ms": 10, "buckets": [1, 0]})
+    assert usage.flush() is True
+
+    def _write():
+        usage.add({"key": "request", "count": 5, "ms": 50, "buckets": [3, 2]})
+        assert usage.flush() is True
+
+    def _read():
+        assert usage.rows() == [
+            {"at": _at(T), "span": "5m", "key": "request", "count": 6, "ms": 60, "buckets": [4, 2]},
+        ], "the read of another process read before the write that waited wrote"
+
+    error = read_after_a_waiting_write(usage.path().with_name("usage.lock"), _write, _read, monkeypatch)
+
+    assert error == "", error
+
+
 def test_a_write_that_fails_keeps_its_rows_for_the_next_and_is_logged_once(histories, clock, tmp_path,
                                                                             monkeypatch, caplog):
     folder = history._folder()
