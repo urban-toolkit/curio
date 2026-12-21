@@ -13,6 +13,11 @@ objects and from the grammar's (``window.__curio_mapDrawing``):
   map's planar units (``pointSizeUnits``). It shows autk-map's selection
   editor (``showUi.selection``), and its camera fits it on its layers
   (``camera.fitBounds``), which keeps the node's framing;
+- a map of the regions and the flow alone, over layers another node loads: the
+  flow's arrow runs between its two places where the map shows them, on a
+  canvas zoomed out, at the zoom the canvas takes next, and on a dashboard
+  that shrinks the map's tile. The page shows a node at the size it is laid
+  out at times the zoom, and autk-map places an arrow by the size on screen;
 - three maps of three towers, each picked from the start, each measuring them
   by its ``buildingAnalysis``: the heights of the picked towers
   (``summary``), the share of the first tower's view that each other tower
@@ -46,11 +51,16 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from .test_dashboard_page_e2e import _open_dashboard, _pin, _save
 from .utils import (
     assert_autark_map_drawn,
     autark_map_framing,
+    node_locator,
     play_node,
     require_owner_view,
+    save_node_closeup,
+    set_canvas_zoom,
+    settled_viewport,
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
@@ -61,6 +71,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.accounts
 
 AUTARK_TYPE = "curio.builtin/autk-grammar"
+CLOSEUP_STEM = "autark-map-keys-574"
 
 
 def _ring(west: float, south: float, east: float, north: float) -> list[list[float]]:
@@ -117,6 +128,23 @@ FLOW_MAP = {
         ],
     },
 }
+
+#: The area and its lanes, loaded by a node of their own, and the map of them with the regions and the flow over them:
+#: a dashboard draws a pinned map from its input's saved output.
+ARROW_DATA = {"data": [AREA, LANES]}
+ARROW_MAP = {"map": {
+    "regions": REGIONS,
+    "flows": FLOWS,
+    "layerRefs": [{"dataRef": "area", "color": "#e8e8e8"}, {"dataRef": "lanes", "title": "Roads", "layerType": "roads"}],
+}}
+#: The canvas zooms the arrow is read at: the one its map is drawn at, and the one it is shown at next.
+DRAWN_AT, SHOWN_AT = 0.6, 0.85
+#: A tile larger than the page, which a dashboard then shrinks to fit.
+LARGE_TILE = {"width": 1700, "height": 900}
+#: How far the arrow may lie from its places on the page, in pixels.
+ARROW_SLACK = 1.5
+#: How much of a map a view straight down shows from top to bottom, in degrees: autk-core's camera.
+FIELD_OF_VIEW = 45
 
 #: Three towers in a row, west to east, 30, 20 and 45 m tall, a park west of
 #: them and water east of them, in an area of their own.
@@ -210,6 +238,20 @@ _DRAWING_JS = "(id) => typeof window.__curio_mapDrawing === 'function' ? window.
 _VIEWS_JS = "(id) => typeof window.__curio_mapViews === 'function' ? window.__curio_mapViews(id) : null"
 _TOUR_ENDED_JS = ("(id) => typeof window.__curio_mapTourEnded === 'function' ? window.__curio_mapTourEnded(id) "
                   ": Promise.resolve(null)")
+# A node's map as the page shows it: its canvas's box, the zoom it is shown at, its camera's view, and the points of
+# each line autk-map draws over it for its flows, an arrow's shaft then its head, where the page shows them.
+_SHOWN_MAP_JS = """(id) => {
+    const canvas = document.getElementById('autk-grammar-map-' + id);
+    const views = window.__curio_mapViews ? window.__curio_mapViews(id) : null;
+    if (!canvas || !views || !views[0]) return null;
+    const { left, top, width, height } = canvas.getBoundingClientRect();
+    const lines = [...canvas.parentElement.querySelectorAll('.autk-selection-overlay polyline')].map((line) =>
+        Array.from(line.points, (point) => {
+            const { x, y } = new DOMPoint(point.x, point.y).matrixTransform(line.getScreenCTM());
+            return [x, y];
+        }));
+    return { left, top, width, height, zoom: width / canvas.offsetWidth, view: views[0], lines };
+}"""
 
 
 def _node(node_id: str, x: int, y: int, document: dict) -> dict:
@@ -219,9 +261,16 @@ def _node(node_id: str, x: int, y: int, document: dict) -> dict:
     }
 
 
-def _open(page, app_frontend, current_server: str, name: str, nodes: list) -> list[str]:
-    """Open a dataflow of *nodes* as its owner; return the console's errors as they come."""
-    spec = {"dataflow": {"name": name.replace(" ", ""), "task": "", "nodes": nodes, "edges": []}}
+def _edge(source: str, target: str) -> dict:
+    return {
+        "id": f"reactflow__edge-{source}out-{target}in",
+        "source": source, "target": target, "sourceHandle": "out", "targetHandle": "in",
+    }
+
+
+def _open(page, app_frontend, current_server: str, name: str, nodes: list, edges: list | None = None) -> list[str]:
+    """Open a dataflow of *nodes* and *edges* as its owner; return the console's errors as they come."""
+    spec = {"dataflow": {"name": name.replace(" ", ""), "task": "", "nodes": nodes, "edges": edges or []}}
     errors: list[str] = []
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
     stub_login_and_enter_workflow(
@@ -269,6 +318,54 @@ def _world_mercator(lon: float, lat: float) -> tuple[float, float]:
     phi = math.radians(lat)
     ratio = ((1 - e * math.sin(phi)) / (1 + e * math.sin(phi))) ** (e / 2)
     return a * math.radians(lon), a * math.log(math.tan(math.pi / 4 + phi / 2) * ratio)
+
+
+def _place_on_the_page(shown: dict, lon: float, lat: float) -> tuple[float, float]:
+    """Where a map that looks straight down, north up, shows *lon*, *lat* on the page: *shown* is what
+    ``_SHOWN_MAP_JS`` reads of it."""
+    eye, look, up, origin = (shown["view"][key] for key in ("eye", "lookAt", "up", "origin"))
+    assert math.dist(eye[:2], look[:2]) < 1e-3 and abs(up[0]) < 1e-6 < up[1], (
+        f"the map does not look straight down, north up: {shown['view']}"
+    )
+    x, y = _world_mercator(lon, lat)
+    pixels = shown["height"] / (2 * eye[2] * math.tan(math.radians(FIELD_OF_VIEW) / 2))
+    return (shown["left"] + shown["width"] / 2 + (x - origin[0] - eye[0]) * pixels,
+            shown["top"] + shown["height"] / 2 - (y - origin[1] - eye[1]) * pixels)
+
+
+def _arrow_on_the_map(page, node_id: str, where: str, *, timeout: float = 15000) -> float:
+    """Assert that the arrow of FLOWS runs from its ``a`` to its ``b`` where *node_id*'s map shows them, its head's
+    tip at its end; return the zoom the page shows the map at. Fails naming *where* otherwise."""
+    [flow] = FLOWS
+    deadline, read = time.monotonic() + timeout / 1000, None
+    while True:
+        shown = page.evaluate(_SHOWN_MAP_JS, node_id)
+        if shown and len(shown["lines"]) == 2:
+            (shaft, head), start, end = shown["lines"], *(_place_on_the_page(shown, *flow[key]) for key in ("a", "b"))
+            read = {"zoom": shown["zoom"], "starts": shaft[0], "ends": shaft[-1], "tip": head[1], "a": start, "b": end}
+            off = max(math.dist(read["starts"], start), math.dist(read["ends"], end), math.dist(read["tip"], end))
+            if off <= ARROW_SLACK:
+                return shown["zoom"]
+        assert time.monotonic() < deadline, (
+            f"{where}: the flow's arrow is not on node {node_id}'s map, whose places a and b the page shows at: "
+            f"{read or shown}"
+        )
+        page.wait_for_timeout(250)
+
+
+def _pan(page, node_id: str) -> None:
+    """Drag *node_id*'s map by its middle, a tenth of its width and height, as a person does: autk-map then draws
+    what lies over it anew, at the zoom the page shows it at."""
+    before = page.evaluate(_SHOWN_MAP_JS, node_id)
+    x, y = before["left"] + before["width"] / 2, before["top"] + before["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - before["width"] / 10, y + before["height"] / 10, steps=8)
+    page.mouse.up()
+    deadline = time.monotonic() + 15
+    while math.dist(page.evaluate(_SHOWN_MAP_JS, node_id)["view"]["eye"], before["view"]["eye"]) < 1:
+        assert time.monotonic() < deadline, f"a drag across node {node_id}'s map did not pan it from {before['view']}"
+        page.wait_for_timeout(250)
 
 
 def _terrarium_tile() -> bytes:
@@ -330,6 +427,50 @@ def test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_
     # Fit on its layers: the node's framing, which its camera keeps.
     framing = autark_map_framing(page, flows, timeout=30000)
     assert framing is None, f"{framing} (camera.fitBounds)"
+    _no_node_error(errors)
+
+
+def test_a_flows_arrow_runs_between_its_places_on_the_map_at_every_canvas_zoom(
+    app_frontend: "FrontendPage",
+    current_server: str,
+    page,
+):
+    data, arrow = "arrow-data", "arrow-map"
+    errors = _open(page, app_frontend, current_server, "Autark Flow Arrow",
+                   [_node(data, 500, 800, ARROW_DATA), _node(arrow, 500, 300, ARROW_MAP)], [_edge(data, arrow)])
+    node_locator(page, arrow).wait_for(state="visible", timeout=45000)
+    settled_viewport(page)
+    set_canvas_zoom(page, DRAWN_AT)
+    _drawn(page, arrow, "a map of regions and the flow between them, on a canvas zoomed out")
+    zoom = _arrow_on_the_map(page, arrow, f"on a map drawn at canvas zoom {DRAWN_AT}")
+    assert abs(zoom - DRAWN_AT) < 0.01, f"the page shows the map at zoom {zoom}, not at the canvas's {DRAWN_AT}"
+
+    set_canvas_zoom(page, SHOWN_AT)
+    zoom = _arrow_on_the_map(page, arrow, f"at canvas zoom {SHOWN_AT}, on a map drawn at {DRAWN_AT}")
+    assert abs(zoom - SHOWN_AT) < 0.01, f"the page shows the map at zoom {zoom}, not at the canvas's {SHOWN_AT}"
+    _no_node_error(errors)
+    save_node_closeup(page, CLOSEUP_STEM, arrow, test_name="regions_and_flows", sweep_toasts=True, still=True)
+
+
+def test_a_flows_arrow_runs_between_its_places_on_a_dashboard_that_shrinks_its_tile(
+    app_frontend: "FrontendPage",
+    current_server: str,
+    page,
+):
+    data, arrow = "arrow-data", "arrow-map"
+    errors = _open(page, app_frontend, current_server, "Autark Flow Dashboard",
+                   [_node(data, 120, 1100, ARROW_DATA), {**_node(arrow, 120, 40, ARROW_MAP), **LARGE_TILE}],
+                   [_edge(data, arrow)])
+    project_id = page.url.rsplit("/", 1)[-1]
+    _drawn(page, arrow, "a large map of regions and the flow between them")
+    _pin(page, arrow)
+    _save(page)
+
+    _open_dashboard(page, app_frontend.base_url, project_id)
+    assert_autark_map_drawn(page, arrow, timeout=120000, attach_as="the large map on a dashboard")
+    _pan(page, arrow)
+    zoom = _arrow_on_the_map(page, arrow, "on a dashboard, once its map is panned")
+    assert zoom < 0.9, f"the dashboard shows its tile at zoom {zoom}, not shrunk to fit the page"
     _no_node_error(errors)
 
 
