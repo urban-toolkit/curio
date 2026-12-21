@@ -2,24 +2,32 @@ import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react'
 import { useEdges } from 'reactflow';
 import { NodeBehaviorHook } from '../../registry/types';
 import { NodeEmptyState } from '../../components/nodes/NodeEmptyState';
-import { hasIncomingEdge, resolveNodeEmptyReason } from '../../utils/nodeEmptyState';
+import { hasIncomingEdge, isTabularPayload, resolveNodeEmptyReason } from '../../utils/nodeEmptyState';
 import { useGrammarInputState } from '../../hook/useGrammarInputState';
 import { NodeType, VisInteractionType } from '../../constants';
 import { useProvenanceContext } from '../../providers/ProvenanceProvider';
 import { useFlowContext } from '../../providers/FlowProvider';
 import { useAgentsDataflowId } from '../../providers/agents/useAgentsDataflowId';
 import { useToastContext } from '../../providers/ToastProvider';
-import { fetchData } from '../../services/api';
 import { refusalIn } from '../../services/refusedReads';
 import { formatDate, mapTypes } from '../../utils/formatters';
 import { ICodeDataContent } from '../../types';
 import { resolveImageColumns } from '../../utils/imageColumns';
-import ContentTable from './components/ContentTable';
 import { CopyButton } from '../../components/CopyButton';
 import ImageCardGrid from './components/ImageCardGrid';
 import FrameTabs from './components/FrameTabs';
+import { RasterTab, TabTable } from './components/TabBodies';
 import { toRows } from '../../utils/rowSource';
-import { keyedFramesAsOutputs, unwrapValueEnvelopes } from '../../utils/sandboxEnvelope';
+import { unwrapValueEnvelopes } from '../../utils/sandboxEnvelope';
+import {
+  inputsOf,
+  inputTabsAtOnce,
+  previewedInput,
+  readInputTabs,
+  type InputRead,
+  type InputReadOptions,
+} from '../../utils/inputTabs';
+import { poolTabKind, type PoolTabKind } from '../../utils/poolTabs';
 import {
   registerNodeSettingWriter,
   registerNodeWidgetWriter,
@@ -55,8 +63,6 @@ function buildTableRows(parsedOutput: ICodeDataContent): any[] {
   return toRows(parsedOutput as any);
 }
 
-type SimpleVisMode = 'table' | 'image' | 'text';
-
 /** Sentinel for "show every image column", the default. */
 export const ALL_IMAGE_COLUMNS = 'all';
 
@@ -71,27 +77,6 @@ function toDisplayString(input: any): string {
   }
 }
 
-function isFrame(input: any): boolean {
-  const dt = input?.dataType;
-  return dt === 'dataframe' || dt === 'geodataframe';
-}
-
-/** A reference to an artifact whose content the view has not read yet. */
-function isUnread(input: any): boolean {
-  return typeof input?.path === 'string' && input.path !== '' && !('data' in input);
-}
-
-/**
- * The frames of a dict of frames, as a node returns one (`{"videos": ...,
- * "tracks": ...}`), each a tab named after its key, as a Data Pool shows them
- * (hook/useTableData); null for any other input, a JSON dict among them,
- * which shows as its text.
- */
-function frameTabs(parsedInput: any): any[] | null {
-  if (parsedInput?.dataType !== 'dict') return null;
-  return keyedFramesAsOutputs(parsedInput.data)?.data ?? null;
-}
-
 /** The node's persisted image-column choice; see the picker below. */
 export function resolveImageColumnChoice(data: any): string {
   const raw = data?.simpleVis?.imageColumn;
@@ -100,7 +85,39 @@ export function resolveImageColumnChoice(data: any): string {
 }
 
 /**
- * What to render, derived once from a resolved payload.
+ * How the view reads its inputs, as a Data Pool does (utils/inputTabs), but
+ * for the rows an input carries, which it shows as they came: a Data Pool's,
+ * with the flags a selection set on them, which light the view's cards.
+ */
+const READ: InputReadOptions = { asCarried: true };
+
+/** What the view shows of its inputs. */
+interface InputView {
+  /** Its inputs, each as the view was handed it. */
+  inputs: any[];
+  /** Their tabs, in order: a tab per table, layer, raster or value. */
+  tabs: any[];
+  /** What each tab's text reads: its own data, else what was read of its input. */
+  values: any[];
+  /** Whether what was read of an input is a table, rows or none. */
+  tabular: boolean;
+}
+
+const NO_VIEW: InputView = { inputs: [], tabs: [], values: [], tabular: false };
+
+function viewOf(reads: InputRead[]): InputView {
+  return {
+    inputs: reads.map((read) => read.input),
+    tabs: reads.flatMap((read) => read.tabs),
+    values: reads.flatMap((read) => read.tabs.map((tab) => (tab?.data !== undefined ? tab : read.read))),
+    tabular: reads.some((read) => isTabularPayload(read.read)),
+  };
+}
+
+/**
+ * What to render of the tab at *open* of *view*: a table, as image cards when
+ * its rows hold images; a raster, which says it is one; or a value, as its
+ * text.
  *
  * Rows come first and the mode follows from them. That ordering is the fix for
  * #276: the previous check read `input.data.image_id`, a DataFrame *column
@@ -109,42 +126,35 @@ export function resolveImageColumnChoice(data: any): string {
  * no path at all. `buildTableRows` already flattened both shapes; now one
  * answer serves the table, the images and the interaction flags alike.
  */
-function deriveView(parsedInput: any): {
-  mode: SimpleVisMode;
+function deriveTab(view: InputView, open: number): {
+  kind: PoolTabKind;
   rows: any[];
   /** A table's columns' dtypes, which its envelope names (`schema`). */
   dtypes?: Record<string, string>;
   imageColumns: string[];
   textContent: string;
 } {
-  // Nothing wired in yet, or an upstream that has not run. There is no payload
-  // to describe, so every branch stays empty and the caller falls through to
-  // the empty state that says which of those it is (#224). Without this guard a
-  // freshly dropped node has `input === ''`, whose JSON is the two-character
-  // string `""`, which is truthy and renders as a text payload.
-  if (parsedInput == null || parsedInput === '') {
-    return { mode: 'text', rows: [], imageColumns: [], textContent: '' };
-  }
-  const rows = isFrame(parsedInput) ? buildTableRows(parsedInput) : [];
-  const imageColumns = resolveImageColumns(rows);
-  if (imageColumns.length > 0) return { mode: 'image', rows, imageColumns, textContent: '' };
-  if (isFrame(parsedInput)) return { mode: 'table', rows, dtypes: parsedInput.schema, imageColumns: [], textContent: '' };
-  // A reference the view reads before it shows it, of anything but a table
-  // (a dict of frames a node returns, say), is no text: until its read ends,
-  // the body says its input is on its way.
-  if (isUnread(parsedInput)) return { mode: 'text', rows: [], imageColumns: [], textContent: '' };
-  return { mode: 'text', rows: [], imageColumns: [], textContent: toDisplayString(parsedInput) };
+  const tab = view.tabs[open];
+  const kind = poolTabKind(tab);
+  const rows = tab !== undefined && kind === 'table' ? buildTableRows(tab) : [];
+  return {
+    kind,
+    rows,
+    dtypes: kind === 'table' ? tab?.schema : undefined,
+    imageColumns: resolveImageColumns(rows),
+    textContent: tab !== undefined && kind === 'value' ? toDisplayString(view.values[open]) : '',
+  };
 }
 
 /**
- * What to render of an input: a dict of frames as its tabs, the one at
- * *open* shown (the first when it has no tab there), and any other input as
- * itself, with no tabs.
+ * The view's outcome: what was read of its input, and with several inputs, a
+ * bundle of what was read of each.
  */
-function deriveInput(parsedInput: any, open: number) {
-  const tabs = frameTabs(parsedInput);
-  const shown = tabs && open < tabs.length ? open : 0;
-  return { tabs, open: shown, ...deriveView(tabs ? tabs[shown] : parsedInput) };
+function outcomeOf(input: any, reads: InputRead[]): any {
+  if (reads.length === 1) return reads[0].read;
+  // None was read from its artifact: the input is what was read.
+  if (reads.every((read) => read.read === read.input)) return input;
+  return { dataType: 'outputs', data: reads.map((read) => read.read) };
 }
 
 export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
@@ -159,31 +169,25 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
   // A fresh list each render: the content below changes with what it says.
   const downloadsSaid = upstreamDownloads.join("\n");
   // Lazy init: if input is already present on mount seed the view so the
-  // first render already produces a contentComponent. One that carries its
-  // rows shows at once, a dict of frames as its tabs; the effect reads one
-  // that names its artifact.
-  const initial = useMemo(() => deriveInput(data.input, 0), []);
-  const [currentMode, setCurrentMode] = useState<SimpleVisMode>(initial.mode);
-  const [rows, setRows] = useState<any[]>(initial.rows);
-  // Each column's dtype, by which the table reads a duration in words.
-  const [dtypes, setDtypes] = useState<Record<string, string> | undefined>(initial.dtypes);
-  const [imageColumns, setImageColumns] = useState<string[]>(initial.imageColumns);
-  const [textContent, setTextContent] = useState<string>(initial.textContent);
-  // A dict of frames' tabs, and the open one, whose frame the view shows.
-  const [tabs, setTabs] = useState<any[] | null>(initial.tabs);
-  const [openTab, setOpenTab] = useState<number>(initial.open);
-  const tabsRef = useRef<any[] | null>(initial.tabs);
-  const openTabRef = useRef<number>(initial.open);
+  // first render already produces a contentComponent. Inputs that carry
+  // their rows show at once, as their tabs; the effect reads those that name
+  // their artifact.
+  const initial = useMemo(() => inputTabsAtOnce(inputsOf(data.input), READ), []);
+  // The view's inputs and their tabs, and the open one, which the view shows.
+  const [view, setView] = useState<InputView>(() => (initial ? viewOf(initial) : NO_VIEW));
+  const [openTab, setOpenTab] = useState<number>(0);
+  const viewRef = useRef<InputView>(view);
+  const openTabRef = useRef<number>(0);
   const [interactions, setInteractions] = useState<Record<string, SelectDetail>>({});
   const interactionsRef = useRef(interactions);
   const dataInputBypass = useRef(false);
   // While the rows of the input that just arrived are read (a fetch of its
-  // path): the body says what it shows is coming, not that the input is not a
-  // table. Told in the render that brings the input, not an effect after it:
-  // an input is read once the read of it, the latest, has ended. The one the
-  // node mounted with is read already when its first view above holds its
-  // rows; one that names its artifact is read as a later one is.
-  const [readInput, setReadInput] = useState<unknown>(() => (data.input?.path ? null : data.input));
+  // artifact): the body says what it shows is coming, not that the input is
+  // not a table. Told in the render that brings the input, not an effect
+  // after it: an input is read once the read of it, the latest, has ended.
+  // The one the node mounted with is read already when its first view above
+  // holds its tabs; one that names its artifact is read as a later one is.
+  const [readInput, setReadInput] = useState<unknown>(() => (initial ? data.input : null));
   const latestInputRef = useRef<unknown>(data.input);
   const reading = data.input != null && data.input !== '' && data.input !== readInput;
 
@@ -212,39 +216,31 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
   // asks the view waits for (`untilHandedOn`, below).
   const readingRef = useRef<Promise<void> | null>(null);
 
-  /** Shows one frame, or a value, as derived (`deriveView`). */
-  const show = useCallback((view: ReturnType<typeof deriveView>) => {
-    setCurrentMode(view.mode);
-    setRows(view.rows);
-    setDtypes(view.dtypes);
-    setImageColumns(view.imageColumns);
-    setTextContent(view.textContent);
-  }, []);
-
-  /** Opens the tab at *open* of *frames*, a dict of frames' tabs, or none. */
-  const openTabOf = useCallback((frames: any[] | null, open: number) => {
-    tabsRef.current = frames;
+  /** Shows *next*, the tab open at its place still open when *next* has one
+   *  there, as a Data Pool's is, else its first. */
+  const show = useCallback((next: InputView) => {
+    const open = openTabRef.current < next.tabs.length ? openTabRef.current : 0;
+    viewRef.current = next;
     openTabRef.current = open;
-    setTabs(frames);
+    setView(next);
     setOpenTab(open);
   }, []);
 
-  // A click on a tab shows its frame as the view shows any frame. A player
-  // that plays in the tab it leaves closes, which takes its range away.
+  // A click on a tab shows it. A player that plays in the tab it leaves
+  // closes, which takes its range away.
   const selectTab = useCallback((key: string) => {
-    const frames = tabsRef.current;
     const index = Number(key);
-    if (!frames || !Number.isInteger(index) || index < 0 || index >= frames.length) return;
-    openTabOf(frames, index);
-    show(deriveView(frames[index]));
-  }, [openTabOf, show]);
+    if (!Number.isInteger(index) || index < 0 || index >= viewRef.current.tabs.length) return;
+    openTabRef.current = index;
+    setOpenTab(index);
+  }, []);
 
   useEffect(() => {
     const handleInput = async () => {
       // The input the node mounted with is read too: it can reach the node
       // before the node mounts, as a dashboard's saved output reaches a tile,
-      // and its first view above cannot read a path. It is no new run, so it
-      // is filed in no provenance and sent no further, as a later input is.
+      // and its first view above cannot read an artifact. It is no new run, so
+      // it is filed in no provenance and sent no further, as a later input is.
       const arrived = dataInputBypass.current;
       dataInputBypass.current = true;
       if (data.input == null || data.input === '') return;
@@ -255,33 +251,33 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
         const startTime = formatDate(new Date());
         const typesInput = input.dataType ? [input.dataType] : [];
 
-        let parsedInput = input;
-        if (parsedInput.path) {
-          try {
-            parsedInput = await fetchData(parsedInput.path);
-          } catch (err) {
-            // A read the server refused in words says them; any other, these.
-            showToast(refusalIn(err) ?? 'Error fetching data. Please try again.', 'error');
-            return;
-          }
+        // Each input, one per wired circle, read as a Data Pool reads it.
+        let reads: InputRead[];
+        try {
+          reads = await readInputTabs(inputsOf(input), READ);
+        } catch (err) {
+          // A read the server refused in words says them; any other, these.
+          showToast(refusalIn(err) ?? 'Error fetching data. Please try again.', 'error');
+          return;
+        }
+        if (reads.some((read) => read.failed)) {
+          showToast('Error fetching data. Please try again.', 'error');
+          return;
         }
 
         if (arrived) {
           nodeExecProv(startTime, startTime, workflowNameRef.current, data.nodeId, mapTypes(typesInput), mapTypes(typesInput), '');
         }
 
-        // A dict of frames keeps the tab open at its place, as a Data
-        // Pool's tabs do, when the new input has one there.
-        const view = deriveInput(parsedInput, openTabRef.current);
-        openTabOf(view.tabs, view.open);
-        show(view);
+        show(viewOf(reads));
 
         // Downstream first, then the outcome: the outcome is what tells a Run All
         // this node is done, and the nodes it feeds must have the rows by then.
+        // With several inputs, the bundle of them goes on.
         if (arrived && typeof data.outputCallback === 'function') {
           data.outputCallback(data.nodeId, input);
         }
-        nodeState.setOutput({ code: 'success', content: parsedInput });
+        nodeState.setOutput({ code: 'success', content: outcomeOf(input, reads) });
       } finally {
         // A failed read ends it too: the body then says what it has.
         if (latestInputRef.current === input) setReadInput(input);
@@ -314,6 +310,13 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
       data.interactionsCallback(interactions, data.nodeId);
     }
   }, [interactions]);
+
+  // The open tab, as it shows: derived once per view and tab, so its rows keep
+  // their identity, and so do the cards' flags and the body.
+  const { kind, rows, dtypes, imageColumns, textContent } = useMemo(() => deriveTab(view, openTab), [view, openTab]);
+  // The input the server previews for the open tab, when the tab is the one
+  // frame its input names (utils/inputTabs).
+  const previewed = previewedInput(view.inputs, view.tabs, openTab, READ);
 
   // A card is a row, so the index sent downstream is the row index. It used to
   // be the position in a flattened image list, which only matched when every
@@ -437,21 +440,18 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
 
   // Memoize so the JSX reference is stable across re-renders. NodeEditor
   // auto-switches to the "output" tab whenever `contentComponent` changes
-  // identity — without this, any re-render (e.g. React Flow deselecting the
+  // identity, so without this any re-render (e.g. React Flow deselecting the
   // node on a pane click) would yank the user out of the code editor.
   const contentComponent = useMemo<React.ReactNode | undefined>(() => {
-    // A dict of frames: a tab per frame, as a Data Pool's, above the open
-    // tab's frame, shown as the view shows any frame.
-    const inTabs = (body: React.ReactNode) => (tabs ? (
+    // Inputs that hold more than one tab: the tabs, as a Data Pool's, above
+    // the open one. One tab shows alone, with no strip.
+    const inTabs = (body: React.ReactNode) => (view.tabs.length > 1 ? (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-        <FrameTabs tabs={tabs} activeKey={String(openTab)} onSelect={selectTab} testId="simple-view-tabs" />
+        <FrameTabs tabs={view.tabs} activeKey={String(openTab)} onSelect={selectTab} testId="simple-view-tabs" />
         <div style={{ flex: 1, minHeight: 0 }}>{body}</div>
       </div>
     ) : body);
-    if (currentMode === 'table' && rows.length > 0) {
-      return inTabs(<ContentTable tableData={rows} dtypes={dtypes} nodeId={data.nodeId} />);
-    }
-    if (currentMode === 'image' && rows.length > 0 && shownImageColumns.length > 0) {
+    if (kind === 'table' && rows.length > 0 && shownImageColumns.length > 0) {
       return inTabs(
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
           {imageColumns.length > 1 && (
@@ -488,7 +488,25 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
         </div>,
       );
     }
-    if (currentMode === 'text' && textContent) {
+    if (kind === 'table' && rows.length > 0) {
+      // The table a Data Pool shows a tab in (adapters/node/components/TabBodies):
+      // the server's preview of the frame its input names, else its rows.
+      return inTabs(
+        <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, minWidth: 0 }}>
+          <TabTable
+            key={openTab}
+            outputTable={rows}
+            dtypes={dtypes}
+            selectionShown={false}
+            data={{ nodeId: data.nodeId, input: previewed }}
+          />
+        </div>,
+      );
+    }
+    if (kind === 'raster') {
+      return inTabs(<RasterTab tab={view.tabs[openTab]} />);
+    }
+    if (kind === 'value' && textContent) {
       // This pane is where an upstream error's text lands, so it is the string
       // a user most often needs to hand to an agent (#267). `.react-flow__node`
       // sets `user-select: none` so a drag pans the node, which made it
@@ -524,11 +542,11 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
         </div>,
       );
     }
-    // Every branch above now requires actual content, so this is reached
-    // whenever there is none — where it used to return `undefined` and
-    // UniversalNode rendered nothing at all (#224). `ContentTable` with an
-    // empty array was the same defect wearing a table: it drew an empty
-    // <Table> and looked like a node that had failed.
+    // Every branch above requires actual content, so this is reached whenever
+    // there is none, where it used to return `undefined` and UniversalNode
+    // rendered nothing at all (#224). An empty table was the same defect
+    // wearing a table: it drew an empty <Table> and looked like a node that
+    // had failed.
     const reason = resolveNodeEmptyReason({
       connected,
       upstreamErrored,
@@ -537,9 +555,10 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
       hasInput: data.input != null && data.input !== '',
       reading,
       onDashboard,
-      // 'text' is the fallback mode for anything that is not a frame,
-      // so a text mode with no content is a payload we cannot show.
-      tabular: currentMode !== 'text',
+      // A tab that is a table with no rows says so. With no tab, what was
+      // read of the inputs says whether they were tables whose layers held no
+      // rows, or a payload the view cannot show.
+      tabular: view.tabs.length > 0 ? kind === 'table' : view.tabular || isTabularPayload(data.input),
       rowCount: rows.length,
     }) ?? 'not-tabular';
     return inTabs(
@@ -550,7 +569,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
       />,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentMode, rows, dtypes, imageColumns, shownImageColumns, choice, interacted, textContent, data.nodeId, data.input, connected, upstreamErrored, upstreamRunning, upstreamStopped, downloadsSaid, reading, onDashboard, clickRow, played, pickColumn, tabs, openTab, selectTab]);
+  }, [view, openTab, kind, rows, dtypes, imageColumns, shownImageColumns, choice, interacted, textContent, previewed, data.nodeId, data.input, connected, upstreamErrored, upstreamRunning, upstreamStopped, downloadsSaid, reading, onDashboard, clickRow, played, pickColumn, selectTab]);
 
   return {
     contentComponent,
