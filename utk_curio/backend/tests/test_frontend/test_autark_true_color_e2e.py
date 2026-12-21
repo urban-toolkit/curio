@@ -27,6 +27,8 @@ It hands both on to two map nodes, each read back from autk-map's own objects
   the corners in the classes of the image's corners, and the legend lists the
   classes.
 
+Each map is then compared with its baseline, a close-up of its node.
+
 The maps need WebGPU, so this test runs on CI's GPU job.
 
 Run::
@@ -46,6 +48,7 @@ from .utils import (
     assert_autark_map_drawn,
     play_node,
     require_owner_view,
+    save_node_closeup,
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
@@ -57,6 +60,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.accounts
 
 AUTARK_TYPE = "curio.builtin/autk-grammar"
+CLOSEUP_STEM = "autark-true-color"
 FIXTURES = "utk_curio/backend/tests/test_frontend/data"
 #: The cells autk-db keeps of each GeoTIFF, across and down.
 CELLS = (33, 23)
@@ -260,3 +264,5 @@ def test_a_geotiff_is_drawn_in_true_color_from_its_three_bands_and_an_image_of_c
     _canvas_quarters(page, class_map, {place: _hex(CLASSES[name]) for place, name in CORNERS.items()},
                      "the classes' quarters, in their classes' colors")
     assert not [e for e in errors if "[autk-grammar] node error" in e], errors
+    save_node_closeup(page, CLOSEUP_STEM, photo_map, test_name="photo", sweep_toasts=True, still=True)
+    save_node_closeup(page, CLOSEUP_STEM, class_map, test_name="classes", sweep_toasts=True, still=True)

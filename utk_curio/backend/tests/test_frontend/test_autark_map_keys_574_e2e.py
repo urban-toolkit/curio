@@ -13,11 +13,12 @@ objects and from the grammar's (``window.__curio_mapDrawing``):
   map's planar units (``pointSizeUnits``). It shows autk-map's selection
   editor (``showUi.selection``), and its camera fits it on its layers
   (``camera.fitBounds``), which keeps the node's framing;
-- a map of the regions and the flow alone, over layers another node loads: the
-  flow's arrow runs between its two places where the map shows them, on a
-  canvas zoomed out, at the zoom the canvas takes next, and on a dashboard
-  that shrinks the map's tile. The page shows a node at the size it is laid
-  out at times the zoom, and autk-map places an arrow by the size on screen;
+- that map on a canvas zoomed out, then at the zoom the canvas takes next: the
+  flow's arrow runs between its two places where the map shows them. So does
+  the arrow of a map of the regions and the flow alone, over layers another
+  node loads, on a dashboard that shrinks the map's tile. The page shows a
+  node at the size it is laid out at times the zoom, and autk-map places an
+  arrow by the size on screen;
 - three maps of three towers, each picked from the start, each measuring them
   by its ``buildingAnalysis``: the heights of the picked towers
   (``summary``), the share of the first tower's view that each other tower
@@ -34,6 +35,10 @@ objects and from the grammar's (``window.__curio_mapDrawing``):
 - a map of two heatmaps of the same three readings, one smoothed
   (``smoothingSigma``): the plain one counts them in one cell, and the
   smoothed one spreads them over the cells around it, no cell as high.
+
+Three of the maps are then compared with their baselines, close-ups of their
+nodes: the one of regions and flows, the one that scores a tower's windows and
+the one on elevation tiles.
 
 The maps need WebGPU, so this test runs on CI's GPU job.
 
@@ -435,21 +440,20 @@ def test_a_flows_arrow_runs_between_its_places_on_the_map_at_every_canvas_zoom(
     current_server: str,
     page,
 ):
-    data, arrow = "arrow-data", "arrow-map"
-    errors = _open(page, app_frontend, current_server, "Autark Flow Arrow",
-                   [_node(data, 500, 800, ARROW_DATA), _node(arrow, 500, 300, ARROW_MAP)], [_edge(data, arrow)])
-    node_locator(page, arrow).wait_for(state="visible", timeout=45000)
+    flows = "flow-arrow-map"
+    errors = _open(page, app_frontend, current_server, "Autark Flow Arrow", [_node(flows, 500, 300, FLOW_MAP)])
+    node_locator(page, flows).wait_for(state="visible", timeout=45000)
     settled_viewport(page)
     set_canvas_zoom(page, DRAWN_AT)
-    _drawn(page, arrow, "a map of regions and the flow between them, on a canvas zoomed out")
-    zoom = _arrow_on_the_map(page, arrow, f"on a map drawn at canvas zoom {DRAWN_AT}")
+    _drawn(page, flows, "a map of regions, flows and their trips, on a canvas zoomed out")
+    zoom = _arrow_on_the_map(page, flows, f"on a map drawn at canvas zoom {DRAWN_AT}")
     assert abs(zoom - DRAWN_AT) < 0.01, f"the page shows the map at zoom {zoom}, not at the canvas's {DRAWN_AT}"
 
     set_canvas_zoom(page, SHOWN_AT)
-    zoom = _arrow_on_the_map(page, arrow, f"at canvas zoom {SHOWN_AT}, on a map drawn at {DRAWN_AT}")
+    zoom = _arrow_on_the_map(page, flows, f"at canvas zoom {SHOWN_AT}, on a map drawn at {DRAWN_AT}")
     assert abs(zoom - SHOWN_AT) < 0.01, f"the page shows the map at zoom {zoom}, not at the canvas's {SHOWN_AT}"
     _no_node_error(errors)
-    save_node_closeup(page, CLOSEUP_STEM, arrow, test_name="regions_and_flows", sweep_toasts=True, still=True)
+    save_node_closeup(page, CLOSEUP_STEM, flows, test_name="regions_and_flows", sweep_toasts=True, still=True)
 
 
 def test_a_flows_arrow_runs_between_its_places_on_a_dashboard_that_shrinks_its_tile(
@@ -519,6 +523,7 @@ def test_each_building_analysis_measures_the_towers_picked_from_the_start(
     assert any(seen["sky"] > 0 for seen in windows.values()), f"no window sees the sky: {windows}"
     assert _layer(drawn, WINDOWS_LAYER), f"the map draws no {WINDOWS_LAYER}: {[layer['id'] for layer in drawn['layers']]}"
     _no_node_error(errors)
+    save_node_closeup(page, CLOSEUP_STEM, view_score, test_name="building_analysis", sweep_toasts=True, still=True)
 
 
 def test_a_camera_route_drives_its_path_and_ends_looking_down_on_its_box_from_its_south(
@@ -578,6 +583,7 @@ def test_a_map_raises_its_ground_on_elevation_tiles_the_test_answers(
         f"the map asked for {asked[:5]}, not the Terrarium tiles of terrain.tileSource"
     )
     _no_node_error(errors)
+    save_node_closeup(page, CLOSEUP_STEM, tiled, test_name="terrain_tiles", sweep_toasts=True, still=True)
 
 
 def test_a_smoothed_heatmap_spreads_its_counts_over_the_cells_around_them(

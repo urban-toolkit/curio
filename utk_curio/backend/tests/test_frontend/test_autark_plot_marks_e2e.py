@@ -36,6 +36,8 @@ And the keys 5.7.4 adds to the marks that take them:
 - a table of the bus zones (``filter`` of ``in``), its riders written with
   one decimal (``columnFormats``).
 
+Each plot is then compared with its baseline, a close-up of its node.
+
 The plots are drawn by Autark nodes, which need WebGPU, so this test runs on
 CI's GPU job.
 
@@ -57,6 +59,7 @@ from .utils import (
     assert_autark_plot_drawn,
     play_node,
     require_owner_view,
+    save_node_closeup,
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
@@ -67,6 +70,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.accounts
 
 AUTARK_TYPE = "curio.builtin/autk-grammar"
+CLOSEUP_STEM = "autark-plot-marks"
 
 #: Each ride's zone, kind, riders, trips, size and riders in its first three hours.
 RIDES = [
@@ -302,6 +306,14 @@ def _no_node_error(errors: list[str]) -> None:
     assert not [e for e in errors if "[autk-grammar] node error" in e], errors
 
 
+def _close_ups(page, plots: dict[str, dict]) -> None:
+    """Compare each plot of *plots*, by node id, with its baseline."""
+    for node_id in plots:
+        save_node_closeup(
+            page, CLOSEUP_STEM, node_id, test_name=node_id.removeprefix("rides-"), sweep_toasts=True, still=True,
+        )
+
+
 def test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them(
     app_frontend: "FrontendPage",
     current_server: str,
@@ -380,6 +392,7 @@ def test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them(
         f"the donut's slices are {[mark['d'] for mark in drawn['marks']]}, not rings of two arcs each"
     )
     _no_node_error(errors)
+    _close_ups(page, plots)
 
 
 def test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_that_take_them(
@@ -457,3 +470,4 @@ def test_annotations_series_scales_filters_and_column_formats_draw_on_the_marks_
         "(filter, columnFormats)"
     )
     _no_node_error(errors)
+    _close_ups(page, plots)
