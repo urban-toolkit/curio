@@ -1,0 +1,505 @@
+"""Playwright E2E: the Map Editor node's tools for a network of lines, on an
+Autark map (``curio.builtin/autk-grammar``), with the real mouse.
+
+A loader hands on eleven lines of a sidewalk network in Chicago, each named
+by its ``segment_id``: line 101 across the south with a corner in its middle,
+lines 102, 103 and 104 meeting at one corner to the north, five footways in
+the block between them, a crosswalk on its east side and a second line further
+south. The loader feeds a Map Editor node, which feeds an Autark map, and an
+interaction edge links the two.
+
+1. Split, a shape mode of a line picked in Edit: with the pointer near the
+   line, the map shows the line, its ends and the point a click splits it at.
+   The click writes line 101 redrawn up to that point and the rest as line
+   112, the layer's next ``segment_id``, with line 101's values, both labelled
+   "Split 101". Commit edits hands on both parts, meeting at that point.
+2. Snap ends to corners, on in Add lines from the start: a line drawn with each
+   end a few pixels off a corner ends on the two corners, as the map shows
+   while it is drawn.
+3. Remove's At a point: the corner under the pointer and the three lines that
+   meet there show on the map, and a click picks the three for one removal.
+4. Remove's In a box: a drag with Shift held draws a box, and letting go picks
+   every line with a corner in it, the one partly outside it whole, for one
+   removal.
+
+Interaction frames take both nodes before and after each tool's gesture: the
+map with what the tool shows, then with what it did. They run an Autark map,
+which needs WebGPU: without an adapter they fail.
+
+Run::
+
+    CURIO_TESTING=1 pytest utk_curio/backend/tests/test_frontend/test_map_network_tools_e2e.py -v
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from typing import TYPE_CHECKING
+
+from playwright.sync_api import expect
+
+import pytest
+
+from .test_map_edits_e2e import (
+    _SHOWN_JS,
+    EDIT_TYPE,
+    MAP_TYPE,
+    NO_EDITS,
+    RUN_MS,
+    _assert_framed,
+    _assert_linked,
+    _assert_same_shape,
+    _commit,
+    _done,
+    _edits_of,
+    _enter,
+    _frame,
+    _handed_layers,
+    _map,
+    _open,
+    _overlay,
+    _wait_for_count_of_edits,
+    _wait_for_edits,
+    _wait_for_lit,
+    _wait_for_redraw,
+    _wait_for_selection,
+)
+from .test_widget_tags_e2e import _open_tab
+from .utils import (
+    _OUTPUT_ARTIFACT_JS,
+    INTERACTION_MIN_CHANGED_PIXELS,
+    INTERACTION_SHOWN_TIMEOUT_MS,
+    assert_in_view,
+    canvas_painted_at_shown_zoom,
+    changed_pixels,
+    dismiss_toasts,
+    frame_nodes,
+    keep_drawing,
+    load_artifact_as_dict,
+    node_locator,
+    run_all_and_wait,
+    wait_for_node_capture,
+    wait_for_node_still,
+    wait_for_run_guard_released,
+)
+
+if TYPE_CHECKING:
+    from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
+
+LOAD, EDIT, MAP = "net-load", "net-edit", "net-map"
+#: The dataflow's name, and what its map is called on the canvas.
+NAME = "Sidewalk network"
+MAP_TITLE = "Sidewalk map"
+#: The layer of the node's one input, and the column that names its lines.
+LAYER = "input_0"
+KEY = "segment_id"
+#: The stem of the frames, which no file holds.
+STEM = "map-network-tools"
+
+# The lines on a grid: a step east is 0.0005 degrees of longitude, about 41 m
+# here, and a step north 0.0004 degrees of latitude, about 44 m.
+X0, DX = -87.65, 0.0005
+Y0, DY = 41.878, 0.0004
+
+
+def _at(gx: float, gy: float) -> tuple[float, float]:
+    """The point *gx* steps east and *gy* steps north of the grid's origin, in degrees."""
+    return (round(X0 + gx * DX, 7), round(Y0 + gy * DY, 7))
+
+
+#: Each line: its segment_id, f_type, length_m and corners on the grid.
+NETWORK = (
+    (101, "sidewalk", 497.0, ((0, 2), (6, 2), (12, 2))),
+    (102, "sidewalk", 248.0, ((0, 6), (6, 6))),
+    (103, "sidewalk", 248.0, ((6, 6), (12, 6))),
+    (104, "sidewalk", 222.0, ((6, 6), (6, 11))),
+    (105, "footway", 67.0, ((8, 2.8), (8, 4.3))),
+    (106, "footway", 67.0, ((8.5, 2.8), (8.5, 4.3))),
+    (107, "footway", 67.0, ((9, 2.8), (9, 4.3))),
+    (108, "footway", 67.0, ((9.5, 2.8), (9.5, 4.3))),
+    (109, "footway", 124.0, ((10, 2.8), (11.5, 5.2))),
+    (110, "crosswalk", 178.0, ((12, 2), (12, 6))),
+    (111, "sidewalk", 497.0, ((0, 0), (12, 0))),
+)
+LINES = {segment: [_at(*corner) for corner in corners] for segment, _kind, _length, corners in NETWORK}
+#: The id the layer's next line takes.
+NEXT_ID = max(LINES) + 1
+#: Line 101's middle corner, and the corner where lines 102, 103 and 104 meet.
+MIDDLE_101 = _at(6, 2)
+MEETING = _at(6, 6)
+#: Where a click splits line 101: halfway between its west end and its middle corner.
+SPLIT_AT = _at(3, 2)
+#: Two opposite corners of the box dragged over the footways 105 to 109; line
+#: 109's north end is outside it.
+BOX_FROM, BOX_TO = _at(7.6, 4.7), _at(10.4, 2.5)
+IN_THE_BOX = [105, 106, 107, 108, 109]
+#: How near a point a tool takes one, in degrees: a pixel of this map is
+#: about 0.00002 of them.
+NEAR = 1e-7
+
+LOAD_CODE = (
+    "import geopandas as gpd\n"
+    "from shapely.geometry import LineString\n"
+    "# Each line: its segment_id, f_type, length_m and corners.\n"
+    "lines = [\n"
+    + "".join(f"    {(segment, kind, length, LINES[segment])!r},\n" for segment, kind, length, _corners in NETWORK)
+    + "]\n"
+    "return gpd.GeoDataFrame(\n"
+    '    {"segment_id": [line[0] for line in lines], "f_type": [line[1] for line in lines],\n'
+    '     "length_m": [line[2] for line in lines]},\n'
+    "    geometry=[LineString(line[3]) for line in lines],\n"
+    "    crs=4326,\n"
+    ")\n"
+)
+#: The map's document: the lines, picked by segment_id.
+MAP_SPEC = json.dumps(
+    {"map": {"layerRefs": [{"dataRef": "input_0", "isPick": True, "selectFields": [KEY]}]}}, indent=2,
+)
+
+
+def _spec() -> dict:
+    """The loader feeding the Map Editor node, which feeds the map, the two linked."""
+    def node(node_id, node_type, x, content, title):
+        return {
+            "id": node_id, "type": node_type, "x": x, "y": 0, "content": content, "title": title,
+            "in": "DEFAULT", "out": "DEFAULT", "goal": "", "metadata": {"keywords": []},
+        }
+
+    def edge(source, target):
+        return {"id": f"e-{source}-{target}", "source": source, "target": target, "sourceHandle": "out", "targetHandle": "in"}
+
+    return {
+        "dataflow": {
+            "name": NAME,
+            "task": "",
+            "timestamp": 1789193389280,
+            "provenance_id": NAME,
+            "nodes": [
+                node(LOAD, "curio.builtin/data-loading", 0, LOAD_CODE, "Sidewalks"),
+                node(EDIT, EDIT_TYPE, 700, NO_EDITS, "Map Editor"),
+                node(MAP, MAP_TYPE, 1400, MAP_SPEC, MAP_TITLE),
+            ],
+            "edges": [
+                edge(LOAD, EDIT), edge(EDIT, MAP),
+                {"id": f"i-{EDIT}-{MAP}", "source": EDIT, "target": MAP,
+                 "sourceHandle": "in/out", "targetHandle": "in/out", "type": "Interaction"},
+            ],
+        }
+    }
+
+
+def _enter_network(page, app_frontend, current_server, username: str) -> None:
+    """Sign in, open the network as one's own dataflow and run it: the Map
+    Editor node lists the lines, by their segment_id, and edits on the map it
+    is linked to."""
+    _enter(page, app_frontend, current_server, _spec(), username, name=NAME)
+    run_all_and_wait(page, timeout_ms=RUN_MS)
+    for node_id, node_type in ((LOAD, ""), (EDIT, EDIT_TYPE), (MAP, MAP_TYPE)):
+        _done(page, node_id, node_type)
+    wait_for_run_guard_released(page, timeout_ms=RUN_MS)
+    frame_nodes(page, [EDIT, MAP])
+    _open_tab(page, EDIT, "output")
+    _assert_linked(page, EDIT, MAP, MAP_TITLE)
+    card = node_locator(page, EDIT).get_by_test_id(f"interaction-layer-{LAYER}")
+    expect(card).to_contain_text(f"{len(NETWORK)} lines")
+    expect(card).to_contain_text("properties: f_type, length_m")
+    expect(card).not_to_contain_text("no id column")
+    _assert_framed(page, MAP)
+
+
+# Where the map *id* shows the point *xy* of the layer a Map Editor node works
+# on, moved *by* the map's own pixels, in page coordinates: the map's own
+# pixels (window.__curio_mapEditScreen, MapEditOverlay), which the overlay's
+# box scales to the page.
+_SCREEN_AT_JS = """({ id, xy, by }) => {
+    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
+    const overlay = node && node.querySelector('[data-testid="map-edit-overlay"]');
+    const at = window.__curio_mapEditScreen ? window.__curio_mapEditScreen(id, xy) : null;
+    if (!overlay || !at || !overlay.getAttribute('data-map-width')) return null;
+    const box = overlay.getBoundingClientRect();
+    return {
+        x: box.left + (at[0] + by[0]) * box.width / Number(overlay.getAttribute('data-map-width')),
+        y: box.top + (at[1] + by[1]) * box.height / Number(overlay.getAttribute('data-map-height')),
+    };
+}"""
+
+
+def _shown_at(page, xy, what: str, by: tuple[float, float] = (0, 0)) -> tuple[float, float]:
+    """Where the map shows the point *xy*, moved *by* the map's own pixels, in
+    the page: in view, and on the map with nothing over it."""
+    point = page.evaluate(_SCREEN_AT_JS, {"id": MAP, "xy": list(xy), "by": list(by)})
+    assert point, f"the map places no {what}: no Map Editor action is open on it"
+    x, y = assert_in_view(page, point["x"], point["y"], what)
+    assert page.evaluate(_SHOWN_JS, [_map(MAP), x, y]), f"something lies over {what} on the map"
+    return x, y
+
+
+def _shows_change(page, before, what: str) -> None:
+    """Wait until the map shows something new against *before*, then holds still."""
+    _, shown = wait_for_node_capture(
+        page, MAP, lambda capture: changed_pixels(before, capture) > INTERACTION_MIN_CHANGED_PIXELS,
+        timeout_ms=INTERACTION_SHOWN_TIMEOUT_MS,
+    )
+    assert shown, f"the map did not show {what}"
+    wait_for_node_still(page, MAP)
+
+
+def _same_point(got, expected, what: str) -> None:
+    assert len(got) == 2 and all(math.isclose(a, b, rel_tol=0, abs_tol=NEAR) for a, b in zip(got, expected)), (
+        f"{what} is at {got}, not at {list(expected)}"
+    )
+
+
+def _handed_lines(page) -> dict:
+    """The lines the Map Editor node's last run handed on, by segment_id."""
+    stored = load_artifact_as_dict(page.evaluate(_OUTPUT_ARTIFACT_JS, EDIT))
+    data = stored.get("data") if stored.get("dataType") == "geodataframe" else _handed_layers(stored).get(LAYER)
+    if isinstance(data, str):
+        data = json.loads(data)
+    assert isinstance(data, dict) and isinstance(data.get("features"), list), f"not a layer of lines: {str(stored)[:300]}"
+    return {feature["properties"][KEY]: feature for feature in data["features"]}
+
+
+def test_split_cuts_the_picked_line_where_it_is_clicked_and_both_parts_keep_its_values(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """Edit on the network: line 101 picked with a click, then Split. With the
+    pointer a few pixels off the line, the map shows the line, its ends and
+    the point a click splits it at. The click writes line 101 redrawn up to
+    that point and the rest, its middle corner and east end with it, as line
+    112 with line 101's values, both labelled "Split 101", and the head of
+    the list counts them. Commit edits hands on both parts, meeting at that
+    point."""
+    _enter_network(page, app_frontend, current_server, "map_network_split_e2e")
+    edit = node_locator(page, EDIT)
+    overlay = _overlay(page, MAP)
+    _open(page, EDIT, "edit")
+    frame_nodes(page, [EDIT, MAP])
+    dismiss_toasts(page)
+    page.mouse.click(*_shown_at(page, SPLIT_AT, "line 101"))
+    edit.get_by_test_id("interaction-selection").wait_for(state="visible", timeout=10000)
+    _wait_for_selection(page, MAP, EDIT, {101}, "a click on line 101", key=KEY)
+    _wait_for_lit(page, MAP, [101], "line 101 picked", key=KEY)
+
+    split = edit.get_by_test_id("interaction-split")
+    expect(split).to_have_attribute("data-tooltip", "Split the line where you click")
+    split.click()
+    expect(split).to_have_attribute("aria-checked", "true")
+    expect(overlay).to_have_attribute("data-edit-mode", "split")
+    expect(edit).to_contain_text(
+        "Click the line on the map where it should split. Both parts keep its values; "
+        "the part after the click gets the next segment_id."
+    )
+    expect(overlay.get_by_test_id("map-edit-tip")).to_have_text(
+        "Click the line where it should split. Both parts keep its values."
+    )
+
+    with canvas_painted_at_shown_zoom(page):
+        frame_nodes(page, [EDIT, MAP])
+        dismiss_toasts(page)
+        before = wait_for_node_still(page, MAP)
+        aim = _shown_at(page, SPLIT_AT, "a point 3 px off line 101", by=(0, 3))
+        page.mouse.move(*aim)
+        _shows_change(page, before, "where a click splits line 101")
+        _frame(page, "split", "click", "before", MAP, EDIT, stem=STEM)
+        keep_drawing(page, _map(MAP))
+        page.mouse.click(*aim)
+        code, keywords = _wait_for_count_of_edits(page, EDIT, 2, "the split of line 101")
+        _wait_for_redraw(page, MAP, "the split of line 101")
+        wait_for_node_still(page, EDIT)
+        wait_for_node_still(page, MAP)
+        _frame(page, "split", "click", "after", MAP, EDIT, stem=STEM)
+
+    redraw, rest = _edits_of(code)[0]
+    assert (keywords.get("key"), keywords.get("layer")) == (KEY, LAYER), keywords
+    assert (redraw["op"], redraw.get("ids"), redraw.get("label")) == ("geometry", [101], "Split 101"), redraw
+    assert (rest["op"], rest.get("id"), rest.get("label")) == ("add", NEXT_ID, "Split 101"), rest
+    assert rest.get("values") == {"f_type": "sidewalk", "length_m": 497.0}, rest
+    head, tail = redraw["geometry"]["coordinates"], rest["geometry"]["coordinates"]
+    assert len(head) == 2 and len(tail) == 3, (head, tail)
+    point = head[1]
+    _same_point(head[0], LINES[101][0], "line 101's west end")
+    assert tail[0] == point, f"the two parts do not meet: {head} and {tail}"
+    for got, corner in zip(tail[1:], LINES[101][1:]):
+        _same_point(got, corner, f"a corner of line {NEXT_ID}")
+    assert LINES[101][0][0] < point[0] < MIDDLE_101[0], f"line 101 split at {point}, not between its west end and its middle"
+    assert math.isclose(point[1], MIDDLE_101[1], rel_tol=0, abs_tol=NEAR), f"the split point {point} is off line 101"
+    expect(edit.locator('[data-edit-op="geometry"]')).to_contain_text("Split 101: Redraw segment_id 101")
+    expect(edit.locator('[data-edit-op="add"]')).to_contain_text(f"Split 101: Add a line ({NEXT_ID})")
+    expect(edit.get_by_test_id("interaction-counts")).to_have_text("0 removed, 0 changed, 1 redrawn, 1 added")
+
+    # Done: a click picks again. Commit edits hands on both parts.
+    overlay.get_by_test_id("map-edit-done").click()
+    expect(overlay).to_have_attribute("data-edit-mode", "select")
+    _commit(page, EDIT, [EDIT], [MAP], below=1)
+    handed = _handed_lines(page)
+    assert sorted(handed) == sorted([*LINES, NEXT_ID]), sorted(handed)
+    _assert_same_shape(handed[101]["geometry"], redraw["geometry"], "line 101")
+    _assert_same_shape(handed[NEXT_ID]["geometry"], rest["geometry"], f"line {NEXT_ID}")
+    properties = handed[NEXT_ID]["properties"]
+    assert (properties.get("f_type"), properties.get("length_m")) == ("sidewalk", 497.0), properties
+
+
+def test_a_line_added_with_snap_ends_to_corners_ends_on_the_corners_near_its_ends(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """Add lines on the network, Snap ends to corners on from the start. A
+    click 5 px off line 101's middle corner, then the pointer 5 px off the
+    corner where three lines meet: the map draws the line so far between the
+    two corners. A click there and Enter, a crosswalk's properties, and the
+    line added ends on the two corners."""
+    _enter_network(page, app_frontend, current_server, "map_network_snap_e2e")
+    edit = node_locator(page, EDIT)
+    overlay = _overlay(page, MAP)
+    _open(page, EDIT, "add")
+    snap = edit.get_by_test_id("interaction-snap")
+    expect(snap).to_be_checked()
+    expect(edit.locator('[data-tooltip="An end within 10 px of a corner joins it"]')).to_contain_text("Snap ends to corners")
+    expect(overlay).to_have_attribute("data-edit-mode", "draw")
+    expect(overlay.get_by_test_id("map-edit-tip")).to_have_text(
+        "Click the map to add points; an end within 10 px of a corner joins it. "
+        "Double-click or press Enter to finish, or Esc to cancel."
+    )
+
+    form = edit.get_by_test_id("interaction-property-form")
+    with canvas_painted_at_shown_zoom(page):
+        frame_nodes(page, [EDIT, MAP])
+        dismiss_toasts(page)
+        first = _shown_at(page, MIDDLE_101, "a point 5 px off line 101's middle corner", by=(4, -3))
+        last = _shown_at(page, MEETING, "a point 5 px off the corner where three lines meet", by=(4, 3))
+        page.mouse.click(*first)
+        before = wait_for_node_still(page, MAP)
+        page.mouse.move(*last)
+        _shows_change(page, before, "the line being drawn")
+        _frame(page, "snap", "draw", "before", MAP, EDIT, stem=STEM)
+        page.mouse.click(*last)
+        page.keyboard.press("Enter")
+        form.wait_for(state="visible", timeout=10000)
+        wait_for_node_still(page, EDIT)
+        wait_for_node_still(page, MAP)
+        _frame(page, "snap", "draw", "after", MAP, EDIT, stem=STEM)
+
+    expect(form).to_contain_text("New line: its properties")
+    form.get_by_test_id("interaction-field-f_type").locator('input[type="radio"][value="crosswalk"]').check()
+    form.get_by_test_id("interaction-field-length_m").fill("178")
+    submit = form.get_by_test_id("interaction-form-submit")
+    expect(submit).to_have_text("Add line")
+    expect(submit).to_be_enabled()
+    keep_drawing(page, _map(MAP))
+    submit.click()
+    code, keywords = _wait_for_count_of_edits(page, EDIT, 1, "the crosswalk's add")
+    (added,) = _edits_of(code)[0]
+    assert (added["op"], added.get("id")) == ("add", NEXT_ID), added
+    assert added.get("values") == {"f_type": "crosswalk", "length_m": 178}, added
+    assert (keywords.get("key"), keywords.get("layer")) == (KEY, LAYER), keywords
+    ends = added["geometry"]["coordinates"]
+    assert added["geometry"]["type"] == "LineString" and len(ends) == 2, added["geometry"]
+    _same_point(ends[0], MIDDLE_101, "the line's first end, clicked 5 px off line 101's middle corner,")
+    _same_point(ends[1], MEETING, "the line's last end, clicked 5 px off the corner where three lines meet,")
+    expect(edit.locator('[data-edit-op="add"]')).to_contain_text(f"Add a line ({NEXT_ID})")
+    expect(edit.get_by_test_id("interaction-counts")).to_have_text("0 removed, 0 changed, 1 added")
+    _wait_for_redraw(page, MAP, "the crosswalk's add")
+
+
+def test_remove_at_a_point_picks_every_line_that_meets_at_the_corner_clicked(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """Remove on the network, picked At a point. With the pointer 5 px off the
+    corner where lines 102, 103 and 104 meet, the map shows that corner and
+    the three lines; a click there picks all three, which the map lights, and
+    Remove 3 lines removes them in one edit."""
+    _enter_network(page, app_frontend, current_server, "map_network_point_e2e")
+    edit = node_locator(page, EDIT)
+    overlay = _overlay(page, MAP)
+    _open(page, EDIT, "remove")
+    at_a_point = edit.get_by_test_id("interaction-remove-at-a-point")
+    expect(at_a_point).to_have_attribute("data-tooltip", "Pick every line that meets at a corner")
+    at_a_point.click()
+    expect(at_a_point).to_have_attribute("aria-checked", "true")
+    expect(overlay).to_have_attribute("data-edit-mode", "corner")
+    expect(edit).to_contain_text("Click a corner on the map to pick every line that meets there. Shift-click adds another.")
+    expect(overlay.get_by_test_id("map-edit-tip")).to_have_text(
+        "Click a corner to pick every line that meets there, and shift-click to add more. Drag to pan."
+    )
+
+    meeting = [102, 103, 104]
+    with canvas_painted_at_shown_zoom(page):
+        frame_nodes(page, [EDIT, MAP])
+        dismiss_toasts(page)
+        before = wait_for_node_still(page, MAP)
+        aim = _shown_at(page, MEETING, "a point 5 px off the corner where three lines meet", by=(4, -3))
+        page.mouse.move(*aim)
+        _shows_change(page, before, "the corner under the pointer and the lines that meet there")
+        _frame(page, "at-a-point", "click", "before", MAP, EDIT, stem=STEM)
+        page.mouse.click(*aim)
+        expect(edit).to_contain_text("3 lines picked.")
+        _wait_for_selection(page, MAP, EDIT, set(meeting), "a click at the corner where three lines meet", key=KEY)
+        _wait_for_lit(page, MAP, meeting, "the three lines picked at a point", key=KEY)
+        wait_for_node_still(page, EDIT)
+        wait_for_node_still(page, MAP)
+        _frame(page, "at-a-point", "click", "after", MAP, EDIT, stem=STEM)
+
+    remove = edit.get_by_test_id("interaction-remove-picked")
+    expect(remove).to_have_text("Remove 3 lines")
+    keep_drawing(page, _map(MAP))
+    remove.click()
+    _wait_for_edits(page, EDIT, [{"op": "remove", "ids": meeting}], "Remove 3 lines")
+    expect(edit.locator('[data-edit-op="remove"]')).to_contain_text("Remove segment_id 102, 103, 104")
+    expect(edit.get_by_test_id("interaction-counts")).to_have_text("3 removed, 0 changed")
+    _wait_for_redraw(page, MAP, "Remove 3 lines")
+
+
+def test_remove_in_a_box_picks_every_line_with_a_corner_in_a_box_dragged_with_shift_held(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """Remove on the network, picked In a box. A drag with Shift held over the
+    five footways draws the box on the map while it lasts. Letting go picks
+    every line with a corner in it, line 109 whole though its north end is
+    outside the box, which the map lights, and Remove 5 lines removes them in
+    one edit."""
+    _enter_network(page, app_frontend, current_server, "map_network_box_e2e")
+    edit = node_locator(page, EDIT)
+    overlay = _overlay(page, MAP)
+    _open(page, EDIT, "remove")
+    in_a_box = edit.get_by_test_id("interaction-remove-in-a-box")
+    expect(in_a_box).to_have_attribute("data-tooltip", "Pick the lines in a box you drag with Shift held")
+    in_a_box.click()
+    expect(in_a_box).to_have_attribute("aria-checked", "true")
+    expect(overlay).to_have_attribute("data-edit-mode", "box")
+    expect(edit).to_contain_text("Hold Shift and drag a box on the map. Every line with a corner in it is picked.")
+    expect(overlay.get_by_test_id("map-edit-tip")).to_have_text(
+        "Shift-drag a box to pick every line with a corner in it. Drag to pan."
+    )
+
+    with canvas_painted_at_shown_zoom(page):
+        frame_nodes(page, [EDIT, MAP])
+        dismiss_toasts(page)
+        start = _shown_at(page, BOX_FROM, "the box's north west corner")
+        end = _shown_at(page, BOX_TO, "the box's south east corner")
+        before = wait_for_node_still(page, MAP)
+        page.mouse.move(*start)
+        page.keyboard.down("Shift")
+        page.mouse.down()
+        page.mouse.move(*end, steps=8)
+        _shows_change(page, before, "the box being dragged")
+        _frame(page, "in-a-box", "drag", "before", MAP, EDIT, stem=STEM)
+        page.mouse.up()
+        page.keyboard.up("Shift")
+        expect(edit).to_contain_text(f"{len(IN_THE_BOX)} lines in the box.")
+        _wait_for_selection(page, MAP, EDIT, set(IN_THE_BOX), "a box dragged over the footways", key=KEY)
+        _wait_for_lit(page, MAP, IN_THE_BOX, "the footways picked in a box", key=KEY)
+        wait_for_node_still(page, EDIT)
+        wait_for_node_still(page, MAP)
+        _frame(page, "in-a-box", "drag", "after", MAP, EDIT, stem=STEM)
+
+    remove = edit.get_by_test_id("interaction-remove-picked")
+    expect(remove).to_have_text(f"Remove {len(IN_THE_BOX)} lines")
+    keep_drawing(page, _map(MAP))
+    remove.click()
+    _wait_for_edits(page, EDIT, [{"op": "remove", "ids": IN_THE_BOX}], f"Remove {len(IN_THE_BOX)} lines")
+    expect(edit.locator('[data-edit-op="remove"]')).to_contain_text("Remove segment_id 105, 106, 107, 108, 109")
+    expect(edit.get_by_test_id("interaction-counts")).to_have_text(f"{len(IN_THE_BOX)} removed, 0 changed")
+    _wait_for_redraw(page, MAP, f"Remove {len(IN_THE_BOX)} lines")
