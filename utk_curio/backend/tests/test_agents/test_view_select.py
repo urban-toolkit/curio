@@ -306,7 +306,8 @@ def test_a_top_whose_cut_falls_in_a_tie_says_so_and_names_the_values_left_out(cl
     of them, taken by their order in the data alone: the card, and what the
     model reads, say the cut falls in a tie, at which value, and which
     values of the key field it left out, how many in all, and the condition
-    that takes the tie whole. A cut between two values says nothing more."""
+    that takes the tie whole, ``>=`` for the largest and ``<=`` for the
+    smallest. A cut between two values says nothing more."""
     _alices_result(client, flow)
 
     card = _card(_ask(client, flow, flow.token, script, {"nodeId": "chart", "top": {"column": "height_m", "n": 3}}))
@@ -314,16 +315,72 @@ def test_a_top_whose_cut_falls_in_a_tie_says_so_and_names_the_values_left_out(cl
     assert _held(flow)["*"]["values"] == [10, 11, 12]
     assert any("13, 14, 15" in line for line in card["lines"]), card["lines"]
     tied = _message("view-select.picked-top-tied", column="height_m", at="250.0", count="18", s="s",
-                    field="building_id", values=_message("view-select.and-more", values="13, 14, 15", more="15"),
-                    op=">=")
+                    field="building_id", values=_message("view-select.and-more", values="13, 14, 15", more="15"))
+    tied = f"{tied} {_message('view-select.tied-where', column='height_m', op='>=', at='250.0')}"
     assert card["lines"][:2] == [
         _message("view-select.picked-top", n="3", order="largest", column="height_m",
                  source=_message("view-select.source-own", name="Alice"), field="building_id", values="10, 11, 12"),
         tied]
     assert tied in _said(script)
 
+    # Her 9 low buildings are all 150 m high.
+    card = _card(_ask(client, flow, flow.token, script,
+                      {"nodeId": "chart", "top": {"column": "height_m", "n": 3, "order": "smallest"}}))
+    assert _held(flow)["*"]["values"] == [1, 2, 3]
+    tied = _message("view-select.picked-top-tied", column="height_m", at="150.0", count="6", s="s",
+                    field="building_id", values=_message("view-select.and-more", values="4, 5, 6", more="3"))
+    assert card["lines"][1] == f"{tied} {_message('view-select.tied-where', column='height_m', op='<=', at='150.0')}"
+
     card = _card(_ask(client, flow, flow.token, script, {"nodeId": "chart", "top": {"column": "height_m", "n": 21}}))
     assert card["lines"][1] == _message("view-select.why-owner", name="Alice")
+
+
+def test_a_tie_offers_its_where_only_when_that_takes_exactly_the_tie_and_a_selection_holds_it(client, flow, script):
+    """The where on the tie's value is offered only when it takes the top
+    and the tie whole and nothing more, as the read finds (its ``exact``),
+    and a selection holds them together; else the line says the tie and why
+    no where is offered. A tie past 10,000 values is counted as more than
+    10,000, and a tie whose values are all too long for a selection says so
+    in place of their names."""
+    import pandas as pd
+
+    name = _alices_result(client, flow)
+
+    def tied_line(n, frame=None, answer=None) -> str:
+        if frame is not None:
+            flow.sandbox["frames"][name] = frame
+        if answer is not None:
+            flow.sandbox["answers"][name] = answer
+        card = _card(_ask(client, flow, flow.token, script, {"nodeId": "chart", "top": {"column": "height_m", "n": n}}))
+        return card["lines"][1]
+
+    # The two tallest are infinitely high, which no where compares with.
+    inf = json.dumps("inf")
+    tied = _message("view-select.picked-top-tied", column="height_m", at=inf, count="1", s="", field="building_id",
+                    values="2")
+    assert tied_line(1, pd.DataFrame({"building_id": [1, 2, 3], "height_m": [float("inf"), float("inf"), 90.0]})) == (
+        f"{tied} {_message('view-select.tied-no-where', column='height_m', at=inf)}")
+
+    # 10,050 buildings as high: the tie past the 20 tallest is counted to more than 10,000.
+    tied = _message("view-select.picked-top-tied", column="height_m", at="250.0", s="s", field="building_id",
+                    count=_message("view-select.more-than", most="10,000"),
+                    values=_message("view-select.and-many-more", values="21, 22, 23"))
+    assert tied_line(20, pd.DataFrame({"building_id": list(range(1, 10_051)), "height_m": [250.0] * 10_050})) == (
+        f"{tied} {_message('view-select.tied-too-many', most='10,000')}")
+    assert _held(flow)["*"]["values"] == list(range(1, 21))
+
+    # Each value past the cut is a text longer than a selection holds.
+    tied = _message("view-select.picked-top-tied", column="height_m", at="250.0", count="2", s="s",
+                    field="building_id", values=_message("view-select.tied-too-long", chars=256))
+    assert tied_line(1, pd.DataFrame({"building_id": ["a", "b" * 300, "c" * 300], "height_m": [250.0] * 3})) == (
+        f"{tied} {_message('view-select.tied-no-where', column='height_m', at='250.0')}")
+
+    # A where that takes the tie exactly, past 10,000 with the top's own values.
+    tied = _message("view-select.picked-top-tied", column="height_m", at="250.0", count="9,998", s="s",
+                    field="building_id", values=_message("view-select.and-more", values="4, 5, 6", more="9,995"))
+    assert tied_line(3, answer={"field": "building_id", "values": [1, 2, 3], "rows": 3,
+                                "tie": {"at": 250.0, "count": 9_998, "values": [4, 5, 6], "exact": True}}) == (
+        f"{tied} {_message('view-select.tied-too-many', most='10,000')}")
 
 
 def test_an_editors_selection_lands_as_the_agents_change_named_after_him_and_his_undo_takes_it_off(

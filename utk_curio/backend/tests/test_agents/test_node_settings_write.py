@@ -26,6 +26,7 @@ import json
 import pytest
 
 from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests.test_agents.test_editors_drive_agents import _account
 from utk_curio.backend.tests.test_agents.test_map_edits_grounding import _project
 from utk_curio.backend.tests.test_agents.test_source_grounding_routes import (
     _attach,
@@ -38,6 +39,8 @@ from utk_curio.backend.tests.test_agents.test_source_grounding_routes import (
 NB = "agent.curio.node-builder@1"
 DFB = "agent.curio.dataflow-builder@1"
 TOOL = "node.settings.write"
+#: The sign-in of bob, an editor the dataflow's owner invited.
+BOB_TOKEN = "bob-token-for-settings-runs"
 
 COMBINE = {"name": "combine", "type": "choice", "label": "Combine", "default": "mean",
            "options": {"choices": ["mean", "sum", "max"]}}
@@ -398,11 +401,13 @@ class TestAChangeLandsInTheNodeAndOnItsCard:
 class TestTheResultSaysWhetherTheNodeRunsAgainByItself:
     """A widget's new value on a node whose code reads it leaves the node and
     the nodes below it out of date. With Run stale nodes automatically on in
-    the dataflow, the tab that asked runs them again by itself, when the
-    asker has a tab open that runs on the server; otherwise they wait for a
-    run. What the model is told of the change says which, so it asks the
-    user to run only what waits. A change that leaves no node out of date,
-    such as a pool's mode, says nothing of a run."""
+    the dataflow, the tab that asked runs them again by itself, when an
+    editing tab of the asker's account is in the dataflow's room; otherwise
+    they wait for a run. A hosted guest's tab runs none by itself, and their
+    reason names no setting, which their canvas does not offer. What the
+    model is told of the change says which, so it asks the user to run only
+    what waits. A change that leaves no node out of date, such as a pool's
+    mode or a Simple View's settings, says nothing of a run."""
 
     @staticmethod
     def _dataflow(client, user, token, *, auto_run: bool) -> tuple[str, str]:
@@ -422,20 +427,26 @@ class TestTheResultSaysWhetherTheNodeRunsAgainByItself:
         return project, _attach(client, token, project, NB)
 
     @staticmethod
-    def _told(client, user, token, monkeypatch, project, att, *, tab: bool, **params) -> str:
-        """What the model was told of one change of *params*, asked while a
-        tab of the asker's is in the dataflow's room when *tab*."""
+    def _told(client, user, token, monkeypatch, project, att, *, tab: bool, role: str = "owner", others=(),
+              **params) -> str:
+        """What the model was told of one change of *params*, asked by
+        *user* while a tab of theirs is in the dataflow's room, as *role*,
+        when *tab*, and a tab of each account of *others* as an editor."""
         from utk_curio.backend.app.collaboration import room_state
 
         calls = _script(monkeypatch, [_request(**params), "Changed it."])
         room = room_state.room_for(project)
+        tabs = {f"tab-{other.id}": {"user_id": other.id, "participant_id": f"p-{other.id}", "role": "editor"}
+                for other in others}
         if tab:
-            room_state.add_user(room, "askers-tab", {"user_id": user.id, "participant_id": "p-asker", "role": "owner"})
+            tabs["askers-tab"] = {"user_id": user.id, "participant_id": "p-asker", "role": role}
+        for sid, entry in tabs.items():
+            room_state.add_user(room, sid, entry)
         try:
             body = _run(client, token, project, att, "change it")
         finally:
-            if tab:
-                room_state.remove_user(room, "askers-tab")
+            for sid in tabs:
+                room_state.remove_user(room, sid)
         assert [p for p in body["content"] if p["type"] == "change"], body["content"]
         said = _tool_results(calls[-1], TOOL)[-1]
         assert said.startswith(f"[tool result] {TOOL}: applied"), said
@@ -490,6 +501,80 @@ class TestTheResultSaysWhetherTheNodeRunsAgainByItself:
         waits = self._message("change.settings-waits-for-a-run", node_id=repr("season"),
                               why=self._message("change.settings-no-tab-runs-it"))
         assert f"{self._message('change.settings-written', node_id=repr('season'))}. {waits}" in said, said
+
+    def test_with_only_another_accounts_editing_tab_open_the_node_waits_for_a_run(
+        self, client, db, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """Only the tab that asked runs the node, so an editing tab of
+        another account's in the room runs nothing for the asker."""
+        from utk_curio.backend.app.projects import access
+
+        user, token = user_and_token
+        project, att = self._dataflow(client, user, token, auto_run=True)
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        access.add_editor(user, project, "bob")
+
+        said = self._told(client, user, token, monkeypatch, project, att, tab=False, others=[bob],
+                          nodeId="chart", widgets={"combine": "max"})
+
+        waits = self._message("change.settings-waits-for-a-run", node_id=repr("chart"),
+                              why=self._message("change.settings-no-tab-runs-it"))
+        assert f"{self._message('change.settings-written', node_id=repr('chart'))}. {waits}" in said, said
+
+    def test_an_invited_editors_own_tab_runs_the_node_again_by_itself(
+        self, client, db, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """An editor the owner invited asks from a tab of his own, which edits
+        the dataflow: it runs the node and the nodes below it again."""
+        from utk_curio.backend.app.projects import access
+
+        user, token = user_and_token
+        project, att = self._dataflow(client, user, token, auto_run=True)
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        access.add_editor(user, project, "bob")
+
+        said = self._told(client, bob, BOB_TOKEN, monkeypatch, project, att, tab=True, role="editor",
+                          nodeId="chart", widgets={"combine": "max"})
+
+        runs = self._message("change.settings-runs-by-itself", node_id=repr("chart"))
+        assert f"{self._message('change.settings-written', node_id=repr('chart'))}. {runs}" in said, said
+
+    def test_a_hosted_guest_is_told_the_node_waits_in_words_that_name_no_setting(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A hosted guest's tab runs no node by itself, and their View menu
+        offers no Run stale nodes automatically, so whether it is on or off
+        and with their tab open, they are told the node waits, for a reason
+        that names no setting."""
+        from utk_curio.backend.app.agents.application.proposals import apply
+
+        user, token = user_and_token
+        monkeypatch.setattr(apply, "is_hosted_guest", lambda who: getattr(who, "id", None) == user.id)
+        for auto_run in (True, False):
+            project, att = self._dataflow(client, user, token, auto_run=auto_run)
+
+            said = self._told(client, user, token, monkeypatch, project, att, tab=True,
+                              nodeId="chart", widgets={"combine": "max"})
+
+            waits = self._message("change.settings-waits-for-a-run", node_id=repr("chart"),
+                                  why=self._message("change.settings-guest-tab"))
+            assert f"{self._message('change.settings-written', node_id=repr('chart'))}. {waits}" in said, said
+            assert "Run stale nodes automatically" not in said, said
+
+    def test_a_change_no_run_follows_says_nothing_of_a_run(self, client, user_and_token, tmp_curio, monkeypatch):
+        """A Simple View runs no code of its own and has no spec: neither its
+        image column nor its Time column, a widget its template declares,
+        leaves it out of date, so with Run stale nodes automatically on and
+        the asker's tab open, neither says anything of a run. (No built-in
+        node with code takes a setting other than its widgets.)"""
+        user, token = user_and_token
+        project, att = self._dataflow(client, user, token, auto_run=True)
+
+        for params in ({"simpleVis": {"imageColumn": "overlay_url"}}, {"widgets": {"time_column": "walked_s"}}):
+            said = self._told(client, user, token, monkeypatch, project, att, tab=True, nodeId="view", **params)
+
+            assert self._message("change.settings-written", node_id=repr("view")) in said, said
+            assert "the nodes below it" not in said and "Run stale nodes automatically" not in said, said
 
 
 class TestAWrongChangeIsRefusedToTheModel:

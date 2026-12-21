@@ -375,7 +375,7 @@ the settings of node {node_id} changed as you gave them, for everyone in the dat
 
 ## change.settings-runs-by-itself
 
-Run stale nodes automatically is on in this dataflow, so the user's tab runs node {node_id} and the nodes below it again by itself: tell the user they update on their own, and do not ask them to run anything.
+Run stale nodes automatically is on in this dataflow, so the user's tab runs node {node_id} and the nodes below it again by itself: tell the user they update on their own, and do not ask them to run node {node_id} or the nodes below it.
 
 ## change.settings-waits-for-a-run
 
@@ -388,6 +388,10 @@ Run stale nodes automatically is off in this dataflow
 ## change.settings-no-tab-runs-it
 
 Run stale nodes automatically is on in this dataflow, but no open tab of the user's runs nodes by itself
+
+## change.settings-guest-tab
+
+a guest's tab runs nodes only when asked
 
 ## change.dashboard-written
 
@@ -2187,7 +2191,31 @@ The {n} {order} {column} in {source}, by {field}: {values}.
 
 ## view-select.picked-top-tied
 
-The cut falls in a tie at {column} {at}: the data's row order alone left out {count} more value{s} of {field} with that {column}: {values}. Selecting with where {column} {op} {at} takes the tie whole.
+The cut falls in a tie at {column} {at}: the data's row order alone left out {count} more value{s} of {field} with that {column}: {values}.
+
+## view-select.more-than
+
+more than {most}
+
+## view-select.and-many-more
+
+{values} and more
+
+## view-select.tied-too-long
+
+each longer than {chars} characters, which a selection never holds
+
+## view-select.tied-where
+
+Selecting with where {column} {op} {at} takes the tie whole.
+
+## view-select.tied-too-many
+
+Taking the tie whole would select more than the {most} values a selection holds.
+
+## view-select.tied-no-where
+
+A where on {column} {at} would not take exactly the tie.
 
 ## view-select.picked-values
 

@@ -315,14 +315,17 @@ def _runs_after(project_id: str, loop_ctx: dict, spec: dict, node_id: str) -> st
     """Whether node *node_id*, which new widget values left out of date, runs
     again by itself, as the canvas runs it (``useAgentCanvasMutations``): the
     tab that asked runs it and the nodes below it when the dataflow runs
-    stale nodes automatically (``autoRun``, as *spec*, the dataflow the
-    change was written into, holds it) and the asker has a tab open that
-    runs on the server, which no hosted guest's does; else they wait for a
-    run."""
-    if (spec.get("dataflow") or {}).get("autoRun") is not True:
+    stale nodes automatically (``autoRun``, as *spec*, the dataflow as read
+    when the change was made, holds it) and an editing tab of the asker's
+    account is in the room (on the guest account, of their sign-in); else
+    they wait for a run. No hosted guest's tab runs nodes by itself, and a
+    hosted guest's canvas offers no such setting, so their reason names
+    none."""
+    if is_hosted_guest(loop_ctx.get("asker") or agents_askers.person()):
+        why = agent_text.message("change.settings-guest-tab")
+    elif (spec.get("dataflow") or {}).get("autoRun") is not True:
         why = agent_text.message("change.settings-auto-run-off")
-    elif (is_hosted_guest(loop_ctx.get("asker") or agents_askers.person())
-          or not agents_room.a_tab_of_the_asker(project_id, loop_ctx)):
+    elif not agents_room.a_tab_of_the_asker(project_id, loop_ctx):
         why = agent_text.message("change.settings-no-tab-runs-it")
     else:
         return agent_text.message("change.settings-runs-by-itself", node_id=repr(node_id))
