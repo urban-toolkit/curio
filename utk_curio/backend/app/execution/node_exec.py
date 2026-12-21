@@ -14,7 +14,7 @@ from __future__ import annotations
 import contextlib
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.datasets.domain.code_refs import (
@@ -26,6 +26,7 @@ from utk_curio.backend.app.discovery.application.exec_collections import (
     resolve_exec_collections,
     visitor_field,
 )
+from utk_curio.backend.app.execution.run_stop import RunStop
 from utk_curio.backend.app.execution.sandbox_client import sandbox_request
 from utk_curio.backend.app.monitor import counters as _monitor_counters
 from utk_curio.backend.app.monitor import errors as _monitor_errors
@@ -84,6 +85,10 @@ class NodeRun:
     # (``runner.exec_timeout_s``, agents/application/dataflow_tries.py); any
     # other run, :data:`SANDBOX_EXEC_TIMEOUT`.
     timeout_s: int | None = None
+    # The stop of an agent's try, which this run is a step of: set, the run
+    # is not sent, and the sandbox ends one it has (``run_stop.py``). None for
+    # any other run.
+    stop: RunStop | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_request_json(cls, body: dict) -> "NodeRun":
@@ -1252,11 +1257,35 @@ def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=N
         return None
 
 
+def _stopped(run: NodeRun) -> bool:
+    """Whether *run* was stopped (``NodeRun.stop``). That decides, whatever
+    the sandbox replies: a run it could not end, or one that ended by itself
+    as the stop came, was stopped all the same."""
+    return run.stop is not None and run.stop.is_set()
+
+
+def _stopped_answer(
+    run: NodeRun, input_ref: dict, *, kept_run: _KeptRun | None = None,
+    user_key: str | None = None, media_dir: str | None = None,
+) -> tuple[dict, int]:
+    """The reply of *run*, which was stopped (:func:`_stopped`), and its
+    status: ``run_place.stopped_reply``, with no output. A run that was
+    stopped is no outcome of its node: no journal, count or error list takes
+    it, and what it made is forgotten, its kept session (*kept_run*) and its
+    own folder (*media_dir*, of *user_key*'s media folder)."""
+    _forget_kept_run(kept_run)
+    _forget_run_folder(run, user_key, media_dir)
+    return {**run_place.stopped_reply(), 'input': input_ref}, 200
+
+
 def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict, int]:
     t0 = time.perf_counter()
     label = _LABELS[language]
     tag = label.lstrip('/')
     input_ref = parse_input_ref(run.input)
+    if _stopped(run):
+        # Its turn came after the Stop: it reads and downloads nothing.
+        return _stopped_answer(run, input_ref)
     refused = outputs_data_problem(run.input) or inline_rows_problem(run, language=language)
     if refused:
         return {
@@ -1327,6 +1356,8 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
             dataset_paths = resolve_dataset_paths(run.code, run.dataflow_id, user, dataset_formats)
             exec_models = resolve_models(run.code, user, run.dataflow_id)
             exec_model_weights = resolve_fetched_weights(run.code, user, run.dataflow_id) if exec_models else {}
+        if unavailable and _stopped(run):
+            return _stopped_answer(run, input_ref, kept_run=kept_run)
         if unavailable:
             return _unavailable_reply(
                 user, run, input_ref, unavailable, started=t0, journal_on=journal_on,
@@ -1379,6 +1410,9 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     # theirs, for the sandbox to run as the hosted guests' own system account.
     # An example's dashboard's step is the shared guest account's own.
     body.update(visitor_field(exec_user_key(user), **_visitors_terms(run)))
+    if run.stop is not None:
+        # What the sandbox ends the run by (/stop), for a run that has a stop.
+        body["stop_key"] = run.stop.key
     t1 = time.perf_counter()
     # The gauge wraps only the sandbox round trip, which is where a node
     # actually spends its time. Counting the surrounding parse and JSON work
@@ -1386,17 +1420,29 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     # The round trip includes a wait for the node's place in the sandbox, which
     # the timeout does not count: the sandbox keeps the connection busy until
     # the node runs (#889).
-    with _monitor_counters.in_flight():
-        try:
-            response = sandbox_request(
-                'post', endpoint,
-                label=label, timeout=run.timeout_s or SANDBOX_EXEC_TIMEOUT,
-                data=json.dumps(body),
-                headers={"Content-Type": "application/json"},
-            )
-        except BaseException:
-            _forget_run_folder(run, user_key, media_dir)
-            raise
+    #
+    # A run stopped before its request goes is never sent, and a stop that comes
+    # later reaches the sandbox (RunStop.in_the_sandbox).
+    response = None
+    sending = run.stop.in_the_sandbox() if run.stop is not None else contextlib.nullcontext(True)
+    with sending as goes:
+        if goes:
+            with _monitor_counters.in_flight():
+                try:
+                    response = sandbox_request(
+                        'post', endpoint,
+                        label=label, timeout=run.timeout_s or SANDBOX_EXEC_TIMEOUT,
+                        data=json.dumps(body),
+                        headers={"Content-Type": "application/json"},
+                    )
+                except BaseException as failure:
+                    if not (isinstance(failure, Exception) and _stopped(run)):
+                        _forget_run_folder(run, user_key, media_dir)
+                        raise
+    if _stopped(run):
+        # Whatever the sandbox answered, or failed to: a run that ended by
+        # itself as the stop came is stopped too.
+        return _stopped_answer(run, input_ref, kept_run=kept_run, user_key=user_key, media_dir=media_dir)
     t2 = time.perf_counter()
     # What the run returns, without the keys it was handed or any of the
     # dataflow's members', whole, before anything cuts it.

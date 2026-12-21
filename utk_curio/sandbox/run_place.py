@@ -249,7 +249,7 @@ def reply_when_run(run, serialize, *, route, node_type, key=None):
     any more (the backend gave up on it) does not stop the run: only
     :func:`stop` does, for a run whose request named a key, *key*.
     """
-    this = _Run(key, None if key is None else serialize(_stopped()))
+    this = _Run(key, None if key is None else serialize(stopped_reply()))
     started = time.perf_counter()
 
     def work():
@@ -318,8 +318,10 @@ def _failed(exc):
     }
 
 
-def _stopped():
-    """The reply to a run that was stopped: no output of the node's."""
+def stopped_reply():
+    """The reply to a run that was stopped: no output of the node's. The
+    backend answers a step it never sent, or whose reply came after its Stop,
+    with the same (``execution/node_exec.py``)."""
     return {
         STOPPED: True,
         "stdout": [],
