@@ -766,15 +766,18 @@ def test_each_candidate_is_a_column_of_the_tiles_titled_once(city):
 
 def test_the_weights_the_module_checks_are_the_ones_its_manifest_fetches(seg):
     """The file, size and digest the module checks before it loads the
-    weights are those the manifest's ``fetch`` downloads, and the manifest's
-    torch is the one the load needs."""
+    weights are those the manifest's ``fetch`` downloads. The manifest names
+    torch with no version, as SAM 3's does, so the CUDA builds Curio's images
+    hold stay (``test_ci_requirements.py``); the module refuses a torch older
+    than its load needs before it reads the file."""
     manifest = json.loads((PACKAGE / "manifest.json").read_text(encoding="utf-8"))
     model = manifest["model"]
     (fetched,) = model["fetch"]["files"]
     assert (fetched["path"], fetched["size"], fetched["sha256"]) == (seg.MODEL_FILE, seg.MODEL_BYTES, seg.MODEL_SHA256)
     assert model["sizeBytes"] == seg.MODEL_BYTES and model["runtime"] == "torch"
     assert model["labels"] == list(seg.CLASSES)
-    assert manifest["dependencies"]["python"]["torch"] == ">={}.{}".format(*seg.MIN_TORCH)
+    assert manifest["dependencies"]["python"]["torch"] == ""
+    assert seg.MIN_TORCH == (2, 6)
 
 
 def test_the_network_the_package_builds_holds_the_trained_checkpoints_weights_by_name_and_shape(t2n):
