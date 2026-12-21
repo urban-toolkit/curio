@@ -1,0 +1,53 @@
+/* A table in an agent's reply, drawn as the report's tables are. Its box
+   scrolls sideways when the table is wider than the chat, keeps the gap a
+   paragraph keeps below it, and undoes two rules of the bubble around it: the
+   pre-wrap, and the word-break, which splits words and numbers to narrow a
+   column. */
+.box {
+  composes: thinScrollbar from "../../../styles/scrollbars.module.css";
+  max-width: 100%;
+  margin: 0 0 6px;
+  overflow-x: auto;
+  white-space: normal;
+  word-break: normal;
+}
+
+.box:last-child {
+  margin-bottom: 0;
+}
+
+.box:focus-visible {
+  outline: 2px solid var(--curio-accent-sky-fg, var(--curio-focus-ring));
+  outline-offset: 1px;
+}
+
+/* As wide as its cells ask, so no column is squeezed: a date squeezed below
+   its width breaks at its hyphens. */
+.table {
+  width: max-content;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+/* A cell asks for no more than this, a little under half of a reply's width,
+   so two columns of sentences fit side by side: a longer sentence wraps, and a
+   longer word breaks inside its own cell. The alignment the agent gave a
+   column is a style on each of its cells, which this rule gives way to. */
+.table th,
+.table td {
+  max-width: 190px;
+  padding: 4px 10px 4px 0;
+  overflow-wrap: break-word;
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th:first-child,
+.table td:first-child {
+  padding-left: 10px;
+}
+
+.table th {
+  font-weight: 600;
+  color: var(--curio-text-secondary);
+}

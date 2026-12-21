@@ -3,15 +3,22 @@ import ReactMarkdown from "react-markdown";
 import { Link } from "react-router-dom";
 import { agentLinkAppPath, sanitizeAgentUrl } from "../../../services/agents";
 import { AgentCodeBlock } from "./AgentCodeBlock";
+import { AgentTable } from "./AgentTable";
+import { remarkTables } from "./remarkTables";
+
+/** What the renderer reads beyond plain Markdown: tables. */
+const REMARK_PLUGINS = [remarkTables];
 
 /**
  * The ONLY renderer for agent/model rich content (memo dev/39; REQ-SEC-002,
  * the blueprint's `SafeAgentContent`). Policy, all enforced here and nowhere
  * else:
  *
- * - Markdown renders; **raw HTML never does** — no `rehype-raw`, so HTML in
- *   the source is treated as inert text/skipped by react-markdown, and event
- *   handlers or `<script>` can never reach the DOM.
+ * - Markdown renders, and so does a table (`remarkTables` reads it,
+ *   `AgentTable` draws it), whose cells follow these same rules. **Raw HTML
+ *   never does**: no `rehype-raw`, so HTML in the source is treated as inert
+ *   text/skipped by react-markdown, and event handlers or `<script>` can
+ *   never reach the DOM.
  * - Link/image URLs pass through `sanitizeAgentUrl` (http(s)/mailto only);
  *   anything else is dropped.
  * - A link to a Curio page goes through the router in the same tab, and
@@ -29,6 +36,7 @@ export const SafeAgentContent: React.FC<{
   onInternalLink?: (path: string) => void;
 }> = ({ text, onInternalLink }) => (
   <ReactMarkdown
+    remarkPlugins={REMARK_PLUGINS}
     urlTransform={(url: string) => sanitizeAgentUrl(url) ?? ""}
     components={{
       a: ({ href, children }) => {
@@ -61,6 +69,10 @@ export const SafeAgentContent: React.FC<{
       // Fenced code gets the copy affordance (dev/78); inline code has no
       // <pre> parent and stays untouched.
       pre: ({ children }) => <AgentCodeBlock>{children}</AgentCodeBlock>,
+      // The component itself, not a function around it: a function made here is
+      // a new component at every render, whose box would lose its scroll and
+      // its focus as the reply streams.
+      table: AgentTable,
     }}
   >
     {text}
