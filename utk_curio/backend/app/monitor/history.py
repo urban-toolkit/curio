@@ -38,7 +38,8 @@ what each history holds (:func:`flush_all`). SAMPLES (:meth:`History.put`) take
 the same write at once. A write (:meth:`History.flush`) takes what the history
 holds, so events go on without waiting for the disk, then, under the file's
 lock (``common/file_locks.exclusive_lock``: a thread lock and ``flock``, one
-writer at a time across every process), reads the file, joins the held rows
+writer at a time across every process, and a writer that waits keeps out the
+reads that come after it), reads the file, joins the held rows
 into the file's rows of the same time and identity, joins the 5-minute rows
 past the last 24 hours into their hours, leaves out the rows past the last 90
 days, and writes the whole document to a temporary file beside it, fsynced and
@@ -285,7 +286,7 @@ class History:
         replaced, never after."""
         folder = _private_folder()
         path = folder / f"{self.name}.json"
-        with file_locks.exclusive_lock(folder / f"{self.name}.lock", namespace=LOCKS, key=self.name):
+        with file_locks.exclusive_lock(folder / f"{self.name}.lock", namespace=LOCKS, key=self.name, readers=True):
             rows = _read_to_write(self, path, now)
             rows = self._joined(rows, batch)
             document = {"name": self.name, "format": self.file_format, "rows": self._settled(rows, now)}

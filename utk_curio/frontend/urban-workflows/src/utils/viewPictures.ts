@@ -12,8 +12,9 @@
  * over its drawer here as it mounts (`providePicture`). A Vega-Lite chart
  * draws through its view's own `toCanvas`, which its `toImageURL` draws
  * through too (hook/useVega), and an Autark node draws one of its maps in the
- * frame that renders it (adapters/node/autkMapDrawing `mapPicture`) and one
- * of its plots from the SVG autk-plot drew (`plotPicture`, `svgPicture`).
+ * frame that renders it, with the legend the tab shows over it drawn in
+ * (adapters/node/autkMapDrawing `mapPicture`, `overlayOf`), and one of its
+ * plots from the SVG autk-plot drew (`plotPicture`, `svgPicture`).
  * Each picture is at most `PICTURE_MAX_SIDE` pixels on its longer side and
  * `PICTURE_MAX_BYTES` bytes, the bounds the server checks
  * (`contracts/agentPictures.json`): drawn at a smaller scale when the view is
@@ -237,4 +238,199 @@ export async function svgPicture(svg: SVGSVGElement, load: ImageLoader = loadIma
   context.fillRect(0, 0, size.width, size.height);
   context.drawImage(image, 0, 0, size.width, size.height);
   return pictureWithinBounds(canvas);
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+/** Where a word's baseline sits in the box the page lays it out in, from its top. */
+const BASELINE = 0.8;
+
+/** An element the page shows over a canvas, drawn as an SVG of its own
+ * (`overlayOf`): its markup, and where it shows over the canvas, in the
+ * canvas's own pixels. */
+export interface Overlay {
+  markup: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Where an overlay's own units start on the page, and how many of the
+ * page's pixels one of them takes: the zoom the page shows its element at,
+ * as the canvas's pane scales its nodes. Its units are the CSS pixels the
+ * element is laid out in, which its fonts and borders are given in. */
+interface Frame {
+  left: number;
+  top: number;
+  zoom: number;
+}
+
+/** A length as the overlay's markup writes it: two decimals at most. */
+const length = (value: number) => String(Math.round(value * 100) / 100);
+
+/** Where the page shows *box*, in *frame*'s units. */
+function placed(box: DOMRect, frame: Frame): { x: number; y: number; width: number; height: number } {
+  return {
+    x: (box.left - frame.left) / frame.zoom,
+    y: (box.top - frame.top) / frame.zoom,
+    width: box.width / frame.zoom,
+    height: box.height / frame.zoom,
+  };
+}
+
+/** *text* as XML writes it in a text or an attribute. */
+function xml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+/** Whether a computed color paints nothing. */
+function paintsNothing(color: string): boolean {
+  return !color || color === "transparent" || /^rgba\([^)]*,\s*0(\.0+)?\s*\)$/.test(color);
+}
+
+/** The attributes an SVG text is drawn in: the font and color of *shown*,
+ * an element's computed style. */
+function fontOf(shown: CSSStyleDeclaration): string {
+  const attributes: Array<[string, string]> = [
+    ["font-family", shown.fontFamily], ["font-size", shown.fontSize], ["font-weight", shown.fontWeight],
+    ["font-style", shown.fontStyle], ["fill", shown.color],
+  ];
+  return attributes.filter(([, value]) => value).map(([name, value]) => `${name}="${xml(value)}"`).join(" ");
+}
+
+/** *word* as the page shows it, with its element's `text-transform`. */
+function transformed(word: string, transform: string): string {
+  if (transform === "uppercase") return word.toUpperCase();
+  if (transform === "lowercase") return word.toLowerCase();
+  if (transform === "capitalize") return word.charAt(0).toUpperCase() + word.slice(1);
+  return word;
+}
+
+/** The background and borders of an element the page shows at *box*, whose
+ * computed style is *shown*, as rects in *frame*. */
+function boxOf(box: DOMRect, frame: Frame, shown: CSSStyleDeclaration): string[] {
+  if (!box.width || !box.height) return [];
+  const { x, y, width: across, height: down } = placed(box, frame);
+  const rect = (left: number, top: number, width: number, height: number, fill: string, radius = 0) =>
+    `<rect x="${length(left)}" y="${length(top)}" width="${length(width)}" height="${length(height)}"`
+    + `${radius ? ` rx="${length(radius)}"` : ""} fill="${xml(fill)}"/>`;
+  const drawn: string[] = [];
+  if (!paintsNothing(shown.backgroundColor)) {
+    drawn.push(rect(x, y, across, down, shown.backgroundColor, Number.parseFloat(shown.borderTopLeftRadius) || 0));
+  }
+  for (const side of ["top", "right", "bottom", "left"] as const) {
+    const width = Number.parseFloat(shown.getPropertyValue(`border-${side}-width`)) || 0;
+    const style = shown.getPropertyValue(`border-${side}-style`);
+    const color = shown.getPropertyValue(`border-${side}-color`);
+    if (!width || style === "none" || style === "hidden" || paintsNothing(color)) continue;
+    if (side === "top") drawn.push(rect(x, y, across, width, color));
+    else if (side === "bottom") drawn.push(rect(x, y + down - width, across, width, color));
+    else if (side === "left") drawn.push(rect(x, y, width, down, color));
+    else drawn.push(rect(x + across - width, y, width, down, color));
+  }
+  return drawn;
+}
+
+/** Each word of *node* where the page lays it out (a `Range` of it), as an
+ * SVG text in *frame*, in its element's font and color (*shown*), as wide as
+ * the page draws it. */
+function wordsOf(node: Text, frame: Frame, shown: CSSStyleDeclaration): string[] {
+  const drawn: string[] = [];
+  const font = fontOf(shown);
+  const words = /\S+/g;
+  let word: RegExpExecArray | null;
+  while ((word = words.exec(node.data)) !== null) {
+    const range = document.createRange();
+    range.setStart(node, word.index);
+    range.setEnd(node, word.index + word[0].length);
+    const boxes = typeof range.getClientRects === "function" ? Array.from(range.getClientRects()) : [];
+    const box = boxes.find((one) => one.width > 0 && one.height > 0);
+    if (!box) continue;
+    const at = placed(box, frame);
+    drawn.push(
+      `<text x="${length(at.x)}" y="${length(at.y + at.height * BASELINE)}"`
+      + ` textLength="${length(at.width)}" lengthAdjust="spacingAndGlyphs" ${font}>`
+      + `${xml(transformed(word[0], shown.textTransform))}</text>`,
+    );
+  }
+  return drawn;
+}
+
+/** *svg*, a drawing inside the overlay, as an SVG of its own at the place
+ * and size the page shows it at in *frame*, with the font it takes from the
+ * page written on it. */
+function nestedSvg(svg: SVGElement, frame: Frame): string {
+  const at = placed(svg.getBoundingClientRect(), frame);
+  const copy = svg.cloneNode(true) as SVGElement;
+  copy.setAttribute("x", length(at.x));
+  copy.setAttribute("y", length(at.y));
+  copy.setAttribute("width", length(at.width));
+  copy.setAttribute("height", length(at.height));
+  for (const property of ["width", "height", "display"]) copy.style.removeProperty(property);
+  const shown = window.getComputedStyle(svg);
+  for (const property of INHERITED) {
+    const value = shown.getPropertyValue(property);
+    if (value && !copy.style.getPropertyValue(property)) copy.style.setProperty(property, value);
+  }
+  return new XMLSerializer().serializeToString(copy);
+}
+
+/** *element* and what it holds, as SVG in *frame*: each element's
+ * background and borders, each word, and each SVG drawing whole; an
+ * element the page hides draws nothing. */
+function painted(element: Element, frame: Frame, box: DOMRect = element.getBoundingClientRect()): string[] {
+  const shown = window.getComputedStyle(element);
+  if (shown.display === "none" || shown.visibility === "hidden") return [];
+  const drawn = boxOf(box, frame, shown);
+  for (const child of Array.from(element.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE) drawn.push(...wordsOf(child as Text, frame, shown));
+    else if (child instanceof Element && child.namespaceURI === SVG_NS && child.localName === "svg") {
+      drawn.push(nestedSvg(child as SVGElement, frame));
+    } else if (child instanceof Element) drawn.push(...painted(child, frame));
+  }
+  return drawn;
+}
+
+/**
+ * *element*, which the page shows over *canvas* (a map's legend), drawn as
+ * plain SVG, which a canvas reads back as it draws it: its backgrounds and
+ * borders, its words where the page lays them out, and its SVG drawings,
+ * within its rounded corners; and where it shows over the canvas, in the
+ * canvas's own pixels. Read from the page's layout as it is called, at the
+ * zoom the page shows it at. Null when the page hides it or lays it out at
+ * no size.
+ */
+export function overlayOf(element: Element, canvas: HTMLCanvasElement): Overlay | null {
+  const shown = window.getComputedStyle(element);
+  if (shown.display === "none" || shown.visibility === "hidden") return null;
+  const box = element.getBoundingClientRect();
+  const under = canvas.getBoundingClientRect();
+  if (!box.width || !box.height || !under.width || !under.height) return null;
+  const across = canvas.width / under.width;
+  const down = canvas.height / under.height;
+  // The width the page lays it out at, against the width it shows: 1 where
+  // the page gives no layout.
+  const laidOut = element instanceof HTMLElement ? element.offsetWidth : 0;
+  const frame: Frame = { left: box.left, top: box.top, zoom: laidOut ? box.width / laidOut : 1 };
+  const own = placed(box, frame);
+  const radius = Number.parseFloat(shown.borderTopLeftRadius) || 0;
+  const corners = radius
+    ? `<defs><clipPath id="corners"><rect width="${length(own.width)}" height="${length(own.height)}"`
+      + ` rx="${length(radius)}"/></clipPath></defs>`
+    : "";
+  const markup = `<svg xmlns="${SVG_NS}" width="${length(box.width * across)}" height="${length(box.height * down)}"`
+    + ` viewBox="0 0 ${length(own.width)} ${length(own.height)}">${corners}`
+    + `<g${radius ? ' clip-path="url(#corners)"' : ""}>${painted(element, frame, box).join("")}</g></svg>`;
+  return {
+    markup,
+    x: (box.left - under.left) * across,
+    y: (box.top - under.top) * down,
+    width: box.width * across,
+    height: box.height * down,
+  };
 }

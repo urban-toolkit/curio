@@ -32,8 +32,9 @@ MAX_SIDE: int = int(_FILE["maxSide"])
 #: The most bytes a picture may take.
 MAX_BYTES: int = int(_FILE["maxBytes"])
 #: Why a tab of the asker's draws no picture: the view drew nothing yet, the
-#: view is no map (an Autark node's plot), the tab shows no such view, or
-#: its drawing failed.
+#: tab shows no such view, the view draws none (a plot drawn as HTML alone,
+#: such as a table, or a view whose behavior draws no picture), or its
+#: drawing failed.
 DECLINES: frozenset = frozenset(_FILE["declines"])
 
 #: The most pictures one turn sees.

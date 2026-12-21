@@ -18,6 +18,7 @@ The map needs WebGPU, so this runs on a GPU runner (``runner_split.py``).
 from __future__ import annotations
 
 import json
+from io import BytesIO
 from typing import TYPE_CHECKING
 
 import pytest
@@ -39,6 +40,7 @@ from .test_agent_view_pictures_e2e import (
 )
 from .utils import (
     assert_autark_map_drawn,
+    assert_map_legend,
     node_locator,
     read_node_error_text,
     require_webgpu,
@@ -71,8 +73,11 @@ LOADER_CODE = (
     "        pop.append(i * 10 + j)\n"
     'return gpd.GeoDataFrame({"pop": pop}, geometry=cells, crs="EPSG:4326")\n'
 )
+#: The title of the layer's legend, which autk-map shows over the map.
+LEGEND = "People per cell"
 MAP_ON_INPUT = json.dumps({"map": {"layerRefs": [{
     "dataRef": "input_0",
+    "title": LEGEND,
     "getFnv": "pop",
     "getFnvType": "quantitative",
     "colorMapInterpolator": "interpolateViridis",
@@ -86,6 +91,39 @@ _MAP_SIZE_JS = """(id) => {
     const canvas = document.getElementById('autk-grammar-map-' + id);
     return canvas ? [canvas.width, canvas.height] : null;
 }"""
+
+# The legend autk-map shows over the map (its canvas's parent holds it): its
+# box on the canvas, in the canvas's own pixels, as the tab lays it out.
+_LEGEND_ON_THE_MAP_JS = """(id) => {
+    const canvas = document.getElementById('autk-grammar-map-' + id);
+    const legend = canvas && canvas.parentElement
+        ? canvas.parentElement.querySelector(':scope > [id^="autkMapLegend-"]') : null;
+    if (!legend || getComputedStyle(legend).visibility !== 'visible') return null;
+    const map = canvas.getBoundingClientRect();
+    const box = legend.getBoundingClientRect();
+    const across = canvas.width / map.width;
+    const down = canvas.height / map.height;
+    return {left: (box.left - map.left) * across, top: (box.top - map.top) * down,
+            width: box.width * across, height: box.height * down};
+}"""
+
+
+def legend_held(picture: bytes, legend: dict, shown: bytes) -> float:
+    """How much of the legend as the tab shows it (*shown*, its pixels on the
+    page) the picture holds where the tab shows it over the map (*legend*,
+    its box in the canvas's pixels, which the picture keeps): the share of
+    the legend's pixels whose every channel is within a few levels of the
+    picture's there."""
+    from PIL import Image
+
+    drawn = Image.open(BytesIO(picture)).convert("RGB")
+    tab = Image.open(BytesIO(shown)).convert("RGB")
+    box = tuple(round(value) for value in (legend["left"], legend["top"], legend["left"] + legend["width"],
+                                           legend["top"] + legend["height"]))
+    there = drawn.crop(box).resize(tab.size)
+    near = sum(1 for one, other in zip(there.getdata(), tab.getdata())
+               if max(abs(a - b) for a, b in zip(one, other)) <= 24)
+    return near / max(1, tab.size[0] * tab.size[1])
 
 
 def _spec() -> dict:
@@ -117,6 +155,13 @@ def test_the_askers_tab_reads_the_map_in_the_frame_that_renders_it_for_the_agent
     detail = read_node_error_text(node_locator(owner, MAP)) if status == "error" else ""
     assert status == "done", f"the map did not draw in Ana's tab: {detail}"
     assert_autark_map_drawn(owner, MAP)
+    # Her tab shows the layer's legend over the map: where, and its pixels,
+    # read before her chat opens beside the map.
+    assert_map_legend(owner, MAP, LEGEND)
+    legend = owner.evaluate(_LEGEND_ON_THE_MAP_JS, MAP)
+    assert legend, "Ana's tab shows no legend over the map"
+    shown = owner.locator(f"#autk-grammar-map-{MAP}").locator("xpath=..").locator(
+        ':scope > [id^="autkMapLegend-"]').screenshot()
     ana = open_chat(owner, MAP)
 
     # Ana asks, and the model looks at the map. A tab that cannot render the
@@ -146,5 +191,11 @@ def test_the_askers_tab_reads_the_map_in_the_frame_that_renders_it_for_the_agent
     opaque, colours = len(solid) / max(1, len(every)), len(set(solid))
     assert colours > 8 and opaque > 0.5, (
         f"the picture of the map is {opaque:.0%} opaque with {colours} opaque colours: no map drawn"
+    )
+    # The picture holds the legend where her tab shows it over the map (the
+    # Evaluator's dev check: the tab showed one, and the picture held none).
+    held = legend_held(kept, legend, shown)
+    assert held >= 0.8, (
+        f"the picture holds {held:.0%} of the legend's pixels where Ana's tab shows it over the map, at {legend}"
     )
     chat_holds_only_its_id(room, picture_id, MAP, TITLE, picture, OWNER_NAME)
