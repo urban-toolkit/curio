@@ -239,8 +239,10 @@ export function drawnSize(map: any, table: string | undefined): DrawnSize {
   // A map destroyed for the next draw has its layers as they were when it was registered.
   const info: any = table ? editMapLayer(map, table)?.layerRenderInfo : undefined;
   const positive = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
-  const byRoad = info?.polylinesWidthByComponent as ArrayLike<number> | undefined;
-  const widest = byRoad && byRoad.length > 0 ? Math.max(...Array.from(byRoad).filter(positive)) : NaN;
+  // A width for each line: read one by one, as a call takes only so many arguments.
+  const byRoad = (info?.polylinesWidthByComponent ?? []) as ArrayLike<number>;
+  let widest = 0;
+  for (let i = 0; i < byRoad.length; i += 1) if (positive(byRoad[i]) && byRoad[i] > widest) widest = byRoad[i];
   return {
     pointRadius: positive(info?.pointSize) ? info.pointSize : 64,
     lineHalfWidth: (positive(widest) ? widest : positive(info?.polylinesWidth) ? info.polylinesWidth : 12) / 2,

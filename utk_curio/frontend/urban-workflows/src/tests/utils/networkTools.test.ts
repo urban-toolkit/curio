@@ -3,20 +3,23 @@
  * (`utils/editFeatures/networkTools`), on the cases `networkTools.cases.json`
  * holds: Split's two edits, the ends Snap ends to corners puts on corners,
  * the lines At a point and In a box pick, and the removal of them. The
- * geometry is Luiza Melo's Tile Edit's (#1016).
+ * geometry is Luiza Melo's Tile Edit's (#1016). On a large network a tool
+ * places on the screen only the points near what it measures.
  */
 import shared from "../../utils/editFeatures/networkTools.cases.json";
 import type { EditValue, FeatureEdit } from "../../utils/editFeatures/editFeatures";
+import { drawnSize } from "../../utils/editFeatures/mapEditGeometry";
 import {
   cornerNear,
   cornersOf,
   linesAtCorner,
   linesInBox,
-  nearestPlace,
   pointAt,
   snapEnds,
   splitEdits,
+  splitPlace,
   type NetworkLine,
+  type ToolView,
   type XY,
 } from "../../utils/editFeatures/networkTools";
 import type { SelectionId } from "../../utils/references/selectionTags";
@@ -25,6 +28,7 @@ type SplitCase = {
   name: string;
   line: NetworkLine & { id: SelectionId; values?: Record<string, EditValue> };
   at: XY;
+  reach?: number;
   newId: SelectionId;
   edits: FeatureEdit[] | null;
 };
@@ -46,16 +50,20 @@ function rounded(value: unknown): unknown {
 /** The removal Remove writes for the lines picked, as the form writes it (`RemoveForm`). */
 const removal = (ids: SelectionId[]): FeatureEdit | null => (ids.length > 0 ? { op: "remove", ids } : null);
 
+/** A line drawn through *points*, each snapped as it was placed to the corner of *corners* within *reach*, as the map's overlay places them. */
+const drawn = (points: XY[], corners: XY[], reach: number, view?: ToolView): XY[] =>
+  snapEnds(points.map((at) => ({ at, corner: cornerNear(corners, at, reach, view) })));
+
 describe("Split", () => {
   test.each(named(cases.split))("%s", (_name, c) => {
-    const place = nearestPlace(c.line.geometry, c.at);
+    const place = splitPlace(c.line.geometry, c.at, c.reach ?? 0);
     expect(place).not.toBeNull();
     expect(rounded(splitEdits(c.line, place!, c.newId))).toEqual(rounded(c.edits));
   });
 
   test("both parts of a split go through one point, on the segment it splits", () => {
     for (const c of cases.split.filter((one) => one.edits !== null)) {
-      const place = nearestPlace(c.line.geometry, c.at)!;
+      const place = splitPlace(c.line.geometry, c.at, c.reach ?? 0)!;
       const [redraw, add] = splitEdits(c.line, place, c.newId)!;
       const before = (redraw.geometry!.type === "MultiLineString" ? redraw.geometry!.coordinates[0] : redraw.geometry!.coordinates) as XY[];
       const after = (add.geometry!.type === "MultiLineString" ? add.geometry!.coordinates[0] : add.geometry!.coordinates) as XY[];
@@ -67,7 +75,7 @@ describe("Split", () => {
 
 describe("Snap ends to corners", () => {
   test.each(named(cases.snap))("%s", (_name, c) => {
-    const snapped = snapEnds(c.points, cornersOf(c.lines), c.reach);
+    const snapped = drawn(c.points, cornersOf(c.lines), c.reach);
     expect(snapped).toEqual(c.coordinates);
     if (c.edit) expect(c.edit.geometry?.coordinates).toEqual(snapped);
   });
@@ -75,16 +83,21 @@ describe("Snap ends to corners", () => {
   test("a snapped end is the corner's own point, not a copy of where it was drawn", () => {
     const { lines, points, reach } = cases.snap[0];
     const corners = cornersOf(lines);
-    const snapped = snapEnds(points, corners, reach);
+    const snapped = drawn(points, corners, reach);
     expect(corners).toContain(snapped[0]);
     expect(corners).toContain(snapped[snapped.length - 1]);
   });
 
   test("the reach is measured where the map shows the points: 10 px on a map zoomed out to a tenth is 100 of the layer's units", () => {
     const { lines } = cases.snap[0];
-    const zoomedOut = ([x, y]: XY): XY => [x / 10, y / 10];
-    expect(snapEnds([[383, 444], [440, 520]], cornersOf(lines), 10, zoomedOut)).toEqual([[380, 440], [380, 480]]);
-    expect(snapEnds([[383, 444], [440, 520]], cornersOf(lines), 10)).toEqual([[380, 440], [440, 520]]);
+    const zoomedOut: ToolView = { toScreen: ([x, y]) => [x / 10, y / 10], toData: (x, y) => [x * 10, y * 10] };
+    expect(drawn([[383, 444], [440, 520]], cornersOf(lines), 10, zoomedOut)).toEqual([[380, 440], [380, 480]]);
+    expect(drawn([[383, 444], [440, 520]], cornersOf(lines), 10)).toEqual([[380, 440], [440, 520]]);
+  });
+
+  test("an end that snapped to no corner stays where it was placed, and one point placed twice stays twice, when neither end is on a corner", () => {
+    const placed: XY[] = [[1, 1], [5, 5], [5, 5]];
+    expect(snapEnds(placed.map((at) => ({ at, corner: null })))).toEqual(placed);
   });
 });
 
@@ -106,8 +119,64 @@ describe("In a box", () => {
   });
 
   test("the box is measured where the map shows the lines", () => {
-    const flipped = ([x, y]: XY): XY => [x, -y];
+    const flipped: ToolView = { toScreen: ([x, y]) => [x, -y], toData: (x, y) => [x, -y] };
     const lines = cases.box[2].lines;
     expect(linesInBox(lines, [40, 40], [60, 60], flipped)).toEqual([1]);
+  });
+});
+
+/**
+ * 40,000 lines, 200 rows of 200, each 6 units long and 10 from the next: a
+ * network of 80,000 corners. The map shows it turned by 30 degrees, two of
+ * its units to a pixel, and counts the points placed on the screen.
+ */
+describe("On a large network", () => {
+  const lines: NetworkLine[] = Array.from({ length: 40000 }, (_, i) => {
+    const [x, y] = [(i % 200) * 10, Math.floor(i / 200) * 10];
+    return { id: i, geometry: { type: "LineString", coordinates: [[x, y], [x + 6, y]] } };
+  });
+  const corners = cornersOf(lines);
+  const turned = () => {
+    const [c, s] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+    const view = {
+      placed: 0,
+      toScreen: ([x, y]: XY): XY => {
+        view.placed += 1;
+        return [(c * x - s * y) / 2, -(s * x + c * y) / 2];
+      },
+      toData: (x: number, y: number): XY => [2 * (c * x - s * y), -2 * (s * x + c * y)],
+    };
+    return view;
+  };
+
+  test("the corner under the pointer is found with the points near it alone placed on the screen", () => {
+    const view = turned();
+    // 2 units, 1 px, from the second corner of line 20,100.
+    expect(cornerNear(corners, [1006, 1002], 10, view)).toEqual([1006, 1000]);
+    expect(view.placed).toBeLessThan(100);
+    // Off the network, no corner is placed on it at all: the pointer alone.
+    view.placed = 0;
+    expect(cornerNear(corners, [-500, -500], 10, view)).toBeNull();
+    expect(view.placed).toBe(1);
+  });
+
+  test("the lines in a box are found with the points in it alone placed on the screen", () => {
+    const view = turned();
+    const [a, b] = [view.toData(0, -500), view.toData(20, -480)];
+    const picked = linesInBox(lines, a, b, view);
+    expect(view.placed).toBeLessThan(200);
+    // As with every point placed there.
+    const shown = ([x, y]: XY) => x >= 0 - 1e-9 && x <= 20 + 1e-9 && y >= -500 - 1e-9 && y <= -480 + 1e-9;
+    expect(picked).toEqual(lines.filter((line) => (line.geometry!.coordinates as XY[]).some((point) => shown(view.toScreen(point)))).map((line) => line.id));
+    expect(picked.length).toBeGreaterThan(5);
+  });
+
+  test("how far a click reaches a line is read from the widths of a layer of any size", () => {
+    // A width for each line, more than one call takes as its arguments.
+    const widths = new Float32Array(200000).fill(4);
+    widths[150000] = 30;
+    const layer = { layerInfo: { id: "sidewalks" }, layerRenderInfo: { polylinesWidth: 12, polylinesWidthByComponent: widths } };
+    const map = { layerManager: { layers: [layer], searchByLayerId: () => layer } };
+    expect(drawnSize(map, "sidewalks").lineHalfWidth).toBe(15);
   });
 });

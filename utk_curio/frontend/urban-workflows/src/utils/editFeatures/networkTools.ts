@@ -7,21 +7,26 @@
  *
  * The geometry is Luiza Melo's Tile Edit's (#1016): a corner is any point of
  * a line, ends and the points between them alike, two lines meet where they
- * hold the same point, to 1e-8, and a box takes every line with a corner
- * inside it, whole, its points outside the box too.
+ * hold the same point, its x and y equal once each is rounded to 1e-8, and a
+ * box takes every line with a corner inside it, whole, its points outside the
+ * box too.
  *
- * Each function reads the layer's own coordinates. Where a tool measures, a
- * corner within reach or a box, it measures where *onScreen* puts them, the
- * plane itself when it is left out: the map's overlay passes the map's
- * projection, so the reach is in screen pixels (`MapEditOverlay`). What a
- * tool writes is always in the layer's coordinates: a snapped end is the
+ * Each function reads the layer's own coordinates: x and y, then a height
+ * where the layer has them. Where a tool measures, a corner within reach or a
+ * box, it measures where *view* shows them, the plane itself when it is left
+ * out: the map's overlay passes the map's projection, so the reach is in
+ * screen pixels (`MapEditOverlay`). A tool places on the screen only the
+ * points near what it measures, and leaves the others out by their own
+ * coordinates, so the pointer moves over a large network without a wait. What
+ * a tool writes is always in the layer's coordinates: a snapped end is the
  * corner's own point, and both parts of a split go through one point on the
- * line. The cases, with the edits each tool writes, are in
- * `networkTools.cases.json`.
+ * line. The cases, with the edits each tool writes and how their numbers
+ * compare, are in `networkTools.cases.json`.
  */
 import type { SelectionId } from "../references/selectionTags";
 import type { EditValue, FeatureEdit, Geometry } from "./editFeatures";
 
+/** A point's x and y. A point of a line holds its height after them, where the layer has heights. */
 export type XY = [number, number];
 
 /** A line of the layer worked on: its id and its shape, as the log leaves them. */
@@ -37,14 +42,35 @@ export interface LinePlace {
   t: number;
 }
 
-/** How far, in screen pixels, a drawn end snaps to a corner, and a click reaches one. */
+/** A point of a line being drawn: where it was placed, and the corner it snapped to there, which it goes on when it is an end of the line. */
+export interface PlacedPoint {
+  at: XY;
+  corner: XY | null;
+}
+
+/** Where a tool measures: a point as the screen shows it, and the point at a place of the screen. The map's projection is one (`mapEditGeometry`). */
+export interface ToolView {
+  toScreen: (xy: XY) => XY;
+  toData: (x: number, y: number) => XY;
+}
+
+/** How far, in screen pixels, a drawn end snaps to a corner, a click reaches one, and a split click is at the line's end. */
 export const CORNER_REACH_PX = 10;
 
-const same = (xy: XY): XY => xy;
+/** The layer's own plane, where a tool measures with no map. */
+const PLANE: ToolView = { toScreen: (xy) => xy, toData: (x, y) => [x, y] };
 
-/** A point as lines meet at it: to 1e-8. */
+/** A coordinate as corners compare it: rounded to 1e-8, a half up. */
+const rounded = (v: number): number => Math.round(v * 1e8);
+
+/** A point as lines meet at it: its x and y, each rounded to 1e-8. */
 export function cornerKey(xy: readonly number[]): string {
-  return `${Math.round(xy[0] * 1e8)},${Math.round(xy[1] * 1e8)}`;
+  return `${rounded(xy[0])},${rounded(xy[1])}`;
+}
+
+/** Whether *a* and *b* are one corner, whatever their heights. */
+function sameCorner(a: readonly number[], b: readonly number[]): boolean {
+  return rounded(a[0]) === rounded(b[0]) && rounded(a[1]) === rounded(b[1]);
 }
 
 /** The pieces of a line, each its points: a LineString's one, a MultiLineString's each, and none of another shape. */
@@ -71,13 +97,40 @@ export function cornersOf(lines: readonly NetworkLine[]): XY[] {
   return out;
 }
 
+/** An extent in the layer's coordinates: its least x and y, then its greatest. */
+type Extent = [number, number, number, number];
+
+/**
+ * The extent, in the layer's coordinates, of what *view* shows from *a* to
+ * *b* on the screen and a pixel around: a point outside it is not there. The
+ * map is seen from straight above while its layer is worked on, turned or
+ * not, so what the four corners of that box span holds all of it. Null when
+ * the view cannot say, and every point is then placed on the screen.
+ */
+function extentShown(view: ToolView, [ax, ay]: XY, [bx, by]: XY): Extent | null {
+  const [left, right] = [Math.min(ax, bx) - 1, Math.max(ax, bx) + 1];
+  const [top, bottom] = [Math.min(ay, by) - 1, Math.max(ay, by) + 1];
+  const around = [view.toData(left, top), view.toData(right, top), view.toData(right, bottom), view.toData(left, bottom)];
+  const xs = around.map(([x]) => x);
+  const ys = around.map(([, y]) => y);
+  const extent: Extent = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  return extent.every((v) => Number.isFinite(v)) ? extent : null;
+}
+
+/** Whether *point* is in *extent*; true of every point with none. */
+function within(extent: Extent | null, point: XY): boolean {
+  return !extent || (point[0] >= extent[0] && point[0] <= extent[2] && point[1] >= extent[1] && point[1] <= extent[3]);
+}
+
 /** The corner of *corners* nearest *p* and no farther than *reach*, or null. */
-export function cornerNear(corners: readonly XY[], p: XY, reach: number, onScreen: (xy: XY) => XY = same): XY | null {
-  const [px, py] = onScreen(p);
+export function cornerNear(corners: readonly XY[], p: XY, reach: number, view: ToolView = PLANE): XY | null {
+  const [px, py] = view.toScreen(p);
+  const around = extentShown(view, [px - reach, py - reach], [px + reach, py + reach]);
   let best: XY | null = null;
   let bestDistance = reach;
   for (const corner of corners) {
-    const [x, y] = onScreen(corner);
+    if (!within(around, corner)) continue;
+    const [x, y] = view.toScreen(corner);
     const distance = Math.hypot(x - px, y - py);
     if (distance <= bestDistance) {
       best = corner;
@@ -87,30 +140,28 @@ export function cornerNear(corners: readonly XY[], p: XY, reach: number, onScree
   return best;
 }
 
+/** The x and y of *corner*: a line drawn holds no heights, so its end takes none from a corner that has one. */
+const flat = (corner: XY): XY => ((corner as number[]).length > 2 ? [corner[0], corner[1]] : corner);
+
 /**
- * *points*, a line being drawn, with each of its two ends on the corner it
- * is within *reach* of: the first point and the last. The points between stay
- * where they were placed, and so does an end near no corner. A point the snap
- * leaves on the point before it is dropped.
+ * The points of a line drawn through *placed*, with each of its two ends on
+ * the corner it snapped to: the first point and the last. The points between
+ * stay where they were placed, and so does an end that snapped to none. A
+ * point the snap leaves on the point before it is dropped.
  */
-export function snapEnds(points: readonly XY[], corners: readonly XY[], reach: number, onScreen: (xy: XY) => XY = same): XY[] {
-  const out = [...points];
-  if (out.length === 0) return out;
-  const first = cornerNear(corners, out[0], reach, onScreen);
-  if (first) out[0] = first;
-  if (out.length > 1) {
-    const last = cornerNear(corners, out[out.length - 1], reach, onScreen);
-    if (last) out[out.length - 1] = last;
-  }
-  return out.filter((point, i) => i === 0 || cornerKey(point) !== cornerKey(out[i - 1]));
+export function snapEnds(placed: readonly PlacedPoint[]): XY[] {
+  const last = placed.length - 1;
+  const out = placed.map(({ at, corner }, i) => (corner && (i === 0 || i === last) ? flat(corner) : at));
+  if (!placed[0]?.corner && !placed[last]?.corner) return out;
+  return out.filter((point, i) => i === 0 || !sameCorner(point, out[i - 1]));
 }
 
 /** The place on *geometry*, a line, nearest *p*, with its distance from *p*; null for a shape with no segment. */
-export function nearestPlace(geometry: Geometry | null | undefined, p: XY, onScreen: (xy: XY) => XY = same): (LinePlace & { distance: number }) | null {
-  const [px, py] = onScreen(p);
+function nearestPlace(geometry: Geometry | null | undefined, p: XY, view: ToolView): (LinePlace & { distance: number }) | null {
+  const [px, py] = view.toScreen(p);
   let best: (LinePlace & { distance: number }) | null = null;
   piecesOf(geometry).forEach((piece, k) => {
-    const screen = piece.map((point) => onScreen(point));
+    const screen = piece.map((point) => view.toScreen(point));
     for (let i = 0; i + 1 < screen.length; i += 1) {
       const [ax, ay] = screen[i];
       const [bx, by] = screen[i + 1];
@@ -125,14 +176,50 @@ export function nearestPlace(geometry: Geometry | null | undefined, p: XY, onScr
   return best;
 }
 
-/** The point at *place* on *geometry*, in the line's own coordinates: on its segment, *t* of the way along. */
+/**
+ * Where a click at *p* splits *geometry*, a line: the place on it nearest the
+ * click, with its distance from the click. Within *reach* of an end of the
+ * line, the click or that place, it is that end, where the line does not
+ * split: the second click of a double-click, beside the split its first one
+ * made, would cut off a line a pixel or two long. Null for a shape with no
+ * segment.
+ */
+export function splitPlace(
+  geometry: Geometry | null | undefined,
+  p: XY,
+  reach: number,
+  view: ToolView = PLANE,
+): (LinePlace & { distance: number }) | null {
+  const place = nearestPlace(geometry, p, view);
+  const at = place ? pointAt(geometry, place) : null;
+  if (!place || !at) return null;
+  const piece = piecesOf(geometry)[place.piece];
+  const clicked = [view.toScreen(p), view.toScreen(at)];
+  const distanceTo = (end: XY): number => {
+    const [x, y] = view.toScreen(end);
+    return Math.min(...clicked.map(([cx, cy]) => Math.hypot(x - cx, y - cy)));
+  };
+  const toFirst = distanceTo(piece[0]);
+  const toLast = distanceTo(piece[piece.length - 1]);
+  if (Math.min(toFirst, toLast) > reach) return place;
+  return toFirst <= toLast ? { ...place, segment: 0, t: 0 } : { ...place, segment: piece.length - 2, t: 1 };
+}
+
+/**
+ * The point at *place* on *geometry*, in the line's own coordinates: on its
+ * segment, *t* of the way along, with every coordinate both ends of the
+ * segment have, its height among them.
+ */
 export function pointAt(geometry: Geometry | null | undefined, place: LinePlace): XY | null {
   const piece = piecesOf(geometry)[place.piece];
-  const a = piece?.[place.segment];
-  const b = piece?.[place.segment + 1];
+  const a = piece?.[place.segment] as number[] | undefined;
+  const b = piece?.[place.segment + 1] as number[] | undefined;
   if (!a || !b) return null;
-  return [a[0] + (b[0] - a[0]) * place.t, a[1] + (b[1] - a[1]) * place.t];
+  return a.slice(0, b.length).map((v, i) => v + (b[i] - v) * place.t) as XY;
 }
+
+/** Whether *points* make a line with a length: two of them at least are two corners. */
+const hasLength = (points: readonly XY[]): boolean => points.some((point) => !sameCorner(point, points[0]));
 
 /**
  * *geometry*, a line of one piece, split at *place*: the line up to that
@@ -146,11 +233,11 @@ export function splitLine(geometry: Geometry | null | undefined, place: LinePlac
   if (!geometry || pieces.length !== 1 || place.piece !== 0 || !at) return null;
   const points = pieces[0];
   const i = place.segment;
-  const onStart = cornerKey(at) === cornerKey(points[i]);
-  const onEnd = !onStart && cornerKey(at) === cornerKey(points[i + 1]);
+  const onStart = sameCorner(at, points[i]);
+  const onEnd = !onStart && sameCorner(at, points[i + 1]);
   const before = onStart ? points.slice(0, i + 1) : onEnd ? points.slice(0, i + 2) : [...points.slice(0, i + 1), at];
   const after = onStart ? points.slice(i) : onEnd ? points.slice(i + 1) : [at, ...points.slice(i + 1)];
-  if (before.length < 2 || after.length < 2) return null;
+  if (!hasLength(before) || !hasLength(after)) return null;
   const multi = geometry.type === "MultiLineString";
   const shape = (part: XY[]): Geometry => (multi ? { type: "MultiLineString", coordinates: [part] } : { type: "LineString", coordinates: part });
   return { before: shape(before), after: shape(after) };
@@ -178,21 +265,24 @@ export function splitEdits(
 
 /** The ids of the lines that meet at *corner*: each with a point there, at an end or between its ends. */
 export function linesAtCorner(lines: readonly NetworkLine[], corner: XY): SelectionId[] {
-  const key = cornerKey(corner);
-  return idsOf(lines, (point) => cornerKey(point) === key);
+  const x = rounded(corner[0]);
+  const y = rounded(corner[1]);
+  return idsOf(lines, (point) => rounded(point[0]) === x && rounded(point[1]) === y);
 }
 
 /**
  * The ids of the lines with a corner in the box from *a* to *b*, its sides
  * included: each whole, its points outside the box too.
  */
-export function linesInBox(lines: readonly NetworkLine[], a: XY, b: XY, onScreen: (xy: XY) => XY = same): SelectionId[] {
-  const [ax, ay] = onScreen(a);
-  const [bx, by] = onScreen(b);
+export function linesInBox(lines: readonly NetworkLine[], a: XY, b: XY, view: ToolView = PLANE): SelectionId[] {
+  const [ax, ay] = view.toScreen(a);
+  const [bx, by] = view.toScreen(b);
   const [left, right] = [Math.min(ax, bx), Math.max(ax, bx)];
   const [top, bottom] = [Math.min(ay, by), Math.max(ay, by)];
+  const around = extentShown(view, [left, top], [right, bottom]);
   return idsOf(lines, (point) => {
-    const [x, y] = onScreen(point);
+    if (!within(around, point)) return false;
+    const [x, y] = view.toScreen(point);
     return x >= left && x <= right && y >= top && y <= bottom;
   });
 }
@@ -202,11 +292,10 @@ function idsOf(lines: readonly NetworkLine[], holds: (point: XY) => boolean): Se
   const out: SelectionId[] = [];
   const seen = new Set<string>();
   for (const line of lines) {
-    if (line.id === null || seen.has(String(line.id))) continue;
-    if (piecesOf(line.geometry).some((piece) => piece.some(holds))) {
-      seen.add(String(line.id));
-      out.push(line.id);
-    }
+    if (line.id === null || !piecesOf(line.geometry).some((piece) => piece.some(holds))) continue;
+    if (seen.has(String(line.id))) continue;
+    seen.add(String(line.id));
+    out.push(line.id);
   }
   return out;
 }

@@ -93,7 +93,10 @@ export interface MapEditSession {
    * (at an end of the line); null otherwise.
    */
   onSplit?: (row: EditedFeature, place: LinePlace) => string | null;
-  /** Turns the shape mode (reshape, move, split) off again: the map's Done. */
+  /**
+   * The map's Done: turns the shape mode (reshape, move, split) off again, or
+   * Remove's At a point or In a box back to Click, which keeps the pick.
+   */
   onShapeDone?: () => void;
 }
 

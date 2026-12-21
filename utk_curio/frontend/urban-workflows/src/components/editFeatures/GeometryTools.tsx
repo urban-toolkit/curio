@@ -89,7 +89,7 @@ export default function GeometryTools({
             ? `Click ${onTheMap} to place the new ${KIND_NOUN[kind]}. It joins this ${nouns.one}.`
             : `Draw the new part ${onTheMap}: click to add points, then double-click or press Enter. It joins this ${nouns.one}.`
           : shapeMode === null
-          ? `Pick ${kind === "points" ? "Move point to move it" : `Move points or Move whole ${nouns.one} to change its shape`}. Until then, a drag ${onTheMap} pans it.`
+          ? `Pick ${kind === "points" ? "Move point to move it" : `Move points${kind === "lines" ? "," : " or"} Move whole ${nouns.one}${kind === "lines" ? " or Split" : ""} to change its shape`}. Until then, a drag ${onTheMap} pans it.`
           : shapeMode === "reshape"
           ? kind === "points"
             ? `Drag the ${nouns.one} ${onTheMap} to move it. The change is kept when you let go.`
