@@ -56,6 +56,11 @@ MOST_FILES = 10_000
 #: The most collections one source's files are of.
 MOST_COLLECTIONS = 32
 
+#: What a refusal of a source larger than a map reads says to do: of a raster,
+#: and of a collection's files.
+CROP = "crop the raster in the node that makes it, before the map"
+FILTER = "filter the collection in a node before the map"
+
 #: A source is read as it is up to this many cells on a side; one larger is
 #: read at its levels, whose coarsest is no larger.
 SMALL_SIDE = 2048
@@ -431,8 +436,7 @@ def side_by_side(rows) -> dict:
         raise RasterRefused(422, "not-a-raster", "it has no raster file")
     if len(rows) > MOST_FILES:
         raise RasterRefused(422, "too-large", (
-            f"it has {len(rows):,} files, more than the {MOST_FILES:,} that are drawn side by side; "
-            "filter the collection in a node before the map"
+            f"it has {len(rows):,} files, more than the {MOST_FILES:,} that are drawn side by side; {FILTER}"
         ))
     _all_here(rows)
     unplaced = rows[rows["transform"].isna()] if "transform" in rows.columns else rows
@@ -513,14 +517,10 @@ def refuse_too_large(width, height, bands, dtype, *, collection=False) -> None:
     *dtype*, take more than :data:`MOST_BYTES`."""
     held = width * height * bands * CELL_BYTES[dtype]
     if held > MOST_BYTES:
-        advice = (
-            "filter the collection in a node before the map" if collection
-            else "crop the raster in the node that makes it, before the map"
-        )
         raise RasterRefused(422, "too-large", (
             f"its cells take {held / 1e9:,.1f} GB ({width:,} by {height:,}, "
             f"{bands} band{'' if bands == 1 else 's'} of {dtype}), more than the "
-            f"{MOST_BYTES / 1e9:g} GB a map reads; {advice}"
+            f"{MOST_BYTES / 1e9:g} GB a map reads; {FILTER if collection else CROP}"
         ))
 
 

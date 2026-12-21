@@ -54,8 +54,8 @@ _NOT_A_RASTER = "it is neither a raster nor the rows of a raster collection"
 def open_output(values, options, folder):
     """What the output *values* holds is to a map, its part ``part`` when
     *options* names one: a raster, answered with its description
-    (``source``), the zoom its tiles end at, its credit and the ``file`` it was
-    opened from, by the name this read has it under; or the rows of raster
+    (``source``), its credit and the ``file`` it was opened from, by the path
+    this read has it at; or the rows of raster
     collections, answered with the ``collections`` they name and each row's
     file, as its collection's place among them and its id. Of a table, only its
     ``dataset_id``, ``file_id`` and ``kind`` columns are read."""
@@ -72,7 +72,7 @@ def open_output(values, options, folder):
             refused.status, refused.code, _NOT_A_RASTER if refused.status == 422 else f"it has no part {part}",
         ) from None
     with dataset:
-        return {"file": dataset.name, **_described(dataset, folder)}, []
+        return _described(dataset, folder), []
 
 
 def _files_named(frame) -> dict:
@@ -96,12 +96,12 @@ def _files_named(frame) -> dict:
     if len(places) > sources.MOST_COLLECTIONS:
         raise RasterRefused(422, "too-large", (
             f"its files are of {len(places)} collections, more than the {sources.MOST_COLLECTIONS} that are "
-            "drawn side by side; filter it in a node before the map"
+            "drawn side by side; filter the table in a node before the map"
         ))
     if len(files) > sources.MOST_FILES:
         raise RasterRefused(422, "too-large", (
             f"it has {len(files):,} files, more than the {sources.MOST_FILES:,} that are drawn side by side; "
-            "filter the collection in a node before the map"
+            f"{sources.FILTER}"
         ))
     return {"collections": list(places), "files": [list(file) for file in files]}
 
@@ -113,9 +113,8 @@ def open_files(values, options, folder):
     that order, each with its ``entry`` of where its files are, as a run gets it
     (``collections.make_collection_helpers``). Everything but the ids comes from
     the indexes and the files. A file that is not on this machine is refused
-    with how many are not. Answers what :func:`open_output` does of a raster,
-    each file with its size and time as they are now, and, in ``indexed``, as
-    its index has them."""
+    with how many are not. Answers their description (``source``), each file
+    with its size and time as they are now."""
     import pandas as pd
 
     from utk_curio.sandbox.util.collections import collection_rows
@@ -139,7 +138,9 @@ def open_files(values, options, folder):
     rows = pd.concat(frames, ignore_index=True).sort_values("order", kind="stable")
     rows = rows[rows["kind"] == "raster"].reset_index(drop=True)
     stats = _stats_of(rows)
-    rows["path"] = pd.Series([path if stat else None for path, stat in zip(rows["path"], stats)], dtype=object)
+    rows["path"] = pd.Series(
+        [os.path.abspath(path) if stat else None for path, stat in zip(rows["path"], stats)], dtype=object,
+    )
     grid = sources.side_by_side(rows)
     files = [{**file, "size": stat.st_size, "mtimeNs": stat.st_mtime_ns} for file, stat in zip(grid["files"], stats)]
     crs, bands, dtype = _of_the_first_file(files[0]["path"], rows.iloc[0], grid)
@@ -149,12 +150,11 @@ def open_files(values, options, folder):
         "cells": sources.CELLS[dtype], "bands": bands, "nodata": grid["nodata"], "files": files,
         "own": [], "built": [], "range": None,
     }
-    answer = _placed(source, folder)
+    _place(source, folder)
     if not sources.needs_levels(source["width"], source["height"], []):
         _only_rasters(source["files"])
         source["range"] = _range_of(source, 0, folder)
-    indexed = [[_as_text(row.get("bytes")), _as_text(row.get("mtime"))] for row in rows.to_dict("records")]
-    return {**answer, "credit": None, "indexed": indexed}, []
+    return {"source": source}, []
 
 
 def _index_of(path):
@@ -229,41 +229,51 @@ def _only_rasters(files) -> None:
 
 
 def _described(dataset, folder) -> dict:
-    """The description of the raster *dataset*, one source, with the zoom its
-    tiles end at and its credit."""
+    """The description of the raster *dataset*, one source, with its credit and
+    the ``file`` it was opened from."""
     bands, dtype = _drawn_bands(dataset)
     if dataset.crs is None or dataset.transform.is_identity:
         raise RasterRefused(422, "not-placed", "it has no georeferencing, so it has no place on a map")
     sources.refuse_too_large(dataset.width, dataset.height, len(bands), dtype)
-    try:
-        sources.plain_path(dataset.name)
-    except sources.NotASource:
-        raise RasterRefused(422, "unreadable", "it is not a file on this machine's disk") from None
+    path = _file_of(dataset)
     _sources_open(dataset)
-    own = _own_levels(dataset, bands)
+    own = _own_levels(dataset, path, bands)
     built = sources.needs_levels(dataset.width, dataset.height, own)
     source = {
         "width": dataset.width, "height": dataset.height, "transform": list(dataset.transform)[:6],
         "crs": _crs_of(dataset), "cells": sources.CELLS[dtype], "bands": bands, "nodata": None, "files": None,
         "own": [] if built else own, "built": [], "range": None,
     }
-    answer = _placed(source, folder)
+    _place(source, folder)
     if not built:
-        source["range"] = _range_of(source, _coarsest_read(source), folder, raster=dataset.name)
-    return {**answer, "credit": _credit_of(dataset)}
+        source["range"] = _range_of(source, _coarsest_read(source), folder, raster=path)
+    return {"source": source, "credit": _credit_of(dataset), "file": path}
 
 
-def _placed(source, folder) -> dict:
-    """*source*, a description but for its place, given its place on the web
-    map: ``degrees``, ``bounds`` and the side of its ``cell`` there. Answers it
-    with the zoom its tiles end at."""
+def _file_of(dataset) -> str:
+    """The absolute path of the file *dataset* was opened from, which may be
+    named from this read's own working folder. Refuses a raster that is no
+    file on this machine's disk."""
+    path = os.path.abspath(dataset.name)
+    try:
+        sources.plain_path(path)
+        on_disk = os.path.isfile(path)
+    except sources.NotASource:
+        on_disk = False
+    if not on_disk:
+        raise RasterRefused(422, "unreadable", "it is not a file on this machine's disk")
+    return path
+
+
+def _place(source, folder) -> None:
+    """Give *source*, a description but for its place, its place on the web
+    map: ``degrees``, ``bounds`` and the side of its ``cell`` there."""
     path = os.path.join(folder, "grid.vrt")
     _write(path, sources.vrt({**source, "files": []}))
     with geo_open.raster(path) as grid:
         box = geo_open.raster_box_in_wgs84(grid)
     source["degrees"], source["bounds"] = sources.web_place(box)
     source["cell"] = sources.web_cell(source["bounds"], source["width"], source["height"])
-    return {"source": source, "maxZoom": map_tiles.deepest_zoom(source["cell"])}
 
 
 def _crs_of(dataset) -> str:
@@ -290,15 +300,16 @@ def _drawn_bands(dataset) -> tuple:
     return bands, max(types, key=lambda dtype: (sources.CELL_BYTES[dtype], sources.CELLS[dtype], dtype))
 
 
-def _own_levels(dataset, bands) -> list:
-    """The levels *dataset* has of its own, each as its number among them and
-    its size: none when its bands do not all have the same."""
+def _own_levels(dataset, path, bands) -> list:
+    """The levels *dataset*, opened from *path*, has of its own, each as its
+    number among them and its size: none when its bands do not all have the
+    same."""
     counts = {len(dataset.overviews(band)) for band in bands}
     if len(counts) != 1:
         return []
     levels = []
     for number in range(min(counts.pop(), sources.MOST_LEVELS)):
-        with geo_open.raster(dataset.name, overview_level=number) as level:
+        with geo_open.raster(path, overview_level=number) as level:
             before = levels[-1][1:] if levels else (dataset.width, dataset.height)
             if level.width <= before[0] and level.height <= before[1] and (level.width, level.height) != tuple(before):
                 levels.append([number, level.width, level.height])
@@ -325,15 +336,6 @@ def _credit_of(dataset):
         if said:
             return said[:_MOST_CREDIT_CHARS]
     return None
-
-
-def _as_text(value):
-    """*value*, a cell of a collection's index, as text, None for none."""
-    import pandas as pd
-
-    if value is None or pd.isna(value):
-        return None
-    return value.isoformat() if hasattr(value, "isoformat") else str(value)
 
 
 # -- colors ---------------------------------------------------------------------
