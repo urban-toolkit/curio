@@ -322,9 +322,11 @@ Five things here are easy to get wrong:
   updater makes of React Flow's own copy, which React Flow takes from the canvas
   in an effect after each commit. A node the canvas took from the dataflow's doc
   in that commit is dropped, and the canvas then writes its removal into the doc,
-  for every tab. Select a node as a person does: a click on its header strip
-  (`test_canvas_delete_key_e2e.py`), or the node focused and Enter
-  (`_SELECT_ONLY_JS` in `test_agent_queue_e2e.py`).
+  for every tab. Select a node as a person does: a click on its header where
+  it is bare (`select_node`), or the node focused and Enter (`_SELECT_ONLY_JS`
+  in `test_agent_queue_e2e.py`). Never click a node at a fixed offset from its
+  corner: the canvas's own fit of a dataflow it opens can land after a test
+  framed the node, at another zoom, and the offset then falls off the node.
 
 Node-header icons need `activate_header_icon` rather than `click()`: they activate
 on `pointerdown` + `pointerup` and swallow the native click (so press-and-drag
