@@ -422,6 +422,50 @@ class TestSelectionValuesBudget:
         assert content.parse_parts(json.dumps(payload)) is None
 
 
+class TestChecksBudget:
+    """node.check's checks, and dataflow.try's, a map of such lists by node,
+    get the budget a selection's values get, so an among check reaches its
+    own cap of 1,000 values; the params beside them keep the classic cap."""
+
+    AMONG = [{"check": "among", "column": "zone", "values": [f"zone-{i}" for i in range(1_000)]}]
+
+    def test_an_among_checks_thousand_values_reach_each_tool(self):
+        for request in (
+            {"tool": "node.check", "params": {"nodeId": "heights", "checks": self.AMONG}},
+            {"tool": "dataflow.try", "params": {"nodeIds": ["heights"], "checks": {"heights": self.AMONG}}},
+        ):
+            body = json.dumps({"toolRequest": request})
+            assert content.TAIL_MAX_BYTES < len(body.encode()) <= content.PLAN_TAIL_MAX_BYTES
+            (part,) = content.parse_parts(body)
+            assert part == {"type": "toolRequest", **request}
+
+    def test_a_tries_values_beside_its_checks_keep_the_classic_cap(self):
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        values = {"grid": {"period": "x" * 2000}}
+        request = {"tool": "dataflow.try", "params": {"nodeIds": ["grid"], "values": values,
+                                                      "checks": {"grid": self.AMONG}}}
+
+        assert content.parse_parts(json.dumps({"toolRequest": request})) is None
+        _, errors = content.parse_tool_request_verbose(request)
+        rest = {"nodeIds": ["grid"], "values": values}
+        assert errors == [agent_text.message(
+            "request.params-beside-checks-too-big", lists="params.checks", rest_bytes=len(json.dumps(rest).encode()),
+            max_bytes=1024)]
+
+    def test_checks_past_the_budget_are_refused_by_their_bytes(self):
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        checks = [{"check": "among", "column": "zone", "values": ["x" * 250] * 1_000}] * 2
+        request = {"tool": "node.check", "params": {"nodeId": "heights", "checks": checks}}
+
+        assert content.parse_parts(json.dumps({"toolRequest": request})) is None
+        _, errors = content.parse_tool_request_verbose(request)
+        assert errors == [agent_text.message(
+            "request.checks-too-big", lists="params.checks", values_bytes=len(json.dumps(checks).encode()),
+            max_bytes=content.PLAN_TAIL_MAX_BYTES)]
+
+
 class TestTailInstruction:
     def test_grantless_instruction_is_byte_identical(self):
         # Regression pin (dev/41): runs without grants are unchanged from T2.

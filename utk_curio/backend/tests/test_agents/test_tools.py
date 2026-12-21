@@ -46,6 +46,8 @@ class TestRegistry:
             "node.output.read",  # what a node made, as the asker's canvas shows it
             "view.select",  # rows of a chart or a map selected for everyone in the dataflow
             "view.picture",  # a chart or a map as the asker's tab draws it
+            "dataflow.try",  # nodes run with other widget values, keeping nothing, for the Evaluator
+            "node.check",  # checks from a fixed list on all of what a node made, for the Evaluator
             "node.output.picture",  # an image a node made, drawn on the server
         }
         assert tools.REGISTRY["dataflow.read"].effect == "read"
@@ -84,6 +86,10 @@ class TestRegistry:
         # A selection lands at once as the agent's change, with Undo.
         assert tools.REGISTRY["view.select"].effect == "mutate"
         assert tools.REGISTRY["view.picture"].effect == "read"
+        # A try runs nodes in a run of its own and keeps nothing, so it reads.
+        assert tools.REGISTRY["dataflow.try"].effect == "read"
+        # A check reads what a node shows its asker and changes nothing.
+        assert tools.REGISTRY["node.check"].effect == "read"
         assert tools.REGISTRY["node.output.picture"].effect == "read"
 
     def test_contract_validates_effect(self):

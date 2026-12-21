@@ -37,7 +37,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[4]
 AGENTS = REPO_ROOT / "agents"
 #: A helper Curio ships: it runs only as other agents' delegate.
-EVALUATOR = "agent.curio.generated-content-evaluator@1"
+HELPER = "agent.curio.dataflow-planner@1"
 #: An agent Curio ships that takes worked examples.
 BUILDER = "agent.curio.node-builder@1"
 #: Any account key: ``tmp_curio`` gives it a store of its own.
@@ -77,7 +77,7 @@ def _reads():
     from utk_curio.backend.app.agents.domain import builtin
 
     return (
-        builtin.is_internal(EVALUATOR),
+        builtin.is_internal(HELPER),
         builtin.internal_agent_ids(),
         builtin.gets_worked_examples(BUILDER),
         builtin.read_prompt_text(BUILDER, "instruction"),
@@ -111,20 +111,20 @@ def test_a_manifest_handed_out_is_still_a_fresh_one():
 
 def test_another_copy_of_the_agents_is_read_as_it_is(tmp_path, monkeypatch):
     """The parse is kept per manifest text: a copy of ``agents/`` in which the
-    evaluator is listed is read so, though the shipped one was read first."""
+    planner is listed is read so, though the shipped one was read first."""
     from utk_curio.backend.app.agents.domain import builtin
 
-    assert builtin.is_internal(EVALUATOR) is True
+    assert builtin.is_internal(HELPER) is True
     root = tmp_path / "agents"
     shutil.copytree(AGENTS, root)
-    manifest = root / EVALUATOR / "manifest.json"
+    manifest = root / HELPER / "manifest.json"
     raw = json.loads(manifest.read_text(encoding="utf-8"))
     raw["catalog"]["listed"] = True
     manifest.write_text(json.dumps(raw, indent=2), encoding="utf-8")
     monkeypatch.setattr(builtin, "agents_dir", lambda: root)
 
-    assert builtin.is_internal(EVALUATOR) is False
-    assert EVALUATOR.split("@", 1)[0] not in builtin.internal_agent_ids()
+    assert builtin.is_internal(HELPER) is False
+    assert HELPER.split("@", 1)[0] not in builtin.internal_agent_ids()
 
 
 def test_an_agent_in_the_accounts_store_is_found_with_one_walk(tmp_curio, monkeypatch):
@@ -171,4 +171,4 @@ def test_an_agent_folder_that_leads_out_of_the_store_is_still_refused(tmp_curio,
 
     with pytest.raises(PathTraversalError):
         storage.agent_definition_dir(UKEY, BUILDER)
-    assert storage.load_installed_agent_definition(UKEY, EVALUATOR) is None
+    assert storage.load_installed_agent_definition(UKEY, HELPER) is None

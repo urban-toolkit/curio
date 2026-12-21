@@ -113,28 +113,36 @@ class NodeOutput:
     dataflow: str
 
 
-def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str, *,
-                given: bool = False) -> NodeOutput:
-    """What *node_id* of *spec*, the dataflow *project_id* that *user_key*
-    stores as it is now, shows *user*, as their canvas opens it
-    (``reopen.shown_outputs``): the owner's own results, an invited editor's
-    own, or a hosted guest's, kept on their copy, which has no dataflow row
-    and is read on the dataflow it copies; else the saved output. With no
-    *user*, the saved output alone. With *given*, a node only a browser runs
-    shows what reaches its input, as a node a run forwards does: a view of
-    another grammar, whose data is what it is given. Nothing runs and nothing
-    is written."""
+@dataclass(frozen=True)
+class ShownTo:
+    """Whose results the dataflow shows one person, as their canvas opens it
+    (``runs/reopen.py``): *owner*, whose runs' results ``last_results``
+    reads, *dataflow*, the dataflow its stored outputs are read on, *saved*,
+    its saved outputs, and *terms*, what the person opens it with: an
+    invited editor's own results, a hosted guest's, kept on their copy, or
+    ``kept`` false for anyone else, who sees the saved outputs alone."""
+
+    owner: object
+    dataflow: str
+    saved: list
+    terms: dict
+
+
+def shown_to(user, user_key: str, project_id: str) -> ShownTo:
+    """Whose results the dataflow *project_id* that *user_key* stores shows
+    *user* (:class:`ShownTo`): the owner's own, an invited editor's own, or
+    a hosted guest's, kept on their copy, which has no dataflow row and is
+    read on the dataflow it copies; else the saved outputs. With no *user*,
+    the saved outputs alone. Raises ``NotFoundError`` for a dataflow that is
+    not there. ``node.output.read``, ``node.check`` and ``dataflow.try`` ask
+    it, the one rule for whose results an agent's reads and tries start from."""
     from utk_curio.backend.app.projects import access
     from utk_curio.backend.app.projects.models import Project
-    from utk_curio.backend.app.runs.reopen import shown_outputs
     from utk_curio.backend.extensions import db
 
-    handing_on = node_id if given else None
     source = visitor_copies.own_copy_source(user, project_id) if user is not None else None
     if source is not None and visitor_copies.is_new(project_id):
-        outputs, roles = shown_outputs(user, user_key, project_id, spec, [], kept_on=project_id,
-                                       handing_on=handing_on)
-        return NodeOutput(node_id, outputs.get(node_id), roles.get(node_id), project_id)
+        return ShownTo(user, project_id, [], {"kept_on": project_id})
     dataflow = source or project_id
     project = db.session.get(Project, dataflow)
     if project is None:
@@ -151,8 +159,24 @@ def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str, 
         else:
             # Anyone else opens it with its saved outputs (``load_shared_project``).
             terms = {"kept": False}
-    outputs, roles = shown_outputs(owner, user_key, dataflow, spec, saved, handing_on=handing_on, **terms)
-    return NodeOutput(node_id, outputs.get(node_id), roles.get(node_id), dataflow)
+    return ShownTo(owner, dataflow, list(saved), terms)
+
+
+def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str, *,
+                given: bool = False) -> NodeOutput:
+    """What *node_id* of *spec*, the dataflow *project_id* that *user_key*
+    stores as it is now, shows *user*, as their canvas opens it
+    (``reopen.shown_outputs``), from the results :func:`shown_to` names.
+    With *given*, a node only a browser runs shows what reaches its input,
+    as a node a run forwards does: a view of another grammar, whose data is
+    what it is given. Nothing runs and nothing is written."""
+    from utk_curio.backend.app.runs.reopen import shown_outputs
+
+    to = shown_to(user, user_key, project_id)
+    handing_on = node_id if given else None
+    outputs, roles = shown_outputs(to.owner, user_key, to.dataflow, spec, to.saved,
+                                   handing_on=handing_on, **to.terms)
+    return NodeOutput(node_id, outputs.get(node_id), roles.get(node_id), to.dataflow)
 
 
 class OutputTooLarge(Exception):
@@ -193,9 +217,9 @@ def first_rows(read: OutputRead, max_rows: int, max_bytes: int, *, account: Opti
 
 
 class MatchRefused(Exception):
-    """The sandbox's refusal of a match (:func:`output_match`): its HTTP
-    status, its code, its words and its ``meta`` (the column it names, the
-    count past the cap)."""
+    """The sandbox's refusal of a match or of checks (:func:`output_match`,
+    :func:`output_check`): its HTTP status, its code, its words and its
+    ``meta`` (the column it names, the count past the cap)."""
 
     def __init__(self, status: int, code, words: str, meta=None):
         super().__init__(words)
@@ -212,6 +236,24 @@ def output_match(read: OutputRead, match: dict, *, account: Optional[str]) -> di
     ``{field, values, rows}``, with ``missing`` and ``missingCount`` for a
     list of values. Raises :class:`MatchRefused` with the sandbox's words
     when it refuses."""
+    return _matched(read, {"match": match}, account=account)
+
+
+def output_check(read: OutputRead, checks: list, *, account: Optional[str]) -> dict:
+    """What each of *checks* answers on the whole stored table *read* names,
+    read for *account* (:func:`reader_account`) through the same route as a
+    match, as the sandbox runs them (``sandbox/reads/checks.py``):
+    ``{rows, checks}``, each check's ``passed``, with how many rows fail it
+    and the first of them (``failing``, ``rows``), the kind its column holds
+    (``type``), the table's row count (``count``) or why its column could
+    not be read (``reason``). Raises :class:`MatchRefused` with the
+    sandbox's words when it refuses."""
+    return _matched(read, {"checks": checks}, account=account)
+
+
+def _matched(read: OutputRead, body: dict, *, account: Optional[str]) -> dict:
+    """The sandbox's ``/output-match`` answer of *body* on the stored output
+    *read* names, read for *account*."""
     from utk_curio.backend.app.api.routes import SANDBOX_GET_TIMEOUT
 
     params = {"fileName": read.file_name, "sessionId": read.session}
@@ -219,7 +261,7 @@ def output_match(read: OutputRead, match: dict, *, account: Optional[str]) -> di
         params["savedPath"] = read.saved_path
     response = sandbox_request(
         "post", "/output-match", label="/output-match", timeout=SANDBOX_GET_TIMEOUT, params=params,
-        json={"match": match}, account=account, owners=read.owners,
+        json=body, account=account, owners=read.owners,
     )
     try:
         body = response.json()

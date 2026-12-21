@@ -2596,7 +2596,7 @@ For the full guide, covering runtimes, libraries, the manifest, and sharing a da
 
 ## Agent Catalog
 
-Agents are AI assistants you attach to your dataflow. The catalog lists five:
+Agents are AI assistants you attach to your dataflow. The catalog lists six:
 
 - **Researcher**: explains a node or the whole dataflow, diagnoses errors,
   helps you define what to build, answers questions from the web as
@@ -2605,10 +2605,14 @@ Agents are AI assistants you attach to your dataflow. The catalog lists five:
   a connection, and finds or writes the node packages your nodes need.
 - **Dataflow Builder**: plans a whole dataflow, then solves its nodes.
 - **Dataset Finder**: finds datasets in the Data Catalog and in portals.
+- **Evaluator**: judges what a node or the dataflow made against its goal:
+  reads outputs, sees charts, maps and the images nodes made, checks outputs and
+  tries other values, and reports each finding with its evidence. It changes
+  nothing.
 - **View Analyst**: looks at what the dataflow made: reads outputs, selects in
   charts and maps for everyone, and reads, changes and tries the dashboard.
 
-Every dataflow you have or make starts with all five, in the left Tools panel's
+Every dataflow you have or make starts with all six, in the left Tools panel's
 **Agent Catalog** dropdown.
 
 What each does in chat, the tools it uses, the modes other agents ask it for

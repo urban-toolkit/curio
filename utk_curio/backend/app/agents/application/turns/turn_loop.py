@@ -128,6 +128,7 @@ from utk_curio.backend.app.agents.repositories import ledger
 from utk_curio.backend.app.agents.application import dataflow_block as agents_dataflow_block
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
+from utk_curio.backend.app.agents.application import reports as agents_reports
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import view_pictures as agents_view_pictures
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
@@ -1370,7 +1371,8 @@ class AttachmentTurn:
         # A copy of a call the turn ran, which a model may write mid-reply
         # beside the block that runs, leaves the words.
         reply_text = content.without_copies_of("\n\n".join(self.folded), self.ran_calls)
-        run_parts = self.minted + self.final_parts  # proposals ride the turn (dev/41)
+        # proposals ride the turn (dev/41); a report holds what the turn checked and tried
+        run_parts = self.minted + agents_reports.completed(self.final_parts, self.minted, self.loop_ctx)
         # A call the model wrote as text in Curio's own fence that the turn
         # did not run stays in its words, for the agents; the mark tells the
         # chat to leave it out and say it did not run (board F4).

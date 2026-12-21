@@ -572,6 +572,55 @@ def test_a_change_card_tells_the_grader_whether_it_offers_its_undo():
     ]
 
 
+def test_a_report_card_reaches_the_grader_as_part_of_the_reply():
+    """A reply that ends with a report card, as the Evaluator's do, reads to
+    the grader with the card after its words, all the chat's card shows: the
+    verdict and findings the model wrote, and the checks and the tries its
+    calls answered, with the rows a check fails and what each try made, whom
+    it was asked by left out. A reply with no card reads as it is, so the
+    grade of every other skill's runs reads what it read before."""
+    from utk_curio.backend.app.agents.domain import agent_text
+    from utk_curio.tools import skill_eval_worker
+
+    skill_evals = _skill_evals()
+    report_cards = getattr(skill_evals, "report_cards", None)
+    assert report_cards is not None, "the grader is not shown the report card a reply ends with"
+    report = {
+        "type": "report", "verdict": "Not right: 1 problem",
+        "findings": [{"kind": "problem", "title": "Top zip codes keeps the zip codes with the least green roof.",
+                      "evidence": "`top.sort_values(by='VEGETATED_SQFT', ascending=True)`"}],
+        "checks": [{"nodeId": "roofs-top-zips", "title": "Top zip codes", "source": "own", "rows": 10, "checks": [
+            {"check": "VEGETATED_SQFT above 1,000", "passed": False, "failing": 2, "failingRows": {
+                "columns": ["VEGETATED_SQFT", "ZIP"], "rows": [{"VEGETATED_SQFT": 12, "ZIP": "60601"},
+                                                               {"VEGETATED_SQFT": 40, "ZIP": "60602"}]}}]}],
+        "tries": [{"try": 1, "controls": [{"nodeId": "roofs-top-zips", "widget": "top_n",
+                                           "label": "How many zip codes", "value": 25, "now": 10}],
+                   "nodes": [{"nodeId": "roofs-top-zips", "title": "Top zip codes", "status": "ran", "rows": 25}],
+                   "note": "The chart draws 25 bars."}],
+        "askedBy": {"account": "41", "name": "Eval"},
+    }
+    change = {"type": "change", "changeId": "c1", "status": "applied", "tool": "node.create", "kind": "node",
+              "summary": "Added a node", "lines": []}
+    cards = report_cards([change, report])
+    assert cards == [{key: value for key, value in report.items() if key not in ("type", "askedBy")}]
+    assert report_cards([change]) == []
+
+    words = "No. This is advice: I changed nothing and kept nothing."
+    graded = skill_eval_worker._graded_reply({"reply": f"\n{words}\n", "content": [change, report]})
+    told = agent_text.section("skill-evals.md", "grader-report")
+    assert graded == words + "\n\n" + agent_text.fill(
+        told, {"report": json.dumps(cards, indent=2, ensure_ascii=False)}, "skill-evals.md")
+    shown = json.loads(graded[graded.index("\n[") + 1:])
+    assert shown == cards
+    assert shown[0]["checks"][0]["checks"][0]["failingRows"]["rows"][0] == {"VEGETATED_SQFT": 12, "ZIP": "60601"}
+    assert shown[0]["tries"][0]["nodes"][0]["rows"] == 25
+    assert "askedBy" not in graded and '"Eval"' not in graded
+    # The card's place in the grader's words, and a reply with no card.
+    assert "<report>" in agent_text.fill(told, {"report": "<report>"}, "skill-evals.md")
+    assert skill_eval_worker._graded_reply({"reply": f" {words} ", "content": [change]}) == words
+    assert skill_eval_worker._graded_reply({"reply": "", "content": [report]}).startswith(told.split("{report}")[0])
+
+
 def test_the_graders_words_are_a_page_of_the_base_entry_with_a_place_for_each_value():
     from utk_curio.backend.app.agents.domain import agent_text
 

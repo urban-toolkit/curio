@@ -124,10 +124,12 @@ from utk_curio.backend.app.agents.infrastructure import provider_config, provide
 from utk_curio.backend.extensions import db  # noqa: E402
 from utk_curio.common import llm_endpoint  # noqa: E402
 
-#: The base entry's page that holds the grader's words, and its two sections.
+#: The base entry's page that holds the grader's words, its two sections, and
+#: the one that tells the report card a reply ends with.
 GRADER_PAGE = "skill-evals.md"
 GRADER_SECTION = "grader"
 GRADER_TASK_SECTION = "grader-task"
+GRADER_REPORT_SECTION = "grader-report"
 #: How many times the grader is asked for JSON. It is asked with no output
 #: limit: a whole grade of five results is under about 600 tokens, yet a
 #: model whose server counts its thinking against a limit thought past every
@@ -659,6 +661,20 @@ def _grader_spent(usage: dict, turn: "providers.ChatTurn") -> dict:
     return spent
 
 
+def _graded_reply(body: dict) -> str:
+    """The reply a grader reads: its words, then the report card the chat
+    shows under them when the reply ends with one (``skill_evals.report_cards``),
+    told in the grader page's own words. A reply with none reads as it is."""
+    reply = str(body.get("reply") or "").strip()
+    reports = skill_evals.report_cards(body.get("content") or [])
+    if not reports:
+        return reply
+    told = agent_text.fill(agent_text.section(GRADER_PAGE, GRADER_REPORT_SECTION),
+                           {"report": json.dumps(reports, indent=2, ensure_ascii=False)},
+                           f"{agent_text.PAGE_PREFIX}{GRADER_PAGE}")
+    return f"{reply}\n\n{told}" if reply else told
+
+
 class Worker:
     """Curio's backend, its runs' evaluation accounts and the seams of its runs."""
 
@@ -1057,7 +1073,7 @@ class Worker:
             "prompt": task.message,
             "expected_output": task.expected_output or "",
             "assertions": "\n".join(f"{at}. {text}" for at, text in enumerate(task.assertions, start=1)),
-            "reply": str(body.get("reply") or "").strip(),
+            "reply": _graded_reply(body),
             "changes": json.dumps(changes, indent=2, ensure_ascii=False),
             "tools": json.dumps(calls or [], ensure_ascii=False),
         }

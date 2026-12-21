@@ -483,10 +483,10 @@ export const AgentChatPanel: React.FC<{
     [onExitComplete, presented],
   );
 
-  const send = async () => {
-    const message = input.trim();
+  // Sends *message* in this chat: the composer's Send, and a card's own
+  // message, such as a report's "Run the checks again".
+  const sendMessage = async (message: string) => {
     if (!message || sendBusy) return;
-    setInput("");
     // Sending is explicit bottom engagement: the user always sees their own
     // message land and the reply start, even if they had scrolled up.
     pinToLatest();
@@ -496,6 +496,13 @@ export const AgentChatPanel: React.FC<{
     } finally {
       setSending(false);
     }
+  };
+
+  const send = async () => {
+    const message = input.trim();
+    if (!message || sendBusy) return;
+    setInput("");
+    await sendMessage(message);
   };
 
   const displayName = attachmentDisplayName({ name: attachment.name, title: title.displayedTitle ?? null });
@@ -642,6 +649,8 @@ export const AgentChatPanel: React.FC<{
     installsWaitForOwner,
     // A picture a turn saw shows on its card in the asker's chat alone.
     readPicture,
+    // A report's "Run the checks again" sends its message as Send does.
+    onSendMessage: (message: string) => void sendMessage(message),
   };
 
   return (
@@ -786,6 +795,7 @@ export const AgentChatPanel: React.FC<{
                   canvasUnchanged={canvasUnchangedFor(attachment, shownTurns, i)}
                   runDetails={runDetails}
                   candidatesShown={candidatesShownFor(shownTurns, i, (id) => delegateExists?.(id) ?? true)}
+                  newest={i === shownTurns.length - 1 && !runInFlight}
                 />
               ),
             )

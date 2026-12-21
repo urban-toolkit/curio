@@ -933,6 +933,38 @@ class TestEachHostedGuestsJobsCountOnTheirOwn:
             users = exc
         assert users is None, f"a signed-in user's job counted in the guests' bound: {users}"
 
+    def test_a_guests_try_counts_with_its_solves_in_its_own_places_and_in_the_guests_bound(self, monkeypatch):
+        """An agent's try of other values (``holding_a_try``, ``dataflow.try``)
+        counts as a Solve does, for whom ``counted_as`` names: one guest's
+        Solve and try fill that guest's places, and another guest's try takes
+        none of them; every guest's tries and Solves together count in the
+        guests' bound."""
+        from utk_curio.backend.app.common.user_storage import GUEST_KEY
+        from utk_curio.backend.app.projects import visitor_copies
+
+        assert agent_jobs.MAX_ACTIVE_JOBS_PER_USER == 2
+        self._start("sign-in-of-a", "a0")
+        with visitor_copies.serving("sign-in-of-a"), \
+                agent_jobs.holding_a_try(GUEST_KEY, "copy-of-sign-in-of-a", "evaluator-of-a"):
+            a_full = self._refusal("sign-in-of-a", "a1")
+            with visitor_copies.serving("sign-in-of-b"), \
+                    agent_jobs.holding_a_try(GUEST_KEY, "copy-of-sign-in-of-b", "evaluator-of-b"):
+                b_next = self._refusal("sign-in-of-b", "b0")
+        assert isinstance(a_full, agent_jobs.JobRefused) and a_full.status == 429, a_full
+        assert b_next is None, f"one hosted guest's Solve and try refused another's: {b_next}"
+        assert self._refusal("sign-in-of-a", "a1") is None, "a try held its place past its end"
+
+        # The guests hold a0 and b0 between them, the most at once.
+        monkeypatch.setattr(agent_jobs, "MAX_ACTIVE_GUEST_JOBS", 2, raising=False)
+        self._start("sign-in-of-b", "b0")
+        with visitor_copies.serving("sign-in-of-b"):
+            try:
+                with agent_jobs.holding_a_try(GUEST_KEY, "copy-of-sign-in-of-b", "evaluator-of-b"):
+                    ran = True
+            except agent_jobs.JobRefused as exc:
+                ran, past = False, exc
+        assert not ran and past.status == 429 and past.group == agent_jobs.GUESTS, past
+
 
 class TestALookForAPlace:
     """Step 5.44, item 6: a build that waits for a place in a start of several
@@ -1089,9 +1121,9 @@ class TestAStartAHoldRefuses:
 
 class TestTheWordsOfARefusalPastABound:
     """The review of #1707: a start past a bound is refused in the words the
-    guide gives what runs there, Solves in the background (AGENT-CATALOG's
-    Solve), for a person's own and for every hosted guest's together. Main
-    said background jobs."""
+    guide gives what runs there, Solves and an Evaluator's tries in the
+    background (AGENT-CATALOG's Solve), for a person's own and for every
+    hosted guest's together. Main said background jobs."""
 
     def test_a_persons_own(self):
         cap = agent_jobs.MAX_ACTIVE_JOBS_PER_USER
@@ -1106,7 +1138,7 @@ class TestTheWordsOfARefusalPastABound:
             refused = exc
         assert refused is not None and refused.status == 429, refused
         assert str(refused) == (
-            f"at most {cap} of your Solves in the background may run at once; wait for one to end"
+            f"at most {cap} of your Solves and tries in the background may run at once; wait for one to end"
         ), str(refused)
 
     def test_every_hosted_guests_together(self, monkeypatch):
@@ -1131,7 +1163,7 @@ class TestTheWordsOfARefusalPastABound:
             refused = exc
         assert refused is not None and refused.status == 429, refused
         assert str(refused) == (
-            "this Curio's guests may run at most 2 Solves in the background at once; wait for one to end"
+            "this Curio's guests may run at most 2 Solves and tries in the background at once; wait for one to end"
         ), str(refused)
 
 

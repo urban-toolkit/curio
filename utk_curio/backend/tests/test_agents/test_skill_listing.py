@@ -44,6 +44,8 @@ FEATURES = [
 ]
 #: The procedures several agents' prompts held, each a skill of its own now.
 PROCEDURES = ["reuse-first", "data-sources", "package-contract", "fact-checking", "research-notes"]
+#: How the Evaluator judges what a dataflow made: its instruction names it.
+JUDGING = ["evaluation"]
 #: The views skills: reading, seeing and selecting in a node's views, one
 #: for each behavior whose templates declare a view, for the agents of the
 #: categories they name.
@@ -125,9 +127,26 @@ LISTING = {
         "chat, handed": [],
         "dataflow.orchestrate": [],
     },
+    # Its chat is handed how to judge; the builders' check of the code they
+    # write is handed the skills of the node it checks, and no more: on a
+    # chart or a map, its views skill too, whose categories name the
+    # Evaluator's.
     "agent.curio.generated-content-evaluator@1": {
-        "content.quality.evaluate": {**{kind: skills for kind, skills in BY_KIND.items()},
-                                     "curio.builtin/data-pool": []},
+        "chat": [*CODE, "autark", "vega-lite-starter", "autark-starter", "vega-lite-maps", "map-edits", "images",
+                 *VIEWS, *JUDGING],
+        "chat, handed": JUDGING,
+        "chat on a node": {
+            **_then(JUDGING),
+            "curio.builtin/vis-vega": [*VEGA, "vega-lite-views", *JUDGING],
+            "curio.builtin/autk-grammar": [*AUTK, "autark-views", *JUDGING],
+            "curio.builtin/data-pool": JUDGING,
+        },
+        "content.quality.evaluate": {
+            **{kind: skills for kind, skills in BY_KIND.items()},
+            "curio.builtin/vis-vega": [*VEGA, "vega-lite-views"],
+            "curio.builtin/autk-grammar": [*AUTK, "autark-views"],
+            "curio.builtin/data-pool": [],
+        },
     },
     "agent.curio.view-analyst@1": {
         "chat": [*VIEW_ANALYST_OWN, "images", "dashboards", "widgets", "selection-chips", "interaction-edges",
@@ -149,7 +168,7 @@ LISTING = {
 }
 #: An agent a user imports with no ``skills`` field, on the default preamble:
 #: its chat lists every skill Curio ships but the core three, by name.
-USER_AGENT_CHAT = sorted({*FEATURES, *PROCEDURES, *VIEW_ANALYST_OWN, "images", *VIEWS})
+USER_AGENT_CHAT = sorted({*FEATURES, *PROCEDURES, *JUDGING, *VIEW_ANALYST_OWN, "images", *VIEWS})
 #: Where each procedure's text was before it became a skill: by agent, the
 #: file of the prompt that held it, and the skills that took its text. Every
 #: run of that prompt is handed them: the chat, for an instruction, and each
@@ -269,7 +288,7 @@ def test_every_skill_reaches_an_agent():
     from utk_curio.backend.app.agents.domain import builtin, skills
 
     shipped = [folder.name for folder in skills.shipped_folders()]
-    assert len(shipped) == 25
+    assert len(shipped) == 26
     preamble = builtin.read_page("default_preamble.md", wanted_by="the test")
     assert sorted(skill_runs.placed_in(preamble, skill_runs.shipped_skills())) == CORE
     for m in builtin.list_builtin_manifests():
@@ -316,12 +335,14 @@ def test_each_agent_names_only_skills_curio_ships_and_each_card_chat_loads_them(
         "agent.curio.researcher@1 research.verify": ["fact-checking"],
         "agent.curio.dataset-finder@1 dataset.discover": ["catalogs"],
     }
-    # The instructions whose text held a procedure name theirs. The Dataflow
-    # Builder's held none: its chat lists the ladder and the data sources,
-    # and loads them when a task needs them.
+    # The instructions whose text held a procedure name theirs, and the
+    # Evaluator's names how it judges. The Dataflow Builder's held none: its
+    # chat lists the ladder and the data sources, and loads them when a task
+    # needs them.
     assert instructions == {
         "agent.curio.node-builder@1": NODE_BUILDER_OWN,
         "agent.curio.researcher@1": RESEARCHER_OWN,
+        "agent.curio.generated-content-evaluator@1": JUDGING,
         "agent.curio.view-analyst@1": VIEW_ANALYST_OWN,
     }
     for m in builtin.list_builtin_manifests():
@@ -337,8 +358,9 @@ def test_each_skill_names_what_it_serves_by_names_the_code_knows():
     ``curio-features`` the features ``skill_runs`` reads of a dataflow. The
     core skills, always in the preamble, the history skill, loaded in chat
     when needed, the procedures, handed by name to the runs whose prompts
-    they left, and the views skill, handed by name to every run of the View
-    Analyst, serve nothing."""
+    they left, how the Evaluator judges, handed by name to its chat, and the
+    views skill, handed by name to every run of the View Analyst, serve
+    nothing."""
     from utk_curio.backend.app.agents.application import skill_runs
     from utk_curio.backend.app.agents.domain import skills
 
@@ -356,7 +378,7 @@ def test_each_skill_names_what_it_serves_by_names_the_code_knows():
         assert len(named_behaviors) == len(set(named_behaviors)), skill.name
         served[skill.name] = (named_behaviors, named_features)
     assert {name for name, (b, f) in served.items() if not b and not f} == {
-        *CORE, "provenance", *PROCEDURES, *VIEW_ANALYST_OWN,
+        *CORE, "provenance", *PROCEDURES, *JUDGING, *VIEW_ANALYST_OWN,
     }
     for name in PROCEDURES:
         assert "curio-refusals" not in skills.parse(skills.skills_dir() / name).metadata, name

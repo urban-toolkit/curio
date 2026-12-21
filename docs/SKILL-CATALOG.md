@@ -63,6 +63,7 @@ The skills Curio ships are the folders of its [`skills/`](../skills/), one skill
 | `package-contract` | write a package's backend to Curio's contract | by name: Write a package |
 | `fact-checking` | check a fact against what was probed or fetched, labeling each finding | by name: the Researcher's chat and Check a fact |
 | `research-notes` | turn findings into notes on the dataflow, and place them on a note template: the built-in Note, a package to enlist, or a notes package to write | by name: the Researcher's chat and Notes from search results |
+| `evaluation` | judge what a table, a chart, a map or a dashboard made against its goal, with the evidence of each finding, the checks and the values tried | by name: the Evaluator's chat |
 
 Which of them each agent holds, and which its modes are handed, is in the [Agent Catalog](AGENT-CATALOG.md#skills).
 
@@ -168,7 +169,7 @@ Your skills are those you imported and your copies of published skills, which **
 - what does not follow the [format](https://agentskills.io/specification), under **Read anyway: not in the format**;
 - what keeping it in the format leaves out, under **Left out**;
 - its **Files**;
-- **Agents that use it**, each one ticked: the five catalog agents and the other agents in all your projects.
+- **Agents that use it**, each one ticked: the six catalog agents and the other agents in all your projects.
 
 Curio reads the skill leniently, as other Agent Skills tools do. It refuses a skill only when its frontmatter is no YAML mapping, it has no description, its description runs past 1,024 characters or its compatibility past 500. A value that holds `: ` is read as quoted text, with a warning. Curio keeps the skill in the format: its frontmatter is written anew with the format's fields alone, and a field the format does not define moves into its `metadata` when it holds one value. Untick an agent to leave it without the skill, then click **Import**: the skill joins your skills, and the agents left ticked hold it as a skill given with **Add skill** is.
 

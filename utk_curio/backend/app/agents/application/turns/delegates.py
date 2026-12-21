@@ -465,9 +465,10 @@ def _delegation_home(
             if att_id:
                 return attachments.get_attachment(spec, att_id), True
         return None, False
-    if builtin.is_internal(coord):
-        # An internal agent is never attached, so its work has no home of its
-        # own: the parent's trace carries it.
+    if delegation.runs_as_a_helper(coord, capability):
+        # A helper's work has no home of its own, an internal agent's, which
+        # is never attached, and a card's that it runs as a helper does (the
+        # builders' check of their code): the parent's trace carries it.
         return None, False
     agent_id = coord.split("@", 1)[0]
     fallback = None

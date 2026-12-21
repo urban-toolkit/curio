@@ -286,7 +286,7 @@ def test_a_user_agent_that_names_no_skills_lists_every_skill_its_preamble_does_n
 
     user, _ = user_and_token
     shipped = [folder.name for folder in skills.shipped_folders()]
-    assert len(shipped) == 25 and set(CORE) <= set(shipped)
+    assert len(shipped) == 26 and set(CORE) <= set(shipped)
     pid = _project(client, scripted)
     for coord, preamble, listed in (
         ("agent.test.curio-preamble@1", "curio:default_preamble.md", [n for n in shipped if n not in CORE]),
@@ -323,7 +323,7 @@ def test_a_native_run_is_offered_skill_read_with_its_skills_as_the_only_names(
         assert len(spec["description"]) <= 1024
     # The registry's own schema names every skill Curio ships; a run gives its own.
     names = tools.REGISTRY["skill.read"].parameters["properties"]["name"]["enum"]
-    assert len(names) == 25 and set(NB_SKILLS) <= set(names)
+    assert len(names) == 26 and set(NB_SKILLS) <= set(names)
 
 
 # --- skill.read ------------------------------------------------------------------------
@@ -686,7 +686,8 @@ def test_a_skill_for_some_agent_categories_is_handed_only_to_runs_of_their_agent
                                        "vega-lite-maps", "interaction-edges", "scenarios", "dashboards"]),
     (PLANNER, "workflow.plan.create", {}, ["interaction-edges", "scenarios", "dashboards"]),
     (PLANNER, "workflow.keywords.extract", {"workflowGoal": "count"}, []),
-    (EVALUATOR, "content.quality.evaluate", {"nodeContext": {"nodeType": VEGA}}, VEGA_SKILLS),
+    (EVALUATOR, "content.quality.evaluate", {"nodeContext": {"nodeType": VEGA}}, [*VEGA_SKILLS, "vega-lite-views"]),
+    (EVALUATOR, "content.quality.evaluate", {"nodeContext": {"nodeType": AUTK}}, [*AUTK_SKILLS, "autark-views"]),
     (EVALUATOR, "content.quality.evaluate", {}, []),
 ])
 def test_a_run_with_no_tools_is_handed_the_skills_its_task_needs(tmp_curio, coord, capability, inputs, handed):

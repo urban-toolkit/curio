@@ -113,10 +113,10 @@ def _columns_of(frame) -> str:
     return f"Its columns are {shown}{more}."
 
 
-def _column(frame, name, what: str):
-    """The column of *frame* named *name*, matched exactly. Refused 400 when
-    *frame* has none of that name, 422 when it has two, and 400 for its
-    geometry."""
+def column_at(frame, name, what: str) -> int:
+    """Where the column of *frame* named *name* is, matched exactly: the one
+    rule a match and a check (``checks.py``) find a column by. Refused 400
+    when *frame* has none of that name, and 422 when it has two."""
     if not isinstance(name, str) or not name:
         raise _refused(400, "bad-read", f"a match names its {what} by its name")
     at = [index for index, label in enumerate(frame.columns) if isinstance(label, str) and label == name]
@@ -126,7 +126,13 @@ def _column(frame, name, what: str):
     if len(at) > 1:
         raise _refused(422, "two-columns", f"This output has {len(at)} columns named {_shown(name)}, so a "
                                            "selection cannot tell which one to read.", {"column": name})
-    series = frame.iloc[:, at[0]]
+    return at[0]
+
+
+def _column(frame, name, what: str):
+    """The column of *frame* named *name* (:func:`column_at`), refused 400
+    for its geometry."""
+    series = frame.iloc[:, column_at(frame, name, what)]
     if _is_geometry(series):
         raise _refused(400, "not-comparable", f"{_shown(name)} is the output's geometry, which a selection "
                                               "cannot compare.", {"column": name})

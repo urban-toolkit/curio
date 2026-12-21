@@ -75,9 +75,10 @@ def _dtype_of(values: list) -> str:
     return "unknown"
 
 
-def _from_column_dict(data: dict, *, row_count: object = None, keys: Mapping[str, str] | None = None) -> dict:
+def _from_column_dict(data: dict, *, row_count: object = None, keys: Mapping[str, str] | None = None,
+                      most: int = MAX_SAMPLE_ROWS) -> dict:
     """A ``dataframe`` preview: ``{column: [values…]}`` (pandas orient="list"),
-    holding none of *keys* (:func:`_kept`)."""
+    holding none of *keys* (:func:`_kept`), its first *most* rows sampled."""
     names = [str(k) for k in list(data.keys())[:MAX_COLUMNS]]
     shown = {name: _kept(name, keys, cut=False) for name in names}
     columns = []
@@ -88,7 +89,7 @@ def _from_column_dict(data: dict, *, row_count: object = None, keys: Mapping[str
         rows = max(rows, len(values))
         columns.append({"name": shown[name], "dtype": _dtype_of(values)})
     sample = []
-    for index in range(min(rows, MAX_SAMPLE_ROWS)):
+    for index in range(min(rows, most)):
         sample.append({
             shown[name]: _kept((data.get(name) or [None] * (index + 1))[index], keys)
             for name in names
@@ -178,18 +179,19 @@ def summarize(preview: object, keys: Mapping[str, str] | None = None) -> dict | 
     return None
 
 
-def table_of_rows(rows: object, keys: Mapping[str, str] | None = None) -> dict | None:
+def table_of_rows(rows: object, keys: Mapping[str, str] | None = None, *, most: int = MAX_SAMPLE_ROWS) -> dict | None:
     """The summary of a dataset's first *rows*, each a dict of its columns, as
     :func:`summarize` describes a frame's preview, holding none of *keys*:
     its columns, in the order the rows first name them, a column a row does
-    not name being null there, and its sample rows. None for no rows."""
+    not name being null there, and its first *most* rows as its sample rows.
+    None for no rows."""
     rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
     if not rows:
         return None
     names: list[str] = []
     for row in rows:
         names.extend(str(name) for name in row if str(name) not in names)
-    return _from_column_dict({name: [row.get(name) for row in rows] for name in names}, keys=keys)
+    return _from_column_dict({name: [row.get(name) for row in rows] for name in names}, keys=keys, most=most)
 
 
 def describe(summary: object) -> str:
