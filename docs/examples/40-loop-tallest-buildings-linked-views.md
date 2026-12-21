@@ -149,9 +149,11 @@ badge.
    Node Builder, dropped on the Python node and asked to set the minimum height to 200 m, sets its
    slider, and your tab runs the node, the chart and the map again: buildings 3, 68, 23, 85 and 0
    remain.
-5. **The chart and the map, judged.** Asked whether the chart and the map show where the Loop's
-   tallest buildings stand, the **Evaluator** on the canvas reads both views' data and looks at each
-   as your tab draws it. It checks that every height is there and above 0, and tries the minimum
-   height at its two ends on the server: all 123 buildings at 0 m, the 4 tallest at 230 m. Its
-   answer ends with a report card: the verdict, Right, the two checks, both passed, and a row for
-   each value it tried. A try keeps nothing, so the slider still reads 100 m.
+5. **The Python node, tested.** Asked whether the dataflow finds where the Loop's tallest buildings
+   stand, the **Evaluator** on the canvas tests the Python node first. It checks the node's rows as
+   your canvas shows them, every height there and at least 100 m, and runs the node on the server at
+   its slider's two ends, with the same checks at each: all 123 buildings at 0 m, the 4 tallest at
+   230 m. It reads the chart's and the map's data only to see that both draw the node's rows. Its
+   answer opens with what it tested and what failed, and ends with a report card: the verdict,
+   Right, the checks, both passed, and a row for each value it tried. A try keeps nothing, so the
+   slider still reads 100 m.
