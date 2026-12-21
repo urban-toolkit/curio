@@ -1149,17 +1149,20 @@ A layer of lines, such as a sidewalk network, has tools for fixing its lines:
 - **Split**, a **Shape** of **Edit**: pick a line, choose **Split**, then click
   the line on the map where it should split. The line keeps its part up to the
   click, and the rest becomes a new line with the same values and the layer's
-  next id. A line in several pieces, or a click at one of its ends, is not
-  split, and the tip on the map says why.
-- **Snap ends to corners**, in **Add**, on from the start: an end drawn within
-  10 px of a corner of the layer's lines ends on that corner.
+  next id. A value that is a list or an object is not copied: the tip on the map
+  names its column. A line in several pieces, or a click within 10 px of one of
+  its ends, is not split, and the tip says why. Zoom in to split nearer an end.
+- **Snap ends to corners**, in **Add**, on from the start: an end clicked within
+  10 px of a corner of the layer's lines ends on that corner. Switch it off to
+  end a line beside a corner without joining it.
 - **At a point** and **In a box**, in **Remove**'s **Pick by**: a click on a
   corner picks every line that meets there (shift-click adds the lines of
   another corner), and a drag with Shift held picks every line with a corner in
-  the box.
+  the box. **Done**, on the map, goes back to picking by a click.
 
 The heading of the node's list counts what its edits removed, changed,
-restored, redrew and added.
+restored, redrew and added in the first layer you edited, the one its code
+names. Edits of other layers are in the list but not in its count.
 
 A rule or an expression reads a feature's columns by name (`height`, or
 `` `Mean Acc shadow` `` in backticks). It takes numbers, quoted texts, `true`,
