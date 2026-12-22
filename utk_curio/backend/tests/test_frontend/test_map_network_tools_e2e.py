@@ -15,7 +15,7 @@ interaction edge links the two.
    "Split 101". Commit edits hands on both parts, meeting at that point.
 2. Snap ends to corners, on in Add lines from the start: a line drawn with each
    end a few pixels off a corner ends on the two corners, as the map shows
-   while it is drawn.
+   while it is drawn. The node counts its points, and its Finish ends it.
 3. Remove's At a point: the corner under the pointer and the three lines that
    meet there show on the map, and a click picks the three for one removal.
 4. Remove's In a box: a drag with Shift held draws a box, the lines with a
@@ -25,9 +25,9 @@ interaction edge links the two.
    draws a corner and a place between the lines is handed on there, and At a
    point picks the lines that meet where the map draws their corner.
 
-Done, on the map, ends each way of picking and Split. Which lines the map
-lights before a pick is read off its own pixels: its drawing tools light them,
-not the lines' layer.
+In the node, Click ends each way of picking and Pan ends Split; nothing lies
+over the map while a tool is used. Which lines the map lights before a pick is
+read off its own pixels: its drawing tools light them, not the lines' layer.
 
 Interaction frames take both nodes before and after each tool's gesture: the
 map with what the tool shows, then with what it did. The network in UTM takes
@@ -63,6 +63,7 @@ from .test_map_edits_e2e import (
     _commit,
     _done,
     _drawn,
+    _edited_map,
     _edits_of,
     _enter,
     _frame,
@@ -70,7 +71,6 @@ from .test_map_edits_e2e import (
     _map,
     _map_pixels,
     _open,
-    _overlay,
     _wait_for_count_of_edits,
     _wait_for_edits,
     _wait_for_lit,
@@ -83,6 +83,7 @@ from .utils import (
     INTERACTION_MIN_CHANGED_PIXELS,
     INTERACTION_SHOWN_TIMEOUT_MS,
     assert_in_view,
+    assert_nothing_over_autark_map,
     canvas_painted_at_shown_zoom,
     changed_pixels,
     dismiss_toasts,
@@ -240,17 +241,17 @@ def _enter_network(page, app_frontend, current_server, username: str, load_code:
 
 # Where the map *id* shows the point *xy* of the layer a Map Editor node works
 # on, moved *by* the map's own pixels, in page coordinates: the map's own
-# pixels (window.__curio_mapEditScreen, MapEditOverlay), which the overlay's
-# box scales to the page.
+# pixels (window.__curio_mapEditScreen, MapEditPointer), which the box of the
+# element the map is drawn in scales to the page.
 _SCREEN_AT_JS = """({ id, xy, by }) => {
     const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
-    const overlay = node && node.querySelector('[data-testid="map-edit-overlay"]');
+    const edited = node && node.querySelector('[data-edit-mode]');
     const at = window.__curio_mapEditScreen ? window.__curio_mapEditScreen(id, xy) : null;
-    if (!overlay || !at || !overlay.getAttribute('data-map-width')) return null;
-    const box = overlay.getBoundingClientRect();
+    if (!edited || !at || !edited.getAttribute('data-map-width')) return null;
+    const box = edited.getBoundingClientRect();
     return {
-        x: box.left + (at[0] + by[0]) * box.width / Number(overlay.getAttribute('data-map-width')),
-        y: box.top + (at[1] + by[1]) * box.height / Number(overlay.getAttribute('data-map-height')),
+        x: box.left + (at[0] + by[0]) * box.width / Number(edited.getAttribute('data-map-width')),
+        y: box.top + (at[1] + by[1]) * box.height / Number(edited.getAttribute('data-map-height')),
     };
 }"""
 
@@ -301,9 +302,9 @@ def _shows_change(page, before, what: str) -> None:
 # works on, as fractions of the map's width and height.
 _PLACES_JS = """({ id, points }) => {
     const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
-    const overlay = node && node.querySelector('[data-testid="map-edit-overlay"]');
-    const width = overlay && Number(overlay.getAttribute('data-map-width'));
-    const height = overlay && Number(overlay.getAttribute('data-map-height'));
+    const edited = node && node.querySelector('[data-edit-mode]');
+    const width = edited && Number(edited.getAttribute('data-map-width'));
+    const height = edited && Number(edited.getAttribute('data-map-height'));
     if (!width || !height || !window.__curio_mapEditScreen) return null;
     return points.map((xy) => {
         const at = window.__curio_mapEditScreen(id, xy);
@@ -328,12 +329,17 @@ def _lines_drawn_lit(page) -> list[int]:
     return sorted(segment for segment, place in zip(MIDDLES, places) if is_lit(place))
 
 
-def _done_picks_by_a_click(edit, overlay) -> None:
-    """Done, beside the map's tip, goes back to picking a line by a click."""
-    overlay.get_by_test_id("map-edit-done").click()
-    expect(overlay).to_have_attribute("data-edit-mode", "select")
-    expect(edit.get_by_role("radio", name="Click", exact=True)).to_have_attribute("aria-checked", "true")
-    expect(overlay.get_by_test_id("map-edit-done")).to_have_count(0)
+def _pick_by(edit, name: str):
+    """A way of picking the lines to remove, by its *name* in the node."""
+    return edit.get_by_role("radio", name=name, exact=True)
+
+
+def _back_to_picking_by_a_click(page, edit) -> None:
+    """Click, in the node, goes back to picking a line by a click on the map."""
+    _pick_by(edit, "Click").click()
+    expect(_edited_map(page, MAP)).to_have_attribute("data-edit-mode", "select")
+    expect(_pick_by(edit, "Click")).to_have_attribute("aria-checked", "true")
+    assert_nothing_over_autark_map(page, MAP)
 
 
 def _same_point(got, expected, what: str) -> None:
@@ -365,9 +371,9 @@ def test_split_cuts_the_picked_line_where_it_is_clicked_and_both_parts_keep_its_
     point."""
     _enter_network(page, app_frontend, current_server, "map_network_split_e2e")
     edit = node_locator(page, EDIT)
-    overlay = _overlay(page, MAP)
+    edited = _edited_map(page, MAP)
     _open(page, EDIT, "edit")
-    expect(overlay).to_have_attribute("data-edit-mode", "select")
+    expect(edited).to_have_attribute("data-edit-mode", "select")
     frame_nodes(page, [EDIT, MAP])
     dismiss_toasts(page)
     wait_for_node_still(page, MAP)
@@ -380,14 +386,12 @@ def test_split_cuts_the_picked_line_where_it_is_clicked_and_both_parts_keep_its_
     expect(split).to_have_attribute("data-tooltip", "Split the line where you click")
     split.click()
     expect(split).to_have_attribute("aria-checked", "true")
-    expect(overlay).to_have_attribute("data-edit-mode", "split")
-    expect(edit).to_contain_text(
+    expect(edited).to_have_attribute("data-edit-mode", "split")
+    expect(edit.get_by_text(
         "Click the line on the map where it should split. Both parts keep its values; "
-        "the part after the click gets the next segment_id."
-    )
-    expect(overlay.get_by_test_id("map-edit-tip")).to_have_text(
-        "Click the line where it should split. Both parts keep its values."
-    )
+        "the part after the click gets the next segment_id.",
+        exact=True,
+    )).to_be_visible()
 
     with canvas_painted_at_shown_zoom(page):
         frame_nodes(page, [EDIT, MAP])
@@ -396,6 +400,7 @@ def test_split_cuts_the_picked_line_where_it_is_clicked_and_both_parts_keep_its_
         aim = _shown_at(page, SPLIT_AT, "a point 3 px off line 101", by=(0, 3))
         page.mouse.move(*aim)
         _shows_change(page, before, "where a click splits line 101")
+        assert_nothing_over_autark_map(page, MAP)
         _frame(page, "split", "click", "before", MAP, EDIT, stem=STEM)
         keep_drawing(page, _map(MAP))
         page.mouse.click(*aim)
@@ -423,9 +428,11 @@ def test_split_cuts_the_picked_line_where_it_is_clicked_and_both_parts_keep_its_
     expect(edit.locator('[data-edit-op="add"]')).to_contain_text(f"Split 101: Add a line ({NEXT_ID})")
     expect(edit.get_by_test_id("interaction-counts")).to_have_text("0 removed, 0 changed, 1 redrawn, 1 added")
 
-    # Done: a click picks again. Commit edits hands on both parts.
-    overlay.get_by_test_id("map-edit-done").click()
-    expect(overlay).to_have_attribute("data-edit-mode", "select")
+    # Pan: a click picks again. Commit edits hands on both parts.
+    pan = edit.get_by_test_id("interaction-pan")
+    pan.click()
+    expect(pan).to_have_attribute("aria-checked", "true")
+    expect(edited).to_have_attribute("data-edit-mode", "select")
     _commit(page, EDIT, [EDIT], [MAP], below=1)
     handed = _handed_lines(page)
     assert sorted(handed) == sorted([*LINES, NEXT_ID]), sorted(handed)
@@ -441,21 +448,25 @@ def test_a_line_added_with_snap_ends_to_corners_ends_on_the_corners_near_its_end
     """Add lines on the network, Snap ends to corners on from the start. A
     click 5 px off line 101's middle corner, then the pointer 5 px off the
     corner where three lines meet: the map draws the line so far between the
-    two corners. A click there and Enter, a crosswalk's properties, and the
-    line added ends on the two corners."""
+    two corners, and the node says it has one point, too few for its Finish.
+    A click there, then Finish, a crosswalk's properties, and the line added
+    ends on the two corners."""
     _enter_network(page, app_frontend, current_server, "map_network_snap_e2e")
     edit = node_locator(page, EDIT)
-    overlay = _overlay(page, MAP)
     _open(page, EDIT, "add")
     snap = edit.get_by_test_id("interaction-snap")
     expect(snap).to_be_checked()
     expect(edit.locator('[data-tooltip="An end within 10 px of a corner joins it"]')).to_contain_text("Snap ends to corners")
-    expect(overlay).to_have_attribute("data-edit-mode", "draw")
-    expect(overlay.get_by_test_id("map-edit-tip")).to_have_text(
-        "Click the map to add points. An end within 10 px of a corner snaps to it. "
-        "Double-click or press Enter to finish, or Esc to cancel."
-    )
+    expect(_edited_map(page, MAP)).to_have_attribute("data-edit-mode", "draw")
+    for words in (
+        "Click on the map to add points along the line, then double-click or press Enter to finish.",
+        "Its properties are asked for next. Drag to move the map, or press Esc to give up.",
+    ):
+        expect(edit.get_by_text(words, exact=True)).to_be_visible()
 
+    drawn = edit.get_by_test_id("interaction-drawn")
+    finish = edit.get_by_test_id("interaction-finish")
+    expect(drawn).to_have_count(0)
     form = edit.get_by_test_id("interaction-property-form")
     with canvas_painted_at_shown_zoom(page):
         frame_nodes(page, [EDIT, MAP])
@@ -464,13 +475,20 @@ def test_a_line_added_with_snap_ends_to_corners_ends_on_the_corners_near_its_end
         first = _shown_at(page, MIDDLE_101, "a point 5 px off line 101's middle corner", by=(4, -3))
         last = _shown_at(page, MEETING, "a point 5 px off the corner where three lines meet", by=(4, 3))
         page.mouse.click(*first)
+        expect(drawn).to_have_text("New line · 1 point")
+        expect(finish).to_be_disabled()
         before = wait_for_node_still(page, MAP)
         page.mouse.move(*last)
         _shows_change(page, before, "the line being drawn")
+        assert_nothing_over_autark_map(page, MAP)
         _frame(page, "snap", "draw", "before", MAP, EDIT, stem=STEM)
         page.mouse.click(*last)
-        page.keyboard.press("Enter")
+        expect(drawn).to_have_text("New line · 2 points")
+        finish.click()
+        # Back over the map, off the form that opens where Finish was.
+        page.mouse.move(*last)
         form.wait_for(state="visible", timeout=10000)
+        expect(drawn).to_have_count(0)
         wait_for_node_still(page, EDIT)
         wait_for_node_still(page, MAP)
         _frame(page, "snap", "draw", "after", MAP, EDIT, stem=STEM)
@@ -503,21 +521,21 @@ def test_remove_at_a_point_picks_every_line_that_meets_at_the_corner_clicked(
     """Remove on the network, picked At a point. With the pointer 5 px off the
     corner where lines 102, 103 and 104 meet, the map shows that corner and
     the three lines alone; a click there picks all three, which the map lights,
-    and Remove 3 lines removes them in one edit. Done goes back to Click."""
+    and Remove 3 lines removes them in one edit. Click, in the node, picks by
+    a click again."""
     _enter_network(page, app_frontend, current_server, "map_network_point_e2e")
     edit = node_locator(page, EDIT)
-    overlay = _overlay(page, MAP)
     _open(page, EDIT, "remove")
     at_a_point = edit.get_by_test_id("interaction-remove-at-a-point")
     expect(at_a_point).to_have_attribute("data-tooltip", "Pick every line that meets at a corner")
     at_a_point.click()
     expect(at_a_point).to_have_attribute("aria-checked", "true")
-    expect(overlay).to_have_attribute("data-edit-mode", "corner")
-    expect(edit).to_contain_text("Click a corner on the map to pick every line that meets there. Shift-click adds another.")
-    expect(overlay.get_by_test_id("map-edit-tip")).to_have_text(
-        "Click a corner to pick every line that meets there. Shift-click adds another. Drag to pan."
-    )
-    expect(overlay.get_by_test_id("map-edit-done")).to_be_visible()
+    expect(_edited_map(page, MAP)).to_have_attribute("data-edit-mode", "corner")
+    expect(edit.get_by_text(
+        "Click a corner on the map to pick every line that meets there. Shift-click adds another.", exact=True,
+    )).to_be_visible()
+    expect(_pick_by(edit, "Click")).to_be_visible()
+    expect(_pick_by(edit, "Click")).to_have_attribute("aria-checked", "false")
 
     meeting = [102, 103, 104]
     with canvas_painted_at_shown_zoom(page):
@@ -529,6 +547,7 @@ def test_remove_at_a_point_picks_every_line_that_meets_at_the_corner_clicked(
         _shows_change(page, before, "the corner under the pointer and the lines that meet there")
         lit = _lines_drawn_lit(page)
         assert lit == meeting, f"with the pointer at the corner where lines {meeting} meet, the map lights lines {lit}"
+        assert_nothing_over_autark_map(page, MAP)
         _frame(page, "at-a-point", "click", "before", MAP, EDIT, stem=STEM)
         page.mouse.click(*aim)
         expect(edit).to_contain_text("3 lines picked.")
@@ -546,7 +565,7 @@ def test_remove_at_a_point_picks_every_line_that_meets_at_the_corner_clicked(
     expect(edit.locator('[data-edit-op="remove"]')).to_contain_text("Remove segment_id 102, 103, 104")
     expect(edit.get_by_test_id("interaction-counts")).to_have_text("3 removed, 0 changed")
     _wait_for_redraw(page, MAP, "Remove 3 lines")
-    _done_picks_by_a_click(edit, overlay)
+    _back_to_picking_by_a_click(page, edit)
 
 
 def test_remove_in_a_box_picks_every_line_with_a_corner_in_a_box_dragged_with_shift_held(
@@ -556,22 +575,21 @@ def test_remove_in_a_box_picks_every_line_with_a_corner_in_a_box_dragged_with_sh
     five footways draws the box on the map while it lasts, and the map lights
     every line with a corner in it, and no other: line 109 whole, though its
     north end is outside the box. Letting go picks those lines, which the map
-    lights, and Remove 5 lines removes them in one edit. Done goes back to
-    Click."""
+    lights, and Remove 5 lines removes them in one edit. Click, in the node,
+    picks by a click again."""
     _enter_network(page, app_frontend, current_server, "map_network_box_e2e")
     edit = node_locator(page, EDIT)
-    overlay = _overlay(page, MAP)
     _open(page, EDIT, "remove")
     in_a_box = edit.get_by_test_id("interaction-remove-in-a-box")
     expect(in_a_box).to_have_attribute("data-tooltip", "Pick the lines in a box you drag with Shift held")
     in_a_box.click()
     expect(in_a_box).to_have_attribute("aria-checked", "true")
-    expect(overlay).to_have_attribute("data-edit-mode", "box")
-    expect(edit).to_contain_text("Hold Shift and drag a box on the map. Every line with a corner in it is picked.")
-    expect(overlay.get_by_test_id("map-edit-tip")).to_have_text(
-        "Hold Shift and drag a box. Every line with a corner in it is picked. Drag to pan."
-    )
-    expect(overlay.get_by_test_id("map-edit-done")).to_be_visible()
+    expect(_edited_map(page, MAP)).to_have_attribute("data-edit-mode", "box")
+    expect(edit.get_by_text(
+        "Hold Shift and drag a box on the map. Every line with a corner in it is picked.", exact=True,
+    )).to_be_visible()
+    expect(_pick_by(edit, "Click")).to_be_visible()
+    expect(_pick_by(edit, "Click")).to_have_attribute("aria-checked", "false")
 
     with canvas_painted_at_shown_zoom(page):
         frame_nodes(page, [EDIT, MAP])
@@ -588,6 +606,7 @@ def test_remove_in_a_box_picks_every_line_with_a_corner_in_a_box_dragged_with_sh
         _shows_change(page, before, "the box being dragged")
         lit = _lines_drawn_lit(page)
         assert lit == IN_THE_BOX, f"while the box is dragged over lines {IN_THE_BOX}, the map lights lines {lit}"
+        assert_nothing_over_autark_map(page, MAP)
         _frame(page, "in-a-box", "drag", "before", MAP, EDIT, stem=STEM)
         page.mouse.up()
         page.keyboard.up("Shift")
@@ -606,7 +625,7 @@ def test_remove_in_a_box_picks_every_line_with_a_corner_in_a_box_dragged_with_sh
     expect(edit.locator('[data-edit-op="remove"]')).to_contain_text("Remove segment_id 105, 106, 107, 108, 109")
     expect(edit.get_by_test_id("interaction-counts")).to_have_text(f"{len(IN_THE_BOX)} removed, 0 changed")
     _wait_for_redraw(page, MAP, f"Remove {len(IN_THE_BOX)} lines")
-    _done_picks_by_a_click(edit, overlay)
+    _back_to_picking_by_a_click(page, edit)
 
 
 def test_on_a_network_in_utm_a_line_is_added_and_lines_are_picked_where_the_map_draws_them(
@@ -626,11 +645,11 @@ def test_on_a_network_in_utm_a_line_is_added_and_lines_are_picked_where_the_map_
     # lines 102, 103 and 104 meet: on the grid, and to 2 mm in UTM.
     place = [(a + b) / 2 for a, b in zip(held[101][0], held[102][1])]
     edit = node_locator(page, EDIT)
-    overlay = _overlay(page, MAP)
+    edited = _edited_map(page, MAP)
 
     _open(page, EDIT, "add")
     # The tools wait until the server has said how UTM goes onto the map.
-    expect(overlay).to_have_attribute("data-edit-mode", "draw", timeout=30000)
+    expect(edited).to_have_attribute("data-edit-mode", "draw", timeout=30000)
     frame_nodes(page, [EDIT, MAP])
     dismiss_toasts(page)
     wait_for_node_still(page, MAP)
@@ -658,7 +677,7 @@ def test_on_a_network_in_utm_a_line_is_added_and_lines_are_picked_where_the_map_
     _back_to_layers(page, EDIT)
     _open(page, EDIT, "remove")
     edit.get_by_test_id("interaction-remove-at-a-point").click()
-    expect(overlay).to_have_attribute("data-edit-mode", "corner")
+    expect(edited).to_have_attribute("data-edit-mode", "corner")
     frame_nodes(page, [EDIT, MAP])
     dismiss_toasts(page)
     wait_for_node_still(page, MAP)
@@ -671,7 +690,7 @@ def test_on_a_network_in_utm_a_line_is_added_and_lines_are_picked_where_the_map_
     expect(edit.locator('[data-edit-op="remove"]')).to_contain_text("Remove segment_id 102, 103, 104")
     expect(edit.get_by_test_id("interaction-counts")).to_have_text("3 removed, 0 changed, 1 added")
     _wait_for_redraw(page, MAP, "Remove 3 lines")
-    _done_picks_by_a_click(edit, overlay)
+    _back_to_picking_by_a_click(page, edit)
 
     _commit(page, EDIT, [EDIT], [MAP], below=1)
     handed = {segment: line["geometry"]["coordinates"] for segment, line in _handed_lines(page).items()}

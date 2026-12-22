@@ -11,9 +11,14 @@
  *   its features as the log leaves them, the mode of the action, the shape
  *   being drawn, and what a shape drawn or reshaped on the map becomes;
  * - the Autark node registers each map it draws (`registerEditMap`), whose
- *   camera and origin the overlay on it (`MapEditOverlay`) reads, and where
+ *   camera and origin the work on it (`MapEditPointer`) reads, and where
  *   it draws a feature, which its layer skips while the drawing tools, layers
- *   of the map itself (`mapEditLayers`), draw it reshaped or moved.
+ *   of the map itself (`mapEditLayers`), draw it reshaped or moved;
+ * - the work on a map says back what it has come to (`reportMapEdit`): how
+ *   many points the shape being drawn has, how to end it, and why the last
+ *   gesture was refused. The node's forms show it (`workbenchParts`). It is
+ *   apart from the session, which holds the layer's features: published again
+ *   at every point, it would draw the tools and read the features again.
  *
  * Picks are not here: a pick on the map is the map's selection, which the
  * interaction edge carries to the Map Editor node, as a selection crosses
@@ -77,28 +82,35 @@ export interface MapEditSession {
   /**
    * A shape drawn on the map, with the row the click that picked the feature
    * landed on, if any: the part a new part of it joins. Returns why it is
-   * refused, the words the map's tip says, when it makes an area autk-db
+   * refused, the words the node then shows, when it makes an area autk-db
    * would refuse (`areaCheck`); then nothing is added. Null otherwise.
    */
   onDrawn: (geometry: Geometry, pickedRow?: EditedFeature | null) => string | null;
   /**
    * New shapes for rows of the picked feature, made in one gesture (*how*):
-   * one change. Returns why they are refused, the words the map's tip says,
+   * one change. Returns why they are refused, the words the node then shows,
    * when the gesture makes one autk-db would refuse, which it was not before
    * (`areaCheck`); then nothing is written. Null otherwise.
    */
   onReshape: (parts: ReshapedPart[], how?: ReshapeGesture) => string | null;
   /**
    * The picked line split at *place*, on its row *row*: one change. Returns
-   * why it is refused, the words the map's tip says, where it does not split
+   * why it is refused, the words the node then shows, where it does not split
    * (at an end of the line); null otherwise.
    */
   onSplit?: (row: EditedFeature, place: LinePlace) => string | null;
-  /**
-   * The map's Done: turns the shape mode (reshape, move, split) off again, or
-   * Remove's At a point or In a box back to Click, which keeps the pick.
-   */
-  onShapeDone?: () => void;
+}
+
+/** What the work on a map has come to, for the Map Editor node whose session the map shows. */
+export interface MapEditReport {
+  /** That node: of two that edit one map, the one that published last. */
+  interactionId: string;
+  /** How many points the shape being drawn has. */
+  points: number;
+  /** Ends the shape being drawn, as a double-click on the map does. */
+  finish: () => void;
+  /** Why the last gesture was refused, until a press on the map, Backspace or Esc while drawing, or a change of mode. */
+  refusal: string | null;
 }
 
 /** Each map's sessions, by the Map Editor node that published each, the latest last. */
@@ -114,9 +126,16 @@ export const DEFAULT_MAP_SYSTEM = "EPSG:3395";
 const layerIds = new Map<string, (table: string) => string>();
 const featurePositions = new Map<string, (table: string, key: string, id: SelectionId) => Promise<number[]>>();
 const listeners = new Map<string, Set<() => void>>();
+/** What each map worked on says, the map worked on last at the end. */
+const reports = new Map<string, MapEditReport>();
+const reportListeners = new Set<() => void>();
 
 function notify(mapId: string) {
   for (const listener of listeners.get(mapId) ?? []) listener();
+}
+
+function notifyReports() {
+  for (const listener of reportListeners) listener();
 }
 
 /**
@@ -146,7 +165,30 @@ export function mapSession(mapId: string): MapEditSession | undefined {
 }
 
 /**
- * The autk map *mapId* drew last, for the overlay on it: with the id it gives
+ * Say, or with null take back, what the work on *mapId* has come to. A new
+ * refusal makes its map the one worked on last: Enter ends the shape drawn on
+ * every map the node edits, and the one refused may not be the last pressed.
+ */
+export function reportMapEdit(mapId: string, report: MapEditReport | null): void {
+  const before = reports.get(mapId);
+  if (report) {
+    if (report.refusal && report.refusal !== before?.refusal) reports.delete(mapId);
+    reports.set(mapId, report);
+  } else if (!reports.delete(mapId)) return;
+  notifyReports();
+}
+
+/** A press on *mapId* makes it the map worked on last. */
+export function mapPressed(mapId: string): void {
+  const report = reports.get(mapId);
+  if (!report) return;
+  reports.delete(mapId);
+  reports.set(mapId, report);
+  notifyReports();
+}
+
+/**
+ * The autk map *mapId* drew last, for the work on it: with the id it gives
  * the layer that draws a table (*layerIdOf*), and where in that layer it
  * draws the rows of a feature, by its id column (*positionsOf*, once the map
  * has read back the rows it drew), and the system it draws in when its
@@ -204,7 +246,7 @@ function layersNow(map: any): any[] {
 /**
  * What *map* held when it was registered, once its layer manager let it go.
  * autk-map 5's destroy clears the layer manager, its origin and its layers,
- * as the next draw starts, and the overlay works on the map that draw
+ * as the next draw starts, and the node works on the map that draw
  * replaces until the draw registers its own, so a click meanwhile still
  * lands. A map that still draws has an origin.
  */
@@ -270,6 +312,24 @@ export const mapSystem = (mapId: string): string => systems.get(mapId) ?? DEFAUL
 /** Subscribe to *mapId*'s session, and to the map it draws, outside React. */
 export function onMapSession(mapId: string, listener: () => void): () => void {
   return subscribe(mapId, listener);
+}
+
+function subscribeReports(listener: () => void): () => void {
+  reportListeners.add(listener);
+  return () => reportListeners.delete(listener);
+}
+
+/** What the maps the Map Editor node *nodeId* edits say, the map worked on last at the end. */
+const reportsTo = (nodeId: string): MapEditReport[] => [...reports.values()].filter((report) => report.interactionId === nodeId);
+
+/** The shape being drawn for the Map Editor node *nodeId*: of the maps with a point placed, the one worked on last. */
+export function useShapeDrawn(nodeId: string): MapEditReport | undefined {
+  return useSyncExternalStore(subscribeReports, () => reportsTo(nodeId).filter((report) => report.points > 0).at(-1));
+}
+
+/** Why the last gesture of the Map Editor node *nodeId* was refused, on the map worked on last; null when it was not. */
+export function useMapRefusal(nodeId: string): string | null {
+  return useSyncExternalStore(subscribeReports, () => reportsTo(nodeId).at(-1)?.refusal ?? null);
 }
 
 // World Mercator (EPSG:3395), the projection autk-db draws every layer in: what

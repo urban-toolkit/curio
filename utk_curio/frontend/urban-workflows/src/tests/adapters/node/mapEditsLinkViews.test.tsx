@@ -1,10 +1,11 @@
 /**
  * The Map Editor node (`curio.builtin/edit-features`) on an Autark node of
  * several views: it edits the map its interaction edge names at the Autark
- * node's end (`in/out@<id>`), else the node's first map. The tools lie over
- * that map's pane alone, a pick there reaches the Map Editor node and a pick
- * on another map does not, and what the Map Editor node picks lights on that
- * map alone.
+ * node's end (`in/out@<id>`), else the node's first map. The pointer is heard
+ * on that map's pane alone, which says the mode of the work while it lasts,
+ * and on the pane the map's next play makes in its place; a pick there reaches
+ * the Map Editor node and a pick on another map does not, and what the Map
+ * Editor node picks lights on that map alone.
  *
  * Harness as in mapEditsLink.test.tsx: the Map Editor node and the map node
  * are the behaviors the canvas registers, the flow's own routing of
@@ -69,13 +70,19 @@ const BUILDINGS = {
 };
 const KEYED: EditFeaturesSettings = { layer: "input_0", key: "building_id" };
 
-/** A map as a run of the stand-in grammar makes one, the *index*-th of its document, with autk-map's `fitBounds` (_support/autkMapFit). */
+/**
+ * A map as a run of the stand-in grammar makes one, the *index*-th of its
+ * document, with autk-map's `fitBounds` (_support/autkMapFit): it looks
+ * straight down on 400 m of the ground each way, all inside building 119.
+ */
 function madeMap(index: number) {
   const camera: any = {
     eye: [0, 0, 10000], lookAt: [0, 0, 0], up: [0, 1, 0],
     getEye: () => [...camera.eye], getLookAt: () => [...camera.lookAt], getUp: () => [...camera.up],
     getFovyRadians: () => Math.PI / 4, getFar: () => 1e7, resize: jest.fn(),
     resetCamera: jest.fn(),
+    getViewProjectionMatrix: () => [1 / 200, 0, 0, 0, 0, 1 / 200, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    getWorldRayDirection: (x: number, y: number) => [400 * x - 200, 400 * y - 200, -10000],
   };
   return withFitBounds({
     index,
@@ -186,6 +193,26 @@ async function openRemove() {
   fireEvent.click(screen.getByTestId("interaction-action-remove"));
 }
 
+/** The pane of map *index*. */
+const paneOf = (index: number) => document.querySelector(`[data-curio-autk-pane="map-${index}"]`) as HTMLElement;
+
+/** The panes of the maps a Map Editor node works on, by their names. */
+const workedOn = () => Array.from(document.querySelectorAll("[data-edit-mode]")).map((element) => element.getAttribute("data-curio-autk-pane"));
+
+/** What *pane* says of the work on its map. */
+const saysOfTheWork = (pane: HTMLElement) =>
+  ["data-edit-mode", "data-edit-layer", "data-corners", "data-map-width", "data-map-height"].map((name) => pane.getAttribute(name));
+
+/** A click in the middle of map *index*, on its canvas. */
+function clickMap(index: number) {
+  const canvas = paneOf(index).querySelector("canvas") as HTMLCanvasElement;
+  const at = { bubbles: true, cancelable: true, button: 0, clientX: 200, clientY: 200 };
+  act(() => {
+    canvas.dispatchEvent(new MouseEvent("pointerdown", { ...at, buttons: 1 }));
+    canvas.dispatchEvent(new MouseEvent("pointerup", { ...at, buttons: 0 }));
+  });
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   resetAutkNodeMocks();
@@ -196,15 +223,50 @@ beforeEach(() => {
 
 afterEach(unstubWebGpu);
 
-test("the Map Editor node edits the map its interaction edge names, and its tools lie over that map's pane alone", async () => {
+test("the Map Editor node edits the map its interaction edge names, on that map's pane alone", async () => {
   const canvas = mountCanvas("south");
   await canvas.playMap();
   expect(editMap(MAP)).toBe(grammarRuns[0].maps[1]);
+  expect(workedOn()).toEqual([]);
 
   await openRemove();
-  const overlay = await screen.findByTestId("map-edit-overlay");
-  expect(overlay.closest("[data-curio-autk-pane]")?.getAttribute("data-curio-autk-pane")).toBe("map-1");
+  await waitFor(() => expect(workedOn()).toEqual(["map-1"]));
   expect(canvas.settings()?.edits ?? []).toEqual([]);
+});
+
+test("the pane of the map worked on says the work and hears a click, the pane a play makes in its place too, and says nothing once the work ends", async () => {
+  const canvas = mountCanvas("south");
+  await canvas.playMap();
+  const remove = () => screen.getByTestId("interaction-remove-picked");
+  const work = ["select", "input_0", "[]", "400", "400"];
+  const nothing = [null, null, null, null, null];
+  const first = paneOf(1);
+  expect(saysOfTheWork(first)).toEqual(nothing);
+  await openRemove();
+  await waitFor(() => expect(saysOfTheWork(first)).toEqual(work));
+
+  // A click on the other map picks nothing in the node, and one on this map building 119.
+  clickMap(0);
+  expect(remove()).toBeDisabled();
+  clickMap(1);
+  await waitFor(() => expect(remove()).toHaveTextContent("Remove 1 area"));
+  fireEvent.keyDown(document.querySelector("[data-edit-body]") as HTMLElement, { key: "Escape" });
+  expect(remove()).toBeDisabled();
+
+  // Played again, the map is in a pane made anew: it says the work and hears
+  // a click, and the pane it replaced says nothing.
+  await canvas.playMap();
+  const second = paneOf(1);
+  expect(second).not.toBe(first);
+  await waitFor(() => expect(saysOfTheWork(second)).toEqual(work));
+  expect(saysOfTheWork(first)).toEqual(nothing);
+  clickMap(1);
+  await waitFor(() => expect(remove()).toHaveTextContent("Remove 1 area"));
+
+  // Back on the layer's actions, the work ends.
+  fireEvent.click(screen.getByTestId("interaction-back"));
+  await waitFor(() => expect(saysOfTheWork(second)).toEqual(nothing));
+  expect(workedOn()).toEqual([]);
 });
 
 test("a pick on the map the edge names reaches the Map Editor node, and a pick on the other map does not", async () => {

@@ -38,8 +38,8 @@ function notebookDotTitle(
 /**
  * Ring the pane of the view *view* (`data-view-id`, adapters/node/autkViews
  * `layOutPanes`) in the node the dot *dot* is on, or take the ring off. The
- * ring is an outline along the pane's own edge (Node.css), shown only while
- * the pointer is on the dot.
+ * ring is an outline around the pane, outside it, so nothing lies over the
+ * view (Node.css), shown only while the pointer is on the dot.
  */
 function ringPane(dot: Element, view: string, on: boolean): void {
   const node = dot.closest(".react-flow__node");
