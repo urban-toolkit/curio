@@ -1,12 +1,12 @@
 /**
- * The map the next draw replaces, as a Map Editor node's overlay reads it
- * until that draw registers its own map (utils/editFeatures/mapEditBus,
+ * The map the next draw replaces, as a Map Editor node's tools read it until
+ * that draw registers its own map (utils/editFeatures/mapEditBus,
  * `registerEditMap`). autk-map 5's destroy, as the next draw starts, clears
  * the map's layer manager: its layers go, and reading its origin throws. The
- * overlay still finds a feature under a click on that map, while its canvas
- * is on the page and once the draw took it off: it projects with the origin
- * the map had when it was registered, and reaches a point as far as its layer
- * drew it then.
+ * tools still find a feature under a click on that map, while its canvas is
+ * on the page and once the draw took it off: they project with the origin the
+ * map had when it was registered, and reach a point as far as its layer drew
+ * it then.
  *
  * The map stands in for autk-map 5's: its layer manager's origin throws once
  * cleared, and its destroy clears it.
