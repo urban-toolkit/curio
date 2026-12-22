@@ -44,6 +44,7 @@
   "defaultWorkspace": "autk",
   "rasterPass": "a compute pass over the raster \"{table}\"",
   "mapTilesInputMissing": "The basemap{at} names {input}, an input this node does not have. It has {inputs}.",
+  "tilesOnTerrain": "Tiles cannot be selected on a map with terrain. Take out terrain, or isPick from the basemap.",
   "starterColoring": {
     "geometry+quantitative": { "getFnvType": "quantitative", "colorMapInterpolator": "interpolateViridis" },
     "geometry+nominal": { "getFnvType": "categorical", "colorMapInterpolator": "schemeTableau10" }

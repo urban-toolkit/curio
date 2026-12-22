@@ -1,5 +1,5 @@
 {
-  "description": "What a grammar node calls its inputs, which Autark documents' views autk-grammar refuses, which write a key a node does not run, which draw an input as map tiles, and on which of their maps people select tiles, as the node and the backend decide it. inputTableNames: the name a node's input on each circle is read by. views: a document, and the sentence it is told (one of autkGrammar.json's viewRules, filled), or null for a document whose views the grammar draws. keys: a document, and the sentence it is told (autkGrammar.json's renamedKey or notRunYetKey, filled), or null for a document that writes no such key. mapTiles: a document; draws, each map of it that draws an input as map tiles, where the map is written and that input; only, the inputs it draws so and names nowhere else; and the sentence it is told on a node with the inputs named in inputs, null for inputs that are not known (autkGrammar.json's mapTilesInputMissing, filled), or null for a document whose map tiles are all inputs of its node. tilePicks: a document, and the maps of it whose tiles people select, each by its place among the maps (index) with the zoom of the tiles a selection holds, null when the document writes no whole number as the basemap's pickZoom. Read by src/tests/contracts/autkGrammarCases.test.ts (inputTableName and autkViewProblem in contracts/autkGrammar.ts), src/tests/contracts/autkGrammarKeys.test.ts (autkKeyProblem), src/tests/contracts/autkGrammarMapTiles.test.ts (autkMapTiles, autkMapTilesOnly and autkMapTilesProblem) and src/tests/contracts/autkGrammarTilePicks.test.ts (autkTilePicks), and by backend/tests/test_agents/test_autk_grammar_cases.py (contracts.input_table_name and autk_view_problem, which the agents' document check uses), test_autk_grammar_keys.py (autk_key_problem, which it uses too), test_autk_grammar_map_tiles.py (autk_map_tiles, autk_map_tiles_only and autk_map_tiles_problem) and test_autk_grammar_tile_picks.py (autk_tile_picks).",
+  "description": "What a grammar node calls its inputs, which Autark documents' views autk-grammar refuses, which write a key a node does not run, which draw an input as map tiles, and on which of their maps people select tiles, as the node and the backend decide it. inputTableNames: the name a node's input on each circle is read by. views: a document, and the sentence it is told (one of autkGrammar.json's viewRules, filled), or null for a document whose views the grammar draws. keys: a document, and the sentence it is told (autkGrammar.json's renamedKey or notRunYetKey, filled, or its tilesOnTerrain), or null for a document that writes no such key and selects no tiles on a map with terrain. mapTiles: a document; draws, each map of it that draws an input as map tiles, where the map is written and that input; only, the inputs it draws so and names nowhere else; and the sentence it is told on a node with the inputs named in inputs, null for inputs that are not known (autkGrammar.json's mapTilesInputMissing, filled), or null for a document whose map tiles are all inputs of its node. tilePicks: a document, and the maps of it whose tiles people select, each by its place among the maps (index) with the zoom of the tiles a selection holds, null when the document writes no whole number as the basemap's pickZoom. Read by src/tests/contracts/autkGrammarCases.test.ts (inputTableName and autkViewProblem in contracts/autkGrammar.ts), src/tests/contracts/autkGrammarKeys.test.ts (autkKeyProblem), src/tests/contracts/autkGrammarMapTiles.test.ts (autkMapTiles, autkMapTilesOnly and autkMapTilesProblem) and src/tests/contracts/autkGrammarTilePicks.test.ts (autkTilePicks), and by backend/tests/test_agents/test_autk_grammar_cases.py (contracts.input_table_name and autk_view_problem, which the agents' document check uses), test_autk_grammar_keys.py (autk_key_problem, which it uses too), test_autk_grammar_map_tiles.py (autk_map_tiles, autk_map_tiles_only and autk_map_tiles_problem) and test_autk_grammar_tile_picks.py (autk_tile_picks).",
   "inputTableNames": [
     { "position": 0, "name": "input_0" },
     { "position": 1, "name": "input_1" },
@@ -490,6 +490,36 @@
     {
       "name": "a layer's buildingsZeroHeight written null is not written",
       "spec": { "map": { "layerRefs": [{ "dataRef": "input_0", "buildingsZeroHeight": null }] } },
+      "says": null
+    },
+    {
+      "name": "tiles selected on a map with terrain are told so",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 17 }, "terrain": { "tileSource": "awsTerrarium" }, "layerRefs": [] } },
+      "says": "Tiles cannot be selected on a map with terrain. Take out terrain, or isPick from the basemap."
+    },
+    {
+      "name": "tiles selected on the second of two maps, over a raster's heights, are told so",
+      "spec": { "map": [{ "id": "flat", "basemap": { "source": "osmLight", "isPick": true }, "layerRefs": [{ "dataRef": "input_1" }] }, { "id": "raised", "basemap": { "source": "osmLight", "isPick": true }, "terrain": { "dataRef": "elevation" }, "layerRefs": [{ "dataRef": "input_1" }] }] },
+      "says": "Tiles cannot be selected on a map with terrain. Take out terrain, or isPick from the basemap."
+    },
+    {
+      "name": "tiles selected on a map with terrain are told so though a layer takes the map's picks",
+      "spec": { "map": { "basemap": { "source": "osmLight", "isPick": true }, "terrain": { "dataRef": "elevation" }, "layerRefs": [{ "dataRef": "input_1", "isPick": true }] } },
+      "says": "Tiles cannot be selected on a map with terrain. Take out terrain, or isPick from the basemap."
+    },
+    {
+      "name": "an empty terrain is one",
+      "spec": { "map": { "basemap": { "source": "osmLight", "isPick": true }, "terrain": {}, "layerRefs": [{ "dataRef": "input_1" }] } },
+      "says": "Tiles cannot be selected on a map with terrain. Take out terrain, or isPick from the basemap."
+    },
+    {
+      "name": "tiles selected on a map whose terrain is null or false are run",
+      "spec": { "map": [{ "basemap": { "source": "osmLight", "isPick": true }, "terrain": null, "layerRefs": [{ "dataRef": "input_1" }] }, { "basemap": { "source": "osmLight", "isPick": true }, "terrain": false, "layerRefs": [{ "dataRef": "input_1" }] }] },
+      "says": null
+    },
+    {
+      "name": "terrain on a map nobody selects tiles on is run, beside a flat map with tiles to select",
+      "spec": { "map": [{ "basemap": { "source": "osmLight" }, "terrain": { "dataRef": "elevation" }, "layerRefs": [{ "dataRef": "input_1", "isPick": true }] }, { "basemap": { "source": "osmLight", "isPick": false }, "terrain": { "dataRef": "elevation" } }, { "basemap": { "source": "osmLight", "isPick": 1 }, "terrain": { "dataRef": "elevation" } }, { "terrain": { "dataRef": "elevation" } }, { "basemap": { "source": "osmLight", "isPick": true }, "layerRefs": [{ "dataRef": "input_1" }] }] },
       "says": null
     }
   ],

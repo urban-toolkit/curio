@@ -498,6 +498,24 @@ def autk_flow_data_problem(document: object) -> str | None:
     return None
 
 
+def autk_tiles_on_terrain_problem(document: object) -> str | None:
+    """What a document is told when people would select the tiles of a map
+    with terrain, else None: a map whose basemap sets ``isPick: true`` and that
+    writes a ``terrain``, whichever layer takes the map's picks. The words are
+    the grammar's own (the file's ``tilesOnTerrain``), whose run takes an empty
+    ``terrain`` for one. ``autkTilesOnTerrainProblem`` is the node's twin."""
+    if not isinstance(document, dict):
+        return None
+    for _path, view in _objects_at(document, "map[]"):
+        basemap = view.get("basemap") if isinstance(view, dict) else None
+        if not isinstance(basemap, dict) or basemap.get("isPick") is not True:
+            continue
+        terrain = view.get("terrain")
+        if terrain or isinstance(terrain, (dict, list)):
+            return _AUTK_GRAMMAR["tilesOnTerrain"]
+    return None
+
+
 def autk_key_problem(document: object) -> str | None:
     """What a document that writes a key a node does not run is told, else
     None: a key autk-grammar 5 renamed first, named with its new name
@@ -506,9 +524,10 @@ def autk_key_problem(document: object) -> str | None:
     written, then a link from one plot to another (``autk_plot_link_problem``),
     then a map's trips read from a table a compute pass writes
     (``autk_flow_data_problem``), then an OpenStreetMap table of its own read
-    both as elements and row by row (``autk_osm_elements_problem``), and last a
+    both as elements and row by row (``autk_osm_elements_problem``), then a
     compute pass over a raster the document's own data writes
-    (``autk_raster_pass_problem``).
+    (``autk_raster_pass_problem``), and last tiles selected on a map with
+    terrain (``autk_tiles_on_terrain_problem``).
     ``autkKeyProblem`` is the node's twin, held to this function by the cases
     in ``autkGrammar.cases.json``."""
     if not isinstance(document, dict):
@@ -526,7 +545,8 @@ def autk_key_problem(document: object) -> str | None:
         if path is not None:
             return _not_run_yet(rule["what"], path)
     return (autk_plot_link_problem(document) or autk_flow_data_problem(document)
-            or autk_osm_elements_problem(document) or autk_raster_pass_problem(document, _own_rasters(document)))
+            or autk_osm_elements_problem(document) or autk_raster_pass_problem(document, _own_rasters(document))
+            or autk_tiles_on_terrain_problem(document))
 
 
 #: A chip standing as a whole value: ``REFERENCE_RE`` in
