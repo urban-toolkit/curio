@@ -2060,14 +2060,27 @@ menu of layers and its legend, and an object sets each apart:
 A map's `basemap` draws web map tiles under its layers, fetched as the view
 moves. Its `source` is a preset, `esriWorldImagery` for aerial imagery,
 `openStreetMap`, or `osmLight` and `osmDark`, OpenStreetMap's tiles muted
-light or dark, or a source of your own: a `urlTemplate` with `{z}`, `{x}` and
-`{y}`, and the `attribution` its provider asks for. The attribution shows on
-the map, and each provider sets its own terms of use. `opacity` runs from 0 to
-1, and `title`, `Basemap` by default, names the tiles in the map's menu of
-layers, where they can be hidden.
+light or dark, or a source of your own: a `urlTemplate` and the `attribution`
+its provider asks for. The attribution shows on the map, and each provider sets
+its own terms of use. `opacity` runs from 0 to 1, and `title`, `Basemap` by
+default, names the tiles in the map's menu of layers, where they can be hidden.
 
 ```json
 {"map": {"basemap": {"source": "osmLight", "opacity": 0.8}, "layerRefs": [{"dataRef": "input_0"}]}}
+```
+
+A `urlTemplate` names a tile by its zoom, column and row, `{z}`, `{x}` and
+`{y}`, or by its four edges in Web Mercator meters, `{bbox-epsg-3857}`, as a WMS
+and an ArcGIS image service take them:
+
+```json
+{"map": {
+  "basemap": {"source": {
+    "urlTemplate": "https://maps.example.org/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=photo&STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image/jpeg",
+    "attribution": "The city's aerial photo"
+  }},
+  "layerRefs": [{"dataRef": "input_0"}]
+}}
 ```
 
 ### Large rasters as map tiles
@@ -2135,6 +2148,28 @@ An image of up to 4096 by 4096 cells also draws as a layer in true color, with
 `rgbBands` (see [GeoTIFF rasters](#geotiff-rasters)). Use that layer for an
 image that goes between the map's other layers, or whose colors each mark a
 class and need a legend.
+
+### Map tiles from an endpoint
+
+A `basemap` also draws an endpoint of the Discovery Catalog, such as the aerial
+photo of a city ([Request sources](DISCOVERY-CATALOG.md#request-sources)). Add
+the endpoint to your Data Catalog, load it in a Data Loading node, and connect
+an Autark node, which starts with this document:
+
+```json
+{"map": {
+  "basemap": {"source": {"urlTemplate": "input_0", "attribution": ""}},
+  "layerRefs": []
+}}
+```
+
+The map streams the tiles in view straight from the endpoint's service, in the
+browser of whoever opens it. It opens on its layers, or on the whole photo when
+it has none. When the `attribution` is `""`, it shows the credit the photo's
+publisher asks for. Everyone who may open the dataflow or its dashboard sees
+the photo. Where the service gives no tile, the map shows a gap, and it asks
+again for the tiles in view after a timeout or a server error. A map draws one
+endpoint this way.
 
 ### Regions, trips and buildings
 
@@ -2783,7 +2818,8 @@ the page opens.
   and videos a Simple View tile shows come from the server, to a viewer with no account
   too: the page reads each through a link to that one file, and no other file of yours.
   So do the [map tiles](#large-rasters-as-map-tiles) of a large raster, through a link to
-  that image alone. Only its owner edits its layout.
+  that image alone. An [endpoint's map tiles](#map-tiles-from-an-endpoint) come straight
+  from its service. Only its owner edits its layout.
 
 Two dashboards cannot be served this way: one whose data is too large to travel with the
 page (25 MB), and one with a pinned Autark tile that loads its own data. Opening either
