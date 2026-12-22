@@ -85,7 +85,7 @@ def most_bytes() -> int:
     """What the sources' folders may hold together, in bytes, read at each
     call."""
     try:
-        return int(max(0.0, float(os.environ.get(ENV_CAP) or DEFAULT_CAP_GB)) * 1024 ** 3)
+        return int(max(float(os.environ.get(ENV_CAP) or DEFAULT_CAP_GB), 0.0) * 1024 ** 3)
     except (ValueError, OverflowError):
         return DEFAULT_CAP_GB * 1024 ** 3
 
@@ -136,7 +136,7 @@ class MapTileStore:
                 kept = self.record(key)
                 if kept is None:
                     # One whose record does not read, as a full disk leaves it.
-                    broken = self._aside(self.folder / key)
+                    broken = self._take_away(key)
                     os.rename(made, self.folder / key)
                     kept = record
             return kept
@@ -187,11 +187,16 @@ class MapTileStore:
     def remove(self, key) -> bool:
         """Remove the source *key*, and return whether it was there."""
         with self._lock:
-            gone = self._aside(self.folder / key)
-            if self._sizes is not None:
-                self._sizes.pop(key, None)
+            gone = self._take_away(key)
         _delete(gone)
         return gone is not None
+
+    def _take_away(self, key):
+        """Take the folder of the source *key* aside, the lock held, and what it
+        took out of the count (:meth:`_aside`)."""
+        if self._sizes is not None:
+            self._sizes.pop(key, None)
+        return self._aside(self.folder / key)
 
     # -- why one cannot be read -----------------------------------------------
 
