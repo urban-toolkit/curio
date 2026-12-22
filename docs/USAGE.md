@@ -1665,7 +1665,9 @@ interaction dot of its own, which links that view alone (see
   its own size, cell for cell, up to 4096 by 4096 cells and 8192 on a side. A
   larger one is not drawn and the node says so:
   crop it in the node that makes it, for example with a rasterio window read or
-  the `bounds` of `curio_load_data` (see the [Data Catalog](DATA-CATALOG.md)).
+  the `bounds` of `curio_load_data` (see the [Data Catalog](DATA-CATALOG.md)),
+  or, when it is an image, draw it as map tiles (see
+  [Large rasters as map tiles](#large-rasters-as-map-tiles)).
   It needs a CRS with an EPSG code and a north-up grid. A plot or a compute step
   does not read a raster, and a document whose compute pass names one, in the
   pass's own workspace, does not run: the node's error names the pass and the
@@ -2063,6 +2065,72 @@ layers, where they can be hidden.
 {"map": {"basemap": {"source": "osmLight", "opacity": 0.8}, "layerRefs": [{"dataRef": "input_0"}]}}
 ```
 
+### Large rasters as map tiles
+
+A `basemap` also draws a large image of the node's input, such as the
+orthophoto of a city, at its full resolution: Curio's server sends the map
+tiles of the part a view shows, as the view moves. Its `urlTemplate` names the
+input, `input_0` or its chip `[!! input_0 !!]`, where the address of a tile
+service stands otherwise:
+
+```json
+{"map": {
+  "basemap": {"source": {"urlTemplate": "input_0", "attribution": "Cook County"}, "title": "Orthophoto"},
+  "layerRefs": [{"dataRef": "input_1", "getFnv": "width"}]
+}}
+```
+
+The image lies under all the map's layers, and the map opens framed on both. To
+draw the image alone, write `"layerRefs": []`. The input is one of:
+
+- a raster a node returns, as a `rasterio` dataset;
+- a GeoTIFF of the Data Catalog, from its Data Loading node;
+- a raster collection of the Data Catalog, from its Data Loading node, or some
+  of its rows, such as one year's from a Python node:
+  `return input_0[input_0["year"] == 2022]`. The files its rows name, by their
+  `dataset_id` and `file_id`, draw side by side as one image.
+
+**Colors.** The image draws the raster's red, green and blue bands, by the
+colors its file names, else its first three. A raster of one or two bands draws
+its first, in grays. Values from 0 to 255 draw as they are; in a raster that
+holds others, the lowest draws black and the highest white. A cell with no
+value is clear. In a file of four 8-bit bands, the fourth is read as an alpha
+band unless the file says otherwise: of a photo whose fourth band is infrared,
+return the first three.
+
+**Credit.** The map shows the `attribution`. When it is `""`, the map shows the
+credit the raster's file holds, or the source its collection was added from,
+and *Imagery from this dataflow* when there is neither.
+
+**First draw.** Curio prepares a large raster the first time a map draws it,
+which takes seconds, or up to 5 minutes for the largest. Meanwhile the node
+shows that it is running, and a dashboard's tile says *Computing...*. After that
+the image opens at once, for everyone who may see it.
+
+**Who sees it.** A raster shows to everyone who opens the dataflow or its
+dashboard. A collection's images show to the dataflow's owner and the editors
+they invited, and, with the map pinned, to everyone who opens the dashboard or
+the dataflow. Anyone else sees the map's other layers, and a message that says
+who can see the images.
+
+**Limits.**
+
+- A map draws one image this way.
+- It is an image only: it has no color map, legend, hover or picking. Draw a
+  raster you color by value as a layer (see [Its input](#its-input)).
+- The bands drawn hold at most 6 GB uncompressed, such as 44,000 by 44,000
+  cells of three 8-bit bands. Crop a larger raster, or keep fewer rows of a
+  collection, in a node before the map.
+- A collection draws up to 10,000 files, each north up and on Curio's machine
+  (see [Collections](DATA-CATALOG.md#collections)). They share their CRS, cell
+  size, bands, number type and no-data value.
+- A raster an Autark node makes, such as a heatmap, draws as a layer.
+
+An image of up to 4096 by 4096 cells also draws as a layer in true color, with
+`rgbBands` (see [GeoTIFF rasters](#geotiff-rasters)). Use that layer for an
+image that goes between the map's other layers, or whose colors each mark a
+class and need a legend.
+
 ### Regions, trips and buildings
 
 A map's `regions` are named areas drawn on the map, each with a `name` no
@@ -2306,7 +2374,9 @@ rotated or sheared grid is refused.
 
 A map draws it as it draws any raster, by one band or in true color by three,
 cell for cell, up to 4096 by 4096 cells and 8192 on a side; for a larger one,
-the node says to give the source a lower `maxRasterCells`.
+the node says to give the source a lower `maxRasterCells`. To draw a larger
+image at its full resolution, bring its file in on the node's input, and draw
+that as map tiles (see [Large rasters as map tiles](#large-rasters-as-map-tiles)).
 
 A layer's `rgbBands`, in place of `getFnv`, names three bands by id or label,
 red, green and blue in that order, and the layer draws them as one true color
@@ -2706,16 +2776,18 @@ the page opens.
   even when the server is unreachable; a change to a control needs the server. The images
   and videos a Simple View tile shows come from the server, to a viewer with no account
   too: the page reads each through a link to that one file, and no other file of yours.
-  Only its owner edits its layout.
+  So do the [map tiles](#large-rasters-as-map-tiles) of a large raster, through a link to
+  that image alone. Only its owner edits its layout.
 
 Two dashboards cannot be served this way: one whose data is too large to travel with the
 page (25 MB), and one with a pinned Autark tile that loads its own data. Opening either
 shows why, naming the nodes to change, and draws nothing. For the second, move the tile's
 `data` section into its own node upstream so its output is saved.
 
-An Autark map tile draws in the viewer's browser, so it needs WebGPU there. A map over a
+A pinned Autark map draws in the viewer's browser, so it needs WebGPU there. A map over a
 raster draws too: the raster travels with the page, and its size counts toward the 25 MB.
-A code node's console output does not show on a dashboard.
+A raster the dashboard draws only as [map tiles](#large-rasters-as-map-tiles) stays on the
+server, outside that limit. A code node's console output does not show on a dashboard.
 
 ## Finding a dataflow
 
