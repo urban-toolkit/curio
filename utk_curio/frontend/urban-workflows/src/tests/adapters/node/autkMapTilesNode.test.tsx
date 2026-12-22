@@ -3,8 +3,8 @@
  * canvas runs it (adapters/node/autkGrammarBehavior): what it loads and draws
  * of its input, one whose tiles a tile service holds among them, what it says
  * of an image it cannot draw, what it shows while the server prepares one, what
- * it hands on, and that the signed address of the tiles reaches the map and
- * nothing else.
+ * it hands on, what a pick on its maps tells the nodes linked to it, and that
+ * the signed address of the tiles reaches the map and nothing else.
  *
  * The grammar and its maps are the builds the app bundles
  * (_support/autkMapWithoutGpu), so each map read here is the one autk-map made
@@ -38,7 +38,7 @@ jest.mock("@urban-toolkit/autk-plot", () => ({
 jest.mock("@urban-toolkit/autk-db", () => require("../../_support/autkDbOfMaps").autkDbOfMaps, { virtual: true });
 
 import { act, waitFor } from "@testing-library/react";
-import { AutkMap } from "@urban-toolkit/autk-map";
+import { AutkMap, MapEvent } from "@urban-toolkit/autk-map";
 import { editFeaturesCode, type FeatureEdit } from "../../../utils/editFeatures/editFeatures";
 import { viewRowsOf } from "../../../utils/references/viewSelections";
 import { pictureOfTheMountedView } from "../../../utils/viewPictures";
@@ -552,6 +552,38 @@ describe("what the node hands on", () => {
         expect(drawn).toEqual([["blocks"], ["Photo", "blocks"]]);
         expect(JSON.stringify(handed[1])).toContain("north.tif");
         expect(handed[1]).toEqual(handed[0]);
+    });
+});
+
+describe("a pick on a map that draws map tiles", () => {
+    /** Say, as autk-map does after a pick, that its layer of id *layerId* now has *selection* picked, and let the node read it. */
+    const pick = (layerId: string, selection: number[]) => act(async () => {
+        mapsMade[0].events.emit(MapEvent.CLICK, { layerId, selection });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    /** The table and the rows of each select the node sent. */
+    const sent = (node: ReturnType<typeof mount>) =>
+        node.interactions.mock.calls.map(([{ autk_selection: select }]) => [select.layerRef, select.data]);
+
+    test.each([
+        ["under a layer", several(PHOTO, FROM_WALKS), UNDER_WALKS],
+        ["with no layer over them", PHOTO, ALONE],
+    ])("sends no select when it is on the tiles, %s: their numbers are no rows", async (_name, input, spec) => {
+        const node = mount(input, spec);
+        await node.play();
+        await pick("Photo", [0, 1]);
+        // The map's menu takes picking off the tiles again.
+        await pick("Photo", []);
+        expect(sent(node)).toEqual([]);
+    });
+
+    test("is of its layer's table, and so is its end once the map's menu gives picking to another layer", async () => {
+        const node = mount(several(PHOTO, FROM_WALKS, FROM_FILES), { map: { basemap: image(), ...layers("input_1", "input_2") } });
+        await node.play();
+        await pick("input_2", [0]);
+        mapsMade[0].updateRenderInfo("input_1", { isClick: true });
+        await pick("input_2", []);
+        expect(sent(node)).toEqual([["input_2", [0]], ["input_2", []]]);
     });
 });
 
