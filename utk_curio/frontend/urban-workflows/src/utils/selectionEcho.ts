@@ -9,10 +9,11 @@
  * canvas's redraw effect tells the two apart.
  *
  * The tag can also name the chart whose selection it is, when the flags are one
- * chart's: that chart already shows them. A Vega chart's brush is its own state
- * and the flags only recolour rows, but an Autark plot's highlight IS its
+ * chart's: that chart already shows them. An Autark plot's highlight IS its
  * selection, so its own selection put back on it replaces the brush it is
- * drawing (an empty one erases it).
+ * drawing (an empty one erases it). A Vega chart's brush is its own state and
+ * the flags recolour its rows, but a plot that filters its rows by the flags
+ * would lose those the brush has yet to reach (useVega's `takeSelection`).
  *
  * Symbol keys: the object spread in `normalizeFlowInput` copies them, and
  * `JSON.stringify` never writes them, so they cannot reach a request or a saved

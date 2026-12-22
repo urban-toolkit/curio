@@ -35,6 +35,7 @@ import {
   pointStoreOf,
   pointStoreTuples,
   pointValues,
+  selectsInFilteredPlots,
   startingSelects,
   viewSelects,
   withMovedIds,
@@ -42,7 +43,7 @@ import {
   type SelectType,
 } from "../utils/vegaSelects";
 import { holdBrushes } from "../utils/vegaBrushes";
-import { echoedCircles, isSelectionEcho, onCircle } from "../utils/selectionEcho";
+import { echoedCircles, isSelectionEcho, onCircle, selectionEchoSource } from "../utils/selectionEcho";
 import type { ScenarioLabel } from "../utils/scenarios/scenarioColors";
 import type { NodeEmptyReason } from "../utils/nodeEmptyState";
 import { resolveGrammarEmptyReason } from "../utils/nodeEmptyState";
@@ -160,6 +161,9 @@ export const useVega = ({
     interactionsRef.current = data;
     _setInteractions(data);
   };
+  /** The select of the chart that changed last, by name, and what it holds. */
+  const newestSelect = (): [string, any] =>
+    Object.entries<any>(interactionsRef.current).find(([, held]) => held.priority === 1) ?? ["", undefined];
 
   const vgsidToIndexRef = React.useRef<Map<number, number>>(new Map());
 
@@ -172,6 +176,8 @@ export const useVega = ({
   // The same spec as it was handed in, before its inputs went into it: a view
   // built again for new inputs starts from this, not from the last datasets.
   const authoredSpecRef = React.useRef<string>("null");
+  // Its selects made in a plot that shows only the rows a selection leaves.
+  const inFilteredRef = React.useRef<ReadonlySet<string>>(new Set());
 
   // The same spec after container sizing, which says whether the view's width
   // and height follow its mount (#496).
@@ -218,6 +224,8 @@ export const useVega = ({
   const keepInputFlags = (rows: unknown) => {
     inputFlagsRef.current = Array.isArray(rows) ? rows.map((row: any) => row?.interacted) : [];
   };
+  // Whether a press that began in the chart, such as a drag's, is still down.
+  const pressedRef = React.useRef(false);
 
   /**
    * Sets the `interacted` flag on the rows the view already holds of
@@ -282,6 +290,11 @@ export const useVega = ({
    * then get them all again, as a draw hands them on. A view still at its
    * first draw takes it when that ends (compileGrammar). False when the view
    * holds other rows.
+   *
+   * The chart's own selection leaves the flags as they are when it is made in a
+   * plot that shows only selected rows (`selectsInFilteredPlots`): the rest
+   * would go from under the pointer that selects. Cleared, it brings every row
+   * back, once the press that clears it ends, which may start another brush.
    */
   const takeSelection = (): boolean => {
     const view = currentViewRef.current;
@@ -294,7 +307,12 @@ export const useVega = ({
       ([circle, rows]) => rows !== null && rows.length === heldRows(circle)?.length,
     );
     if (!viewHoldsThem) return false;
+    const [select, held] = newestSelect();
+    const ownInFiltered = inFilteredRef.current.has(select) && selectionEchoSource(input, heldInputRef.current) === data.nodeId;
+    if (ownInFiltered && !isActiveSelect(held) && pressedRef.current) return true;
     heldInputRef.current = input;
+    if (!isSelectionEcho(input)) data.outputCallback(data.nodeId, input, { ranNothing: true });
+    if (ownInFiltered && isActiveSelect(held)) return true;
     if (echoRows.has(0)) keepInputFlags(echoRows.get(0));
     const flagOf = (t: any, circle: number) => echoRows.get(circle)?.[t.__row_index__]?.interacted ?? t.interacted;
     const flagRows = (circle: number) => setInteracted(view, (t: any) => flagOf(t, circle), inputTableName(circle));
@@ -304,9 +322,31 @@ export const useVega = ({
     others.reduce((flagged, circle) => flagged.then(() => flagRows(circle)), flagRows(first))
       .then(() => stacked ? setInteracted(view, (t: any) => flagOf(t, t.__input__), INPUTS_DATASET) : undefined)
       .then(() => applyDirectSelection(view));
-    if (!isSelectionEcho(input)) data.outputCallback(data.nodeId, input, { ranNothing: true });
     return true;
   };
+  const takeSelectionRef = React.useRef(takeSelection);
+  takeSelectionRef.current = takeSelection;
+
+  // A press in the chart, whose release takes the selection that waited for it.
+  useEffect(() => {
+    const el = document.getElementById("vega" + data.nodeId);
+    const press = () => {
+      pressedRef.current = true;
+    };
+    const release = () => {
+      if (!pressedRef.current) return;
+      pressedRef.current = false;
+      takeSelectionRef.current();
+    };
+    el?.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    return () => {
+      el?.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+    };
+  }, []);
 
   // Why the node body is blank, when it is. Persistent, unlike a toast.
   const [emptyReason, setEmptyReason] = useState<NodeEmptyReason | null>(null);
@@ -599,8 +639,8 @@ export const useVega = ({
   /** New rows in *view*: the brush made last in it, when it still holds one,
    * told again as a draw's, so its tags and a Data Pool read it on them. */
   const brushOverNewRows = (view: any) => {
-    const [select, held] = Object.entries<any>(interactionsRef.current).find(([, detail]) => detail.priority === 1) ?? [];
-    if (!select || held.type !== VisInteractionType.INTERVAL || !isActiveSelect(held)) return;
+    const [select, held] = newestSelect();
+    if (held?.type !== VisInteractionType.INTERVAL || !isActiveSelect(held)) return;
     if (mountedRef.current && currentViewRef.current === view) reportRef.current?.(select, "interval", held.data, undefined, true);
   };
 
@@ -882,6 +922,7 @@ export const useVega = ({
     // row values those encodings will read.
     lastSpecRef.current = specObj;
     authoredSpecRef.current = JSON.stringify(specObj);
+    inFilteredRef.current = selectsInFilteredPlots(specObj);
     const prepared = await prepareVegaInputs(data.input, specObj, inputLabelsRef.current);
     setEmptyState(prepared);
     const values = prepared.datasets[0]?.values ?? [];
