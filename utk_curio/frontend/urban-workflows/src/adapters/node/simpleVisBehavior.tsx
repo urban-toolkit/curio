@@ -34,8 +34,15 @@ import {
   withDeclaredWidgetValues,
 } from '../../utils/nodeSettingsWriters';
 import nodeSettings from '../../contracts/nodeSettings.json';
-import { selectionsForTable } from '../../utils/autkSelects';
-import { matchSelections, objectRows, type IncomingSelection, type SelectDetail } from '../../utils/selectionMatch';
+import { selectionsForTable, type ViewTable } from '../../utils/autkSelects';
+import {
+  columnRows,
+  featureRows,
+  matchSelections,
+  objectRows,
+  type IncomingSelection,
+  type SelectDetail,
+} from '../../utils/selectionMatch';
 import {
   CARD_SELECT,
   PLAYER_SELECT,
@@ -179,17 +186,20 @@ interface TabReceived {
   open: number;
 }
 
+/** The tables of *tabs*, by the names a pick on a map gives them. */
+const tablesOf = (tabs: any[]): ViewTable[] => tabs.map((tab) => ({ name: tab?.layerName, held: Object(tab) }));
+
+/** A tab's rows, read one at a time. */
+const rowsOfTab = (tab: any) => (tab.dataType === 'geodataframe' ? featureRows(tab.data) : columnRows(tab.data));
+
 /**
  * The selections *received* holds, read again whenever they change, as the
- * open tab matches them: a pick on another tab's table is not its own
- * (utils/autkSelects `selectionsForTable`).
+ * open tab matches them: a pick by row on another tab's table lights none of
+ * its rows, unless it holds the same ones (utils/autkSelects `selectionsForTable`).
  */
 function useReceived({ received, tabs, open }: TabReceived): IncomingSelection[] {
   const held = useSyncExternalStore(received.subscribe, received.get);
-  return useMemo(() => {
-    const names = tabs.map((tab) => tab?.layerName);
-    return selectionsForTable(held, names[open], names);
-  }, [held, tabs, open]);
+  return useMemo(() => selectionsForTable(held, tablesOf(tabs), open, rowsOfTab), [held, tabs, open]);
 }
 
 /**

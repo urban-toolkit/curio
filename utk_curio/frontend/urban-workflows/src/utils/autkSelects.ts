@@ -15,7 +15,7 @@
  * selection tags, the Autark node's own highlights and the Map Editor's picks.
  */
 import interactionEdges from "../contracts/interactionEdges.json";
-import type { SelectDetail } from "./selectionMatch";
+import { sameRows, type SelectDetail, type TableRows } from "./selectionMatch";
 
 /** The key a node of one view sends its select under. */
 export const AUTK_SELECTION = "autk_selection";
@@ -109,22 +109,42 @@ export function selectsOnLayer<T>(details: T, layer: string | undefined): T {
   return withSelects(details, (select) => layerOf(select) === layer);
 }
 
+/** A table a view shows: the name it came under, when it has one, and what holds its rows. */
+export interface ViewTable {
+  name?: string;
+  held: object;
+}
+
+/** What `sameRows` said of two tables, by what holds their rows: a brush asks at each of its moves. */
+const compared = new WeakMap<object, WeakMap<object, boolean>>();
+
+function holdSameRows(one: object, other: object, rowsOf: (held: any) => TableRows): boolean {
+  const said = compared.get(one) ?? new WeakMap<object, boolean>();
+  compared.set(one, said);
+  if (!said.has(other)) said.set(other, sameRows(rowsOf(one), rowsOf(other)));
+  return said.get(other) === true;
+}
+
 /**
- * *selections* as a view linked to their views matches them against its table
- * *name*, one of its tables *names*. Row positions picked on another of those
- * tables name no row of this one, so they are left out, as an Autark node and
- * a Data Pool light the table a pick names alone. Values picked, a key's or a
- * brush's, name the rows that hold them in any table.
+ * *selections* as a view linked to their views matches them against the table
+ * at *at*, one of its *tables*, whose rows *rowsOf* reads. Rows picked by their
+ * places in another of those tables are left out, unless this one holds the
+ * same rows (`sameRows`), as a table a compute pass writes from another does.
+ * Values picked, a key's or a brush's, name the rows that hold them in any table.
  */
 export function selectionsForTable<S extends { details?: unknown }>(
   selections: readonly S[],
-  name: string | undefined,
-  names: readonly (string | undefined)[],
+  tables: readonly ViewTable[],
+  at: number,
+  rowsOf: (held: any) => TableRows,
 ): S[] {
+  const own = tables[at];
   const elsewhere = (select: AutkSelect) => {
     const layer = layerOf(select);
-    return layer !== undefined && layer !== name && names.includes(layer)
-      && Array.isArray(select.data) && select.data.some((picked) => typeof picked === "number");
+    const byPlace = Array.isArray(select.data) && select.data.some((picked) => typeof picked === "number");
+    if (!byPlace || layer === undefined || layer === own?.name) return false;
+    const pickedOn = tables.find(({ name }) => name === layer);
+    return pickedOn !== undefined && !(own && holdSameRows(pickedOn.held, own.held, rowsOf));
   };
   return selections.map((selection) => ({ ...selection, details: withSelects(selection?.details, (select) => !elsewhere(select)) }));
 }

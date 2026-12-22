@@ -253,18 +253,19 @@ export const useVega = ({
    * that is still active survives an upstream run. It picks out rows of the
    * first input, which a spec reading `inputs` draws there too, under
    * `__input__` 0; the other inputs' rows there keep their flags. A map's pick
-   * by row on the table of another input picks out none. When the edge goes,
-   * or the chart at its other end, the flow hands an empty list, and the rows
-   * go back to the flags the chart's input carries. A view still at its first
-   * draw takes it when that ends (compileGrammar).
+   * by row on the table of another input picks out none, unless the first
+   * input holds the same rows (utils/autkSelects). When the edge goes, or the
+   * chart at its other end, the flow hands an empty list, and the rows go back
+   * to the flags the chart's input carries. A view still at its first draw
+   * takes it when that ends (compileGrammar).
    */
   const applyDirectSelection = (view: any) => {
     const incoming = incomingSelectionRef.current;
     if (!view || !drawnViewsRef.current.has(view) || !Array.isArray(incoming)) return;
     let flagOf: (t: any) => string;
     if (incoming.length > 0) {
-      const tables = heldDatasetsRef.current.map(({ table }) => table);
-      const onFirst = selectionsForTable(incoming, tables[0], tables);
+      const tables = heldDatasetsRef.current.map(({ table, values }) => ({ name: table, held: values }));
+      const onFirst = selectionsForTable(incoming, tables, 0, objectRows);
       const picked = new Set(matchSelections(onFirst, objectRows(lastValuesRef.current)));
       flagOf = (t: any) => (picked.has(t.__row_index__) ? "1" : "0");
       directAppliedRef.current = true;

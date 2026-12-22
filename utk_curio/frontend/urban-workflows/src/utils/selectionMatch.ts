@@ -34,6 +34,11 @@ export interface SelectionRows {
   value(index: number, column: string): unknown;
 }
 
+/** A table's rows, and the columns the first of them has. */
+export interface TableRows extends SelectionRows {
+  columns: string[];
+}
+
 type Resolved = { priority: number | undefined; indices: number[]; active?: boolean };
 
 const KNOWN_TYPES = new Set<string>([
@@ -279,28 +284,65 @@ export function matchSelections(
 }
 
 /** Rows of a column-major frame, `{col: [...]}` or `{col: {"0": ...}}`. */
-export function columnRows(data: Record<string, any>): SelectionRows {
+export function columnRows(data: Record<string, any>): TableRows {
   const columns = Object.keys(data ?? {});
   const keys = columns.length > 0 ? Object.keys(data[columns[0]] ?? {}) : [];
   return {
     count: keys.length,
+    columns,
     value: (index, column) => data[column]?.[keys[index]],
   };
 }
 
 /** Rows of a FeatureCollection: each feature's properties. */
-export function featureRows(fc: { features?: any[] } | null | undefined): SelectionRows {
+export function featureRows(fc: { features?: any[] } | null | undefined): TableRows {
   const features = fc?.features ?? [];
   return {
     count: features.length,
+    columns: Object.keys(features[0]?.properties ?? {}),
     value: (index, column) => features[index]?.properties?.[column],
   };
 }
 
 /** Rows that are already objects, as a Vega view holds them. */
-export function objectRows(rows: any[]): SelectionRows {
+export function objectRows(rows: any[]): TableRows {
   return {
     count: rows.length,
+    columns: Object.keys(rows[0] ?? {}),
     value: (index, column) => rows[index]?.[column],
   };
+}
+
+/** Columns a view adds to its own rows, which identify none of them elsewhere. */
+export const VIEW_COLUMNS: ReadonlySet<string> = new Set(["__row_index__", "__input__", "_vgsid_", "interacted", "linked"]);
+
+/** Whether *value* can tell a row from another: a text, a number or a truth value. */
+const tellsRows = (value: unknown) => typeof value === "string" || typeof value === "boolean" || Number.isFinite(value);
+
+/**
+ * Whether two tables hold the same rows in the same order, as a table made from
+ * another by adding or changing columns does: as many rows, with the same ids (a
+ * column both have, which holds another value in every row) or, in tables with no
+ * such column, the same values in every column both have, one of which varies.
+ */
+export function sameRows(one: TableRows, other: TableRows): boolean {
+  if (one.count !== other.count) return false;
+  const shared = one.columns.filter((column) => !VIEW_COLUMNS.has(column) && other.columns.includes(column));
+  let differ = false;
+  let varies = false;
+  for (const column of shared) {
+    const held = new Set<unknown>();
+    let alike = true;
+    for (let index = 0; alike && index < one.count; index++) {
+      const here = one.value(index, column);
+      const there = other.value(index, column);
+      if (typeof here !== typeof there || !tellsRows(here) || !tellsRows(there)) continue;
+      alike = here === there;
+      held.add(here);
+    }
+    if (alike && held.size === one.count) return true;
+    differ ||= !alike;
+    varies ||= alike && held.size > 1;
+  }
+  return varies && !differ;
 }
