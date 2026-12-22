@@ -552,7 +552,7 @@ A placeholder is filled with a number of the tile asked for:
 
 Together they say which tile it is: all four sides, or `{tile.z}`, `{tile.x}` and one of `{tile.y}` and `{tile.tmsy}`.
 
-A ready tile service needs only a `path`, such as `tile/{tile.z}/{tile.y}/{tile.x}` or `{tile.z}/{tile.x}/{tile.y}.png`. A WMS takes a GetMap `query`: `{ "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": "<layer>", "STYLES": "", "CRS": "EPSG:3857", "BBOX": "{tile.west},{tile.south},{tile.east},{tile.north}", "WIDTH": "{tile.size}", "HEIGHT": "{tile.size}", "FORMAT": "image/jpeg" }`.
+A ready tile service takes a `path` and no `query`, such as `tile/{tile.z}/{tile.y}/{tile.x}` or `{tile.z}/{tile.x}/{tile.y}.png`. A WMS takes a GetMap `query`: `{ "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": "<layer>", "STYLES": "", "CRS": "EPSG:3857", "BBOX": "{tile.west},{tile.south},{tile.east},{tile.north}", "WIDTH": "{tile.size}", "HEIGHT": "{tile.size}", "FORMAT": "image/jpeg" }`.
 
 The source's `limits` say how many tiles its service is asked for. Each is a whole number, at least 1, that a manifest may lower and not raise:
 
