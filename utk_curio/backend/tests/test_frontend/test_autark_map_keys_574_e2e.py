@@ -359,7 +359,8 @@ def _arrow_on_the_map(page, node_id: str, where: str, *, timeout: float = 15000)
     while True:
         shown = page.evaluate(_SHOWN_MAP_JS, node_id)
         if shown and len(shown["lines"]) == 2:
-            (shaft, head), start, end = shown["lines"], *(_place_on_the_page(shown, *flow[key]) for key in ("a", "b"))
+            shaft, head = shown["lines"]
+            start, end = _place_on_the_page(shown, *flow["a"]), _place_on_the_page(shown, *flow["b"])
             read = {"zoom": shown["zoom"], "starts": shaft[0], "ends": shaft[-1], "tip": head[1], "a": start, "b": end}
             off = max(math.dist(read["starts"], start), math.dist(read["ends"], end), math.dist(read["tip"], end))
             if off <= ARROW_SLACK:
