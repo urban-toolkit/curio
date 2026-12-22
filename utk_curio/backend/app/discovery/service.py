@@ -780,8 +780,10 @@ class DiscoveryService:
                         budget=budget,
                     )
                     job.status = "running"
+                    # A photo of map tiles is added with nothing asked of its service.
                     job.stage_message = (
                         "Reading the files…" if manifest.is_storage
+                        else "Adding to your Data Catalog…" if manifest.provider.type == "request"
                         else f"Contacting {manifest.name}…" if manifest.is_service or manifest.is_model
                         else "Contacting the portal…"
                     )

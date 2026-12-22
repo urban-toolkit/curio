@@ -259,11 +259,9 @@ REASONS = {
         "image bytes through CredentialedTransport.download, a choke",
     ('discovery/providers/mapillary.py', 'MapillaryService._features', 'path.write_text( json.dumps({"type": "FeatureCollection", "features": features}, separators=(",", ":")), encoding="utf-8", )'):
         "map features answered through CredentialedTransport.json_get, a choke",
-    ('discovery/providers/request.py', 'RequestService.load', 'part.open("wb")'):
-        "the file a request answers, through CredentialedTransport.download, a choke",
     ('discovery/service.py', 'DiscoveryService._credential_for', 'credentials.credential_header(self.user, manifest)'):
         "handed to CredentialedTransport.for_source, which alone sends it",
-    ('discovery/service.py', 'DiscoveryService.start_acquire._run', 'job.stage_message = ( "Reading the files…" if manifest.is_storage else f"Contacting {manifest.name}…" if manifest.is_service or manifest.is_model else "Contacting the portal…" )'):
+    ('discovery/service.py', 'DiscoveryService.start_acquire._run', 'job.stage_message = ( "Reading the files…" if manifest.is_storage else "Adding to your Data Catalog…" if manifest.provider.type == "request" else f"Contacting {manifest.name}…" if manifest.is_service or manifest.is_model else "Contacting the portal…" )'):
         "fixed words and the source's manifest name",
     ('discovery/service.py', 'DiscoveryService.start_acquire._run._progress', 'job.stage_message = "Copying…" if manifest.is_storage else "Downloading…"'):
         "fixed words",

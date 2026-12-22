@@ -157,8 +157,8 @@ class ServiceAcquire:
         that tells it cannot be made now (``cache_collection.reaching``).
 
         A photo of map tiles (``spec.request``) asks its service for nothing
-        and moves no file, so its add takes none of the source's requests a
-        minute and waits for neither (:meth:`_add_photo`).
+        and moves no file (:meth:`_add_photo`), so its add takes none of the
+        source's requests a minute and does not wait for the media folder.
         """
         from utk_curio.backend.app.discovery.application import cache_collection
         from utk_curio.backend.app.discovery.infrastructure import media_dirs
