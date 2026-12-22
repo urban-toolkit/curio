@@ -414,6 +414,66 @@ describe('a selection goes along interaction edges, one hop', () => {
   });
 });
 
+// Issue #1329, case 4. A selection goes one hop, so three or more views share
+// one selection, with no Data Pool, when every two of them are linked
+// (docs/USAGE.md, "Linking charts").
+describe('views linked two by two share one selection', () => {
+  /** An interaction edge between every two of *ids*, drawn as on the canvas. */
+  async function linkEveryTwo(...ids: string[]) {
+    const pairs = ids.flatMap((from, i) => ids.slice(i + 1).map((to) => [from, to]));
+    for (const [from, to] of pairs) await draw(from, to, 'interaction');
+    expectDrawn(pairs.map(([from, to]) => [from, to, 'interaction']));
+    return pairs.length;
+  }
+
+  /** *details* selected in *view*: all the others of *ids* then hold that selection and no other. */
+  async function selectAndSeeInTheOthers(ids: string[], view: string, details: Record<string, unknown>) {
+    await select(view, details);
+    const others = ids.filter((id) => id !== view);
+    expect(Object.fromEntries(others.map((id) => [id, heldBy(id)]))).toEqual(
+      Object.fromEntries(others.map((id) => [id, [{ nodeId: view, details, priority: 1 }]])),
+    );
+  }
+
+  test('a chart, an Autark map and a Simple View: a selection made in any of them takes the place of the last in the other two', async () => {
+    const ids = ['A', 'M', 'S'];
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('M', AUTARK), makeNode('S', SIMPLE));
+    expect(await linkEveryTwo(...ids)).toBe(3);
+
+    await selectAndSeeInTheOthers(ids, 'A', pick([1]));
+    // A node of one view sends its pick under `autk_selection` (utils/autkSelects).
+    await selectAndSeeInTheOthers(ids, 'M', { autk_selection: autkPick([2], 1) });
+    await selectAndSeeInTheOthers(ids, 'S', cardClick(0));
+    await selectAndSeeInTheOthers(ids, 'A', pick([2]));
+  });
+
+  test('four charts take six edges, and a selection made in any of them reaches the other three', async () => {
+    const ids = ['A', 'B', 'C', 'D'];
+    await renderFlow();
+    await addNodes(...ids.map((id) => makeNode(id, VEGA)));
+    expect(await linkEveryTwo(...ids)).toBe(6);
+
+    for (const [row, id] of [...ids, 'B'].entries()) await selectAndSeeInTheOthers(ids, id, pick([row]));
+  });
+
+  test('a selection cleared leaves the others with none: the one another view made before it does not come back', async () => {
+    const ids = ['A', 'B', 'C'];
+    await renderFlow();
+    await addNodes(...ids.map((id) => makeNode(id, VEGA)));
+    await linkEveryTwo(...ids);
+    await selectAndSeeInTheOthers(ids, 'B', pick([2]));
+    await selectAndSeeInTheOthers(ids, 'A', pick([1]));
+
+    await selectAndSeeInTheOthers(ids, 'A', pick([]));
+
+    for (const id of ['B', 'C']) {
+      expect(picksFrom(id, 'A')).toEqual([]);
+      expect(picksFrom(id, 'B')).toEqual([]);
+    }
+  });
+});
+
 describe('by design, a selection also reaches views with no interaction edge', () => {
   test("a view fed by a Data Pool on a data edge, with no interaction edge of its own, gets the pool's rows with A's picks flagged", async () => {
     await renderFlow();

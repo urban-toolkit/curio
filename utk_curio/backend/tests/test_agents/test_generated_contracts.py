@@ -235,13 +235,16 @@ class TestThePromptFacts:
 
     def test_the_orchestration_rule_links_two_views_directly_and_names_the_three_pool_cases(self):
         """An interaction edge carries selections, never data. Two views link
-        directly, and a Data Pool goes between them only when selections are
+        directly, and so do every two of three or more views that share one
+        selection, since a selection goes one hop (owner, 12-22, issue #1329
+        case 4). A Data Pool goes between views only when selections are
         merged, when a Vega-Lite chart colors its own selection through
-        ``interacted``, or when three or more views share one selection
-        (owner, 10-21). A Simple View lights the rows a view linked to it
+        ``interacted`` (owner, 10-21), or when three or more charts filter
+        their rows by it. A Simple View lights the rows a view linked to it
         selects, so it links directly too and needs no pool to show a
         selection (issue #1329 case 1). The node names are the manifest's
-        labels."""
+        labels. The interaction-edges skill, which other agents read, says
+        the same of three or more views."""
         def label(template_id: str) -> str:
             return contracts.render_template("{{template.label:curio.builtin/" + template_id + "}}")
 
@@ -251,14 +254,20 @@ class TestThePromptFacts:
             "Link two views with one interaction edge between them, at least one of them a "
             f"{label('vis-vega')}, {label('autk-grammar')} or {label('vis-simple')} node."
         ) in rule
+        assert "When three or more views share one selection, link every two of them." in rule
         assert f"Put a {label('data-pool')} between views only when" in rule
         for case in (
             "selections are merged (AND or OR)",
             f"a {label('vis-vega')} chart colors its own selection",
-            "three or more views share one selection",
+            'or when three or more charts filter their rows by "interacted": then link each view to the pool',
         ):
             assert case in rule, case
+        assert "or when three or more views share one selection" not in rule
         assert f"a {label('vis-simple')} must show the selection" not in rule
+        skill = prompt_text("interaction-edges/SKILL.md")
+        assert "when three or more share one selection, link every two of them." in skill
+        assert f'or when three or more {label("vis-vega")} charts filter their rows by "interacted".' in skill
+        assert "or when three or more visualizations share one selection" not in skill
         assert "never valid into a transformation or analysis node" in rule
         assert "ONE legitimate feedback link" not in rule
         assert "feed back into the pool" not in rule
