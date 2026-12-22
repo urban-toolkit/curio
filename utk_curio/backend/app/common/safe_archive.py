@@ -141,7 +141,9 @@ def open_zip(source) -> zipfile.ZipFile:
     ``bundle_zip.unpack`` and ``archives._unzip`` pass a path, each of a file
     the backend wrote itself in a folder it made: an import's zip, in a
     temporary folder of the import's own (``mutations``), and a Discovery
-    download, in the account's staging folder (``acquire._tmp_dir``)."""
+    download, in the account's staging folder (``acquire._tmp_dir``).
+    ``FixtureDiscoveryTransport`` passes one too, of a zip of recorded
+    answers in the repository."""
     if not hasattr(source, "read"):
         with open(source, "rb") as handle:
             end = zipfile._EndRecData(handle)
