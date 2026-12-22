@@ -6,8 +6,9 @@ and a query whose names the manifest lists, or none. Both may hold
 placeholders, which each tile fills with its own numbers
 (``utk_curio/common/tile_grid.py``):
 
-- ``{tile.west}``, ``{tile.south}``, ``{tile.east}`` and ``{tile.north}``: the
-  sides of its box, in Web Mercator metres (EPSG:3857);
+- ``{tile.west},{tile.south},{tile.east},{tile.north}``: the sides of its box,
+  in Web Mercator metres (EPSG:3857), which stand together, in this order and
+  in one place;
 - ``{tile.size}``: how many pixels wide and tall it is;
 - ``{tile.z}``, ``{tile.x}`` and ``{tile.y}``: its zoom, its column counted
   from the west and its row counted from the north;
@@ -43,13 +44,21 @@ TILE_SIZES = (256, 512)
 #: EPSG:3857 is defined for. Its square of tiles ends just inside it.
 MAX_LATITUDE = 85.06
 
-#: The sides of a tile's box a placeholder names, in a box's order.
+#: The zoom of the tile a photo is shown by: about 5 km a side at the equator,
+#: so a town, a river or fields show on it, where a finer one may hold one roof.
+PICTURE_ZOOM = 13
+
+#: The sides of a tile's box, in a box's order.
 SIDES = ("west", "south", "east", "north")
 
-#: What a placeholder may name of a tile: ``{tile.<name>}``.
-TILE_NAMES = SIDES + ("size", "z", "x", "y", "tmsy")
+#: That box as a request holds it: this one text, never a side apart from the
+#: others, so that whoever asks by a box has one text to fill in.
+BOX = ",".join(f"{{tile.{side}}}" for side in SIDES)
 
-_PLACEHOLDER = rf"\{{tile\.(?:{'|'.join(TILE_NAMES)})\}}"
+#: What else of a tile a placeholder may name: ``{tile.<name>}``.
+TILE_NAMES = ("size", "z", "x", "y", "tmsy")
+
+_PLACEHOLDER = rf"\{{tile\.(?:{'|'.join(TILE_NAMES)})\}}|{re.escape(BOX)}"
 _PATH_NAME = rf"(?:[A-Za-z0-9_~-]|{_PLACEHOLDER})(?:[A-Za-z0-9._~-]|{_PLACEHOLDER})*"
 
 #: A path under the base: names of letters, digits, placeholders and ``._~-``
@@ -130,11 +139,22 @@ def parse_request(raw: object, *, where: str) -> RequestSpec:
         )
     path = _parse_path(raw["path"], f"{where}.path") if "path" in raw else ""
     query = _parse_query(raw["query"], f"{where}.query") if "query" in raw else ()
-    named = {name for text in (path, *(value for _name, value in query)) for name in PLACEHOLDER_RE.findall(text)}
-    if not (named >= set(SIDES) or (named >= {"z", "x"} and named & {"y", "tmsy"})):
+    texts = (path, *(value for _name, value in query))
+    boxes = sum(text.count(BOX) for text in texts)
+    if boxes > 1:
         raise RequestFormError(
-            f"{where} does not say which tile it asks for: its path and query must hold {{tile.west}}, "
-            "{tile.south}, {tile.east} and {tile.north}, or {tile.z}, {tile.x} and one of {tile.y} and {tile.tmsy}"
+            f"{where} holds a tile's box {boxes} times: it goes in one place, the path or one value of the query"
+        )
+    named = {name for text in texts for name in PLACEHOLDER_RE.findall(text)}
+    if not (boxes or (named >= {"z", "x"} and named & {"y", "tmsy"})):
+        raise RequestFormError(
+            f"{where} does not say which tile it asks for: its path and query must hold {BOX}, "
+            "or {tile.z}, {tile.x} and one of {tile.y} and {tile.tmsy}"
+        )
+    if named >= {"y", "tmsy"}:
+        raise RequestFormError(
+            f"{where} holds both {{tile.y}} and {{tile.tmsy}}: write the first when the service counts a tile's row "
+            "from the north, the second when it counts from the south"
         )
     return RequestSpec(path=path, query=query, returns=RETURNS, tile=_parse_tile(raw.get("tile"), f"{where}.tile"))
 
@@ -154,8 +174,8 @@ def _refuse_the_old_form(raw: dict, where: str) -> None:
         raise RequestFormError(
             f"{where} holds {', '.join(old)}: the form of a request changed, and it asks for one map tile now, "
             'not for one image of an area. Write "returns": "tiles", a tile with its size, zoom, minZoom, '
-            "maxZoom and bounds, and {tile.west}, {tile.south}, {tile.east} and {tile.north}, or {tile.z}, "
-            "{tile.x} and {tile.y}, where the area was. docs/DISCOVERY-CATALOG.md shows one"
+            f"maxZoom and bounds, and {BOX}, or "
+            "{tile.z}, {tile.x} and {tile.y}, where the area was. docs/DISCOVERY-CATALOG.md shows one"
         )
 
 
@@ -185,12 +205,20 @@ def _parse_query(raw: object, where: str) -> tuple[tuple[str, str], ...]:
 
 
 def _refuse_a_stray_brace(text: str, where: str) -> None:
-    """Refuse a brace that is part of no placeholder of a tile."""
-    if not VALUE_RE.fullmatch(text):
-        placeholders = ", ".join(f"{{tile.{name}}}" for name in TILE_NAMES)
+    """Refuse a brace that is part of no placeholder of a tile, and a side of
+    its box that stands apart from the others."""
+    if VALUE_RE.fullmatch(text):
+        return
+    others = text.replace(BOX, "")
+    if any(f"{{tile.{side}}}" in others for side in SIDES):
         raise RequestFormError(
-            f"{where} holds a brace that is no placeholder: {_shown(text)}. The placeholders are {placeholders}"
+            f"{where} must hold a tile's box as {BOX}, its four sides in this order with nothing between them "
+            f"but a comma; got {_shown(text)}"
         )
+    placeholders = ", ".join([BOX, *(f"{{tile.{name}}}" for name in TILE_NAMES)])
+    raise RequestFormError(
+        f"{where} holds a brace that is no placeholder: {_shown(text)}. The placeholders are {placeholders}"
+    )
 
 
 def _parse_tile(raw: object, where: str) -> TileSpec:
@@ -294,9 +322,11 @@ def request_digest(base_url: str, request: RequestSpec) -> str:
 
 def picture_tile(tile: TileSpec) -> Tile:
     """The one tile that stands for the whole photo as its picture: the one
-    under the middle of its bounds, two zooms coarser than nodes read it."""
+    under the middle of its bounds, at :data:`PICTURE_ZOOM` or the nearest zoom
+    the photo has."""
     west, south, east, north = tile.bounds
-    return tile_at((west + east) / 2, (south + north) / 2, max(tile.min_zoom, tile.zoom - 2))
+    zoom = min(max(PICTURE_ZOOM, tile.min_zoom), tile.max_zoom)
+    return tile_at((west + east) / 2, (south + north) / 2, zoom)
 
 
 def _decimal(metres: float) -> str:
@@ -312,7 +342,7 @@ def _shown(value: Any) -> str:
 
 
 __all__ = [
-    "MAX_LATITUDE", "MAX_QUERY", "MAX_VALUE_CHARS", "PATH_RE", "QUERY_NAME_RE", "RETURNS", "SIDES", "TILE_NAMES",
-    "TILE_SIZES", "VALUE_RE", "RequestFormError", "RequestSpec", "TileSpec", "as_dict", "parse_request",
-    "picture_tile", "request_digest", "tile_address", "whole_number",
+    "BOX", "MAX_LATITUDE", "MAX_QUERY", "MAX_VALUE_CHARS", "PATH_RE", "PICTURE_ZOOM", "QUERY_NAME_RE", "RETURNS",
+    "SIDES", "TILE_NAMES", "TILE_SIZES", "VALUE_RE", "RequestFormError", "RequestSpec", "TileSpec", "as_dict",
+    "parse_request", "picture_tile", "request_digest", "tile_address", "whole_number",
 ]

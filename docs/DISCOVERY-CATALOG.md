@@ -581,12 +581,12 @@ A placeholder is filled with a number of the tile asked for:
 
 | Placeholder | What fills it |
 |---|---|
-| `{tile.west}`, `{tile.south}`, `{tile.east}`, `{tile.north}` | The sides of the tile's box, in Web Mercator metres (EPSG:3857). |
+| `{tile.west},{tile.south},{tile.east},{tile.north}` | The sides of the tile's box, in Web Mercator metres (EPSG:3857). All four stand together, in this order, and only once in a request. |
 | `{tile.z}`, `{tile.x}`, `{tile.y}` | Its zoom, its column counted from the west and its row counted from the north. |
 | `{tile.tmsy}` | Its row counted from the south, as a TMS service counts rows. |
 | `{tile.size}` | `tile.size`. |
 
-Together they say which tile it is: all four sides, or `{tile.z}`, `{tile.x}` and one of `{tile.y}` and `{tile.tmsy}`.
+Together they say which tile it is: all four sides, or `{tile.z}`, `{tile.x}` and one of `{tile.y}` and `{tile.tmsy}`, never both.
 
 A ready tile service takes a `path` and no `query`, such as `tile/{tile.z}/{tile.y}/{tile.x}` or `{tile.z}/{tile.x}/{tile.y}.png`. A WMS, as the Netherlands' and France's services are, takes a GetMap `query`: `{ "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": "<layer>", "STYLES": "", "CRS": "EPSG:3857", "BBOX": "{tile.west},{tile.south},{tile.east},{tile.north}", "WIDTH": "{tile.size}", "HEIGHT": "{tile.size}", "FORMAT": "image/jpeg" }`.
 
