@@ -1343,7 +1343,10 @@ class TestResearcher:
         # 2026-12-21: a Simple View lights the rows a view linked to it
         # selects, so it links directly as a chart does, and a pool goes
         # between views no longer to show a selection in one (#1329 case 1).
-        "ea8f68e1cd20d45905796dd6373b7015674da9c60b04b7e588d04e13d777c95b"
+        # 2026-12-22: three or more views that share one selection are linked
+        # two by two, with no pool; a pool stays for three or more charts that
+        # filter their rows by the selection (#1329 case 4, owner).
+        "52176017789eb7fecb4de4bf6809349f23aff702ca0707caf510213149a18ecf"
     )
 
     def test_manifest_surface(self):

@@ -138,6 +138,23 @@ class TestInteractionEdgeErrors:
             "curio.builtin/vis-vega", "curio.builtin/vis-simple", "curio.builtin/autk-grammar",
         }
 
+    def test_every_two_of_three_views_link_directly_and_close_no_cycle(self):
+        # How three views share one selection (#1329 case 4): the three edges
+        # make a ring, which would be a cycle on data edges, and is none here.
+        types = {
+            "rows": "curio.builtin/data-loading@1",
+            "bars": "curio.builtin/vis-vega@1",
+            "map": "curio.builtin/autk-grammar@1",
+            "table": "curio.builtin/vis-simple@1",
+        }
+        feeds = [{"from": "rows", "to": view} for view in ("bars", "map", "table")]
+        ring = [("bars", "map"), ("map", "table"), ("table", "bars")]
+        linked = {"edges": feeds + [{"from": src, "to": dst, "kind": "interaction"} for src, dst in ring]}
+        assert pt.interaction_edge_errors(linked, types.get, ROSTER) == []
+        assert pt.find_data_cycle(pt.net_data_edges([], linked, set(), set())) is None
+        fed = {"edges": feeds + [{"from": src, "to": dst} for src, dst in ring]}
+        assert pt.find_data_cycle(pt.net_data_edges([], fed, set(), set())) is not None
+
     def test_two_visualizations_that_highlight_nothing_are_refused(self):
         # No category a package declares is such a visualization; a manifest
         # the schema refuses could still name one, and the roster reads it.
