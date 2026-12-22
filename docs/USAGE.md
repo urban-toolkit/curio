@@ -2041,9 +2041,7 @@ default, and the drawing tools of a Map Editor node that edits it;
 `invalidValueColor` colors the features whose value the map cannot color,
 `#ffffff` by default. Each map has its own. `"showUi": false` hides the map's
 menu of layers and its legend, and an object sets each apart:
-`{"legend": false}` hides the legend alone, and `{"selection": true}` shows
-the editor of the map's regions (see
-[Regions, trips and buildings](#regions-trips-and-buildings)).
+`{"legend": false}` hides the legend alone.
 
 ```json
 {"map": {"style": "light", "highlightColor": "#ff7f0e", "showUi": false, "layerRefs": [{"dataRef": "input_0"}]}}
@@ -2064,40 +2062,32 @@ layers, where they can be hidden.
 
 ### Regions, trips and buildings
 
-A map's `regions` are named areas drawn over it, each with a `name`, a `color`
-and a `ring` of `[longitude, latitude]` points in degrees, the last equal to
-the first. Its `flows` are arrows from one region to another, each with a
-`name`, a `color`, the regions it leaves and enters, `from` and `to`, and the
-points its arrow runs between, `a` and `b`. No two of them share a name. With
-`"showUi": {"selection": true}` you move, add and delete them on the map. The
-next time it is drawn, the map shows those its document writes, so write there
-a change you want to keep.
+A map's `regions` are named areas drawn on the map, each with a `name` no
+other region has, a `color` and a `ring` of `[longitude, latitude]` points in
+degrees, the last equal to the first.
 
-`flowData` draws the trips of a table that the regions and flows match, as
-points at their origins and destinations, in two layers of their own,
-`flow-origins` and `flow-destinations`. The table is one the document loads or
-one of the node's input, such as a DataFrame a Python node returns, which
-needs no geometry; trips from a table a compute pass writes do not run.
-`origin` and `destination` name the columns of each trip's `[longitude,
-latitude]`, in degrees. A trip matches a flow when it starts in the flow's
-`from` region and ends in its `to` region, and on a map of regions and no
-flows, when either end lies in a region. The map draws the first `limit`
-matches, 2500 by default, and follows your edits of the regions. A trip
-summary's charts (`tripSummary`) do not run.
+`flowData` draws the trips of a table that start or end in a region, as points
+at their origins and destinations, in two layers of their own, `flow-origins`
+and `flow-destinations`. The table is one the document loads or one of the
+node's input, such as a DataFrame a Python node returns, which needs no
+geometry; trips from a table a compute pass writes do not run. `origin` and
+`destination` name the columns of each trip's `[longitude, latitude]`, in
+degrees. The map draws the first `limit` of those trips, 2500 by default.
+
+The arrows between regions (`flows`), the map's own editor of regions
+(`"showUi": {"selection": true}`) and a trip summary's charts (`tripSummary`)
+do not run.
 
 ```json
 {
   "data": [{"type": "csv", "outputTableName": "trips", "csvFileUrl": "data/trips.csv"}],
   "map": {
-    "showUi": {"selection": true},
     "regions": [
       {"name": "West", "color": "#126a82",
        "ring": [[-87.64, 41.875], [-87.63, 41.875], [-87.63, 41.885], [-87.64, 41.885], [-87.64, 41.875]]},
       {"name": "East", "color": "#ad501f",
        "ring": [[-87.62, 41.875], [-87.61, 41.875], [-87.61, 41.885], [-87.62, 41.885], [-87.62, 41.875]]}
     ],
-    "flows": [{"name": "West to east", "color": "#6d28d9", "from": "West", "to": "East",
-               "a": [-87.632, 41.88], "b": [-87.618, 41.88]}],
     "flowData": {"dataRef": "trips", "origin": ["ox", "oy"], "destination": ["dx", "dy"]},
     "layerRefs": [{"dataRef": "input_0"}]
   }
