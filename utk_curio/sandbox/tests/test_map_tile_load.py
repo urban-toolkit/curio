@@ -2,11 +2,11 @@
 that makes them fails, and when their folders are full (``app/map_tiles.py``).
 
 - Requests for one block share its read, and openings of one source its build.
-- What cannot be read is not read at each ask. A damaged block of a raster, or
-  one past the memory of a read, is not read again. One of a collection, one
-  that timed out twice, one whose read died, and levels that could not be made
-  are not for ten minutes. A full disk, or levels that went as they were read,
-  says nothing of a raster.
+- What cannot be read is not read at each ask. A damaged block of a GeoTIFF, or
+  one past the memory of a read, is not read again. One of a collection or of a
+  raster that reads other files, one that timed out twice, one whose read died,
+  and levels that could not be made are not for ten minutes. A full disk, or
+  levels that went as they were read, says nothing of a raster.
 - A file that did not open, for a tile, for levels or for a node's code, is read
   once it opens. Its cells are never taken for cells with no data.
 - No visitor and no busy address keeps another's map waiting, nor map tiles
@@ -233,6 +233,24 @@ def test_a_file_that_could_not_be_drawn_reads_in_a_nodes_code_once_it_opens(here
         assert here.tile(key, ZOOM, *CORNER)[0] == 422
 
     assert _in_a_nodes_code(here, files[0]).max() == RED[0]
+
+
+def test_a_layer_is_drawn_once_the_file_it_reads_opens_again(here, gdal_remembers, monkeypatch):
+    """GDAL opens that file for the layer, which is as it was all along. A
+    block no one asked for before is drawn at once, and the one that was
+    refused after ten minutes."""
+    cells = _write(here.folder / "cells.tif", _flat(90))
+    key = here.ready(here.stored(_layer(here.folder / "layer.vrt", cells)))["key"]
+    refused = _refused(422, "failed", (
+        "some of the cells of its file cannot be read; the file may be damaged or cut short"))
+    with _unreadable(cells):
+        assert here.tile(key, ZOOM, *CORNER) == refused
+
+    assert _near(here.color(key, ZOOM - 1), (90, 90, 90))
+    _later(monkeypatch, 590)
+    assert here.tile(key, ZOOM, *CORNER) == refused
+    _later(monkeypatch, 601)
+    assert _near(here.color(key), (90, 90, 90))
 
 
 def test_a_block_there_is_no_room_to_draw_is_not_held_against_its_raster(here, monkeypatch):
