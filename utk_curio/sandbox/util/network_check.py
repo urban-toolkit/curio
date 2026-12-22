@@ -241,13 +241,18 @@ class Network:
 
 
 def problems(network: Network, tolerance: float) -> dict:
-    """``{"problems", "openEnds", "lines", "groups"}``: the problems of
-    *network* at *tolerance* metres, in the order they are numbered; how many
-    ends are near no line but the one they come from, those at the edge of its
-    bounds left out; how many lines the problems name, but for the line a part
-    is nearest to; and the group each line is in, by number, as the parts are
-    told. A problem names its lines by their place: ``line``, ``to`` and
+    """``{"problems", "openEnds", "lines"}``: the problems of *network* at
+    *tolerance* metres, in the order they are numbered; how many ends are near
+    no line but the one they come from, those at the edge of its bounds left
+    out; and how many lines the problems name, but for the line a part is
+    nearest to. A problem names its lines by their place: ``line``, ``to`` and
     ``lines``. Raises :class:`TooDense`."""
+    return problems_and_groups(network, tolerance)[0]
+
+
+def problems_and_groups(network: Network, tolerance: float) -> tuple:
+    """``(found, groups)``: what :func:`problems` answers, and the group each
+    line is in, by number, as the parts are told."""
     import shapely
 
     tree = network.tree
@@ -279,8 +284,8 @@ def problems(network: Network, tolerance: float) -> dict:
     places = network.on_the_globe([problem.pop("xy") for problem in found])
     for problem, (lon, lat) in zip(found, places.tolist()):
         problem["at"] = [round(lon, 6), round(lat, 6)]
-    return {"problems": found, "openEnds": open_ends, "lines": len(named),
-            "groups": [groups.of(line) for line in range(len(network))]}
+    return {"problems": found, "openEnds": open_ends, "lines": len(named)}, [
+        groups.of(line) for line in range(len(network))]
 
 
 # ── one line drawn twice ─────────────────────────────────────────────────────

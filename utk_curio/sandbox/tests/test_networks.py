@@ -99,8 +99,24 @@ def _unsound():
 
 @pytest.mark.parametrize("crs", SYSTEMS)
 def test_a_sound_network_has_no_problem(crs):
-    """And is one part, told by its first line."""
-    assert _found(_sound(), crs) == {"problems": [], "openEnds": 0, "lines": 0, "groups": [0] * 7}
+    assert _found(_sound(), crs) == {"problems": [], "openEnds": 0, "lines": 0}
+
+
+@pytest.mark.parametrize("crs", SYSTEMS)
+def test_each_line_is_told_the_group_it_is_in(crs):
+    """By the group's first line. A sound network is one group, and a line
+    far from it another."""
+    import geopandas as gpd
+
+    from utk_curio.sandbox.util import network_check
+
+    shapes = gpd.GeoSeries([*_sound(), _line((0, 500), (40, 500))], crs=UTM).to_crs(crs)
+    network = network_check.Network(shapes.to_numpy(), shapes.crs)
+    found, groups = network_check.problems_and_groups(network, 3)
+
+    assert groups == [0] * 7 + [7]
+    assert found == network_check.problems(network, 3)
+    assert [(problem["kind"], problem["line"]) for problem in found["problems"]] == [("part", 7)]
 
 
 @pytest.mark.parametrize("crs", SYSTEMS)
