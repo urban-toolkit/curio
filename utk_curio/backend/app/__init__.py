@@ -60,6 +60,7 @@ CORS_HEADERS = {
         "X-Curio-Total-Rows",
         "X-Curio-Encoded-Object-Columns",
         "X-Curio-Frame-Metadata",
+        "X-Curio-Crs",
         "X-Curio-Index-Columns",
         "X-Curio-Resettable-Index-Columns",
         "X-Curio-Raster",

@@ -1,5 +1,4 @@
 import contextlib
-import re
 from pathlib import PurePosixPath
 
 from flask import request, abort, jsonify, g, Response, current_app
@@ -827,24 +826,22 @@ def get_starters():
     return jsonify(starters)
 
 
-#: How a layer's coordinate system is named to ``/api/coordinate-systems/``:
-#: its EPSG code, and nothing else PROJ would build a system from.
-EPSG_CODE = re.compile(r"EPSG:[0-9]{1,6}")
-
-
 @bp.route("/api/coordinate-systems/<code>", methods=["GET"])
 @require_auth
 def read_coordinate_system(code):
-    """What the page places a layer in the EPSG system *code* on the map by
+    """What the page places a layer in the coordinate system *code*, any
+    authority's (``EPSG:3435``, ``ESRI:102003``), on the map by
     (``geo_open.authority_crs_on_the_map``): the system's definition, and
     places all over the area it is for, as PROJ puts them on the map. The Map
     Editor's tools ask for a code the page's own list of systems lacks, such
     as a State Plane one, once, and keep the answer. 400 for text that is no
-    code, 404 for a code no layer of the map can be in."""
+    code as the page reads one (``input_layers.system_code``), 404 for a code
+    no layer of the map can be in."""
     from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util.input_layers import system_code
 
-    if not EPSG_CODE.fullmatch(code):
-        return jsonify({"error": "Name a coordinate system by its EPSG code, as EPSG:3435."}), 400
+    if system_code(code) != code:
+        return jsonify({"error": "Name a coordinate system by its authority's code, as EPSG:3435 or ESRI:102003."}), 400
     system = geo_open.authority_crs_on_the_map(code)
     if system is None:
         return jsonify({"error": f"{code} names no coordinate system that Curio can place on the map."}), 404

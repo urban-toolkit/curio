@@ -104,6 +104,7 @@ ARROW_RESPONSE_HEADERS = (
     "X-Curio-Total-Rows",
     "X-Curio-Encoded-Object-Columns",
     "X-Curio-Frame-Metadata",
+    "X-Curio-Crs",
     "X-Curio-Index-Columns",
     "X-Curio-Resettable-Index-Columns",
 )
@@ -628,7 +629,7 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
     """
     import traceback as _tb
     try:
-        parquet_file, kind, frame_metadata, encoded_object_columns = (
+        parquet_file, kind, frame_metadata, encoded_object_columns, crs = (
             open_tabular_arrow_from_duckdb(
                 art_id, session_id=session_id, allow_geometry=allow_geometry
             )
@@ -684,6 +685,10 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
             headers['X-Curio-Schema'] = _json_header('X-Curio-Schema', schema)
         if kind == 'geodataframe' and frame_metadata:
             headers['X-Curio-Frame-Metadata'] = _json_header('X-Curio-Frame-Metadata', frame_metadata)
+        if kind == 'geodataframe' and crs:
+            # The name its coordinate system was stored with (codec.crs_name):
+            # the definition in the file can hold another code, or none.
+            headers['X-Curio-Crs'] = _json_header('X-Curio-Crs', crs)
         if encoded_object_columns:
             # A JSON list of the names of the columns in the file: a name can
             # hold a comma, and a label that is not text was named by itself

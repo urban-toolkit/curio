@@ -240,8 +240,8 @@ def _listing(monkeypatch, header: str, length: int) -> list[str]:
         opened = api.open_tabular_arrow_from_duckdb
 
         def with_encoded(*args, **kwargs):
-            parquet_file, kind, metadata, _encoded = opened(*args, **kwargs)
-            return parquet_file, kind, metadata, listed
+            parquet_file, kind, metadata, _encoded, crs = opened(*args, **kwargs)
+            return parquet_file, kind, metadata, listed, crs
 
         monkeypatch.setattr(api, "open_tabular_arrow_from_duckdb", with_encoded)
     else:

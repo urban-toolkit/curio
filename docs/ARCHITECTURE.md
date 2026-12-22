@@ -843,22 +843,24 @@ whose code is its only state: one call of `curio_edit_features`
   Jest runs them on `networkTools.cases.json`, and pytest runs its splits
   through the step. The map draws, as tool layers too, the line to split, the
   corner under the pointer, the box, and the lines a pick would take.
-- The tools place a layer in any EPSG system where the map draws it
-  (`layerCoordinates.ts`): longitude and latitude by the Mercator formula,
-  EPSG:3395, which a map draws in, as it is, and every other code through proj4.
-  Where the map's document sets another system (its workspace's
-  `coordinateFormat`, which goes to `registerEditMap` with the map), a layer in
-  that system stays as it is, and every other goes on to it from EPSG:3395. A
-  code proj4 does not know, such as a State Plane one, is asked of the server
-  once for the page (`GET /api/coordinate-systems/<code>`), and the tools wait at
-  most 15 seconds for the answer: the system's definition, and places all over the
-  area it is for as PROJ puts them in EPSG:3395. Where proj4 puts one of them more
-  than 10 cm away, or the server does not know the code, the layer's or the map's,
-  or gives no answer, the tools are off and the workbench says why. A shape drawn
-  is written in the layer's own system, which its edit names, and every corner a
-  tool does not move keeps the numbers the layer holds, since two lines meet only
-  at a point both hold. `layerCoordinates.cases.json` is the server's answer for
-  EPSG:3435: Jest places a layer by it, and pytest compares the route's with it.
+- The tools place a layer in any system with a code, EPSG's or another
+  authority's (`ESRI:102003`), where the map draws it (`layerCoordinates.ts`):
+  longitude and latitude by the Mercator formula, EPSG:3395, which a map draws
+  in, as it is, and every other code through proj4. Where the map's document sets
+  another system (its workspace's `coordinateFormat`, which goes to
+  `registerEditMap` with the map), a layer in that system stays as it is, and
+  every other goes on to it from EPSG:3395. A code proj4 does not know, such as a
+  State Plane one, is asked of the server once for the page
+  (`GET /api/coordinate-systems/<code>`), and the tools wait at most 15 seconds
+  for the answer: the system's definition, and places all over the area it is for
+  as PROJ puts them in EPSG:3395. Where proj4 puts one of them more than 10 cm
+  away, or the system, the layer's or the map's, has no code or one the server
+  does not know, or the server gives no answer, the tools are off and the
+  workbench says why. A shape drawn is written in the layer's own system, which
+  its edit names, and every corner a tool does not move keeps the numbers the
+  layer holds, since two lines meet only at a point both hold.
+  `layerCoordinates.cases.json` is the server's answer for EPSG:3435: Jest places
+  a layer by it, and pytest compares the route's with it.
 - Fed by several nodes, the code hands the step every circle (`by_input=True`),
   and the step names each unnamed layer after its circle, `input_<k>`, as the
   map does.
@@ -879,15 +881,19 @@ whose code is its only state: one call of `curio_edit_features`
   `set` or an `add_column` writes into a table is read as its column holds it
   (`_time_cell`), so the column keeps its type; a text that reads as none is
   written as it is, and a duration is cut to a whole count of its column's unit,
-  which the run prints. The row of an added feature gets a label of the kind the
-  table's rows have (`_with_added_labels`), since a geo table whose labels mix
-  kinds stops the node at its save: the feature's value for a level that has a
-  name, which the page shows as a column, or, without one, the next whole number,
-  or the feature's id as text among texts. A whole number another row has, as the
-  rest of a split line brings, gives way to the next, which the run prints.
-  Among dates, or in several levels, a row given no label has none. An Autark
-  compute node's layers reach it as GeoDataFrames that keep `layerName` and
-  `layerType` in their `metadata`, in process and in the isolated child alike
+  which the run prints. A level of a table's row labels that has a name, as
+  `street` after `dissolve(by="street")`, which the page shows as a column, is one
+  to every edit and as the id column (`_with_levels`), and the step puts it back as
+  the labels at its end, with its name, order and type (`_with_added_labels`). A
+  geo table whose labels mix kinds stops the node at its save, so a value of
+  another kind leaves a row's label as it was, which the run prints, and the row of
+  an added feature is labelled as the others are: by the feature's value for that
+  level or, without one, by the next whole number, or the feature's id as text
+  among texts. A whole number another row has, as the rest of a split line brings,
+  gives way to the next, which the run prints. Among dates, or in several levels,
+  a row given no label has none. An Autark compute node's layers reach it as
+  GeoDataFrames that keep `layerName` and `layerType` in their `metadata`, in
+  process and in the isolated child alike
   ([`util/stored_inputs.py`](../utk_curio/sandbox/util/stored_inputs.py)): one
   layer is one such frame, which it edits and hands on as a table.
 - `utk_curio/sandbox/util/feature_edits_code.py` is the node's reader ported to
@@ -1282,7 +1288,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
 | kind | Storage | Notes |
 |---|---|---|
 | `dataframe` | `value_str` (its Parquet file) | Serialized with `pyarrow`; efficient columnar format |
-| `geodataframe` | `value_str` (its GeoParquet file) | CRS and *every* geometry column preserved, not only the active one; the frame's own `.metadata`, never a column of that name, kept in `value_json`, its numpy numbers as JSON numbers. A GeoDataFrame with no active geometry column is stored as `dataframe`; GeoParquet cannot represent one |
+| `geodataframe` | `value_str` (its GeoParquet file) | CRS and *every* geometry column preserved, not only the active one; the frame's own `.metadata`, never a column of that name, kept in `value_json`, its numpy numbers as JSON numbers, and beside it the name of its coordinate system (`codec.crs_name`, see [Coordinate systems](#referencing-upstream-data-in-autark-nodes)). A GeoDataFrame with no active geometry column is stored as `dataframe`; GeoParquet cannot represent one |
 | `bool` | `value_int` | `1` = True, `0` = False |
 | `int` | `value_int` | |
 | `float` | `value_float` | |
@@ -1445,6 +1451,8 @@ A layer chip on such an input writes the same name, whatever layer it names: one
 A source loads as the autk-db layer type its frame carries: a layer record's `type`, the envelope's `layerType`, or a geodataframe's `metadata.layerType` (`gdf.metadata`, kept in the artifact's `value_json`, sent as `X-Curio-Frame-Metadata` on the Arrow path and as `data.metadata` on the JSON path). A Discovery OpenStreetMap download's loader sets it. A `buildings` source's features get a `height` (and `min_height`) where autk-map, which reads the first height key a feature has, would read the height the feature holds wrong, and where a feature with a height has no `height` key, so a compute that reads `properties.height` reads the height the map draws (`withReadableHeights`, `utils/buildingHeight.ts`): a `height` of null beside `building:levels`, or `building:levels` alone (3.4 m a level). A feature with no height, none of `height`, `building:height`, `levels` and `building:levels` holding a number above its base, keeps none: both loaders hand a building part on with the tags OpenStreetMap gives it, and every node after them reads no height for it, a Python node a NaN. Those tags reach the loaders as autk-db keeps them, as text, and both loaders hand an OpenStreetMap table's numeric tags on as numbers, through one function the sandbox's code embeds (`withOsmNumbers` in `autkDataCompile.ts`, after `withOsmIds`; a compute step reads a table back from its database the same way): the lengths (`height`, `min_height`, `building:height`, `roof:height`, `width`, `maxheight` and the others) in metres, a unit OpenStreetMap writes converted (`m` and its spellings, `km`, `mi`, `nmi`, `ft`, feet and inches, rounded to the centimetre when not metres), the speeds (`maxspeed` and the others) in km/h, a speed with no unit read as km/h, OpenStreetMap's default, and `mph` and `knots` converted and rounded the same way, the counts (`building:levels`, `levels`, `lanes`, `layer` and the others) from a plain number alone, and null for any other value (`7-7`, `4.0;11.6`, `none`), which for a height then counts as no height. A plain number is the expression language's (`NUMBER_TEXT` in `applyEdits.ts`), kept as written, so a Map Editor's rules and expressions read these tags as numbers. The keys and the rule are the Discovery Catalog's: its OpenStreetMap download reads the same tags the same way (`with_numbers` in `sandbox/reads/osm_values.py`, the Python twin), and both twins run the cases in `autkOsmNumbers.cases.json`. Every other feature is passed as it came, and the table keeps one feature per row. The buildings a node's own `data` loads get the same heights before its maps and passes read them, from either loader.
 
 **Heights where they are used.** A node takes a building with no height to be `DEFAULT_BUILDING_HEIGHT` (6 m) tall above its base where it uses a number (`withDefaultHeight`, from `deriveBuildingHeight`), so maps and passes draw and compute with every building and the data stays as it came. A map node writes it into the tables it hands its grammar (`heightsAtUse` in `utils/autkInput.ts`, by `heightUses`): each buildings table a map layer draws or a compute pass reads (a GPGPU pass's table and `fromFeature` tables, a render pass's viewpoints and layers, a windows or clusters pass's table), so autk-map extrudes and colors such a part at 6 m and a pass that reads every building's `properties.height` with `required: true` leaves none out. A table a map layer draws with `buildingsZeroHeight` is handed with no key of a building's top that holds no number instead (`withoutEmptyBuildingHeights`, `withoutEmptyHeights` on the building and on each of its `parts`), since autk-map raises at its random 3 to 7 floors only a part that holds none of `height`, `building:height`, `levels` and `building:levels`; a pass over that table reads no height for such a part. A table only a plot reads, or none of the document's views, keeps the heights it holds, so a plot shows the data. A table is a buildings table when its source is typed `buildings` or a map layer (`layerType`) or a render pass's layer (`type`) draws it as one. A compute step's passes read each buildings layer it holds the same way (`applyComputeBlocks`), and the step hands its layers on as it holds them: a layer no pass wrote is handed on as it came, and one a pass wrote over a buildings layer, which keeps that layer's features in their order, gets back each building's own height (`withHeightsAsHeld`). A step that runs on a database of its own (`computeOnADatabase` in `adapters/node/autkComputeDatabase.ts`: a pass with `writeBack`, or sources after compute) loads each buildings layer so too, each part it gives the default marked in its database with that default and the height the part held (`HELD_HEIGHT`), and takes the default back off every marked part it hands on that still holds it: in a table a pass wrote over the layer, and in one a source after compute changed, since autk-db keeps a row's properties through a join (`json_merge_patch`) and an update gives the rows it matches the properties it was given. A part a source gave a height of its own, such as a SQL query saved under the table's name, keeps it. No mark leaves the step. The map's framing reads the heights autk-map drew (`drawnExtent`), and a Map Editor's `scale` and `offset` leave a building with no height as it is, as they leave every value that is no number. Rasterization's Rasterize Buildings gives a building with no number in its height column the height a map draws it at (`drawn_heights` in [`scout_rasters/node_outputs.py`](../packages/curio.rasterization@1/sources/scout_rasters/node_outputs.py)).
+
+**Coordinate systems.** A table is loaded with the `coordinateFormat` its coordinates are in, which autk-db takes as its `sourceCrs`: the code the `crs` of its FeatureCollection names, always as `AUTHORITY:CODE` (`EPSG:26916`, `ESRI:102003`; `systemCode` in `autkDataCompile.ts`, whose twin in the sandbox is `input_layers.system_code`, both run on `geoCrs.cases.json`). A geo table's system is named once, as the table is stored (`codec.crs_name`): by the EPSG code PROJ finds for it, else by another authority's, else, for a projected system PROJ finds no code for, by what it calls itself. A system with heights goes by its horizontal part. PROJ finds no code for one with a shift to another datum (`+towgs84`); a shift of zeros, which moves nothing, is left out before PROJ is asked. The last hundred names found are kept, each by its system's definition, as PROJ can search its database for seconds for one. Both paths send that name: `X-Curio-Crs` on the Arrow path, and the FeatureCollection's `crs` on the JSON path (`codec.geojson_crs`), where `projected` marks a name with no code. The FeatureCollection a JavaScript node gets carries it too, but for EPSG:4326, which one with no `crs` is in. A document that places such a table, on a map, in a map's passes or in its `data`, refuses it in words that name the layer and its system (`layerSystem`), and so does a compute step that runs on a database of its own. A table with no name is read by its numbers: EPSG:3395 when one of its first five shapes that have a coordinate lies outside longitude and latitude, else EPSG:4326. An output stored before its name was kept goes by the code its file's definition holds, else by its numbers.
 
 A `DataFrame` becomes a FeatureCollection from its one geometry column; with none or several, it is refused with a reason, as is an input type the node cannot read, and the tables the document expected from it count as zero rows from upstream (`no-input-rows`, with the reason). A feature without a geometry keeps its row: autk-db refuses a row with no geometry, so it gets an empty one (a GeometryCollection with none in it), which a map draws as nothing and a plot still counts. `loadableFeatures` (`autkDataCompile.ts`) is that rule for every table Curio hands autk-db: a node's inputs, and a data section's GeoJSON sources in the sandbox and in the browser. autk-db reads a layer's kind off its first row, so a first row with no geometry trades places with the first that has one, and it stores the rows whose geometry is empty before the others. A plot reads the table as handed, so its selections go through the table's load order (`loadableSource`). A map draws a layer as autk-db exports it, which can leave rows out and keep the others in an order of its own, and autk-map draws one component for each feature with something to draw, which names its feature (`featureIndex`): each feature Curio hands autk-db for a map carries its input row (`INPUT_ROW`), read back from the export once a draw, the first time a pick or a highlight on that layer needs it (`drawnRows`), so a position always names the input's row. A map pick names the layer that picks when it is made (`pickingTableOf`): autk-map has one, the last a document marks `isPick` or one picked in its layer menu.
 
@@ -3923,7 +3931,7 @@ Every error no route answers in words of its own ends at `create_app`'s last han
 | `/file/<path>` | GET | Serve a file relative to `CURIO_LAUNCH_CWD` so browser-side nodes can fetch binary assets (PBF, GeoTIFF) by the same relative path Python nodes use. `vendor/duckdb-extensions/` and `docs/examples/data/` come from the folders Curio ships ([Where the shipped folders are](#where-the-shipped-folders-are)), and under isolation (`CURIO_ISOLATION=fork`), where a node runs in its account's own work folder, they are all it serves. Otherwise, unauthenticated, it answers 403 for a path that leaves the launch folder as written and 404 for a hidden name, before it reads any folder on the path, and then refuses by their real paths a hidden name where a link leads and Curio's own folders and files, whatever their names (`common/own_folders.py`): the instance folder, the `.curio` state folder (`CURIO_STATE_DIR`), the shared data directory with the `exec-scratch` and `exec-overlays` folders beside it, the monitor's folder (`--monitor-dir`), the LLM endpoint file (`--llm-endpoint-file`), the dataset hub, the Discovery Catalog's and the packages' folders, the folders of `--model-weights-dir` and `--bucket-mounts-dir`, and the SQLite database. It sends the file at the real path its checks found, and answers 404 for a path that ends with `/` |
 | `/starters` | GET | Per-template starter source bodies from every installed package |
 | `/api/analyzeNotebook` | POST | `{cells}`, a notebook's code cells: each cell's analysis and the Vega-Lite spec the sandbox made of each Altair chart cell, under the caller's sign-in ([Importing a notebook](#importing-a-notebook)) |
-| `/api/coordinate-systems/<code>` | GET | What the page places a layer in the EPSG system `code`, as `EPSG:3435`, on the map by, for the Map Editor's tools ([Editing features](#editing-features)): `definition`, the system in PROJJSON, and `places`, 7 by 7 over the area it is for, each its x and y in the system and where PROJ puts it on the map (EPSG:3395). It needs a sign-in; 400 for text that is no EPSG code, 404 for a code no layer of the map can be in |
+| `/api/coordinate-systems/<code>` | GET | What the page places a layer in the system `code`, as `EPSG:3435` or `ESRI:102003`, on the map by, for the Map Editor's tools ([Editing features](#editing-features)): `definition`, the system in PROJJSON, and `places`, 7 by 7 over the area it is for, each its x and y in the system and where PROJ puts it on the map (EPSG:3395). It needs a sign-in; 400 for text that is no authority's code, 404 for a code no layer of the map can be in |
 
 File ingestion is **not** here - it lives in the datasets blueprint as `POST /api/datasets/import`.
 

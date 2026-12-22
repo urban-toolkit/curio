@@ -1,8 +1,8 @@
-"""``GET /api/coordinate-systems/<code>``: what the page places a layer in an
-EPSG system on the map by, for the Map Editor's tools, when its own list of
-systems lacks the code (``geo_open.authority_crs_on_the_map``): the system's
-definition, and places all over the area it is for, as PROJ puts them on the
-map.
+"""``GET /api/coordinate-systems/<code>``: what the page places a layer in a
+system on the map by, for the Map Editor's tools, when its own list of
+systems lacks the code, EPSG's or another authority's
+(``geo_open.authority_crs_on_the_map``): the system's definition, and places
+all over the area it is for, as PROJ puts them on the map.
 
 The tools' own tests (Jest, ``layerCoordinates.ts``) work by the answer
 ``layerCoordinates.cases.json`` holds, which the route's is compared with
@@ -61,6 +61,22 @@ def test_a_code_answers_with_its_definition_and_places_on_the_map(ask, monkeypat
     assert [pytest.approx(place, abs=1e-3) for place in held["places"]] == system["places"]
 
 
+def test_a_code_of_another_authority_answers_as_epsgs_does(ask):
+    """The contiguous states' Albers, which EPSG has no code for, and
+    Chicago's State Plane system by ESRI's code, which PROJ puts where it
+    puts EPSG's."""
+    status, system = ask("ESRI:102003")
+    assert status == 200, system
+    assert CRS.from_json_dict(system["definition"]) == CRS.from_authority("ESRI", 102003)
+    assert len(system["places"]) == 49
+
+    status, system = ask("ESRI:102671")
+    assert status == 200, system
+    _, by_epsg = ask("EPSG:3435")
+    assert system["definition"]["name"] == "NAD_1983_StatePlane_Illinois_East_FIPS_1201_Feet"
+    assert [pytest.approx(place, abs=1e-3) for place in by_epsg["places"]] == system["places"]
+
+
 def test_the_places_are_all_over_the_systems_area_across_the_180th_meridian_too(ask):
     """New Zealand's longitude and latitude (EPSG:4167), whose area goes from
     160.6 east to 171.2 west, and from 55.9 to 25.9 south."""
@@ -75,8 +91,11 @@ def test_the_places_are_all_over_the_systems_area_across_the_180th_meridian_too(
 
 @pytest.mark.parametrize(
     "code",
-    ["EPSG:999999", "EPSG:5703", "EPSG:4978", "EPSG:4979"],
-    ids=["no_such_code", "heights_alone", "from_the_centre_of_the_earth", "with_heights"],
+    ["EPSG:999999", "EPSG:34a5", "EPSG:1234567", "ESRI:999999", "NOBODY:3435", "EPSG:5703", "EPSG:4978", "EPSG:4979"],
+    ids=[
+        "no_such_code", "no_number", "a_long_number", "no_such_code_of_esris", "no_such_authority",
+        "heights_alone", "from_the_centre_of_the_earth", "with_heights",
+    ],
 )
 def test_a_code_no_layer_of_the_map_can_be_in_is_not_found(ask, code):
     status, answer = ask(code)
@@ -88,8 +107,8 @@ def test_a_code_no_layer_of_the_map_can_be_in_is_not_found(ask, code):
 @pytest.mark.parametrize(
     "text",
     [
-        "3435", "EPSG:", "EPSG:34a5", "EPSG:3435 ", "EPSG:3435\n", "EPSG:4326+5703", "EPSG:1234567", "ESRI:102671",
-        "urn:ogc:def:crs:EPSG::3435", "+proj=utm +zone=16 +datum=NAD83", 'GEOGCS["WGS 84"]',
+        "3435", "EPSG:", "EPSG:3435 ", "EPSG:3435\n", "epsg:3435", "EPSG:4326+5703", "ESRI:102003'", "OGC:CRS84",
+        "urn:ogc:def:crs:EPSG::3435", "+proj=utm +zone=16 +datum=NAD83", 'GEOGCS["WGS 84"]', "NAD83 UTM zone 16N",
     ],
 )
 def test_text_that_is_no_code_is_refused_and_builds_nothing(ask, monkeypatch, text):
@@ -103,7 +122,21 @@ def test_text_that_is_no_code_is_refused_and_builds_nothing(ask, monkeypatch, te
     status, answer = ask(text)
 
     assert (status, built) == (400, [])
-    assert answer == {"error": "Name a coordinate system by its EPSG code, as EPSG:3435."}
+    assert answer == {"error": "Name a coordinate system by its authority's code, as EPSG:3435 or ESRI:102003."}
+
+
+def test_text_with_a_slash_is_another_address_and_builds_nothing(ask, monkeypatch):
+    """A slash ends the code in the address, escaped or not, and no route
+    answers the address it makes: a system's own name, as PROJ writes it,
+    holds one."""
+    from utk_curio.sandbox.reads import geo_open
+
+    built = []
+    monkeypatch.setattr(geo_open, "authority_crs_on_the_map", built.append)
+
+    status, _ = ask("NAD83 / UTM zone 16N")
+
+    assert (status, built) == (404, [])
 
 
 def test_only_a_signed_in_person_is_answered(client):  # noqa: F811
