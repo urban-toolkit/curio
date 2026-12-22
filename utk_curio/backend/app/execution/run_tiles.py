@@ -44,7 +44,7 @@ from utk_curio.backend.app.execution import tile_calls, tile_words
 from utk_curio.backend.app.execution.tile_asks import Asked, Refused, tiles_for
 from utk_curio.backend.app.execution.tile_calls import Call, Dataset
 from utk_curio.backend.app.execution.tile_words import Count, Photo
-from utk_curio.common.tile_grid import Tile
+from utk_curio.common.tile_grid import Tile, tile_of_id
 from utk_curio.sandbox.util.collections import TILES_EXT
 
 log = logging.getLogger(__name__)
@@ -114,7 +114,7 @@ def bring(
     How many tiles are here is told as a download on first use tells its bytes,
     so this is called in the same block (``left_out_files.downloading``)."""
     calls = tile_calls.calls_in(code)
-    if not calls:
+    if not calls or stopped():
         return Brought()
     photos = photos or photos_for(None, None, None)
     try:
@@ -129,6 +129,15 @@ def bring(
         return Brought(refused=refused)
     except _Stopped:
         return Brought()
+
+
+def mark_used(tiles: Mapping[str, dict] | None) -> None:
+    """Mark the *tiles* a run's request holds (:attr:`Brought.tiles`) as used
+    now, for a run that waited for its place since they came: the store takes
+    out what nobody used for a while when it is full (``tile_store.sweep``)."""
+    for photo in (tiles or {}).values():
+        here = {tile_of_id(name) for asked in photo["calls"].values() for name, ext in asked if ext}
+        tile_store.held(photo["store"], here)
 
 
 class _Stopped(Exception):
@@ -467,5 +476,6 @@ class _Download:
 
 
 __all__ = [
-    "Brought", "FIRST_ROW_MAX_BYTES", "InCatalog", "Photos", "bring", "photos_for", "read_first_row", "stored_on",
+    "Brought", "FIRST_ROW_MAX_BYTES", "InCatalog", "Photos", "bring", "mark_used", "photos_for", "read_first_row",
+    "stored_on",
 ]

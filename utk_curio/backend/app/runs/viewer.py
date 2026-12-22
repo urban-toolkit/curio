@@ -72,7 +72,9 @@ overall (``common/address_limiter.py``) of the runs of values a visitor tries
 (opening the page costs nothing, nor does the one start that goes on from the
 steps a run left to its page), a few live runs per dashboard, and at most half
 the sandbox's isolated pool running a viewer's node at once, so viewers never
-take every slot from signed-in users. In a start of several backend processes
+take every slot from signed-in users. The map tiles a step's code asks for come
+before the step takes its slot, so one that waits for a download holds none
+(``node_exec.with_its_tiles``). In a start of several backend processes
 the budget per address, the overall one and the slots hold across them all
 (``common/shared_budgets.py``), since a visitor's dashboards and every viewer's
 steps reach several processes and one pool. A dashboard's live runs are the
@@ -769,6 +771,8 @@ def _run_events(
         )
         run_node = node_exec.execute_js_node if call.engine == "javascript" else node_exec.execute_python_node
         try:
+            if call.engine != "javascript":
+                node_run = node_exec.with_its_tiles(owner, session_id, node_run)
             with _SLOTS:
                 reply, _status = run_node(owner, session_id, node_run)
         except BaseException:

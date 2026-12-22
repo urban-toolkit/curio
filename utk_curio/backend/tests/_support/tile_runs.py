@@ -169,35 +169,40 @@ class Calls:
 
 class Sandbox:
     """The sandbox as a node's run meets it: it keeps each run's request, in
-    order (*runs*), and answers as one whose node returned a table. *rows* are
-    the first rows of the outputs it stores, by name; it gives no row of any
-    other, and *read* are those it was asked for one of."""
+    order (*runs*), and answers as one whose node returned a table, the first
+    ``made-1``. *rows* are the first rows of the outputs it stores, by name; it
+    gives no row of any other, nor of one a run made that the session it is
+    asked under may not read. *read* are those it was asked for one of."""
 
     def __init__(self) -> None:
         self.runs: list[dict] = []
         self.rows: dict[str, dict] = {}
         self.read: list[str] = []
+        #: The session each output was made in, by the output's name.
         self._made: dict[str, str] = {}
         self._lock = threading.Lock()
 
     def __call__(self, _method: str, path: str, **asked) -> requests.Response:
         with self._lock:
             if path == "/output-match":
-                return self._first_row(asked["params"]["fileName"])
+                return self._first_row(asked["params"]["fileName"], asked["params"]["sessionId"])
             body = json.loads(asked["data"])
             if path == "/exec":
                 self.runs.append(body)
-                made = self._made[body["session_id"]] = f"made-{len(self.runs)}"
+                made = f"made-{len(self.runs)}"
+                self._made[made] = body["session_id"]
                 return answered({"stdout": [], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
             assert path.startswith("/artifact-sessions/"), f"the run asked the sandbox for {path}"
             return answered({"forgotten": 0, "sessions": {
-                session: {"bytes": 10, "ids": [self._made[session]] if session in self._made else []}
+                session: {"bytes": 10, "ids": [made for made, by in self._made.items() if by == session]}
                 for session in body["sessionIds"]
             }})
 
-    def _first_row(self, name: str) -> requests.Response:
+    def _first_row(self, name: str, session: str | None) -> requests.Response:
+        from utk_curio.sandbox.util.parsers import session_may_read
+
         self.read.append(name)
-        if name not in self.rows:
+        if name not in self.rows or not session_may_read(self._made.get(name), session):
             return answered({"error": "not-a-table", "message": f"{name} is no table."}, 422)
         return answered({"count": 1, "row": 0, "cells": self.rows[name]})
 

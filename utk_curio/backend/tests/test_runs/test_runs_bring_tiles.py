@@ -4,8 +4,8 @@ for the downloads, and whose dataset keeps the tiles.
 
 An account's own run keeps them in its own photo. A run of anyone who may not
 delete the photo reads the server's files and leaves every account's cached
-bytes as they were: an editor the owner invited, a hosted guest, and whoever
-runs a photo of the shared Data Catalog.
+bytes as they were: an editor the owner invited, a visitor at a dashboard, a
+hosted guest, and whoever runs a photo of the shared Data Catalog.
 
 The sandbox and the service that gives the tiles are stand-ins
 (``_support/tile_runs.py``). Each rule is looked at on two photos, one with the
@@ -17,6 +17,8 @@ What a run brings, and what it says when it cannot, is
 from __future__ import annotations
 
 import json
+import os
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -32,10 +34,13 @@ from utk_curio.backend.tests._support.tile_runs import PHOTOS, asked_for, code_o
 from utk_curio.backend.tests._support.tile_service import PICTURE
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT
 from utk_curio.backend.tests.test_runs.test_dashboard_viewer_runs import (  # noqa: F401 - fixtures
+    CHART,
     CODE,
     _auth,
     _create,
+    _events,
     _signed_in_instance,
+    _wait,
     app,
     proxy_hops,
 )
@@ -77,10 +82,11 @@ def calls(service, monkeypatch) -> tile_runs.Calls:
 @pytest.fixture()
 def sandbox(app, monkeypatch) -> tile_runs.Sandbox:
     from utk_curio.backend import config
-    from utk_curio.backend.app.runs import jobs
+    from utk_curio.backend.app.runs import jobs, viewer
 
     monkeypatch.setattr(config, "CURIO_DEFAULT_SAVE_NODE_OUTPUT", False)
     jobs.REGISTRY.reset()
+    viewer.reset()
     return tile_runs.Sandbox().takes_the_place(monkeypatch)
 
 
@@ -128,11 +134,15 @@ def _play(client, token: str, code: str, *, address: str = "127.0.0.1", **said) 
     return reply.get_json()
 
 
-def _a_dataflow(client, token: str, *codes: str) -> str:
+def _a_dataflow(client, token: str, *codes: str, drawn: bool = False) -> str:
     """A dataflow of a node with each of *codes*, one after the other; the first
-    is ``tiles``."""
+    is ``tiles``. The dashboard of one that is *drawn* shows a chart of the
+    last."""
     names = ["tiles", *(f"next-{at}" for at in range(1, len(codes)))]
     nodes = [{"id": name, "type": CODE, "content": code} for name, code in zip(names, codes)]
+    if drawn:
+        names.append("chart")
+        nodes.append({"id": "chart", "type": CHART, "content": "{}", "dashboardPinned": True})
     edges = [{"id": f"to-{after}", "source": before, "target": after} for before, after in zip(names, names[1:])]
     return _create(client, token, nodes, edges, name="Tiles")
 
@@ -150,6 +160,34 @@ def _run_on_the_server(client, token: str, project_id: str) -> list[tuple[str, d
     stream = client.get(f"/api/runs/{run_id}/stream", headers=_auth(token)).get_data(as_text=True)
     said = [block.split("\n", 1) for block in stream.strip().split("\n\n")]
     return [(kind.removeprefix("event: "), json.loads(data.removeprefix("data: "))) for kind, data in said]
+
+
+def _open(client, dashboard: str, *, token: str | None = None, address: str = ADDRESS) -> dict:
+    """The run that opening the *dashboard* from *address* starts, signed in as
+    *token* or not: no node of it has an output yet."""
+    started = client.post(f"/api/projects/{dashboard}/dashboard/runs", data=json.dumps({"values": {}}),
+                          headers=_auth(token) if token else {"Content-Type": "application/json"},
+                          environ_base={"REMOTE_ADDR": address})
+    assert started.status_code == 202, started.get_data(as_text=True)
+    return started.get_json()
+
+
+def _shown(client, dashboard: str, run: dict) -> list[tuple[str, dict]]:
+    """What the dashboard's page hears of *run* until its end."""
+    _wait(run["runId"])
+    return _events(client, dashboard, run["runId"], run["token"])
+
+
+#: The runs that go a step at a time and tell their page how far they are.
+STEP_BY_STEP = ["a run on the server", "a visitor's on a dashboard"]
+
+
+def _ran(kind: str, client, token: str, *codes: str) -> list[tuple[str, dict]]:
+    """What a run of a new dataflow with *codes* says until its end."""
+    if kind == "a run on the server":
+        return _run_on_the_server(client, token, _a_dataflow(client, token, *codes))
+    dashboard = _a_dataflow(client, token, *codes, drawn=True)
+    return _shown(client, dashboard, _open(client, dashboard))
 
 
 def _used(*users) -> list[int]:
@@ -333,31 +371,117 @@ def test_a_play_keeps_the_pictures_a_service_sends_with_the_ending_of_each(clien
     assert _used(alice) == [sum(len(data) for data, _ext in kept)]
 
 
-# ── a run on the server ────────────────────────────────────────────────────
+# ── a run on the server, and on a dashboard ────────────────────────────────
 
 
-def test_a_run_on_the_server_sends_its_tiles_and_tells_how_many_are_here(
-    client, alice, alices, source, photo, sandbox, calls,
+def test_a_run_on_the_server_sends_its_tiles_and_the_accounts_photo_keeps_them(
+    client, alice, alices, photo, sandbox, calls,
 ):
-    said = _run_on_the_server(client, alices, _a_dataflow(client, alices, photo.code))
+    _run_on_the_server(client, alices, _a_dataflow(client, alices, photo.code))
 
-    assert sandbox.runs[0]["tiles"] == photo.sent
+    assert [body["tiles"] for body in sandbox.runs] == [photo.sent]
     assert calls.askers == [_account(alice)] and _used(alice) == [FOUR]
+
+
+@pytest.mark.parametrize("signed_in", [False, True], ids=["a visitor", "the owner, signed in"])
+def test_a_dashboards_step_is_counted_by_the_address_and_adds_its_tiles_to_nobodys(
+    client, alice, alices, photo, sandbox, calls, signed_in,
+):
+    dashboard = _a_dataflow(client, alices, photo.code, drawn=True)
+
+    _shown(client, dashboard, _open(client, dashboard, token=alices if signed_in else None))
+
+    assert [body["tiles"] for body in sandbox.runs] == [photo.sent]
+    assert calls.askers == [Asker(f"address:{ADDRESS}", True)] and _used(alice) == [0]
+
+
+@pytest.mark.parametrize("kind", STEP_BY_STEP)
+def test_a_step_tells_its_page_how_many_tiles_are_here(client, alices, source, photo, sandbox, service, kind):
+    said = _ran(kind, client, alices, photo.code)
+
     name = tile_runs.photo_of(source).name
-    first, *_more, last, over = [step for kind, step in said if kind == "step_progress"]
+    first, *_more, last, over = [step for event, step in said if event == "step_progress"]
     assert first == {"nodeId": "tiles", "message": f"Downloading {name}: 0 of 4 tiles (0%)", "done": 0, "total": 4}
     assert last == {"nodeId": "tiles", "message": f"Downloading {name}: 4 of 4 tiles (100%)", "done": 4, "total": 4}
     assert over == {"nodeId": "tiles", "message": ""}, "nothing said that the downloads are over"
 
 
-def test_a_run_on_the_server_whose_tiles_do_not_come_ends_at_that_node(client, alices, source, photo, sandbox, service):
+@pytest.mark.parametrize("kind", STEP_BY_STEP)
+def test_a_step_whose_tiles_do_not_come_says_why_and_no_step_after_it_runs(
+    client, alices, source, photo, sandbox, service, kind,
+):
     service.answers[photo.tiles[0]] = FORBIDDEN
 
-    said = _run_on_the_server(client, alices, _a_dataflow(client, alices, photo.code, "return input_0"))
+    said = _ran(kind, client, alices, photo.code, "return input_0")
 
-    steps = {step["nodeId"]: step for kind, step in said if kind == "step_finished"}
+    steps = {step["nodeId"]: step for event, step in said if event == "step_finished"}
     assert (steps["tiles"]["status"], steps["tiles"]["stderrTail"]) == ("error", _three_of_four(source))
     assert sandbox.runs == [], "a node ran without its tiles"
+
+
+@pytest.mark.parametrize("kind", STEP_BY_STEP)
+def test_a_step_finds_the_photo_an_earlier_step_loaded(client, alices, source, photo, sandbox, service, kind):
+    """An earlier step's output is read in the session of the step that reads
+    it, as its code reads it."""
+    sandbox.rows["made-1"] = tile_runs.row_of(photo.row)
+    code = code_of("input_0", photo.tiles)
+
+    _ran(kind, client, alices, f"return curio_load_collection({json.dumps(photo.id)})", code)
+
+    loads, reads = sandbox.runs
+    assert "tiles" not in loads
+    assert reads["tiles"] == asked_for(code, photo.id, tile_runs.digest_of(source), photo.tiles)
+
+
+def test_an_output_kept_for_a_dashboard_asks_for_no_tile_again(client, alices, photo, sandbox, calls):
+    dashboard = _a_dataflow(client, alices, photo.code, drawn=True)
+
+    for _visitor in range(2):
+        _shown(client, dashboard, _open(client, dashboard))
+
+    assert len(sandbox.runs) == 1 and calls.made.count("begin") == 1
+
+
+def test_a_visitor_whose_tiles_are_coming_holds_no_place_of_the_other_visitors(
+    client, alices, photo, sandbox, service, calls, monkeypatch,
+):
+    from utk_curio.backend.app.common import shared_budgets
+    from utk_curio.backend.app.runs import viewer
+
+    monkeypatch.setattr(viewer, "_SLOTS", shared_budgets.Semaphore("the-one-place", 1))
+    waits, runs = (_a_dataflow(client, alices, code, drawn=True) for code in (photo.code, "return 1"))
+    begun = threading.Event()
+    calls.after = lambda _name, _answer: begun.set()
+    service.may_answer.clear()
+    coming = _open(client, waits)
+    assert begun.wait(timeout=30), "no tile was asked for"
+
+    _shown(client, runs, _open(client, runs))
+
+    assert ["tiles" in body for body in sandbox.runs] == [False]
+    service.may_answer.set()
+    _shown(client, waits, coming)
+    assert ["tiles" in body for body in sandbox.runs] == [False, True]
+
+
+def test_tiles_brought_ahead_of_a_runs_turn_are_marked_as_used_when_it_comes(
+    alice, alices, source, photo, sandbox, calls,
+):
+    """The store takes out what nobody used for a while, and a run may wait for
+    its place that long."""
+    run = node_exec.NodeRun(code=tile_runs.as_played(photo.code), node_type=CODE, save_output_dataset=False,
+                            started_by=_account(alice))
+    ahead = node_exec.with_its_tiles(alice, alices, run)
+    digest = tile_runs.digest_of(source)
+    files = [tile_store.root() / digest / tile.file_id[-2:] / f"{tile.file_id}.jpg" for tile in photo.tiles]
+    for file in files:
+        os.utime(file, (1_000, 1_000))
+    calls.made.clear()
+
+    node_exec.execute_python_node(alice, alices, ahead)
+
+    assert sandbox.runs[0]["tiles"] == photo.sent and calls.made == []
+    assert all(file.stat().st_mtime > 1_000 for file in files), "a tile looks unused while its run goes"
 
 
 # ── a run of a photo its starter may not delete ────────────────────────────
@@ -423,32 +547,67 @@ def test_a_run_of_an_examples_photo_adds_its_tiles_to_nobodys(
     assert len(service.asked) == 4, "a tile was downloaded for each account"
 
 
-@pytest.mark.parametrize("whose", ["the shared Data Catalog's", "the guests' account's", "one they added"])
-def test_a_hosted_guests_play_is_counted_by_their_address_and_adds_its_tiles_to_nobodys(
-    client, guest, source, examples, sandbox, calls, monkeypatch, whose,
-):
-    """Every hosted guest signs in to one account, and none of them may delete a
-    dataset from its store."""
+@pytest.fixture()
+def as_shipped(monkeypatch):
+    """What the guests' account does outside of every hosted guest's visit, as a
+    call: *work*, with sign-in off."""
     from utk_curio.backend import config
-    from utk_curio.backend.app.projects import visitor_copies
 
-    photo = examples
-    if whose == "the guests' account's":
+    def does(work, *given, **more):
         with monkeypatch.context() as without_sign_in:
             without_sign_in.setattr(config, "CURIO_NO_AUTH", True)
-            photo = _added_by(guest, source)
-    elif whose == "one they added":
+            return work(*given, **more)
+
+    return does
+
+
+@pytest.fixture(params=["the shared Data Catalog's", "the guests' account's", "one they added"])
+def guests_photo(request, guest, source, examples, as_shipped) -> SimpleNamespace:
+    """A photo a hosted guest reads. Every hosted guest signs in to one account,
+    and none of them may delete a dataset from its store."""
+    from utk_curio.backend.app.projects import visitor_copies
+
+    if request.param == "the guests' account's":
+        return as_shipped(_added_by, guest, source)
+    if request.param == "one they added":
         with visitor_copies.serving(GUESTS_TOKEN):
-            photo = _added_by(guest, source)
+            return _added_by(guest, source)
+    return examples
 
-    _play(client, GUESTS_TOKEN, photo.code, address=ADDRESS)
 
-    assert sandbox.runs[0]["tiles"] == photo.sent
+def test_a_hosted_guests_play_is_counted_by_their_address_and_adds_its_tiles_to_nobodys(
+    client, guest, guests_photo, sandbox, calls,
+):
+    _play(client, GUESTS_TOKEN, guests_photo.code, address=ADDRESS)
+
+    assert sandbox.runs[0]["tiles"] == guests_photo.sent
     assert calls.askers == [Asker(f"address:{ADDRESS}", True)] and _used(guest) == [0]
 
 
-def test_a_play_from_no_known_address_says_so_and_asks_for_nothing(client, guest, examples, sandbox, calls):
-    reply = _play(client, GUESTS_TOKEN, examples.code, address="")
+def test_a_hosted_guests_step_on_their_own_copys_dashboard_adds_its_tiles_to_nobodys(
+    client, guest, guests_photo, sandbox, calls, as_shipped,
+):
+    from utk_curio.backend.app.projects import visitor_copies
+    from utk_curio.backend.app.runs.models import KeptStepOutput
 
-    assert reply["stderr"] == tile_words.NOBODY_KNOWN
+    example = as_shipped(_a_dataflow, client, GUESTS_TOKEN, guests_photo.code, drawn=True)
+    renamed = client.put(f"/api/projects/{example}", data=json.dumps({"name": "Mine"}), headers=_auth(GUESTS_TOKEN))
+    assert renamed.status_code == 200, renamed.get_data(as_text=True)
+
+    _shown(client, example, _open(client, example, token=GUESTS_TOKEN))
+
+    assert sandbox.runs[0]["tiles"] == guests_photo.sent
+    assert calls.askers == [Asker(f"address:{ADDRESS}", True)] and _used(guest) == [0]
+    kept_on = [output.project_id for output in KeptStepOutput.query]
+    assert kept_on == [visitor_copies.copy_id(GUESTS_TOKEN, example)], "the run was not their own copy's"
+
+
+def test_a_run_from_no_known_address_says_so_and_asks_for_nothing(client, guest, alices, examples, sandbox, calls):
+    dashboard = _a_dataflow(client, alices, examples.code, drawn=True)
+
+    played = _play(client, GUESTS_TOKEN, examples.code, address="")
+    shown = _shown(client, dashboard, _open(client, dashboard, address=""))
+
+    [step] = [step for event, step in shown if event == "step_finished"]
+    assert played["stderr"] == step["stderrTail"] == tile_words.NOBODY_KNOWN
     assert calls.made == [] and sandbox.runs == []

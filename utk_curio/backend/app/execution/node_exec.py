@@ -14,7 +14,7 @@ from __future__ import annotations
 import contextlib
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.common.asker import Asker
@@ -96,8 +96,8 @@ class NodeRun:
     # account shares (``run_starter.py``): set by the place that makes the run,
     # never read from a request's body. None when nobody is known.
     started_by: Asker | None = field(default=None, repr=False, compare=False)
-    # What came of the map tiles the run's code asks for (:func:`bring_tiles`),
-    # when who makes the run brought them ahead of its turn (runs/viewer.py).
+    # What came of the map tiles the run's code asks for, when who makes the run
+    # brought them ahead of its turn (:func:`with_its_tiles`, runs/viewer.py).
     # None for any other run, which brings its own.
     map_tiles: Brought | None = field(default=None, repr=False, compare=False)
 
@@ -1209,6 +1209,17 @@ def bring_tiles(user, session_token: str | None, run: NodeRun, access: _InputAcc
     )
 
 
+def with_its_tiles(user, session_token: str | None, run: NodeRun) -> NodeRun:
+    """*run*, a Python node's, with what came of its map tiles
+    (``NodeRun.map_tiles``), which are brought here, ahead of the run: for one
+    that waits for a place among others, and so takes none while they download.
+    Their progress is told as the run's own downloads are (:func:`_execute`)."""
+    from utk_curio.backend.app.datasets.infrastructure import left_out_files
+
+    with left_out_files.downloading():
+        return replace(run, map_tiles=bring_tiles(user, session_token, run))
+
+
 def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag: str):
     """``(installed dataset, diagnostic)`` of *output*, *run*'s: installed in
     the account's Data Catalog when the run saves its output (not the public
@@ -1403,6 +1414,8 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
             map_tiles = run.map_tiles
             if map_tiles is None:
                 map_tiles = Brought() if unavailable else bring_tiles(user, session_token, run, access)
+            else:
+                run_tiles.mark_used(map_tiles.tiles)
         words = list(unavailable.values())
         if map_tiles.refused is not None:
             words.append(str(map_tiles.refused))
