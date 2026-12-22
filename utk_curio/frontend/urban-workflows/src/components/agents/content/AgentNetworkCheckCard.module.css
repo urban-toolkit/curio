@@ -1,0 +1,79 @@
+/* What a check of a network of lines counted, as board 2 draws it: the title,
+ * and one row for each kind of problem, its count in a pill at the right. */
+
+.card {
+  margin: 10px 0 0;
+  padding: 12px 16px;
+  background: var(--curio-surface-muted);
+  border: 1px solid var(--curio-border);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.6px;
+  font-weight: 600;
+  color: var(--curio-category-agent-view-fg);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.rows {
+  margin: 0;
+  padding: 4px 12px;
+  list-style: none;
+  background: var(--curio-card-bg);
+  border-radius: 8px;
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+.row + .row {
+  border-top: 1px solid var(--curio-border);
+}
+
+.what {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.name {
+  font-weight: 600;
+}
+
+.text {
+  font-size: 12px;
+  color: var(--curio-text-body);
+}
+
+.count {
+  flex: none;
+  box-sizing: border-box;
+  min-width: 26px;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  background: var(--curio-category-agent-view-bg);
+  color: var(--curio-category-agent-view-on-tint);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}

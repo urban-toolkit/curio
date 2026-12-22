@@ -39,6 +39,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from utk_curio.backend.app.agents.domain import networks
 from utk_curio.backend.app.agents.domain import pictures
 from utk_curio.backend.app.agents.domain import reports
 from utk_curio.backend.app.common import sink_keys
@@ -409,8 +410,8 @@ def context_messages(turns: list[dict], limit: int = CONTEXT_WINDOW_TURNS) -> li
     context. An agent turn's changes follow its text, each as its card says
     what it did and whether it was undone, so a later run knows what landed:
     a plan's topology verdict among it; then a line for each picture it saw,
-    its report without the rows its card shows, and why nothing it ran when
-    its Stop or its clock came is kept.
+    one for each network it checked, its report without the rows its card
+    shows, and why nothing it ran when its Stop or its clock came is kept.
     """
     usable = [
         t
@@ -422,7 +423,8 @@ def context_messages(turns: list[dict], limit: int = CONTEXT_WINDOW_TURNS) -> li
     ]
     role_map = {"user": "user", "agent": "assistant"}
     return [{"role": role_map[t["role"]],
-             "content": t["text"] + _changes_said(t) + _pictures_said(t) + _report_said(t) + _stopped_said(t)}
+             "content": t["text"] + _changes_said(t) + _pictures_said(t) + _networks_said(t) + _report_said(t)
+             + _stopped_said(t)}
             for t in usable[-limit:]]
 
 
@@ -455,6 +457,17 @@ def _pictures_said(turn: dict) -> str:
         pictures.seen_line(part.get("nodeId"), part.get("tool"))
         for part in turn.get("content") or []
         if isinstance(part, dict) and part.get("type") == "picture"
+    ]
+    return ("\n\n" + "\n".join(said)) if said else ""
+
+
+def _networks_said(turn: dict) -> str:
+    """The networks *turn* checked, each in one line (``networks.said``): a
+    later turn knows the call and its counts, and no place it found."""
+    said = [
+        networks.said(part)
+        for part in turn.get("content") or []
+        if isinstance(part, dict) and part.get("type") == networks.TYPE
     ]
     return ("\n\n" + "\n".join(said)) if said else ""
 
