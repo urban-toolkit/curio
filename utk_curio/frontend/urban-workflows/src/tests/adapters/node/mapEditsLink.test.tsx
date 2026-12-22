@@ -43,6 +43,9 @@
  * On a layer in another system than the map's, such as a UTM zone's, the
  * tools work where the map draws it: what they add or move is written in the
  * layer's own coordinates, and every corner they do not move as it holds it.
+ * In a system the page does not know, such as a State Plane one, they wait for
+ * the server to say how it is placed; where it cannot say, the workbench says
+ * why no tool works there, and a rule still edits the layer.
  */
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -76,6 +79,7 @@ import ProvenanceProvider, { useProvenanceContext } from "../../../providers/Pro
 import { editFeaturesCode, readEditFeaturesCode, type EditFeaturesSettings } from "../../../utils/editFeatures/editFeatures";
 import { editSelection } from "../../../utils/editFeatures/mapEditSelection";
 import { toMercator } from "../../../utils/editFeatures/mapEditBus";
+import systems from "../../../utils/editFeatures/layerCoordinates.cases.json";
 import {
   drawnExports, drawnMaps, grammarRuns, heldDraws, inputsByPath, nodeInput, resetAutkNodeMocks,
 } from "../../_support/autkNodeMocks";
@@ -2676,6 +2680,134 @@ test("a click where the layer's system has no coordinates adds nothing, and the 
     expect(loadedLayers(map)).toEqual([]);
     expect(canvas.settings()?.edits ?? []).toEqual([]);
   } finally {
+    putBack();
+  }
+});
+
+/**
+ * A network of three sidewalks in Chicago, in Illinois East feet (EPSG:3435),
+ * a system the page has to ask the server for: the numbers pyproj gives, every
+ * digit. On the map `chicagoMap` draws, 10 m to a pixel, lines 1, 2 and 3 meet
+ * at (200, 200) of its own pixels.
+ */
+const FEET_MEETING: [number, number] = [1178041.5870744614, 1900916.1560031937];
+const FEET_LINES = [
+  sidewalk(1, [[1175106.1383752443, 1900891.9973496213], FEET_MEETING]),
+  sidewalk(2, [FEET_MEETING, [1180977.03653219, 1900940.6834342286]]),
+  sidewalk(3, [FEET_MEETING, [1178017.2436535757, 1903851.420689062]]),
+];
+const chicagoMap = () => {
+  const map = projectingMap();
+  map.zoomTo({ span: SIZE * 10, left: -9756000, bottom: 5113000 });
+  return map;
+};
+
+/**
+ * The server, for the coordinate systems the page asks it for: *answer* gives
+ * each reply, and no other request gets one. Returns the codes it was asked
+ * for, and what puts the page's own fetch back.
+ */
+function standInForTheServer(answer: () => Promise<{ status: number; body: unknown }>) {
+  const originalFetch = global.fetch;
+  const asked: string[] = [];
+  global.fetch = (async (url: string) => {
+    const code = String(url).split("/api/coordinate-systems/")[1];
+    if (code === undefined) throw new TypeError("Failed to fetch");
+    asked.push(decodeURIComponent(code));
+    const { status, body } = await answer();
+    return { ok: status === 200, status, json: async () => body };
+  }) as unknown as typeof fetch;
+  return {
+    asked,
+    leave: () => {
+      global.fetch = originalFetch;
+    },
+  };
+}
+
+test("on a network in State Plane feet the tools wait until the server says how it is placed, then pick at a corner, and a line added is written in feet", async () => {
+  const putBack = layOutCanvases();
+  let answer = () => {};
+  const server = standInForTheServer(() => new Promise((resolve) => {
+    answer = () => resolve({ status: 200, body: systems["EPSG:3435"] });
+  }));
+  try {
+    nodeInput.current = inSystem(3435, FEET_LINES);
+    drawnMaps.make = chicagoMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    await openAction("remove");
+    fireEvent.click(screen.getByTestId("interaction-remove-at-a-point"));
+    const remove = () => screen.getByTestId("interaction-remove-picked");
+
+    // Until the answer comes the map has no tools, as while it draws, and
+    // nothing says that anything is wrong.
+    expect(screen.queryByTestId("map-edit-overlay")).toBeNull();
+    clickAt([200, 200]);
+    expect(remove()).toBeDisabled();
+    expect(screen.queryByTestId("interaction-tools-problem")).toBeNull();
+
+    // It comes: a click 3 px off the corner picks the three lines.
+    await act(async () => answer());
+    const overlay = () => screen.getByTestId("map-edit-overlay");
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "corner"));
+    clickAt([203, 200]);
+    await waitFor(() => expect(remove()).toHaveTextContent("Remove 3 lines"));
+
+    // Add: a line from that corner, which its end snaps to, to a place 600 m
+    // east and 600 m north of it on the map, which pyproj has at these feet.
+    fireEvent.click(screen.getByTestId("interaction-back"));
+    fireEvent.click(screen.getByTestId("interaction-action-add"));
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "draw"));
+    clickAt([203, 200]);
+    clickAt([260, 140]);
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    fireEvent.click(within(await screen.findByTestId("interaction-field-f_type")).getByLabelText("sidewalk"));
+    fireEvent.click(screen.getByTestId("interaction-form-submit"));
+    expect(canvas.settings()?.edits).toEqual([
+      expect.objectContaining({
+        op: "add", id: 4, crs: "EPSG:3435",
+        geometry: { type: "LineString", coordinates: [FEET_MEETING, [expect.closeTo(1179497.0479, 2), expect.closeTo(1902396.0523, 2)]] },
+      }),
+    ]);
+    // Asked once, as the layer was opened.
+    expect(server.asked).toEqual(["EPSG:3435"]);
+  } finally {
+    server.leave();
+    putBack();
+  }
+});
+
+test("a layer in a system the server cannot place either gets no tools on the map, and the workbench says why and what to do; a rule still edits it", async () => {
+  const putBack = layOutCanvases();
+  const server = standInForTheServer(async () => ({ status: 404, body: { error: "no such system" } }));
+  try {
+    nodeInput.current = inSystem(9999, FEET_LINES);
+    drawnMaps.make = chicagoMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+
+    // On the layer's page: nothing can be drawn into it.
+    fireEvent.click(await screen.findByTestId("interaction-layer-input_0"));
+    const why = "The map's tools cannot work on this layer: Curio cannot place its coordinate system, EPSG:9999, on the map. Change it to EPSG:4326 upstream.";
+    expect(await screen.findByTestId("interaction-tools-problem")).toHaveTextContent(why);
+    expect(screen.getByTestId("interaction-action-add")).toBeDisabled();
+
+    // In Remove, where a click would pick, and nowhere on the map.
+    fireEvent.click(screen.getByTestId("interaction-action-remove"));
+    expect(screen.getByTestId("interaction-tools-problem")).toHaveTextContent(why);
+    expect(screen.queryByTestId("map-edit-overlay")).toBeNull();
+    clickAt([200, 200]);
+    expect(screen.getByTestId("interaction-remove-picked")).toBeDisabled();
+
+    // A rule needs no map, and says nothing of it.
+    fireEvent.click(screen.getByTestId("interaction-remove-by-rule"));
+    expect(screen.queryByTestId("interaction-tools-problem")).toBeNull();
+    fireEvent.change(screen.getByTestId("interaction-rule-value-0"), { target: { value: "sidewalk" } });
+    fireEvent.click(screen.getByTestId("interaction-remove-picked"));
+    expect(canvas.settings()?.edits).toEqual([{ op: "remove", where: 'f_type == "sidewalk"' }]);
+  } finally {
+    server.leave();
     putBack();
   }
 });

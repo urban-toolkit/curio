@@ -56,7 +56,7 @@ import {
   type ReshapeGesture,
 } from "../../utils/editFeatures/areaCheck";
 import { partRedraw, partsRefusal, rowsOf, samePart } from "../../utils/editFeatures/featureParts";
-import { placingOf } from "../../utils/editFeatures/layerCoordinates";
+import { useLayerPlacing } from "../../utils/editFeatures/layerCoordinates";
 import { publishMapSession, type MapEditMode, type ReshapedPart } from "../../utils/editFeatures/mapEditBus";
 import { piecesOf, splitEdits, type LinePlace } from "../../utils/editFeatures/networkTools";
 import { editSelection, sameIds, selectedIdsIn } from "../../utils/editFeatures/mapEditSelection";
@@ -233,8 +233,9 @@ export default function LayerWorkbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active?.name]);
   // How the layer's coordinates become the map's and back, which the map's
-  // tools work by, or why they cannot work on it.
-  const { coordinates, problem: toolsProblem } = placingOf(active ? drawnAmong(active, layers) : undefined);
+  // tools work by, or why they cannot work on it; neither while the server is
+  // asked for its coordinate system, and the tools wait.
+  const { coordinates, problem: toolsProblem } = useLayerPlacing(active ? drawnAmong(active, layers) : undefined, active && writable ? active.name : null);
   /** The column the layer worked on names its features by. */
   const layerKey = active ? active.key ?? (active.newLayer ? NEW_LAYER_KEY : undefined) : undefined;
   const pickedOne = picked.length === 1 ? features.find((f) => f.id !== null && String(f.id) === String(picked[0])) : undefined;
