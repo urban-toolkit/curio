@@ -1,0 +1,99 @@
+{
+  "id": "agent.curio.network-fixer",
+  "name": "Network Fixer",
+  "category": "view",
+  "version": "1.0.0",
+  "purpose": "Check a network of lines on a map, such as sidewalks, streets or trails: find where its lines do not join up, select them for everyone, and say how to mend each.",
+  "catalog": {
+    "listed": true,
+    "order": 9
+  },
+  "skills": [
+    "network-fixes",
+    "views",
+    "autark",
+    "autark-views",
+    "map-edits",
+    "interaction-edges",
+    "selection-chips"
+  ],
+  "roles": [
+    "analysis"
+  ],
+  "capabilities": [
+    {
+      "id": "network.mend",
+      "contractVersion": "1"
+    }
+  ],
+  "prompts": {
+    "system": {
+      "path": "curio:default_preamble.md",
+      "variables": []
+    },
+    "instruction": {
+      "path": "prompts/network_fixer_instruction.md",
+      "variables": [],
+      "skills": [
+        "views",
+        "network-fixes"
+      ]
+    }
+  },
+  "compatibleTargets": [
+    {
+      "kind": "node",
+      "requires": []
+    },
+    {
+      "kind": "canvas",
+      "requires": []
+    }
+  ],
+  "inputs": {
+    "reads": [
+      "mission",
+      "targetContext",
+      "dataflowContext",
+      "externalSelection"
+    ],
+    "requiredConfig": []
+  },
+  "tools": [
+    {
+      "id": "dataflow.read"
+    },
+    {
+      "id": "node.read"
+    },
+    {
+      "id": "node.runtime.read"
+    },
+    {
+      "id": "node.output.read"
+    },
+    {
+      "id": "view.picture"
+    },
+    {
+      "id": "view.select"
+    },
+    {
+      "id": "network.check"
+    }
+  ],
+  "runtime": {
+    "execution": "foreground",
+    "reviewPolicy": "review-before-apply"
+  },
+  "providerRequirements": {
+    "capabilities": [
+      "structured-output"
+    ]
+  },
+  "provenance": {
+    "publisher": "curio",
+    "license": "MIT",
+    "trust": "built-in"
+  }
+}

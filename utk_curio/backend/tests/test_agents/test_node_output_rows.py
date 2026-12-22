@@ -26,6 +26,9 @@ import json
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_view_select import (  # noqa: F401 - fixtures
     BOB_TOKEN,
+    CHIP,
+    _a_layer,
+    _a_map,
     _alices_result,
     _bobs_result,
     _message,
@@ -122,6 +125,23 @@ def test_where_top_values_and_selected_each_give_the_count_and_the_rows_at_their
     selected = _rows(client, flow, flow.token, script, {"nodeId": "chart", "selected": True})
     assert (selected["count"], _positions(selected), _column(selected, "building_id")) == (2, [9, 10], [10, 11])
     assert selected["asked"] == {"selected": {"column": "building_id", "values": 2}}
+
+
+def test_a_map_whose_layer_is_a_chip_reads_the_rows_the_layer_draws(client, flow, script):
+    """A tab reads the layer by its input's table, alice's own result, so the
+    rows of the agent's selection in the map, and those of values of its key
+    field, are read from it."""
+    mine = _alices_result(client, flow)
+    _a_map(flow, _a_layer(CHIP))
+    _select(client, flow, flow.token, script, {"nodeId": "map", "values": [10, 11]})
+
+    selected = _rows(client, flow, flow.token, script, {"nodeId": "map", "selected": True})
+    assert (selected["count"], _positions(selected), _column(selected, "building_id")) == (2, [9, 10], [10, 11])
+    assert (selected["source"], selected["asked"]) == ("own", {"selected": {"column": "building_id", "values": 2}})
+
+    keyed = _rows(client, flow, flow.token, script, {"nodeId": "map", "values": [12]})
+    assert (keyed["count"], _positions(keyed)) == (1, [11])
+    assert {match["name"] for match in flow.sandbox["matches"]} == {mine}
 
 
 def test_a_top_whose_cut_falls_in_a_tie_says_how_many_rows_past_it_tie_and_where(client, flow, script):

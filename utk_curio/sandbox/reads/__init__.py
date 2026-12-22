@@ -73,6 +73,9 @@ MATCH_FILE = "match.json"
 #: The file ``output.check`` writes: what each check an agent runs on a
 #: stored table answers, as JSON (``reads/checks.py``).
 CHECK_FILE = "check.json"
+#: The file ``map.network`` writes: what the lines a map draws from a node's
+#: input answer, as JSON (``reads/networks.py``).
+NETWORK_FILE = "network.json"
 #: The file ``geo.geojson`` writes: a GeoParquet file as GeoJSON.
 GEOJSON_FILE = "export.geojson"
 #: The file ``geo.geojson`` writes of a Parquet file it reads as no geo

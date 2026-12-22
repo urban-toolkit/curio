@@ -179,6 +179,19 @@ def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str, 
     return NodeOutput(node_id, outputs.get(node_id), roles.get(node_id), to.dataflow)
 
 
+def node_input(user, user_key: str, project_id: str, spec: dict, node_id: str) -> NodeOutput:
+    """What reaches *node_id*'s input for *user*, as :func:`node_output`
+    finds what a node shows them: *ref* is its input's reference, one
+    output's or an ``outputs`` bundle in circle order, None until every
+    circle holds one, and *role* ``browser`` when only a browser holds a part
+    of it."""
+    from utk_curio.backend.app.runs.reopen import shown_outputs
+
+    to = shown_to(user, user_key, project_id)
+    outputs, roles = shown_outputs(to.owner, user_key, to.dataflow, spec, to.saved, fed=node_id, **to.terms)
+    return NodeOutput(node_id, outputs.get(node_id), roles.get(node_id), to.dataflow)
+
+
 class OutputTooLarge(Exception):
     """A read's first rows hold more bytes than it reads."""
 
@@ -217,8 +230,9 @@ def first_rows(read: OutputRead, max_rows: int, max_bytes: int, *, account: Opti
 
 
 class MatchRefused(Exception):
-    """The sandbox's refusal of a match or of checks (:func:`output_match`,
-    :func:`output_check`): its HTTP status, its code, its words and its
+    """The sandbox's refusal of a match, of checks or of a read of a map's
+    layers (:func:`output_match`, :func:`output_check`,
+    :func:`map_network`): its HTTP status, its code, its words and its
     ``meta`` (the column it names, the count past the cap)."""
 
     def __init__(self, status: int, code, words: str, meta=None):
@@ -259,10 +273,15 @@ def _matched(read: OutputRead, body: dict, *, account: Optional[str]) -> dict:
     params = {"fileName": read.file_name, "sessionId": read.session}
     if read.saved_path:
         params["savedPath"] = read.saved_path
-    response = sandbox_request(
+    return _answered(sandbox_request(
         "post", "/output-match", label="/output-match", timeout=SANDBOX_GET_TIMEOUT, params=params,
         json=body, account=account, owners=read.owners,
-    )
+    ))
+
+
+def _answered(response) -> dict:
+    """The JSON the sandbox answered *response* with. Raises
+    :class:`MatchRefused` with its words when it refuses."""
     try:
         body = response.json()
     except ValueError:
@@ -271,6 +290,32 @@ def _matched(read: OutputRead, body: dict, *, account: Optional[str]) -> dict:
         return body
     said = body if isinstance(body, dict) else {}
     raise MatchRefused(response.status_code, said.get("error"), str(said.get("message") or ""), said.get("meta"))
+
+
+def map_network(given: dict, slots: list, reads, network: dict, *, account: Optional[str]) -> dict:
+    """What the sandbox's ``/network`` answers the one ask of *network*, on
+    the layers a map draws from *given*, a node's input as :func:`node_input`
+    finds it, over its circles *slots* (``sandbox/reads/networks.py``). *reads*
+    are the reads of the stored outputs *given* names (:func:`output_read`),
+    and the sandbox reads no other: each from its saved file, else under the
+    kept session of the person's own run that made it. Read for *account*
+    (:func:`reader_account`). Raises :class:`MatchRefused` with the sandbox's
+    code when it refuses."""
+    from utk_curio.backend.app.api.routes import SANDBOX_GET_TIMEOUT
+    from utk_curio.backend.app.execution.node_exec import parse_input_ref
+
+    ref = parse_input_ref(given)
+    body = {
+        "file_path": ref["path"], "dataType": ref["dataType"], "input_slots": list(slots), "network": network,
+        "saved_paths": {
+            read.file_name: {"path": read.saved_path} if read.saved_path else {"session": read.session}
+            for read in reads if read.saved_path or read.own
+        },
+    }
+    return _answered(sandbox_request(
+        "post", "/network", label="/network", timeout=SANDBOX_GET_TIMEOUT, params={"sessionId": _read_alone()},
+        json=body, account=account, owners=list(dict.fromkeys(key for read in reads for key in read.owners)),
+    ))
 
 
 def output_rows(read: OutputRead, match: dict, max_bytes: int, *, account: Optional[str]) -> dict:

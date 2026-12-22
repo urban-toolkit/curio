@@ -34,9 +34,9 @@ that write, a ``column`` and a ``value``:
 
 In a table, a level of the row labels that has a name, as ``street`` after
 ``dissolve(by="street")``, is a column to every edit and to ``key``, as the node
-shows it (``_with_levels``), and the rows' labels again at the end
-(``_with_added_labels``). A value of another kind than the labels is left out,
-which a line says. An added row is labelled as the others are; a whole number
+shows it (``codec.named_levels_as_columns``), and the rows' labels again at the
+end (``_with_added_labels``). A value of another kind than the labels is left
+out, which a line says. An added row is labelled as the others are; a whole number
 its ``add`` brings gives way to the next when another row has it. A table
 handed on as one layer of several, which has no row labels, keeps them as
 properties.
@@ -100,6 +100,7 @@ from __future__ import annotations
 
 import math
 import re
+from typing import NamedTuple
 
 from utk_curio.sandbox.util import area_check, edit_expr, js_values
 
@@ -446,11 +447,19 @@ def _where_holds(edit, properties) -> bool:
 UNKNOWN_IDS_LINE = re.compile(rf"{_NAME}: .+ has no feature with .+; the \w+ skips (?:it|them)\.")
 
 
-def _report_unknown(label, key, op, ids, known):
+def _say(line, skipped=False):
+    """What the node's run says of its edits: *line*, in the run's output.
+    *skipped* marks a line that says an edit was skipped, for a caller of
+    ``edited_layers`` that hands it a say of its own."""
+    print(line)
+
+
+def _report_unknown(label, key, op, ids, known, say):
     unknown = [i for i in ids if _id_key(i) not in known]
     if unknown:
         noun = "feature" if len(unknown) == 1 else "features"
-        print(f"{_NAME}: {label} has no feature with {key} {_shown(unknown)}; the {op} skips {'it' if len(unknown) == 1 else 'them'}.")
+        say(f"{_NAME}: {label} has no feature with {key} {_shown(unknown)}; "
+            f"the {op} skips {'it' if len(unknown) == 1 else 'them'}.", skipped=True)
         return len(unknown), noun
     return 0, None
 
@@ -472,7 +481,7 @@ REFUSED_AREA_LINE = re.compile(
 )
 
 
-def _report_refused(label, key, op, ids, problem):
+def _report_refused(label, key, op, ids, problem, say):
     """Say that the *op* skips the features *ids* names, for the *problem* its
     area would bring them."""
     shown, seen = [], set()
@@ -481,9 +490,10 @@ def _report_refused(label, key, op, ids, problem):
             seen.add(_id_key(value))
             shown.append(value)
     would = _WOULD[problem].format(what=f"{key} {_shown(shown)}")
-    print(
+    say(
         f"{_NAME}: {label}: the {op} would {would}, an area the map cannot draw; "
-        f"the {op} skips {'it' if len(shown) == 1 else 'them'}."
+        f"the {op} skips {'it' if len(shown) == 1 else 'them'}.",
+        skipped=True,
     )
 
 
@@ -491,7 +501,7 @@ def _properties(feature) -> dict:
     return (feature.get("properties") or {}) if isinstance(feature, dict) else {}
 
 
-def _edit_fc(layer: _Layer, edits, key):
+def _edit_fc(layer: _Layer, edits, key, say):
     """The layer's FeatureCollection with *edits* applied, and what changed."""
     # The input's features, then one None per feature an add makes: a restore
     # of an added feature puts back what the input has, which is nothing.
@@ -507,11 +517,11 @@ def _edit_fc(layer: _Layer, edits, key):
         if op == ADD:
             feature_id = _id_key(edit["id"])
             if feature_id in known:
-                print(f"{_NAME}: {layer.label} already has a feature with {key} {edit['id']}; the add skips it.")
+                say(f"{_NAME}: {layer.label} already has a feature with {key} {edit['id']}; the add skips it.", skipped=True)
                 continue
             problem = area_check.made_problem(layer.fc, None, edit["geometry"])
             if problem:
-                _report_refused(layer.label, key, op, [edit["id"]], problem)
+                _report_refused(layer.label, key, op, [edit["id"]], problem, say)
                 continue
             features.append(None)
             state.append(_added_feature(edit, key))
@@ -534,7 +544,7 @@ def _edit_fc(layer: _Layer, edits, key):
             targets = [i for i, feature in enumerate(source) if feature is not None and _where_holds(edit, _properties(feature))]
         else:
             wanted = {_id_key(i) for i in edit["ids"]}
-            _report_unknown(layer.label, key, op, edit["ids"], known)
+            _report_unknown(layer.label, key, op, edit["ids"], known, say)
             targets = [i for i, feature_id in enumerate(ids) if feature_id in wanted]
         # The problem a redraw's area would bring a feature whose own shape has
         # none, and the features it is skipped for.
@@ -574,7 +584,7 @@ def _edit_fc(layer: _Layer, edits, key):
                 state[index] = {**current, "properties": properties}
                 counts[SET].add(index)
         if refused:
-            _report_refused(layer.label, key, op, refused, redraw)
+            _report_refused(layer.label, key, op, refused, redraw, say)
     fc = {**layer.fc, "features": [feature for feature in state if feature is not None]}
     return fc, {op: rows if isinstance(rows, int) else len(rows) for op, rows in counts.items()}
 
@@ -695,7 +705,7 @@ def _time_columns(frame):
     }
 
 
-def _time_cell(value, dtype, label):
+def _time_cell(value, dtype, label, say):
     """*value*, as an edit gives it, as a column of the type *dtype* holds it
     (``_time_type``), in a one-cell column at *label*: a date, a time or a
     period read from its text, in the column's time zone and unit, and a
@@ -719,7 +729,7 @@ def _time_cell(value, dtype, label):
             unit = np.datetime_data(getattr(dtype, "numpy_dtype", dtype))[0]
             cell = np.timedelta64(int(value), unit)
             if value % 1:
-                print(f"{_NAME}: {value} is written as {int(value)} in a column of durations, which counts whole {_DURATION_UNITS[unit]}.")
+                say(f"{_NAME}: {value} is written as {int(value)} in a column of durations, which counts whole {_DURATION_UNITS[unit]}.")
         elif not is_text or not _names_a_year(value):
             return None
         elif isinstance(dtype, pd.PeriodDtype):
@@ -743,14 +753,14 @@ def _time_cell(value, dtype, label):
         return None
 
 
-def _with_value(column, rows, value):
+def _with_value(column, rows, value, say):
     """*column* with *value* in each row the mask *rows* names. In a column of
     dates or times the value goes as the column holds it (``_time_cell``), and
     the column keeps its type. A text that does not read as one is written as
     it is: pandas would read ``10:30`` or ``today`` by the day of the run."""
     dtype = _time_type(column) if rows.any() else None
     if dtype is not None:
-        cell = _time_cell(value, dtype, 0)
+        cell = _time_cell(value, dtype, 0, say)
         if cell is not None:
             value = cell.iloc[0]
         elif isinstance(value, str) and dtype.kind != "m":
@@ -758,7 +768,7 @@ def _with_value(column, rows, value):
     return column.where(~rows, value)
 
 
-def _added_row(row, label, frame, geometry, times):
+def _added_row(row, label, frame, geometry, times, say):
     """*row*, a value for each column, as a table of one row at *label* to join
     to the rows of *frame*, whose geometry column is *geometry*. A value for
     one of its columns of dates or times (*times*, ``_time_columns``) goes as
@@ -774,43 +784,24 @@ def _added_row(row, label, frame, geometry, times):
 
         made = pd.DataFrame([row], index=[label])
     for column, dtype in times.items():
-        cell = _time_cell(row.get(column), dtype, label)
+        cell = _time_cell(row.get(column), dtype, label, say)
         if cell is not None:
             made[column] = cell
     return made
 
 
-def _with_levels(frame):
-    """*frame* with a column for each level of its row labels that has a name,
-    as the node shows a table, and the names of those levels. A ``RangeIndex``
-    has none, as a stored table keeps its numbers in no column, and a level
-    named as one of the columns is not shown by that name."""
-    import pandas as pd
-
-    index = frame.index
-    names = [] if isinstance(index, pd.RangeIndex) else [
-        name for name in index.names if name is not None and name not in frame.columns and index.names.count(name) == 1
-    ]
-    if not names:
-        return frame, names
-    shown = frame.copy(deep=False)
-    shown.__dict__["metadata"] = frame.__dict__.get("metadata")
-    for name in names:
-        shown[name] = _plain(index.get_level_values(name))
-    return shown, names
-
-
-def _edit_frame(layer: _Layer, edits, key, crs=None):
+def _edit_frame(layer: _Layer, edits, key, say, crs=None):
     """The layer's table with *edits* applied, and what changed. A level of the
     row labels that has a name is a column to every edit, and the labels at the
-    end (``_with_levels``)."""
+    end (``codec.named_levels_as_columns``)."""
     import pandas as pd
 
-    frame, levels = _with_levels(layer.frame)
+    from utk_curio.sandbox.util.codec import active_geometry_name, is_geospatial_frame, named_levels_as_columns
+
+    frame, levels = named_levels_as_columns(layer.frame)
     if key not in frame.columns:
         listed = ", ".join(str(c) for c in list(frame.columns)[:8])
         raise ValueError(f"{_NAME}: {layer.label} has no column {key}. Its columns are {listed}.")
-    from utk_curio.sandbox.util.codec import active_geometry_name, is_geospatial_frame
 
     geometry = active_geometry_name(frame) if is_geospatial_frame(frame) else None
     # The input's rows, then an empty row per added one: restoring an added row
@@ -832,7 +823,7 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
 
     def grow(label):
         nonlocal base
-        base = pd.concat([base, _added_row({column: None for column in base.columns}, label, frame, geometry, times)])
+        base = pd.concat([base, _added_row({column: None for column in base.columns}, label, frame, geometry, times, say)])
         for name in ("kept", "changed", "removed", "restored", "added"):
             series = locals_series[name]
             locals_series[name] = pd.concat([series, pd.Series([name in ("kept", "added")], index=[label])])
@@ -844,11 +835,11 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
         if op == ADD:
             feature_id = _id_key(edit["id"])
             if feature_id in known:
-                print(f"{_NAME}: {layer.label} already has a feature with {key} {edit['id']}; the add skips it.")
+                say(f"{_NAME}: {layer.label} already has a feature with {key} {edit['id']}; the add skips it.", skipped=True)
                 continue
             problem = _drawn_problem(edit, crs, frame) if geometry else None
             if problem:
-                _report_refused(layer.label, key, op, [edit["id"]], problem)
+                _report_refused(layer.label, key, op, [edit["id"]], problem, say)
                 continue
             adds.append(edit)
             place = len(out)
@@ -857,7 +848,7 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
             row[key] = edit["id"]
             if geometry:
                 row[geometry] = _shape(edit["geometry"], frame, _drawn_in(edit, crs))
-            out = pd.concat([out, _added_row(row, place, frame, geometry, times)])
+            out = pd.concat([out, _added_row(row, place, frame, geometry, times, say)])
             grow(place)
             ids = pd.concat([ids, pd.Series([feature_id], index=[place])])
             known.add(feature_id)
@@ -873,7 +864,7 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
                 empty = held.isna() & kept
                 if _time_type(held) is None:
                     held = held.astype(object)
-                out[column] = _with_value(held, empty, edit.get("value"))
+                out[column] = _with_value(held, empty, edit.get("value"), say)
                 counts_extra[ADD_COLUMN] += int(empty.sum())
             continue
         if "_where" in edit:
@@ -885,7 +876,7 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
                 mask &= kept
         else:
             wanted = {_id_key(i) for i in edit["ids"]}
-            _report_unknown(layer.label, key, op, edit["ids"], known)
+            _report_unknown(layer.label, key, op, edit["ids"], known, say)
             mask = ids.isin(wanted)
         if op in WRITES and edit["column"] == geometry:
             raise ValueError(f"{_NAME}: {geometry} is the geometry of {layer.label}; a value cannot be set on it.")
@@ -904,7 +895,7 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
                         flags[position] = False
                         refused.append(out[key].iloc[position])
                 if refused:
-                    _report_refused(layer.label, key, op, refused, problem)
+                    _report_refused(layer.label, key, op, refused, problem, say)
                 target = pd.Series(flags, index=target.index)
             if target.any():
                 drawn = _shape(edit["geometry"], frame, _drawn_in(edit, crs))
@@ -919,7 +910,7 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
             target = mask & kept
             if column not in out.columns:
                 out[column] = pd.Series([None] * len(out), index=out.index, dtype=object)
-            out[column] = _with_value(out[column], target, edit.get("value"))
+            out[column] = _with_value(out[column], target, edit.get("value"), say)
             changed |= target
         elif op in (SCALE, OFFSET, EXPR):
             target = (mask & kept).to_numpy()
@@ -950,7 +941,7 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
             kept &= ~(mask & added)
         locals_series.update(kept=kept, changed=changed, removed=removed, restored=restored, added=added)
     kept, changed, removed, restored = (locals_series[n] for n in ("kept", "changed", "removed", "restored"))
-    out.index = _with_added_labels(frame.index, out[levels], adds, layer.label)
+    out.index = _with_added_labels(frame.index, out[levels], adds, layer.label, say)
     result = out.drop(columns=levels)[kept.to_numpy()]
     meta = getattr(frame, "metadata", None)
     if isinstance(meta, dict):
@@ -981,7 +972,7 @@ def _label_type(level, given):
     return _time_type(pd.Series(level)), pd.api.types.infer_dtype(given, skipna=True) if kind == "empty" else kind
 
 
-def _label_cell(value, times, kind):
+def _label_cell(value, times, kind, say):
     """*value* as a label (``_label_type``), in a one-cell column; None when it
     is missing or none of the kind."""
     import pandas as pd
@@ -991,7 +982,7 @@ def _label_cell(value, times, kind):
     if _is_missing_value(value):
         return None
     if times is not None:
-        return _time_cell(value, times, 0)
+        return _time_cell(value, times, 0, say)
     return pd.Series([value]) if kind in _LABELS_IT_JOINS.get(type(value), ()) else None
 
 
@@ -1010,7 +1001,7 @@ def _with_cells(level, cells):
     return pd.Index(pd.Series(grown).reindex([at.get(place, place) for place in range(rows)]))
 
 
-def _with_written_labels(level, column, layer_label):
+def _with_written_labels(level, column, layer_label, say):
     """*level* of a table's row labels as the edits wrote it: *column* is the
     one the node shows it as, as they left it. A row keeps its label where the
     value is none of the level's kind; a line says so."""
@@ -1026,19 +1017,19 @@ def _with_written_labels(level, column, layer_label):
     if not written:
         return level
     times, kind = _label_type(level, [*written.values()])
-    cells = {place: _label_cell(value, times, kind) for place, value in written.items()}
+    cells = {place: _label_cell(value, times, kind, say) for place, value in written.items()}
     unread = [place for place, cell in cells.items() if cell is None and not _is_missing_value(written[place])]
     for place in unread:
         del cells[place]
     if unread:
-        print(
+        say(
             f"{_NAME}: {layer_label} labels its rows by {column.name}, and {written[unread[0]]} does not read as one; "
             f"{'1 row keeps its label' if len(unread) == 1 else f'{len(unread)} rows keep their labels'}."
         )
     return _with_cells(level, cells)
 
 
-def _with_added_labels(index, columns, adds, layer_label):
+def _with_added_labels(index, columns, adds, layer_label, say):
     """*index*, the row labels a table came with, as the edits leave them.
     *columns* are the ones the node shows its levels as, as the edits left
     them: the rows it came with first (``_with_written_labels``), then the ones
@@ -1061,7 +1052,7 @@ def _with_added_labels(index, columns, adds, layer_label):
         level = plain = _plain(own)
         given = [None] * len(adds)
         if name in columns:
-            level = _with_written_labels(plain, columns[name], layer_label)
+            level = _with_written_labels(plain, columns[name], layer_label, say)
             given = columns[name].iloc[len(own):].tolist()
         same = same and level is plain
         times, kind = _label_type(level, given)
@@ -1075,9 +1066,9 @@ def _with_added_labels(index, columns, adds, layer_label):
             taken = set(held)
         cells = {}
         for add, value in zip(adds, given):
-            feature_id, cell = add["id"], _label_cell(value, times, kind)
+            feature_id, cell = add["id"], _label_cell(value, times, kind, say)
             if cell is None and not _is_missing_value(value):
-                print(
+                say(
                     f"{_NAME}: {layer_label} labels its rows by {name}, and {value} does not read as one; "
                     f"the add of {feature_id} leaves it out."
                 )
@@ -1093,7 +1084,7 @@ def _with_added_labels(index, columns, adds, layer_label):
                         label = f"{feature_id}-{count}"
                     cell = pd.Series([label])
                 if repeated:
-                    print(
+                    say(
                         f"{_NAME}: {layer_label} labels its rows by {name}, and a row has {value} already; "
                         f"the add of {feature_id} takes {label}."
                     )
@@ -1213,13 +1204,13 @@ def _envelope(layer: _Layer, edited: bool):
             out["workspace"] = layer.workspace
         return out
     if layer.frame is not None:
-        from utk_curio.sandbox.util.codec import is_geospatial_frame
+        from utk_curio.sandbox.util.codec import is_geospatial_frame, named_levels_as_columns
         from utk_curio.sandbox.util.parsers import parseOutput
 
         frame = layer.frame
         if is_geospatial_frame(frame):
             # GeoJSON keeps no row labels but by the names the node shows them by.
-            frame, _ = _with_levels(frame)
+            frame, _ = named_levels_as_columns(frame)
         out = parseOutput(frame)
         out.pop("schema", None)
         if layer.name:
@@ -1232,26 +1223,32 @@ def _envelope(layer: _Layer, edited: bool):
     return layer.envelope
 
 
-def edit_features(value, edits, key=None, layer=None, keys=None, new_layers=None, crs=None, by_input=False):
-    """The input with *edits* applied to the features of the layer each edit
-    names (else *layer*), by that layer's id column (*keys*, else *key*; ``id``
-    for a new layer) or by a condition, and the *new_layers* the node makes.
-    *crs* is the CRS the node's map drew the layers in, the one a drawn
-    geometry is in. With *by_input*, *value* is the node's inputs, one per
-    circle. See the module's docstring."""
-    if by_input:
-        layers, single_table = _layers_by_input(value), False
-    elif value is None:
-        raise ValueError(
-            f"{_NAME} has no input. Run the node that feeds it, and check that its code returns its result."
-        )
-    if not edits and not new_layers:
-        print(f"{_NAME}: no edits yet; the input is handed on as it came.")
-        if by_input:
-            return {"dataType": "outputs", "data": [_envelope(item, False) for item in layers]}
-        return value
-    if not by_input:
-        layers, single_table = _layers_of(value)
+class EditedLayers(NamedTuple):
+    """What the node's edits make of its input (:func:`edited_layers`): the
+    input's *layers*, the edits in them, the new layers the node *made*, which
+    of either an edit applied to (*edited*, by ``id``), and whether the input
+    is one table (*single_table*)."""
+
+    layers: list
+    made: list
+    edited: set
+    single_table: bool
+
+    @property
+    def one_table(self) -> bool:
+        """Whether the node hands on one table, no layers by their names."""
+        return self.single_table and not self.made
+
+
+def edited_layers(
+    value, edits, key=None, layer=None, keys=None, new_layers=None, crs=None, by_input=False, say=_say,
+) -> EditedLayers:
+    """The layers of *value*, the node's input, with *edits* applied, and the
+    *new_layers* the node makes, all as :func:`edit_features` takes them. What
+    the edits did, and each one skipped, is said through *say*, called with a
+    line and ``skipped`` (:func:`_say`): a read that keeps the lines out of
+    its log counts them instead (``reads/networks.py``)."""
+    layers, single_table = (_layers_by_input(value), False) if by_input else _layers_of(value)
     made = _new_layers(new_layers, _drawn_crs(layers, crs), _shared_workspace(layers))
     made_names = {item.name for item in made}
     taken = {item.name for item in layers if item.name}
@@ -1265,7 +1262,6 @@ def edit_features(value, edits, key=None, layer=None, keys=None, new_layers=None
     for edit in edits or []:
         target_name = edit.get("layer") if isinstance(edit, dict) and edit.get("layer") else layer
         groups.setdefault(target_name, []).append(edit)
-    everything = layers + made
     edited = set()
     for target_name, group in groups.items():
         is_new = target_name in made_names
@@ -1275,22 +1271,45 @@ def edit_features(value, edits, key=None, layer=None, keys=None, new_layers=None
             continue
         target = next(item for item in made if item.name == target_name) if is_new else _pick_layer(layers, target_name)
         if target.fc is not None:
-            target.fc, counts = _edit_fc(target, checked, target_key)
+            target.fc, counts = _edit_fc(target, checked, target_key, say)
         else:
-            target.frame, counts = _edit_frame(target, checked, target_key, crs=crs)
+            target.frame, counts = _edit_frame(target, checked, target_key, say, crs=crs)
         edited.add(id(target))
-        print(_summary(target, target_key, counts))
+        say(_summary(target, target_key, counts))
     for item in made:
         if id(item) not in edited:
-            print(f"{_NAME}: new layer {item.name} has no features yet.")
+            say(f"{_NAME}: new layer {item.name} has no features yet.")
+    return EditedLayers(layers, made, edited, single_table)
+
+
+def edit_features(value, edits, key=None, layer=None, keys=None, new_layers=None, crs=None, by_input=False):
+    """The input with *edits* applied to the features of the layer each edit
+    names (else *layer*), by that layer's id column (*keys*, else *key*; ``id``
+    for a new layer) or by a condition, and the *new_layers* the node makes.
+    *crs* is the CRS the node's map drew the layers in, the one a drawn
+    geometry is in. With *by_input*, *value* is the node's inputs, one per
+    circle. See the module's docstring."""
+    if not by_input and value is None:
+        raise ValueError(
+            f"{_NAME} has no input. Run the node that feeds it, and check that its code returns its result."
+        )
+    if not edits and not new_layers:
+        # An input with no value is refused before the line is printed.
+        layers = _layers_by_input(value) if by_input else []
+        print(f"{_NAME}: no edits yet; the input is handed on as it came.")
+        if by_input:
+            return {"dataType": "outputs", "data": [_envelope(item, False) for item in layers]}
+        return value
+    done = edited_layers(value, edits, key=key, layer=layer, keys=keys, new_layers=new_layers, crs=crs, by_input=by_input)
+    layers, made, edited, _single_table = done
     if not edited and not made:
         print(f"{_NAME}: every edit is switched off; the input is handed on as it came.")
         if by_input:
             return {"dataType": "outputs", "data": [_envelope(item, False) for item in layers]}
         return value
-    if single_table and not made:
+    if done.one_table:
         return layers[0].frame
-    envelopes = [_envelope(item, id(item) in edited or item in made) for item in everything]
+    envelopes = [_envelope(item, id(item) in edited or item in made) for item in layers + made]
     if len(envelopes) == 1:
         return envelopes[0]
     return {"dataType": "outputs", "data": envelopes}

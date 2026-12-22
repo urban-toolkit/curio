@@ -669,7 +669,7 @@ def test_a_pip_installs_agents_run_the_prompts_a_clone_runs(pip_install):
         }
         for m in builtin.list_builtin_manifests()
     }
-    assert len(clone) == 8 and all(clone.values()), clone
+    assert len(clone) == 9 and all(clone.values()), clone
     found = _read(pip_install, "agents")["prompts"]
     assert found == clone, (
         f"a pip install's agents read {found}, where a clone's read {clone}"

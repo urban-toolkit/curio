@@ -72,7 +72,7 @@ A finding is drawn around the place judged, with its verdict, for a mapping issu
   "layout": {"type": "grid", "columns": 2, "gap": 8},
   "map": {"id": "review-map", "layerRefs": [
     {"dataRef": "[!! input_0:input_1 !!]", "title": "Tiles", "isPick": true, "selectFields": ["tile_id"], "opacity": 0.3},
-    {"dataRef": "[!! input_0:input_0 !!]", "title": "Network"},
+    {"dataRef": "[!! input_0:input_0 !!]", "title": "Network", "selectFields": ["segment_id"]},
     {"dataRef": "[!! input_0:findings !!]", "title": "Findings"}
   ]},
   "plot": {"mark": "parallel-coordinates", "id": "review-plot", "dataRef": "[!! input_0:input_1 !!]",
@@ -82,11 +82,24 @@ A finding is drawn around the place judged, with its verdict, for a mapping issu
 }
 ```
 
-Tiles brushed in the plot light on the map. Add a candidate's column to the plot's `axis` to brush by its look.
+Tiles brushed in the plot light on the map. Add a candidate's column to the plot's `axis` to brush by its look. To select on the map with view.select, name the layer, Tiles or Network.
 
 ### The reviewer's job
 
 Asked to group what the screen found, read `tiles` and `candidates`, look at the tiles that disagree on the map, and name at most three groups, each a look the photo shows with the same disagreement on the same kind of feature, such as sidewalk lines that leave the mask under trees. A group needs at least two tiles, each a case of its own, that show both; name as its contrast the tiles of the same look whose lines agree, or none when the screen holds none, and count a feature two tiles show once. Title each group by its look and its disagreement, such as *Tree canopy: line off the mask*, and select its tiles in the plot by `tile_id` with view.select, one group at a time, for the person to judge. Leave out a look that recurs without the same disagreement. Assume no cause and no rate across the city, never a sidewalk under trees or shadows the photo does not show, and keep a group that rests on the photo alone provisional. With no such group, say so and select nothing.
+
+### Where the network's lines do not join up
+
+The Network Fixer, one of Curio's agents, checks the network a map draws and selects the places where its lines do not join up, on the review map in the Network layer, by `segment_id`. It finds five kinds of problem: an end that stops short, a crossing with no shared corner, an end on a line with no corner there, a line drawn twice and a part cut off from the rest.
+
+The check sees the lines alone, while a finding's `discrepancy` compares them with the photo. So look at the place on the photo before naming one:
+
+- an end that stops short may be *Missing or broken*, or no mistake;
+- a crossing with no shared corner, or an end on a line with no corner there, may be *Wrong connection*, or only a corner missing in the data;
+- a line drawn twice is often *Extra mapping*;
+- a part cut off from the rest may be *Missing or broken* or *Extra mapping*.
+
+The check never finds what is *Misaligned*: only the photo shows it.
 
 ### Proposals of other models
 

@@ -2815,6 +2815,130 @@ the output has more than one column {column}
 
 {column} mixes values of several kinds
 
+## network.unknown-params
+
+not run: network.check takes {keys}, not {unknown}
+
+## network.name-not-text
+
+not run: {name} is a text, the name of a layer or of a column
+
+## network.bad-tolerance
+
+not run: tolerance is a number of metres from {least} to {most}
+
+## network.bad-kind
+
+not run: kind is one of {kinds}
+
+## network.bad-from
+
+not run: from is a whole number, the next of an earlier answer
+
+## network.not-a-map
+
+not run: {node} draws no map and is no {{template.label:curio.builtin/edit-features}}. Give nodeId, the map that draws the lines or the {{template.label:curio.builtin/edit-features}} that feeds it.
+
+## network.which-editor
+
+not run: {node} draws the edits of several {{template.label:curio.builtin/edit-features}} nodes. Give layer, the layer to check, or nodeId, one of {editors}.
+
+## network.which-layer
+
+not run: {node} draws several layers of lines. Give layer, one of {layers}.
+
+## network.no-layer
+
+not run: {node} draws no layer of lines named {layer}. Its layers of lines are {layers}.
+
+## network.no-lines
+
+no layer that {node} draws is made of lines alone, so there is no network to check. Give nodeId, another map that draws the lines, or tell the user to give them a layer of their own.
+
+## network.nothing-feeds
+
+no node feeds {node}, so the server holds no lines of it to check. Tell the user to connect the node that gives the lines.
+
+## network.no-input
+
+the server holds no output of what feeds {node}, so there are no lines to check. Tell the user to run {above}, then check again.
+
+## network.browser-only
+
+only a browser holds what feeds {node}, so its lines cannot be checked here. Tell the user to give it the lines from a node that runs on the server, such as {{template.label:curio.builtin/data-loading}}.
+
+## network.own-unknown-no-saved
+
+the run that made {name}'s own results does not say which datasets it read, and everyone in this dataflow reads a check, so those results are not checked. The dataflow has no saved output to check instead. Tell {name} that once {owner} runs and saves the dataflow, you can check its saved output.
+
+## network.own-unreadable-no-saved
+
+{name}'s own results read {datasets}, which {owner}, who owns this dataflow, cannot read, and everyone in it reads a check, so those results are not checked. The dataflow has no saved output to check instead. Tell {name} that once {owner} runs and saves the dataflow, you can check its saved output.
+
+## network.unreadable-editor
+
+{editor} cannot read its own code, so its edits are not known. Tell the user to put the code right, or to ask the {{agent.name:agent.curio.node-builder}} to, then check again. The node says: {problem}
+
+## network.edits-failed
+
+the edits of {editor} do not apply to what feeds it, so its lines are not known. Tell the user to put that right in the node, then check again. Its next run would say: {why}
+
+## network.no-coordinate-system
+
+the lines of {node} are in no coordinate system, or in one with no code, so their lengths in metres are not known. Tell the user to put that right in the node that makes them: `set_crs` says which system their coordinates are in, and `to_crs(4326)` moves lines whose system has no code to degrees.
+
+## network.misplaced
+
+the lines of {node} do not lie where their coordinate system says, or lie past 84 degrees north or 80 degrees south, so their lengths in metres are not known. Tell the user to look at the coordinate system the node that makes them gives.
+
+## network.too-dense
+
+the lines of {node} lie on each other in too many places to compare, as two networks in one layer do. Tell the user to keep one network, or a smaller area, in the node that makes them.
+
+## network.too-large
+
+{node} draws {lines} lines of {corners} corners, and a check takes at most {most_lines} lines and {most_corners} corners. Tell the user to keep a smaller area in the node that makes them.
+
+## network.no-key
+
+not run: nothing says which column holds the lines' ids, so give key. {columns}
+
+## network.no-key-column
+
+not run: the lines have no column {key}. {columns}
+
+## network.key-empty
+
+not run: {key} holds no id for {count} of the lines. {columns}
+
+## network.key-too-long
+
+not run: {key} holds more than {most} characters for {count} of the lines, more than a selection can name. {columns}
+
+## network.key-shared
+
+not run: {count} of the {lines} lines share their {key} with another, so it does not tell the lines apart. {columns}
+
+## network.columns-that-do
+
+These columns tell each line apart: {columns}.
+
+## network.no-column-does
+
+No column of theirs tells each line apart. Tell the user to give each line an id in the node that makes them.
+
+## network.read-failed
+
+the lines of {node} could not be read just now (status {status}); try again in a moment
+
+## network.no-map
+
+{editor} feeds no map directly, so no map shows its edits before a run. Name the lines to the user, or select them in a map further on, by its id, once the nodes between have run.
+
+## network.checked-in-an-earlier-turn
+
+[This turn called network.check with {call}. {in_problems} of its {lines} lines were in a problem ({counts}), and {open_ends} more ends, not at the network's edge, were near no line. No place it found is kept here, and the lines may have changed since: call network.check again before you name or select any.]
+
 ## cell-file.empty
 
 no file: the cell is empty
