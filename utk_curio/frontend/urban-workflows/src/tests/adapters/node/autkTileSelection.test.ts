@@ -48,8 +48,8 @@ describe("the maps whose tiles can be selected", () => {
   test("each says what its document asks and what a click on it does now, with the zoom it was drawn at", () => {
     const spec = { map: [
       { id: "photo", basemap: { source: { urlTemplate: "input_0" }, isPick: true, pickedComps: [5, "6"] } },
-      { basemap: { source: { preset: "osmLight" }, title: "Streets", isPick: true, pickZoom: 19 } },
-      { id: "roads", basemap: { source: { preset: "osmLight" } }, layerRefs: [{ dataRef: "roads", isPick: true }] },
+      { basemap: { source: "osmLight", title: "Streets", isPick: true, pickZoom: 19 } },
+      { id: "roads", basemap: { source: "osmLight" }, layerRefs: [{ dataRef: "roads", isPick: true }] },
       { layerRefs: [{ dataRef: "roads" }] },
     ] };
     const roads = { layerInfo: { id: "roads", typeLayer: "roads" }, layerRenderInfo: { isClick: true } };
@@ -68,7 +68,7 @@ describe("the maps whose tiles can be selected", () => {
   });
 
   test("a map with terrain has none: autk-map selects no tile there", () => {
-    const spec = { map: { basemap: { source: { preset: "osmLight" }, isPick: true }, terrain: { exaggeration: 1 } } };
+    const spec = { map: { basemap: { source: "osmLight", isPick: true }, terrain: { exaggeration: 1 } } };
     expect(tileMapsOf({ maps: [drawn(layer("Basemap", 19, false, { supportsPicking: false }))] }, spec, panesOf(spec))).toEqual([]);
     expect(tileMapsOf(null, spec, panesOf(spec))).toEqual([]);
   });

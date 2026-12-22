@@ -243,7 +243,7 @@ describe("a pick is read from the map that picked", () => {
   ])("a pick on the map tiles of a basemap %s is of tiles, of the zoom the map drew them at, whichever layer picks by then", (_name, titled, layerId) => {
     const drawn = { map: [
       { layerRefs: [{ dataRef: "roads", isPick: true }] },
-      { id: "photo", basemap: { source: { preset: "osmLight" }, pickZoom: 19, ...titled }, layerRefs: [{ dataRef: "roads" }] },
+      { id: "photo", basemap: { source: "osmLight", pickZoom: 19, ...titled }, layerRefs: [{ dataRef: "roads" }] },
     ] };
     for (const picking of [layerId, "roads", null]) {
       const grammar = grammarThatRan(drawn, pickingMap("roads"), onTiles(pickingMap(picking), layerId, 18));
@@ -257,7 +257,7 @@ describe("a pick is read from the map that picked", () => {
   });
 
   test("a pick under a title that a layer of the map has is on that layer, not on the basemap", () => {
-    const drawn = { map: { basemap: { source: { preset: "osmLight" } }, layerRefs: [{ dataRef: "roads", title: "Basemap" }] } };
+    const drawn = { map: { basemap: { source: "osmLight" }, layerRefs: [{ dataRef: "roads", title: "Basemap" }] } };
     const grammar = grammarThatRan(drawn, onTiles(pickingMap("Basemap"), "Basemap"));
     expect(mapState().tilesPickedOn(grammar, drawn, 0, "Basemap", panesOf(drawn))).toBeNull();
     expect(mapState().pickOn(grammar, drawn, 0, "Basemap", panesOf(drawn))).toEqual({ index: 0, entry: drawn.map, table: "roads" });
