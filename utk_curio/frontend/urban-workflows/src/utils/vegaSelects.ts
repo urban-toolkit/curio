@@ -78,36 +78,47 @@ function filtersBySelection(steps: any[]): boolean {
   });
 }
 
-/** The names of the *params* that select by a brush. */
-const brushNames = (params: any[]): string[] =>
-  params.filter(({ select }) => (select.type ?? select) === "interval").map(({ name }) => name);
-
 /**
- * The brushes of a chart made in a plot that shows only selected rows, by name:
- * one whose every layer of the node's rows filters them by the selection. The
- * brush's own selection, back on those rows, would take the ones it has yet to
- * reach from under the pointer. A brush declared above several plots is made in
- * all of them, and a layer with rows of its own is no layer of the node's.
+ * The selects of a chart made in a plot that shows only selected rows: one
+ * whose every layer of the node's rows filters them by the selection. The
+ * select's own selection, back on those rows, would take the others from under
+ * the pointer. A select declared above several plots is made in all of them,
+ * and a layer with rows of its own is no layer of the node's.
  */
-export function brushesInFilteredPlots(spec: unknown): Set<string> {
+function madeInFilteredPlots(spec: unknown): any[] {
   // A plot is a unit view, or the outermost view that layers some.
-  const plots = new Map<object, { brushes: string[]; filtered: boolean[] }>();
+  const plots = new Map<object, { selects: any[]; filtered: boolean[] }>();
   for (const path of viewPaths(spec)) {
     const unit = path[path.length - 1];
     if (unit.mark === undefined) continue;
     const view = path.find(({ layer }) => Array.isArray(layer)) ?? unit;
-    const plot = plots.get(view) ?? { brushes: [], filtered: [] };
+    const plot = plots.get(view) ?? { selects: [], filtered: [] };
     plots.set(view, plot);
-    plot.brushes.push(...brushNames(selectParams(path)));
+    plot.selects.push(...selectParams(path));
     // A view below the top with `data` starts from its rows as they are. The top's own is the node's input.
     const from = path.reduce((last, { data }, depth) => (depth > 0 && data !== undefined ? depth : last), 0);
     if (from > 0 && !namesDataset(path[from].data)) continue;
     plot.filtered.push(filtersBySelection(path.slice(from).flatMap(({ transform }) => (Array.isArray(transform) ? transform : []))));
   }
   const all = [...plots.values()];
-  const madeInFiltered = (brush: string) =>
-    all.every(({ brushes, filtered }) => !brushes.includes(brush) || (filtered.length > 0 && filtered.every(Boolean)));
-  return new Set(all.flatMap(({ brushes }) => brushes).filter(madeInFiltered));
+  return all.flatMap(({ selects }) => selects).filter(({ name }) =>
+    all.every(({ selects, filtered }) => !selects.some((made) => made.name === name) || (filtered.length > 0 && filtered.every(Boolean))));
+}
+
+/** The brushes of a chart made in a plot that shows only selected rows (`madeInFilteredPlots`), by name. */
+export function brushesInFilteredPlots(spec: unknown): Set<string> {
+  return new Set(madeInFilteredPlots(spec).filter(({ select }) => (select.type ?? select) === "interval").map(({ name }) => name));
+}
+
+/**
+ * The selects of a chart, by name, whose selection it leaves to the views
+ * linked to it: those made in a plot that shows only selected rows
+ * (`madeInFilteredPlots`), and its zooms, which would light every row in view
+ * over the ones a person zooms to see.
+ */
+export function selectsForOthers(spec: unknown): Set<string> {
+  const zooms = selectParams(viewsOf(spec)).filter(({ bind }) => bind === "scales");
+  return new Set([...madeInFilteredPlots(spec), ...zooms].map(({ name }) => name));
 }
 
 /**

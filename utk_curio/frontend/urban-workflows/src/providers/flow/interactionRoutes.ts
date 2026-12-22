@@ -12,7 +12,7 @@
  */
 import { interactionHandleView, isInteractionEdge, type EdgeLike } from '../../contracts/interactionEdges';
 import { selectsOfView } from '../../utils/autkSelects';
-import { holdsSelection } from '../../utils/references/selectionTags';
+import { holdsSelection, selectsNow } from '../../utils/references/selectionTags';
 import type { IInteraction } from './flowTypes';
 
 /** One way an interaction edge carries selections: out of a node, or one of its views, into a node, or one of its views. */
@@ -48,6 +48,29 @@ export function interactionRoutes(edges: readonly RoutedEdge[]): Map<string, Int
     }
   }
   return routes;
+}
+
+/**
+ * The routes that hand a view its own selection back, by the view's id, as if
+ * one more view linked to it told it: one for each view *takesItsOwn* names
+ * that an interaction edge joins to another view. None for a view fed by a
+ * Data Pool that an interaction edge reaches: its rows come with the pool's
+ * marks, its own selection's among them.
+ */
+export function ownRoutes(
+  edges: readonly RoutedEdge[],
+  isPool: (id: string) => boolean,
+  takesItsOwn: (id: string) => boolean,
+): Map<string, InteractionRoute> {
+  // Each edge is a route each way, so each end is the `from` of one.
+  const routes = [...interactionRoutes(edges).values()];
+  const marking = new Set(routes.map(({ from }) => from).filter(isPool));
+  const marked = new Set(
+    edges.filter((edge) => !isInteractionEdge(edge) && marking.has(String(edge.source))).map(({ target }) => String(target)),
+  );
+  return new Map(routes
+    .filter(({ from, to }) => !isPool(to) && !marked.has(from) && takesItsOwn(from))
+    .map(({ from }) => [from, { from, fromView: null, to: from, toView: null }]));
 }
 
 /** Whether two deliveries are the same: from one node, to one view (or the whole node), of the same selects. */
@@ -101,9 +124,30 @@ export function staysNewest(held: IInteraction | undefined, given: IInteraction)
     && (!held.byItself || holdsSelection(held.details));
 }
 
-/** What a view that holds *held* holds once *given*, one view's deliveries, reach it: them, or still *held* (`staysNewest`). */
-export function received(held: IInteraction[], given: IInteraction[]): IInteraction[] {
-  return given.every((delivery) => held.some((entry) => staysNewest(entry, delivery))) ? held : given;
+/**
+ * What the view *receiver*, which holds *held*, holds once *given*, one view's
+ * deliveries, reach it: them, or still *held* (`staysNewest`). Its own
+ * selection cleared takes no other view's off it, and another view's cleared
+ * takes off none made in it.
+ */
+export function received(held: IInteraction[], given: IInteraction[], receiver: string): IInteraction[] {
+  const shown = held[held.length - 1];
+  const from = given[0]?.nodeId;
+  const clearsNoneOfThese = !given.some(({ details }) => selectsNow(details)) && from !== shown?.nodeId
+    && (from === receiver || (shown?.nodeId === receiver && selectsNow(shown.details)));
+  return clearsNoneOfThese || given.every((delivery) => held.some((entry) => staysNewest(entry, delivery))) ? held : given;
+}
+
+/**
+ * The deliveries among *choices*, each one view's, of the view a person
+ * selected in last, by *selectedIn*, the views people selected in, the newest
+ * last. The first of *choices* when none is known to be later.
+ */
+export function madeLast(choices: IInteraction[][], selectedIn: readonly string[]): IInteraction[] | undefined {
+  const place = ([delivery]: IInteraction[]) => selectedIn.indexOf(delivery.nodeId);
+  return choices.reduce<IInteraction[] | undefined>(
+    (last, choice) => (last === undefined || place(choice) > place(last) ? choice : last), undefined,
+  );
 }
 
 /**
