@@ -1334,8 +1334,12 @@ an Autark document that loads everything it draws passes `needsInput: false`.
 Both fill an empty editor through
 [`useStarterSpec.ts`](../utk_curio/frontend/urban-workflows/src/hook/useStarterSpec.ts),
 each with its own ladder (`vegaDefaultSpec.ts`, `autkDefaultSpec.ts`) over the
-column roles in `starterSpec.ts`. Neither ladder fills a node that opens with a
-starter its package ships (`opensWithPackageStarter`,
+column roles in `starterSpec.ts`. The Autark ladder's first rule reads a row
+too: a table of one row whose `ext` is `tiles` (`TILES_EXT` in
+`sandbox/util/collections.py`) is a photo its service gives as map tiles, and
+its document draws that photo, not the box the row's geometry holds. Neither
+ladder fills a node that opens with a starter its package ships
+(`opensWithPackageStarter`,
 [`registry/packageStarter.ts`](../utk_curio/frontend/urban-workflows/src/registry/packageStarter.ts)),
 so a package template whose input arrives before the starters feed still opens
 with its starter and widgets. A starter a ladder chose is not the node's code
@@ -2728,7 +2732,7 @@ Everything an agent reads is hand-written Markdown in `agents/`, the Agent Catal
   | `backend.handler_pattern`, `backend.timeout_classes`, `backend.server_code_permission`, `backend.server_network_permission`, `backend.data_dir_env` | The package backend contract's names | `packages/domain/backend_contract.py` |
   | `backend.default_timeout_class`, `backend.payload_mib`, `backend.result_mib`, `backend.data_dir_mib` | The timeout class of a handler that declares none, and the most a handler's payload, its result and its persistent directory hold, in MiB | `backend_contract.DEFAULT_TIMEOUT_CLASS`, `PAYLOAD_MAX_BYTES`, `RESULT_MAX_BYTES`, `backend_runtime.DATA_DIR_MAX_BYTES` |
   | `include:<path>` | A page of the base entry, rendered, whole | The page |
-  | `vega.starter_ladder`, `autk.starter_ladder` | A starter ladder, one line per rule in order: the layers and column roles it needs, the mark or family it writes, and its description | `contracts.VEGA_STARTER_LADDER`, `AUTK_STARTER_LADDER` |
+  | `vega.starter_ladder`, `autk.starter_ladder` | A starter ladder, one line per rule in order: the layers, the row and the column roles it needs, the mark or family it writes, and its description | `contracts.VEGA_STARTER_LADDER`, `AUTK_STARTER_LADDER` |
   | `starter.dtype_roles` | Which pandas dtypes give which column role, in the order they are tried | `contracts.DTYPE_ROLES` |
   | `vega.schema_url` | The `$schema` of a Vega-Lite spec Curio writes | `contracts.VEGA_SCHEMA_URL` |
   | `image.columns`, `image.column:<name>`, `image.extensions`, `image.threshold` | The column names Simple View checks for images first, one of them by name, the extensions an image URL has elsewhere, and the share of a column's values that must be images | `contracts.IMAGE_COLUMNS`, `IMAGE_EXTENSIONS`, `IMAGE_MATCH_THRESHOLD` |

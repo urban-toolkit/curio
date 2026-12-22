@@ -138,6 +138,7 @@ def _rule(rule) -> dict:
     return {
         "id": rule.id,
         **({"layers": count(rule.layers)} if rule.layers is not None else {}),
+        **({"row": dict(rule.row)} if rule.row else {}),
         "columns": {role: count(c) for role, c in rule.columns},
         "produces": rule.produces,
         "description": rule.description,
@@ -283,7 +284,19 @@ def test_the_starter_tables_are_well_formed():
         assert rule.layers is not None, rule.id
         assert rule.produces in families, rule.id
     assert all(rule.layers is None for rule in contracts.VEGA_STARTER_LADDER)
+    # The browser reads a rule's row in the Autark ladder alone.
+    assert all(rule.row == () for rule in contracts.VEGA_STARTER_LADDER)
     assert {entry.role for entry in contracts.DTYPE_ROLES} <= set(contracts.COLUMN_ROLES)
+
+
+def test_the_starter_ladder_tells_a_photo_of_map_tiles_by_the_row_its_dataset_holds():
+    """The one rule that asks for a row asks for the ``ext`` a photo kept as
+    map tiles has in its table, which the sandbox names and the Data Catalog
+    writes: the browser reads no Python, so its word is held to theirs here."""
+    from utk_curio.backend.app.agents.domain import contracts
+    from utk_curio.sandbox.util.collections import TILES_EXT
+
+    assert [rule.row for rule in contracts.AUTK_STARTER_LADDER if rule.row] == [(("ext", TILES_EXT),)]
 
 
 class TestTheRenderCauseTable:

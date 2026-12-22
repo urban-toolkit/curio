@@ -53,6 +53,14 @@
   ],
   "autkStarterLadder": [
     {
+      "id": "map-tiles",
+      "layers": { "least": 1, "most": 1 },
+      "row": { "ext": "tiles" },
+      "columns": {},
+      "produces": "map",
+      "description": "the photo of that row, as map tiles from its service: a \"basemap\" whose \"source\" has \"urlTemplate\": the input's name and \"attribution\": \"\", with \"layerRefs\": []"
+    },
+    {
       "id": "layers",
       "layers": { "least": 2 },
       "columns": {},

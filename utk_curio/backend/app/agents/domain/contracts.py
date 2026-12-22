@@ -1367,6 +1367,9 @@ class StarterRule:
     columns: tuple[tuple[str, CountRange], ...] = ()
     #: For an Autark rule, how many layers with geometry the input has.
     layers: CountRange | None = None
+    #: For an Autark rule that asks for a layer of one row, what that row
+    #: holds: each column it names, with its value.
+    row: tuple[tuple[str, str], ...] = ()
 
 
 def _starter_ladder(rules: list[dict]) -> tuple[StarterRule, ...]:
@@ -1376,6 +1379,7 @@ def _starter_ladder(rules: list[dict]) -> tuple[StarterRule, ...]:
             rule["id"], rule["produces"], rule["description"],
             columns=tuple((role, _count(count)) for role, count in rule["columns"].items()),
             layers=_count(rule["layers"]) if "layers" in rule else None,
+            row=tuple(rule.get("row", {}).items()),
         )
         for rule in rules
     )
@@ -2132,13 +2136,19 @@ def _layer_phrase(count: CountRange) -> str:
     return f"{_number(count.least)} to {_number(count.most)} {noun}"
 
 
+def _row_phrase(row: tuple[tuple[str, str], ...]) -> str:
+    """The one row an Autark starter rule needs, by what its columns hold."""
+    return "one row with " + _join([f"{json.dumps(column)}: {json.dumps(value)}" for column, value in row], "and")
+
+
 def render_starter_ladder(rules: tuple[StarterRule, ...]) -> str:
     """A starter ladder, one ``- <condition> -> <produces>: <description>`` line
-    per rule in ladder order. The condition joins the layers and the column
-    roles the rule needs with ``+``."""
+    per rule in ladder order. The condition joins the layers, the row and the
+    column roles the rule needs with ``+``."""
     lines = []
     for rule in rules:
         terms = [_layer_phrase(rule.layers)] if rule.layers else []
+        terms += [_row_phrase(rule.row)] if rule.row else []
         terms += [_role_phrase(role, count) for role, count in rule.columns]
         lines.append(f"- {' + '.join(terms) or 'any input'} -> {rule.produces}: {rule.description}")
     return "\n".join(lines)

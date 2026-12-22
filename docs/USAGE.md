@@ -2575,6 +2575,7 @@ The first matching rule wins:
 
 | the input has | you get |
 |---|---|
+| one photo its service gives as map tiles: a layer of one row whose `ext` is `tiles` | a map of that photo: a basemap that names the input, and no layer |
 | two or more layers with geometry | a map with one layer per table |
 | one layer with a quantitative column | a map coloured by the first quantitative column, `interpolateViridis`, its legend titled with the column |
 | one layer with a nominal column | a map coloured by the first nominal column, `schemeTableau10`, its legend titled with the column |
