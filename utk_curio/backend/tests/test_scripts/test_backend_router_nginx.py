@@ -20,6 +20,10 @@ Through nginx:
   passes them on;
 * a raster reaches the page with the header line of its description at the
   most the sandbox sends, 64 KiB, on each route that passes one on;
+* a map tile and a collection's file, whose URL holds a signed link's token,
+  come from the process that owns their dataflow, home when the URL names
+  none, with one CORS header, as their refusals do, and nginx's log holds no
+  such URL when the backend fails the request;
 * a Socket.IO connection upgrades to a WebSocket at the process its handshake
   names, and one that polls first stays with that process;
 * the backend sees the host the page asked for, and the address nginx was
@@ -68,6 +72,9 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 #: JSON-encoded columns, its index levels and those a reset puts back.
 COLUMN_HEADERS = ("X-Curio-Schema", "X-Curio-Encoded-Object-Columns", "X-Curio-Index-Columns",
                   "X-Curio-Resettable-Index-Columns")
+#: The tokens of the signed links here, by what a backend answers to each: what
+#: the link opens, a refusal, and nothing, its connection closed.
+OPENS, REFUSED, FAILS = "a-token-that-opens", "a-token-that-is-refused", "a-token-that-gets-no-answer"
 
 
 def _a_tables_arrow_headers() -> dict[str, str]:
@@ -103,12 +110,22 @@ class _Handler(RequestHeadDeadline, WSGIRequestHandler):
     """The backend's request handler (``backend/server.RequestHandler``)."""
 
 
+def _no_answer() -> Response:
+    """The request's connection closed with no answer, as when its backend
+    fails: nginx answers 502."""
+    request.environ["werkzeug.socket"].shutdown(socket.SHUT_RDWR)
+    return Response()
+
+
 class _Backend:
     """A stand-in for backend process *number*: it says which process it is
     and keeps the path of each request it gets, reads an upload as it comes,
-    streams events, and serves Socket.IO."""
+    streams events, opens, refuses or fails a signed link by its token, and
+    serves Socket.IO."""
 
     def __init__(self, number: int):
+        from utk_curio.backend.app import CORS_HEADERS
+
         self.number = number
         self.paths: list[str] = []
         self.got_a_megabyte = threading.Event()
@@ -152,6 +169,20 @@ class _Backend:
         def a_raster(project_id=None):
             return Response(f"raster of process {number}".encode(), mimetype="image/tiff",
                             headers=_a_rasters_headers())
+
+        @app.get("/api/projects/<project_id>/map-tiles/<z>/<x>/<y>")
+        @app.get("/api/map-tiles/<z>/<x>/<y>")
+        @app.get("/api/media/<token>")
+        def behind_a_signed_link(token=None, **_place):
+            token = request.args.get("t", token)
+            if token == FAILS:
+                return _no_answer()
+            said, status = ("refused", 403) if token == REFUSED else ("opened", 200)
+            return Response(f"{said} by process {number}", status=status, headers=CORS_HEADERS)
+
+        @app.get("/api/fails")
+        def fails():
+            return _no_answer()
 
         @app.route("/", defaults={"path": ""}, methods=["GET", "POST"])
         @app.route("/<path:path>", methods=["GET", "POST"])
@@ -224,13 +255,19 @@ def router(tmp_path_factory):
             backend.stop()
 
 
-def _ask(router, path: str, *, headers=None, method: str = "GET") -> tuple[int, bytes]:
+def _answer(router, path: str, *, headers=None, method: str = "GET") -> tuple:
+    """``(status, headers, body)`` of what nginx answers."""
     asked = urllib.request.Request(f"http://127.0.0.1:{router.port}{path}", method=method, headers=headers or {})
     try:
         with _OPENER.open(asked, timeout=PATIENCE_S) as answer:
-            return answer.status, answer.read()
+            return answer.status, answer.headers, answer.read()
     except urllib.error.HTTPError as refused:
-        return refused.code, refused.read()
+        return refused.code, refused.headers, refused.read()
+
+
+def _ask(router, path: str, *, headers=None, method: str = "GET") -> tuple[int, bytes]:
+    status, _headers, body = _answer(router, path, headers=headers, method=method)
+    return status, body
 
 
 def _process(router, path: str, headers=None) -> int:
@@ -450,6 +487,45 @@ def test_a_raster_reaches_the_page_with_the_header_of_its_description_at_its_mos
     assert body == b"raster of process 1"
     for name, value in sent.items():
         assert got.get(name) == value, f"{name} did not reach the page as the backend sent it"
+
+
+def _linked(token: str) -> dict[str, int]:
+    """Each URL that holds *token*, a signed link's, with the process it
+    reaches, as a page that sends no header asks it: a map tile on the path of
+    a dataflow process 1 owns, one on none, and a collection's file."""
+    return {
+        f"/api/projects/{OWNED[1]}/map-tiles/14/4200/6088?t={token}": 1,
+        f"/api/map-tiles/14/4200/6088?t={token}": 0,
+        f"/api/media/{token}": 0,
+    }
+
+
+@pytest.mark.parametrize("token, status, said", [(OPENS, 200, "opened"), (REFUSED, 403, "refused")])
+def test_a_signed_links_answer_comes_with_one_cors_header(router, token, status, said):
+    """A browser hands a page an answer from another origin, a refusal too,
+    only when ``Access-Control-Allow-Origin`` comes with it once: the
+    backend's goes on, and nginx adds none."""
+    for url, process in _linked(token).items():
+        got, headers, body = _answer(router, url)
+        assert (got, body) == (status, f"{said} by process {process}".encode()), url
+        assert headers.get_all("Access-Control-Allow-Origin") == ["*"], url
+
+
+def test_nginxs_log_holds_no_signed_link_its_backend_fails(router):
+    """nginx writes the URL of a request its backend fails in its error log,
+    query and all, as it does of the last one asked here, whose URL holds no
+    token; of those before it, whose URL holds one, it writes nothing."""
+    last = "/api/fails?asked=last"
+    for url in (*_linked(FAILS), last):
+        status, _body = _ask(router, url)
+        assert status == 502, f"{url}: {status}"
+    # nginx writes the line of a failure before it answers the request: once
+    # the last one's is there, so is any it wrote of the links'.
+    deadline = time.monotonic() + PATIENCE_S
+    while last not in (log := router.log.read_text(errors="replace")):
+        assert time.monotonic() < deadline, f"nginx wrote no line of the last request: {log[-2000:]}"
+        time.sleep(0.05)
+    assert [line for line in log.splitlines() if FAILS in line] == []
 
 
 @pytest.mark.parametrize("transports", [["websocket"], ["polling", "websocket"]])

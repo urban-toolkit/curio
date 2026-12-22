@@ -10,7 +10,9 @@ Whoever holds a link reads what it names while it lasts, so no log keeps one.
 :func:`without_tokens` takes every link's token out of a text: every log
 record goes through it as it is made (``sink_keys.install_log_scrub``), the
 request log's among them, and so does everything the monitor's error log
-keeps (``monitor/errors.record``).
+keeps (``monitor/errors.record``). The nginx in front of several backend
+processes writes no error of a request whose URL holds a token
+(``cli/backend_group.SIGNED_LINK_ROUTES``, which a new kind of link joins).
 """
 
 from __future__ import annotations
