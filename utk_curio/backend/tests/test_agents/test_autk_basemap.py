@@ -112,6 +112,44 @@ def test_an_input_written_in_the_wrong_place_is_told_the_form(basemap, where, fo
         assert json.dumps(form) in verdict["detail"]
 
 
+@pytest.mark.parametrize("basemap", [CHIP, [CHIP], 5], ids=["an input's name", "a list", "a number"])
+def test_a_basemap_of_another_json_type_is_told_that_alone(basemap):
+    """What its schema says of the fields such a value cannot have is left
+    out, in a map written alone and in one of a list."""
+    form = contracts.autk_schema_curio_runs(contracts.load_autk_schema())["definitions"]["BasemapSpec"]["description"]
+    view = map_of(basemap, layers=("input_1",))
+    for views, where in ((view, "map.basemap"), ([map_of(layers=("input_0",)), view], "map[1].basemap")):
+        detail = dv._detail(f"{where}: {basemap!r} is not of type 'object' ({form})")
+        assert checked(views) == {"status": dv.STATUS_INVALID, "detail": detail}
+
+
+@pytest.mark.parametrize("picks, said", [
+    ({}, 'missing "isPick"'),
+    ({"isPick": False}, '"isPick" cannot be false'),
+], ids=["no isPick", "isPick false"])
+@pytest.mark.parametrize("picked, where", [
+    (lambda picks: map_of({"source": "osmLight", "pickedComps": [1], **picks}, layers=("input_1",)), "basemap"),
+    (lambda picks: {"layerRefs": [{"dataRef": "input_0", "pickedComps": [0], **picks}]}, "layerRefs[0]"),
+], ids=["a basemap", "a layer"])
+def test_what_is_picked_from_the_start_is_told_the_isPick_it_needs(picked, where, picks, said):
+    view = picked(picks)
+    assert checked(view) == {"status": dv.STATUS_INVALID, "detail": f"map.{where}: {said}"}
+    assert checked([map_of(layers=("input_0",)), view]) == {
+        "status": dv.STATUS_INVALID, "detail": f"map[1].{where}: {said}",
+    }
+    assert checked(picked({"isPick": True})) == VALID
+
+
+def test_a_value_a_field_cannot_have_is_told_where_no_other_rule_says_the_field_is_missing():
+    """guard: a document the schema refuses is always told something."""
+    import jsonschema
+
+    rule = jsonschema.Draft7Validator({"not": {"properties": {"isPick": {"const": False}}}})
+    for value in ({"isPick": False}, {}):
+        told = dv._told(list(rule.iter_errors(value)))
+        assert [dv._messages(error, jsonschema) for error in told] == [['the document: "isPick" cannot be false']]
+
+
 def test_a_basemaps_source_is_told_what_is_wrong_with_it_as_the_kind_it_is():
     """A source is a preset's name or an object. An object that lacks a field
     is told of the field, not that it is no preset."""

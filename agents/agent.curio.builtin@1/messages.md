@@ -1197,6 +1197,10 @@ an Autark grammar document must be a JSON object
 
 one of {choices}
 
+## document.autk-barred-value
+
+{where}: "{key}" cannot be {value}
+
 ## document.root-name
 
 the document
