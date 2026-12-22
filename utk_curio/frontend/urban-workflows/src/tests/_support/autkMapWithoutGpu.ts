@@ -38,7 +38,11 @@ export function autkMapWithoutGpu(): any {
 
         draw(): void {}
     }
-    return { ...build, AutkMap };
+    // What a node asks for the page's device through (adapters/node/autkMapDevice).
+    class Renderer extends build.Renderer {
+        async initWebGPU(): Promise<void> {}
+    }
+    return { ...build, AutkMap, Renderer };
 }
 
 /** The layers of *map*, the bottom one first: each one's title, and whether it is hidden. */

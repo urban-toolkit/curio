@@ -50,6 +50,8 @@ export type MountedAutkNode = {
   receive: (entries: unknown[]) => Promise<void>;
   /** The node's document written as *code*, as typing it in the node's editor writes it. */
   write: (code: string) => void;
+  /** Each document the node wrote itself, in order. */
+  written: () => unknown[];
   /** Show *output* on the node from outside its run, as a Stop does (the behavior's `setOutputCallbackOverride`). */
   show: (output: { code: string; content: string }) => Promise<void>;
 };
@@ -72,6 +74,7 @@ export function mountAutkNode(
   let apply: (spec: string) => Promise<void> = async () => { };
   let showFromOutside: (output: { code: string; content: string }) => void = () => { };
   const setOutput = jest.fn();
+  const setCode = jest.fn();
   const interactions = jest.fn();
   let viewRows: number | undefined;
   let dynamicHandles: any[] | undefined;
@@ -90,7 +93,7 @@ export function mountAutkNode(
       {
         output: { code: '', content: '' },
         setOutput,
-        setCode: jest.fn(),
+        setCode,
         templateData: {},
       } as any,
       options,
@@ -139,6 +142,7 @@ export function mountAutkNode(
       written = next;
       act(() => { mounted.rerender(<Probe />); });
     },
+    written: () => setCode.mock.calls.map(([next]) => next),
     show: async (output) => {
       await act(async () => { showFromOutside(output); });
     },

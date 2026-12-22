@@ -24,6 +24,9 @@ const placed = (coordinates: any, place: (position: number[]) => unknown): any =
 
 const TYPES: Record<string, string> = { Point: "points", LineString: "polylines", Polygon: "polygons" };
 
+/** The name of each table a run loaded, in order. */
+export const tablesLoaded: string[] = [];
+
 class AutkDb {
     private tables = new Map<string, { type: string; collection: any }>();
 
@@ -57,6 +60,7 @@ class AutkDb {
         }));
         const type = layerType ?? TYPES[features[0]?.geometry.type] ?? "polygons";
         this.tables.set(outputTableName, { type, collection: { type: "FeatureCollection", features } });
+        tablesLoaded.push(outputTableName);
     }
 
     getTablesMetadata() {
