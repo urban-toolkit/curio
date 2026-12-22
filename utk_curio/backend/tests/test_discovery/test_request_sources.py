@@ -4,9 +4,11 @@ A ``request`` source's manifest describes the request that asks for one tile
 (``domain/request_form.py``). The ``request`` provider says where a tile is
 asked for and which answers are one (``providers/request.py``), and adding the
 photo writes the one row of its dataset (``application/service_acquire.py``).
+Cook County's photo stands for any of them where one is enough, and what a
+manifest alone decides is checked for every photo of the catalog.
 Nothing here reaches a socket: the providers are given nothing to ask with,
-the photo is added while no service answers, and the county's own tiles are
-those ``scripts/record_discovery_fixtures.py`` kept.
+the photos are added while no service answers, and their own tiles are those
+``scripts/record_discovery_fixtures.py`` kept.
 """
 
 from __future__ import annotations
@@ -59,6 +61,61 @@ WMS_URL = (
     "&CRS=EPSG%3A3857&BBOX=-9754587.801641%2C5142606.825998%2C-9754511.364613%2C5142683.263027"
     "&WIDTH=256&HEIGHT=256&FORMAT=image%2Fpng"
 )
+#: Every shipped source whose photo its service gives as tiles.
+PHOTOS = sorted(
+    path.parent.name for path in SHIPPED_ROOT.glob("*/manifest.json")
+    if json.loads(path.read_text(encoding="utf-8"))["provider"]["type"] == "request"
+)
+RIO = "source.riodejaneiro.aerial-imagery-2024@1"
+NEW_YORK = "source.newyorkstate.aerial-imagery@1"
+NETHERLANDS = "source.netherlands.aerial-imagery-2026@1"
+FRANCE = "source.france.aerial-imagery@1"
+USGS = "source.usgs.imagery@1"
+#: A tile of each photo and what its manifest asks for it, by the tile's sides,
+#: worked out by hand as Cook County's, or by its numbers.
+ASKED_AT = {
+    SOURCE: (TILE, TILE_URL),
+    RIO: (
+        "19/199266/296424",
+        "https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Imagens/Mosaico_2024/ImageServer/exportImage"
+        "?bbox=-4806207.464515%2C-2620337.766644%2C-4806131.027487%2C-2620261.329616&bboxSR=3857&imageSR=3857"
+        "&size=256%2C256&format=jpgpng&f=image",
+    ),
+    NEW_YORK: (
+        "19/154390/197064",
+        "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer/export"
+        "?bbox=-8236395.545841%2C4974445.363771%2C-8236319.108813%2C4974521.800799&bboxSR=3857&imageSR=3857"
+        "&size=256%2C256&format=jpg&f=image",
+    ),
+    NETHERLANDS: (
+        "19/269270/172292",
+        "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"
+        "&LAYERS=2026_orthoHR&STYLES=&CRS=EPSG%3A3857"
+        "&BBOX=544690.26356%2C6867943.428451%2C544766.700588%2C6868019.86548"
+        "&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg",
+    ),
+    FRANCE: (
+        "19/265566/180376",
+        "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"
+        "&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS&STYLES=&CRS=EPSG%3A3857"
+        "&BBOX=261567.510792%2C6250026.491794%2C261643.94782%2C6250102.928822"
+        "&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg",
+    ),
+    USGS: (
+        "16/18746/25072",
+        "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/16/25072/18746",
+    ),
+}
+#: What the corpus holds of each: how many tiles, and the coarser one it holds
+#: with every tile under it, of the zoom nodes read the photo at.
+HELD = {
+    SOURCE: (23, "17/33632/48716"),
+    RIO: (7, "18/99633/148212"),
+    NEW_YORK: (7, "18/77195/98532"),
+    NETHERLANDS: (7, "18/134635/86146"),
+    FRANCE: (7, "18/132783/90188"),
+    USGS: (6, "15/9373/12536"),
+}
 #: The county's image service's answer to a request it takes for a wrong one,
 #: sent with a 200 and a picture's Content-Type.
 OVER_ITS_LIMIT = (
@@ -86,8 +143,12 @@ FORM_CHANGED = (
 ADDED = 1_766_397_600  # 2025-12-22T10:00:00Z
 
 
+def shipped(source: str):
+    return load_source_manifest(SHIPPED_ROOT / source)
+
+
 def cook():
-    return load_source_manifest(SHIPPED_ROOT / SOURCE)
+    return shipped(SOURCE)
 
 
 def written(folder: Path, raw: dict) -> Path:
@@ -136,6 +197,11 @@ class TestTheAddressOfATile:
             ("bbox", BOX), ("bboxSR", "3857"), ("imageSR", "3857"), ("size", "256,256"), ("bandIds", "0,1,2"),
             ("format", "jpgpng"), ("f", "image"),
         ]
+
+    @pytest.mark.parametrize("source", PHOTOS)
+    def test_a_tile_of_every_photo_of_the_catalog_is_asked_for_here(self, source):
+        tile_id, url = ASKED_AT[source]
+        assert address_of(shipped(source), tile_id) == url
 
     @pytest.mark.parametrize("name, path", [
         ("a ready tile service", "tile/19/194864/134528"),
@@ -315,8 +381,8 @@ class TestWhatATileIs:
 
 @pytest.fixture()
 def recorder():
-    """``scripts/record_discovery_fixtures.py``, which kept the tiles of Cook
-    County's photo that the corpus holds."""
+    """``scripts/record_discovery_fixtures.py``, which kept the tiles of each
+    photo that the corpus holds."""
     path = SHIPPED_ROOT.parent / "scripts" / "record_discovery_fixtures.py"
     spec = importlib.util.spec_from_file_location("_scripts_record_discovery_fixtures", path)
     module = importlib.util.module_from_spec(spec)
@@ -324,66 +390,89 @@ def recorder():
     return module
 
 
-def recorded(tile_id: str) -> bytes:
-    """What the county's service answered when it was asked for *tile_id*."""
+def recorded(tile_id: str, source: str = SOURCE) -> bytes:
+    """What the service of *source*'s photo answered when it was asked for *tile_id*."""
     answer = []
     T.FixtureDiscoveryTransport(FIXTURES).download(
-        address_of(cook(), tile_id), answer.append, max_bytes=R.MAX_BYTES_A_PIXEL * 256 * 256,
+        address_of(shipped(source), tile_id), answer.append, max_bytes=R.MAX_BYTES_A_PIXEL * 256 * 256,
     )
     return b"".join(answer)
 
 
 class TestTheRecordedTiles:
-    def test_each_comes_back_by_its_address_and_is_a_tile(self, recorder):
+    def test_every_photo_of_the_catalog_has_some(self, recorder):
+        assert sorted(HELD) == sorted(recorder.TILE_PLAN) == PHOTOS
+
+    @pytest.mark.parametrize("source", HELD)
+    def test_each_comes_back_by_its_address_and_is_a_tile(self, recorder, source):
         index = json.loads((FIXTURES / "index.json").read_text(encoding="utf-8"))
-        planned = recorder.tile_urls(SOURCE)
-        assert len(planned) == 23
+        planned = recorder.tile_urls(source)
+        how_many, _whole = HELD[source]
+        assert len(planned) == how_many
         for url, tile in planned.items():
-            extension = R.check_tile(recorded(tile.tile_id), size=256, source="Example")
+            extension = R.check_tile(recorded(tile.tile_id, source), size=256, source="Example")
             assert index[url]["member"] == f"{tile.file_id}.{extension}"
 
-    def test_the_corpus_holds_those_and_no_other(self, recorder):
-        base = cook().provider.base_url
+    @pytest.mark.parametrize("source", HELD)
+    def test_the_corpus_holds_those_and_no_other(self, recorder, source):
+        base, folder = shipped(source).provider.base_url, recorder.TILE_PLAN[source]["slug"]
         index = json.loads((FIXTURES / "index.json").read_text(encoding="utf-8"))
-        of_the_county = {url: entry for url, entry in index.items() if url.startswith(base)}
-        assert set(of_the_county) == set(recorder.tile_urls(SOURCE))
-        assert {entry["file"] for entry in of_the_county.values()} == {"cookcounty/tiles.zip"}
-        with zipfile.ZipFile(FIXTURES / "cookcounty" / "tiles.zip") as kept:
-            assert sorted(kept.namelist()) == sorted(entry["member"] for entry in of_the_county.values())
-        assert (FIXTURES / "cookcounty" / "tiles.zip").stat().st_size < 1_000_000
+        its_own = {url: entry for url, entry in index.items() if url.startswith(base)}
+        assert set(its_own) == set(recorder.tile_urls(source))
+        assert {entry["file"] for entry in its_own.values()} == {f"{folder}/tiles.zip"}
+        with zipfile.ZipFile(FIXTURES / folder / "tiles.zip") as kept:
+            assert sorted(kept.namelist()) == sorted(entry["member"] for entry in its_own.values())
+        assert (FIXTURES / folder / "tiles.zip").stat().st_size < 1_000_000
 
     def test_one_that_was_not_recorded_is_a_loud_miss(self):
         with pytest.raises(T.FixtureMissing, match="no recorded response for"):
             recorded("19/134536/194864")
 
-    def test_they_lie_where_their_numbers_say(self):
-        """The 16 tiles of zoom 19 under 17/33632/48716, set out by their
-        columns to the east and their rows to the south and made 4 times
-        smaller, show what that one tile shows. Set out any other way they
-        show something else."""
+    @pytest.mark.parametrize("source", HELD)
+    def test_they_lie_where_their_numbers_say(self, source):
+        """The tiles under one coarser tile, 16 of Cook County's and 4 of each
+        other photo's, set out by their columns to the east and their rows to
+        the south and made as many times smaller, show what that one tile
+        shows. Set out any other way they show something else."""
         import numpy as np
         from PIL import Image
 
         def shown(tile_id):
-            return Image.open(io.BytesIO(recorded(tile_id))).convert("L")
+            return Image.open(io.BytesIO(recorded(tile_id, source))).convert("L")
 
+        [photo] = shipped(source).resources
+        zoom, whole = photo.request.tile.zoom, tile_of_id(HELD[source][1])
+        side = 2 ** (zoom - whole.z)
         fine = {
-            (column, row): shown(f"19/{134528 + column}/{194864 + row}") for column in range(4) for row in range(4)
+            (column, row): shown(f"{zoom}/{side * whole.x + column}/{side * whole.y + row}")
+            for column in range(side) for row in range(side)
         }
-        coarse = np.asarray(shown("17/33632/48716"), dtype=float).ravel()
+        coarse = np.asarray(shown(whole.tile_id), dtype=float).ravel()
 
         def alike(place) -> float:
-            whole = Image.new("L", (1024, 1024))
+            mosaic = Image.new("L", (256 * side, 256 * side))
             for (column, row), tile in fine.items():
                 x, y = place(column, row)
-                whole.paste(tile, (256 * x, 256 * y))
-            small = np.asarray(whole.resize((256, 256), Image.Resampling.BOX), dtype=float)
+                mosaic.paste(tile, (256 * x, 256 * y))
+            small = np.asarray(mosaic.resize((256, 256), Image.Resampling.BOX), dtype=float)
             return np.corrcoef(small.ravel(), coarse)[0, 1]
 
         assert alike(lambda column, row: (column, row)) > 0.9
-        assert alike(lambda column, row: (column, 3 - row)) < 0.5
-        assert alike(lambda column, row: (3 - column, row)) < 0.5
-        assert alike(lambda column, row: (row, column)) < 0.5
+        assert alike(lambda column, row: (column, side - 1 - row)) < 0.5
+        assert alike(lambda column, row: (side - 1 - column, row)) < 0.5
+        # Rows taken for columns leave one diagonal's tiles in their place: 4 of 16, but 2 of 4.
+        assert alike(lambda column, row: (row, column)) < (0.5 if side == 4 else 0.8)
+
+    @pytest.mark.parametrize("source", PHOTOS)
+    def test_the_picture_of_every_photo_shows_ground(self, source):
+        """Where nothing was photographed it would be clear, or of one color."""
+        from PIL import Image
+
+        [photo] = shipped(source).resources
+        picture = Image.open(io.BytesIO(recorded(request_form.picture_tile(photo.request.tile).tile_id, source)))
+        assert picture.convert("RGBA").getchannel("A").getextrema() == (255, 255)
+        darkest, lightest = picture.convert("L").getextrema()
+        assert lightest - darkest > 100
 
     def test_off_the_county_its_service_sends_a_transparent_png(self):
         """Inside the photo's bounds, which are a box, there are tiles with
@@ -393,6 +482,20 @@ class TestTheRecordedTiles:
         blank = Image.open(io.BytesIO(recorded("19/133620/195659")))
         assert (blank.format, blank.mode, blank.size) == ("PNG", "RGBA", (256, 256))
         assert blank.getchannel("A").getextrema() == (0, 0)
+
+    @pytest.mark.parametrize("source, tile_id, shade", [
+        (RIO, "19/199229/296720", 255),
+        (NEW_YORK, "19/150732/195600", 253),
+        (NETHERLANDS, "19/268551/175288", 255),
+        (FRANCE, "19/263600/195015", 255),
+    ])
+    def test_off_these_photos_their_services_send_a_jpeg_of_one_color(self, source, tile_id, shade):
+        """Inside their bounds too, and tiles too."""
+        from PIL import Image
+
+        blank = Image.open(io.BytesIO(recorded(tile_id, source)))
+        assert (blank.format, blank.mode, blank.size) == ("JPEG", "RGB", (256, 256))
+        assert blank.getextrema() == ((shade, shade),) * 3
 
 
 class TestTheRecorder:
@@ -440,25 +543,28 @@ class TestTheRecorder:
         assert service.done == []
 
     def test_it_never_asks_for_a_tile_the_corpus_holds(self, recorder, service, tmp_path):
-        """By a run that records every source either: Cook County's 23 are kept."""
-        (tmp_path / "cookcounty").mkdir()
-        tiles = (FIXTURES / "cookcounty" / "tiles.zip").read_bytes()
-        (tmp_path / "cookcounty" / "tiles.zip").write_bytes(tiles)
+        """By a run that records every source either: each photo's are kept."""
+        names = [f"{plan['slug']}/tiles.zip" for plan in recorder.TILE_PLAN.values()]
+        for name in names:
+            (tmp_path / name).parent.mkdir()
+            (tmp_path / name).write_bytes((FIXTURES / name).read_bytes())
         index = {}
         recorder.record_tiles(None, index)
         assert service.done == []
-        assert (tmp_path / "cookcounty" / "tiles.zip").read_bytes() == tiles
+        for name in names:
+            assert (tmp_path / name).read_bytes() == (FIXTURES / name).read_bytes()
         committed = json.loads((FIXTURES / "index.json").read_text(encoding="utf-8"))
-        assert index == {url: committed[url] for url in recorder.tile_urls(SOURCE)}
+        assert index == {url: committed[url] for source in PHOTOS for url in recorder.tile_urls(source)}
 
 
 class TestTheMonitor:
     def test_it_is_off_the_monitor(self):
         """The provider has no ``check``, so nothing asks its service on its
-        own: of these two shipped sources, only the portal is checked."""
+        own: of the catalog's photos and this portal, only the portal is
+        checked."""
         assert getattr(R.RequestService, "check", None) is None
-        portal = load_source_manifest(SHIPPED_ROOT / CHICAGO)
-        items = source_checks.roster([cook(), portal], {}).items
+        portal = shipped(CHICAGO)
+        items = source_checks.roster([*map(shipped, PHOTOS), portal], {}).items
         assert [item.host for item in items] == [urlsplit(portal.provider.base_url).hostname]
 
 
@@ -572,15 +678,15 @@ def dated(monkeypatch) -> None:
     ))
 
 
-def add(client, auth, **body) -> dict:
-    res = acquire(client, auth, SOURCE, "photo", **body)
+def add(client, auth, source: str = SOURCE, **body) -> dict:
+    res = acquire(client, auth, source, "photo", **body)
     assert res.status_code == 202, res.get_data(as_text=True)
     return wait_for(client, auth, res.get_json()["jobId"], timeout=60)
 
 
-def added(client, auth, **body) -> dict:
-    """The dataset an add of Cook County's photo makes."""
-    job = add(client, auth, **body)
+def added(client, auth, source: str = SOURCE, **body) -> dict:
+    """The dataset an add of *source*'s photo makes."""
+    job = add(client, auth, source, **body)
     assert job["status"] == "completed", job
     return job["dataset"]
 
@@ -689,6 +795,24 @@ class TestAnAdd:
         )
         assert "https://www.cookcountyil.gov/news/county-eliminates-charge-gis-data" in description
         assert description.endswith("“as is”. Credit: Cook County GIS 2025 Imagery.")
+
+    @pytest.mark.parametrize("source", PHOTOS)
+    def test_every_photo_of_the_catalog_is_added_from_its_manifest_alone(self, client, auth, live, asked, source):
+        """With every service down: its zooms, its bounds and its terms, whole."""
+        manifest = shipped(source)
+        [photo] = manifest.resources
+        tile = photo.request.tile
+        dataset = added(client, auth, source)
+        assert (dataset["format"], dataset["title"], dataset["rowCount"]) == ("collection", photo.name, 1)
+        assert dataset["description"] == f"{photo.name} from {manifest.name}, as map tiles. {manifest.license}"
+        assert (dataset["discoverySource"]["sourceId"], dataset["discoverySource"]["resourceId"]) == (source, "photo")
+        block = dataset["collection"]
+        assert is_photo_of_tiles(block)
+        assert block["tiles"] == {
+            "size": tile.size, "zoom": tile.zoom, "minZoom": tile.min_zoom, "maxZoom": tile.max_zoom,
+        }
+        assert (block["crs"], block["bounds"]) == (["EPSG:3857"], list(tile.bounds))
+        assert asked == []
 
     def test_a_title_a_person_typed_is_the_datasets(self, client, auth, live, asked):
         assert added(client, auth, title="  The county from above ")["title"] == "The county from above"

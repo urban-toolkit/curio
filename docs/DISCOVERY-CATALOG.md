@@ -64,6 +64,11 @@ discovery/
 | Google Street View | Google | Key needed; Google bills its requests to you. Street View images for a box, one per panorama and heading |
 | Overture Maps | Overture Maps | Public. Buildings, building parts, places and road segments for a box, from Overture's latest release |
 | Cook County Aerial Imagery 2025 | Request (an ArcGIS image service) | Public. One color aerial photo of a box in Cook County, Illinois, at the pixel size you choose, from the county's 2025 flight at 0.15 m. It names no license; its details quote the county's terms |
+| Rio de Janeiro Aerial Imagery 2024 | Request (an ArcGIS image service) | Public. The city's aerial photo of 2024 at 0.15 m, as map tiles (CC BY 4.0) |
+| New York State Aerial Imagery | Request (an ArcGIS map service) | Public. The most recent aerial photo of each place in the state, at about 0.3 m, as map tiles. It names no license; its details quote the state's terms |
+| Netherlands Aerial Imagery 2026 | Request (a WMS) | Public. The country's aerial photo of 2026 at 0.08 m, as map tiles (CC BY 4.0) |
+| France Aerial Imagery | Request (a WMS) | Public. The most recent aerial photo of each place in mainland France and Corsica, at 0.2 m, as map tiles (Licence Ouverte) |
+| United States Aerial Imagery (USGS) | Request (ready tiles) | Public. Aerial photos of the contiguous United States, as map tiles whose finest have pixels of about 2 m (public domain) |
 | Hugging Face models | Hugging Face | Public; a token opens the gated models your account can read. Image segmentation models a node can run |
 
 ### Storage layers
@@ -505,7 +510,14 @@ Curio reads public S3 buckets, and Hugging Face dataset repositories, with your 
 
 ### Request sources
 
-A `request` source is a photo its service gives as Web Mercator map tiles. Each of its resources is a `rasters` resource with a `request`: the request that asks for one tile. A **Download** adds the photo as a dataset of one row and asks its service for nothing. Cook County's aerial photo (abridged):
+A `request` source is a photo its service gives as Web Mercator map tiles. Each of its resources is a `rasters` resource with a `request`: the request that asks for one tile. A **Download** adds the photo as a dataset of one row and asks its service for nothing. The photo of another place is another manifest, and needs no code.
+
+A service is told which tile it is asked for in one of two ways, and a manifest writes the one its service understands:
+
+- **By the tile's sides**, a service that cuts any box out of its photo: an ArcGIS image or map service, or a WMS. The photos of Cook County, Rio de Janeiro, New York State, the Netherlands and France are asked for this way.
+- **By the tile's numbers**, its zoom, column and row, a service that has the tiles ready. The USGS's photos are asked for this way.
+
+Cook County's aerial photo, by its tiles' sides (abridged):
 
 ```jsonc
 {
@@ -531,6 +543,28 @@ A `request` source is a photo its service gives as Web Mercator map tiles. Each 
 
 The tile at zoom 19, column 134528 and row 194864, in downtown Chicago, is asked for at `.../ImageServer/exportImage?bbox=-9754587.801641%2C5142606.825998%2C-9754511.364613%2C5142683.263027&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image`.
 
+The USGS's aerial photos, by their tiles' numbers (abridged):
+
+```jsonc
+{
+  "id": "source.usgs.imagery", "name": "United States Aerial Imagery (USGS)",
+  "provider": { "type": "request",
+                "baseUrl": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer" },
+  "auth": { "mode": "public" },
+  "resources": [ {
+    "id": "photo", "name": "United States aerial photo", "kind": "rasters",
+    "request": {
+      "path": "tile/{tile.z}/{tile.y}/{tile.x}",
+      "returns": "tiles",
+      "tile": { "size": 256, "zoom": 16, "minZoom": 0, "maxZoom": 16,
+                "bounds": [-125.0, 24.4, -66.9, 49.4] }
+    }
+  } ]
+}
+```
+
+The tile at zoom 16, column 18746 and row 25072, on the National Mall in Washington, is asked for at `.../USGSImageryOnly/MapServer/tile/16/25072/18746`.
+
 | Field | What it declares |
 |---|---|
 | `path` | Where the request goes, under `baseUrl`: names of letters, digits, placeholders and `._~-` joined by `/`, none starting with a dot. Without it, the request goes to `baseUrl` itself. |
@@ -540,6 +574,8 @@ The tile at zoom 19, column 134528 and row 194864, in downtown Chicago, is asked
 | `tile.zoom` | The zoom a node reads the photo at when its code names none. |
 | `tile.minZoom`, `tile.maxZoom` | The coarsest and the finest zoom the service is asked for, whole numbers from 0 to 24, with `tile.zoom` between them. |
 | `tile.bounds` | Where the photo lies: `[west, south, east, north]` in degrees, at most 180 east or west and 85.06 north or south. No tile outside it is asked for. |
+
+`tile.bounds` is a box, so it may hold places the photo does not show. There a service may answer with a 404, which says that it has no tile there, or with a blank picture, which Curio keeps as the tile.
 
 A placeholder is filled with a number of the tile asked for:
 
@@ -552,7 +588,7 @@ A placeholder is filled with a number of the tile asked for:
 
 Together they say which tile it is: all four sides, or `{tile.z}`, `{tile.x}` and one of `{tile.y}` and `{tile.tmsy}`, never both.
 
-A ready tile service takes a `path` and no `query`, such as `tile/{tile.z}/{tile.y}/{tile.x}` or `{tile.z}/{tile.x}/{tile.y}.png`. A WMS takes a GetMap `query`: `{ "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": "<layer>", "STYLES": "", "CRS": "EPSG:3857", "BBOX": "{tile.west},{tile.south},{tile.east},{tile.north}", "WIDTH": "{tile.size}", "HEIGHT": "{tile.size}", "FORMAT": "image/jpeg" }`.
+A ready tile service takes a `path` and no `query`, such as `tile/{tile.z}/{tile.y}/{tile.x}` or `{tile.z}/{tile.x}/{tile.y}.png`. A WMS, as the Netherlands' and France's services are, takes a GetMap `query`: `{ "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": "<layer>", "STYLES": "", "CRS": "EPSG:3857", "BBOX": "{tile.west},{tile.south},{tile.east},{tile.north}", "WIDTH": "{tile.size}", "HEIGHT": "{tile.size}", "FORMAT": "image/jpeg" }`.
 
 The source's `limits` say how many tiles its service is asked for. Each is a whole number, at least 1, that a manifest may lower and not raise:
 
