@@ -379,7 +379,9 @@ def validate_autk_grammar(
     schema: the grammar runs no schema check, its 5.7.0 schema refuses the
     ``after`` and the heatmap entry in other words, and its schema only
     describes the legend's rules. And the document must load, compute or draw
-    something, and a map must list a layer (``_draws_nothing``).
+    something, and a map must list a layer (``_draws_nothing``). A document
+    the schema refuses is told what is wrong by the schema of what a node runs
+    (``contracts.autk_schema_curio_runs``), which offers no key a node refuses.
     """
     from utk_curio.backend.app.agents.domain import contracts
 
@@ -410,12 +412,16 @@ def validate_autk_grammar(
     except Exception as exc:  # noqa: BLE001
         return {"status": STATUS_UNCHECKED,
                 "why": _detail(f"the Autark schema could not be read: {exc}")}
-    messages: list[str] = []
-    for err in validator_class(schema).iter_errors(payload):
-        for message in _messages(err, jsonschema):
-            if message not in messages:
-                messages.append(message)
+
+    def said(applied: dict) -> list[str]:
+        errors = validator_class(applied).iter_errors(payload)
+        return list(dict.fromkeys(message for err in errors for message in _messages(err, jsonschema)))
+
+    messages = said(schema)
     if messages:
+        # Told by the schema the agents read. A refused key written null breaks
+        # only the grammar's own, which holds that key.
+        messages = said(contracts.autk_schema_curio_runs(schema)) or messages
         return {"status": STATUS_INVALID, "detail": _detail("; ".join(messages[:_MAX_SCHEMA_ERRORS]))}
     empty = _draws_nothing(payload, schema)
     if empty:

@@ -2,7 +2,8 @@
 as an Autark node runs them.
 
 An Autark node loads ``sql``, ``update`` and ``drop`` sources, an OpenStreetMap
-area's ``tagSets`` and ``forceRefresh``, the CRS its extract is in
+area's ``tagSets``, from the Overpass API or from an extract (autk-grammar
+5.7.4), and ``forceRefresh``, the CRS its extract is in
 (``autoLoadLayers.coordinateFormat``), a heatmap's normalized aggregates and a
 document's ``workspaces``, through the grammar's own data adapter, and draws a
 layer or a plot of OpenStreetMap elements (``osmElements``) and plots in the
@@ -10,7 +11,7 @@ colors, domains, ticks, titles and selection their keys set. So the
 ``autark`` skill names each, the reply schema a provider holds a reply to keeps
 each, in both flavors, and the agents' document check takes each, and refuses
 what the grammar refuses, in the schema's words: a camera whose eye would sit
-on the ground (``"pitch": 90``), and tag sets with an extract. Everything is
+on the ground (``"pitch": 90``), and more tag sets than a source takes. Everything is
 imported inside each test, so a checkout without it fails each test on its own.
 """
 from __future__ import annotations
@@ -63,6 +64,14 @@ DOCUMENTS = {
             },
         ],
         "map": {"layerRefs": [{"dataRef": "tip_roads", "osmElements": True}, {"dataRef": "heat"}]},
+    },
+    "tag sets read from an extract": {
+        "data": [{
+            "type": "osm", "outputTableName": "tip", "pbfFileUrl": "docs/examples/data/lower_mnt.osm.pbf",
+            "queryArea": {"bbox": [-74.0194, 40.7, -74.0085, 40.7085]},
+            "tagSets": [{"name": "cafes", "type": "points", "tags": [{"key": "amenity", "value": "cafe"}]}],
+        }],
+        "map": {"layerRefs": [{"dataRef": "tip_cafes_points"}]},
     },
     "a plot's colors, domains, ticks, titles and selection": {
         "plot": [
@@ -149,10 +158,10 @@ def test_the_autark_skill_names_each_key():
         {"data": [{
             "type": "osm", "outputTableName": "tip", "pbfFileUrl": "docs/examples/data/lower_mnt.osm.pbf",
             "queryArea": {"bbox": [-74.0194, 40.7, -74.0085, 40.7085]},
-            "tagSets": [{"name": "cafes", "type": "points", "tags": [{"key": "amenity", "value": "cafe"}]}],
+            "tagSets": [{"name": name, "type": "points", "tags": [{"key": "shop"}]} for name in "abcdefghi"],
         }]},
-        "data[0]",
-        id="tag-sets-with-an-extract",
+        "data[0].tagSets",
+        id="more-tag-sets-than-a-source-takes",
     ),
 ])
 def test_the_document_check_refuses_what_the_grammar_refuses(document, said):

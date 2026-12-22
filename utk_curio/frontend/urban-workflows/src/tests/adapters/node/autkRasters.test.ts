@@ -466,6 +466,23 @@ describe("withOpaqueRasters", () => {
     const plot = { data: [RASTER], plot: { dataRef: "input_0", mark: "bar" } };
     expect(withOpaqueRasters(plot)).toBe(plot);
   });
+
+  test("repro: a raster drawn in true color from three bands is handed on with no transfer function, which the grammar refuses on it", () => {
+    const { withOpaqueRasters } = require("../../../adapters/node/autkRasters");
+    const trueColor = { dataRef: "photo", rgbBands: ["band_1", "band_2", "band_3"] };
+    const spec = {
+      data: [{ type: "geotiff", geotiffFileUrl: "photo.tif", outputTableName: "photo" }],
+      map: { layerRefs: [trueColor, { dataRef: "photo", getFnv: "band_1" }] },
+    };
+    const drawn = withOpaqueRasters(spec);
+    expect(drawn.map.layerRefs[0]).toBe(trueColor);
+    expect(drawn.map.layerRefs[0]).not.toHaveProperty("transferFunction");
+    // A layer of the same raster drawn through a color map is still opaque.
+    expect(drawn.map.layerRefs[1].transferFunction).toEqual(OPAQUE);
+    // A document whose only raster layer is in true color is handed on as it is.
+    const alone = { data: spec.data, map: { layerRefs: [trueColor] } };
+    expect(withOpaqueRasters(alone)).toBe(alone);
+  });
 });
 
 // autk-map draws a layer of a base-map type (surface, parks, water, roads) in

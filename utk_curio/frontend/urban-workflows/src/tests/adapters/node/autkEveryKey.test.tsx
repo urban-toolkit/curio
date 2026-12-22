@@ -1,5 +1,5 @@
 /**
- * Every key of autk-grammar 5.7.2's maps, plots, compute passes and
+ * Every key of autk-grammar 5.7.4's maps, plots, compute passes and
  * workspaces, as a node runs it, from the documents of
  * fixtures/autk-every-key.json, on the tables an upstream Autark node hands
  * on: `lines`, in the default workspace and in `east`, and `towers`, buildings
@@ -10,10 +10,14 @@
  *   key of its colors, ticks, titles and selection, plots of every mark over
  *   one `colorMapRange`, a map and a plot laid out and linked by every
  *   layout and link key, a map over a `basemap` with a layer's own
- *   `colorMapCategoryColors`, plots of every mark of width `'auto'`, and maps
- *   that hide their legend or their layer menu alone (a `showUi` object): the
+ *   `colorMapCategoryColors`, plots of every mark of width `'auto'`, maps
+ *   that hide their legend or their layer menu alone (a `showUi` object),
+ *   maps of every map, layer and camera key 5.7.4 adds that a node runs, a
+ *   plot linked to a map by a link that highlights it, and plots of every mark
+ *   with every plot key 5.7.4 adds, the marks it adds among them: the
  *   node hands the grammar each key as the document writes it, whatever it
- *   adds (a plot's size, the tables it reads).
+ *   adds (a plot's size, the tables it reads), but for the table a map's trips
+ *   are read from, which it makes of the trips in the one the document names.
  * - A compute step's GPGPU and render passes with every pass key: they run
  *   through autk-grammar's own compute code, the build the app bundles, and
  *   reach a stand-in autk-compute that records each dispatch
@@ -107,6 +111,18 @@ const RECORDS = [
 const INPUT = { path: 'art-every-key', dataType: 'list' };
 /** East's `x`, row by row. */
 const EAST_XS = [-87.5, -87.49, -87.48];
+/**
+ * The trips of a map whose `flowData` reads `x` and `rank` of east's `lines`,
+ * as the node hands them to the grammar: a table of their own, with those
+ * columns alone. The grammar reads a table's columns, and one handed as
+ * GeoJSON keeps them all in one (utils/autkInput's tripsForMaps).
+ */
+const EAST_TRIPS = {
+  type: 'json',
+  outputTableName: 'lines_trips',
+  workspace: 'east',
+  jsonObject: [{ x: -87.5, rank: 0 }, { x: -87.49, rank: 1 }, { x: -87.48, rank: 2 }],
+};
 
 /**
  * Where *handed* does not hold what *written* holds, however deep, by path:
@@ -147,7 +163,10 @@ describe('a node hands the grammar every key of its map or its plot as its docum
     const problems = ['$schema', 'workspaces', 'map', 'plot', 'layout', 'links']
       .filter((section) => section in document)
       .flatMap((section) => notHanded(document[section], handed[section], section));
-    expect(problems).toEqual([]);
+    // A map's trips are the one table the node makes and names itself.
+    const readsTrips = [document.map].flat().some((map: any) => map?.flowData);
+    expect(problems).toEqual(readsTrips ? ['map[0].flowData.dataRef: "lines_trips", written "lines"'] : []);
+    expect((handed.data ?? []).filter((source: any) => source.type === 'json')).toEqual(readsTrips ? [EAST_TRIPS] : []);
   });
 });
 

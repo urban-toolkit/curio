@@ -59,12 +59,19 @@ def test_the_autark_skill_says_what_a_maps_camera_does():
     region = contracts.render_autk_region(schema, "Autark").splitlines()
     skill = prompt_text("autark/SKILL.md")
     # Right under the map's line: the camera, then each of its fields, in the
-    # schema's words, all of them in the skill an agent reads.
+    # schema's words but for "fitBounds", which frames a node's map on every
+    # layer, where the grammar alone frames it on the first, all of them in the
+    # skill an agent reads.
     at = next(i for i, line in enumerate(region) if line.startswith('- "map":'))
     said = camera["description"].split(" Read by the ", 1)[0]
     assert region[at + 1] == f'  - "camera": {said}'
-    fields = [f'    - "{name}": {field["description"]}' for name, field in camera["properties"].items()]
-    assert {"zoom", "pitch", "bearing", "center", "motion"} <= set(camera["properties"])
+    assert {"zoom", "pitch", "bearing", "center", "motion", "fitBounds"} <= set(camera["properties"])
+    words = {name: field["description"] for name, field in camera["properties"].items()}
+    words["fitBounds"] = (
+        'Frame the map on all its layers, as it opens without this, before "pitch" and "bearing" turn it. '
+        'A camera with it takes no "center", "zoom" or "route", and its map no "terrain".'
+    )
+    fields = [f'    - "{name}": {said}' for name, said in words.items()]
     assert region[at + 2:at + 2 + len(fields)] == fields
     for line in [region[at + 1], *fields]:
         assert line in skill
