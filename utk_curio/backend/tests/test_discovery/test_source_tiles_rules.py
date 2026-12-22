@@ -706,6 +706,20 @@ class TestDown:
             assert desk.fail(takes=10) is None
         assert desk.fail().code == DOWN
 
+    def test_a_short_pause_the_service_asks_for_does_not_start_the_row_anew(self):
+        desk = Desk()
+        desk.run(photo(), person("a"), row(1))
+        assert desk.send() == row(1)
+        for _ in range(3):
+            assert desk.fail(takes=10) is None
+        assert desk.fail(refused(503, wait_s=5)) is None
+        desk.now = 36  # that pause is over, and the request sent before it is the fifth to fail
+        desk.back(Tile(18, 0, 0), NO_ANSWER)
+        for desk.now in (36, 155.5):
+            assert desk.send() == []
+        desk.now = 156
+        assert desk.send() == row(1)
+
     @pytest.mark.parametrize("first", [None, refused(429, wait_s=60)])
     def test_after_a_pause_one_more_failure_is_enough(self, first):
         desk = Desk()
