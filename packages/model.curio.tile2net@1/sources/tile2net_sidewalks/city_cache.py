@@ -1,11 +1,12 @@
 """Optional private Tile2Net baselines, keyed by the orthophoto's pixel and mask digest."""
 
-from hashlib import file_digest, sha256
+from hashlib import file_digest
 import json
 from pathlib import Path
 from shutil import copyfile
 
-from .segmentation import MODEL_SHA256, _rgb_bands, _source_provenance, _tile_plan, _verified_model
+from .segmentation import MODEL_SHA256, _rgb_bands, _source_provenance, _tile_plan, _verified_model, recipe_digest
+from .tiles import opened
 from .topology import TOPOLOGY_COMMIT
 
 __all__ = []
@@ -25,12 +26,10 @@ def _hashes(folder):
 
 def _check_baseline(baseline):
     recipe = baseline["recipe"]
-    encoded = json.dumps(recipe, sort_keys=True, allow_nan=False)
-    if (sha256(encoded.encode()).hexdigest() != baseline["run_id"]
+    if (recipe_digest(recipe) != baseline["run_id"]
             or recipe["inference"]["weights_sha256"] != MODEL_SHA256
             or recipe["topology"]["tile2net_commit"] != TOPOLOGY_COMMIT):
         raise ValueError("The prepared baseline does not match the recorded Tile2Net recipe.")
-    return encoded
 
 
 def write_receipt(folder):
@@ -56,18 +55,26 @@ def restore(directory, image, model_path, output_file):
     import pandas as pd
     import rasterio
 
-    _verified_model(model_path)
-    bounds = _tile_plan(image, city=True)
-    source = _source_provenance(image, _rgb_bands(image))
+    with opened(image) as (photo, tiles):
+        _verified_model(model_path)
+        bounds = _tile_plan(photo, city=True, tiles=tiles)
+        source = _source_provenance(photo, _rgb_bands(photo), tiles)
     folder = Path(directory) / source["sha256"]
     if not folder.is_dir():
+        if tiles is not None:
+            raise ValueError("No prepared baseline for these tiles. Name the tiles it was prepared from.")
         raise ValueError("No prepared baseline for this image. Choose the GeoTIFF it was prepared from.")
     baseline = verify(folder)
     recipe = baseline["recipe"]
+    if tiles is not None:
+        # An account names its photo of the same tiles in its own way.
+        recipe = {**recipe, "imagery": {**recipe["imagery"], "source": source["source"]}}
     if source != recipe["imagery"] or list(bounds) != recipe["grid"]["tile_bounds"]:
         raise ValueError("Use the same source imagery and grid as the prepared baseline.")
     layers = {key: gpd.read_parquet(folder / f"{key}.parquet") for key in TABLES}
-    layers["provenance"] = pd.DataFrame([{"run_id": baseline["run_id"], "recipe": _check_baseline(baseline)}])
+    layers["provenance"] = pd.DataFrame([{
+        "run_id": baseline["run_id"], "recipe": json.dumps(recipe, sort_keys=True, allow_nan=False),
+    }])
     paths = {}
     for key in RASTERS:
         filename = f"tile2net-{key}.tif"
