@@ -13,6 +13,15 @@ with the columns a node needs to reach each file:
 A row of a ``files`` resource, kind ``file``, has none of those URLs: node
 code reads the file from its ``path``.
 
+``curio_load_tiles(photo, tiles=..., bounds=..., zoom=..., most=...)`` returns
+tiles of a photo kept as map tiles (``TILES_EXT``), which is one row of a
+collection and no file: one row per tile, with its id, its outline and a
+``path`` this run can open. Node code downloads nothing, so the backend reads
+the call in the node's code and has its tiles here before the node runs. The
+function looks up what was read for the arguments it is called with, and says
+so where nothing was. Anything else given as the photo, such as a GeoTIFF,
+comes back as it is, so one line of code reads a photo of either kind.
+
 ``curio_derived_file(dataset_id, file_id, t_ms, ext)`` names a file a node
 writes from one of a collection's files, of any kind: an image, a video or a
 recording, of any extension of the families a collection's own files are
@@ -34,6 +43,8 @@ from __future__ import annotations
 import os
 import re
 from urllib.parse import parse_qsl
+
+from utk_curio.common import tile_files, tile_grid
 
 # A catalog item's id, as ``catalogCode.json`` (the frontend's contracts) has
 # it: the sandbox reads no contract file, so this is its copy, which
@@ -70,6 +81,23 @@ FAMILIES = {"image": IMAGE_EXTENSIONS, "video": VIDEO_EXTENSIONS, "audio": AUDIO
 #: sees only the table tells that row from a file's. The photo's tiles are
 #: downloaded for the runs that read them, so the row itself names no file.
 TILES_EXT = "tiles"
+
+#: What ``curio_load_tiles`` says of a photo no call of the code names where
+#: Curio reads it, so that none of its tiles came with the run...
+PHOTO_NOT_READ = (
+    "photo must be an input of the node, or curio_load_collection with the dataset's id, or a name given one of "
+    "them on a line above. Curio reads it before the node runs, so it cannot be worked out by the code."
+)
+#: ...of arguments other than those that were read...
+TILES_NOT_READ = (
+    "tiles must be a list in the code, or a name given one on a line above. "
+    "Curio reads it before the node runs, so it cannot be worked out by the code."
+)
+#: ...and in code too long to be read.
+CODE_NOT_READ = (
+    f"This node's code is longer than {tile_files.MOST_CODE:,} characters, so Curio did not read what it asks "
+    "curio_load_tiles for. Move the long text into a dataset, and read it from there."
+)
 
 #: The kinds of row the media route draws a thumbnail of: a collection's
 #: files but those of a ``files`` resource, and the derived ones.
@@ -322,9 +350,112 @@ def collection_rows(frame, dataset_id, entry):
     return frame[[c for c in frame.columns if c not in last] + last]
 
 
-def make_collection_helpers(resolve_index, collections, media_dir, *, output_dir=None, output_names=None):
+def photo_of_tiles(photo):
+    """The dataset of a photo kept as map tiles, by its id, when *photo* is the
+    table ``curio_load_collection`` gives of it: its first row's ``ext`` is
+    ``TILES_EXT`` and names the ``dataset_id``. None for anything else a node
+    may hold, such as a GeoTIFF or another table."""
+    import pandas as pd
+
+    if not isinstance(photo, pd.DataFrame) or "ext" not in photo.columns or not len(photo):
+        return None
+    row = photo.iloc[0]
+    ext, dataset_id = row.get("ext"), row.get("dataset_id")
+    if isinstance(ext, str) and ext == TILES_EXT and isinstance(dataset_id, str) and dataset_id:
+        return dataset_id
+    return None
+
+
+def tile_refs(tiles):
+    """The map tiles a run's request holds, as the sandbox takes them.
+
+    For the dataset of each photo of tiles the code reads: ``store``, the
+    digest its tiles are kept under (``common/tile_files.py``), and ``calls``,
+    the tiles of each call of ``curio_load_tiles`` by the call's
+    ``tile_grid.call_key``, each a tile's id with its file's ending, or with
+    None where the service has no picture. {} for a request that holds none.
+
+    A run's files are found by what this names, so nothing of another shape is
+    dropped or passed on: it raises a ValueError that says what is wrong. So do
+    more tiles, or more calls, than one run takes (``tile_files.MOST_A_RUN``).
+    """
+    if tiles is None:
+        return {}
+    if not isinstance(tiles, dict):
+        raise ValueError("tiles must hold the tiles of each photo by its dataset's id")
+    refs = {}
+    asked = named = 0
+    for dataset_id, photo in tiles.items():
+        if not isinstance(dataset_id, str) or not _ID_RE.fullmatch(dataset_id):
+            raise ValueError("tiles must hold the tiles of each photo by its dataset's id")
+        if not isinstance(photo, dict) or not tile_files.is_digest(photo.get("store")):
+            raise ValueError("a photo's store must be the digest its tiles are kept under")
+        if not isinstance(photo.get("calls"), dict):
+            raise ValueError("a photo's calls must hold the tiles of each call by its key")
+        calls = {}
+        for key, listed in photo["calls"].items():
+            if not tile_files.is_digest(key) or not isinstance(listed, (list, tuple)):
+                raise ValueError("a photo's calls must hold the tiles of each call by its key")
+            asked, named = asked + 1, named + len(listed)
+            if max(asked, named) > tile_files.MOST_A_RUN:
+                raise ValueError(f"a run takes at most {tile_files.MOST_A_RUN:,} map tiles")
+            for each in listed:
+                if not isinstance(each, (list, tuple)) or len(each) != 2 or each[1] not in (None, *tile_files.EXTS):
+                    raise ValueError("each tile must be its id with its file's ending, or with null")
+                tile_grid.tile_of_id(each[0])  # refuses, as a ValueError, what is no tile's id
+            calls[key] = [list(each) for each in listed]
+        refs[dataset_id] = {"store": photo["store"], "calls": calls}
+    return refs
+
+
+def tile_rows(dataset_id, tiles, folder):
+    """Map tiles of the photo *dataset_id* as ``curio_load_tiles`` gives them
+    to node code: a GeoDataFrame of one row per tile, row by row from the
+    north and each row from the west, in longitude and latitude.
+
+    *tiles* is each tile's id with its file's ending, None where the service
+    has no picture, and *folder* the run's own folder of their files. Every
+    tile's id says its zoom. A row has the columns of a collection's row that
+    locate its file, and those a node joins and draws a tile by before them.
+    Nothing is opened here."""
+    import geopandas as gpd
+    import numpy as np
+    import pandas as pd
+    import shapely
+
+    named = sorted(
+        ((tile_grid.tile_of_id(tile_id), ext) for tile_id, ext in tiles), key=lambda each: (each[0].y, each[0].x),
+    )
+    every = [tile for tile, _ext in named]
+    paths = [os.path.join(folder, tile_files.file_name(tile, ext)) if ext else None for tile, ext in named]
+    west, south, east, north = np.array([tile.degrees for tile in every], dtype=float).reshape(-1, 4).T
+    urls = [media_urls(dataset_id, tile.file_id, "image") for tile in every]
+    return gpd.GeoDataFrame(
+        {
+            "tile_id": [tile.tile_id for tile in every],
+            "tile_x": np.array([tile.x for tile in every], dtype="int64"),
+            "tile_y": np.array([tile.y for tile in every], dtype="int64"),
+            "zoom": np.array([tile.z for tile in every], dtype="int64"),
+            "geometry": shapely.box(west, south, east, north),
+            "kind": "image",
+            "file_id": [tile.file_id for tile in every],
+            # Kept as objects, so a tile with no picture reads None, as in
+            # collection_rows.
+            "ext": pd.Series([ext for _tile, ext in named], dtype=object),
+            "dataset_id": dataset_id,
+            "path": pd.Series(paths, dtype=object),
+            **{column: [row_urls[column] for row_urls in urls] for column in ("thumbnail", "image_url", "audio_url")},
+        },
+        geometry="geometry", crs="EPSG:4326",
+    )
+
+
+def make_collection_helpers(
+    resolve_index, collections, media_dir, *, output_dir=None, output_names=None, tiles=None, tiles_base=None, code="",
+):
     """The helpers for one execution: ``curio_load_collection``,
-    ``curio_derived_file``, ``curio_output_file`` and ``curio_export``.
+    ``curio_load_tiles``, ``curio_derived_file``, ``curio_output_file`` and
+    ``curio_export``.
 
     *resolve_index(dataset_id)* returns the local path of a collection's index,
     the same resolver ``curio_data_path`` uses. *collections* maps each id
@@ -338,8 +469,15 @@ def make_collection_helpers(resolve_index, collections, media_dir, *, output_dir
     gives, which an isolated child reports to its parent. *media_dir* is
     the run's own folder (``KEPT_MEDIA``), which the URLs of every row
     ``curio_derived_file`` gives name, and the one place it writes.
+
+    *tiles* are the map tiles that came with the run, as
+    ``staging.stage_source_tiles`` links them: for each photo's dataset the
+    ``folder`` of its files, below *tiles_base*, and its tiles by the call
+    they were read for (``calls``, by ``tile_grid.call_key``). *code* is the
+    node's, whose length says whether its calls were read at all.
     """
     known = dict(collections or {})
+    tiles_of = dict(tiles or {})
     kept = kept_of(media_dir)
 
     def curio_load_collection(dataset_id):
@@ -365,6 +503,28 @@ def make_collection_helpers(resolve_index, collections, media_dir, *, output_dir
             # An index without positions.
             frame = pd.read_parquet(index_path)
         return collection_rows(frame, dataset_id, entry)
+
+    def curio_load_tiles(photo, tiles=None, bounds=None, zoom=None, most=None):
+        """Tiles of a photo kept as map tiles, one row per tile (:func:`tile_rows`).
+
+        *photo* is the photo's one row, as ``curio_load_collection`` gives it.
+        Anything else comes back as it is, whatever the other arguments hold.
+        *tiles* is a list of tile ids, or *bounds* a box in degrees (west,
+        south, east, north), of the tiles of *zoom*; *most* is the most of
+        them the node takes. What they come to was worked out before the node
+        ran, from the code, and is found here by the arguments alone
+        (``tile_grid.call_key``): a list the code changed since names none.
+        """
+        dataset_id = photo_of_tiles(photo)
+        if dataset_id is None:
+            return photo
+        held = tiles_of.get(dataset_id)
+        if held is None:
+            raise ValueError(CODE_NOT_READ if len(code) > tile_files.MOST_CODE else PHOTO_NOT_READ)
+        found = held["calls"].get(tile_grid.call_key(tiles, bounds, zoom, most))
+        if found is None:
+            raise ValueError(TILES_NOT_READ)
+        return tile_rows(dataset_id, found, os.path.join(tiles_base or "", held["folder"] or ""))
 
     def curio_derived_file(dataset_id, file_id, t_ms, ext=None, *, kind="video", tag=None):
         """Where to write a file derived from one file of a collection, and its row.
@@ -441,6 +601,7 @@ def make_collection_helpers(resolve_index, collections, media_dir, *, output_dir
 
     return {
         "curio_load_collection": curio_load_collection,
+        "curio_load_tiles": curio_load_tiles,
         "curio_derived_file": curio_derived_file,
         "curio_output_file": curio_output_file,
         "curio_export": curio_export,

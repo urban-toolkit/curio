@@ -180,6 +180,28 @@ class TestCatalogIdForm:
             ("catalog-id", "data.curio.storage-noise")
         ]
 
+    def test_the_tiles_of_a_photo_are_grounded_by_the_dataset_the_photo_is(self):
+        """``curio_load_tiles`` takes the photo ``curio_load_collection("<id>")``
+        loads, and that id is the code's one reference, in both scanners: a
+        tile's id names no file, and the degrees of a box are no data."""
+        photo = 'curio_load_collection("data.x.photo")'
+        ctx = _ctx(is_data_loading=True, catalog_ids={
+            "data.x.photo": sg.CatalogRef("data.x.photo", "Photo", "collection", ""),
+        })
+        for code in (
+            f"rows = curio_load_tiles({photo}, bounds=(-87.63, 41.88, -87.62, 41.885))\nreturn rows",
+            f'rows = curio_load_tiles({photo}, tiles=["16/16816/24357", "16/16817/24357"], zoom=16)\nreturn rows',
+            f'photo = {photo}\npicked = ["16/16816/24357"]\nrows = curio_load_tiles(photo, picked)\nreturn rows',
+            f'rows = curio_load_tiles({photo}, tiles=["16/16816/24357"])\nreturn (rows',  # syntax error, regex
+        ):
+            refs = [(r.kind, r.literal) for r in sg.scan_sources(code, "python")]
+            assert refs == [("catalog-id", "data.x.photo")], code
+            verdict = sg.check_grounding(code, "python", ctx)
+            assert verdict.ok and verdict.source["refs"][0]["datasetId"] == "data.x.photo", (code, verdict.violations)
+        of_an_input = 'rows = curio_load_tiles(input_0, tiles=["16/16816/24357"], zoom=16)\nreturn rows'
+        assert sg.scan_sources(of_an_input, "python") == []
+        assert sg.check_grounding(of_an_input, "python", _ctx()).ok
+
     def test_a_bundle_part_is_a_file_of_the_dataset_not_a_path(self):
         """``curio_load_data("<id>", part="<file>")`` names a file inside the
         catalog dataset, by name or as an f-string: only the id is a

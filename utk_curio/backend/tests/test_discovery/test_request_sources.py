@@ -28,8 +28,9 @@ import pytest
 
 from utk_curio.backend.app.common.user_storage import users_base
 from utk_curio.backend.app.datasets.domain.manifest import is_photo_of_tiles
+from utk_curio.backend.app.discovery.application import bucket_mount_sources, service_acquire, source_checks
 from utk_curio.backend.app.discovery.application import jobs as job_store
-from utk_curio.backend.app.discovery.application import service_acquire, source_checks
+from utk_curio.backend.app.discovery.application.exec_collections import resolve_exec_collections
 from utk_curio.backend.app.discovery.domain import manifest as M
 from utk_curio.backend.app.discovery.domain import request_form, text_match
 from utk_curio.backend.app.discovery.domain.errors import ProviderError, ResourceNotFound
@@ -39,10 +40,12 @@ from utk_curio.backend.app.discovery.infrastructure import transport as T
 from utk_curio.backend.app.discovery.providers import build_service
 from utk_curio.backend.app.discovery.providers import request as R
 from utk_curio.backend.app.discovery.service import DiscoveryService
+from utk_curio.backend.app.users.models import User
 from utk_curio.backend.tests._support import tile_sources as S
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT, write_source
 from utk_curio.backend.tests.test_discovery.test_acquire import CHICAGO, acquire, catalog_items, wait_for
 from utk_curio.common.tile_grid import tile_at, tile_of_id
+from utk_curio.sandbox.util.collections import make_collection_helpers, photo_of_tiles
 
 SOURCE = "source.cookcounty.aerial-imagery-2025@1"
 #: A tile in downtown Chicago, whose box was worked out by hand, in exact
@@ -68,7 +71,7 @@ PHOTOS = sorted(
 )
 RIO = "source.riodejaneiro.aerial-imagery-2024@1"
 NEW_YORK = "source.newyorkstate.aerial-imagery@1"
-NETHERLANDS = "source.netherlands.aerial-imagery@1"
+NETHERLANDS = "source.netherlands.aerial-imagery-2026@1"
 FRANCE = "source.france.aerial-imagery@1"
 USGS = "source.usgs.imagery@1"
 #: A tile of each photo and what its manifest asks for it, by the tile's sides,
@@ -90,7 +93,7 @@ ASKED_AT = {
     NETHERLANDS: (
         "19/269270/172292",
         "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"
-        "&LAYERS=Actueel_orthoHR&STYLES=&CRS=EPSG%3A3857"
+        "&LAYERS=2026_orthoHR&STYLES=&CRS=EPSG%3A3857"
         "&BBOX=544690.26356%2C6867943.428451%2C544766.700588%2C6868019.86548"
         "&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg",
     ),
@@ -949,6 +952,27 @@ class TestAnAdd:
         monkeypatch.setattr(media_dirs, "handed_over", lambda *_args, **_kwargs: False)
         added(client, auth)
         assert list(users_base().rglob("objects")) == []
+
+    def test_a_node_reads_its_one_row_and_no_folder_is_made_for_it(
+        self, app, client, auth, live, asked, user_and_token, monkeypatch,
+    ):
+        """Its tiles come with a run, so a run that reads the photo has no
+        folder of its files, and no bucket is mounted for them."""
+        mounts = []
+        monkeypatch.setattr(bucket_mount_sources, "ensure", lambda *args, **_kwargs: mounts.append(args))
+        dataset = added(client, auth)
+        user, _token = user_and_token
+        code = f'curio_load_tiles(curio_load_collection("{dataset["id"]}"), bounds=(1, 2, 3, 4))'
+        with app.app_context():
+            collections, _media_dir = resolve_exec_collections(code, str(user.id), user=User.query.get(user.id))
+        assert collections == {dataset["id"]: {"kind": "rasters"}}
+        assert (mounts, list(users_base().rglob("objects")), asked) == ([], [], [])
+        load = make_collection_helpers(lambda _id: dataset["path"], collections, None)["curio_load_collection"]
+        photo = load(dataset["id"])
+        assert photo[["file_id", "ext", "path"]].to_dict("records") == [
+            {"file_id": "0d000082f0000be6", "ext": "tiles", "path": None},
+        ]
+        assert photo_of_tiles(photo) == dataset["id"]
 
     def test_a_second_add_gives_the_one_there_is(self, client, auth, live, asked):
         first = added(client, auth)

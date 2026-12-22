@@ -5,6 +5,7 @@ Curio's queue as a node's does. Nothing here opens a socket."""
 from __future__ import annotations
 
 import threading
+import time
 
 from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
 from utk_curio.backend.app.discovery.application.tile_home import Fetched
@@ -44,7 +45,9 @@ def load(calls, begun: Begun) -> Came:
     """All of a run's new tiles, asked for through *calls*, ``source_tiles`` or
     its ``Home``, up to 16 at a time, and what came of them."""
     left, here, none, missing, waiting = list(begun.new), {}, [], {}, 0
+    late = time.monotonic() + 60
     while True:
+        assert time.monotonic() < late, "the run was not over within 60 s"
         room = WAITING_OF_A_RUN - waiting
         more, left = left[:room], left[room:]
         came = calls.ask(begun.run, more)
