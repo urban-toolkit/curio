@@ -930,6 +930,54 @@ describe('routing per view', () => {
       { nodeId: 'A', details: pick([1]), priority: 1, toView: 'heights' },
     ]);
   });
+
+  test("an edge drawn from a second view of a node already linked leaves the chart on the brush made last", async () => {
+    await renderFlow();
+    await addNodes(makeNode('M', AUTARK), makeNode('B', VEGA));
+    await load([link('heights', 'M', 'heights', 'B', null)]);
+    await select('M', BOTH);
+
+    await act(async () => {
+      api.onConnect({ source: 'M', target: 'B', sourceHandle: 'in/out@city', targetHandle: 'in/out' } as Connection);
+    });
+    await flush();
+
+    expect(heldBy('B').map((entry: any) => entry.fromView)).toEqual(['city', 'heights']);
+  });
+
+  test("an edge drawn from a view with nothing selected leaves another chart's pick in place", async () => {
+    await renderFlow();
+    await addNodes(makeNode('M', AUTARK), makeNode('A', VEGA), makeNode('B', VEGA));
+    await load([saved('link', 'A', 'B', 'interaction')]);
+    await select('M', { 'autk_selection@city': autkPick([], 0), 'autk_selection@heights': autkPick([0, 1], 1) });
+    await select('A', pick([0]));
+
+    await act(async () => {
+      api.onConnect({ source: 'M', target: 'B', sourceHandle: 'in/out@city', targetHandle: 'in/out' } as Connection);
+    });
+    await flush();
+
+    expect(api.edges).toHaveLength(2);
+    expect(heldBy('B')).toEqual([{ nodeId: 'A', details: pick([0]), priority: 1 }]);
+  });
+
+  test.each([['city', 'heights'], ['heights', 'city']])(
+    'a Data Pool linked to the views %s, then %s, flags the rows of the one selected in now',
+    async (first, second) => {
+      await renderFlow();
+      await addNodes(makeNode('rows', LOADER), makeNode('pool', POOL), makeNode('M', AUTARK), makeNode('C', VEGA));
+      await load([
+        saved('feed', 'rows', 'pool', 'data'), saved('out', 'pool', 'C', 'data'),
+        link('one', 'M', first, 'pool', null), link('two', 'M', second, 'pool', null),
+      ]);
+      await rowsReachThePool('rows', 'pool', 'C');
+
+      await select('M', BOTH);
+      await waitFor(() => expect(flags('C')).toEqual(['1', '1', '0']));
+      await select('M', { 'autk_selection@heights': autkPick([0, 1], 0), 'autk_selection@city': autkPick([2], 1) });
+      await waitFor(() => expect(flags('C')).toEqual(['0', '0', '1']));
+    },
+  );
 });
 
 /**
@@ -993,8 +1041,7 @@ describe('a selection no person made leaves the newest one another view made', (
     expect(heldBy('C')).toEqual([{ nodeId: 'A', details: pick([1]), priority: 1 }]);
   });
 
-  // The charts a run draws tell theirs in one update of the flow. On main only
-  // the one told last went out.
+  // The charts a run draws tell theirs in one update of the flow, and each goes out.
   test.each([
     ['first', ['A', 'B']],
     ['last', ['B', 'A']],

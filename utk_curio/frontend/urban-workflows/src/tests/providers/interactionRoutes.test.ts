@@ -123,6 +123,15 @@ describe("what a route delivers", () => {
     ]);
   });
 
+  test.each([
+    ["the view brushed last", ["heights", "city"], ["city", "heights"]],
+    ["the view brushed last, its route the last already", ["city", "heights"], ["city", "heights"]],
+    ["the whole node, beside a view's older select", [null, "city"], ["city", null]],
+  ])("of several deliveries, the one that holds the select made last goes last: %s", (_, over, order) => {
+    const given = routes().deliveriesOver("views", VIEWS, over.map((view) => route(view, null)));
+    expect(given.map(({ fromView }) => fromView ?? null)).toEqual(order);
+  });
+
   test("a delivery is the same as another from the same node, of the same selects, to the same view", () => {
     const one = { nodeId: "views", details: VIEWS, priority: 1 };
     expect(routes().sameDelivery(one, { ...one, details: JSON.parse(JSON.stringify(VIEWS)) })).toBe(true);

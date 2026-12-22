@@ -67,7 +67,8 @@ export function sameDelivery(a: unknown, b: unknown): boolean {
  * named with the view each came from and the view each goes to. Out of a
  * node's own handle the details go as they were sent, as before; out of a view
  * that sent no select, nothing. Two routes that give the same selects to the
- * same view give them once.
+ * same view give them once. What holds the select made last goes last: each is
+ * at priority 1, and a receiver reads the last.
  */
 export function deliveriesOver(sender: string, details: unknown, routes: readonly InteractionRoute[]): IInteraction[] {
   const out: IInteraction[] = [];
@@ -85,7 +86,9 @@ export function deliveriesOver(sender: string, details: unknown, routes: readonl
     if (out.some((made) => sameDelivery(made, delivery))) continue;
     out.push(delivery);
   }
-  return out;
+  const holdsNewest = ({ details: carried }: IInteraction) =>
+    Object.keys(carried).some((select) => (details as Record<string, any>)[select]?.priority === 1);
+  return out.sort((a, b) => Number(holdsNewest(a)) - Number(holdsNewest(b)));
 }
 
 /**

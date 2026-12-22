@@ -458,6 +458,52 @@ describe("the conflict modes are chosen in the pool and applied (#581)", () => {
 });
 
 /**
+ * An interaction edge may leave the dot of one view of an Autark node
+ * (`in/out@<id>`), and what it delivers names that view (`fromView`): each view
+ * linked so is a chart of its own to the pool (#1329).
+ */
+describe("a map and a plot of one Autark node, each linked by its own dot", () => {
+  const viewEdge = (view: string) => ({ ...linkEdge("views"), id: `${view}-pool`, sourceHandle: `in/out@${view}` });
+  const from = (view: string, rows: number[], more: object = {}) => ({
+    nodeId: "views", fromView: view, details: { [`autk_selection@${view}`]: point(rows) }, priority: 1, ...more,
+  });
+  /** A pool of the two, once the map is picked on rows 0 and 1, then the plot brushed over 1 and 2: the pick goes out again, first. */
+  async function pickedThenBrushed(mode: ResolutionType) {
+    mockEdges = [viewEdge("city"), viewEdge("heights")];
+    const pool = mountPool(frame(), { dataPool: { betweenCharts: mode } });
+    await pool.ready();
+    await pool.deliver([from("city", [0, 1])]);
+    const echo = await pool.deliver([from("city", [0, 1], { byItself: true }), from("heights", [1, 2])]);
+    return { pool, echo };
+  }
+
+  // OVERWRITE is the control: the newest of the two alone.
+  test.each([
+    [ResolutionType.OVERWRITE, ["0", "1", "1"]],
+    [ResolutionType.MERGE_OR, ["1", "1", "1"]],
+    [ResolutionType.MERGE_AND, ["0", "1", "0"]],
+  ])("%s resolves their selections as two charts'", async (mode, flags) => {
+    const { echo: [, echoed, options] } = await pickedThenBrushed(mode);
+    expect(dfFlags(echoed)).toEqual(flags);
+    expect(options).toEqual({ selectionEcho: true, selectionSource: "views" });
+  });
+
+  test.each([
+    ["the plot's", "city", ["1", "1", "0"]],
+    ["the map's", "heights", ["0", "1", "1"]],
+  ])("%s edge removed takes that view's selection alone", async (_, left, flags) => {
+    const { pool } = await pickedThenBrushed(ResolutionType.MERGE_OR);
+    const before = pool.outputCallback.mock.calls.length;
+
+    mockEdges = [viewEdge(left)];
+    await pool.update({});
+
+    await waitFor(() => expect(pool.outputCallback.mock.calls.length).toBe(before + 1));
+    expect(dfFlags(pool.outputCallback.mock.calls[before][1])).toEqual(flags);
+  });
+});
+
+/**
  * A chart tells its selects with nobody selecting too (`byItself`,
  * providers/flow/useInteractions): drawn again, the pick it put back or lost
  * (`drawnAgain`), and an Autark node of several views, one view's older pick as

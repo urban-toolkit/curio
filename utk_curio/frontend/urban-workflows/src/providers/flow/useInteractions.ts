@@ -216,7 +216,8 @@ export function useInteractions({
     // the sender's latest selection gives it over every route between them,
     // by the routing rules above: a pool takes a chart's selection, two views
     // take each other's, and two pools exchange none. A new route that gives
-    // nothing the receiver does not hold already hands nothing over.
+    // nothing selected, or nothing the receiver does not hold already, hands
+    // nothing over.
     const routesRef = useRef(new Map<string, InteractionRoute>());
     const interactionsRef = useRef(interactions);
     interactionsRef.current = interactions;
@@ -247,9 +248,9 @@ export function useInteractions({
         };
         const deliver = new Map<string, IInteraction[]>();
         for (const { from, to } of added) {
-            if (isPool(from) || !holdsSelection(latest.get(from)?.details)) continue;
+            if (isPool(from)) continue;
             const given = carried(from, to);
-            if (given.length > 0) deliver.set(to, given);
+            if (given.some(({ details }) => holdsSelection(details))) deliver.set(to, given);
         }
         if (takeBack.size === 0 && deliver.size === 0) return;
 

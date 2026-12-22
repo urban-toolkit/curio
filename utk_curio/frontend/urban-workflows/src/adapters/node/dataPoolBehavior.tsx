@@ -4,7 +4,7 @@ import { NodeBehaviorHook } from '../../registry/types';
 import useTableData from '../../hook/useTableData';
 import { ICodeData, ICodeDataContent } from '../../types';
 import { IPropagation, useFlowContext } from '../../providers/FlowProvider';
-import { staysNewest } from '../../providers/flow/interactionRoutes';
+import { interactionRoutes, staysNewest } from '../../providers/flow/interactionRoutes';
 import DataPoolContent from './components/DataPoolContent';
 import { hasIncomingEdge, incomingSourceIds, NODE_EMPTY_COPY, resolveNodeEmptyReason } from '../../utils/nodeEmptyState';
 import { useGrammarInputState } from '../../hook/useGrammarInputState';
@@ -17,34 +17,32 @@ import { registerNodeSettingWriter } from '../../utils/nodeSettingsWriters';
 import { copyForFlags } from '../../utils/poolFlagCopy';
 import { poolTabKind } from '../../utils/poolTabs';
 import { sandboxArtifactId } from '../../utils/flowOutputRef';
-import { isInteractionEdge } from '../../contracts/interactionEdges';
 import { byAutkLayer } from '../../utils/autkSelects';
 import { isDrawnAgainReport } from '../../utils/references/selectionTags';
 
-/** The charts joined to a pool by an interaction edge. */
-function interactionPeers(edges: readonly any[], poolId: string): Set<string> {
-  const peers = new Set<string>();
-  for (const edge of edges) {
-    if (!isInteractionEdge(edge)) continue;
-    if (edge.source === poolId) peers.add(edge.target);
-    else if (edge.target === poolId) peers.add(edge.source);
-  }
-  return peers;
+/** What a pool knows a chart by: its node, and the view, when the edge leaves the dot of one view of an Autark node. */
+const chartOf = (nodeId: unknown, view?: string | null): string => JSON.stringify([nodeId, view ?? null]);
+
+/** The charts joined to a pool by an interaction edge (`chartOf`), each with its node. */
+function interactionPeers(edges: readonly any[], poolId: string): Map<string, string> {
+  const into = [...interactionRoutes(edges).values()].filter(({ to }) => to === poolId);
+  return new Map(into.map(({ from, fromView }) => [chartOf(from, fromView), from]));
 }
 
 /**
- * Takes *given* in among *held*, each chart's latest selection by its node id,
+ * Takes *given* in among *held*, each chart's latest selection (`chartOf`),
  * newest last: last, or, while the newest stays it (`staysNewest`), where its
  * chart's was, else first.
  */
-function takeIn(held: Map<string | undefined, any>, given: any): void {
+function takeIn(held: Map<string, any>, given: any): void {
+  const chart = chartOf(given.nodeId, given.fromView);
   const stays = staysNewest(Array.from(held.values()).pop(), given);
-  const after = stays && !held.has(given.nodeId) ? Array.from(held) : [];
-  if (!stays) held.delete(given.nodeId);
-  held.set(given.nodeId, given);
-  for (const [chart, selection] of after) {
-    held.delete(chart);
-    held.set(chart, selection);
+  const after = stays && !held.has(chart) ? Array.from(held) : [];
+  if (!stays) held.delete(chart);
+  held.set(chart, given);
+  for (const [other, selection] of after) {
+    held.delete(other);
+    held.set(other, selection);
   }
 }
 
@@ -131,10 +129,10 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
   // pool's propagation started (the toggle flipped, the input did not change)
   // re-emits the same rows, and so does one fed by an upstream pool's echo.
   const lastRunRef = useRef<{ input: unknown; propagation: unknown } | null>(null);
-  // Each linked chart's latest selection, keyed by the chart's node id, oldest
+  // Each linked chart's latest selection, by its chart (`chartOf`), oldest
   // first. FlowProvider hands the pool only the selection that just changed;
   // a merge combines it with the ones the other charts still hold.
-  const selectionsRef = useRef(new Map<string | undefined, any>());
+  const selectionsRef = useRef(new Map<string, any>());
   // The delivery already taken in, so a mode change resolves the same
   // selections again without counting the last one as new.
   const deliveredRef = useRef<unknown>(undefined);
@@ -143,12 +141,13 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
   // that is no longer linked, and the pool resolves what it still holds at
   // once, so the nodes it feeds stop showing that chart's picks.
   const peers = useMemo(() => interactionPeers(poolEdges, data.nodeId), [poolEdges, data.nodeId]);
-  const peersRef = useRef<Set<string>>(new Set());
+  const peersRef = useRef(new Map<string, string>());
   const [peerLeft, setPeerLeft] = useState(0);
   useEffect(() => {
+    const linked = new Set(peersRef.current.values());
     let left = false;
-    for (const id of peersRef.current) {
-      if (!peers.has(id) && selectionsRef.current.delete(id)) left = true;
+    for (const [chart, { nodeId }] of selectionsRef.current) {
+      if (linked.has(nodeId) && !peers.has(chart)) left = selectionsRef.current.delete(chart) || left;
     }
     peersRef.current = peers;
     if (left) setPeerLeft((count) => count + 1);
@@ -239,7 +238,7 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
       // itself is resolved with those newer than it, each layer by the newest
       // on it: a map drawn again takes its lost pick off its own layer.
       const held = selectionsRef.current;
-      const told = new Set<string | undefined>();
+      const told = new Set<unknown>();
       if (data.interactions !== deliveredRef.current) {
         deliveredRef.current = data.interactions;
         const delivered = (data.interactions as any[])
@@ -247,7 +246,7 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
           .sort((a, b) => (a.priority === 1 ? 1 : 0) - (b.priority === 1 ? 1 : 0));
         for (const interaction of delivered) {
           takeIn(held, interaction);
-          told.add(interaction.nodeId);
+          told.add(interaction);
         }
       }
       const kept = Array.from(held.values());
@@ -255,7 +254,7 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
       const nothingHeld = kept.length === 0;
       const latest = kept.length > 0 ? { ...kept[kept.length - 1], priority: 1 } : undefined;
       // The first of those just told; none, -1, the newest alone.
-      const from = kept.findIndex((interaction) => told.has(interaction.nodeId));
+      const from = kept.findIndex((interaction) => told.has(interaction));
       const interactions: any[] = betweenChartsMode === ResolutionType.OVERWRITE
         ? kept.slice(from).map((interaction) => ({ ...interaction, priority: 1 }))
         : kept.map((interaction, index) => (index === kept.length - 1 ? latest : { ...interaction, priority: 0 }));
