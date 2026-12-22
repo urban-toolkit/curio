@@ -15,11 +15,13 @@ plurals, such as ``-ões`` for ``-ão`` or ``-ais`` for ``-al``, are not
 recognised.
 
 What a source's manifest declares is found by the source's own words too: its
-name, its description and its tags (:func:`matching`).
+name, its description and its tags, each met from a word's start alone
+(:func:`matching`).
 """
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from typing import Callable, Iterable, Sequence, TypeVar
 
@@ -57,6 +59,12 @@ def has_word(folded_text: str, word: str) -> bool:
     return any(form in folded_text for form in _forms(word))
 
 
+def begins_word(folded_text: str, word: str) -> bool:
+    """Whether a word of already folded text begins with *word*, or with a
+    singular of it: ``rio`` does in "rio de janeiro", and not in "curio"."""
+    return any(re.search(rf"(?<!\w){re.escape(form)}", folded_text) for form in _forms(word))
+
+
 def matches_folded(folded_text: str, words: Sequence[str]) -> bool:
     """Whether every one of *words* is in already folded text."""
     return all(has_word(folded_text, word) for word in words)
@@ -79,19 +87,19 @@ def matching(
 ) -> list[Row]:
     """Those of one source's *rows* a search finds, in their order.
 
-    Each word must be in the row's *own* texts or in the *shared* ones, the
-    source's. Of the rows that match, those with the most of the words in
-    their own texts are the ones found. So the source's words find a row where
-    no row says them itself, and add none where one does: ``roads`` finds the
-    roads of a source that says it has roads, buildings and parks, and the
-    name of its city finds all three.
+    Each word must be in the row's *own* texts or begin a word of the *shared*
+    ones, the source's (:func:`begins_word`). Of the rows that match, those
+    with the most of the words in their own texts are the ones found. So the
+    source's words find a row where no row says them itself, and add none
+    where one does: ``roads`` finds the roads of a source that says it has
+    roads, buildings and parks, and the name of its city finds all three.
     """
     rows = list(rows)
     words = query_words(query)
     if not words:
         return rows
     said_of_all = fold(" ".join(t for t in shared if t))
-    left = [word for word in words if not has_word(said_of_all, word)]
+    left = [word for word in words if not begins_word(said_of_all, word)]
     found = []
     for row in rows:
         text = fold(" ".join(t for t in own(row) if t))

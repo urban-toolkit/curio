@@ -113,6 +113,16 @@ class TestMatching:
         assert _found(tm, "hour riverton") == ["Noise levels", "Air quality"]
         assert _found(tm, "riverton noise hour") == ["Noise levels"]
 
+    @pytest.mark.parametrize("query, found", [
+        ("river", True), ("reading", True), ("raimundos", True),
+        # Inside "Riverton", "traffic" and "readings".
+        ("ton", False), ("raffic", False), ("eading", False),
+    ])
+    def test_a_word_of_the_source_is_met_from_its_start(self, tm, query, found):
+        """The source's words stand for every row, so a short word that only
+        happens to be inside one of them finds none."""
+        assert bool(_found(tm, query)) is found
+
     @pytest.mark.parametrize("query", ["parking", "riverton parking", "noise parking"])
     def test_a_word_neither_says_finds_nothing(self, tm, query):
         assert _found(tm, query) == []

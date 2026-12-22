@@ -863,10 +863,11 @@ class TestTheListingCache:
 
 
 class TestFederatedStorageRows:
-    def test_storage_matches_are_kept_when_the_portals_fill_the_page(
-        self, client, auth, app, shipped_root, fixture_corpus, monkeypatch
-    ):
-        """The shipped roster, with its buckets answered by the recorded corpus."""
+    """The shipped roster, with its buckets answered by the recorded corpus."""
+
+    @pytest.fixture()
+    def full_portals(self, client, auth, app, shipped_root, fixture_corpus, monkeypatch):
+        """Every portal answers with a page as long as it may be."""
         from utk_curio.backend.app.discovery.application.browse import DiscoveryBrowse
         from utk_curio.backend.app.discovery.domain.resource import DiscoveryResource, SearchPage
 
@@ -881,6 +882,31 @@ class TestFederatedStorageRows:
 
         monkeypatch.setattr(DiscoveryBrowse, "_leg", full_page)
         monkeypatch.setattr(DiscoveryBrowse, "_why_not_searchable", lambda self, m: None)
+
+    def test_rows_only_their_sources_words_find_take_no_place_of_the_others(
+        self, client, auth, full_portals, monkeypatch
+    ):
+        """Every aerial photo's source says "imagery", and no photo says it
+        itself: the photos come after the 20 rows the search finds without
+        their sources' words, which keep their places."""
+        from utk_curio.backend.app.discovery.domain import text_match
+
+        def found():
+            body = client.get("/api/discovery/search?q=imagery", headers=auth).get_json()
+            return [(r["sourceId"], r["resourceId"]) for r in body["resources"]]
+
+        rows = found()
+        with monkeypatch.context() as patch:
+            patch.setattr(text_match, "begins_word", lambda *_args: False)
+            by_their_own_words = found()
+        assert len(by_their_own_words) == 20
+        assert rows[:20] == by_their_own_words
+        sources = client.get("/api/discovery/catalog", headers=auth).get_json()["sources"]
+        photos = {(s["sourceId"], r["resourceId"]) for s in sources for r in s["resources"] if r["returns"]}
+        assert photos and photos <= set(rows[20:])
+        assert len(rows) == len(set(rows))
+
+    def test_storage_matches_are_kept_when_the_portals_fill_the_page(self, client, auth, full_portals):
         body = client.get("/api/discovery/search?q=noise", headers=auth).get_json()
         assert len(body["resources"]) == 20
         assert any(r["sourceId"] == "source.curio.example-storage" for r in body["resources"])
