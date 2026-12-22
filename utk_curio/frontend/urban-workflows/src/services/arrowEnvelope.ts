@@ -15,6 +15,7 @@
  */
 import type { Table, Vector } from "apache-arrow";
 
+import { systemCode } from "../utils/geoCrs";
 import { wkbToGeoJSON } from "../utils/wkb";
 
 export type ArrowHeaders = Record<string, string | null | undefined>;
@@ -195,11 +196,12 @@ function geoMetadata(table: Table): any {
  * one case whose throughput gets *worse* under concurrency. Moving it here
  * moves it off the shared sandbox and onto the machine that asked for it.
  *
- * `crs` and `geometry_name` come from the GeoParquet metadata rather than
- * being inferred: `activeGeometryName` and `geoCrs` both read them, and
- * `autkGrammarBehavior` requires a correctly named FeatureCollection.
+ * `geometry_name` comes from the GeoParquet metadata, and `crs` from the name
+ * the store kept of the table's system, rather than being inferred:
+ * `activeGeometryName` and `geoCrs` both read them, and `autkGrammarBehavior`
+ * requires a correctly named FeatureCollection.
  */
-function featureCollection(table: Table, columns: Record<string, unknown[]>) {
+function featureCollection(table: Table, columns: Record<string, unknown[]>, headers: ArrowHeaders) {
     const geo = geoMetadata(table);
     const geometryColumn = geo.primary_column || "geometry";
     const geometries = columns[geometryColumn] || [];
@@ -230,13 +232,20 @@ function featureCollection(table: Table, columns: Record<string, unknown[]>) {
     }
 
     const collection: any = { type: "FeatureCollection", features };
-    // PROJJSON in the GeoParquet metadata, spelled back as the EPSG urn
-    // `parseOutput` injects and `geoCrs` parses.
-    const code = geo?.columns?.[geometryColumn]?.crs?.id?.code;
-    if (code) {
+    // The table's system, spelled as `parseOutput` spells it
+    // (`codec.geojson_crs`): a code as its OGC urn, and the name of a system
+    // with none as it is, marked `projected`. A table stored before the store
+    // kept a name has the code its file's definition gives, or none.
+    const kept = parseJsonHeader(headers, "X-Curio-Crs");
+    const id = geo?.columns?.[geometryColumn]?.crs?.id;
+    const name = kept ?? (id && `${id.authority}:${id.code}`);
+    const coded = systemCode(name) !== null;
+    if (coded || typeof kept === "string") {
         collection.crs = {
             type: "name",
-            properties: { name: `urn:ogc:def:crs:EPSG::${code}` },
+            properties: coded
+                ? { name: `urn:ogc:def:crs:${name.replace(":", "::")}` }
+                : { name, projected: true },
         };
     }
     collection.geometry_name = geometryColumn;
@@ -283,7 +292,7 @@ export function tableToEnvelope(table: Table, headers: ArrowHeaders): ArtifactEn
 
     const envelope: ArtifactEnvelope = {
         data: kind === "geodataframe"
-            ? featureCollection(table, columns)
+            ? featureCollection(table, columns, headers)
             : columns,
     };
     if (kind) envelope.dataType = kind;

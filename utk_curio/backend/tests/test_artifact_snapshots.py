@@ -39,6 +39,7 @@ def _table_snapshot(table, kind="dataframe", **headers):
         "X-Curio-Schema": json.dumps({name: "float64" for name in table.schema.names}),
         "X-Curio-Encoded-Object-Columns": None,
         "X-Curio-Frame-Metadata": None,
+        "X-Curio-Crs": None,
     }
     return {"kind": kind, "table": table, "headers": {**base, **headers}}
 

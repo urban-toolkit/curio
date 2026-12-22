@@ -26,14 +26,20 @@ that write, a ``column`` and a ``value``:
 - ``add`` adds a feature drawn on the map: its ``geometry`` (GeoJSON, in the
   coordinates of the layer it was drawn on, which its own ``crs`` names, else
   the node's ``crs``), its ``values`` and its ``id``, written into the ``key``
-  column; it names no features. In a table, its row is labelled as the others
-  are (``_with_added_labels``): a value named after a level of the labels,
-  which the node shows as a column, is the row's label there, unless it is a
-  whole number another row has;
+  column; it names no features;
 - ``geometry`` gives the features it names a new ``geometry``, a shape redrawn
   on the map, in its own ``crs`` as an add's is;
 - ``add_column`` adds ``column`` to every feature with ``value`` as its value,
   leaving a feature that already holds one as it is; it names no features.
+
+In a table, a level of the row labels that has a name, as ``street`` after
+``dissolve(by="street")``, is a column to every edit and to ``key``, as the node
+shows it (``_with_levels``), and the rows' labels again at the end
+(``_with_added_labels``). A value of another kind than the labels is left out,
+which a line says. An added row is labelled as the others are; a whole number
+its ``add`` brings gives way to the next when another row has it. A table
+handed on as one layer of several, which has no row labels, keeps them as
+properties.
 
 In a table, what an ``add``, a ``set`` or an ``add_column`` writes into a
 column of dates, times, periods or durations is read as that column holds it,
@@ -615,7 +621,7 @@ def _shape(geometry, frame, crs):
 
 def _crs_layer(crs):
     """A layer with no features in *crs*: a shape of it is read in that CRS, or
-    by its own coordinates when *crs* names no EPSG code (``area_check``)."""
+    by its own coordinates when no authority names *crs* (``area_check``)."""
     named = _geojson_crs(crs)
     return {"type": "FeatureCollection", "features": [], **({"crs": named} if named is not None else {})}
 
@@ -694,7 +700,8 @@ def _time_cell(value, dtype, label):
     (``_time_type``), in a one-cell column at *label*: a date, a time or a
     period read from its text, in the column's time zone and unit, and a
     duration from its count of the column's unit, a fraction of it cut with a
-    line that says so. None for a value that is none of these."""
+    line that says so; one read before as it is. None for a value that is none
+    of these."""
     import datetime
 
     import numpy as np
@@ -704,7 +711,9 @@ def _time_cell(value, dtype, label):
         return pd.Series([None], index=[label], dtype=dtype)
     is_text = isinstance(value, str)
     try:
-        if dtype.kind == "m":
+        if isinstance(value, (datetime.date, pd.Period, pd.Timedelta)):
+            cell = value  # read before, as a label comes back from its column
+        elif dtype.kind == "m":
             if is_text or isinstance(value, bool):
                 return None
             unit = np.datetime_data(getattr(dtype, "numpy_dtype", dtype))[0]
@@ -771,11 +780,33 @@ def _added_row(row, label, frame, geometry, times):
     return made
 
 
-def _edit_frame(layer: _Layer, edits, key, crs=None):
-    """The layer's table with *edits* applied, and what changed."""
+def _with_levels(frame):
+    """*frame* with a column for each level of its row labels that has a name,
+    as the node shows a table, and the names of those levels. A ``RangeIndex``
+    has none, as a stored table keeps its numbers in no column, and a level
+    named as one of the columns is not shown by that name."""
     import pandas as pd
 
-    frame = layer.frame
+    index = frame.index
+    names = [] if isinstance(index, pd.RangeIndex) else [
+        name for name in index.names if name is not None and name not in frame.columns and index.names.count(name) == 1
+    ]
+    if not names:
+        return frame, names
+    shown = frame.copy(deep=False)
+    shown.__dict__["metadata"] = frame.__dict__.get("metadata")
+    for name in names:
+        shown[name] = _plain(index.get_level_values(name))
+    return shown, names
+
+
+def _edit_frame(layer: _Layer, edits, key, crs=None):
+    """The layer's table with *edits* applied, and what changed. A level of the
+    row labels that has a name is a column to every edit, and the labels at the
+    end (``_with_levels``)."""
+    import pandas as pd
+
+    frame, levels = _with_levels(layer.frame)
     if key not in frame.columns:
         listed = ", ".join(str(c) for c in list(frame.columns)[:8])
         raise ValueError(f"{_NAME}: {layer.label} has no column {key}. Its columns are {listed}.")
@@ -797,7 +828,7 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
     added = pd.Series(False, index=base.index)
     counts_extra = {ADD: 0, GEOMETRY: 0, ADD_COLUMN: 0}
     times = _time_columns(frame) if any(edit["op"] == ADD for edit in edits) else {}
-    unlabelled = []
+    adds = []
 
     def grow(label):
         nonlocal base
@@ -819,14 +850,10 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
             if problem:
                 _report_refused(layer.label, key, op, [edit["id"]], problem)
                 continue
-            values = dict(edit.get("values") or {})
-            # The page shows a named level of the row labels as a column, and
-            # sends its value with the others: it is the row's label there.
-            labels = {name: values.pop(name) for name in frame.index.names if name in values and name not in out.columns}
-            unlabelled.append((edit["id"], labels))
+            adds.append(edit)
             place = len(out)
             row = {column: None for column in out.columns}
-            row.update(values)
+            row.update(edit.get("values") or {})
             row[key] = edit["id"]
             if geometry:
                 row[geometry] = _shape(edit["geometry"], frame, _drawn_in(edit, crs))
@@ -923,8 +950,8 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
             kept &= ~(mask & added)
         locals_series.update(kept=kept, changed=changed, removed=removed, restored=restored, added=added)
     kept, changed, removed, restored = (locals_series[n] for n in ("kept", "changed", "removed", "restored"))
-    out.index = _with_added_labels(frame.index, unlabelled, layer.label)
-    result = out[kept.to_numpy()]
+    out.index = _with_added_labels(frame.index, out[levels], adds, layer.label)
+    result = out.drop(columns=levels)[kept.to_numpy()]
     meta = getattr(frame, "metadata", None)
     if isinstance(meta, dict):
         result.__dict__["metadata"] = dict(meta)
@@ -937,30 +964,107 @@ _NUMBER_LABELS = ("integer", "floating", "mixed-integer-float")
 _LABELS_IT_JOINS = {str: ("string",), bool: ("boolean",), int: _NUMBER_LABELS, float: _NUMBER_LABELS}
 
 
-def _with_added_labels(index, rows, layer_label):
-    """*index*, the row labels of a table, with a label after them for each of
-    the *rows* added to it: ``(id, values)``, *values* what its edit gives by
-    the name of a level, which is its label there, read as the level holds it.
-    A row given none takes the next number in a table labelled by whole
-    numbers, and its id as text in one labelled by texts, with a number after
-    it when a row has that label. Any other label would say what no one said,
-    so the row has none: among dates, or in each of several levels. A value
-    that is no label of the level's kind is left out, and a whole number
-    another row has gives way to the next; a line says either."""
+def _plain(level):
+    """*level* of a table's row labels, a category's as the values they are."""
     import pandas as pd
 
-    if not rows:
+    return pd.Index(level.tolist()) if isinstance(level.dtype, pd.CategoricalDtype) else level
+
+
+def _label_type(level, given):
+    """What a value is read as a label of *level* by (``_label_cell``): the
+    type of its labels when they are times (``_time_type``), and their kind,
+    that of the values *given* when no row has one."""
+    import pandas as pd
+
+    kind = pd.api.types.infer_dtype(level, skipna=True)
+    return _time_type(pd.Series(level)), pd.api.types.infer_dtype(given, skipna=True) if kind == "empty" else kind
+
+
+def _label_cell(value, times, kind):
+    """*value* as a label (``_label_type``), in a one-cell column; None when it
+    is missing or none of the kind."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util.codec import _is_missing_value
+
+    if _is_missing_value(value):
+        return None
+    if times is not None:
+        return _time_cell(value, times, 0)
+    return pd.Series([value]) if kind in _LABELS_IT_JOINS.get(type(value), ()) else None
+
+
+def _with_cells(level, cells):
+    """*level* with the labels *cells* holds, each in a one-cell column, by its
+    place in the level or after its end: None for a row with no label."""
+    import pandas as pd
+
+    grown = level.append([pd.Index(cell) for cell in cells.values() if cell is not None])
+    places = iter(range(len(level), len(grown)))
+    # The place -1 is no label's: pandas fills it as the level's type holds a missing one.
+    at = {place: -1 if cell is None else next(places) for place, cell in cells.items()}
+    if all(place == held for place, held in at.items()):
+        return grown
+    rows = max(len(level), max(at) + 1)
+    return pd.Index(pd.Series(grown).reindex([at.get(place, place) for place in range(rows)]))
+
+
+def _with_written_labels(level, column, layer_label):
+    """*level* of a table's row labels as the edits wrote it: *column* is the
+    one the node shows it as, as they left it. A row keeps its label where the
+    value is none of the level's kind; a line says so."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util.codec import _is_missing_value
+
+    column = column.iloc[: len(level)]
+    if column.equals(pd.Series(level, index=column.index)):
+        return level
+    pairs = enumerate(zip(column.tolist(), level))
+    written = {place: value for place, (value, label) in pairs if _id_key(value) != _id_key(label)}
+    if not written:
+        return level
+    times, kind = _label_type(level, [*written.values()])
+    cells = {place: _label_cell(value, times, kind) for place, value in written.items()}
+    unread = [place for place, cell in cells.items() if cell is None and not _is_missing_value(written[place])]
+    for place in unread:
+        del cells[place]
+    if unread:
+        print(
+            f"{_NAME}: {layer_label} labels its rows by {column.name}, and {written[unread[0]]} does not read as one; "
+            f"{'1 row keeps its label' if len(unread) == 1 else f'{len(unread)} rows keep their labels'}."
+        )
+    return _with_cells(level, cells)
+
+
+def _with_added_labels(index, columns, adds, layer_label):
+    """*index*, the row labels a table came with, as the edits leave them.
+    *columns* are the ones the node shows its levels as, as the edits left
+    them: the rows it came with first (``_with_written_labels``), then the ones
+    the edits *adds* added, each value read as the level holds it. An added row
+    given none takes the next number in a table labelled by whole numbers, and
+    its id as text in one labelled by texts, with a number after it when a row
+    has that label. Any other label would say what no one said, so the row has
+    none: among dates, or in each of several levels. A value that is no label
+    of the level's kind is left out, and a whole number an add brings gives way
+    to the next when another row has it; a line says either."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util.codec import _is_missing_value
+
+    if not adds and columns.empty:
         return index
-    levels = []
+    levels, same = [], not adds
     for position, name in enumerate(index.names):
-        level = index.get_level_values(position)
-        if isinstance(level.dtype, pd.CategoricalDtype):
-            level = pd.Index(level.tolist())
-        times = _time_type(pd.Series(level))
-        kind = pd.api.types.infer_dtype(level, skipna=True)
-        if kind == "empty":
-            # No row has a label: the kind is that of the labels given.
-            kind = pd.api.types.infer_dtype([values.get(name) for _, values in rows], skipna=True)
+        own = index.get_level_values(position)
+        level = plain = _plain(own)
+        given = [None] * len(adds)
+        if name in columns:
+            level = _with_written_labels(plain, columns[name], layer_label)
+            given = columns[name].iloc[len(own):].tolist()
+        same = same and level is plain
+        times, kind = _label_type(level, given)
         held = level.dropna()
         numbered = kind in ("integer", "empty") or (kind == "floating" and bool((held % 1 == 0).all()))
         # What a label made for a row is not: a text the table has, or a number up to its largest.
@@ -969,22 +1073,19 @@ def _with_added_labels(index, rows, layer_label):
             taken = {held.max()} if len(held) else set()
         elif index.nlevels == 1 and kind == "string":
             taken = set(held)
-        cells = []
-        for feature_id, values in rows:
-            value, cell = values.get(name), None
-            if value is not None:
-                if times is not None:
-                    cell = _time_cell(value, times, 0)
-                elif kind in _LABELS_IT_JOINS.get(type(value), ()):
-                    cell = pd.Series([value])
-                if cell is None:
-                    print(
-                        f"{_NAME}: {layer_label} labels its rows by {name}, and {value} does not read as one; "
-                        f"the add of {feature_id} leaves it out."
-                    )
+        cells = {}
+        for add, value in zip(adds, given):
+            feature_id, cell = add["id"], _label_cell(value, times, kind)
+            if cell is None and not _is_missing_value(value):
+                print(
+                    f"{_NAME}: {layer_label} labels its rows by {name}, and {value} does not read as one; "
+                    f"the add of {feature_id} leaves it out."
+                )
             if taken is not None:
                 # The rest of a line Split cuts brings the line's number, which the first part keeps.
-                repeated = numbered and cell is not None and (value in level or value in taken)
+                # One an edit wrote after the add stays.
+                brought = cell is not None and value == (add.get("values") or {}).get(name)
+                repeated = numbered and brought and (value in level or value in taken)
                 if cell is None or repeated:
                     label, count = math.floor(max(taken, default=len(level) - 1)) + 1 if numbered else str(feature_id), 1
                     while label in taken:
@@ -997,15 +1098,13 @@ def _with_added_labels(index, rows, layer_label):
                         f"the add of {feature_id} takes {label}."
                     )
                 taken.update(cell)
-            cells.append(cell)
-        labelled = [pd.Index(cell) for cell in cells if cell is not None]
-        grown = level.append(labelled)
-        if len(labelled) < len(cells):
-            # The place -1 is no label's: pandas fills it as the level's type holds a missing one.
-            places = iter(range(len(level), len(grown)))
-            at = [*range(len(level)), *(-1 if cell is None else next(places) for cell in cells)]
-            grown = pd.Index(pd.Series(grown).reindex(at))
-        levels.append(grown)
+            cells[len(level) + len(cells)] = cell
+        level = _with_cells(level, cells)
+        if isinstance(own.dtype, pd.CategoricalDtype) and level.dropna().isin(own.dtype.categories).all():
+            level = level.astype(own.dtype)
+        levels.append(level)
+    if same:
+        return index
     if isinstance(index, pd.MultiIndex):
         return pd.MultiIndex.from_arrays(levels, names=index.names)
     return levels[0].rename(index.name)
@@ -1031,7 +1130,7 @@ def _summary(layer: _Layer, key, counts) -> str:
 
 def _geojson_crs(crs):
     """*crs* (``EPSG:4326``, 4326, a pyproj CRS or a GeoJSON ``crs``) as the
-    GeoJSON ``crs`` a layer names, or None when it names none."""
+    GeoJSON ``crs`` a layer names, or None when no authority names it."""
     if crs is None or crs == "":
         return None
     if isinstance(crs, dict):
@@ -1039,12 +1138,10 @@ def _geojson_crs(crs):
     from utk_curio.sandbox.reads import geo_open
 
     try:
-        code = geo_open.epsg_code(crs)
+        named = geo_open.geojson_crs(crs)
     except Exception:
         return None
-    if code is None:
-        return None
-    return {"type": "name", "properties": {"name": f"urn:ogc:def:crs:EPSG::{code}"}}
+    return named if named and not named["properties"].get("projected") else None
 
 
 def _drawn_crs(layers, crs):
@@ -1116,9 +1213,14 @@ def _envelope(layer: _Layer, edited: bool):
             out["workspace"] = layer.workspace
         return out
     if layer.frame is not None:
+        from utk_curio.sandbox.util.codec import is_geospatial_frame
         from utk_curio.sandbox.util.parsers import parseOutput
 
-        out = parseOutput(layer.frame)
+        frame = layer.frame
+        if is_geospatial_frame(frame):
+            # GeoJSON keeps no row labels but by the names the node shows them by.
+            frame, _ = _with_levels(frame)
+        out = parseOutput(frame)
         out.pop("schema", None)
         if layer.name:
             out["layerName"] = layer.name

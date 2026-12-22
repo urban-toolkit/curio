@@ -844,7 +844,10 @@ def test_a_geo_table_whose_metadata_holds_numpy_numbers_is_kept_with_them_as_num
 def test_a_geo_table_with_a_column_named_metadata_is_kept_with_its_column(workspace):
     """A geo table with a column named metadata is kept and read back with
     that column where the table holds it, after its geometry, which a new
-    column of a GeoDataFrame follows, and with no metadata of its own."""
+    column of a GeoDataFrame follows, and with no metadata of its own: its
+    row keeps the name of its coordinate system alone."""
+    import json
+
     from utk_curio.sandbox.util import parsers
 
     table = _a_geo_table()
@@ -854,8 +857,9 @@ def test_a_geo_table_with_a_column_named_metadata_is_kept_with_its_column(worksp
     art_id = parsers.save_to_duckdb(table)
 
     read = parsers.load_from_duckdb(art_id)
-    assert (list(read["metadata"]), read.__dict__.get("metadata"), _value_json(art_id), list(read.columns)) == (
-        ["north", "south"], None, None, own,
+    kept = json.loads(_value_json(art_id))
+    assert (list(read["metadata"]), read.__dict__.get("metadata"), kept, list(read.columns)) == (
+        ["north", "south"], None, {"encoded_object_columns": [], "crs": "EPSG:4326"}, own,
     )
     assert own == ["a", "geometry", "metadata"]
 
@@ -932,8 +936,9 @@ def test_a_geo_table_saved_into_the_shared_data_folder_keeps_its_own_metadata(wo
 
     saved = parsers._shared_data_dir() / str(name)
     sidecar = Path(f"{saved}{codec.PARQUET_DECODE_SIDECAR_SUFFIX}")
-    kept = json.loads(sidecar.read_text(encoding="utf-8"))["frame_metadata"] if sidecar.is_file() else None
-    assert (kept, list(gpd.read_parquet(saved).columns)) == (
-        ({"name": "zones", "n": 3}, own) if metadata == "numpy-numbers" else (None, own)
-    )
+    kept = json.loads(sidecar.read_text(encoding="utf-8"))
+    assert (kept, list(gpd.read_parquet(saved).columns)) == ({
+        **({"frame_metadata": {"name": "zones", "n": 3}} if metadata == "numpy-numbers" else {}),
+        "encoded_object_columns": [], "crs": "EPSG:4326",
+    }, own)
     assert own == (["a", "geometry"] if metadata == "numpy-numbers" else ["a", "geometry", "metadata"])

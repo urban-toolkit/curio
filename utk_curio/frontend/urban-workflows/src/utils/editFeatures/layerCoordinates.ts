@@ -7,13 +7,14 @@
  * World Mercator metres (EPSG:3395), unless the map's document sets another. A
  * layer in the map's own system stays as it is here, whatever the system. Any
  * other goes to World Mercator, one in longitude and latitude by the Mercator
- * formula and one in another EPSG system through proj4, and on a map in another
- * system on from there, by that system's own way. A system proj4 does not
- * know, such as a State Plane one, is asked of the server, which has PROJ's
+ * formula and one in another system through proj4, by its code, and on a map in
+ * another system on from there, by that system's own way. A system proj4 does
+ * not know, such as a State Plane one, is asked of the server, which has PROJ's
  * whole list, once for the page, and the tools wait for it
  * (`useLayerPlacings`). It comes with places all over the area it is for, as
  * PROJ puts them in World Mercator: where proj4 puts one of them elsewhere, the
- * tools do not work on the layer, and the workbench says so.
+ * tools do not work on the layer, and the workbench says so, as it does of a
+ * system with no code, which is asked of neither.
  *
  * Only a place the pointer names comes back from the map (`fromMap`). A corner
  * no tool moves keeps the numbers its layer holds: two lines meet where both
@@ -23,6 +24,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import proj4 from "proj4";
 import { coordinateSystemsApi, type CoordinateSystem } from "../../api/coordinateSystemsApi";
+import { systemCode } from "../geoCrs";
 import { crsName, isGeographic } from "./layerModel";
 import { DEFAULT_MAP_SYSTEM, fromMercator, mapSystem, onMapSession, toMercator } from "./mapEditBus";
 
@@ -70,6 +72,11 @@ const WAITING: LayerPlacing = { coordinates: null, problem: null };
 const noTools = (why: string): LayerPlacing => ({ coordinates: null, problem: `The map's tools cannot work on this layer: ${why}` });
 /** No tools on a layer in a system, for *why*, nor on another on a map that draws in it, for *whyOfMap*. */
 const unplaced = (why: string, whyOfMap: string): System => ({ placing: noTools(why), ofMap: noTools(whyOfMap) });
+/** No tools for the system *code* names, which has no way to the map. */
+const noWay = (code: string): System => unplaced(
+  `Curio cannot place its coordinate system, ${code}, on the map. Change it to EPSG:4326 upstream.`,
+  `Curio cannot place the map's coordinate system, ${code}. Set coordinateFormat to EPSG:3395 in the map's document.`,
+);
 
 /**
  * EPSG:3395 in PROJ's words, as autk-core names it to proj4. It goes to proj4
@@ -137,7 +144,7 @@ function placedBy(code: string, { definition, places }: CoordinateSystem): Syste
   return unplaced(`in its ${beside} Change it to EPSG:4326 upstream.`, `in the map's ${beside} Set coordinateFormat to EPSG:3395 in the map's document.`);
 }
 
-/** Each EPSG system a layer or a map named so far, by its code, built once for the page. */
+/** Each system a layer or a map named so far, by its code, built once for the page. */
 const systems = new Map<string, System>([
   ["EPSG:4326", { placing: IN_DEGREES }],
   [DEFAULT_MAP_SYSTEM, { placing: AS_THEY_ARE }],
@@ -158,25 +165,25 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+/** Whether *code* is a system's code, and no other text, such as what a system with no code calls itself: proj4 and the server are given no other. */
+const isCode = (code: string): boolean => systemCode(code) === code;
+
 /** What the page has of the system *code* names: neither a way nor a problem before the server is asked for one proj4 does not know. */
 function systemOf(code: string): System {
   const known = systems.get(code);
   if (known) return known;
-  const made: System = { placing: proj4.defs(code) ? { coordinates: through(code), problem: null } : WAITING };
+  const made: System = !isCode(code) ? noWay(code) : { placing: proj4.defs(code) ? { coordinates: through(code), problem: null } : WAITING };
   systems.set(code, made);
   return made;
 }
 
 /** Asks the server for the system *code* names, unless the page has it or asked already. */
 function learn(code: string): void {
-  if (asked.has(code) || systemOf(code).placing.coordinates) return;
+  if (!isCode(code) || asked.has(code) || systemOf(code).placing.coordinates) return;
   asked.add(code);
   keep(code, { placing: WAITING });
   coordinateSystemsApi.read(code).then(
-    (system) => keep(code, system ? placedBy(code, system) : unplaced(
-      `Curio cannot place its coordinate system, ${code}, on the map. Change it to EPSG:4326 upstream.`,
-      `Curio cannot place the map's coordinate system, ${code}. Set coordinateFormat to EPSG:3395 in the map's document.`,
-    )),
+    (system) => keep(code, system ? placedBy(code, system) : noWay(code)),
     () => {
       asked.delete(code);
       const again = `coordinate system, ${code}. Open the layer again to ask once more.`;

@@ -647,13 +647,15 @@ def area_box(crs, box):
     return tuple(float(value) for value in moved)
 
 
-def epsg_code(crs):
-    """The EPSG code of the coordinate system *crs* names (``EPSG:4326``,
-    4326, a pyproj CRS), None when it has none."""
+def geojson_crs(crs):
+    """The coordinate system *crs* names (``EPSG:4326``, 4326, a pyproj CRS)
+    as the GeoJSON ``crs`` of a table in it (``codec.geojson_crs``)."""
     require("crs")
     from pyproj import CRS
 
-    return CRS.from_user_input(crs).to_epsg()
+    from utk_curio.sandbox.util import codec
+
+    return codec.geojson_crs(CRS.from_user_input(crs))
 
 
 def authority_crs(name):

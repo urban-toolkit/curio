@@ -495,6 +495,39 @@ class AutarkOutputsAsInputTestCase(unittest.TestCase):
         read = self._in_process(READ_INPUT_0, edited["output"]["path"], edited["output"]["dataType"])
         self.assertEqual(read, {**BUILDINGS_READ, "rows": [{"building_id": 2, "height": 30.0}], "geometry": ["Polygon"]})
 
+    def test_the_layers_a_map_editor_hands_on_with_no_rows_are_read_as_layers(self):
+        """A Map Editor whose edits remove every road, and whose new layer has
+        nothing drawn in it yet: the nodes after it read both beside the
+        buildings, each under its name and in its coordinate system, and a node
+        that returns them hands them on so."""
+        from utk_curio.sandbox.app.worker import execute_code
+
+        def run(code, node_type, source):
+            result = execute_code(textwrap.indent(code, "    "), source["path"], node_type, source["dataType"],
+                                  session_id=SESSION, save_dataset=False, input_slots=[0])
+            self.assertEqual(result["stderr"], "", result["stderr"])
+            return result["output"]
+
+        edited = run(
+            'return curio_edit_features(input_0, [{"op": "remove", "ids": ["primary", "service"]}], key="highway", '
+            'layer="table_osm_roads", new_layers=[{"name": "findings", "geometry": "Point"}], crs="EPSG:3395")',
+            "curio.builtin/edit-features", self._stored_by_autark(several_layers()),
+        )
+        handed_on = run("return input_0", PYTHON_NODE, edited)
+
+        roads = {**ROADS_READ, "rows": [], "geometry": []}
+        findings = {**roads, "metadata": {"name": "findings", "layerType": "points"}}
+        chip = _python('return json.dumps(described(curio_layer(input_0, "findings", 0)), sort_keys=True)')
+        for output in (edited, handed_on):
+            with self.subTest(data_type=output["dataType"]):
+                read = self._both(READ_INPUT_0, output["path"], output["dataType"])
+                self.assertEqual(read["items"], [roads, BUILDINGS_READ, findings])
+                self.assertEqual(self._both(chip, output["path"], output["dataType"]), findings)
+                self.assertEqual(
+                    self._javascript(f"{JS_DESCRIBED}return input_0.map(described);", output),
+                    [{**JS_ROADS, "rows": []}, JS_BUILDINGS, {**JS_ROADS, "rows": [], "name": "findings"}],
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

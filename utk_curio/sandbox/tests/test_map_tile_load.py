@@ -142,7 +142,7 @@ def test_openings_of_one_raster_at_once_make_one_folder_and_one_build(here, pool
     output = here.stored(_large(here.folder / "city.tif", *RED))
     build = here.reads.hold("map_tiles.overviews")
 
-    asked = [pool.submit(here.open, output, address=str(place)) for place in range(6)]
+    asked = [pool.submit(here.opening, output, address=str(place)) for place in range(6)]
 
     answers = [each.result(LONG) for each in asked]
     key = answers[0][1]["key"]
