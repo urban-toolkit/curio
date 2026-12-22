@@ -7,10 +7,13 @@ everyone who opens the dataflow once a card of its dashboard reads the table.
 Reading the table alone is not enough, and one collection its reader may not
 read refuses the whole link before a file of any is opened.
 """
+import errno
 import json
+import logging
 
 import pytest
 
+from utk_curio.backend.app.discovery.infrastructure import storage as discovery_storage
 from utk_curio.backend.app.projects import map_tiles
 from utk_curio.backend.tests._support import map_tiles as tiles
 
@@ -254,6 +257,40 @@ def test_the_owner_hears_which_collection_is_not_there(client, alice, flow, sand
 
     assert _refusal(refused) == (
         422, "not-available", "its collection 'imported.survey' is not available in this environment")
+
+
+def test_a_collection_whose_folder_cannot_be_reached_is_not_read_now(
+    client, alice, flow, imagery, table, sandbox, tmp_path, monkeypatch, caplog,
+):
+    """Its owner, and a page with no sign-in whose card shows the table, hear
+    that its source's folder is not mounted, and never where a folder is."""
+    _user, token = alice
+    tiles.pin(client, token, flow, True)
+    pages = ((_canvas(flow), token), (f"/api/projects/{flow}/dashboard/map-tiles", None))
+    source = imagery["collection"]["sourceId"]
+    manifest = json.loads((tiles.REPO / "discovery" / source / "manifest.json").read_text(encoding="utf-8"))
+    manifest["provider"]["root"] = "docs/examples/data/not-mounted"
+    (tmp_path / "discovery" / source).mkdir(parents=True)
+    (tmp_path / "discovery" / source / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    with monkeypatch.context() as not_mounted:
+        not_mounted.setenv(discovery_storage.ENV_ROOT, str(tmp_path / "discovery"))
+        for route, signed_in in pages:
+            assert _refusal(tiles.ask(client, route, table, token=signed_in)) == (
+                503, "unavailable",
+                "its files cannot be read now (Example storage: its folder is not available on this machine)")
+
+    def not_opened(_manifest):
+        raise PermissionError(errno.EACCES, "Permission denied", "/mnt/a-folder-of-the-server")
+
+    monkeypatch.setattr(discovery_storage, "storage_root", not_opened)
+    caplog.set_level(logging.WARNING, logger=map_tiles.__name__)
+    for route, signed_in in pages:
+        assert _refusal(tiles.ask(client, route, table, token=signed_in)) == (
+            503, "unavailable", "it cannot be read now; try again in a moment")
+        assert "/mnt/a-folder-of-the-server" in caplog.text, "the operator is not told either"
+        caplog.clear()
+    assert [opening.collections for opening in sandbox.openings] == [None] * 4, "a file was opened"
 
 
 # ── who loses them, within 30 seconds ───────────────────────────────────────

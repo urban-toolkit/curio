@@ -328,6 +328,36 @@ def test_a_raster_whose_header_gives_more_cells_than_the_bound_is_refused_before
     assert _size(_drawn("media.thumbnail", "raster", raster)) == (4, 4)
 
 
+@pytest.mark.parametrize("read_kind", ["media.thumbnail", "media.picture"])
+def test_a_jpeg_2000_cut_short_has_no_picture(tmp_path, monkeypatch, read_kind):
+    """A JPEG 2000 raster is drawn, and one whose file is cut short is
+    refused, 415 ``undrawable``, not drawn with black cells in place of those
+    that do not decode. GDAL has threads of its own to decode them here, as on
+    any machine of several CPUs, and tells rasterio of no error met there."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from utk_curio.sandbox.reads import ReadRefused
+
+    monkeypatch.setenv("GDAL_NUM_THREADS", "4")
+    raster = tmp_path / "tiles.jp2"
+    with rasterio.open(
+        raster, "w", driver="JP2OpenJPEG", width=512, height=512, count=1, dtype="uint8", crs="EPSG:32616",
+        transform=from_origin(447000.0, 4641000.0, 1.0, 1.0), QUALITY="100", REVERSIBLE="YES",
+        BLOCKXSIZE=128, BLOCKYSIZE=128,
+    ) as target:
+        target.write(np.random.default_rng(7).integers(1, 255, (1, 512, 512), dtype="uint8"))
+    os.chmod(raster, 0o644)
+    assert _size(_drawn(read_kind, "raster", raster))[0] >= 384
+
+    os.truncate(raster, raster.stat().st_size // 2)
+    with pytest.raises(ReadRefused) as refused:
+        _drawn(read_kind, "raster", raster)
+
+    assert (refused.value.status, refused.value.code) == (415, "undrawable"), str(refused.value)
+
+
 def test_a_pictures_jpeg_is_written_smaller_until_it_fits_its_bytes(monkeypatch):
     """A picture's JPEG fits 1 MB, its quality lowered and then its size
     halved until it does; one that fits at no size down to the smallest is

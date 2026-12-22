@@ -736,6 +736,45 @@ def box_from_the_web_map(crs, box):
     return transform_bounds("EPSG:3857", crs, *box)
 
 
+#: The most files GDAL keeps for the VRTs of a process: the largest value it
+#: takes for ``GDAL_MAX_DATASET_POOL_SIZE``, which is 100 when it is not set.
+_MOST_KEPT = 1000
+
+
+def forget_kept_files() -> None:
+    """Have GDAL close the files it keeps for the VRTs of this process, and
+    forget those it could not open.
+
+    It keeps both in one pool, from one VRT to another, and may give a later
+    read cells that are not the file's, with no error:
+
+    - none, of a file it could not open, though the file would open by then
+      (``test_a_file_a_nodes_code_could_not_open_is_drawn_once_it_opens``);
+    - whatever was in memory, in place of a tile of a JPEG 2000 file that did
+      not decode, from the second time the open file is asked for it
+      (``test_a_tile_that_does_not_decode_is_refused_each_time_it_is_asked_for``).
+
+    A full pool drops the file used longest ago for each new one, so this reads
+    a VRT of as many others as a pool may hold, each a raster of one cell given
+    as text in place of a file's name. A file another thread is reading stays,
+    and any other is opened again when it is read.
+
+    It raises no error: that of the read that failed before it tells more."""
+    from xml.sax.saxutils import escape
+
+    other = '<VRTDataset rasterXSize="1" rasterYSize="{}"><VRTRasterBand dataType="Byte" band="1"/></VRTDataset>'
+    rect = 'Rect xOff="{}" yOff="0" xSize="1" ySize="1"/>'
+    with contextlib.suppress(Exception):
+        others = "".join(
+            f"<SimpleSource><SourceFilename>{escape(other.format(place + 1))}</SourceFilename>"
+            f"<SourceBand>1</SourceBand><Src{rect.format(0)}<Dst{rect.format(place)}</SimpleSource>"
+            for place in range(_MOST_KEPT)
+        )
+        band = f'<VRTRasterBand dataType="Byte" band="1">{others}</VRTRasterBand>'
+        with raster(f'<VRTDataset rasterXSize="{_MOST_KEPT}" rasterYSize="1">{band}</VRTDataset>') as dataset:
+            dataset.read()
+
+
 def copy_with_levels(dataset, path, levels, **options) -> None:
     """Write the open raster *dataset* to *path* as a GeoTIFF with *levels*
     smaller copies of it (GDAL's overviews), each half the one before, each

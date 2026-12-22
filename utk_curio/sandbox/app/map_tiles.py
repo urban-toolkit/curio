@@ -500,10 +500,11 @@ def _noted(store, key, record, block, refused) -> ReadRefused:
       whose levels went, to make room, as they were read is prepared again:
       neither says anything of the block;
     - a second time-out keeps the block from being read for a while;
-    - a block of a raster that cannot be read, or not in the memory a read may
-      use, is not read again. One of a collection is, after a while, since a
-      bucket's file may read later, and so is one whose read *failed* for a
-      reason only the log tells."""
+    - a block of a GeoTIFF that cannot be read, or not in the memory a read may
+      use, is not read again: one that is repaired is another source. One of a
+      collection, or of a raster that may read other files, is, after a while,
+      since a bucket's file may read later, and so is one whose read *failed*
+      for a reason only the log tells."""
     if refused.code == "gone":
         store.remove(key)
     elif refused.code == "too-slow":
@@ -518,7 +519,8 @@ def _noted(store, key, record, block, refused) -> ReadRefused:
         _still_there(store, key, record)
         if refused.code == "not-found" or not store.is_ready(key, record):
             return ReadRefused(503, "preparing", _PREPARING)
-        for_good = record["raster"] is not None and refused.code != "failed"
+        raster = record["raster"]
+        for_good = refused.code != "failed" and raster is not None and _is_a_geotiff(raster["path"])
         store.fail(key, str(refused), block=block, lapses=None if for_good else TRY_AGAIN_SECONDS)
         return ReadRefused(422, "failed", str(refused))
     return refused

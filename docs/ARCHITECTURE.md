@@ -281,9 +281,9 @@ turn started counts nothing); `request` is the backend's answer to a request,
 from the app's first `before_request` to its last `after_request`
 (`monitor/requests.py`, which `create_app` installs before anything else
 registers a hook; failed with a 5xx), leaving out preflights, the monitor's own
-routes, `/version`, `/health`, `/live`, `/internal/`, `/api/testing/`, streamed
-responses and Socket.IO, which Engine.IO's WSGI app answers before Flask sees
-it. A row is `{at, span, key, count, failed, us, buckets}`, sums alone, its
+routes, `/version`, `/health`, `/live`, `/internal/`, `/api/testing/`, map
+tiles, streamed responses and Socket.IO, which Engine.IO's WSGI app answers
+before Flask sees it. A row is `{at, span, key, count, failed, us, buckets}`, sums alone, its
 time in whole microseconds, so a request answered in a fraction of a
 millisecond counts its time. Beside
 it, the home process samples the sessions seen a few seconds after each
