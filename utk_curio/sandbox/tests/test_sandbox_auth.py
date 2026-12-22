@@ -27,6 +27,7 @@ GUARDED = (
     ("post", "/execJs", {"json": {"code": "return 1;", "file_path": "",
                                   "nodeType": "curio.builtin/python-computation",
                                   "dataType": ""}}),
+    ("post", "/stop", {"json": {"key": "0" * 32}}),
     ("get", "/get", {"query_string": {"fileName": "does-not-exist"}}),
     # Reports free capacity and carries raw failure text. Only the backend
     # calls it, and the backend already holds the token.
