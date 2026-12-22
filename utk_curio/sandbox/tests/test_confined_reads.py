@@ -1736,6 +1736,23 @@ def _a_stored_tables_checks(folder):
     return [reads.artifact(art_id)], {"checks": [{"check": "range", "column": "a", "min": 0}]}
 
 
+def _a_maps_network(folder):
+    """Where the lines a map draws from a node's stored input do not join, as
+    an agent's ``network.check`` asks for it: the read's inputs and options."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    lines = [LineString([(-87.63, 41.87), (-87.62, 41.87)]), LineString([(-87.625, 41.871), (-87.625, 41.88)])]
+    art_id = save_to_duckdb(gpd.GeoDataFrame({"line": ["a", "b"]}, geometry=lines, crs=4326), session_id="mine")
+    return [reads.node_input(art_id, "geodataframe", session_id="mine")], {
+        "slots": [0], "dataType": "geodataframe", "oneTable": [True], "layers": [{"table": "input_0", "selects": "line"}],
+        "check": {},
+    }
+
+
 def _a_json_file(folder):
     """A JSON dataset of two rows: the read's inputs and options."""
     from utk_curio.sandbox import reads
@@ -2103,6 +2120,7 @@ READS_THAT_WRITE = [
     pytest.param("parquet.first_rows", _a_parquet_files_first_rows, "first_rows.json", False, id="parquet.first_rows"),
     pytest.param("output.match", _a_stored_tables_match, "match.json", False, id="output.match"),
     pytest.param("output.check", _a_stored_tables_checks, "check.json", False, id="output.check"),
+    pytest.param("map.network", _a_maps_network, "network.json", False, id="map.network"),
     pytest.param("bundle.zip", _a_layer_group_of_a_table, ".bundle-", False, id="bundle.zip"),
     pytest.param("import.gpkg", _a_geopackage, "layer-*.parquet", True, id="import.gpkg-a-layer"),
     pytest.param("import.gpkg", _a_geopackage, "layers", False, id="import.gpkg-its-layers"),

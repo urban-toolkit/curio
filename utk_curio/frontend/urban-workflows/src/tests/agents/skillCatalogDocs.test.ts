@@ -49,7 +49,7 @@ const doc = read(GUIDE);
 
 test("the guide's table of skills lists every skill Curio ships, once", () => {
     const listed = tableRows(doc, SKILLS_TABLE).map((row) => codeNames(row[0])[0]);
-    expect(shippedSkills()).toHaveLength(26);
+    expect(shippedSkills()).toHaveLength(27);
     expect(new Set(listed).size).toBe(listed.length);
     expect([...listed].sort()).toEqual(shippedSkills());
 });

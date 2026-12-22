@@ -146,6 +146,19 @@ def owner_of(asker, project_id: str):
     return access.agents_role(asker, project) == access.OWNER, project.owner
 
 
+def who_asks(loop_ctx: dict, project_id: str) -> dict:
+    """The person the run *loop_ctx* is of asks for (``asker``, else the
+    request's account), whether they own the dataflow *project_id* (``owns``),
+    its ``owner`` (:func:`owner_of`), and the names of the two (``name``,
+    ``owner_name``)."""
+    def named(user) -> str:
+        return str(getattr(user, "name", None) or getattr(user, "username", None) or "")
+
+    asker = loop_ctx.get("asker") or askers.person()
+    owns, owner = owner_of(asker, project_id)
+    return {"asker": asker, "owns": owns, "owner": owner, "name": named(asker), "owner_name": named(owner)}
+
+
 def owner_reads(asker, owner, user_key: str, dataflow: str, name: str):
     """Whether the dataflow's owner reads every dataset and collection the
     asker's run that made *name* read, as ``run_text`` lets a member read a
@@ -175,6 +188,71 @@ def owner_reads(asker, owner, user_key: str, dataflow: str, name: str):
     unread += [str(i) for i in read["collections"]
                if not text.may_read({"reads": {"datasets": [], "collections": [i]}}, ran_by=ran_by)]
     return False, tuple(unread)
+
+
+@dataclass(frozen=True)
+class Held:
+    """Stored outputs one ask reads: the reference that names them, *ref*, on
+    the dataflow *dataflow*, and the *reads* of them (``output_reads.OutputRead``)."""
+
+    ref: dict
+    dataflow: str
+    reads: tuple
+
+
+@dataclass(frozen=True)
+class ForEveryone:
+    """What an ask for one person reads whose answer everyone in the dataflow
+    sees: *held*, the asker's ``own`` results or the dataflow's ``saved``
+    outputs, as *kind* says, both None when there are none to read; *why* they
+    are the ones: ``no-own``, the asker has none of their own; ``owner``, the
+    asker owns the dataflow; ``readable``, its owner reads every dataset the
+    asker's read; ``unreadable``, not all of them, *datasets* the others; or
+    ``unknown``, no run recorded them; and *own*, the asker's own when they
+    are not what is read."""
+
+    kind: Optional[str]
+    held: Optional[Held]
+    why: str
+    own: Optional[Held] = None
+    datasets: tuple = ()
+
+
+def for_everyone(who: dict, user_key: str, output_for, names_of) -> ForEveryone:
+    """What an ask of *who* (:func:`who_asks`) reads for everyone in the
+    dataflow that *user_key* stores: their own results when they own it or
+    its owner reads every dataset those read (:func:`owner_reads`), else the
+    dataflow's saved outputs. ``output_for(person)`` gives what is read as
+    *person*'s canvas holds it (``output_reads.NodeOutput``), with None for
+    the saved outputs alone, and ``names_of(ref)`` the stored outputs of its
+    reference to read, none when there are none. ``view.select`` and
+    ``network.check`` ask it."""
+    from utk_curio.backend.app.projects import output_reads
+
+    asker = who["asker"]
+
+    def held_by(person) -> Optional[Held]:
+        found = output_for(person)
+        names = names_of(found.ref) if found.role != "browser" else []
+        return Held(found.ref, found.dataflow, tuple(
+            output_reads.output_read(asker, found.dataflow, name, sign_in=None) for name in names
+        )) if names else None
+
+    shown = held_by(asker)
+    own = [read for read in shown.reads if read.own] if shown is not None else []
+    if not own:
+        return ForEveryone("saved" if shown is not None else None, shown, "no-own")
+    if who["owns"]:
+        return ForEveryone("own", shown, "owner")
+    readable = [owner_reads(asker, who["owner"], user_key, shown.dataflow, read.file_name) for read in own]
+    if all(answer is True for answer, _unread in readable):
+        return ForEveryone("own", shown, "readable")
+    saved = held_by(None)
+    return ForEveryone(
+        "saved" if saved is not None else None, saved,
+        "unreadable" if any(answer is False for answer, _unread in readable) else "unknown", own=shown,
+        datasets=tuple(dict.fromkeys(dataset for _answer, unread in readable for dataset in unread)),
+    )
 
 
 def shown_to_everyone(found: ToRead, read, *, user_key: str, project_id: str) -> bool:

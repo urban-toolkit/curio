@@ -19,9 +19,9 @@ export const GOAL_TOOLTIP = "The dataflow's goal. The agents on this dataflow re
  * The dataflow's goal (the spec's `task`), the line under the header of every
  * agent's chat. Nothing typed here is sent and no agent answers it: the agents
  * read it, with each message (the planning and reading delegates as "Task:",
- * the Dataflow Builder, Dataset Finder, Researcher and View Analyst as
- * "Mission:") or through dataflow.read (the Node Builder), and it is saved
- * with the dataflow.
+ * the Dataflow Builder, Dataset Finder, Researcher, View Analyst and Network
+ * Fixer as "Mission:") or through dataflow.read (the Node Builder), and it is
+ * saved with the dataflow.
  *
  * It sat in the canvas's dock, among the agents' chips, where it read as a
  * chat box (#227); here it is a labelled line with its own Edit button.
