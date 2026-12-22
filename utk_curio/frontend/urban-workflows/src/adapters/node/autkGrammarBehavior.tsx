@@ -1212,7 +1212,7 @@ export const useAutkGrammarBehavior = (
 
     const runGrammar = async (
         specString: string,
-        emit: (o: { code: string; content: string }) => void,
+        emit: (o: { code: string; content: string; waits?: boolean }) => void,
         // A draw of the map again, for an edit a Map Editor node feeding it
         // made: it draws, and hands nothing on.
         preview = false,
@@ -1306,7 +1306,8 @@ export const useAutkGrammarBehavior = (
         // (autkMapTileLinks): the server can take minutes to prepare an image.
         // Meanwhile the node shows it runs, and a dashboard's tile that it
         // computes. A drawing stopped or no longer wanted ends there, as one
-        // whose node left the page does.
+        // whose node left the page does: a new input is drawn at once, in its
+        // place (`waits`, UniversalNode).
         tiledDocRef.current = autkMapTilesOnly(spec).length > 0 ? spec : null;
         let tiles = NO_TILES;
         if (autkMapTiles(spec).length > 0) {
@@ -1314,7 +1315,7 @@ export const useAutkGrammarBehavior = (
             const asked = await tilesForRun(data.input, spec, {
                 read: readInput, held: preview, signal,
                 onWait: () => {
-                    emit({ code: 'exec', content: '' });
+                    emit({ code: 'exec', content: '', waits: true });
                     if (dashboardOn) writeEmptyState(wrapperRef.current, 'upstream-running');
                 },
             });
@@ -2692,7 +2693,7 @@ export const useAutkGrammarBehavior = (
             run.listed = true;
             recordRun(run, outcome);
         };
-        const emit = (o: { code: string; content: string }) => {
+        const emit = (o: { code: string; content: string; waits?: boolean }) => {
             // A dropped run says nothing (see mountedRef), nor does a drawing
             // no longer wanted (supersede), whatever it had done by then.
             if (leftPage() || drawing.cancelled || drawing.cancel.signal.aborted) return;
