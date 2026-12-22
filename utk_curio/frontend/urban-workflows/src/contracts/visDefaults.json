@@ -58,7 +58,7 @@
       "row": { "ext": "tiles" },
       "columns": {},
       "produces": "map",
-      "description": "the photo of that row, as map tiles from its service: a \"basemap\" whose \"source\" has \"urlTemplate\": the input's name and \"attribution\": \"\", with \"layerRefs\": []"
+      "description": "the photo of that row, by its input's name: \"basemap\": {\"source\": {\"urlTemplate\": \"input_0\", \"attribution\": \"\"}}, \"layerRefs\": []"
     },
     {
       "id": "layers",
