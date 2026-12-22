@@ -1716,12 +1716,14 @@ def exec_js():
 @require_sandbox_token
 def stop_the_runs():
     """End every run the backend sent under one key, the ``stop_key`` of its
-    ``/exec`` or ``/execJs`` request: body ``{key}``.
+    ``/exec`` or ``/execJs`` request: body ``{key}``. A Python node already
+    running in this process, with isolation off, goes on to its end.
 
     Answers ``{"stopped": <count>}``, how many runs this call stopped, at
     once: each run's own reply says when it has ended (``run_place.stop``). A
-    key no run goes under stops none, now, and a run that comes under it after
-    this never starts its code. Anything that is no key is refused, 400."""
+    key no run goes under stops none now, and a run that comes under it in the
+    next 10 minutes (``run_place.STOPPED_KEY_SECONDS``) never starts its code.
+    Anything that is no key is refused, 400."""
     body = request.get_json(silent=True)
     key = _stop_key(body.get('key')) if isinstance(body, dict) else None
     if key is None:

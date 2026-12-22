@@ -414,11 +414,11 @@ def run_events(
     node fails, saying its input has no value yet. *keys(step, code)* gives
     the keys *execute* hands the step's run, which the end of what it printed
     is kept without (:func:`_tail`); without it, a step's run is handed none.
-    Once *cancelled* is set, nothing new starts, a step set as it is told
-    it starts among it, and a node that finishes afterwards is cancelled and
-    its output dropped. A node that runs then goes on to its end, unless
-    *cancelled* is the stop its run was sent with (``run_stop.RunStop``),
-    which ends it.
+    Once *cancelled* is set, nothing new starts, not even a step already
+    announced (``step_started``), and a node that finishes afterwards is
+    cancelled and its output dropped. A node that runs then goes on to its
+    end, unless *cancelled* is the stop its run was sent with
+    (``run_stop.RunStop``), which ends it.
     """
     cancelled = cancelled or threading.Event()
     outputs: dict = {node_id: dict(ref) for node_id, ref in plan.reuse.items()}

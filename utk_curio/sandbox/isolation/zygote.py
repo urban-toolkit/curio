@@ -105,10 +105,11 @@ from utk_curio.sandbox.util.duckdb_threads import (  # noqa: F401  (_describe_th
 SOCKET_BACKLOG = 64
 
 # How long to block in the selector while children are outstanding: how often
-# deadlines are checked, and how soon an exited child that has no pidfd
-# (``Zygote._watch``) is reaped and reported. A child with one wakes the select
-# as it exits. The parent has its own timeout, so this is not a correctness
-# deadline.
+# deadlines are checked, how soon a caller that hung up is seen, as at a stop
+# (``Zygote._enforce_deadlines``), and how soon an exited child that has no
+# pidfd (``Zygote._watch``) is reaped and reported. A child with one wakes the
+# select as it exits. The parent has its own timeout, so this is not a
+# correctness deadline.
 _REAP_POLL_SECONDS = 0.05
 
 # How long a run's report waits, at most, for the processes killed in its
