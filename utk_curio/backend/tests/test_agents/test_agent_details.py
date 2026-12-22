@@ -58,8 +58,12 @@ _TOOLS = {
     ],
     "agent.curio.view-analyst": [
         "Read the dataflow", "Read a node", "Read a node's last run", "Read a node's output", "See a chart or map",
-        "See an image a node made", "Check a network of lines", "Read the dashboard", "Try the dashboard's controls",
-        "Select in a chart or map", "Change the dashboard",
+        "See an image a node made", "Read the dashboard", "Try the dashboard's controls", "Select in a chart or map",
+        "Change the dashboard",
+    ],
+    "agent.curio.network-fixer": [
+        "Read the dataflow", "Read a node", "Read a node's last run", "Read a node's output", "See a chart or map",
+        "Check a network of lines", "Select in a chart or map",
     ],
 }
 
@@ -95,8 +99,10 @@ _MODES = {
         ("Check generated node content against its goal", ["content.quality.evaluate"],
          "prompts/evaluate_generated_content_prompt.md", ["Node Builder", "Dataflow Builder"]),
     ],
-    # Nothing asks the View Analyst for anything either: it only chats.
+    # Nothing asks the View Analyst or the Network Fixer for anything either:
+    # they only chat.
     "agent.curio.view-analyst": [],
+    "agent.curio.network-fixer": [],
 }
 
 #: When each card's prompt files run: the preamble on every call, the
@@ -133,6 +139,10 @@ _PROMPT_RUNS = {
     "agent.curio.view-analyst": [
         ("prompts/default_preamble.md", ["every call"]),
         ("prompts/view_analyst_instruction.md", ["a message you type"]),
+    ],
+    "agent.curio.network-fixer": [
+        ("prompts/default_preamble.md", ["every call"]),
+        ("prompts/network_fixer_instruction.md", ["a message you type"]),
     ],
 }
 

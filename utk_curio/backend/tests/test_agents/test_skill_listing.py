@@ -50,8 +50,8 @@ JUDGING = ["evaluation"]
 #: for each behavior whose templates declare a view, for the agents of the
 #: categories they name.
 VIEWS = ["vega-lite-views", "autark-views"]
-#: Checking a network of lines, which the View Analyst's chat lists: a message
-#: that holds one of its words is handed it.
+#: Checking a network of lines, and what mends each kind of problem in one: the
+#: Network Fixer's instruction names it.
 NETWORKS = ["network-fixes"]
 CODE = ["node-functions", "catalogs", "widgets", "selection-chips"]
 VEGA = ["widgets", "selection-chips", "vega-lite-starter", "vega-lite-maps"]
@@ -74,6 +74,9 @@ NODE_BUILDER_OWN = ["reuse-first", "data-sources"]
 RESEARCHER_OWN = ["reuse-first", "fact-checking", "research-notes"]
 #: What the View Analyst's instruction names.
 VIEW_ANALYST_OWN = ["views"]
+#: What the Network Fixer's instruction names: how to read, see and select in a
+#: view, as the View Analyst's does, then its own.
+NETWORK_FIXER_OWN = ["views", *NETWORKS]
 #: What a delegated run reads when it writes or checks a node.
 NODE_CAPABILITIES = ("node.content.generate", "content.quality.evaluate")
 
@@ -153,7 +156,7 @@ LISTING = {
     },
     "agent.curio.view-analyst@1": {
         "chat": [*VIEW_ANALYST_OWN, "images", "dashboards", "widgets", "selection-chips", "interaction-edges",
-                 "vega-lite-starter", "vega-lite-maps", "autark", *VIEWS, *NETWORKS],
+                 "vega-lite-starter", "vega-lite-maps", "autark", *VIEWS],
         "chat, handed": VIEW_ANALYST_OWN,
         "chat on a node": {
             "curio.builtin/data-loading": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
@@ -167,6 +170,21 @@ LISTING = {
         },
         "view.analyze": ["widgets", "selection-chips", "interaction-edges", "vega-lite-starter", "vega-lite-maps",
                          "autark", *VIEWS, *VIEW_ANALYST_OWN],
+    },
+    # On a map it holds how to work on one from its chat's first message; a
+    # chart's skills are not its own.
+    "agent.curio.network-fixer@1": {
+        "chat": [*NETWORKS, "views", "autark", "autark-views", "map-edits", "interaction-edges", "selection-chips"],
+        "chat, handed": NETWORK_FIXER_OWN,
+        "chat on a node": {
+            "curio.builtin/data-loading": ["selection-chips", *NETWORK_FIXER_OWN],
+            "curio.builtin/python-computation": ["selection-chips", *NETWORK_FIXER_OWN],
+            "curio.builtin/js-computation": ["selection-chips", *NETWORK_FIXER_OWN],
+            "curio.builtin/vis-vega": ["selection-chips", *NETWORK_FIXER_OWN],
+            "curio.builtin/autk-grammar": ["autark", "autark-views", "selection-chips", *NETWORK_FIXER_OWN],
+            "curio.builtin/data-pool": ["interaction-edges", *NETWORK_FIXER_OWN],
+        },
+        "network.mend": ["autark", "autark-views", "interaction-edges", "selection-chips", *NETWORK_FIXER_OWN],
     },
 }
 #: An agent a user imports with no ``skills`` field, on the default preamble:
@@ -347,6 +365,7 @@ def test_each_agent_names_only_skills_curio_ships_and_each_card_chat_loads_them(
         "agent.curio.researcher@1": RESEARCHER_OWN,
         "agent.curio.generated-content-evaluator@1": JUDGING,
         "agent.curio.view-analyst@1": VIEW_ANALYST_OWN,
+        "agent.curio.network-fixer@1": NETWORK_FIXER_OWN,
     }
     for m in builtin.list_builtin_manifests():
         assert "skill.read" not in [tool.id for tool in m.tools], "skill.read is granted by the catalog, not asked for"
@@ -362,9 +381,9 @@ def test_each_skill_names_what_it_serves_by_names_the_code_knows():
     core skills, always in the preamble, the history skill, loaded in chat
     when needed, the procedures, handed by name to the runs whose prompts
     they left, how the Evaluator judges, handed by name to its chat, the views
-    skill, handed by name to every run of the View Analyst, and the one on
-    networks of lines, handed to a chat whose message holds one of its words,
-    serve nothing."""
+    skill, handed by name to every run of the View Analyst and of the Network
+    Fixer, and the one on networks of lines, handed by name to every run of
+    the Network Fixer, serve nothing."""
     from utk_curio.backend.app.agents.application import skill_runs
     from utk_curio.backend.app.agents.domain import skills
 

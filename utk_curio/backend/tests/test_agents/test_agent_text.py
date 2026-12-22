@@ -403,7 +403,7 @@ def test_the_base_entry_is_no_agent_and_no_list_shows_it(tmp_curio):
     name, coord = raw["name"], BASE.name
 
     roster = builtin.list_builtin_manifests()
-    assert len(roster) == 8 and BASE_ID not in {m.agent_id for m in roster}
+    assert len(roster) == 9 and BASE_ID not in {m.agent_id for m in roster}
     assert builtin.get_builtin_manifest(coord) is None
     assert builtin.builtin_coord(BASE_ID) is None
     assert builtin.manifest_dict(coord) is None

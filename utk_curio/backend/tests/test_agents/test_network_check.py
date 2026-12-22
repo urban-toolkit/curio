@@ -1,4 +1,4 @@
-"""``network.check`` ("Check a network of lines"): the View Analyst checks the
+"""``network.check`` ("Check a network of lines"): the Network Fixer checks the
 lines a map draws for the places where they do not join.
 
 alice owns a dataflow and invited bob to edit it: a Python node of four
@@ -35,7 +35,7 @@ from utk_curio.backend.tests.test_agents._map_networks import editor_code
 from utk_curio.backend.tests.test_agents.test_editors_drive_agents import _account, _Script
 from utk_curio.backend.tests.test_agents.test_node_output_read import _content, _play, _record_as_saved, _Reply
 
-VA = "agent.curio.view-analyst@1"
+FIXER = "agent.curio.network-fixer@1"
 CODE = "curio.builtin/python-computation"
 CHART = "curio.builtin/vis-vega"
 AUTARK = "curio.builtin/autk-grammar"
@@ -187,7 +187,7 @@ def _check(app, flow, params, who="alice", target=None) -> tuple:
     from utk_curio.backend.app.agents.application import networks
 
     cards: list = []
-    loop_ctx = {"asker": getattr(flow, who), "target": target, "attachment_id": "view-analyst-1"}
+    loop_ctx = {"asker": getattr(flow, who), "target": target, "attachment_id": "network-fixer-1"}
     with app.test_request_context(headers={"Authorization": f"Bearer {flow.tokens[who]}"}):
         g.user = getattr(flow, who)
         try:
@@ -606,16 +606,16 @@ def _signed_in(flow) -> dict:
 
 
 def _attached(client, flow) -> str:
-    """The View Analyst, attached to the canvas of alice's dataflow."""
-    installed = client.post(f"/api/agents/projects/{flow.pid}/install", json={"coord": VA}, headers=_signed_in(flow))
+    """The Network Fixer, attached to the canvas of alice's dataflow."""
+    installed = client.post(f"/api/agents/projects/{flow.pid}/install", json={"coord": FIXER}, headers=_signed_in(flow))
     assert installed.status_code == 201, installed.get_data(as_text=True)
     made = client.post(f"/api/agents/projects/{flow.pid}/attachments", headers=_signed_in(flow),
-                       json={"coord": VA, "target": {"kind": "canvas"}})
+                       json={"coord": FIXER, "target": {"kind": "canvas"}})
     return made.get_json()["attachmentId"]
 
 
 def _turn(client, flow, script, attachment_id, *replies) -> dict:
-    """A turn of the View Analyst alice asks, whose model answers *replies*:
+    """A turn of the Network Fixer alice asks, whose model answers *replies*:
     text, or a call as ``(tool, params)``."""
     script.calls.clear()
     script.replies[:] = [reply if isinstance(reply, str) else "```curio.v1\n" + json.dumps(
@@ -626,7 +626,7 @@ def _turn(client, flow, script, attachment_id, *replies) -> dict:
     return ran.get_json()
 
 
-def test_the_view_analysts_turn_keeps_the_card_and_its_next_turn_reads_it_as_one_line(client, flow, script):
+def test_the_network_fixers_turn_keeps_the_card_and_its_next_turn_reads_it_as_one_line(client, flow, script):
     """The card is in the turn alice reads and in the conversation kept, once
     however often the turn makes the call. The next turn's model reads the
     call and the counts, and that no place was kept."""

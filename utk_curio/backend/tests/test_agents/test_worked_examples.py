@@ -537,7 +537,7 @@ class TestWhoTakesThem:
         agents = Path(__file__).resolve().parents[4] / "agents"
         # The agents as the roster lists them, so the base entry never counts as one.
         folders = sorted(agents / m.dir_name for m in builtin.list_builtin_manifests())
-        assert len(folders) == 8, folders
+        assert len(folders) == 9, folders
         base = agents / "agent.curio.builtin@1"
         assert sorted(path.parent for path in agents.glob("*/manifest.json")) == sorted([*folders, base])
         raw = json.loads((base / "manifest.json").read_text(encoding="utf-8"))

@@ -648,8 +648,7 @@ def test_a_skill_for_some_agent_categories_is_handed_only_to_runs_of_their_agent
     assert added.status_code == 200, added.get_json()
     for coord, category, listed, handed in (
         (VA, "view", ["views", "images", "dashboards", "widgets", "selection-chips", "interaction-edges",
-                      "vega-lite-starter", "vega-lite-maps", "autark", "vega-lite-views", "autark-views",
-                      "network-fixes"],
+                      "vega-lite-starter", "vega-lite-maps", "autark", "vega-lite-views", "autark-views"],
          ["widgets", "selection-chips", "vega-lite-starter", "vega-lite-maps", "vega-lite-views", "views"]),
         (checker, "evaluate", ["widgets", "vega-lite-views"], ["widgets", "vega-lite-views"]),
         (NB, "node", [*NB_SKILLS, "vega-lite-views"], [*VEGA_SKILLS, *NB_INSTRUCTION]),

@@ -49,7 +49,7 @@ class TestRegistry:
             "dataflow.try",  # nodes run with other widget values, keeping nothing, for the Evaluator
             "node.check",  # checks from a fixed list on all of what a node made, for the Evaluator
             "node.output.picture",  # an image a node made, drawn on the server
-            "network.check",  # where the lines a map draws do not join, for the View Analyst
+            "network.check",  # where the lines a map draws do not join, for the Network Fixer
         }
         assert tools.REGISTRY["dataflow.read"].effect == "read"
         assert tools.REGISTRY["node.read"].effect == "read"

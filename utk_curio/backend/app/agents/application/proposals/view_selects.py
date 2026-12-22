@@ -1,4 +1,4 @@
-"""``view.select``: the View Analyst selects rows in a chart or a map, for everyone in the dataflow.
+"""``view.select``: an agent selects rows in a chart or a map, for everyone in the dataflow.
 
 A selection is a list of values of the view's own key field, kept in the
 node's ``metadata.sharedSelections`` under the view
