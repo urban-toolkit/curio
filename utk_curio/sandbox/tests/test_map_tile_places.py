@@ -12,9 +12,9 @@ keeps a node run, another read or another person's map waiting.
 - Whatever map tiles and adds take of the read slots, another read finds one.
 
 A test of a wait lowers it, and one that fills a line makes the wait long, so a
-slow machine empties none of it. ``test_map_tile_routes.py`` tests the same
-limits through the routes. What this change adds is imported by each test, so a
-checkout without it fails each on its own.
+slow machine empties none of it. ``test_map_tile_load.py`` tests the same limits
+through the routes. What this change adds is imported by each test, so a checkout
+without it fails each on its own.
 """
 from __future__ import annotations
 

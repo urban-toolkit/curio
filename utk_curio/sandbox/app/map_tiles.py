@@ -17,7 +17,8 @@ until then.
 
 Each refusal is a ``reads.ReadRefused`` whose words read after an input's name
 and "cannot be drawn: ". ``test_map_tile_routes.py`` holds what each route
-answers, and when.
+answers, and for whom, and ``test_map_tile_load.py`` what they answer while many
+ask at once, when a read fails, and when the folders are full.
 """
 from __future__ import annotations
 
