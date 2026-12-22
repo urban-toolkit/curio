@@ -2030,7 +2030,7 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
             "datasetId": ref.dataset_id,
             "title": ref.title,
             "format": ref.format,
-            "use": f'dataset_path = curio_data_path("{ref.dataset_id}")',
+            "use": ref.use_line,
         }
         for ref in _handed_datasets(ctx)
     ]

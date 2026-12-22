@@ -1313,10 +1313,13 @@ class TestAnEndpointIsAddedNotDownloaded:
         monkeypatch.setattr(DatasetCatalogService, "install_dataset", refuse)
         monkeypatch.setattr(spec_reads, "_acting_user", lambda: h.user)
         acquire._settle_discovery_acquisitions(h.ukey, h.pid)
-        # Its loader's builder is told what it is, and where it lies.
-        [pick] = dr.confirmed_source(h.spec(), h.load)["picks"]
+        # Its loader's builder is told what it is, where it lies, and to load
+        # it as the collection it is.
+        confirmed = dr.confirmed_source(h.spec(), h.load)
+        [pick] = confirmed["picks"]
         assert pick["datasetId"] == "source.photo", pick
         assert {key: pick.get(key) for key in PHOTO_ANSWERS} == PHOTO_ANSWERS, pick
+        assert 'one with `returns`) through curio_load_collection("<datasetId>")' in confirmed["note"], confirmed
         assert dr.source_record(h.spec(), h.load)["next"] == (
             "The endpoint City photo 2025 could not be added to the dataflow: the store is full."
         )

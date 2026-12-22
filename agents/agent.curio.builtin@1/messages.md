@@ -1803,7 +1803,7 @@ no delegate of this agent declares capability {capability}
 
 ## dataset.confirmed-source
 
-The user confirmed these sources for this node. Load every one of them and ONLY these: a catalog row through curio_data_path("<datasetId>"), an external row from its exact url.
+The user confirmed these sources for this node. Load every one of them and ONLY these: a catalog row through curio_data_path("<datasetId>"), a collection's or an endpoint's (one with `returns`) through curio_load_collection("<datasetId>"), an external row from its exact url.
 
 ## delegate.result-truncated
 

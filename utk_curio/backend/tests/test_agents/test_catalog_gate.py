@@ -338,6 +338,22 @@ class TestThePage:
         rule = grounding._source_grounding_inputs(ctx)["rule"]
         assert 'curio_open_table("<id>")' in rule and 'curio_open_photos("<id>")' in rule, rule
 
+    def test_a_content_builder_is_handed_a_collection_by_the_call_that_loads_one(self, tmp_curio):
+        """A collection's own file only lists its files. Read by its path, as
+        another dataset's is, it gives rows that do not say which collection
+        they are of, and a map of them has nothing to draw."""
+        photos = "data.x.photos"
+        ctx = sg.GroundingContext(catalog_ids={
+            HEAT: sg.CatalogRef(HEAT, "Heat", "csv", ""), photos: sg.CatalogRef(photos, "Photos", "collection", ""),
+        })
+        handed = {row["datasetId"]: row["use"] for row in grounding._source_grounding_inputs(ctx)["catalogDatasets"]}
+        assert handed == {
+            HEAT: f'dataset_path = curio_data_path("{HEAT}")',
+            photos: f'collection = curio_load_collection("{photos}")',
+        }
+        for line in handed.values():
+            assert _gate(f"{line}\nreturn 1", catalog_ids=[HEAT, photos]) is None, line
+
 
 class TestChips:
     """A chip in a catalog argument is read as the run writes it before the
