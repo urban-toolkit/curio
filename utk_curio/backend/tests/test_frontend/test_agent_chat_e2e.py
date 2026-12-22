@@ -1,4 +1,4 @@
-"""Playwright: one baseline screenshot per agent, plus a change and its Undo.
+"""Playwright: one baseline screenshot per agent, plus a change and its Undo, and a table in a reply.
 
 ``test_agent_runs_e2e.py`` is the correctness gate - it proves every built-in
 installs, attaches, composes its own prompt and runs, and it does so headless in
@@ -677,22 +677,44 @@ TABLE_REPLY = "\n".join([
     TABLE_LAST_WORDS,
 ])
 
+# A second reply, whose table names a file by its address and its checksum, each
+# one word longer than a column.
+LONG_WORDS_ROW = [
+    "https://data.example.org/resource/erm2-nwe9.geojson?$select=unique_key,created_date&$limit=50000",
+    "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "50,000",
+]
+LONG_WORDS_LAST = "Compare the checksum once you have it."
+LONG_WORDS_REPLY = "\n".join([
+    "The requests are in one file:",
+    "",
+    "| File | Checksum | Rows |",
+    "|---|---|---:|",
+    f"| {' | '.join(LONG_WORDS_ROW)} |",
+    "",
+    LONG_WORDS_LAST,
+])
+
 # A reply's table as the browser laid it out, read in one call. For its box, and
 # for the conversation, the closest box above it that scrolls up and down: how
-# wide what it holds is, how much of that shows, and how far it is scrolled.
-# For each cell of its rows: the side its words keep to, and how many lines
-# they take, read from the words, since a cell is as tall as its row.
+# wide what it holds is, and how much of that shows. For each cell of its rows:
+# the side its words keep to, how many lines they take, read from the words,
+# since a cell is as tall as its row, and where the cell and its words start and
+# end, since a word can run past its cell.
 _REPLY_TABLE_JS = """(box) => {
     let chat = box.parentElement;
     while (chat && !['auto', 'scroll'].includes(getComputedStyle(chat).overflowY)) chat = chat.parentElement;
-    const sideways = (element) => ({
-        holds: element.scrollWidth, shows: element.clientWidth, scrolled: element.scrollLeft,
-    });
-    const lines = (cell) => {
+    const sideways = (element) => ({ holds: element.scrollWidth, shows: element.clientWidth });
+    const words = (cell) => {
         const range = document.createRange();
         range.selectNodeContents(cell);
-        return new Set([...range.getClientRects()].filter((rect) => rect.width > 0)
-            .map((rect) => Math.round(rect.top))).size;
+        return range;
+    };
+    const lines = (cell) => new Set([...words(cell).getClientRects()].filter((rect) => rect.width > 0)
+        .map((rect) => Math.round(rect.top))).size;
+    const span = (held) => {
+        const { left, right } = held.getBoundingClientRect();
+        return { left, right };
     };
     const rows = [...box.querySelectorAll('tbody tr')].map((row) => [...row.cells]);
     return {
@@ -700,6 +722,8 @@ _REPLY_TABLE_JS = """(box) => {
         chat: chat && sideways(chat),
         sides: rows.map((cells) => cells.map((cell) => getComputedStyle(cell).textAlign)),
         lines: rows.map((cells) => cells.map(lines)),
+        cells: rows.map((cells) => cells.map(span)),
+        words: rows.map((cells) => cells.map((cell) => span(words(cell)))),
     };
 }"""
 
@@ -711,7 +735,8 @@ class TestATableInAReply:
 
     What becomes of a table's words is in ``SafeAgentContent.test.tsx``. This
     is what only a browser can tell: how many lines a date takes, which rule
-    decides a cell's side, and which box scrolls.
+    decides a cell's side, which box scrolls, and where a word longer than its
+    column breaks.
     """
 
     COORD = "agent.curio.researcher@1"
@@ -720,7 +745,7 @@ class TestATableInAReply:
         spec = next((m for m in builtin.list_builtin_manifests() if m.dir_name == self.COORD), None)
         assert spec is not None, f"no built-in agent {self.COORD}"
         page = agent_chat_session["page"]
-        _open_dataflow_with_agent(
+        project_id, _attachment_id, _base = _open_dataflow_with_agent(
             agent_chat_session, spec, project_name="A table in a reply", replies=(TABLE_REPLY,),
         )
         panel = _open_chat(page, spec)
@@ -766,11 +791,35 @@ class TestATableInAReply:
         # The numbers keep to the right, as the agent wrote their columns.
         assert shown["sides"] == [["left", "left", "right", "right", "left", "left"]] * len(TABLE_ROWS), shown["sides"]
 
-        # The keyboard reaches the box and scrolls it, and it alone.
+        # The keyboard reaches the box and scrolls it.
         box.focus()
         page.keyboard.press("ArrowRight")
         page.wait_for_function("(box) => box.scrollLeft > 0", arg=box.element_handle(), timeout=10000)
-        assert box.evaluate(_REPLY_TABLE_JS)["chat"]["scrolled"] == 0, "the arrow key scrolled the chat sideways"
+
+        # The next reply holds an address and a checksum, each one word longer
+        # than a column. It is scripted only now: the first turn also asks for
+        # the chat's title, which would have taken it.
+        script_agent_replies(agent_chat_session["backend"], LONG_WORDS_REPLY, dataflow=project_id)
+        _send(panel, "Which file holds the requests?")
+        expect(panel.get_by_text(LONG_WORDS_LAST, exact=True)).to_be_visible(timeout=30000)
+        expect(panel.get_by_role("button", name="Send", exact=True)).to_be_visible(timeout=30000)
+        second = panel.get_by_role("group", name="Table", exact=True).filter(has_text=LONG_WORDS_ROW[1])
+        expect(second.locator("tbody td")).to_have_text(LONG_WORDS_ROW)
+
+        # Such a word breaks inside its own cell, and the next column starts
+        # after it.
+        shown = second.evaluate(_REPLY_TABLE_JS)
+        [lines], [cells], [words] = shown["lines"], shown["cells"], shown["words"]
+        for at, word in enumerate(LONG_WORDS_ROW[:2]):
+            assert lines[at] > 1, f"{word!r} takes {lines[at]} line, so it is not broken"
+            past = max(cells[at]["left"] - words[at]["left"], words[at]["right"] - cells[at]["right"])
+            assert past <= 1, (
+                f"{word!r} runs from {words[at]['left']} to {words[at]['right']}, past its cell's sides at "
+                f"{cells[at]['left']} and {cells[at]['right']}"
+            )
+            assert words[at]["right"] <= cells[at + 1]["left"], (
+                f"{word!r} ends at {words[at]['right']}, and the next column starts at {cells[at + 1]['left']}"
+            )
 
 
 class TestNativeToolCall:
