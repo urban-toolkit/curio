@@ -66,6 +66,26 @@ def photo_source(request: dict | None = None, *, resource: dict | None = None, *
     return changed(source, **changes)
 
 
+#: Two sources for the tests of what a run brings. This one has the numbers of a
+#: photo Curio ships, which the messages people agreed on show.
+COUNTY = photo_source(
+    a_request(tile=a_tile(zoom=19, minZoom=8, maxZoom=20, bounds=[-88.2942, 41.4410, -87.4912, 42.1782])),
+    id="source.example.county", name="Cook County Aerial Imagery 2025", limits=None,
+)
+
+#: This one shares no number with it: another place, south and east, zooms that
+#: stop at 16, tiles of 512 pixels, lower limits and a service of its own.
+HARBOR = photo_source(
+    a_request(
+        path="{tile.z}/{tile.x}/{tile.y}", query=None,
+        tile=a_tile(size=512, zoom=15, minZoom=5, maxZoom=16, bounds=[151.1, -33.95, 151.34, -33.78]),
+    ),
+    id="source.example.harbor", name="Harbor Photos 1998",
+    provider={"type": "request", "baseUrl": "https://harbor.example.org/tiles"},
+    limits={"tilesAtOnce": 2, "tilesPerMinute": 60, "tilesPerRun": 40, "tilesPerDay": 100},
+)
+
+
 def _asked(**query) -> dict:
     """The source whose GetMap has *query* too; a parameter given None is left out."""
     return photo_source(a_request(query=changed(GET_MAP, **query)))
