@@ -425,7 +425,7 @@ def build_overviews(values, options, folder):
         # the source once.
         with geo_open.raster(half) as dataset, _cells_of(source):
             geo_open.copy_raster(dataset, first, **FIRST_LEVEL_OPTIONS)
-        with geo_open.raster(first) as dataset:
+        with _copy_of_its_own(), geo_open.raster(first) as dataset:
             geo_open.copy_with_levels(
                 dataset, made, sources.levels_down(source["width"], source["height"]) - 1, **LEVEL_OPTIONS,
             )
@@ -547,19 +547,43 @@ def _cells_of(source):
     read refuses the read, 422, in words a person can use, which name the file
     of a collection they are in when that can be told. GDAL's own go to the log.
     One that ran out of memory is raised as it is."""
-    from utk_curio.sandbox.reads.imports import _ran_out_of_memory
+    from utk_curio.sandbox.util.map_tile_store import without_keys
 
     try:
         yield
     except Exception as exc:
-        if type(exc).__module__.split(".")[0] != "rasterio" or _ran_out_of_memory(exc):
+        if not _is_gdals(exc):
             raise
         said = f"{exc} {exc.__cause__ or ''}".strip()
-        print(f"[read] cells of map tiles that could not be read: {said}", file=sys.__stderr__, flush=True)
+        print(
+            f"[read] cells of map tiles that could not be read: {without_keys(said)}", file=sys.__stderr__, flush=True,
+        )
         name = _damaged_file(source, said) or ("its file" if source["files"] is None else "one of its files")
         raise RasterRefused(422, "unreadable", (
             f"some of the cells of {name} cannot be read; the file may be damaged or cut short"
         )) from exc
+
+
+@contextlib.contextmanager
+def _copy_of_its_own():
+    """While a read copies a file it wrote itself: an error of GDAL's, which
+    names no number as it runs out of room (``reads.written_now``), says nothing
+    of the source, so the read is refused as one that cannot be made now, 503.
+    One that ran out of memory is raised as it is."""
+    try:
+        yield
+    except Exception as exc:
+        if not _is_gdals(exc):
+            raise
+        raise ReadRefused(503, "runner-unavailable", f"What this read writes could not be written now: {exc}") from exc
+
+
+def _is_gdals(exc) -> bool:
+    """Whether *exc* is an error of GDAL's, but for one that ran out of
+    memory."""
+    from utk_curio.sandbox.reads.imports import _ran_out_of_memory
+
+    return type(exc).__module__.split(".")[0] == "rasterio" and not _ran_out_of_memory(exc)
 
 
 def _damaged_file(source, said):

@@ -203,7 +203,7 @@ def _as_a_source(opens, *args) -> tuple:
         return opens(*args)
     except sources.NotASource as exc:
         _log(f"an opening's answer was refused: {exc}")
-        raise ReadRefused(422, "unreadable", _NOT_OPENED) from None
+        raise ReadRefused(422, "failed", _NOT_OPENED) from None
 
 
 def _raster(result, asked, isolation, account, owners) -> tuple:
@@ -269,7 +269,7 @@ def _files_named(answer) -> tuple:
         )
     ):
         _log("an opening's answer was refused: collections that are no list of files")
-        raise ReadRefused(422, "unreadable", _NOT_OPENED)
+        raise ReadRefused(422, "failed", _NOT_OPENED)
     return ids, files
 
 
@@ -351,23 +351,20 @@ def _ready(store, key, record, isolation, address, visitor) -> bool:
 
 def _prepare(store, key) -> None:
     """Make the levels of the source *key* and keep them, or note why they could
-    not be made, so a source is not tried at each ask: for good when its raster
-    cannot be read, else for a while."""
+    not be made, so that they are tried again after a while and not at each
+    ask."""
     record = store.record(key)
     if record is None or store.is_ready(key, record):
         return
     try:
         _make_levels(store, key, record)
     except ReadRefused as refused:
-        words = str(refused)
         if refused.status == 404:  # its files went as they were read, or its folder did
             store.remove(key)
-        elif refused.code == "unreadable" and record["raster"] is not None:
-            store.fail(key, words)
         elif refused.code == "unavailable":
-            store.fail(key, words, status=503, lapses=TRY_SOON_SECONDS)
+            store.fail(key, str(refused), status=503, lapses=TRY_SOON_SECONDS)
         else:
-            store.fail(key, words, lapses=TRY_AGAIN_SECONDS)
+            store.fail(key, str(refused), lapses=TRY_AGAIN_SECONDS)
     except Exception:  # noqa: BLE001 - nobody waits for this answer
         if store.record(key) is not None:  # else it went as they were made
             _log(f"preparing a source failed\n{traceback.format_exc()}")
@@ -390,7 +387,7 @@ def _make_levels(store, key, record) -> None:
                 raise sources.NotASource("no levels")
         except sources.NotASource as exc:
             _log(f"the levels of a source were refused: {exc}")
-            raise ReadRefused(422, "unreadable", _FAILED.format(_DOING[kind])) from None
+            raise ReadRefused(422, "failed", _FAILED.format(_DOING[kind])) from None
         with made:
             size, most = os.fstat(made.fileno()).st_size, stores.most_bytes()
             if size > most:
@@ -497,16 +494,18 @@ def _read_block(store, key, record, block, isolation) -> list:
 
 def _noted(store, key, record, block, refused) -> ReadRefused:
     """What a request for a tile of *block* is refused with, whose read was
-    *refused*, once that is noted: a file that is gone or changed takes the source
-    with it; a second time-out keeps the block from being read for a while; and a
-    block that cannot be read is not read again, one of a collection for a while,
-    since a bucket's files may read later."""
+    *refused*, once that is noted:
+
+    - a source goes with its raster, or with a file of its collection, and one
+      whose levels went, to make room, as they were read is prepared again:
+      neither says anything of the block;
+    - a second time-out keeps the block from being read for a while;
+    - a block of a raster that cannot be read, or not in the memory a read may
+      use, is not read again. One of a collection is, after a while, since a
+      bucket's file may read later, and so is one whose read *failed* for a
+      reason only the log tells."""
     if refused.code == "gone":
         store.remove(key)
-    elif refused.code == "not-found":
-        # Its raster went, or its levels did to make room, as the read began.
-        _still_there(store, key, record)
-        return ReadRefused(503, "preparing", _PREPARING)
     elif refused.code == "too-slow":
         with _lock:
             twice = (key, block) in _slow_once
@@ -515,8 +514,12 @@ def _noted(store, key, record, block, refused) -> ReadRefused:
             (_slow_once.discard if twice else _slow_once.add)((key, block))
         if twice:
             store.fail(key, str(refused), status=503, block=block, lapses=TRY_AGAIN_SECONDS)
-    elif refused.status == 422:
-        store.fail(key, str(refused), block=block, lapses=TRY_AGAIN_SECONDS if record["raster"] is None else None)
+    elif refused.code == "not-found" or refused.status == 422:
+        _still_there(store, key, record)
+        if refused.code == "not-found" or not store.is_ready(key, record):
+            return ReadRefused(503, "preparing", _PREPARING)
+        for_good = record["raster"] is not None and refused.code != "failed"
+        store.fail(key, str(refused), block=block, lapses=None if for_good else TRY_AGAIN_SECONDS)
         return ReadRefused(422, "failed", str(refused))
     return refused
 
@@ -535,7 +538,7 @@ def _tiles_in(result, x, y, columns, rows) -> list:
         with _file_made(result, name) or contextlib.nullcontext() as handle:
             picture = b"" if handle is None else handle.read(MOST_TILE_BYTES + 1)
         if len(picture) > MOST_TILE_BYTES or picture[:4] != b"RIFF" or picture[8:12] != b"WEBP":
-            raise ReadRefused(422, "unreadable", "reading this part of it made no picture")
+            raise ReadRefused(422, "failed", "reading this part of it made no picture")
         tiles.append(picture)
     return tiles
 
@@ -588,23 +591,26 @@ def _read(kind, inputs, options, isolation, account, owners, *, launched=False, 
 
 def _in_words(exc, kind, isolation, advice) -> ReadRefused:
     """The refusal of map tiles for *exc*, which ended a read of the kind
-    *kind*."""
+    *kind*: ``too-slow`` past its time, ``too-large`` past its memory, the
+    read's own refusal, or ``failed`` for a reason only the log tells."""
     doing, reason = _DOING[kind], getattr(exc, "reason", None)
     if reason in ("timeout", "cpu"):
         seconds = runner.read_timeout(isolation, kind)
         return ReadRefused(503, "too-slow", f"{doing} takes longer than {seconds:g} s{advice}")
     if reason == "oom" or (getattr(exc, "meta", None) or {}).get(reads.OUT_OF_MEMORY):
-        return ReadRefused(422, "unreadable", f"{doing} needs more memory than map tiles may use{advice}")
+        # With isolation off a read has no limit: this machine had no more then.
+        code = "failed" if isolation is None else "too-large"
+        return ReadRefused(422, code, f"{doing} needs more memory than map tiles may use{advice}")
     if isinstance(exc, ReadRefused):
         if exc.status == 503 and exc.code != "unavailable":
             return _cannot_now(exc)
         if exc.status in (404, 422, 503):
-            words = str(exc)
+            words = stores.without_keys(str(exc))
             if words.startswith(_NOT_READ):
                 words = f"it cannot be read: {words[len(_NOT_READ):]}"
             return ReadRefused(exc.status, exc.code, words if ". " in words else words.removesuffix("."))
     _log(f"{doing} failed: {exc}")
-    return ReadRefused(422, "unreadable", _FAILED.format(doing))
+    return ReadRefused(422, "failed", _FAILED.format(doing))
 
 
 def _cannot_now(refused) -> ReadRefused:

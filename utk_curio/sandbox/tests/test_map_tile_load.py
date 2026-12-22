@@ -2,9 +2,11 @@
 that makes them fails, and when their folders are full (``app/map_tiles.py``).
 
 - Requests for one block share its read, and openings of one source its build.
-- What cannot be read is not read at each ask: a damaged block is not again,
-  and one that timed out twice, or levels that could not be made, not for ten
-  minutes.
+- What cannot be read is not read at each ask. A damaged block of a raster, or
+  one past the memory of a read, is not read again. One of a collection, one
+  that timed out twice, one whose read died, and levels that could not be made
+  are not for ten minutes. A full disk, or levels that went as they were read,
+  says nothing of a raster.
 - No visitor and no busy address keeps another's map waiting, nor map tiles
   another read, by the fields and headers the backend tells who asks with. No
   request waits long for a place.
@@ -26,13 +28,14 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from .test_map_tile_places import A_MOMENT, _is_idle, _until, _waiting
+from .test_map_tile_places import A_MOMENT, SOON, _is_idle, _until, _waiting
 from .test_map_tile_routes import (  # noqa: F401 - here, in_children and sandbox are fixtures
     BLUE,
     GREEN,
     LONG,
     RED,
     YELLOW,
+    _a_collection,
     _large,
     _near,
     _refused,
@@ -68,6 +71,17 @@ def _later(monkeypatch, seconds):
     from utk_curio.sandbox.util import map_tile_store
 
     monkeypatch.setattr(map_tile_store, "time", SimpleNamespace(time=lambda: time.time() + seconds))
+
+
+def _dies(reason):
+    """What ends a read as it begins, for *reason*, as
+    ``supervisor.classify_child_death`` calls the end of its process."""
+    from utk_curio.sandbox import reads
+
+    def read():
+        raise reads.ReadStopped("This read stopped.", reason)
+
+    return read
 
 
 # -- one read for all who ask ------------------------------------------------------
@@ -124,6 +138,30 @@ def test_a_block_that_cannot_be_read_is_not_read_again(sandbox, monkeypatch):
     assert sandbox.reads.kinds() == ["map_tiles.open", "map_tiles.block"]
 
 
+def test_a_collections_block_that_cannot_be_read_is_read_again_after_ten_minutes(here, monkeypatch):
+    """Its files may lie in a bucket, where one may read later: this one does,
+    by its size and its time the file it was."""
+    table, files, where = _a_collection(here, monkeypatch)
+    key = here.ready(here.stored(table), **where)["key"]
+    whole, seen = files[0].read_bytes(), files[0].stat()
+
+    def holds(data):
+        files[0].write_bytes(data)
+        os.utime(files[0], ns=(seen.st_atime_ns, seen.st_mtime_ns))
+
+    refused = _refused(422, "failed", (
+        "some of the cells of red.tif cannot be read; the file may be damaged or cut short"))
+    holds(bytes(len(whole)))
+    assert here.tile(key, ZOOM, *CORNER) == refused
+    holds(whole)
+    _later(monkeypatch, 590)
+    assert here.tile(key, ZOOM, *CORNER) == refused
+    assert here.reads.kinds().count("map_tiles.block") == 1
+
+    _later(monkeypatch, 601)
+    assert _near(here.color(key), RED)
+
+
 def test_a_block_that_timed_out_twice_is_left_alone_for_ten_minutes(in_children, monkeypatch):
     from utk_curio.sandbox.isolation import runner
 
@@ -169,6 +207,92 @@ def test_a_block_that_needs_more_memory_than_it_may_have_is_refused(in_children,
     assert _near(in_children.color(drawn), RED)
     assert in_children.tile(refused, ZOOM, *CORNER) == _refused(
         422, "failed", "reading this part of it needs more memory than map tiles may use")
+
+
+@pytest.mark.parametrize("reason, words, read_again", [
+    ("signal", "failed; the sandbox's log says why", True),
+    ("oom", "needs more memory than map tiles may use", False),
+], ids=["killed", "out-of-memory"])
+def test_a_block_whose_read_died_is_left_alone(in_children, monkeypatch, reason, words, read_again):
+    """For ten minutes when only the log tells why, which may be nothing of the
+    block's, and while its raster is there when it was past its memory."""
+    key = in_children.ready(in_children.stored(_write(in_children.folder / "roofs.tif", _flat(*RED))))["key"]
+    in_children.reads.before["map_tiles.block"] = _dies(reason)
+
+    refused = _refused(422, "failed", f"reading this part of it {words}")
+    assert in_children.tile(key, ZOOM, *CORNER) == refused
+    in_children.reads.before.clear()
+    _later(monkeypatch, 590)
+    assert in_children.tile(key, ZOOM, *CORNER) == refused
+    assert in_children.reads.kinds().count("map_tiles.block") == 1
+
+    _later(monkeypatch, 601)
+    if read_again:
+        assert _near(in_children.color(key), RED)
+    else:
+        assert in_children.tile(key, ZOOM, *CORNER) == refused
+
+
+def test_a_block_there_was_no_memory_for_is_read_again_after_ten_minutes(here, monkeypatch):
+    """With isolation off a read has no limit of its own: what the machine had
+    left then says nothing of the block."""
+    from utk_curio.sandbox.reads import kinds
+
+    def out_of_memory(_values, _options, _folder):
+        raise MemoryError
+
+    key = here.ready(here.stored(_write(here.folder / "roofs.tif", _flat(*RED))))["key"]
+    refused = _refused(422, "failed", "reading this part of it needs more memory than map tiles may use")
+    with monkeypatch.context() as full:
+        full.setitem(kinds.KINDS, "map_tiles.block", out_of_memory)
+        assert here.tile(key, ZOOM, *CORNER) == refused
+
+    _later(monkeypatch, 590)
+    assert here.tile(key, ZOOM, *CORNER) == refused
+    _later(monkeypatch, 601)
+    assert _near(here.color(key), RED)
+
+
+@pytest.mark.parametrize("reason, words", [
+    ("signal", "failed; the sandbox's log says why"),
+    ("oom", (
+        "needs more memory than map tiles may use; crop the raster in the node that makes it, before the map")),
+], ids=["killed", "out-of-memory"])
+def test_levels_whose_read_died_are_not_tried_again_for_ten_minutes(here, monkeypatch, reason, words):
+    """And are then, whatever it died of."""
+    output = here.stored(_large(here.folder / "city.tif", *RED))
+    here.reads.before["map_tiles.overviews"] = _dies(reason)
+    assert here.open(output)[0] == 202 and here.places.wait_for_builds(LONG)
+    here.reads.before.clear()
+
+    refused = _refused(422, "not-prepared", f"preparing it for the map {words}")
+    assert here.open(output) == refused
+    _later(monkeypatch, 590)
+    assert here.open(output) == refused
+    assert here.reads.kinds().count("map_tiles.overviews") == 1
+
+    _later(monkeypatch, 601)
+    assert _near(here.color(here.ready(output)["key"]), RED)
+
+
+def test_levels_there_is_no_room_to_write_are_tried_again_in_a_minute(here, monkeypatch):
+    """GDAL's error says no more than that it could not write, and the raster is
+    not refused for it."""
+    from rasterio.errors import RasterioIOError
+
+    from utk_curio.sandbox.reads import geo_open
+
+    def no_room(*_args, **_options):
+        raise RasterioIOError("TIFFAppendToStrip:Write error at scanline 4294967295")
+
+    output = here.stored(_large(here.folder / "city.tif", *RED))
+    with monkeypatch.context() as full:
+        full.setattr(geo_open, "copy_with_levels", no_room)
+        assert here.open(output)[0] == 202 and here.places.wait_for_builds(LONG)
+
+    assert here.open(output) == _refused(503, "unavailable", "the sandbox cannot read it now; try again in a moment")
+    _later(monkeypatch, 61)
+    assert _near(here.color(here.ready(output)["key"]), RED)
 
 
 def test_levels_that_took_too_long_are_not_tried_again_for_ten_minutes(in_children, monkeypatch):
@@ -283,7 +407,7 @@ def test_a_tile_whose_read_cannot_start_in_time_is_refused(here, pool, monkeypat
 
     begun = time.monotonic()
     assert here.tile(key, *tiles[2], address="late") == TOO_BUSY
-    assert 0.25 < time.monotonic() - begun < LONG / 2
+    assert 0.25 < time.monotonic() - begun < SOON
 
     block.go.set()
     assert [each.result(LONG)[0] for each in held] == [200, 200]
@@ -304,7 +428,7 @@ def test_the_33rd_waiting_request_of_an_address_is_refused_at_once(here, pool, m
 
     begun = time.monotonic()
     assert here.tile(key, *tiles[0], address="busy") == TOO_BUSY
-    assert time.monotonic() - begun < LONG / 2, "it waited before it was refused"
+    assert time.monotonic() - begun < SOON, "it waited before it was refused"
     another = pool.submit(here.tile, key, *tiles[1], address="another")
     assert block.began.acquire(timeout=LONG), "another address's was refused too"
 
@@ -387,7 +511,7 @@ def test_another_read_is_served_while_map_tiles_and_an_add_have_what_they_may(in
         in_children.ask, "GET", "/raster", query_string={"fileName": output}, headers={"X-Curio-Session": "mine"},
     )
 
-    assert raster.result(LONG / 2)[0] == 200
+    assert raster.result(LONG)[0] == 200
     assert not drawn.done() and not described.done()
     block.go.set()
     assert [drawn.result(LONG)[0], described.result(LONG)[0]] == [200, 200]
@@ -427,6 +551,30 @@ def test_a_source_whose_levels_went_to_make_room_is_prepared_again(here, monkeyp
     assert here.color(key, ZOOM - 3)[3] == 255
     assert not _levels(here, other).exists() and kept() <= most
     assert here.sources() == sorted([key, other])
+
+
+def test_levels_that_go_as_a_tile_is_read_from_them_are_made_again(here, monkeypatch, capfd):
+    """With isolation off a read has no link of its own to them, and another
+    source's may need their room meanwhile. It says nothing of the block, and
+    the log's line of it does not name the source."""
+    from utk_curio.sandbox.reads import map_tiles
+
+    key = here.ready(here.stored(_large(here.folder / "city.tif", *RED)))["key"]
+    tile, real = (ZOOM - 3, *(place >> 3 for place in CORNER)), map_tiles._write
+
+    def written(path, text):
+        real(path, text)
+        if os.path.basename(path) == "block.vrt":
+            _levels(here, key).unlink()
+
+    with monkeypatch.context() as meanwhile:
+        meanwhile.setattr(map_tiles, "_write", written)
+        assert here.tile(key, *tile) == PREPARING
+    logged = capfd.readouterr().err
+    assert "cells of map tiles that could not be read" in logged and key not in logged
+
+    assert here.tile(key, *tile) == PREPARING and here.places.wait_for_builds(LONG)
+    assert _near(here.color(key, ZOOM - 3), RED)
 
 
 def test_levels_larger_than_all_that_may_be_kept_are_refused_with_the_flag(here, monkeypatch):
