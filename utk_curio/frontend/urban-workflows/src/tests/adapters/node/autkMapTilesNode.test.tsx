@@ -1,9 +1,10 @@
 /**
  * An Autark node whose maps draw an input as map tiles, mounted and run as the
  * canvas runs it (adapters/node/autkGrammarBehavior): what it loads and draws
- * of its input, what it says of an image it cannot draw, what it shows while
- * the server prepares one, what it hands on, and that the signed address of
- * the tiles reaches the map and nothing else.
+ * of its input, one whose tiles a tile service holds among them, what it says
+ * of an image it cannot draw, what it shows while the server prepares one, what
+ * it hands on, and that the signed address of the tiles reaches the map and
+ * nothing else.
  *
  * The grammar and its maps are the builds the app bundles
  * (_support/autkMapWithoutGpu), so each map read here is the one autk-map made
@@ -44,7 +45,7 @@ import { pictureOfTheMountedView } from "../../../utils/viewPictures";
 import { inWorkspace, tablesLoaded } from "../../_support/autkDbOfMaps";
 import { layersOf, layOutCanvases, mapsMade } from "../../_support/autkMapWithoutGpu";
 import {
-    apiModule, flowDashboard, flowEdges, flowNodes, inputsByPath, mapTilesLink, resetAutkNodeMocks, showToast,
+    apiModule, flowDashboard, flowEdges, flowNodes, inputsByPath, mapTilesLink, resetAutkNodeMocks, showToast, tileServiceLink,
 } from "../../_support/autkNodeMocks";
 import { mountAutkNode, stubWebGpu, unstubWebGpu } from "../../_support/autkNode";
 
@@ -69,6 +70,8 @@ const several = (...data: object[]) => ({ dataType: "outputs", data });
 const PHOTO = { path: "photo", dataType: "raster" };
 const FROM_WALKS = { path: "walks", dataType: "geodataframe" };
 const FROM_FILES = { path: "files", dataType: "geodataframe" };
+/** The one row of an image a tile service holds. */
+const FROM_COUNTY = { path: "county", dataType: "geodataframe" };
 
 const image = (input = "input_0", title = "Photo") => ({ title, source: { urlTemplate: input, attribution: "" } });
 const layers = (...tables: string[]) => ({ layerRefs: tables.map((dataRef) => ({ dataRef })) });
@@ -221,6 +224,18 @@ describe("a map that draws an input as map tiles", () => {
         expect(asked()).toEqual([["photo", null], ["files", null]]);
         expect(addressOf(mapsMade[1])).toBe(addressOf(mapsMade[0]));
         expect(addressOf(mapsMade[2])).toContain("t=files.");
+    });
+
+    test("asks the tile service that holds an image for its tiles, and Curio's server for the address alone", async () => {
+        mint.mockResolvedValue(tileServiceLink());
+        const node = mount(FROM_COUNTY, ALONE);
+        await node.play();
+        expect(node.lastOutput()).toEqual(DREW);
+        expect(mapsMade.map(layersOf)).toEqual([["Photo"]]);
+        expect(addressOf(mapsMade[0])).toBe(tileServiceLink().urlTemplate);
+        expect(asked()).toEqual([["county", null]]);
+        expect(apiModule.fetchData).not.toHaveBeenCalled();
+        expect(handedOn.mock.calls).toEqual([["map", FROM_COUNTY]]);
     });
 
     test("loads the input too when a layer draws it", async () => {
@@ -612,6 +627,19 @@ describe("the link to an image", () => {
         expect(node.lastOutput()).toMatchObject({ code: "error", content: said });
         expect(lines.flat().join(" ")).toContain(said);
         expect(await allOf(node)).not.toMatch(/\/map-tiles|t=photo/);
+    });
+
+    test("is said as it is by a run that fails with it when it is a tile service's, which is public", async () => {
+        const { urlTemplate } = tileServiceLink();
+        mint.mockResolvedValue(tileServiceLink());
+        jest.spyOn(AutkMap.prototype, "loadTiles").mockImplementation((_id: string, { source }: any) => {
+            throw new Error(`No tile at ${source.urlTemplate}`);
+        });
+        const node = mount(FROM_COUNTY, ALONE);
+        await node.play();
+        expect(node.lastOutput()).toMatchObject({
+            code: "error", content: `Map 0: autk-map did not load the basemap "Photo": No tile at ${urlTemplate}`,
+        });
     });
 
     test("is renewed while the node shows the image, and no more once it is drawn again or gone", async () => {

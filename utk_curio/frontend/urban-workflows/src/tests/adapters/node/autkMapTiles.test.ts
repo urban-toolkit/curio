@@ -1,10 +1,11 @@
 /**
  * The maps of an Autark node that draw an input as map tiles
  * (adapters/node/autkMapTiles): the grammar runs a copy of the document with
- * the address of the image's tiles, and a view of them, while the document
- * keeps the input's name; what that run throws holds no address; an image is
- * loaded again before its link lapses, alone and as the person left it; and a
- * picture waits for the tiles its map needs.
+ * the address of the image's tiles, Curio's own or that of the tile service
+ * that holds them, and a view of them, while the document keeps the input's
+ * name; what that run throws holds no signed link; an image is loaded again
+ * before its link lapses, alone and as the person left it; and a picture waits
+ * for the tiles its map needs.
  *
  * The grammar and its maps are the builds the app bundles
  * (_support/autkMapWithoutGpu), so a source autk-map refuses, or a document the
@@ -23,6 +24,7 @@ jest.mock("@urban-toolkit/autk-plot", () => require("../../_support/autkComputeS
 jest.mock("@urban-toolkit/autk-compute", () => ({}), { virtual: true });
 jest.mock("@urban-toolkit/autk-db", () => require("../../_support/autkDbOfMaps").autkDbOfMaps, { virtual: true });
 
+import { TILE_SOURCES } from "@urban-toolkit/autk-map";
 import {
     basemapsDrawn, countedWithBasemaps, documentWithTiles, keepTilesOpen, runWithTiles, tilesSettled,
 } from "../../../adapters/node/autkMapTiles";
@@ -51,8 +53,15 @@ const tilesOf = (links: Record<string, object>): RunTiles => ({
     problem: null,
 });
 const PHOTO = tilesOf({ input_0: {} });
+/** Two addresses of a tile service: one names a tile by its place, with rows counted from the south, one by its edges. */
+const BY_PLACE = "https://photos.example.test/2025/{z}/{x}/{reverseY}.v1.png?format=image%2Fpng&key=a+b";
+const BY_EDGES = "https://photos.example.test/export?bbox={bbox-epsg-3857}&size=256,256&format=image%2Fpng&v=1.2.3";
+/** What the server answers for an image that service holds: its own address, with no end. */
+const fromService = (urlTemplate = BY_EDGES) => ({
+    urlTemplate, fromService: true, minZoom: 14, maxZoom: 21, attribution: "A county, 2025",
+});
 
-const basemap = (input: string, over: object = {}) => ({ source: { urlTemplate: input, attribution: "" }, ...over });
+const basemap =(input: string, over: object = {}) => ({ source: { urlTemplate: input, attribution: "" }, ...over });
 const STREETS = { source: { urlTemplate: "https://tile.example.org/{z}/{x}/{y}.png", attribution: "Streets" } };
 const WALKS = { layerRefs: [{ dataRef: "walks" }] };
 
@@ -119,6 +128,31 @@ describe("the document the grammar runs", () => {
         const { maps } = await run(spec, tilesOf({ input_0: {}, input_1: { urlTemplate: address("2.other") } }));
         const templates = maps.map((map: any) => map.layerManager.searchByLayerId("Basemap")?.source.urlTemplate);
         expect(templates).toEqual([address("2.other"), undefined, address(), STREETS.source.urlTemplate]);
+    });
+
+    test.each([["by its place", BY_PLACE], ["by its edges", BY_EDGES]])(
+        "has a tile service's own address as the service takes it, one that names a tile %s",
+        async (_how, urlTemplate) => {
+            const spec = frozen({ map: { basemap: basemap("input_0", { title: "Photo" }), ...WALKS } });
+            const [map] = (await run(spec, tilesOf({ input_0: fromService(urlTemplate) }))).maps;
+            expect(map.layerManager.searchByLayerId("Photo").source).toEqual({
+                urlTemplate, minZoom: 14, maxZoom: 21, tileSize: 256, subdomains: [],
+                attribution: [expect.objectContaining({ text: "A county, 2025" })],
+            });
+            expect(layersOf(map)).toEqual(["Photo", "walks"]);
+        },
+    );
+
+    test.each([
+        ["a ready-made basemap", "esriWorldImagery", TILE_SOURCES.esriWorldImagery.urlTemplate],
+        ["an address typed by hand that names a tile by its place", { urlTemplate: BY_PLACE, attribution: "Typed" }, BY_PLACE],
+        ["an address typed by hand that names a tile by its edges", { urlTemplate: BY_EDGES, attribution: "Typed" }, BY_EDGES],
+    ])("leaves %s as it is, beside a map of an input", async (_which, source, reaches) => {
+        const spec = frozen({ map: [{ basemap: { source }, ...WALKS }, { basemap: basemap("input_0"), ...WALKS }] });
+        expect(documentWithTiles(spec, PHOTO).map[0]).toBe(spec.map[0]);
+        const { maps } = await run(spec);
+        const templates = maps.map((map: any) => map.layerManager.searchByLayerId("Basemap").source.urlTemplate);
+        expect(templates).toEqual([reaches, address()]);
     });
 
     test("is the document itself when no map draws an input so", () => {
@@ -298,7 +332,7 @@ describe("what a run throws", () => {
         );
     });
 
-    test("never holds the address of a tile, in its words or in where it was thrown", async () => {
+    test("never holds a signed link to a tile, in its words or in where it was thrown", async () => {
         const tile = "http://localhost:5002/api/projects/flow/map-tiles/12/1050/1522?t=photo-for-ana.1.first";
         const error = Object.assign(new TypeError(`Failed to load ${tile} of "${address()}".`), { stack: `TypeError at ${address()}:1:2` });
         const thrown = await runWithTiles(failing(error), spec, PHOTO).catch((caught) => caught);
@@ -307,6 +341,16 @@ describe("what a run throws", () => {
         expect(thrown.message).toBe('Failed to load (map tiles) of "(map tiles)".');
         expect(thrown.stack).toBe("TypeError at (map tiles)");
         await expect(runWithTiles(failing(`no ${address()} here`), spec, PHOTO)).rejects.toThrow("no (map tiles) here");
+    });
+
+    test("keeps a tile service's address, which is public, in the grammar's words and in autk-map's", async () => {
+        const tile = BY_EDGES.replace("{bbox-epsg-3857}", "-9762000.5,5103000.25,-9761000,5104000");
+        for (const words of [`Failed to load ${tile}.`, `no "${BY_PLACE}" here`]) {
+            const error = new Error(words);
+            await expect(runWithTiles(failing(error), spec, tilesOf({ input_0: fromService() }))).rejects.toBe(error);
+        }
+        // Beside a signed link, which goes.
+        await expect(runWithTiles(failing(`${tile} and ${address()}`), spec, PHOTO)).rejects.toThrow(`${tile} and (map tiles)`);
     });
 
     test("is the very error when it holds none", async () => {
@@ -467,6 +511,32 @@ describe("an image whose link lapses", () => {
         keepTilesOpen({ maps: [] }, { map: WALKS }, tilesOf({}), report)();
         keepTilesOpen({ maps: [] }, { map: WALKS }, tilesOf({}), report);
         expect(jest.getTimerCount()).toBe(before);
+    });
+
+    test("is asked for alone beside one a tile service holds, whose address has no end", async () => {
+        const answers = { photo: { state: "ready", ...given(fromService()) }, files: answered("1.first") };
+        mockMint.mockImplementation(async (fileName: "photo" | "files") => answers[fileName]);
+        const files = { ...spec.map, basemap: basemap("input_1", { title: "Photo" }) };
+        const { maps } = await drawn({ map: [spec.map, files] });
+        expect(maps.map(addressOf)).toEqual([BY_EDGES, address("1.first")]);
+        mockMint.mockResolvedValue(answered("2.second"));
+        await jest.advanceTimersByTimeAsync(HOURS_8 - 5 * MINUTE);
+        expect(mockMint.mock.calls.map(([fileName]) => fileName)).toEqual(["files"]);
+        expect(maps.map(addressOf)).toEqual([BY_EDGES, address("2.second")]);
+    });
+
+    test("is not one a tile service holds: nothing looks at the time for it, nor asks for it again", async () => {
+        mockMint.mockResolvedValue({ state: "ready", ...given(fromService()) });
+        const tiles = (await tilesForRun(input, spec, { read: jest.fn() }))!;
+        const before = jest.getTimerCount();
+        const listening = jest.spyOn(document, "addEventListener");
+        stop = keepTilesOpen({ maps: [] }, spec, tiles, report);
+        expect(jest.getTimerCount()).toBe(before);
+        expect(listening).not.toHaveBeenCalled();
+        jest.setSystemTime(Date.now() + 100 * HOURS_8);
+        document.dispatchEvent(new Event("visibilitychange"));
+        await jest.advanceTimersByTimeAsync(HOURS_8);
+        expect(mockMint).toHaveBeenCalledTimes(1);
     });
 });
 

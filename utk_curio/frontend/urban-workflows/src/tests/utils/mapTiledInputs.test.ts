@@ -23,6 +23,18 @@ const layer = (...names: string[]) => ({
 const geo = (...names: string[]) => ({ dataType: "geodataframe", data: layer(...names) });
 /** A raster collection's rows, a file each: a new table each time, as each read is. */
 const files = () => ({ dataType: "dataframe", data: { curio_file: { 0: "a.tif", 1: "b.tif" } } });
+/** The one row of an image a tile service holds: the box it covers, and no file. */
+const held = () => ({
+  dataType: "geodataframe",
+  data: {
+    type: "FeatureCollection",
+    features: [{
+      type: "Feature",
+      geometry: { type: "Polygon", coordinates: [[[-88, 41], [-87, 41], [-87, 42], [-88, 42], [-88, 41]]] },
+      properties: { relpath: "county", name: "county", ext: "tiles", kind: "raster", zoom: 19, bytes: 0, probe_error: null },
+    }],
+  },
+});
 const photo = { dataType: "raster", data: "/store/photo.tif", meta: { width: 9000, height: 9000, count: 3 } };
 /** A raster as an Autark node hands one on: its cells, held by the browser. */
 const heatmap = { dataType: "raster", data: { type: "FeatureCollection", features: [], grid: {} }, layerName: "heat" };
@@ -118,6 +130,17 @@ describe("the stored output an input names", () => {
       .toEqual({ input_1: { fileName: "pair", part: 1 } });
   });
 
+  it("is that of the one row of an image a tile service holds, as it is of a raster collection's rows", async () => {
+    expect(await outputsOf({ path: "county", dataType: "geodataframe" }, { map: map("input_0") }))
+      .toEqual({ input_0: { fileName: "county", part: null } });
+    expect(mockFetchData).not.toHaveBeenCalled();
+    stored.pair = { dataType: "outputs", data: [geo("a"), held()] };
+    expect(await outputsOf({ path: "pair", dataType: "outputs" }, { map: map("input_1", "input_0") }))
+      .toEqual({ input_1: { fileName: "pair", part: 1 } });
+    expect(await outputsOf({ ...held(), filename: "county" }, { map: map("input_0") }))
+      .toEqual({ input_0: { fileName: "county", part: null } });
+  });
+
   it("is none while nothing arrived, and for a document with no map tiles", async () => {
     expect(await outputsOf("", { map: map("input_0") })).toEqual({});
     expect(await outputsOf(null, { map: map("input_0") })).toEqual({});
@@ -193,6 +216,17 @@ describe("what a draw loads", () => {
     const { sources, inputProblem } = autkSourcesFrom(read, spec);
     expect(sources.map((source) => source.outputTableName)).toEqual(["input_1"]);
     expect(inputProblem).toBeUndefined();
+  });
+
+  it("leaves out the one row of an image a tile service holds, which is no table of the map's", async () => {
+    stored = { county: held(), walks: geo("walk"), pair: { dataType: "outputs", data: [held(), geo("a")] } };
+    const spec = { map: map("input_0", "input_1") };
+    const input = { ...two, data: [{ path: "county", dataType: "geodataframe" }, two.data[1]] };
+    const read = await readWithoutMapTiled(input, spec, readAutkInput);
+    expect(mockFetchData.mock.calls).toEqual([["walks"]]);
+    expect(autkSourcesFrom(read, spec).sources.map((source) => source.outputTableName)).toEqual(["input_1"]);
+    const { frames } = await readAutkInput({ path: "pair", dataType: "outputs" });
+    expect([...mapTiledFrames(frames, spec)]).toEqual([frames[0]]);
   });
 
   it("reads nothing when that is all the input", async () => {
