@@ -31,7 +31,7 @@ from utk_curio.sandbox.util.rasters import RasterRefused
 #: The format of a source's description and of the record kept beside it. A
 #: folder's name is made with it, and a record of another reads as none
 #: (``map_tile_store.py``), so a source kept in another is opened anew.
-FORMAT = 1
+FORMAT = 2
 
 #: The number type a source's VRT gives its bands, by the type its files hold
 #: them in: a type that is not here has no color.
@@ -78,6 +78,14 @@ MOST_LEVELS = 32
 
 #: The colors of a source's bands, as a VRT names them, by their count.
 _COLORS = {1: ("Gray",), 3: ("Red", "Green", "Blue")}
+
+#: What a VRT writes before the path of a collection's file, so that GDAL reads
+#: the file as a part of one, from its first byte on. It looks for nothing that
+#: lies beside such a part: no mask, no smaller copies and no tags. Its option to
+#: look for nothing (``GDAL_DISABLE_READDIR_ON_OPEN``) does not do: GDAL 3.9 looks
+#: beside a JPEG 2000 file all the same, and the threads in which GDAL 3.12 reads
+#: files side by side have no option that the thread of a request sets.
+_ALONE = "/vsisubfile/0,"
 
 #: A coordinate system as a description names it: an EPSG code, or WKT.
 _CRS = re.compile(r"\A(?:EPSG:[0-9]{1,9}|[A-Z][A-Z_]{2,24}\s*\[.*\])\s*\Z", re.DOTALL)
@@ -303,7 +311,10 @@ def vrt(source, level: int = 0, *, raster=None, overviews=None, window=None) -> 
     *raster* is where the read finds the source's one raster, *overviews*
     where it finds the levels made for it. Of a source of several files at its
     own cells, only the files that meet *window*, ``(x, y, width, height)`` in
-    cells, are named, all of them without one."""
+    cells, are named, all of them without one. Each file at its own cells is
+    opened with no smaller copies, so those cells are read whatever its tags
+    name, and one of several files with nothing that lies beside it
+    (:data:`_ALONE`)."""
     kind, number, width, height = levels(source)[level]
     parts = [_grid_of(source, width, height)]
     if kind == "built":
@@ -311,9 +322,9 @@ def vrt(source, level: int = 0, *, raster=None, overviews=None, window=None) -> 
         opened = _opened_at(number - 1) if number else ""
     elif source["files"] is None:
         pieces, drawn = [_whole_file(raster, width, height)], _of_a_raster
-        opened = _opened_at(number) if kind == "own" else ""
+        opened = _opened_at(number if kind == "own" else "NONE")
     else:
-        pieces, drawn, opened = _files_in(source["files"], window), _of_files, ""
+        pieces, drawn, opened = _files_in(source["files"], window), _of_files, _opened_at("NONE")
     for place, color in enumerate(_drawn_colors(source), start=1):
         parts.append(f'<VRTRasterBand dataType="{source["cells"]}" band="{place}"><ColorInterp>{color}</ColorInterp>')
         parts.append(drawn(source, place, color, pieces, opened))
@@ -419,7 +430,9 @@ def _piece(kind, piece, band, opened, before="", after="") -> str:
 
 
 def _opened_at(number) -> str:
-    """What has GDAL open a file at its level *number* alone."""
+    """What has GDAL open a file at its level *number* alone or, for ``NONE``,
+    at its own cells with no smaller copies: neither its own nor any that its
+    tags, or a file beside it, name."""
     return f'<OpenOptions><OOI key="OVERVIEW_LEVEL">{number}</OOI></OpenOptions>'
 
 
@@ -439,9 +452,9 @@ def meets_window(file, window) -> bool:
 
 def _files_in(files, window) -> list:
     """Each of *files* that meets *window*, or each without one, as the
-    pieces of a VRT."""
+    pieces of a VRT, named to be read from its own file alone."""
     return [
-        (escape(file["path"]), file["x"], file["y"], file["width"], file["height"])
+        (_ALONE + escape(file["path"]), file["x"], file["y"], file["width"], file["height"])
         for file in files if window is None or meets_window(file, window)
     ]
 

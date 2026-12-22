@@ -148,7 +148,9 @@ def opened(body, *, session_id, account, owners) -> tuple:
 
     - ``collections`` with their ids, for a table of raster files, until the
       backend says where those files are;
-    - ``ready``, with the source's key and what a map needs to know of it;
+    - ``ready``, with the source's key and what a map needs to know of it, and
+      whether it is a raster of one file alone (``oneFile``), whose tiles are
+      the same for every account;
     - ``preparing``, with its key, at once, while its levels wait to be made or
       are made."""
     asked = _asked_in(body)
@@ -170,7 +172,7 @@ def opened(body, *, session_id, account, owners) -> tuple:
     return {
         "state": "ready", "key": key, "bounds": record["bounds"], "degrees": record["degrees"],
         "minZoom": 0, "maxZoom": record["maxZoom"], "tileSize": map_tiles.TILE_SIZE,
-        "credit": record["credit"], "collections": ids,
+        "credit": record["credit"], "collections": ids, "oneFile": record["oneFile"],
     }, 200
 
 
@@ -209,15 +211,24 @@ def _as_a_source(opens, *args) -> tuple:
 def _raster(result, asked, isolation, account, owners) -> tuple:
     """A raster as a source: the key of its file and its part, and of the
     account that opened it too for one that is no GeoTIFF, whose cells may lie
-    in files that another account cannot open."""
+    in files that another account cannot open.
+
+    Every account that opens a GeoTIFF shares what is kept of it, so its levels
+    and its tiles are read with no account's rights (``accounts.NO_ACCOUNT``):
+    what they hold does not depend on who asked for them first."""
     answer = _answer_of(result)
     source = sources.checked(answer.get("source"))
     if source["files"] is not None:
         raise sources.NotASource("one raster with several files")
     file = _file_opened(result, answer.get("file"), isolation)
-    whose = None if _is_a_geotiff(file["path"]) else [account, sorted(owners)]
-    key = stores.key_of("raster", file["path"], file["size"], file["mtimeNs"], asked.part, whose)
-    return key, _record(source, account, owners, raster=file, credit=answer.get("credit")), source
+    one_file = _is_a_geotiff(file["path"])
+    if one_file:
+        account, owners = None, []
+    key = stores.key_of(
+        "raster", file["path"], file["size"], file["mtimeNs"], asked.part,
+        None if one_file else [account, sorted(owners)],
+    )
+    return key, _record(source, account, owners, raster=file, one_file=one_file, credit=answer.get("credit")), source
 
 
 def _file_opened(result, named, isolation) -> dict:
@@ -316,15 +327,16 @@ def _index(dataset_id, path) -> dict:
         )) from None
 
 
-def _record(source, account, owners, *, raster=None, credit=None) -> dict:
+def _record(source, account, owners, *, raster=None, one_file=False, credit=None) -> dict:
     """The record of *source*, just opened: the *raster*'s file, when it is one,
-    the account its reads are made for, and what its opening answers."""
+    and whether it is a raster of that *one_file* alone; the account its reads
+    are made for, None for no account's; and what its opening answers."""
     needs = sources.needs_levels(source["width"], source["height"], source["own"])
     if source["built"] or (source["range"] is None and not needs):
         raise sources.NotASource("levels made as it opened" if source["built"] else "colors with no range")
     credit = "".join(filter(str.isprintable, " ".join(credit.split()))) if isinstance(credit, str) else ""
     return {
-        "raster": raster, "account": account, "owners": list(owners), "needsLevels": needs,
+        "raster": raster, "oneFile": one_file, "account": account, "owners": list(owners), "needsLevels": needs,
         "bounds": source["bounds"], "degrees": source["degrees"], "maxZoom": map_tiles.deepest_zoom(source["cell"]),
         "credit": credit[:MOST_CREDIT_CHARS] or None,
     }

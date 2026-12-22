@@ -158,7 +158,8 @@ def test_a_guests_link_lasts_while_what_it_was_given_on_is_there(client, guest, 
     assert _refused_link(client.get(after))
 
     monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    assert client.delete(f"/api/projects/{example}", headers=tiles.auth(VISITOR_A)).status_code == 204
+    deleted = client.delete(f"/api/projects/{example}", headers=tiles.auth(VISITOR_A))
+    assert deleted.status_code == 204
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
     clock.now += 30
     assert _refused_link(client.get(before))

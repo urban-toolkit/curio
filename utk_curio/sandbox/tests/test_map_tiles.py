@@ -87,17 +87,32 @@ def _flat(*values, dtype="uint8", side=256):
     return np.stack([np.full((side, side), value, dtype) for value in values])
 
 
-def _as(form, path):
+def _as(form, path, **options):
     """The GeoTIFF at *path*, or, for the *form* ``jp2``, the same cells as a
-    JPEG 2000 file beside it, in tiles of 256 cells on a side."""
+    JPEG 2000 file beside it, in tiles of 256 cells on a side, written with
+    GDAL's creation *options* too."""
     if form == "tif":
         return path
     import rasterio.shutil
 
     made = path.with_suffix(".jp2")
     lossless = {"QUALITY": 100, "REVERSIBLE": "YES"}
-    rasterio.shutil.copy(str(path), str(made), driver="JP2OpenJPEG", BLOCKXSIZE=256, BLOCKYSIZE=256, **lossless)
+    rasterio.shutil.copy(
+        str(path), str(made), driver="JP2OpenJPEG", BLOCKXSIZE=256, BLOCKYSIZE=256, **lossless, **options,
+    )
     return made
+
+
+def _naming(path, other, item="OVERVIEW_FILE"):
+    """The raster at *path*, whose tags now name the file *other* as the one its
+    smaller copies are in: the *item* of the domain ``OVERVIEWS``, which GDAL
+    looks for whatever its letters' case. Write it no more after this: GDAL
+    removes the file a raster's tags name with the raster."""
+    import rasterio
+
+    with rasterio.open(path, "r+") as again:
+        again.update_tags(ns="OVERVIEWS", **{item: str(other)})
+    return path
 
 
 @pytest.fixture
@@ -136,10 +151,11 @@ def _read(kind, values, options, work):
 
 
 def _opened(path, work):
-    """What the raster at *path* is to a map, as the first read answers."""
-    import rasterio
+    """What the raster at *path*, opened as a read opens one, is to a map, as
+    the first read answers."""
+    from utk_curio.sandbox.reads import geo_open
 
-    with rasterio.open(path) as dataset:
+    with geo_open.raster(path) as dataset:
         return _read("map_tiles.open", [dataset], {"part": None, "name": "it"}, work)[0]
 
 
@@ -720,13 +736,17 @@ def test_an_output_that_is_no_raster_is_refused(tmp_path):
         assert _refusal(opened((first, second), 5)) == (404, "not-found", "it has no part 5")
 
 
-def test_a_raster_that_reads_another_file_is_drawn_from_it_and_refused_without_it(tmp_path):
-    """As a VRT a node returned does."""
+@pytest.mark.parametrize("tagged", [False, True], ids=["plain", "tagged"])
+def test_a_raster_that_reads_another_file_is_drawn_from_it_and_refused_without_it(tmp_path, tagged):
+    """As a VRT a node returned does, one whose tags name a file for its smaller
+    copies too."""
     import rasterio.shutil
 
     path = _write(tmp_path / "cells.tif", _flat(210, 120, 40))
     vrt = tmp_path / "over.vrt"
     rasterio.shutil.copy(str(path), str(vrt), driver="VRT")
+    if tagged:
+        _naming(vrt, _write(tmp_path / "smaller.tif", _flat(30, 30, 210, side=128)))
     assert _apart(Drawn.of(vrt, tmp_path).pixels(ZOOM, 256, 256), (210, 120, 40)) <= 3
 
     path.unlink()

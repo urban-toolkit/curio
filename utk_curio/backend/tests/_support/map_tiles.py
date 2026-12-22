@@ -56,12 +56,14 @@ NOT_OPEN = "it is not open here any more; ask for its map tiles again"
 @dataclass
 class Output:
     """A raster a node returned, or, with *collections*, a table of the files
-    of the raster collections it names. *state* is ``ready`` or
+    of the raster collections it names. *one_file* is false for a raster that
+    reads other files than its own, as a VRT does; *state* is ``ready`` or
     ``preparing``; *refusal*, ``(status, code, words)``, is what opening it
     answers instead."""
 
     name: str
     collections: tuple = ()
+    one_file: bool = True
     state: str = "ready"
     refusal: Optional[tuple] = None
 
@@ -167,7 +169,7 @@ class Sandbox:
         return Reply(200, {
             "state": "ready", "key": key, "bounds": BOUNDS, "degrees": DEGREES, "minZoom": ZOOMS[0],
             "maxZoom": ZOOMS[1], "tileSize": grid.TILE_SIZE, "credit": None if output.collections else "A city, 2024",
-            "collections": list(output.collections),
+            "collections": list(output.collections), "oneFile": output.one_file and not output.collections,
         })
 
 

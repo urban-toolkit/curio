@@ -1943,8 +1943,9 @@ def _session_rows(con, session_ids):
 
 def describe_session_artifacts(session_ids) -> dict:
     """``{session id: {"bytes", "ids"}}``: the artifacts each session made, by
-    id, and how many bytes they hold, the files they were written to, the
-    files their runs wrote (``output_files``) and the values their rows keep."""
+    id, and how many bytes they hold, the files they were written to, the file
+    the store keeps a raster in among them, the files their runs wrote
+    (``output_files``) and the values their rows keep."""
     from utk_curio.sandbox.util.output_files import folder_bytes
 
     session_ids = list(session_ids)
@@ -1959,7 +1960,7 @@ def describe_session_artifacts(session_ids) -> dict:
         con.close()
     for art_id, session_id, kind, value_str, blob_bytes, json_bytes in rows:
         size = (blob_bytes or 0) + (json_bytes or 0) + folder_bytes(str(art_id))
-        path = _stored_file(kind, value_str)
+        path = _kept_raster_file(art_id, value_str) if kind == "raster" else _stored_file(kind, value_str)
         if path is not None:
             with contextlib.suppress(OSError):
                 size += path.stat().st_size

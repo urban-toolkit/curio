@@ -882,9 +882,11 @@ def _one_file_of(dataset):
     with files beside it (an ``.aux.xml``, a world file, overviews), a VRT,
     one in GDAL's virtual files (``/vsimem/``, ``/vsizip/``, ``/vsicurl/``)
     or a part of a file (``GTIFF_DIR:``, ``NETCDF:``)."""
+    from utk_curio.sandbox.reads import geo_open
+
     if dataset.driver != "GTiff":
         return None
-    files = dataset.files
+    files = geo_open.files_of(dataset)
     if len(files) != 1:
         return None
     [path] = files

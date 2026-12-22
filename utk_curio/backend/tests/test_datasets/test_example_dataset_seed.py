@@ -363,6 +363,7 @@ def test_opening_a_project_warns_of_no_dataset_its_owner_brought(client, user_an
         opened = client.get(f"/api/projects/{project_id}", headers=headers)
     assert opened.status_code == 200, opened.get_data(as_text=True)
 
-    (listed,) = seed.dataflow_dataset_dirs(opened.get_json()["spec"])
-    assert listed.startswith(imported.get_json()["id"]) and not (catalog_root() / listed).exists(), listed
+    listed = seed.dataflow_dataset_dirs(opened.get_json()["spec"])
+    assert len(listed) == 1 and listed[0].startswith(imported.get_json()["id"]), listed
+    assert not (catalog_root() / listed[0]).exists(), listed
     assert [record.getMessage() for record in caplog.records if record.name == seed.__name__] == []
