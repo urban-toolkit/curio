@@ -44,6 +44,7 @@ AGENT_TOOLS = (
     ("node.output.picture", "See an image a node made", "Reads", "Evaluator, View Analyst"),
     ("dataflow.try", "Try other values", "Reads", "Evaluator"),
     ("node.check", "Check a node's output", "Reads", "Evaluator"),
+    ("network.check", "Check a network of lines", "Reads", "View Analyst"),
     ("catalog.search", "Search the Data Catalog", "Reads", "Node Builder, Dataset Finder"),
     ("models.search", "Search the Model Catalog", "Reads", "Node Builder"),
     ("scenarios.search", "Search the Scenario Catalog", "Reads", "Dataflow Builder"),

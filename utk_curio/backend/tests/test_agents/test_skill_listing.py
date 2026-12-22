@@ -50,7 +50,10 @@ JUDGING = ["evaluation"]
 #: for each behavior whose templates declare a view, for the agents of the
 #: categories they name.
 VIEWS = ["vega-lite-views", "autark-views"]
-CODE = ["node-functions", "catalogs", "widgets", "selection-chips"]
+#: Checking a network of lines, which the View Analyst's chat lists: a message
+#: that holds one of its words is handed it.
+NETWORKS = ["network-fixes"]
+CODE =["node-functions", "catalogs", "widgets", "selection-chips"]
 VEGA = ["widgets", "selection-chips", "vega-lite-starter", "vega-lite-maps"]
 AUTK = ["widgets", "selection-chips", "autark", "autark-starter"]
 #: The node kinds of example 26, in its order.
@@ -150,7 +153,7 @@ LISTING = {
     },
     "agent.curio.view-analyst@1": {
         "chat": [*VIEW_ANALYST_OWN, "images", "dashboards", "widgets", "selection-chips", "interaction-edges",
-                 "vega-lite-starter", "vega-lite-maps", "autark", *VIEWS],
+                 "vega-lite-starter", "vega-lite-maps", "autark", *VIEWS, *NETWORKS],
         "chat, handed": VIEW_ANALYST_OWN,
         "chat on a node": {
             "curio.builtin/data-loading": ["widgets", "selection-chips", *VIEW_ANALYST_OWN],
@@ -168,7 +171,7 @@ LISTING = {
 }
 #: An agent a user imports with no ``skills`` field, on the default preamble:
 #: its chat lists every skill Curio ships but the core three, by name.
-USER_AGENT_CHAT = sorted({*FEATURES, *PROCEDURES, *JUDGING, *VIEW_ANALYST_OWN, "images", *VIEWS})
+USER_AGENT_CHAT = sorted({*FEATURES, *PROCEDURES, *JUDGING, *VIEW_ANALYST_OWN, "images", *VIEWS, *NETWORKS})
 #: Where each procedure's text was before it became a skill: by agent, the
 #: file of the prompt that held it, and the skills that took its text. Every
 #: run of that prompt is handed them: the chat, for an instruction, and each
@@ -288,7 +291,7 @@ def test_every_skill_reaches_an_agent():
     from utk_curio.backend.app.agents.domain import builtin, skills
 
     shipped = [folder.name for folder in skills.shipped_folders()]
-    assert len(shipped) == 26
+    assert len(shipped) == 27
     preamble = builtin.read_page("default_preamble.md", wanted_by="the test")
     assert sorted(skill_runs.placed_in(preamble, skill_runs.shipped_skills())) == CORE
     for m in builtin.list_builtin_manifests():
@@ -358,9 +361,10 @@ def test_each_skill_names_what_it_serves_by_names_the_code_knows():
     ``curio-features`` the features ``skill_runs`` reads of a dataflow. The
     core skills, always in the preamble, the history skill, loaded in chat
     when needed, the procedures, handed by name to the runs whose prompts
-    they left, how the Evaluator judges, handed by name to its chat, and the
-    views skill, handed by name to every run of the View Analyst, serve
-    nothing."""
+    they left, how the Evaluator judges, handed by name to its chat, the views
+    skill, handed by name to every run of the View Analyst, and the one on
+    networks of lines, handed to a chat whose message holds one of its words,
+    serve nothing."""
     from utk_curio.backend.app.agents.application import skill_runs
     from utk_curio.backend.app.agents.domain import skills
 
@@ -378,7 +382,7 @@ def test_each_skill_names_what_it_serves_by_names_the_code_knows():
         assert len(named_behaviors) == len(set(named_behaviors)), skill.name
         served[skill.name] = (named_behaviors, named_features)
     assert {name for name, (b, f) in served.items() if not b and not f} == {
-        *CORE, "provenance", *PROCEDURES, *JUDGING, *VIEW_ANALYST_OWN,
+        *CORE, "provenance", *PROCEDURES, *JUDGING, *VIEW_ANALYST_OWN, *NETWORKS,
     }
     for name in PROCEDURES:
         assert "curio-refusals" not in skills.parse(skills.skills_dir() / name).metadata, name
