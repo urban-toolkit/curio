@@ -52,8 +52,8 @@ export type PreparedVegaInput = {
   detail?: string;
 };
 
-/** One input as the dataset a spec reads. */
-export type VegaDataset = { name: string; values: any[] };
+/** One input as the dataset a spec reads; *table*, the name its table came under, when it has one. */
+export type VegaDataset = { name: string; values: any[]; table?: string };
 
 export type PreparedVegaInputs = {
   /** One dataset per input, in circle order, then `inputs` for a spec that
@@ -174,7 +174,7 @@ export async function prepareVegaInputs(
           row.__input__ = circle;
         });
       }
-      datasets.push({ name, values: one.values });
+      datasets.push({ name, values: one.values, ...(frame?.name ? { table: frame.name } : {}) });
       if (one.emptyReason && problem === null) problem = one;
     }
     const first = problem as PreparedVegaInput | null;

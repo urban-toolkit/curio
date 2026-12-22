@@ -1550,7 +1550,7 @@ An interaction edge carries selections between two views, never data. Draw one b
 
 To share one selection among three or more views, draw an interaction edge between every two of them: three edges for three views, six for four. A view shows the selection made last in any of the views linked to it, also after another of them runs again.
 
-Link the views through a Data Pool instead when selections are combined with Merge (AND) or Merge (OR), or when a Vega-Lite chart marks its own selection in `interacted`. Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows.
+Link the views through a Data Pool instead when selections are combined with Merge (AND) or Merge (OR), or when a Vega-Lite chart marks its own selection in `interacted`. Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows. A chart that filters its rows by `interacted` shows the selected rows alone, those of its own brush once you release it. Double-click the brush to clear it.
 
 A Simple View linked to a chart or a map highlights the rows the selection picks among those it shows: a table tints them, and image cards take a red border. It hands on the rows it received, whatever is selected.
 
@@ -1576,7 +1576,7 @@ An Autark node of several views (see [Several views](#several-views)) has a dot 
 
 A Map Editor node and the map it edits on are linked the same way, by an interaction edge that carries selections both ways: a feature picked on the map is picked in the node, and what the node picks lights up on the map. On a node of several views, the Map Editor node edits the map whose dot the edge joins, else the node's first map.
 
-An Autark view names the columns that identify its rows with `selectFields`, on the pickable map layer or on the plot. A pick or a brush on it then sends their values, as a point selection over fields does, and a feature that holds none selects nothing. Without `selectFields`, it matches rows by position.
+An Autark view names the columns that identify its rows with `selectFields`, on the pickable map layer or on the plot. A pick or a brush on it then sends their values, as a point selection over fields does, and a feature that holds none selects nothing. Without `selectFields`, it matches rows by position. A view that shows several tables then lights the one the document names, such as `buildings`, and any other that holds the same rows in the same order. With no table of that name, as when the document says `input_0`, it lights the row at that position in each of its tables.
 
 ```json
 {"map": {"layerRefs": [{"dataRef": "input_0", "isPick": true, "selectFields": ["unit_id"]}]}}
