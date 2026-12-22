@@ -71,10 +71,11 @@ clients says (https://agentskills.io/client-implementation/adding-skills-support
 - **Loaded skills.** What ``skill.read`` loads in a chat turn is recorded on
   the turn (``skillsLoaded`` in its execution record), and every later run of
   the conversation is handed it again (``kept``), so it outlives the trimming
-  of older turns and is never loaded twice. A named or asked-for skill is kept
-  the same way. A result left out of a turn too long for its model's context
-  window (``_RunConversation.shrink``) takes the skills and files it brought
-  with it, and each can be read, or handed, again (:meth:`RunSkills.let_go`).
+  of older turns. One the conversation holds is not loaded again. A named or
+  asked-for skill is kept the same way. A result left out of a turn too long
+  for its model's context window (``_RunConversation.shrink``) takes the
+  skills and files it brought with it, and each can be read, or handed, again
+  (:meth:`RunSkills.let_go`).
 - **Skills a view hands.** A chat attached to the canvas, not to a node or a
   connection, that gets a view tool's result on a node whose template declares a view
   (:data:`VIEW_TOOLS`) gets with that result the skills of its catalog that
@@ -167,8 +168,8 @@ class RunSkills:
     #: What ``skill.read`` loaded this turn, by name, in order, each once:
     #: what later turns are handed again (``kept``).
     loaded: list[str] = field(default_factory=list)
-    #: The files ``skill.read`` read this turn, as ``(skill, path)``, that the
-    #: conversation holds: a text's words, a picture once it was sent.
+    #: The files ``skill.read`` read this turn, as ``(skill, path)``, whose
+    #: results the conversation holds: a text, or a picture once it was sent.
     files_read: list[tuple[str, str]] = field(default_factory=list)
     #: The skills of :attr:`loaded` whose text the conversation lost with the
     #: result that brought it (:meth:`let_go`), and has not taken in again.
@@ -218,10 +219,9 @@ class RunSkills:
 
     def let_go(self, name: str, path: str | None = None) -> None:
         """The conversation holds the skill *name*, or with *path* its file at
-        that path, no more: the result that brought it was left out, or a
-        picture was not sent. It can be read, or handed, again. :attr:`loaded`
-        keeps the skill, which later turns are handed whatever this one left
-        out."""
+        that path, no more: the result that brought it was left out. It can be
+        read, or handed, again. :attr:`loaded` keeps the skill, which later
+        turns are handed whatever this one left out."""
         if path is None:
             self.left_out.add(name)
         elif (name, path) in self.files_read:

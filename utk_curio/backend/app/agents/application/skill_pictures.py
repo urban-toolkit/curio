@@ -2,10 +2,12 @@
 
 One of a skill's files (``skills.Skill.files``) is a picture when its name
 ends in ``.png``, ``.jpg`` or ``.jpeg``, it is no link, it takes at most
-``pictures.MAX_BYTES`` bytes, and they start as a PNG's or a JPEG's do and
-give at most ``pictures.MAX_SIDE`` pixels on a side (:func:`picture_at`). The
-bytes say which of the two it is, whatever its name says, and nothing is
-decoded. No other file is one, an SVG among them, which can hold a script.
+``pictures.MAX_BYTES`` bytes, and they are a PNG's or a JPEG's from its start
+to its end and give at most ``pictures.MAX_SIDE`` pixels on a side
+(:func:`picture_at`). The bytes say which of the two it is, whatever its name
+says, and nothing is decoded. No other file is one, among them an SVG, which
+can hold a script, and a file cut short, with which a model's server can fail
+the request that carries it, and so the turn.
 
 Its caption is the words of the first Markdown image or link in the skill's
 body that leads to it, else its path (:func:`listed`).
@@ -18,8 +20,8 @@ to the model with the call's result (``view_pictures.seen``) and counts with
 the turn's other pictures (``pictures.MAX_PER_TURN``). One the conversation
 holds already is not sent again. A model that takes no pictures, and a turn
 whose pictures are withheld (``view_pictures.withhold``), are told that none
-was sent and that the skill's text says what it shows. The turn's events and
-its chat hold nothing of it, and nothing is kept.
+was sent and that the skill's text may say what it shows. The turn's events
+and its chat hold nothing of it, and nothing is kept.
 """
 
 from __future__ import annotations
@@ -86,8 +88,9 @@ def picture_at(skill: skill_format.Skill, path: str) -> SkillPicture:
         size = png or media.jpeg_size(data)
         if too_large or size and max(size) > pictures.MAX_SIDE:
             raise NotAPicture(agent_text.message("skill-picture.too-large", name=skill.name, path=path,
-                                                 side=pictures.MAX_SIDE, bytes=f"{pictures.MAX_BYTES:,}"))
-        if size and min(size) > 0:
+                                                 side=f"{pictures.MAX_SIDE:,}", bytes=f"{pictures.MAX_BYTES:,}"))
+        whole = pictures.png_is_whole(data) if png else media.jpeg_is_whole(data)
+        if size and min(size) > 0 and whole:
             return SkillPicture(data, pictures.MEDIA_TYPE if png else pictures.JPEG_TYPE, *size)
     raise NotAPicture(agent_text.message("skill-picture.no-picture", name=skill.name, path=path))
 
@@ -168,11 +171,12 @@ def _plan(user_key: str, loop_ctx: dict, skill: skill_format.Skill, path: str, c
         picture = picture_at(skill, path)
     except NotAPicture as why:
         return _Plan("error", str(why))
-    if (name, path) in loop_ctx["skills"].files_read:
-        return _Plan("ok", agent_text.message("skills.file-already-read", name=name, path=path))
+    # Asked first: once they are withheld, the conversation holds none of the pictures the turn read.
     if loop_ctx.get(agents_view_pictures._WITHHELD):
         return _Plan("error", agents_tool_rounds.NotRun(
             agent_text.message("skill-picture.withheld", name=name, path=path)))
+    if (name, path) in loop_ctx["skills"].files_read:
+        return _Plan("ok", agent_text.message("skills.file-already-read", name=name, path=path))
     if not chat_capabilities.picture_capability(config, user_key).pictures:
         return _Plan("ok", agent_text.message("skill-picture.text-instead", name=name, path=path))
     if loop_ctx.get(agents_view_pictures._TAKEN, 0) >= pictures.MAX_PER_TURN:
@@ -186,7 +190,7 @@ def see(loop_ctx: dict) -> Optional[tuple[str, str]]:
     """Run the call as :func:`ready` decided, or None for one it left to
     ``skill_runs.read``. Its picture is left on *loop_ctx* for the model
     (``view_pictures.seen``), counted with the turn's others, and recorded as
-    read until it is taken back (``_RunConversation.withhold_pictures``)."""
+    read until its result is left out (``_RunConversation.shrink``)."""
     plan = loop_ctx.pop(_PLAN, None)
     if plan is None:
         return None

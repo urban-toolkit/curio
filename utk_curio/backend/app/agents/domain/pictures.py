@@ -50,6 +50,8 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 #: How many bytes of a PNG hold its signature and its header's size: the
 #: signature, the IHDR chunk's length and type, then its width and height.
 PNG_HEAD_BYTES = 24
+#: The type and the check of the chunk every PNG ends with.
+PNG_END = b"IEND\xaeB`\x82"
 #: A PNG's media type.
 MEDIA_TYPE = "image/png"
 
@@ -66,6 +68,12 @@ def png_size(head: bytes) -> tuple[int, int] | None:
         return None
     width, height = struct.unpack(">II", head[16:24])
     return width, height
+
+
+def png_is_whole(png: bytes) -> bool:
+    """Whether a PNG goes on to its last chunk (:data:`PNG_END`), which one
+    cut short does not hold. Nothing is decoded."""
+    return PNG_END in png
 
 
 def view_key(node_id: str, view: str | None) -> str:

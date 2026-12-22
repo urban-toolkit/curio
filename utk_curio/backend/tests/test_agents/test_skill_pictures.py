@@ -1,7 +1,7 @@
 """A skill's pictures: an agent that reads one sees it, and the Skill Catalog lists and serves them.
 
 One of a skill's files is a picture when it is named ``.png``, ``.jpg`` or
-``.jpeg``, is no link, starts as a PNG or a JPEG does and keeps the bounds of
+``.jpeg``, is no link, is a PNG or a JPEG to its end and keeps the bounds of
 every picture an agent sees (``skill_pictures.picture_at``). ``skill.read`` of
 one hands it to the model with the call's result, as ``node.output.picture``
 hands an image a node made: what the call does is decided before it runs, the
@@ -9,7 +9,7 @@ picture trial asked only for a picture that goes, and it counts with the
 turn's other pictures. No card of the chat shows it, nothing is kept, and
 nothing told of the turn holds its bytes. A model that takes no pictures, and
 a turn whose server refused one, are told that none was sent and that the
-skill's text says what it shows. A picture the conversation no longer holds,
+skill's text may say what it shows. A picture the conversation no longer holds,
 its result left out of one too long, is read again. The Skill Catalog gives a
 skill's pictures with its text, each with its caption and its size, and serves
 their bytes to whoever sees the skill, of each kind it lists.
@@ -22,6 +22,7 @@ checkout without them.
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import shutil
@@ -106,6 +107,8 @@ NO_PICTURES = {
     "assets/words.png": (lambda: b"A pit with a stump in it.\n", "skill-picture.no-picture"),
     "assets/drawing.png": (lambda: b'<svg xmlns="http://www.w3.org/2000/svg"/>', "skill-picture.no-picture"),
     "assets/empty.jpg": (lambda: b"", "skill-picture.no-picture"),
+    "assets/half-a-drawing.png": (lambda: _png()[:len(_png()) // 2], "skill-picture.no-picture"),
+    "assets/half-a-photo.jpg": (lambda: _jpeg()[:-2], "skill-picture.no-picture"),
 }
 
 
@@ -352,9 +355,10 @@ def test_a_picture_the_conversation_holds_is_not_sent_twice_and_a_later_turn_rea
 @pytest.mark.parametrize("file", [*NO_PICTURES, "assets/link.png"], ids=lambda file: file.split("/")[1].split(".")[0])
 def test_a_file_named_as_a_picture_that_is_none_gets_words_of_its_own(chat, file):
     """One larger than a skill's picture may be, in pixels or in bytes; a
-    text; an SVG; an empty file; and a link to a picture. The call fails,
-    saying which of the two it is, and sends neither a picture nor the
-    file's bytes read as text."""
+    text; an SVG; an empty file; a PNG and a JPEG cut short, with which a
+    model's server can fail; and a link to a picture. The call fails, saying
+    whether the file is too large or no picture, and sends neither a picture
+    nor the file's bytes read as text."""
     if file in NO_PICTURES:
         make, why = NO_PICTURES[file]
         _write(chat.folder, {file: make()})
@@ -362,11 +366,52 @@ def test_a_file_named_as_a_picture_that_is_none_gets_words_of_its_own(chat, file
         why = "skill-picture.no-picture"
         (chat.folder / file).symlink_to(chat.folder / PITS)
     *_, last = _turn(chat, _read(file))
-    values = {"side": 1600, "bytes": "1,048,576"} if why == "skill-picture.too-large" else {}
+    values = {"side": "1,600", "bytes": "1,048,576"} if why == "skill-picture.too-large" else {}
     said = _message(why, name=NAME, path=file, **values)
     result = _tool_message(last, "c1")
     assert said is not None and (result["content"], result["is_error"]) == (f"error: {said}", True), result
     assert _pictures(last) == [] and _calls(chat) == [("skill.read", "error")]
+
+
+def test_a_picture_named_in_capitals_is_one(chat):
+    """How a name ends is read in any case: the skill lists the picture, and
+    the model sees it."""
+    named = "assets/STUMP.PNG"
+    _write(chat.folder, {named: _png()})
+    read = chat.client.get(f"/api/agents/skills/{NAME}", headers=chat.headers).get_json()
+    assert named in [picture["path"] for picture in read["pictures"]]
+    *_, last = _turn(chat, _read(named))
+    assert _pictures(last) == [[_picture(PITS)]]
+
+
+def test_a_picture_gone_since_the_skill_was_read_is_not_listed_and_its_call_fails(tmp_curio, tmp_path):
+    """The file goes after the skill's files were read, as an import of the
+    skill again can take it: the list holds the skill's other picture, and
+    the call of an agent that holds the skill as it was fails, sending none."""
+    from utk_curio.backend.app.agents.application import skill_pictures, skill_runs, view_pictures
+
+    _write(tmp_path / NAME, _files())
+    skill = skills.parse(tmp_path / NAME, strict=False)
+    (tmp_path / NAME / PITS).unlink()
+    assert [picture["path"] for picture in skill_pictures.listed(skill)] == [OAK]
+    loop_ctx = {"skills": skill_runs.RunSkills(catalog=(skill,))}
+    skill_pictures.ready("1", loop_ctx, {"tool": skill_runs.TOOL, "params": {"name": NAME, "path": PITS}}, None)
+    status, _text = skill_pictures.see(loop_ctx)
+    assert status == "error" and view_pictures.seen(loop_ctx) is None
+
+
+def test_a_failure_that_repeats_the_request_puts_no_byte_of_the_picture_in_the_chat(chat):
+    """The model's server fails on the request that carries the picture, and
+    its error repeats that request. The turn ends with the error, which its
+    answer and the stored chat hold without the picture's bytes."""
+    repeated = f"cannot read data:image/jpeg;base64,{base64.b64encode(_jpeg()).decode('ascii')}"
+    testing_provider.push_replies(_read(OAK), {"error": repeated, "status": 500}, attachment=chat.att)
+    ended = chat.client.post(f"/api/agents/projects/{chat.project}/attachments/{chat.att}/run",
+                             json={"message": "go"}, headers=chat.headers)
+    stored = _last_turn(chat.client, chat.headers, chat.project, chat.att)
+    assert _pictures(_run_calls()[-1]) == [[_picture(OAK)]] and ended.status_code == 502
+    for said in (ended.get_data(as_text=True), json.dumps(stored)):
+        assert "cannot read data:image/jpeg" in said and [sign for sign in BYTES_AS_TEXT if sign in said] == [], said
 
 
 def test_a_path_outside_the_skill_is_refused_as_for_a_text(chat):

@@ -222,23 +222,23 @@ this chat now holds the skills of node {node_id}'s view that it did not hold, as
 
 ## skill-picture.not-sent
 
-no picture was sent: the model's server refused a request that carried a picture, so the rest of this turn sends none. The text of the skill {name} says what {path} shows
+no picture was sent: the model's server refused a request that carried a picture, so the rest of this turn sends none. The text of the skill {name} may say what {path} shows
 
 ## skill-picture.text-instead
 
-this model takes no pictures, so no picture was sent. The text of the skill {name} says what {path} shows
+this model takes no pictures, so no picture was sent. The text of the skill {name} may say what {path} shows
 
 ## skill-picture.withheld
 
-not run: no picture can be sent in this turn, since the model's server refused a request that carried one. The text of the skill {name} says what {path} shows
+not run: no picture can be sent in this turn, since the model's server refused a request that carried one. The text of the skill {name} may say what {path} shows
 
 ## skill-picture.too-large
 
-no picture: {path} of the skill {name} is larger than a skill's picture may be, {side} pixels on a side and {bytes} bytes. The skill's text says what it shows
+no picture: {path} of the skill {name} is too large. A skill's picture is at most {side} pixels on a side and {bytes} bytes. The skill's text may say what it shows
 
 ## skill-picture.no-picture
 
-no picture: {path} of the skill {name} is no PNG or JPEG file, whatever its name says
+no picture: {path} of the skill {name} is not a whole PNG or JPEG file, whatever its name says. The skill's text may say what it shows
 
 ## mint.dataset-id-required
 

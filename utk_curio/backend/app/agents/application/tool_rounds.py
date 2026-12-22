@@ -1071,15 +1071,6 @@ class _RunConversation:
                               "fenced": len(self._fenced) - 1, "native": native, "leftOut": False,
                               "carried": skills.brought() if skills is not None else []})
 
-    def _let_go(self, result: dict, *, files_alone: bool = False) -> None:
-        """The conversation holds what *result* carried of the run's skills
-        no more, so each can be read, or handed, again
-        (``skill_runs.RunSkills.let_go``). *files_alone* for a result that
-        lost its picture and keeps its text, and so the skills in it."""
-        for name, path in result["carried"]:
-            if path is not None or not files_alone:
-                self._loop_ctx["skills"].let_go(name, path)
-
     def show_picture(self, seen) -> None:
         """Send the picture *seen*, ``(view, picture, taken, withheld)`` that
         the round just added saw (``view_pictures.seen``), *view* the view
@@ -1114,8 +1105,7 @@ class _RunConversation:
         and each call of ``view.picture`` or ``node.output.picture``, and each
         ``skill.read`` of a picture, after answers at once that no picture can
         be sent in this turn, with no tab asked and nothing drawn
-        (``view_pictures.withhold``). A skill's picture taken out so was not
-        read (:meth:`_let_go`). False when no message carried a picture.
+        (``view_pictures.withhold``). False when no message carried a picture.
 
         Each result changed is a new message in its place, so a list sent
         before keeps what it sent."""
@@ -1124,7 +1114,6 @@ class _RunConversation:
         withheld = False
         for result, taken, said in self._pictured.values():
             withheld = self._change(result, _picture_withheld, taken, said) or withheld
-            self._let_go(result, files_alone=True)
         self._pictured.clear()
         # show_picture put every picture there; any other would go in the
         # request asked again, and be refused again.
@@ -1153,12 +1142,12 @@ class _RunConversation:
         model's server having refused the conversation as too long for its
         context window: each becomes one line that names the call and says it
         can be made again (``tool-round.result-left-out``), in both forms, and
-        what it brought of the run's skills can be had again
-        (:meth:`_let_go`). The model's own replies, the last round's results
-        and the result of every change, proposal and delegation stay whole,
-        and nothing is left out before such a refusal. Returns the calls whose
-        results were left out, by their keys (:func:`_request_key`): none when
-        no result was left to leave out.
+        what it brought of the run's skills can be read, or handed, again
+        (``skill_runs.RunSkills.let_go``). The model's own replies, the last
+        round's results and the result of every change, proposal and
+        delegation stay whole, and nothing is left out before such a refusal.
+        Returns the calls whose results were left out, by their keys
+        (:func:`_request_key`): none when no result was left to leave out.
 
         Each result left out is a new message in its place, so a list sent
         before keeps what it sent."""
@@ -1170,7 +1159,8 @@ class _RunConversation:
             self._fenced[result["fenced"]] = _left_out(self._fenced[result["fenced"]], line)
             if self._native is not None and result["native"] is not None:
                 self._native[result["native"]] = _left_out(self._native[result["native"]], line)
-            self._let_go(result)
+            for name, path in result["carried"]:
+                self._loop_ctx["skills"].let_go(name, path)
             result["leftOut"] = True
             left_out.append(result["key"])
         return left_out
