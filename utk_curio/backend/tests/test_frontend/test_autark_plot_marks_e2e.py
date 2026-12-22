@@ -16,7 +16,8 @@ draws one plot of them, read back from the plot's own elements. The marks
   16 pixels, with a line at 50 riders (``annotations``);
 - a density chart of each kind's riders, its curves 24 points from 10 riders
   below the fewest to 10 above the most (``density``'s ``bandwidth`` and
-  ``points``);
+  ``points``), its axes titled (``axisLabels``): untitled, each takes the name
+  of its column of ``axis`` in order, so the kind would name the riders' axis;
 - a pie chart of each zone's riders (``binning-1d``'s ``sum``), the three
   busiest kept and the rest gathered in one slice (``topK``, ``others``);
 - a donut chart of the kinds of the rides of 20 riders or more (``filter``).
@@ -30,8 +31,8 @@ And the keys 5.7.4 adds to the marks that take them:
   to 40 (``scales.x``), with the least squares line (``fit``), a band and a
   line;
 - a line chart of each kind's riders in its first three hours
-  (``reduce-series`` by ``series``), with a point on the rail line's third
-  hour (a series point of ``annotations``);
+  (``reduce-series`` by ``series``), its axes titled, with a point on the
+  rail line's third hour (a series point of ``annotations``);
 - parallel coordinates whose riders axis runs to 200 (``scales.dimensions``);
 - a table of the bus zones (``filter`` of ``in``), its riders written with
   one decimal (``columnFormats``).
@@ -111,7 +112,7 @@ BUBBLE = {
 }
 DENSITY = {
     "dataRef": "rides", "mark": "density", "axis": ["kind", "riders", "@transform"], "title": "Riders of each kind",
-    "transform": {"preset": "density", "options": {"bandwidth": 10, "points": 24}},
+    "axisLabels": ["Riders", "Density"], "transform": {"preset": "density", "options": {"bandwidth": 10, "points": 24}},
 }
 #: The riders' ends, 10 and 100, a bandwidth past them.
 DENSITY_FROM, DENSITY_TO = 0, 110
@@ -154,7 +155,7 @@ SCATTER = {
 }
 LINE = {
     "dataRef": "rides", "mark": "line", "axis": ["counts", "@transform"], "title": "Riders by hour", "series": "kind",
-    "transform": {"preset": "reduce-series"},
+    "axisLabels": ["Hour", "Riders"], "transform": {"preset": "reduce-series"},
     "annotations": [{"id": "rail-third", "type": "point", "x": "2", "series": "rail", "label": "Rail, third hour"}],
 }
 #: Each kind's average riders in each of its first three hours.
@@ -268,7 +269,12 @@ def _plot(page, node_id: str, holds, what: str, *, timeout: float = 30000) -> di
 
 
 def _titled(drawn: dict, plot: dict) -> None:
+    """Assert *drawn* has *plot*'s title, and its axes' where it titles them."""
     assert drawn["title"] == [plot["title"]], f"the plot is titled {drawn['title']}, not {plot['title']!r} (title)"
+    if "axisLabels" in plot:
+        assert sorted(drawn["axisTitles"]) == sorted(plot["axisLabels"]), (
+            f"the axes of {plot['title']!r} are titled {drawn['axisTitles']}, not {plot['axisLabels']} (axisLabels)"
+        )
 
 
 def _hovers(drawn: dict) -> list[str]:
@@ -326,7 +332,6 @@ def test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them(
     # Hexagons of 20 pixels, which hold the eight rides between them.
     drawn = _plot(page, "rides-hexbin", lambda d: len(d["marks"]) >= 2, "the rides in hexagons")
     _titled(drawn, HEXBIN)
-    assert sorted(drawn["axisTitles"]) == ["Riders", "Trips"], f"the hexbin's axes are titled {drawn['axisTitles']}"
     held = [_count(r"n = (\d+)", title) for title in _hovers(drawn)]
     assert all(mark["tag"] == "path" for mark in drawn["marks"]) and None not in held and sum(held) == len(RIDES), (
         f"the hexagons hold {held} rides, not the {len(RIDES)} between them"
