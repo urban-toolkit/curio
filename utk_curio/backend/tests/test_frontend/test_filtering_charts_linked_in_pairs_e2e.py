@@ -16,11 +16,13 @@ back to an older selection, or to none.
 
 Linked through a Data Pool, which marks what one brush picks for all three:
 
-* a chart keeps the units it draws while it is brushed, and brushed again;
-* a click beside its brush takes that off, and brings every unit back.
+* a chart keeps the units it draws while it is brushed, and draws the brushed
+  ones alone, as the other two do, once the pointer is released;
+* a double click takes its brush off and brings every unit back, to be brushed
+  again.
 
-The chart filtered its own units by its own brush, so the first unit a drag
-reached was soon alone in it, and no brush could reach another.
+The chart filtered its units by its brush as that was made, so the first unit a
+drag reached was soon alone in it, and no brush could reach another.
 
 Run::
 
@@ -141,30 +143,22 @@ def test_a_chart_behind_a_data_pool_keeps_its_units_while_it_is_brushed(
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
     page.set_viewport_size(INTERACTION_VIEWPORT)
     _open(page, app_frontend, current_server, _spec(axis, behind_a_pool=True), CHARTS, f"filtering_pool_{axis}")
-    everything = dict.fromkeys(CHARTS, UNITS)
-    _wait_until_drawn(page, everything, "Before any brush")
+    _wait_until_drawn(page, dict.fromkeys(CHARTS, UNITS), "Before any brush")
 
-    _brush(page, FIRST, ["B", "C", "D", "E"], UNITS)
-    _wait_until_drawn(
-        page, {FIRST: UNITS, SECOND: ["B", "C", "D", "E"], THIRD: ["B", "C", "D", "E"]}, "After a brush in the first chart",
-    )
-
-    _brush(page, SECOND, ["C", "D"], ["B", "C", "D", "E"])
-    _wait_until_drawn(
-        page, {FIRST: ["C", "D"], SECOND: ["B", "C", "D", "E"], THIRD: ["C", "D"]}, "After a brush in the second chart",
-    )
-
-    # The press takes the second chart's brush off, so nothing is selected until the drag goes on.
-    pressed = {**everything, SECOND: ["B", "C", "D", "E"]}
+    brushed = ["B", "C", "D", "E"]
+    pressed = {FIRST: UNITS, SECOND: brushed, THIRD: brushed}
     _brush(
-        page, SECOND, ["B"], ["B", "C", "D", "E"],
-        once_pressed=lambda: _wait_until_drawn(page, pressed, "With the pointer down in the second chart"),
+        page, FIRST, brushed, UNITS,
+        before_release=lambda: _wait_until_drawn(page, pressed, "With the pointer still down in the first chart"),
     )
-    _wait_until_drawn(
-        page, {FIRST: ["B"], SECOND: ["B", "C", "D", "E"], THIRD: ["B"]}, "After another brush in the second chart",
-    )
-    assert _under_brush(page, SECOND) == ["B"], f"the second chart's brush is drawn over {_under_brush(page, SECOND)}"
+    _wait_until_drawn(page, dict.fromkeys(CHARTS, brushed), "After a brush in the first chart")
 
-    beside = next(mark for mark in _units(page, SECOND) if mark["datum"]["unit"] == "D")
-    page.mouse.click(*assert_in_view(page, beside["x"], beside["y"], "unit D's mark, beside the second chart's brush"))
-    _wait_until_drawn(page, everything, "After a click that takes the brush off")
+    inside = next(mark for mark in _units(page, FIRST) if mark["datum"]["unit"] == "C")
+    page.mouse.dblclick(*assert_in_view(page, inside["x"], inside["y"], "unit C's mark, inside the first chart's brush"))
+    _wait_until_drawn(page, dict.fromkeys(CHARTS, UNITS), "After a double click on the first chart's brush")
+
+    _brush(page, FIRST, ["C", "D"], UNITS)
+    _wait_until_drawn(page, dict.fromkeys(CHARTS, ["C", "D"]), "After another brush in the first chart")
+
+    _brush(page, SECOND, ["D"], ["C", "D"])
+    _wait_until_drawn(page, dict.fromkeys(CHARTS, ["D"]), "After a brush in the second chart")

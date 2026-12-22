@@ -293,14 +293,18 @@ describe("a selection from a chart joined by a direct interaction edge", () => {
     expect(flagsOf(view.changes[1], rows)).toEqual(["0", "1", "1"]);
   });
 
+  /** A pick of the second row of its table *layerRef* on an Autark map. */
+  const onMap = (layerRef: string) => [{
+    nodeId: "map",
+    details: { autk_selection: { type: "POINT", data: [1], priority: 1, source: "AUTK_GRAMMAR", layerRef } },
+    priority: 1,
+  }];
+
   test("a map's pick by row lights the first input's rows when it was made on that table, and none when on the other", async () => {
-    const [first, second] = two().data;
-    const input = both({ ...first, layerName: "buildings" }, { ...second, layerName: "roads" });
-    const onMap = (layerRef: string) => [{
-      nodeId: "map",
-      details: { autk_selection: { type: "POINT", data: [1], priority: 1, source: "AUTK_GRAMMAR", layerRef } },
-      priority: 1,
-    }];
+    const input = both(
+      { ...frame({ segment: ["b1", "b2"], sunlight: [5, 6] }), layerName: "buildings" },
+      { ...frame({ segment: ["r1", "r2"], sunlight: [3, 2] }), layerName: "roads" },
+    );
     const { hook, view } = await drawn(input, [BASE, TALL], OVER_THE_FIRST, onMap("roads"));
     expect(view.changes.map((change: any) => change.name)).toEqual(["input_0", "inputs"]);
     expect(flagsOf(view.changes[0], [{ __row_index__: 0 }, { __row_index__: 1 }])).toEqual(["0", "0"]);
@@ -313,6 +317,15 @@ describe("a selection from a chart joined by a direct interaction edge", () => {
     await waitFor(() => expect(view.changes).toHaveLength(4));
     expect(flagsOf(view.changes[2], [{ __row_index__: 0 }, { __row_index__: 1 }])).toEqual(["0", "1"]);
     expect(flagsOf(view.changes[3], rows)).toEqual(["0", "1", "1"]);
+  });
+
+  test("guard: a map's pick by row in one scenario's table lights the same row of the first input, another scenario's", async () => {
+    const [base, tall] = two().data;
+    const input = both({ ...base, layerName: "base" }, { ...tall, layerName: "tall" });
+    const { view } = await drawn(input, [BASE, TALL], OVER_THE_FIRST, onMap("tall"));
+    expect(view.changes.map((change: any) => change.name)).toEqual(["input_0", "inputs"]);
+    expect(flagsOf(view.changes[0], [{ __row_index__: 0 }, { __row_index__: 1 }])).toEqual(["0", "1"]);
+    expect(flagsOf(view.changes[1], rows)).toEqual(["0", "1", "1"]);
   });
 
   test("a chart that reads only its second input changes nothing it does not hold, and counts its marks", async () => {

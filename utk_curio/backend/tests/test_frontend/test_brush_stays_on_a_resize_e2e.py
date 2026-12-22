@@ -163,13 +163,13 @@ def _wait_until_shown(page, expected: list[str], what: str) -> None:
 
 
 def _brush(
-    page, node_id: str, units: list[str], drawn: list[str], once_pressed: Callable[[], None] = lambda: None,
+    page, node_id: str, units: list[str], drawn: list[str], before_release: Callable[[], None] = lambda: None,
 ) -> None:
     """Drag across *units* in a chart that draws *drawn*, from inside the first's place on the axis to inside the last's.
 
     The drag's last move takes in the last unit. More moves after it would tell
     the brush again, over whatever a linked chart answered it with.
-    *once_pressed* runs with the pointer down, before the drag's first move.
+    *before_release* runs after it, with the pointer still down.
     """
     marks = {mark["datum"]["unit"]: mark for mark in _units(page, node_id)}
     assert list(marks) == drawn, f"the chart to brush draws {list(marks)}, not {drawn}"
@@ -179,9 +179,9 @@ def _brush(
     y = max(mark["y"] for mark in marks.values())
     page.mouse.move(*assert_in_view(page, start, y, "the brush's start"))
     page.mouse.down()
-    once_pressed()
     page.mouse.move(*assert_in_view(page, max(start, last - 0.7 * apart), y, "the brush before the last unit"), steps=8)
     page.mouse.move(*assert_in_view(page, last + 0.3 * apart, y, "the brush's end"))
+    before_release()
     page.mouse.up()
 
 

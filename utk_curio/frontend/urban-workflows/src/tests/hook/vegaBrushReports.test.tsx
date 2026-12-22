@@ -9,7 +9,7 @@
  * Nothing it says before its first run has ended is a person's.
  *
  * And what the chart does with its own brush when a Data Pool sends it back: a
- * chart that filters its rows by the selection keeps them under the brush.
+ * chart that filters its rows by the selection keeps them until the press ends.
  *
  * useVega runs here on the vega and vega-lite the app bundles, so the brush is
  * theirs, and a drag sets the signal the pointer sets. utils/vegaBrushes.test.ts
@@ -196,6 +196,13 @@ async function drawn(spec: object, meanwhile?: { given: Given; endDraw: () => vo
       });
       await settle();
     },
+    /** A pick of the row of category *k* by the point select `pick`. */
+    pick: async (k: string) => {
+      await act(async () => {
+        await view().signal("pick_tuple", { unit: "", fields: [{ type: "E", field: "k" }], values: [k] }).runAsync();
+      });
+      await settle();
+    },
     /** A pan of the view of a repeated chart that draws *column*, to *domain*, or, to null, a double click, which puts it back. */
     zoom: async (column: string, domain: [number, number] | null) => {
       await act(async () => {
@@ -378,68 +385,86 @@ const FILTERED = {
 };
 
 describe("behind a Data Pool, a chart that filters its rows by the selection", () => {
-  /** The chart over the four rows another chart picked, with a brush of its own that the pool has sent back. */
+  /** The rows the pool sends back for the chart's own selection, which picks *lit*. */
+  const own = (...lit: number[]) => ({ input: pooled(lit, "chart") });
+  /** The chart, brushed over rows 1 to 3, which it draws alone. */
   async function brushed() {
     const chart = await drawn(FILTERED);
-    await chart.receive({ input: pooled([1, 2, 3, 4], "other") });
-    expect(chart.points()).toEqual([1, 2, 3, 4]);
     await chart.drag(80, 200);
-    await chart.receive({ input: pooled([2], "chart") });
+    await chart.receive(own(1, 2, 3));
+    expect(chart.points()).toEqual([1, 2, 3]);
     return chart;
   }
 
-  test("keeps them under its own brush, and takes what another chart or a draw selects", async () => {
-    const chart = await brushed();
-    expect(chart.points()).toEqual([1, 2, 3, 4]);
+  test.each(["pointerup", "pointercancel"])("keeps its rows while it is brushed, and draws the brushed ones once the press ends, by %s", async (end) => {
+    const chart = await drawn(FILTERED);
+    chart.press();
+    await chart.drag(80, 120);
+    await chart.receive(own(2));
+    await chart.drag(80, 240);
+    await chart.receive(own(2, 3));
+    expect(chart.points()).toEqual([0, 1, 2, 3, 4, 5]);
 
+    await chart.release(end);
+    expect(chart.points()).toEqual([2, 3]);
+  });
+
+  test("keeps them while a press takes that brush off and makes another", async () => {
+    const chart = await brushed();
+    chart.press();
+    await chart.drag(80, 80);
+    await chart.receive(own());
+    expect(chart.points()).toEqual([1, 2, 3]);
+    await chart.drag(80, 160);
+    await chart.receive(own(2));
+    expect(chart.points()).toEqual([1, 2, 3]);
+
+    await chart.release();
+    expect(chart.points()).toEqual([2]);
+  });
+
+  test("draws every row again once the press that takes its brush off ends", async () => {
+    const chart = await brushed();
+    chart.press();
+    await chart.drag(80, 80);
+    await chart.receive(own());
+    expect(chart.points()).toEqual([1, 2, 3]);
+
+    await chart.release();
+    expect(chart.points()).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  test("guard: draws every row again at once when a double click, over by then, takes its brush off", async () => {
+    const chart = await brushed();
+    await chart.drag(80, 80);
+    await chart.receive(own());
+    expect(chart.points()).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  test("guard: draws at once what another chart or a draw selects while it is brushed", async () => {
+    const chart = await drawn(FILTERED);
+    chart.press();
+    await chart.drag(80, 200);
     await chart.receive({ input: pooled([3, 5], "other") });
     expect(chart.points()).toEqual([3, 5]);
     await chart.receive({ input: pooled([4]) });
     expect(chart.points()).toEqual([4]);
   });
 
-  test("guard: draws every row again once its brush is gone", async () => {
-    const chart = await brushed();
-    await chart.drag(80, 80);
-    await chart.receive({ input: pooled([], "chart") });
-    expect(chart.points()).toEqual([0, 1, 2, 3, 4, 5]);
-  });
-
-  test.each(["pointerup", "pointercancel"])("does so when the press that takes its brush off ends, by %s", async (end) => {
-    const chart = await brushed();
+  test("guard: draws the row picked in it at once, before the press ends", async () => {
+    const chart = await drawn({ ...FILTERED, params: [{ name: "pick", select: { type: "point", fields: ["k"], on: "pointerdown" } }] });
+    chart.news();
     chart.press();
-    await chart.drag(80, 80);
-    await chart.receive({ input: pooled([], "chart") });
-    expect(chart.points()).toEqual([1, 2, 3, 4]);
-
-    await chart.release(end);
-    expect(chart.points()).toEqual([0, 1, 2, 3, 4, 5]);
-  });
-
-  test("keeps them when that press goes on to another brush", async () => {
-    const chart = await brushed();
-    chart.press();
-    await chart.drag(80, 80);
-    await chart.receive({ input: pooled([], "chart") });
-    await chart.drag(80, 240);
-    await chart.receive({ input: pooled([2, 3], "chart") });
-    await chart.release();
-    expect(chart.points()).toEqual([1, 2, 3, 4]);
-  });
-
-  test("goes back to them, not to its own brush's, when a view linked to it directly lets its selection go", async () => {
-    const chart = await brushed();
-    const pick = { details: { pick: { type: VisInteractionType.POINT, data: [5], priority: 1 } }, priority: 1 };
-    await chart.receive({ interactions: [pick] });
-    expect(chart.points()).toEqual([5]);
-
-    await chart.receive({ interactions: [] });
-    expect(chart.points()).toEqual([1, 2, 3, 4]);
+    await chart.pick("c");
+    expect(chart.news()).toEqual([{ pick: expect.objectContaining({ data: [{ k: "c" }], priority: 1 }) }]);
+    await chart.receive(own(2));
+    expect(chart.points()).toEqual([2]);
   });
 });
 
-test("guard: behind a Data Pool, a chart that draws every row marks the rows of its own brush", async () => {
+test("guard: behind a Data Pool, a chart that draws every row marks the rows of its brush as it is made", async () => {
   const chart = await drawn(NUMBERS);
+  chart.press();
   await chart.drag(80, 200);
   await chart.receive({ input: pooled([2], "chart") });
   expect(chart.points()).toEqual([0, 1, 2, 3, 4, 5]);

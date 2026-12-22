@@ -59,7 +59,7 @@ const READINGS = [
 ];
 
 /** Two tables of units, each in an order of its own. */
-const NORTH = [{ reading: 'n-103', unit_id: 103 }, { reading: 'n-101', unit_id: 101 }];
+const NORTH = [{ reading: 'n-103', unit_id: 103 }, { reading: 'n-101', unit_id: 101 }, { reading: 'n-104', unit_id: 104 }];
 const SOUTH = [{ reading: 's-101', unit_id: 101 }, { reading: 's-102', unit_id: 102 }, { reading: 's-103', unit_id: 103 }];
 
 /** The selection of the view *nodeId*, as the flow hands it to a view linked to it. */
@@ -217,6 +217,16 @@ describe('Simple View lights the rows a linked view picks', () => {
     expect(litIn(view.container)).toEqual([]);
     await open('north');
     expect(litIn(view.container)).toEqual(['n-101']);
+  });
+
+  test("guard: a map's pick by row lights the same row in the tab of a table made from the picked one", async () => {
+    const shaded = SOUTH.map((row, shade) => ({ ...row, shade }));
+    const { view, receive, open } = await openView({ dataType: 'dict', data: { south: frame(SOUTH), shaded: frame(shaded) } });
+
+    await receive([onMap('south', 1)]);
+    expect(litIn(view.container)).toEqual(['s-102']);
+    await open('shaded');
+    expect(litIn(view.container)).toEqual(['s-102']);
   });
 
   test("a map's pick by row lights the card of the table it was made on, and no card at its place in another tab", async () => {
