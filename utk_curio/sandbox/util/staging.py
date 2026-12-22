@@ -152,11 +152,11 @@ def stage_saved_output(saved, scratch_dir, *, name, slot="in", read_as=None, nam
 
     The parent parses no table here: a frame's kind is the data type the
     manifest records, and its decode metadata the ``.decode.json`` beside it,
-    which holds what a row's ``value_json`` holds. Raises ``KeyError`` for a
-    file that is not there, or that this cannot stage, so the caller falls
-    back as it does for a missing artifact, and ``reads.ReadRefused`` for
-    compressed JSON that holds more than the limit or cannot be
-    decompressed, in words.
+    which holds what a row's ``value_json`` holds but the name of a geo
+    table's coordinate system. Raises ``KeyError`` for a file that is not
+    there, or that this cannot stage, so the caller falls back as it does for
+    a missing artifact, and ``reads.ReadRefused`` for compressed JSON that
+    holds more than the limit or cannot be decompressed, in words.
     """
     scratch_dir = Path(scratch_dir)
     path = Path(saved["path"])

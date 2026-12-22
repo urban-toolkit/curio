@@ -415,9 +415,9 @@ def frame_crs_name(frame):
 
 def geojson_crs(crs):
     """*crs* as the GeoJSON ``crs`` of a table in it (:func:`crs_name`): a code
-    as its OGC urn, and a system no authority names by what it calls itself,
-    marked ``projected``, for which the page draws no map
-    (``utils/geoCrs.ts``). None when it has no name."""
+    as its OGC urn, and a system with no code by what it calls itself, marked
+    ``projected``, for which the page draws no map (``utils/geoCrs.ts``). None
+    when it has no name."""
     from utk_curio.sandbox.util.input_layers import system_code
 
     name = crs_name(crs)

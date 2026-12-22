@@ -1,11 +1,11 @@
 """What names a geo table's coordinate system, from the node that made it to the
 page, which draws the table on an Autark map by that name alone.
 
-The name is taken once, as the table is stored (``codec.crs_name``): its EPSG
-code, whatever text the node gave the system as, else its code of another
-authority, else, for a projected system no authority names, what the system
-calls itself. The Arrow route sends it in ``X-Curio-Crs``, and the JSON route
-and a JavaScript node's input as the FeatureCollection's ``crs``.
+The name is taken once, as the table is stored (``codec.crs_name``): the EPSG
+code PROJ finds for the system, else its code of another authority, else, for
+a projected system PROJ finds no code for, what the system calls itself. The
+Arrow route sends it in ``X-Curio-Crs``, and the JSON route and a JavaScript
+node's input as the FeatureCollection's ``crs``.
 """
 from __future__ import annotations
 
