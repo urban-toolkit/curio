@@ -8,7 +8,7 @@ draw a block of tiles (``reads/map_tiles.py``).
 - A source over 2048 cells on a side is drawn at a low zoom from smaller copies
   of it, its raster's own or ones made for it, and nothing of it is written to.
 - What cannot be drawn is refused in words that read after "input_0 cannot be
-  drawn: ".
+  drawn: ". Cells that cannot be read are never drawn as cells with no data.
 - A description of a source is taken as data, and names files of this machine's
   disk alone.
 
@@ -85,6 +85,44 @@ def _write(path, cells, *, crs="EPSG:3857", transform=None, colors=None, mask=No
 def _flat(*values, dtype="uint8", side=256):
     """Bands of *side* by *side* cells, each of one of *values*."""
     return np.stack([np.full((side, side), value, dtype) for value in values])
+
+
+def _as(form, path):
+    """The GeoTIFF at *path*, or, for the *form* ``jp2``, the same cells as a
+    JPEG 2000 file beside it, in tiles of 256 cells on a side."""
+    if form == "tif":
+        return path
+    import rasterio.shutil
+
+    made = path.with_suffix(".jp2")
+    lossless = {"QUALITY": 100, "REVERSIBLE": "YES"}
+    rasterio.shutil.copy(str(path), str(made), driver="JP2OpenJPEG", BLOCKXSIZE=256, BLOCKYSIZE=256, **lossless)
+    return made
+
+
+@pytest.fixture
+def gdals_own_threads(monkeypatch):
+    """Have GDAL decode the tiles of a JPEG 2000 file in threads of its own on
+    any machine, as it does on one of several CPUs. It tells rasterio of no error
+    it meets there."""
+    monkeypatch.setenv("GDAL_NUM_THREADS", "4")
+
+
+@pytest.fixture
+def gdal_remembers(tmp_path, monkeypatch):
+    """Have GDAL remember, for each VRT of this process, a file it could not
+    open: it then tells a VRT that reads the file later that it does not open,
+    with no error. Else it does so once a VRT that reads a VRT was read, or while
+    any is open, for a VRT that lies in memory where the first did."""
+    import rasterio
+    import rasterio.shutil
+
+    monkeypatch.setenv("VRT_SHARED_SOURCE", "NO")
+    held = tmp_path / "held.vrt"
+    rasterio.shutil.copy(str(_write(tmp_path / "held.tif", _flat(7))), str(held), driver="VRT")
+    with rasterio.open(held) as dataset:
+        dataset.read()
+        yield
 
 
 def _read(kind, values, options, work):
@@ -449,6 +487,22 @@ def test_two_blocks_give_one_value_one_color(tmp_path):
     assert [int(right[column, 0]) for column in (24, 576)] == [128, 255]
 
 
+def test_three_bands_alike_are_drawn_as_one_of_them_alone(tmp_path):
+    """The cells of a block are resampled together, however many bands they
+    have. GDAL would read a block of three in parts, each resampled by itself."""
+    cells = np.random.default_rng(1).integers(1000, 9000, (1, 700, 700), "uint16")
+    one, three = (
+        Drawn.of(_write(tmp_path / f"{bands}.tif", cells.repeat(bands, axis=0), transform=_placed(cell=0.7)), tmp_path)
+        for bands in (1, 3)
+    )
+    assert (one.source["bands"], three.source["bands"]) == ([1], [1, 2, 3])
+
+    pixels = [shown.block(ZOOM, *CORNER, 4, 4)[:490, :490].astype(int) for shown in (one, three)]
+
+    assert (pixels[0][..., 3] == 255).all()
+    assert np.abs(pixels[0] - pixels[1]).max() <= 8
+
+
 def test_the_colors_of_a_large_raster_run_between_the_values_of_its_coarsest_level(tmp_path, monkeypatch):
     """One of its cells alone is far brighter, and the level's cell it is in
     is a little: a raster read whole has it as its highest value."""
@@ -689,6 +743,55 @@ def test_cells_that_cannot_be_read_are_refused_in_words_and_gdals_go_to_the_log(
     assert _refusal(lambda: shown.pixels(ZOOM, 256, 256)) == (422, "unreadable", (
         "some of the cells of its file cannot be read; the file may be damaged or cut short"))
     assert "[read] cells of map tiles that could not be read" in capfd.readouterr().err
+
+
+def test_a_tile_that_does_not_decode_is_refused_each_time_it_is_asked_for(tmp_path, gdals_own_threads, gdal_remembers):
+    """GDAL has it as whatever was in memory from then on, and gives that to
+    whoever reads the file while it keeps it open."""
+    cells = np.random.default_rng(1).integers(0, 255, (1, 256, 512), "uint8")
+    path = _as("jp2", _write(tmp_path / "cut.tif", cells))
+    os.truncate(path, path.stat().st_size * 3 // 4)
+    shown = Drawn.of(path, tmp_path)
+
+    for _time in range(3):
+        assert _refusal(lambda: shown.pixels(ZOOM, 512, 256)) == (422, "unreadable", (
+            "some of the cells of its file cannot be read; the file may be damaged or cut short"))
+
+
+@pytest.mark.parametrize("small_side", [2048, 512], ids=["its-colors", "its-levels"])
+@pytest.mark.parametrize("form", ["tif", "jp2"])
+def test_a_raster_cut_short_is_refused_as_its_colors_or_its_levels_are_read(
+    tmp_path, monkeypatch, gdals_own_threads, form, small_side,
+):
+    """Its first half reads."""
+    from utk_curio.sandbox.util import map_tile_source
+
+    monkeypatch.setattr(map_tile_source, "SMALL_SIDE", small_side)
+    cells = np.random.default_rng(1).integers(1000, 9000, (1, 1200, 1200), "uint16")
+    path = _as(form, _write(tmp_path / "cut.tif", cells, compress="deflate"))
+    os.truncate(path, path.stat().st_size // 2)
+
+    assert _refusal(lambda: Drawn.of(path, tmp_path)) == (422, "unreadable", (
+        "some of the cells of its file cannot be read; the file may be damaged or cut short"))
+
+
+def test_the_range_of_a_file_gdal_could_not_open_before_is_read_once_it_opens(tmp_path, gdal_remembers):
+    """The file is one a VRT reads, so GDAL opens it for that VRT, which the
+    read's own names."""
+    import rasterio.shutil
+
+    cells = _flat(1000, dtype="float32")
+    cells[:, :, 128:] = 3000
+    path, vrt = _write(tmp_path / "cells.tif", cells), tmp_path / "over.vrt"
+    rasterio.shutil.copy(str(path), str(vrt), driver="VRT")
+    whole = path.read_bytes()
+    path.write_bytes(bytes(len(whole)))
+    assert _refusal(lambda: _opened(vrt, tmp_path)) == (422, "unreadable", (
+        "some of the cells of its file cannot be read; the file may be damaged or cut short"))
+
+    path.write_bytes(whole)
+
+    assert _opened(vrt, tmp_path)["source"]["range"] == [1000, 3000]
 
 
 @pytest.mark.parametrize("tags, credit", [

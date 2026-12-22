@@ -7,6 +7,8 @@ that makes them fails, and when their folders are full (``app/map_tiles.py``).
   that timed out twice, one whose read died, and levels that could not be made
   are not for ten minutes. A full disk, or levels that went as they were read,
   says nothing of a raster.
+- A file that did not open, for a tile, for levels or for a node's code, is read
+  once it opens. Its cells are never taken for cells with no data.
 - No visitor and no busy address keeps another's map waiting, nor map tiles
   another read, by the fields and headers the backend tells who asks with. No
   request waits long for a place.
@@ -20,6 +22,7 @@ fails each on its own.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -37,13 +40,22 @@ from .test_map_tile_routes import (  # noqa: F401 - here, in_children and sandbo
     YELLOW,
     _a_collection,
     _large,
+    _layer,
     _near,
     _refused,
     here,
     in_children,
     sandbox,
 )
-from .test_map_tiles import CORNER, ZOOM, _flat, _write
+from .test_map_tiles import (  # noqa: F401 - the last two are fixtures
+    CORNER,
+    ZOOM,
+    _as,
+    _flat,
+    _write,
+    gdal_remembers,
+    gdals_own_threads,
+)
 
 PREPARING = _refused(503, "preparing", "it is being prepared for the map")
 TOO_BUSY = _refused(503, "too-busy", "too many map tiles are being read now")
@@ -82,6 +94,29 @@ def _dies(reason):
         raise reads.ReadStopped("This read stopped.", reason)
 
     return read
+
+
+@contextlib.contextmanager
+def _unreadable(path):
+    """While the raster at *path* cannot be opened, though by its size and its
+    time it is the file it was, and is again after."""
+    whole, seen = path.read_bytes(), path.stat()
+    try:
+        path.write_bytes(bytes(len(whole)))
+        os.utime(path, ns=(seen.st_atime_ns, seen.st_mtime_ns))
+        yield
+    finally:
+        path.write_bytes(whole)
+        os.utime(path, ns=(seen.st_atime_ns, seen.st_mtime_ns))
+
+
+def _in_a_nodes_code(sandbox, path):
+    """The first band of the raster at *path* as a node's code reads it, by a
+    VRT of its own: in this process, as with isolation off."""
+    import rasterio
+
+    with rasterio.open(_layer(sandbox.folder / "a-nodes.vrt", path)) as nodes:
+        return nodes.read(1)
 
 
 # -- one read for all who ask ------------------------------------------------------
@@ -138,6 +173,18 @@ def test_a_block_that_cannot_be_read_is_not_read_again(sandbox, monkeypatch):
     assert sandbox.reads.kinds() == ["map_tiles.open", "map_tiles.block"]
 
 
+def test_a_block_of_a_jpeg_2000_cut_short_is_refused_and_not_see_through(gdals_own_threads, sandbox):
+    """What is see-through has no data."""
+    cells = np.random.default_rng(1).integers(0, 255, (3, 1200, 1200), "uint8")
+    path = _as("jp2", _write(sandbox.folder / "cut.tif", cells))
+    output = sandbox.stored(path)
+    os.truncate(path, path.stat().st_size // 2)
+    key = sandbox.ready(output)["key"]
+
+    assert sandbox.tile(key, ZOOM, *CORNER) == _refused(422, "failed", (
+        "some of the cells of its file cannot be read; the file may be damaged or cut short"))
+
+
 def test_a_collections_block_that_cannot_be_read_is_read_again_after_ten_minutes(here, monkeypatch):
     """Its files may lie in a bucket, where one may read later: this one does,
     by its size and its time the file it was."""
@@ -160,6 +207,65 @@ def test_a_collections_block_that_cannot_be_read_is_read_again_after_ten_minutes
 
     _later(monkeypatch, 601)
     assert _near(here.color(key), RED)
+
+
+def test_a_collections_block_is_drawn_though_gdal_remembers_its_file(here, gdal_remembers, monkeypatch):
+    """As one that could not be opened."""
+    test_a_collections_block_that_cannot_be_read_is_read_again_after_ten_minutes(here, monkeypatch)
+
+
+def test_a_file_a_nodes_code_could_not_open_is_drawn_once_it_opens(here, gdal_remembers, monkeypatch):
+    from rasterio.errors import RasterioIOError
+
+    table, files, where = _a_collection(here, monkeypatch)
+    key = here.ready(here.stored(table), **where)["key"]
+    with _unreadable(files[0]), pytest.raises(RasterioIOError):
+        _in_a_nodes_code(here, files[0])
+
+    assert _near(here.color(key), RED)
+
+
+def test_a_file_that_could_not_be_drawn_reads_in_a_nodes_code_once_it_opens(here, gdal_remembers, monkeypatch):
+    """Which would find no data in it, and no error, while GDAL remembers."""
+    table, files, where = _a_collection(here, monkeypatch)
+    key = here.ready(here.stored(table), **where)["key"]
+    with _unreadable(files[0]):
+        assert here.tile(key, ZOOM, *CORNER)[0] == 422
+
+    assert _in_a_nodes_code(here, files[0]).max() == RED[0]
+
+
+def test_a_block_there_is_no_room_to_draw_is_not_held_against_its_raster(here, monkeypatch):
+    """A read copies a block's cells to a file of its own. A disk that is full
+    is no fault of theirs, nor is one that was as GDAL wrote and is not as
+    Curio looks: GDAL's error says no more than that it could not write."""
+    import errno
+
+    import rasterio.shutil
+    from rasterio.errors import RasterioIOError
+
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util import codec
+
+    key = here.ready(here.stored(_write(here.folder / "roofs.tif", _flat(*RED))))["key"]
+    copy, failed = rasterio.shutil.copy, []
+
+    def full(*_args, **_options):
+        raise codec.TableNotWritten(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    def full_for_a_moment(*args, **options):
+        if not failed:
+            failed.append(args)
+            raise RasterioIOError("TIFFAppendToStrip:Write error at scanline 0")
+        return copy(*args, **options)
+
+    with monkeypatch.context() as disk:
+        disk.setattr(geo_open, "copy_raster", full)
+        assert here.tile(key, ZOOM, *CORNER) == _refused(
+            503, "unavailable", "the sandbox cannot read it now; try again in a moment")
+    monkeypatch.setattr(rasterio.shutil, "copy", full_for_a_moment)
+
+    assert _near(here.color(key), RED) and failed
 
 
 def test_a_block_that_timed_out_twice_is_left_alone_for_ten_minutes(in_children, monkeypatch):
@@ -273,6 +379,18 @@ def test_levels_whose_read_died_are_not_tried_again_for_ten_minutes(here, monkey
 
     _later(monkeypatch, 601)
     assert _near(here.color(here.ready(output)["key"]), RED)
+
+
+def test_levels_are_made_though_gdal_remembers_their_file(here, gdal_remembers):
+    """As one a node's code could not open. They are made at the first try,
+    since the next is ten minutes later."""
+    from rasterio.errors import RasterioIOError
+
+    path = _large(here.folder / "city.tif", *RED)
+    with _unreadable(path), pytest.raises(RasterioIOError):
+        _in_a_nodes_code(here, path)
+
+    assert _near(here.color(here.ready(here.stored(path))["key"], ZOOM - 3), RED)
 
 
 def test_levels_there_is_no_room_to_write_are_tried_again_in_a_minute(here, monkeypatch):
@@ -575,6 +693,10 @@ def test_levels_that_go_as_a_tile_is_read_from_them_are_made_again(here, monkeyp
 
     assert here.tile(key, *tile) == PREPARING and here.places.wait_for_builds(LONG)
     assert _near(here.color(key, ZOOM - 3), RED)
+
+
+def test_levels_made_again_are_drawn_though_gdal_remembers_they_went(here, gdal_remembers, monkeypatch, capfd):
+    test_levels_that_go_as_a_tile_is_read_from_them_are_made_again(here, monkeypatch, capfd)
 
 
 def test_levels_larger_than_all_that_may_be_kept_are_refused_with_the_flag(here, monkeypatch):

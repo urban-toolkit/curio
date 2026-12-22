@@ -7,7 +7,8 @@
 - Of two files that overlap the later is seen, but where it has no data, and a
   gap between files is see-through.
 - Files that are not on this machine, that differ, or that have no place beside
-  the others are refused in words that say which.
+  the others are refused in words that say which. One whose cells cannot be read
+  is never left out as if it had no data.
 
 The reads run in this process, as with isolation off, on small rasters the
 tests write. What this change adds is imported by each test, so a checkout
@@ -20,9 +21,23 @@ import os
 import tempfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from .test_map_tiles import CORNER, ZOOM, Drawn, _apart, _flat, _placed, _read, _read_from, _refusal, _write
+from .test_map_tiles import (  # noqa: F401 - gdals_own_threads is a fixture
+    CORNER,
+    ZOOM,
+    Drawn,
+    _apart,
+    _as,
+    _flat,
+    _placed,
+    _read,
+    _read_from,
+    _refusal,
+    _write,
+    gdals_own_threads,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -319,6 +334,22 @@ def test_cells_that_cannot_be_read_are_refused_by_the_name_of_their_file(tmp_pat
 
     assert _refusal(lambda: shown.pixels(ZOOM, 256, 128)) == (422, "unreadable", (
         "some of the cells of green.tif cannot be read; the file may be damaged or cut short"))
+
+
+def test_a_file_cut_short_beside_one_that_reads_is_refused_and_not_left_out(tmp_path, gdals_own_threads):
+    noise = np.random.default_rng(1).integers(1, 255, (1, 512, 512), "uint8")
+    files = [
+        _as("jp2", _write(tmp_path / f"{name}.tif", noise, transform=_placed((at, 0))))
+        for name, at in (("whole", 0), ("cut", 512))
+    ]
+    table, index, entry = _collection(tmp_path, files)
+    os.truncate(files[1], files[1].stat().st_size // 2)
+    shown = Drawn(_opened_files(table, {"scenes": (index, entry)}, tmp_path), tmp_path)
+
+    assert _refusal(lambda: shown.pixels(ZOOM, 1024, 512)) == (422, "unreadable", (
+        "some of the cells of one of its files cannot be read; the file may be damaged or cut short"))
+    # What lies in another block than its cells is drawn.
+    assert (shown.pixels(ZOOM + 1, 256, 256)[..., 3] == 255).all()
 
 
 @pytest.mark.parametrize("what", ["changed", "gone"])
