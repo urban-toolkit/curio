@@ -968,8 +968,8 @@ KINDS_OF_DATES = [pytest.param("times"), pytest.param("America/New_York", id="ti
 @pytest.mark.parametrize("op", ["set", "add_column", "add"])
 class TestEveryEditReadsATimeAlike:
     """``set``, ``add_column`` and ``add`` read what they write into a column of
-    dates the same way: a date is one however a person writes it, and the
-    column keeps its type."""
+    dates or durations the same way: a date is one however a person writes it,
+    and the column keeps its type."""
 
     def _written(self, op, column, value):
         """The column before and after the edit, and the place it wrote at."""
@@ -1018,6 +1018,19 @@ class TestEveryEditReadsATimeAlike:
         before, after, place = self._written(op, _dates("America/New_York", TIMES[0], None, TIMES[1]), "1601-01-01")
         assert after.iloc[place] == "1601-01-01"
         assert after.iloc[0] == before.iloc[0]
+
+    @pytest.mark.parametrize("unit, value, held, said", [
+        pytest.param("s", 2.5, 2, ["Map Editor: 2.5 is written as 2 in a column of durations, which counts whole seconds."],
+                     id="a fraction of a second"),
+        pytest.param("ms", 2.5, 2, ["Map Editor: 2.5 is written as 2 in a column of durations, which counts whole milliseconds."],
+                     id="a fraction of a millisecond"),
+        pytest.param("s", 7.0, 7, [], id="whole seconds"),
+    ])
+    def test_a_fraction_of_a_durations_unit_is_cut_and_a_line_says_so(self, op, unit, value, held, said, capsys):
+        before, after, place = self._written(op, pd.to_timedelta(["1h", None, "90min"]).as_unit(unit), value)
+        assert after.dtype == before.dtype
+        assert after.iloc[place] == pd.Timedelta(held, unit=unit)
+        assert [line for line in capsys.readouterr().out.splitlines() if "durations" in line] == said
 
 
 class TestAnAddedRowIsLabelledAsTheTablesRowsAre:

@@ -872,7 +872,8 @@ whose code is its only state: one call of `curio_edit_features`
   every other feature, property and layer as it came. A date or a time an `add`, a
   `set` or an `add_column` writes into a table is read as its column holds it
   (`_time_cell`), so the column keeps its type; a text that reads as none is
-  written as it is. The row of an added feature gets a label of the kind the
+  written as it is, and a duration is cut to a whole count of its column's unit,
+  which the run prints. The row of an added feature gets a label of the kind the
   table's rows have (`_with_added_labels`), since a geo table whose labels mix
   kinds stops the node at its save: the feature's value for a level that has a
   name, which the page shows as a column, or, without one, the next whole number,

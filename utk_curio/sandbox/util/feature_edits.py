@@ -39,7 +39,7 @@ In a table, what an ``add``, a ``set`` or an ``add_column`` writes into a
 column of dates, times, periods or durations is read as that column holds it,
 from what the node shows of one: its text, a duration's count of the column's
 unit, and ``"NaT"`` for a missing one. A text that reads as none is written as
-it is.
+it is, and a fraction of a duration's unit is cut, which a line says.
 
 An ``add`` or a ``geometry`` that would give a feature an area autk-db refuses,
 and with it the whole layer, is skipped and reported, and the run goes on: a
@@ -661,6 +661,10 @@ def _names_a_year(text):
     return read[0] == read[1]
 
 
+#: The units a column counts its durations in, by numpy's names.
+_DURATION_UNITS = {"s": "seconds", "ms": "milliseconds", "us": "microseconds", "ns": "nanoseconds"}
+
+
 def _time_type(column):
     """The dtype of *column* when it holds dates, times, periods or durations:
     ``object`` for a column of dates, as a stored one reads back. None for any
@@ -689,8 +693,8 @@ def _time_cell(value, dtype, label):
     """*value*, as an edit gives it, as a column of the type *dtype* holds it
     (``_time_type``), in a one-cell column at *label*: a date, a time or a
     period read from its text, in the column's time zone and unit, and a
-    duration from its count of the column's unit. None for a value that is
-    none of these."""
+    duration from its count of the column's unit, a fraction of it cut with a
+    line that says so. None for a value that is none of these."""
     import datetime
 
     import numpy as np
@@ -703,7 +707,10 @@ def _time_cell(value, dtype, label):
         if dtype.kind == "m":
             if is_text or isinstance(value, bool):
                 return None
-            cell = np.timedelta64(int(value), np.datetime_data(getattr(dtype, "numpy_dtype", dtype))[0])
+            unit = np.datetime_data(getattr(dtype, "numpy_dtype", dtype))[0]
+            cell = np.timedelta64(int(value), unit)
+            if value % 1:
+                print(f"{_NAME}: {value} is written as {int(value)} in a column of durations, which counts whole {_DURATION_UNITS[unit]}.")
         elif not is_text or not _names_a_year(value):
             return None
         elif isinstance(dtype, pd.PeriodDtype):
