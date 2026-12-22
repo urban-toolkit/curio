@@ -886,10 +886,11 @@ class TestAnAddedRowKeepsTheTablesDates:
         assert table["inspected"].dtype == frame["inspected"].dtype
         assert table["inspected"].tolist() == [*frame["inspected"], pd.Timestamp(TIMES[0])]
 
-    @pytest.mark.parametrize("text", ["not yet", "10:30", "today", "now"])
+    @pytest.mark.parametrize("text", ["not yet", "10:30", "today", "now", "May 3", "10:" + "1" * 30])
     def test_a_text_that_names_no_day_joins_as_it_was_written(self, text):
         """pandas reads ``10:30``, ``today`` and ``now`` by the day of the run,
-        so each run would hand on another date."""
+        so each run would hand on another date, and ``May 3`` in the year 1.
+        The last is a number too long to read as a time."""
         frame = self._inspected(pd.to_datetime(TIMES))
         table = self._added(frame, {"inspected": text})
         assert table["inspected"].tolist() == [*frame["inspected"], text]
@@ -943,13 +944,80 @@ class TestAValueWrittenIntoDatesKeepsTheTablesDates:
         assert type(written) is type(held)
         assert pd.isna(missing)
 
-    @pytest.mark.parametrize("text", ["10:30", "today", "now"])
+    @pytest.mark.parametrize("text", ["10:30", "today", "now", "May 3"])
     def test_a_text_that_names_no_day_is_set_as_it_was_written(self, text):
-        """pandas reads each by the day of the run, so each run would hand on
-        another date."""
+        """pandas reads the first three by the day of the run, so each run would
+        hand on another date, and ``May 3`` in the year 1."""
         frame, table = self._written(pd.to_datetime([TIMES[0], None, TIMES[1]]), {"op": "set", "ids": [3], "value": text})
         assert table["inspected"].tolist()[2] == text
         assert table["inspected"].tolist()[0] == frame["inspected"].iloc[0]
+
+
+def _dates(kind, *texts):
+    """*texts*, None for a missing one, as a column of times, of times in the
+    zone *kind* names or of months."""
+    times = pd.to_datetime(list(texts))
+    if kind == "months":
+        return times.to_period("M")
+    return times if kind == "times" else times.tz_localize(kind)
+
+
+KINDS_OF_DATES = [pytest.param("times"), pytest.param("America/New_York", id="times in a zone"), pytest.param("months")]
+
+
+@pytest.mark.parametrize("op", ["set", "add_column", "add"])
+class TestEveryEditReadsATimeAlike:
+    """``set``, ``add_column`` and ``add`` read what they write into a column of
+    dates the same way: a date is one however a person writes it, and the
+    column keeps its type."""
+
+    def _written(self, op, column, value):
+        """The column before and after the edit, and the place it wrote at."""
+        frame = gpd.GeoDataFrame(
+            {"segment_id": [1, 2, 3], "inspected": column}, geometry=[Point(0, 0), Point(1, 1), Point(2, 2)], crs=4326,
+        )
+        edit, place = {
+            "set": ({"ids": [3], "column": "inspected", "value": value}, 2),
+            "add_column": ({"column": "inspected", "value": value}, 1),
+            "add": ({"id": 4, "geometry": {"type": "Point", "coordinates": [3, 3]}, "values": {"inspected": value}}, 3),
+        }[op]
+        table = _edit(frame, [{"op": op, **edit}], key="segment_id")
+        return frame["inspected"], table["inspected"], place
+
+    @pytest.mark.parametrize("kind", KINDS_OF_DATES)
+    @pytest.mark.parametrize("text, held", [
+        pytest.param("5/3/24", "2024-05-03", id="a day"),
+        pytest.param("05/03/24", "2024-05-03", id="a day with its zeros"),
+        pytest.param("3 May 24", "2024-05-03", id="a month by its name"),
+        pytest.param("5/3/24 10:30", "2024-05-03T10:30:00", id="a day and a time"),
+    ])
+    def test_a_year_of_two_digits_is_a_year(self, op, text, held, kind):
+        before, after, place = self._written(op, _dates(kind, TIMES[0], None, TIMES[1]), text)
+        assert after.dtype == before.dtype
+        assert after.iloc[place] == _dates(kind, held)[0]
+
+    @pytest.mark.parametrize("kind", KINDS_OF_DATES)
+    def test_nan_is_a_missing_value(self, op, kind):
+        before, after, place = self._written(op, _dates(kind, TIMES[0], None, TIMES[1]), "nan")
+        assert after.dtype == before.dtype
+        assert pd.isna(after.iloc[place])
+
+    @pytest.mark.parametrize("zone, day", [
+        pytest.param("UTC", "1601-01-01", id="1601 in UTC"),
+        pytest.param("America/New_York", "2100-07-15", id="2100 in New York"),
+    ])
+    def test_a_day_long_past_or_far_ahead_is_the_day_written(self, op, zone, day):
+        before, after, place = self._written(op, _dates(zone, TIMES[0], None, TIMES[1]), day)
+        assert after.dtype == before.dtype
+        # As a clock there shows it: from 2100 on, a summer time pandas places alone joins a column an hour off.
+        assert after.dt.tz_localize(None).iloc[place] == pd.Timestamp(day)
+
+    def test_a_day_pandas_would_move_is_written_as_it_is(self, op):
+        """pandas places a time before 1678 hours off in New York's time: it
+        would store the evening of the day before."""
+        before, after, place = self._written(op, _dates("America/New_York", TIMES[0], None, TIMES[1]), "1601-01-01")
+        assert after.iloc[place] == "1601-01-01"
+        assert after.iloc[0] == before.iloc[0]
 
 
 class TestAnAddedRowIsLabelledAsTheTablesRowsAre:

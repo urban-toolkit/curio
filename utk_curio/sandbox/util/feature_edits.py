@@ -644,6 +644,22 @@ def _frame_problem(value, frame):
 _NAMES_A_YEAR = re.compile(r"^\d{4}|(?<![\d.:+])[12]\d{3}")
 
 
+def _names_a_year(text):
+    """Whether *text* names a year, one of two digits (``5/3/24``) included:
+    read on days of two years, it gives one year."""
+    import datetime
+
+    from dateutil import parser
+
+    if _NAMES_A_YEAR.search(text):
+        return True
+    try:
+        read = [parser.parse(text, default=datetime.datetime(year, 1, 1)).year for year in (2000, 2004)]
+    except (ValueError, ArithmeticError):
+        return False  # no date, or a number too long for dateutil
+    return read[0] == read[1]
+
+
 def _time_type(column):
     """The dtype of *column* when it holds dates, times, periods or durations:
     ``object`` for a column of dates, as a stored one reads back. None for any
@@ -679,7 +695,7 @@ def _time_cell(value, dtype, label):
     import numpy as np
     import pandas as pd
 
-    if value is None or value == "" or value == "NaT":
+    if value is None or value == "" or (isinstance(value, str) and value.lower() in ("nat", "nan")):
         return pd.Series([None], index=[label], dtype=dtype)
     is_text = isinstance(value, str)
     try:
@@ -687,7 +703,7 @@ def _time_cell(value, dtype, label):
             if is_text or isinstance(value, bool):
                 return None
             cell = np.timedelta64(int(value), np.datetime_data(getattr(dtype, "numpy_dtype", dtype))[0])
-        elif not is_text or not _NAMES_A_YEAR.search(value):
+        elif not is_text or not _names_a_year(value):
             return None
         elif isinstance(dtype, pd.PeriodDtype):
             cell = pd.Period(value, freq=dtype.freq)
@@ -700,7 +716,11 @@ def _time_cell(value, dtype, label):
                 cell = cell.tz_localize(None)
             elif cell.tzinfo is None:
                 # Of a wall time the clocks go back over, the first; for one they skip, the first after it.
-                cell = cell.tz_localize(zone, ambiguous=True, nonexistent="shift_forward")
+                # Placed by a column: from 2100 on, a summer time pandas places alone joins one an hour off.
+                placed = pd.Series([cell], index=[label]).dt.tz_localize(zone, ambiguous=True, nonexistent="shift_forward")
+                if cell.year < 1678 and placed.dt.tz_localize(None).iloc[0] != cell:
+                    return None  # pandas moves a time this old in most zones
+                return placed.astype(dtype)
         return pd.Series([cell], index=[label]).astype(dtype)
     except (TypeError, ValueError, OverflowError):
         return None
