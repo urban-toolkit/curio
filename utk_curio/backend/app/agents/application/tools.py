@@ -51,6 +51,7 @@ from utk_curio.backend.app.agents.domain import (
     contracts,
     data_pool_settings,
     kept_text,
+    networks,
     node_settings,
     plan_topology,
     widget_grammar,
@@ -938,6 +939,22 @@ REGISTRY: dict[str, ToolContract] = {
             "checks": _node_checks(say("checks")),
             "part": {"type": "integer", "description": say("part")},
         }, "checks"),
+    ),
+    # Where the lines a map draws do not join, found by the sandbox on the Map
+    # Editor's stored input with the edits its code holds (networks).
+    "network.check": ToolContract(
+        id="network.check",
+        contract_version="1",
+        effect="read",
+        label="Check a network of lines",
+        parameter_schema=lambda say: _object({
+            "nodeId": _node_id(say),
+            "layer": _text(say("layer")),
+            "key": _text(say("key")),
+            "tolerance": {"type": "number", "description": say("tolerance")},
+            "kind": {"type": "string", "enum": list(networks.KINDS), "description": say("kind")},
+            "from": {"type": "integer", "description": say("from")},
+        }),
     ),
 }
 

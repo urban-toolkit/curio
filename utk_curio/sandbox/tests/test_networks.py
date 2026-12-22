@@ -436,8 +436,8 @@ def test_an_answer_stops_before_it_is_cut(tmp_path):
 
 
 def test_the_layer_is_named_when_a_map_draws_several_of_lines(tmp_path):
-    """By its title or its table: a layer of points or areas is none, and with
-    one layer of lines none is named."""
+    """By its title, its table or any other name its document gives it: a layer
+    of points or areas is none, and with one layer of lines none is named."""
     import geopandas as gpd
     from shapely.geometry import Point
 
@@ -449,6 +449,9 @@ def test_the_layer_is_named_when_a_map_draws_several_of_lines(tmp_path):
     assert _refused(tmp_path, value, {"check": {}}, **how) == (400, "which-layer", {"layers": ["Old", "New"]})
     assert _checked(tmp_path, value, ask={"layer": "New"}, **how)["lines"] == 3
     assert _checked(tmp_path, value, ask={"layer": "input_0"}, **how)["lines"] == 4
+    twice = [*layers, {"table": "input_2", "title": "New again", "names": ["input_0:new"]}]
+    for name in ("New", "New again", "input_0:new"):
+        assert _checked(tmp_path, value, ask={"layer": name}, one_table=(False,), layers=twice)["lines"] == 3
     assert _refused(tmp_path, value, {"check": {"layer": "Trees"}}, **how) == (
         400, "no-layer", {"layer": "Trees", "layers": ["Old", "New"]})
     assert _checked(tmp_path, value, one_table=(False,), layers=layers[:2])["layer"] == "input_0"

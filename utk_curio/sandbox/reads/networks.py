@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import math
 from collections import Counter
+from typing import NamedTuple, Optional
 
 #: The largest network a check takes. A match takes a layer of any size.
 MOST_LINES = 10_000
@@ -85,6 +86,18 @@ class _Drawn:
         import geopandas as gpd
 
         return self.frame if self.frame is not None else gpd.GeoDataFrame.from_features(self.fc["features"])
+
+
+class _Shown(NamedTuple):
+    """A layer a map shows of its input: the *table* a tab reads it by, the
+    *title* its document gives it, the field it *selects* by, the *layer*
+    itself, and all the *names* a call may ask for it by."""
+
+    table: str
+    title: Optional[str]
+    selects: Optional[str]
+    layer: _Drawn
+    names: frozenset
 
 
 def _brought(value, one_table) -> list:
@@ -205,25 +218,28 @@ class MapLayers:
         brings no such table. The document names a table (``table``), in the
         map's ``workspace``, or holds a chip, which a run replaces with the
         layer's name, or with its input's, ``oneTable``, when that input is
-        one table (``code_references._resolved_text``)."""
+        one table (``code_references._resolved_text``). *ref* also holds the
+        layer's ``title``, the field it ``selects`` by and the other ``names``
+        a call may ask for it by."""
         name = ref["oneTable"] if self.one_table and ref.get("oneTable") else ref.get("table")
         return name, self._tables.get((ref.get("workspace"), name))
 
     def shown(self) -> list:
         """The layers of the map's document this input brings, each table once,
-        in its order: ``(table, title, selects, layer)``, *selects* the field
-        a layer selects by, from the first entry of a table that names one.
-        Every layer, when no map shows them."""
+        in its order (:class:`_Shown`), its title and the field it selects by
+        those of the first entry of the table that gives one. Every layer,
+        when no map shows them."""
         if self._documents is None:
-            return [(name, None, None, layer) for name, layer in self._own]
+            return [_Shown(name, None, None, layer, frozenset({name, layer.name})) for name, layer in self._own]
         found: dict = {}
         for ref in self._documents:
             table, layer = self.table_of(ref)
             if layer is None:
                 continue
-            before = found.get((ref.get("workspace"), table))
-            if before is None or (before[2] is None and ref.get("selects")):
-                found[ref.get("workspace"), table] = (table, ref.get("title"), ref.get("selects"), layer)
+            key = (ref.get("workspace"), table)
+            before = found.get(key) or _Shown(table, None, None, layer, frozenset({table, layer.name}))
+            found[key] = _Shown(table, before.title or ref.get("title"), before.selects or ref.get("selects"), layer,
+                                before.names | {ref.get("title"), *(ref.get("names") or [])})
         return list(found.values())
 
 
@@ -278,13 +294,13 @@ def _all_lines(layer) -> bool:
 
 
 def _asked_layer(shown, wanted):
-    """The layer of lines a check is of: the one *wanted* names, by its title,
-    its table or its own name, else the only one."""
-    lines = [one for one in shown if _all_lines(one[3])]
-    names = [title or table for table, title, _selects, _layer in lines]
+    """The layer of lines a check is of (:class:`_Shown`): the one *wanted*
+    names, else the only one."""
+    lines = [one for one in shown if _all_lines(one.layer)]
+    names = [one.title or one.table for one in lines]
     if wanted is not None:
         for one in lines:
-            if wanted in (one[1], one[0], one[3].name):
+            if wanted in one.names:
                 return one
         raise _refused(400, "no-layer", "the map draws no layer of lines of that name", layer=wanted, layers=names)
     if not lines:
@@ -407,7 +423,7 @@ def check(layers: MapLayers, ask) -> dict:
     if isinstance(first, bool) or not isinstance(first, int) or first < 1:
         raise _refused(400, "bad-read", "from is a whole number from 1")
 
-    name, _title, selects, layer = _asked_layer(layers.shown(), ask.get("layer"))
+    name, _title, selects, layer, _names = _asked_layer(layers.shown(), ask.get("layer"))
     table, crs = _placed(layer)
     shapes = np.asarray(table.geometry.to_numpy(), dtype=object)
     kept = _with_a_length(shapes)
@@ -494,11 +510,10 @@ def match(layers: MapLayers, ask, folder) -> dict:
     table a tab reads that layer by (``layer``)."""
     from utk_curio.sandbox.reads import matches
 
-    shown = [one for one in layers.shown() if one[3].fc is not None or one[3].frame is not None]
-    if not shown:
+    shown = next((one for one in layers.shown() if one.layer.fc is not None or one.layer.frame is not None), None)
+    if shown is None:
         raise _refused(404, "layer-not-here", "this input brings no such layer")
-    name, _title, _selects, layer = shown[0]
-    return {**matches.matched(layer.table(), ask, folder), "layer": name}
+    return {**matches.matched(shown.layer.table(), ask, folder), "layer": shown.table}
 
 
 def answered(value, options, folder) -> dict:
