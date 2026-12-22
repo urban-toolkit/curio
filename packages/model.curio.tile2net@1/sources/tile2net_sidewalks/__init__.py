@@ -155,6 +155,7 @@ def _assemble(result):
         "tile2net_commit": TOPOLOGY_COMMIT,
         "recipe": "Tile.map_features, Grid.save_ntw_polygons, PedNet.convert_whole_poly2line",
         "min_edge_length_m": MIN_EDGE_LENGTH_M,
+        "corners": "wherever a line ends on another",
     }
     recipe_json = json.dumps(recipe, sort_keys=True, allow_nan=False)
     provenance = pd.DataFrame([{

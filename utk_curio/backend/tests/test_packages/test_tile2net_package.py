@@ -243,6 +243,17 @@ def test_city_batches_preserve_seam_and_restore_local_outputs(t2n, seg, tmp_path
             assert restored["provenance"].equals(result["provenance"])
             assert isinstance(restored["coverage"], gpd.GeoDataFrame)
             assert restored["coverage"].tile_id.tolist() == result["coverage"].tile_id.tolist()
+        # A baseline prepared before a line got a corner wherever another ends
+        # on it is one of another run, and is still restored.
+        before = deepcopy(recipe)
+        del before["topology"]["corners"]
+        earlier = hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest()
+        assert earlier != row.run_id
+        (folder / "baseline.json").write_text(json.dumps({"run_id": earlier, "recipe": before}))
+        city_cache.write_receipt(folder)
+        restored = t2n.run_city_tile2net(source, weights, tmp_path.joinpath)
+        with restored["classes"], restored["confidence"]:
+            assert restored["provenance"]["run_id"].tolist() == [earlier]
         (folder / "tile2net-confidence.tif").write_bytes(b"wrong")
         with pytest.raises(ValueError, match="changed"):
             t2n.run_city_tile2net(source, weights, tmp_path.joinpath)
