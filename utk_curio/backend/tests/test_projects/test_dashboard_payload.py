@@ -51,8 +51,12 @@ def node(node_id, node_type, code=None, **fields):
     return saved
 
 
-def edge(source, target):
-    return {"id": f"{source}-{target}", "source": source, "target": target}
+def edge(source, target, circle=None):
+    """An edge, which ends on circle *circle* of its target when one is given."""
+    drawn = {"id": f"{source}-{target}", "source": source, "target": target}
+    if circle is not None:
+        drawn["targetHandle"] = "in" if circle == 0 else f"in_{circle}"
+    return drawn
 
 
 def spec_of(nodes, edges=()):
@@ -773,6 +777,233 @@ class TestARasterBehindAPinnedMap:
         assert cells and side, "rasterLoad.ts no longer declares its limits the way this test reads them"
         assert RASTER_MAX_CELLS == int(cells[1]) * int(cells[2])
         assert RASTER_MAX_SIDE == int(side[1])
+
+
+# ---------------------------------------------------------------------------
+# A raster the page's maps draw as map tiles
+# ---------------------------------------------------------------------------
+
+def tiles_map(name, *layers):
+    """A map that draws the input *name* as map tiles, under a layer of each of *layers*."""
+    return {
+        "basemap": {"source": {"urlTemplate": name, "attribution": "Cook County"}},
+        "layerRefs": [{"dataRef": layer} for layer in layers],
+    }
+
+
+def layer_map(*layers):
+    return {"layerRefs": [{"dataRef": layer} for layer in layers]}
+
+
+def python(node_id, **fields):
+    return node(node_id, "curio.builtin/python-computation", **fields)
+
+
+def card(node_id, *maps, pinned=True):
+    """An Autark node of *maps*, pinned to the dashboard."""
+    return node(node_id, "curio.builtin/autk-grammar", code=json.dumps({"map": list(maps)}), dashboardPinned=pinned)
+
+
+def page_of(nodes, edges, outputs=None, geotiff=GEOTIFF, **fields):
+    """The page of a dataflow whose nodes saved *outputs*, an envelope by node
+    id (``photo``'s raster when none is given), and each raster it asked
+    ``/raster`` for: the node's id and the raster's place."""
+    outputs = outputs or {"photo": RASTER_ENVELOPE}
+    asked = []
+
+    def fetch_raster(filename, part):
+        asked.append((filename, part))
+        return served(geotiff)
+
+    payload = build_dashboard_payload(
+        spec=spec_of(nodes, edges),
+        output_refs=[
+            OutputRef(node_id=node_id, filename=node_id, data_type=held["dataType"]) for node_id, held in outputs.items()
+        ],
+        fetch_envelope=lambda name: outputs[name],
+        fetch_raster=fetch_raster,
+        **fields,
+    )
+    return payload, asked
+
+
+class TestARasterDrawnAsMapTiles:
+    """A map draws a large raster as map tiles, which the page asks the backend
+    for as a person looks at them. Its GeoTIFF would be read whole and would
+    put the page over its limit, so it travels only for a node that loads it
+    (``map_tiled_places``)."""
+
+    @pytest.mark.parametrize("name", ["input_0", "[!! input_0 !!]"], ids=["name", "chip"])
+    def test_a_raster_only_map_tiles_draw_stays_out_of_the_page(self, name):
+        payload, asked = page_of(
+            [python("photo"), card("map", tiles_map(name))],
+            [edge("photo", "map")],
+            geotiff=b"\x00" * 3000,
+            limit_bytes=2048,
+        )
+        body = payload.to_dict()
+
+        assert asked == [] and body["rasters"] == []
+        assert payload.total_bytes < 2048
+        # The map asks for its tiles by the output's name, which travels as before.
+        assert body["outputs"] == {"photo": RASTER_ENVELOPE}
+        assert body["outputRefs"] == [{"node_id": "photo", "filename": "photo", "data_type": "raster"}]
+
+    def test_two_maps_of_a_card_that_draw_it_as_map_tiles_leave_it_out(self):
+        _, asked = page_of(
+            [python("photo"), card("map", tiles_map("input_0"), tiles_map("[!! input_0 !!]"))], [edge("photo", "map")],
+        )
+
+        assert asked == []
+
+    @pytest.mark.parametrize("cards", [
+        [card("map", tiles_map("input_0")), card("other", layer_map("input_0"))],
+        [card("map", tiles_map("input_0")), card("other", layer_map("[!! input_0 !!]"))],
+        [card("map", tiles_map("input_0"), layer_map("input_0"))],
+        [card("map", tiles_map("input_0", "input_0"))],
+    ], ids=["another-card", "another-card-by-its-chip", "another-map", "a-layer-of-the-map"])
+    def test_a_raster_a_card_also_draws_as_a_layer_travels(self, cards):
+        payload, asked = page_of([python("photo"), *cards], [edge("photo", held["id"]) for held in cards])
+
+        assert asked == [("photo", None)]
+        assert [(raster["filename"], raster["part"]) for raster in payload.to_dict()["rasters"]] == [("photo", None)]
+
+    @pytest.mark.parametrize("node_type", [
+        "curio.builtin/data-pool", "curio.builtin/vis-simple", "curio.builtin/vis-vega", "curio.builtin/python-computation",
+    ])
+    def test_a_raster_a_card_of_another_kind_reads_travels(self, node_type):
+        _, asked = page_of(
+            [python("photo"), card("map", tiles_map("input_0")), node("other", node_type, dashboardPinned=True)],
+            [edge("photo", "map"), edge("photo", "other")],
+        )
+
+        assert asked == [("photo", None)]
+
+    @pytest.mark.parametrize("photo, heights, document", [
+        (0, 1, tiles_map("input_0", "input_1")),
+        (0, 1, tiles_map("[!! input_0 !!]", "[!! input_1 !!]")),
+        (1, 0, tiles_map("input_1", "input_0")),
+        (1, 0, tiles_map("[!! input_1 !!]", "[!! input_0 !!]")),
+    ], ids=["photo-first", "photo-first-by-chips", "photo-second", "photo-second-by-chips"])
+    def test_of_two_inputs_only_the_one_drawn_as_a_layer_travels(self, photo, heights, document):
+        _, asked = page_of(
+            [python("photo"), python("heights"), card("map", document)],
+            [edge("photo", "map", photo), edge("heights", "map", heights)],
+            {"photo": RASTER_ENVELOPE, "heights": RASTER_ENVELOPE},
+        )
+
+        assert asked == [("heights", None)]
+
+    def test_a_raster_on_two_circles_of_a_card_travels_when_one_is_a_layer(self):
+        first, second = edge("photo", "map", 0), {**edge("photo", "map", 1), "id": "photo-map-again"}
+
+        _, asked = page_of([python("photo"), card("map", tiles_map("input_0", "input_1"))], [first, second])
+        assert asked == [("photo", None)]
+
+        _, asked = page_of([python("photo"), card("map", tiles_map("input_0"), tiles_map("input_1"))], [first, second])
+        assert asked == []
+
+    @pytest.mark.parametrize("way", [
+        [node("way", "curio.builtin/data-pool")],
+        [card("way", tiles_map("input_0"), pinned=False)],
+    ], ids=["a-data-pool", "a-map-of-its-tiles"])
+    def test_a_raster_that_comes_through_a_node_of_one_input_stays_out(self, way):
+        _, asked = page_of(
+            [python("photo"), *way, card("map", tiles_map("input_0"))], [edge("photo", "way"), edge("way", "map")],
+        )
+
+        assert asked == []
+
+    def test_a_raster_a_map_on_the_way_loads_travels(self):
+        # That map draws on the page too, unseen, and hands its input on once it drew.
+        _, asked = page_of(
+            [python("photo"), card("way", layer_map("input_0"), pinned=False), card("map", tiles_map("input_0"))],
+            [edge("photo", "way"), edge("way", "map")],
+        )
+
+        assert asked == [("photo", None)]
+
+    def test_the_rasters_a_data_pool_of_several_inputs_hands_on_travel(self):
+        # The card's document names what the pool gathered by its place there,
+        # which only the pool knows.
+        _, asked = page_of(
+            [python("photo"), python("heights"), node("pool", "curio.builtin/data-pool"), card("map", tiles_map("input_0"))],
+            [edge("photo", "pool", 0), edge("heights", "pool", 1), edge("pool", "map")],
+            {"photo": RASTER_ENVELOPE, "heights": RASTER_ENVELOPE},
+        )
+
+        assert asked == [("photo", None), ("heights", None)]
+
+    def test_an_interaction_edge_brings_a_card_no_raster(self):
+        link = {**edge("map", "chart"), "type": "Interaction", "sourceHandle": "in/out", "targetHandle": "in/out"}
+        payload, asked = page_of(
+            [python("photo"), python("rows"), card("map", tiles_map("input_0")),
+             node("chart", "curio.builtin/vis-vega", dashboardPinned=True)],
+            [edge("photo", "map"), edge("rows", "chart"), link],
+            {"photo": RASTER_ENVELOPE, "rows": envelope()},
+        )
+
+        assert asked == []
+        assert set(payload.outputs) == {"photo", "rows"}
+
+    @pytest.mark.parametrize("data_type", ["outputs", "list"], ids=["tuple", "list"])
+    def test_of_an_outputs_parts_only_those_drawn_as_a_layer_travel(self, data_type):
+        held = {"dataType": data_type, "data": [envelope(), RASTER_ENVELOPE, RASTER_ENVELOPE]}
+
+        _, asked = page_of(
+            [python("photo"), card("map", tiles_map("input_1", "input_2"))], [edge("photo", "map")], {"photo": held},
+        )
+
+        assert asked == [("photo", 2)]
+
+    @pytest.mark.parametrize("nodes, edges", [
+        ([python("rows"), card("map", tiles_map("input_0", "input_1"))], [edge("photo", "map", 0), edge("rows", "map", 1)]),
+        ([node("way", "curio.builtin/data-pool"), card("map", tiles_map("input_0"))],
+         [edge("photo", "way"), edge("way", "map")]),
+    ], ids=["beside-another-input", "through-a-data-pool"])
+    def test_a_tuple_that_is_not_the_cards_only_input_travels_whole(self, nodes, edges):
+        # Its parts then have other names than their places in it.
+        held = {"dataType": "outputs", "data": [RASTER_ENVELOPE, RASTER_ENVELOPE]}
+
+        _, asked = page_of([python("photo"), *nodes], edges, {"photo": held, "rows": envelope()})
+
+        assert asked == [("photo", 0), ("photo", 1)]
+
+    def test_a_dicts_rasters_travel(self):
+        # The second map reads the raster its first one tiles, by its key.
+        held = {"dataType": "dict", "data": {"photo": RASTER_ENVELOPE}}
+
+        _, asked = page_of(
+            [python("photo"), card("map", tiles_map("input_0"), layer_map("photo"))], [edge("photo", "map")], {"photo": held},
+        )
+
+        assert asked == [("photo", 0)]
+
+    @pytest.mark.parametrize("edges", [
+        [edge("photo", "map", 1)],
+        [edge("photo", "map", 0), edge("heights", "map", 2)],
+        [edge("photo", "map", 0), edge("heights", "map", 0)],
+    ], ids=["an-empty-first-circle", "an-empty-second-circle", "two-edges-on-a-circle"])
+    def test_a_raster_travels_when_its_input_is_not_certain(self, edges):
+        _, asked = page_of(
+            [python("photo"), python("heights"), card("map", tiles_map("input_0"), tiles_map("input_1"))], edges,
+        )
+
+        assert asked == [("photo", None)]
+
+    @pytest.mark.parametrize("layer", ["[!! layer !!]", "input_[!! place !!]"])
+    def test_a_raster_travels_when_a_widget_names_a_layer(self, layer):
+        # A viewer can set the widget to the raster's name.
+        _, asked = page_of([python("photo"), card("map", tiles_map("input_0", layer))], [edge("photo", "map")])
+
+        assert asked == [("photo", None)]
+
+    def test_a_raster_travels_when_the_cards_document_does_not_read(self):
+        broken = node("map", "curio.builtin/autk-grammar", code='{"map": ', dashboardPinned=True)
+
+        _, asked = page_of([python("photo"), broken], [edge("photo", "map")])
+
+        assert asked == [("photo", None)]
 
 
 class TestSizeLimit:

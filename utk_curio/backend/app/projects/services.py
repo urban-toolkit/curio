@@ -2276,12 +2276,13 @@ def build_standalone_dashboard(
     fetch_raster=None,
     registry=None,
 ) -> dict:
-    """Everything the page at ``/dashboard/<id>`` needs, with nothing left to fetch.
+    """Everything the page at ``/dashboard/<id>`` needs, with nothing left to
+    fetch but the map tiles its maps show.
 
     Built on the shared-project load rather than the owner's, because a
     dashboard is opened by whoever holds the link and the two must see the same
     thing. Raises :class:`DashboardTooLargeError` when the rows, and the
-    GeoTIFFs of the rasters an Autark map reads, would not fit in a page; the
+    GeoTIFFs of the rasters an Autark map loads, would not fit in a page; the
     caller turns that into a message naming the heavy tiles. Raises
     :class:`DashboardOutputUnreadableError` when a tile needs a saved output
     that could not be read, one the load found no file of included, or a
