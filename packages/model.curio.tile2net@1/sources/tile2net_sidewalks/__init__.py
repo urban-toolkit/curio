@@ -7,7 +7,7 @@ from hashlib import sha256
 from importlib.metadata import version
 
 from .city_discovery import screen_tiles
-from .segmentation import segment
+from .segmentation import GRID_CRS, segment
 from .topology import MIN_EDGE_LENGTH_M, TOPOLOGY_COMMIT, build_geometry
 
 __all__ = ["run_tile2net", "run_city_tile2net", "screen_tiles"]
@@ -67,10 +67,44 @@ def _shape_ids(frame, prefix):
     return ids
 
 
+def _with_corners(network):
+    """The network's lines, each with a corner wherever a line ends on it, at
+    that end's own point, and no line moved. Tile2Net ends a connection on a
+    sidewalk and gives the sidewalk no corner there, and a route goes from one
+    line to another only at a corner they share."""
+    import geopandas as gpd
+    import numpy as np
+    import shapely
+
+    if network.empty:
+        return network
+    lines = network.geometry.to_numpy()
+    ends = np.unique(shapely.get_coordinates([shapely.get_point(lines, 0), shapely.get_point(lines, -1)]), axis=0)
+    # Measured in the plane Tile2Net draws in, where an end on a line lies
+    # within a millimetre of it. In degrees a long line passes beside it.
+    drawn = network.geometry.to_crs(GRID_CRS).to_numpy()
+    points = gpd.GeoSeries(gpd.points_from_xy(*ends.T), crs=network.crs).to_crs(GRID_CRS).to_numpy()
+    line, end = shapely.STRtree(points).query(drawn, predicate="dwithin", distance=0.001)
+    along = shapely.line_locate_point(drawn[line], points[end])
+    order = np.lexsort((along, line))
+    line, end, along = line[order], ends[end[order]], along[order]
+    cornered = []
+    for index, on in enumerate(np.split(np.arange(len(line)), np.searchsorted(line, np.arange(1, len(lines))))):
+        corners = shapely.get_coordinates(lines[index])
+        on = on[~(end[on, None] == corners).all(axis=2).any(axis=1)]
+        sides = np.hypot(*np.diff(shapely.get_coordinates(drawn[index]), axis=0).T)
+        # Each in its place along the line, between the line's own two ends.
+        before = np.clip(np.searchsorted(np.cumsum(sides), along[on]) + 1, 1, len(sides))
+        cornered.append(shapely.linestrings(np.insert(corners, before, end[on], axis=0)))
+    return network.set_geometry(gpd.GeoSeries(cornered, index=network.index, crs=network.crs))
+
+
 def _with_ids(geometry):
     """The layers a person may fix in a Map Editor, each feature with an id of
     its own: the network one line a row, each with its ``segment_id``, and
-    each polygon with its ``sidewalk_id`` or ``crossing_id``."""
+    each polygon with its ``sidewalk_id`` or ``crossing_id``. The lines get
+    the corners of :func:`_with_corners` after their ids, so an id never
+    changes with what else ends on its line."""
     import pandas as pd
     from pyproj import Geod
 
@@ -84,6 +118,7 @@ def _with_ids(geometry):
         network = network.loc[network["length_m"] >= MIN_EDGE_LENGTH_M].reset_index(drop=True)
     network = network.copy()
     network.insert(0, "segment_id", _shape_ids(network, "seg-"))
+    network = _with_corners(network)
     sidewalks = geometry["sidewalk_polygons"].copy()
     sidewalks.insert(0, "sidewalk_id", _shape_ids(sidewalks, "sw-"))
     crossings = geometry["crossing_polygons"].copy()

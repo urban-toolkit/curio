@@ -64,6 +64,9 @@ It returns a dict, each part read by its key with a chip such as
 | `confidence` | A GeoTIFF of 255 times the probability of that class, 0 where the photo has none |
 | `provenance` | One row: `run_id` and `recipe`, the photo, the weights and every setting of the run as JSON text |
 
+In both networks, a line that ends on another shares a corner with it there, so
+a route can go from one to the other.
+
 Each id comes from its feature's shape, so a rerun gives each feature the id it
 had on the same photo with the same torch build and device, and a Map Editor's
 edits find their features again. On another build or device, a pixel near a
