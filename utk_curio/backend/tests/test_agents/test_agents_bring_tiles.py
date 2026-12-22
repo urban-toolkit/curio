@@ -239,8 +239,7 @@ def test_a_solve_hands_the_agent_the_words_of_a_call_other_code_would_put_right(
     said = _asked(client, token, project, "Solve this node")
 
     [asked] = builder.asked
-    words = tile_words.none_named(photo_of(source))
-    assert json.dumps(words).strip('"') in asked, asked[-2000:]
+    assert json.dumps(tile_words.NONE_SELECTED).strip('"') in asked, asked[-2000:]
     assert [heard["verdict"] for event, heard in said if event == "round_verdict"] == ["fail", "pass"]
     assert [body["tiles"] for body in sandbox.runs] == [
         asked_for(code, photo, tile_runs.digest_of(source), tiles),

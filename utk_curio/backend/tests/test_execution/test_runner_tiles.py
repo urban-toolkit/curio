@@ -136,7 +136,10 @@ def test_a_javascript_nodes_text_asks_for_no_tile(alice, photo, tiles, sandbox, 
 #: A call other code would put right, by what is wrong with it: its code, and
 #: what the run says.
 MENDED = {
-    "it names no tile": lambda photo, tiles, asked: (code_of(photo, []), tile_words.none_named(asked)),
+    "it names no tile": lambda photo, tiles, asked: (
+        code_of(photo, []).replace("tiles=[]", "tiles=None"), tile_words.NONE_NAMED,
+    ),
+    "no tile is selected": lambda photo, tiles, asked: (code_of(photo, []), tile_words.NONE_SELECTED),
     "it names no dataset there is": lambda photo, tiles, asked: (
         code_of("data.example.not-there", tiles), tile_words.NOT_THERE,
     ),

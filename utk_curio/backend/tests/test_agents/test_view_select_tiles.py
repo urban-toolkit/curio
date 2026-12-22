@@ -317,20 +317,25 @@ def test_a_read_of_what_is_selected_says_it_is_tiles_and_names_them(client, flow
 
 
 def test_what_an_agent_reads_of_selecting_tiles_is_what_the_call_does():
-    """guard: the tool's description and the skill an agent is handed with a
-    map name the key a map's tiles are selected by, the one way the call takes
-    them, how many at most, and only ids that name a tile."""
+    """guard: the tool's description, the one a native call gets in its place,
+    and the skill an agent is handed with a map name the key a map's tiles
+    are selected by, the one way the call takes them, how many at most, and
+    only ids that name a tile."""
     from utk_curio.backend.app.agents.application import tools
     from utk_curio.backend.app.agents.application.proposals import view_tiles
     from utk_curio.backend.tests._support.prompt_files import prompt_text
     from utk_curio.common import tile_grid
 
-    tool = tools.tool_text("view.select").description
+    text = tools.tool_text("view.select")
+    told = (text.description, text.native_description)
     skill = prompt_text("autark-views/SKILL.md")
 
-    assert 'A map whose basemap has "isPick" selects its tiles' in tool and "values alone" in tool
+    for tool in told:
+        assert 'A map whose basemap has "isPick" selects its tiles' in tool and "values alone" in tool
+        assert f"at most {view_tiles.MOST:,} tiles" in tool
     assert 'whose "basemap" has "isPick": true' in skill and "view.select takes tile ids alone, in values" in skill
-    assert f"at most {view_tiles.MOST:,} tiles" in tool and f"up to {view_tiles.MOST:,} tiles" in skill
+    assert f"up to {view_tiles.MOST:,} tiles" in skill
     assert f"Their field is {view_tiles.FIELD}," in skill
-    named = re.findall(r"\b\d+/\d+/\d+\b", f"{tool} {skill}")
-    assert len(named) >= 2 and [tile_grid.tile_of_id(each).z for each in named] == [17] * len(named)
+    for words in (*told, skill):
+        named = re.findall(r"\b\d+/\d+/\d+\b", words)
+        assert named and [tile_grid.tile_of_id(each).z for each in named] == [17] * len(named)
