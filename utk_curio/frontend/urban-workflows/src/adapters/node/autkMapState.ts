@@ -433,6 +433,40 @@ export type DrawnRaster = {
     values: number[] | null;
 };
 
+/** The map tiles a map draws under its layers (`basemap`), as autk-map has them now. */
+export type DrawnTiles = {
+    /** The basemap's title, the id of its layer. */
+    title: string;
+    /** False once the person hid them in the map's layer menu. */
+    shown: boolean;
+    opacity: number;
+    /** The tiles the map's view needs, how many of them draw their own image, and how many draw none, not even a coarser one. */
+    selected: number;
+    ready: number;
+    missing: number;
+    /** Whether each tile the view needs has come or was refused. */
+    settled: boolean;
+};
+
+/** The map tiles *map* draws, of an input or of a tile service, or null when it draws none. */
+export function drawnTilesOf(map: any): DrawnTiles | null {
+    const layer = layersOf(map).find((each) => each?.layerInfo?.typeLayer === 'tiles');
+    const title = idOf(layer);
+    if (!title) return null;
+    // The map finds the tiles its view needs as it draws a frame: it has none before its first.
+    const stats = typeof map.getTileStats === 'function' ? map.getTileStats(title) : null;
+    const selected = Number(stats?.selectedTiles ?? 0);
+    return {
+        title,
+        shown: layer.layerRenderInfo?.isSkip !== true,
+        opacity: Number(layer.layerRenderInfo?.opacity ?? 1),
+        selected,
+        ready: Number(stats?.readyTiles ?? 0),
+        missing: Number(stats?.missingTiles ?? 0),
+        settled: selected > 0 && stats.idle === true,
+    };
+}
+
 /** The most cells of a raster `mapDrawingOf` reads each cell of. */
 export const RASTER_CELLS_READ = 4096;
 
@@ -465,6 +499,8 @@ export type MapDrawing = {
     buildingAnalysis: unknown;
     /** How the terrain tiles the map streams have loaded (`terrain.tileSource`), or null for a map without them. */
     terrainTiles: { readyTiles: number; failedTiles: number; complete: boolean } | null;
+    /** The map tiles under its layers and how they have loaded (`basemap`), or null for a map without them. */
+    tiles: DrawnTiles | null;
 };
 
 /**
@@ -535,7 +571,8 @@ function grammarAnswer(grammar: unknown, ask: 'getFlowRows' | 'getBuildingAnalys
  * its points, the size of its points and what a raster draws, the layer its
  * legend shows and the labels of its color scale, whether its menu and
  * legend are on the page, the heights of its terrain and how its terrain
- * tiles loaded, its named selections, and what the grammar read of its trips
+ * tiles loaded, the map tiles under its layers and how they loaded, its named
+ * selections, and what the grammar read of its trips
  * and measured of its buildings. The drawing tools a Map Editor node puts on
  * the map are left out. The e2e tests read it (`window.__curio_mapDrawing`).
  */
@@ -595,6 +632,7 @@ export function mapDrawingOf(grammar: unknown, index = 0): MapDrawing | null {
         terrainTiles: tiles
             ? { readyTiles: Number(tiles.readyTiles), failedTiles: Number(tiles.failedTiles), complete: tiles.complete === true }
             : null,
+        tiles: drawnTilesOf(map),
     };
 }
 

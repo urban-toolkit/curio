@@ -224,6 +224,12 @@
       "role": "browser"
     },
     {
+      "name": "a map of the input as map tiles alone, with no list of layers, only draws its input",
+      "spec": "{\"map\": {\"basemap\": {\"title\": \"Photo\", \"source\": {\"urlTemplate\": \"[!! input_0 !!]\", \"attribution\": \"\"}}}}",
+      "kind": "render",
+      "role": "forward"
+    },
+    {
       "name": "a map beside an empty data section only draws its input",
       "spec": "{\"data\": [], \"map\": {\"layerRefs\": [{\"dataRef\": \"input_0\"}]}}",
       "kind": "render",

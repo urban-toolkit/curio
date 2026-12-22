@@ -31,8 +31,10 @@ import {
 /** The event of a turn that asks its asker's tab for a picture. */
 export const PICTURE_ASKED_EVENT = "picture_asked";
 
-/** How long a tab draws before its draw counts as failed, in milliseconds. */
-export const DRAW_WITHIN_MS = 10_000;
+/** How long a tab draws before its draw counts as failed, in milliseconds. An
+ * Autark map takes up to 10 seconds of it to get the tiles its view needs
+ * (adapters/node/autkMapTiles `tilesSettled`), then reads itself. */
+export const DRAW_WITHIN_MS = 15_000;
 /** How long a tab that drew no picture waits before it says why, in milliseconds. */
 export const DECLINE_AFTER_MS = 2_000;
 

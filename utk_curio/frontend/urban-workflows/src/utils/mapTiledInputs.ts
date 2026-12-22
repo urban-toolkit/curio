@@ -9,11 +9,12 @@
  * `autkSourcesFrom`): what circle k brings, one of the layers a single input
  * holds, by its place, or a named layer that is all its input brings.
  *
- * A read is the caller's to make and to keep: nothing here fetches.
+ * A read of the whole input is the caller's to make and to keep. Only
+ * `readerForDraws` reads anything itself: what is left of an input.
  */
 import { autkTableKey } from "../adapters/node/autkDataCompile";
 import { autkMapTiles, autkMapTilesOnly, autkMapTilesProblem, inputTableName } from "../contracts/autkGrammar";
-import { autkTableName, documentTableRefs, madeTables, ownTableNames, sectionInputRefs } from "./autkInput";
+import { autkTableName, documentTableRefs, madeTables, ownTableNames, readAutkInput, sectionInputRefs } from "./autkInput";
 import { sandboxArtifactId } from "./flowOutputRef";
 import { storedPlaceOf, type GrammarFrame, type GrammarInput } from "./grammarInput";
 
@@ -59,9 +60,9 @@ function frameNamed(frames: readonly GrammarFrame[], name: string): GrammarFrame
     ?? frames.find((frame) => namesOf(frame, frames).includes(name));
 }
 
-/** The input names that name one of *frames*, in order, or the frames' own names when none does. */
+/** The input names that name one of *frames*, in order, or the frames' own names when none does. None of no frames. */
 function inputsAmong(frames: readonly GrammarFrame[]): string[] {
-  const places = Math.max(...frames.flatMap(({ index, circle }) => [index, circle])) + 1;
+  const places = Math.max(-1, ...frames.flatMap(({ index, circle }) => [index, circle])) + 1;
   const inputs = Array.from({ length: places }, (_, at) => inputTableName(at)).filter((name) => frameNamed(frames, name));
   return inputs.length > 0 ? inputs : frames.map(autkTableName);
 }
@@ -89,12 +90,11 @@ export async function mapTiledOutputs(
 ): Promise<{ outputs: Map<string, StoredOutput>; problem: string | null }> {
   const outputs = new Map<string, StoredOutput>();
   const names = [...new Set(autkMapTiles(spec).map((tiles) => tiles.input))];
-  if (names.length === 0 || input == null || input === "") return { outputs, problem: null };
+  if (names.length === 0) return { outputs, problem: null };
   const circles = circlesOf(input);
   // One input that is no table and no raster holds them, by their places in it.
   const holdsThem = circles.length === 1 && !isOneOutput(circles[0]);
   let frames: GrammarFrame[] | null = holdsThem ? (await read(input)).frames : null;
-  if (frames?.length === 0) return { outputs, problem: null };
   for (const name of names) {
     if (!holdsThem) {
       const inputs = circles.map((_, circle) => inputTableName(circle));
@@ -166,6 +166,30 @@ export async function readWithoutMapTiled(
   const came = new Set(some.frames.flatMap((frame) =>
     namesOf(frame, some.frames).map((name) => autkTableKey(frame.workspace, name))));
   return [...tablesRead(spec)].every((table) => came.has(table)) ? some : read(input);
+}
+
+/**
+ * How a node reads its input for a document it draws (`readWithoutMapTiled`).
+ * *readAll* reads the whole input, and keeps it. What is left of it beside its
+ * map tiles is read here, and kept while the input and the circles left out
+ * stay the same, so a document drawn again with another color fetches nothing.
+ */
+export function readerForDraws(
+  readAll: (input: any) => Promise<GrammarInput>,
+): (input: any, spec: any) => Promise<GrammarInput> {
+  let kept: { input: any; circles: string; read: Promise<GrammarInput> } | null = null;
+  return (input, spec) => readWithoutMapTiled(input, spec, (some) => {
+    if (some === input) return readAll(input);
+    const circles = JSON.stringify(circlesOf(some).map((item) => item !== null));
+    if (kept !== null && kept.input === input && kept.circles === circles) return kept.read;
+    const made = { input, circles, read: readAutkInput(some) };
+    kept = made;
+    // A failed read is not kept: the next draw tries again.
+    made.read.catch(() => {
+      if (kept === made) kept = null;
+    });
+    return made.read;
+  });
 }
 
 /** Those of *frames*, a node's input as it was read, that *spec* only draws as map tiles: they are no tables of its run. */

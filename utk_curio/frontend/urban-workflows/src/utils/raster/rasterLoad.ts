@@ -7,7 +7,8 @@
  * the raster's own size, up to what a map can hold, and refuses a larger one
  * with a sentence that says how to make it smaller where it is made: crop it
  * in the node that makes it, or give the `geotiff` source that loads it a
- * lower `maxRasterCells`. `nearest` is passed
+ * lower `maxRasterCells`. It also names map tiles, which draw an image of any
+ * size, for a raster they draw. `nearest` is passed
  * as well, so a resample, if autk-db ever needs one, picks cell values rather
  * than mixing them.
  *
@@ -16,6 +17,7 @@
  *
  * Pure, so it is testable under jest.
  */
+import { autkMapTilesInput } from "../../contracts/autkGrammar";
 import type { RasterGrid } from "./rasterWire";
 
 /** The EPSG code of `EPSG:<code>`, or null. */
@@ -66,11 +68,29 @@ const MAKE_IT_SMALLER: Record<RasterMaker, string> = {
   geotiff: "Give its geotiff source a lower maxRasterCells, which shrinks it as it loads, and run the node again.",
 };
 
-/** Why a raster of this size is not loaded, or null when it fits. */
-export function oversizeSentence(name: string, width: number, height: number, madeBy: RasterMaker = "node"): string | null {
+/** How many bands a raster has that map tiles draw as an image: one of grays, or red, green and blue, with or without an alpha. */
+const IMAGE_BANDS = [1, 3, 4];
+
+/**
+ * Why a raster of this size is not loaded, or null when it fits. One of
+ * *bands* bands that a node made and the document reads as an input, such as
+ * `input_0`, can be drawn as map tiles, at its full size, when they make an
+ * image: the sentence then names that form (contracts/autkGrammar
+ * `autkMapTiles`). Without *bands* it names only the way to a smaller raster.
+ */
+export function oversizeSentence(
+  name: string, width: number, height: number, madeBy: RasterMaker = "node", bands?: number,
+): string | null {
   if (width * height <= RASTER_MAX_CELLS && width <= RASTER_MAX_SIDE && height <= RASTER_MAX_SIDE) return null;
+  const source = { urlTemplate: name, attribution: "" };
+  const asTiles = madeBy === "node" && bands !== undefined && IMAGE_BANDS.includes(bands)
+    && autkMapTilesInput({ basemap: { source } }) === name;
+  const remedy = asTiles
+    ? `${MAKE_IT_SMALLER.node.slice(0, -1)}, or draw it as map tiles: `
+      + `"basemap": {"source": {"urlTemplate": "${name}", "attribution": ""}}.`
+    : MAKE_IT_SMALLER[madeBy];
   return `${name} is ${width} by ${height} cells, more than an Autark map loads at its own size `
-    + `(${RASTER_MAX_CELLS} cells, ${RASTER_MAX_SIDE} on a side). ${MAKE_IT_SMALLER[madeBy]}`;
+    + `(${RASTER_MAX_CELLS} cells, ${RASTER_MAX_SIDE} on a side). ${remedy}`;
 }
 
 /** The parameters for a grid already known, at its own size. */
@@ -90,7 +110,7 @@ export function planForGrid(name: string, grid: RasterGrid, madeBy: RasterMaker 
 
 /** The parameters for a raster the sandbox describes, or why it is refused. */
 export function planForMeta(name: string, meta: RasterMeta): RasterLoadPlan | { refused: string } {
-  const oversize = oversizeSentence(name, meta.width, meta.height);
+  const oversize = oversizeSentence(name, meta.width, meta.height, "node", meta.count);
   if (oversize) return { refused: oversize };
   if (!meta.crs) {
     return {

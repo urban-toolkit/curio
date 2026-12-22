@@ -11,6 +11,7 @@ jest.mock("../../services/api", () => ({
 import {
   INPUT_ROW,
   autkNeedsInput,
+  autkReadsInput,
   autkSourcesFrom,
   documentTableRefs,
   drawnFeatures,
@@ -89,6 +90,12 @@ describe("autkNeedsInput", () => {
     expect(ownTableNames({ data: [osm, heat] }).sort()).toEqual(["h", "t_roads"]);
     expect(autkNeedsInput({ data: [osm, heat], ...MAP_ON("h") })).toBe(false);
   });
+});
+
+test("a document whose map draws an input as map tiles reads it, and one with a tile service's basemap reads none", () => {
+  const over = (urlTemplate: string) => ({ map: { basemap: { source: { urlTemplate, attribution: "" } }, layerRefs: [] } });
+  expect(autkReadsInput(over("[!! input_0 !!]"))).toBe(true);
+  expect(autkReadsInput(over("https://tile.example.org/{z}/{x}/{y}.png"))).toBe(false);
 });
 
 describe("autkSourcesFrom", () => {
@@ -210,6 +217,13 @@ describe("autkSourcesFrom", () => {
     test("several unnamed layers on one input are told apart by count", () => {
       expect(autkSourcesFrom(read(on(0), on(1), on(1)), MAP_ON("input_1")).tables)
         .toEqual(["input_0", "input_1", "input_1_1"]);
+    });
+
+    test("a frame left out is no table, counts no rows and is no problem, and the others keep their names", () => {
+      const inputs = read(on(0, { dataType: "dataframe", geometryName: null, payload: { file: ["a.tif"] } }), on(1), on(1));
+      const prepared = autkSourcesFrom(inputs, MAP_ON("input_1"), { leaveOut: new Set([inputs.frames[0], inputs.frames[1]]) });
+      expect(prepared).toMatchObject({ tables: ["input_1_1"], rowsIn: 1, unusable: [] });
+      expect(prepared.inputProblem).toBeUndefined();
     });
 
     test("two inputs that bring a layer of one name are each still `input_<k>`, with their own rows (#744)", () => {
