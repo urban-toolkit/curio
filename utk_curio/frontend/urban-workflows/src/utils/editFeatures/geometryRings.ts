@@ -56,6 +56,26 @@ export function toRings(geometry: Geometry): Rings {
   }
 }
 
+/** The place halfway between two corners, on the map. */
+const halfway = (a: XY, b: XY): XY => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+
+/**
+ * The corner *corner* moved to *at*: its x and y there, and what it holds
+ * after them, its height, as it was. A run stops at a shape some of whose
+ * corners have a height and others none.
+ */
+export const movedCorner = (corner: XY, at: XY): XY => [at[0], at[1], ...(corner as number[]).slice(2)] as unknown as XY;
+
+/**
+ * A corner added at *at* between the corners *a* and *b*, halfway unless a
+ * drag put it elsewhere: with the height halfway between theirs, where both
+ * have one, as the point a line is split at has (`networkTools`, `pointAt`).
+ */
+export function addedCorner(a: XY, b: XY, at: XY = halfway(a, b)): XY {
+  const [from, to] = [a as number[], b as number[]];
+  return [at[0], at[1], ...from.slice(2, to.length).map((v, i) => (v + to[i + 2]) / 2)] as unknown as XY;
+}
+
 /** A handle of a shape: a corner to drag, or a midpoint between two corners, which adds one. */
 export interface Handle {
   ring: number;
@@ -72,8 +92,7 @@ export function handlesOf({ rings, closed }: Pick<Rings, "rings" | "closed">): {
     ring.forEach((at, index) => corners.push({ ring: r, index, at }));
     const count = ring.length < 2 ? 0 : closed[r] ? ring.length : ring.length - 1;
     for (let index = 0; index < count; index += 1) {
-      const [a, b] = [ring[index], ring[(index + 1) % ring.length]];
-      midpoints.push({ ring: r, index, at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] });
+      midpoints.push({ ring: r, index, at: halfway(ring[index], ring[(index + 1) % ring.length]) });
     }
   });
   return { corners, midpoints };

@@ -14,7 +14,8 @@
  * - draw: a click places a point, or a corner of a line or an area, and a
  *   double-click, Enter or Finish ends it; Backspace takes back a corner and
  *   Escape gives up;
- * - reshape: drag a corner, click or drag a midpoint to add one, alt-click a
+ * - reshape: drag a corner, which keeps its height, click or drag a midpoint
+ *   to add one, at the height halfway between its neighbors', alt-click a
  *   part of a feature of several to remove it, alt-click a corner to
  *   delete it; move: drag the picked feature to move it whole.
  *
@@ -65,7 +66,7 @@ import { carriedValues, kindOf, type EditedFeature } from "../../utils/editFeatu
 import { editMap, editMapLayerId, editMapPositions, mapSession, useMapEdit } from "../../utils/editFeatures/mapEditBus";
 import { editSelection, selectedIdsIn, toggledIds, type SentSelection } from "../../utils/editFeatures/mapEditSelection";
 import { partsOf, withoutPart } from "../../utils/editFeatures/geometryParts";
-import { handlesOf, toRings, type Handle } from "../../utils/editFeatures/geometryRings";
+import { addedCorner, handlesOf, movedCorner, toRings, type Handle } from "../../utils/editFeatures/geometryRings";
 import { showMapEditTools, type MapEditTools } from "../../utils/editFeatures/mapEditLayers";
 import {
   CORNER_REACH_PX,
@@ -593,10 +594,11 @@ export default function MapEditOverlay({
       if (!geometry || !picked.includes(g.row)) return;
       const base = toRings(g.shape ?? geometry);
       const rings = base.rings.map((rr) => [...rr]);
-      if (g.kind === "corner") rings[g.ring][g.index] = at;
+      const ring = rings[g.ring];
+      if (g.kind === "corner") ring[g.index] = movedCorner(ring[g.index], at);
       else {
         // A midpoint adds its corner once; the rest of the drag moves it.
-        rings[g.ring].splice(g.index + 1, 0, at);
+        ring.splice(g.index + 1, 0, addedCorner(ring[g.index], ring[(g.index + 1) % ring.length], at));
         gesture.current = { kind: "corner", row: g.row, ring: g.ring, index: g.index + 1, shape: base.rebuild(rings) };
       }
       setDragShapes({ [g.row]: base.rebuild(rings) });
@@ -623,8 +625,8 @@ export default function MapEditOverlay({
         if (geometry) {
           const base = toRings(geometry);
           const rings = base.rings.map((rr) => [...rr]);
-          const a = rings[g.ring][g.index], b = rings[g.ring][(g.index + 1) % rings[g.ring].length];
-          rings[g.ring].splice(g.index + 1, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+          const ring = rings[g.ring];
+          ring.splice(g.index + 1, 0, addedCorner(ring[g.index], ring[(g.index + 1) % ring.length]));
           setRefusal(s.onReshape([{ row: rows[g.row], geometry: base.rebuild(rings) }], "drag") ?? null);
         }
         setDragShapes(null);

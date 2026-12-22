@@ -18,7 +18,8 @@
  * moved and added to part by part, each edit naming the part it changes; one
  * whose parts no column tells apart keeps its shape. A corner dragged, or an
  * area drawn, that would make an outline cross itself is refused: nothing is
- * written, and the map's tip says why.
+ * written, and the map's tip says why. A corner dragged keeps its height, and
+ * one added at a midpoint gets the height halfway between its neighbors'.
  *
  * Each node is the behavior the canvas registers for its type, with the
  * node's own state (hook/useNodeState) for the Map Editor node; the map draws
@@ -2515,6 +2516,97 @@ test("on a network of lines, Split's tip names the columns whose values the new 
     const edits = (canvas.settings()?.edits ?? []) as any[];
     expect(edits[1]).toMatchObject({ op: "add", id: 5, label: "Split 3" });
     expect(edits[1].values).toEqual({ f_type: "sidewalk", width_m: 1.5 });
+  } finally {
+    putBack();
+  }
+});
+
+/**
+ * Edit's Move points, on the layer of the one shape *geometry*, picked at
+ * *at*, in degrees. `drag` drags the map from one place to another, and
+ * `edited` gives the shape the last edit holds, once the map drew that edit
+ * and shows its *corners* to drag.
+ */
+async function movePointsOf(geometry: { type: string; coordinates: unknown }, at: [number, number]) {
+  nodeInput.current = { type: "FeatureCollection", features: [{ type: "Feature", geometry, properties: { building_id: 136 } }] };
+  drawnMaps.make = projectingMap;
+  const canvas = mountCanvas();
+  await canvas.playMap();
+  await openAction("edit");
+  clickMap(at);
+  fireEvent.click(await screen.findByTestId("interaction-reshape"));
+  const overlay = () => screen.getByTestId("map-edit-overlay");
+  await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "reshape"));
+  let runs = grammarRuns.length;
+  return {
+    drag: (from: [number, number], to: [number, number]) => {
+      pointerOnMap("pointerdown", onScreen(from), true);
+      pointerOnMap("pointermove", onScreen(to), true);
+      pointerOnMap("pointerup", onScreen(to), false);
+    },
+    edited: async (corners: number) => {
+      runs += 1;
+      await waitFor(() => expect(grammarRuns).toHaveLength(runs));
+      await waitFor(() => expect(pointsOn(lastMap())).not.toEqual([]));
+      expect(JSON.parse(overlay().getAttribute("data-corners") ?? "[]")).toHaveLength(corners);
+      return (canvas.settings()?.edits?.at(-1) as any).geometry;
+    },
+  };
+}
+
+/** A corner about *x* and *y*, in degrees, where a drag let it go, a pixel being near 0.01 of one, at the height *z*. */
+const near = (x: number, y: number, z: number) => [expect.closeTo(x, 1), expect.closeTo(y, 1), z];
+
+test("on an area with heights, a corner added at a midpoint, by a click or by a drag, gets the height halfway between its neighbors', and a corner dragged keeps its own", async () => {
+  const putBack = layOutCanvases();
+  try {
+    const [a, b, c, d] = [[1, 0, 10], [2, 0, 20], [2, 1, 40], [1, 1, 30]];
+    const { drag, edited } = await movePointsOf({ type: "Polygon", coordinates: [[a, b, c, d, a]] }, MIDDLE_136);
+
+    // A click on the midpoint of its north side, between 40 and 30.
+    clickMap([1.5, 1]);
+    const added = [1.5, 1, 35];
+    expect(await edited(5)).toEqual({ type: "Polygon", coordinates: [[a, b, c, added, d, a]] });
+
+    // The corner c dragged, and every other corner as it was.
+    drag([2, 1], [2.3, 1.2]);
+    expect(await edited(5)).toEqual({ type: "Polygon", coordinates: [[a, b, near(2.3, 1.2, 40), added, d, a]] });
+
+    // The midpoint of its west side dragged, between its last corner's 30 and its first one's 10.
+    drag([1, 0.5], [0.7, 0.5]);
+    expect(await edited(6)).toEqual({ type: "Polygon", coordinates: [[a, b, near(2.3, 1.2, 40), added, d, near(0.7, 0.5, 20), a]] });
+  } finally {
+    putBack();
+  }
+});
+
+test("on a line with heights, a corner added at a midpoint, by a click or by a drag, gets the height halfway between its neighbors', and a corner dragged keeps its own", async () => {
+  const putBack = layOutCanvases();
+  try {
+    const [a, b, c] = [[0.5, 1, 10], [1.5, 1, 20], [1.5, 2, 50]];
+    const { drag, edited } = await movePointsOf({ type: "LineString", coordinates: [a, b, c] }, [1, 1]);
+
+    // A click on the midpoint of its second part, between 20 and 50.
+    clickMap([1.5, 1.5]);
+    const added = [1.5, 1.5, 35];
+    expect(await edited(4)).toEqual({ type: "LineString", coordinates: [a, b, added, c] });
+
+    // The corner b dragged, then the midpoint before it, between 10 and 20.
+    drag([1.5, 1], [1.7, 1.2]);
+    expect(await edited(4)).toEqual({ type: "LineString", coordinates: [a, near(1.7, 1.2, 20), added, c] });
+    drag([1.1, 1.1], [1.1, 0.6]);
+    expect(await edited(5)).toEqual({ type: "LineString", coordinates: [a, near(1.1, 0.6, 15), near(1.7, 1.2, 20), added, c] });
+  } finally {
+    putBack();
+  }
+});
+
+test("a point with a height keeps it as it is dragged", async () => {
+  const putBack = layOutCanvases();
+  try {
+    const { drag, edited } = await movePointsOf({ type: "Point", coordinates: [1.5, 1, 12] }, [1.5, 1]);
+    drag([1.5, 1], [1.9, 1.4]);
+    expect(await edited(1)).toEqual({ type: "Point", coordinates: near(1.9, 1.4, 12) });
   } finally {
     putBack();
   }
