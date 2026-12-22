@@ -2109,13 +2109,16 @@ and *Imagery from this dataflow* when there is neither.
 **First draw.** Curio prepares a large raster the first time a map draws it,
 which takes seconds, or up to 5 minutes for the largest. Meanwhile the node
 shows that it is running, and a dashboard's tile says *Computing...*. After that
-the image opens at once, for everyone who may see it.
+the image opens at once, for everyone who draws the same file. A raster that
+reads its cells from other files, such as a VRT, is prepared once for each
+account.
 
 **Who sees it.** A raster shows to everyone who opens the dataflow or its
-dashboard. A collection's images show to the dataflow's owner and the editors
-they invited, and, with the map pinned, to everyone who opens the dashboard or
-the dataflow. Anyone else sees the map's other layers, and a message that says
-who can see the images.
+dashboard. One that reads its cells from other files shows in the dataflow only
+to those who may open these files. A collection's images show to the dataflow's
+owner and the editors they invited, and, with the map pinned, to everyone who
+opens the dashboard or the dataflow. Anyone else sees the map's other layers,
+and a message that says who can see the images.
 
 **Limits.**
 
@@ -2127,7 +2130,8 @@ who can see the images.
   collection, in a node before the map.
 - A collection draws up to 10,000 files, each north up and on Curio's machine
   (see [Collections](DATA-CATALOG.md#collections)). They share their CRS, cell
-  size, bands, number type and no-data value.
+  size, bands, number type and no-data value. Each draws from its own file
+  alone, so a mask kept in a file beside it, such as a `.msk`, is not read.
 - A raster an Autark node makes, such as a heatmap, draws as a layer.
 
 An image of up to 4096 by 4096 cells also draws as a layer in true color, with
