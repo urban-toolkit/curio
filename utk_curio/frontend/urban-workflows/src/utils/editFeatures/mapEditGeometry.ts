@@ -7,8 +7,9 @@
  * map draws its points and lines, and which handle a press takes.
  */
 import type { Geometry } from "./editFeatures";
+import type { LayerCoordinates } from "./layerCoordinates";
 import { kindOf, type EditedFeature } from "./layerModel";
-import { editMapLayer, editMapOrigin, fromMercator, toMercator } from "./mapEditBus";
+import { editMapLayer, editMapOrigin } from "./mapEditBus";
 import { toRings, type Handle } from "./geometryRings";
 
 export type XY = [number, number];
@@ -23,7 +24,8 @@ export interface Projection {
 }
 
 /**
- * How the map shows a data coordinate now, and back: through its camera and its origin.
+ * How the map shows a data coordinate now, and back: by the layer's way to the
+ * map's metres (*coordinates*), the map's origin and its camera.
  *
  * Each draw of a map is a new map on a canvas of its own, and the map an edit
  * draws again keeps its view. While the next one draws, the map it replaces
@@ -34,7 +36,7 @@ export interface Projection {
  * showed it, where the next one shows it again, so a click on the map then
  * still finds the feature under it.
  */
-export function projectionOf(map: any, geographic: boolean): Projection | null {
+export function projectionOf(map: any, coordinates: LayerCoordinates): Projection | null {
   const camera = map?.camera;
   const canvas: HTMLCanvasElement | undefined = map?.canvas;
   if (!camera || !canvas || typeof camera.getViewProjectionMatrix !== "function") return null;
@@ -61,13 +63,12 @@ export function projectionOf(map: any, geographic: boolean): Projection | null {
     const cw = m[3] * x + m[7] * y + m[15];
     return [((cx / cw + 1) / 2) * width, ((1 - cy / cw) / 2) * height];
   };
-  const inMapUnits = (xy: XY): XY => (geographic ? toMercator(xy) : xy);
   return {
     width,
     height,
-    toScreen: (xy) => onScreen(inMapUnits(xy)),
+    toScreen: (xy) => onScreen(coordinates.toMap(xy)),
     pixels: (xy, length) => {
-      const [mx, my] = inMapUnits(xy);
+      const [mx, my] = coordinates.toMap(xy);
       const [ax, ay] = onScreen([mx, my]);
       const [bx, by] = onScreen([mx + length, my]);
       return Math.hypot(bx - ax, by - ay);
@@ -75,8 +76,7 @@ export function projectionOf(map: any, geographic: boolean): Projection | null {
     toData: (sx, sy) => {
       const dir = camera.getWorldRayDirection(sx / width, 1 - sy / height) as number[];
       const t = dir[2] !== 0 ? -eye[2] / dir[2] : 0;
-      const world: XY = [eye[0] + t * dir[0] + origin[0], eye[1] + t * dir[1] + origin[1]];
-      return geographic ? fromMercator(world) : world;
+      return coordinates.fromMap([eye[0] + t * dir[0] + origin[0], eye[1] + t * dir[1] + origin[1]]);
     },
   };
 }

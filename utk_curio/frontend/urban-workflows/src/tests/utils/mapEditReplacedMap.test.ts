@@ -11,6 +11,7 @@
  * The map stands in for autk-map 5's: its layer manager's origin throws once
  * cleared, and its destroy clears it.
  */
+import { MAP_METRES } from "../../utils/editFeatures/layerCoordinates";
 import { editMapLayer, editMapOrigin, registerEditMap } from "../../utils/editFeatures/mapEditBus";
 import { drawnSize, projectionOf } from "../../utils/editFeatures/mapEditGeometry";
 
@@ -66,7 +67,7 @@ function drawnMap() {
 
 /** Where *map* shows (1200, 2100), 200 units east and 100 north of its origin. */
 function shown(map: ReturnType<typeof drawnMap>): [number, number] | null {
-  const p = projectionOf(map, false);
+  const p = projectionOf(map, MAP_METRES);
   return p ? p.toScreen([1200, 2100]) : null;
 }
 
@@ -89,7 +90,7 @@ test("a map destroyed for the next draw shows a feature where it showed it, by t
 
   // The next draw takes its canvas off the page: the renderer's size measures it.
   map.canvas.remove();
-  const p = projectionOf(map, false);
+  const p = projectionOf(map, MAP_METRES);
   expect(p).not.toBeNull();
   const [rx, ry] = p!.toScreen([1200, 2100]);
   expect(rx).toBeCloseTo(200, 6);
@@ -121,5 +122,5 @@ test("a map that still draws reads its layer manager alone, and a map never regi
   const never = drawnMap();
   never.destroy();
   expect(editMapOrigin(never)).toBeNull();
-  expect(projectionOf(never, false)).toBeNull();
+  expect(projectionOf(never, MAP_METRES)).toBeNull();
 });

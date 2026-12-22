@@ -47,6 +47,7 @@ import { act } from '@testing-library/react';
 import { renderMapsForReading, trackMaps } from '../../../adapters/node/autkMapDrawing';
 import { attachSpecCameras, frameMaps, keepMapViews, mapViews } from '../../../adapters/node/autkMapView';
 import { bleedRasterEdges } from '../../../adapters/node/autkRasters';
+import { MAP_METRES } from '../../../utils/editFeatures/layerCoordinates';
 import { cameraView, projectionOf, showView } from '../../../utils/editFeatures/mapEditGeometry';
 import { drawnMaps, grammarRuns, resetAutkNodeMocks, showToast } from '../../_support/autkNodeMocks';
 import { lastSelection, mountAutkNode, stubWebGpu, unstubWebGpu } from '../../_support/autkNode';
@@ -269,7 +270,7 @@ describe("the Map Editor's camera moves", () => {
   test('a camera that throws reads as no view and no projection, and a move it refuses returns false', () => {
     const map = brokenMap();
     expect(cameraView(map)).toBeNull();
-    expect(projectionOf(map, false)).toBeNull();
+    expect(projectionOf(map, MAP_METRES)).toBeNull();
     expect(showView(map, { eye: [0, 0, 10], lookAt: [0, 0, 0], up: [0, 1, 0] })).toBe(false);
   });
 

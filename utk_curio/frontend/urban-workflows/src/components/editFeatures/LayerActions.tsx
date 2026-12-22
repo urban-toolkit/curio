@@ -9,7 +9,7 @@ import React from "react";
 import { withArticle } from "../../utils/editFeatures/editFeatures";
 import { KIND_LABEL, KIND_NOUN, type GeometryKind } from "../../utils/editFeatures/layerModel";
 import type { Action, WorkbenchLayer } from "./LayerWorkbench";
-import { KindIcon, type Nouns } from "./workbenchParts";
+import { KindIcon, ToolsProblem, type Nouns } from "./workbenchParts";
 import styles from "./EditFeatures.module.css";
 
 export default function LayerActions({
@@ -18,6 +18,7 @@ export default function LayerActions({
   nouns,
   count,
   canEdit,
+  toolsProblem,
   writable,
   solo,
   onAllLayers,
@@ -31,6 +32,8 @@ export default function LayerActions({
   count: number;
   /** Whether the layer has a column that identifies its features. */
   canEdit: boolean;
+  /** Why the map's tools cannot work on the layer, or null: then nothing can be drawn into it, and it is edited by a rule. */
+  toolsProblem: string | null;
   writable: boolean;
   /** Show only this layer. */
   solo: React.ReactNode;
@@ -62,10 +65,11 @@ export default function LayerActions({
       {!canEdit ? (
         <span className={styles.problem}>This layer has no column that identifies its features, so they cannot be edited or removed: add an id column upstream. You can still draw into a new layer.</span>
       ) : null}
+      {toolsProblem ? <ToolsProblem words={toolsProblem} /> : null}
       <span className={styles.lead}>What do you want to do?</span>
       <div className={styles.actionGrid}>
         {cards.map((card) => (
-          <button key={card.action} type="button" data-testid={`interaction-action-${card.action}`} className={`nodrag nopan ${styles.actionCard}`} disabled={!writable || !canEdit} onClick={() => onAction(card.action)}>
+          <button key={card.action} type="button" data-testid={`interaction-action-${card.action}`} className={`nodrag nopan ${styles.actionCard}`} disabled={!writable || !canEdit || (card.action === "add" && toolsProblem !== null)} onClick={() => onAction(card.action)}>
             <span className={styles.actionTitle}>{card.title}</span>
             <span className={styles.actionText}>{card.text}</span>
           </button>

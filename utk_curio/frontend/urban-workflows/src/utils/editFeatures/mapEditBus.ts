@@ -25,6 +25,7 @@ import { useSyncExternalStore } from "react";
 import type { SelectionId } from "../references/selectionTags";
 import type { ReshapeGesture } from "./areaCheck";
 import type { Geometry } from "./editFeatures";
+import type { LayerCoordinates } from "./layerCoordinates";
 import type { EditedFeature, GeometryKind } from "./layerModel";
 import type { LinePlace } from "./networkTools";
 
@@ -52,8 +53,8 @@ export interface MapEditActive {
   draft?: Geometry | null;
   /** Drawing a line: its two ends snap to the corners of the layer's lines near them (Snap ends to corners). */
   snap?: boolean;
-  /** Longitude-latitude coordinates (else the map's own Mercator metres). */
-  geographic: boolean;
+  /** How the layer's coordinates become the map's and back (`layerCoordinates`). */
+  coordinates: LayerCoordinates;
   /** The column a feature's id is read from, which a pick names it by. */
   key?: string;
 }

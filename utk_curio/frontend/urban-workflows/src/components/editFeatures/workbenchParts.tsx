@@ -117,6 +117,15 @@ export function BackRow({ label, onBack, solo }: { label: string; onBack: () => 
   );
 }
 
+/** Why the map's tools cannot work on the layer: *words* says it (`layerCoordinates`). */
+export function ToolsProblem({ words }: { words: string }) {
+  return (
+    <span data-testid="interaction-tools-problem" className={styles.problem}>
+      {words}
+    </span>
+  );
+}
+
 /** Picking by a click on the map, or by a rule, and the ways of picking *more* after them. */
 export function PickBy<T extends RemovePick = PickMode>({
   current,

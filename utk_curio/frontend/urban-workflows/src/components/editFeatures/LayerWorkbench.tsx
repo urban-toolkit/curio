@@ -35,10 +35,10 @@ import {
   GEOMETRY_KIND,
   KIND_NOUN,
   carriedValues,
+  drawnAmong,
   editedFeatures,
   formDefaults,
   formValues,
-  isGeographic,
   mainKind,
   nextId,
   propertiesFor,
@@ -56,6 +56,7 @@ import {
   type ReshapeGesture,
 } from "../../utils/editFeatures/areaCheck";
 import { partRedraw, partsRefusal, rowsOf, samePart } from "../../utils/editFeatures/featureParts";
+import { placingOf } from "../../utils/editFeatures/layerCoordinates";
 import { publishMapSession, type MapEditMode, type ReshapedPart } from "../../utils/editFeatures/mapEditBus";
 import { piecesOf, splitEdits, type LinePlace } from "../../utils/editFeatures/networkTools";
 import { editSelection, sameIds, selectedIdsIn } from "../../utils/editFeatures/mapEditSelection";
@@ -78,7 +79,7 @@ import RemoveForm from "./RemoveForm";
 import AddPropertyForm, { type NewProperty } from "./AddPropertyForm";
 import { ruleText, type Condition, type RuleProps } from "./RuleBuilder";
 import type { RuleOp, ValueChangeState } from "./ValueChange";
-import { BackRow, PickBy, SoloSwitch, type PickMode, type RemovePick } from "./workbenchParts";
+import { BackRow, PickBy, SoloSwitch, ToolsProblem, type PickMode, type RemovePick } from "./workbenchParts";
 import styles from "./EditFeatures.module.css";
 
 /** An Autark map the node feeds and is linked to: where it picks and draws. */
@@ -231,7 +232,9 @@ export default function LayerWorkbench({
     setConditions([{ column: defs[0]?.name ?? "", test: "is", value: "" }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active?.name]);
-  const geographic = active ? isGeographic(active.fc) || (active.newLayer ? isGeographic(layers.find((l) => !l.newLayer)?.fc) : false) : false;
+  // How the layer's coordinates become the map's and back, which the map's
+  // tools work by, or why they cannot work on it.
+  const { coordinates, problem: toolsProblem } = placingOf(active ? drawnAmong(active, layers) : undefined);
   /** The column the layer worked on names its features by. */
   const layerKey = active ? active.key ?? (active.newLayer ? NEW_LAYER_KEY : undefined) : undefined;
   const pickedOne = picked.length === 1 ? features.find((f) => f.id !== null && String(f.id) === String(picked[0])) : undefined;
@@ -447,11 +450,12 @@ export default function LayerWorkbench({
   }
   // The drawing tools, lent to each map the node feeds and is linked to: the
   // layer worked on as that map names it, the mode of the action and the
-  // shape being drawn.
+  // shape being drawn. A layer they cannot place on the map gets none.
   const surfacesKey = JSON.stringify(surfaces);
   useEffect(() => {
     for (const surface of surfaces) {
-      if (!active || !kind || (!mode && !solo)) {
+      const drawing = mode && coordinates ? { mode, coordinates } : null;
+      if (!active || !kind || (!drawing && !solo)) {
         publishMapSession(surface.mapId, nodeId, null);
         continue;
       }
@@ -459,16 +463,15 @@ export default function LayerWorkbench({
       publishMapSession(surface.mapId, nodeId, {
         interactionId: nodeId,
         solo: solo ? table : null,
-        active: !mode ? null : {
+        active: !drawing ? null : {
           table,
           label: active.label,
           kind,
           noun: nouns.one,
-          mode,
+          ...drawing,
           rule: byRule,
           features,
           draft: drawn,
-          geographic,
           key: layerKey,
           ...(snapping ? { snap: true } : {}),
         },
@@ -479,7 +482,7 @@ export default function LayerWorkbench({
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [surfacesKey, active, kind, mode, features, drawn, geographic, nouns.one, solo, byRule, layerKey, snapping]);
+  }, [surfacesKey, active, kind, mode, features, drawn, coordinates, nouns.one, solo, byRule, layerKey, snapping]);
   // Back on the list of layers, the map shows them all again.
   useEffect(() => {
     if (activeName === null) setSolo(false);
@@ -580,6 +583,7 @@ export default function LayerWorkbench({
             nouns={nouns}
             count={features.length}
             canEdit={canEdit}
+            toolsProblem={toolsProblem}
             writable={writable}
             solo={soloSwitch}
             onAllLayers={() => setActiveName(null)}
@@ -591,7 +595,13 @@ export default function LayerWorkbench({
     );
   }
 
-  const back = <BackRow label={active.label} onBack={() => setAction(null)} solo={soloSwitch} />;
+  // Above a form whose work is on the map, why the map's tools cannot do it.
+  const back = (
+    <>
+      <BackRow label={active.label} onBack={() => setAction(null)} solo={soloSwitch} />
+      {toolsProblem && mode && !byRule ? <ToolsProblem words={toolsProblem} /> : null}
+    </>
+  );
   const ruleProps: RuleProps = { conditions, setConditions, defs, problem: ruleProblem, matches, total: features.length, nouns };
   const change: ValueChangeState = { op: ruleOp, setOp: setRuleOp, column: ruleColumn, setColumn: setRuleColumn, value: ruleValue, setValue: setRuleValue };
   // Edit picks by a click or by a rule; a change of either starts the pick anew.
