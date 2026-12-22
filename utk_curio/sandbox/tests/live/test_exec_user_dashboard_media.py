@@ -19,6 +19,10 @@ overlay, of one id, in a folder of the play's own inside the guest's own folder
 (``media/visitors/<visitor>/kept/<name>/``), which its row names: both are as
 their plays drew them, and the guest reads each.
 
+A dashboard viewer's step and a hosted guest's play also read a map tile, each
+of a photo in the Data Catalog it reads, and add it to no account. A play of the
+dashboard's owner adds it to the owner's.
+
 Everything goes over HTTP to the stack's backend, as a browser's requests do:
 nothing here imports from the project, and the job installs only pytest.
 """
@@ -27,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -126,14 +131,14 @@ def _node(node_id: str, node_type: str, x: int, content: str, widgets: list) -> 
     }
 
 
-def _dashboard(token: str) -> str:
-    """The account's dataflow: Draw, pinned with its Shade, feeding a pinned
-    Simple View. Its id."""
+def _dashboard(token: str, node_id: str, code: str, widgets: list) -> str:
+    """The account's dataflow: the Python node *node_id* with *code*, pinned
+    with its *widgets*, feeding a pinned Simple View. Its id."""
     spec = {"dataflow": {
         "name": "Viewer media as the owner's account", "task": "", "description": "",
         "packages": [], "datasets": [],
-        "nodes": [_node("draw", CODE, 0, DRAW_CODE, [_shade_widget()]), _node("view", VIEW, 700, "", [])],
-        "edges": [{"id": "reactflow__edge-drawout-viewin", "source": "draw", "target": "view"}],
+        "nodes": [_node(node_id, CODE, 0, code, widgets), _node("view", VIEW, 700, "", [])],
+        "edges": [{"id": f"reactflow__edge-{node_id}out-viewin", "source": node_id, "target": "view"}],
     }}
     created = _json("POST", "/api/projects", {"name": "Viewer media as the owner's account", "spec": spec},
                     {"Authorization": f"Bearer {token}"}, expect=201)
@@ -156,22 +161,28 @@ def _as_played(code: str) -> str:
     return "".join("    " + line + "\n" for line in code.split("\n"))
 
 
-def _owners_play(token: str, project_id: str) -> dict:
-    """The owner's Play of Draw, red, as the canvas sends it: the row it made."""
-    owner = {"Authorization": f"Bearer {token}"}
+def _play(headers: dict, project_id: str, node_id: str, code: str) -> dict:
+    """The reply to a Play of the Python node *node_id* with *code*, as the
+    canvas of whoever signs in with *headers* sends it."""
     reply = _json("POST", "/processPythonCode", {
-        "code": _as_played(DRAW_CODE.replace("[!! shade !!]", '"red"')), "nodeType": CODE,
-        "nodeId": "draw", "dataflowId": project_id, "input": None,
-    }, owner)
-    assert reply.get("output", {}).get("path"), f"the owner's play made nothing: {str(reply)[:1500]}"
+        "code": _as_played(code), "nodeType": CODE, "nodeId": node_id, "dataflowId": project_id, "input": None,
+    }, headers)
+    assert reply.get("output", {}).get("path"), f"the play made nothing: {str(reply)[:1500]}"
+    return reply
+
+
+def _owners_play(token: str, project_id: str) -> dict:
+    """The owner's Play of Draw, red: the row it made."""
+    owner = {"Authorization": f"Bearer {token}"}
+    reply = _play(owner, project_id, "draw", DRAW_CODE.replace("[!! shade !!]", '"red"'))
     query = urllib.parse.urlencode({"fileName": reply["output"]["path"]})
     return _first_row(_json("GET", f"/get?{query}", headers=owner))
 
 
-def _viewers_run(project_id: str) -> str:
-    """A viewer with no account picks green: the output the run's Draw step made."""
-    started = _json("POST", f"/api/projects/{project_id}/dashboard/runs",
-                    {"values": {"draw": {"shade": "green"}}}, expect=202)
+def _viewers_run(project_id: str, node_id: str, values: dict) -> str:
+    """A viewer with no account opens the dashboard with *values* picked: the
+    output the run's step of *node_id* made."""
+    started = _json("POST", f"/api/projects/{project_id}/dashboard/runs", {"values": values}, expect=202)
     status, stream = _call(
         "GET", f"/api/projects/{project_id}/dashboard/runs/{started['runId']}/stream",
         headers={RUN_TOKEN_HEADER: started["token"]},
@@ -181,20 +192,26 @@ def _viewers_run(project_id: str) -> str:
     for block in stream.decode("utf-8").strip().split("\n\n"):
         kind = block.split("\n", 1)[0].removeprefix("event: ")
         events.append((kind, json.loads(block.split("data: ", 1)[1])))
-    finished = [payload for kind, payload in events if kind == "step_finished" and payload.get("nodeId") == "draw"]
+    finished = [payload for kind, payload in events if kind == "step_finished" and payload.get("nodeId") == node_id]
     assert finished and finished[0].get("output", {}).get("path"), f"the viewer's run made nothing: {events}"
     return finished[0]["output"]["path"]
 
 
+def _viewers_row(project_id: str, made: str) -> dict:
+    """The first row of *made*, an output of a viewer's run, as the dashboard
+    gives it to the viewer."""
+    query = urllib.parse.urlencode({"fileName": made})
+    return _first_row(_json("GET", f"/api/projects/{project_id}/dashboard/outputs/get?{query}"))
+
+
 def test_a_viewers_step_as_the_owners_account_derives_in_its_own_folder_and_the_owners_file_stays():
     token = _sign_up()
-    project_id = _dashboard(token)
+    project_id = _dashboard(token, "draw", DRAW_CODE, [_shade_widget()])
     owners = _owners_play(token, project_id)
 
-    made = _viewers_run(project_id)
+    made = _viewers_run(project_id, "draw", {"draw": {"shade": "green"}})
 
-    query = urllib.parse.urlencode({"fileName": made})
-    row = _first_row(_json("GET", f"/api/projects/{project_id}/dashboard/outputs/get?{query}"))
+    row = _viewers_row(project_id, made)
     kept = urllib.parse.parse_qs(urllib.parse.urlsplit(row["image_url"]).query).get("kept", [None])[0]
     assert row["shade"] == "green" and row["file_id"] == owners["file_id"], row
     assert kept, f"the viewer's row names no folder of its step: {row['image_url']}"
@@ -243,7 +260,7 @@ return row
 
 
 def _the_row_printed(reply: dict) -> dict:
-    """The row a play of :data:`GUEST_DRAW_CODE` printed, from its reply."""
+    """The row a play printed as one line of JSON, from its reply."""
     printed = reply.get("stdout")
     text = "".join(printed) if isinstance(printed, list) else str(printed or "")
     lines = [line for line in text.splitlines() if line.startswith("ROW ")]
@@ -251,22 +268,23 @@ def _the_row_printed(reply: dict) -> dict:
     return json.loads(lines[0][len("ROW "):])
 
 
-def test_a_hosted_guests_two_plays_as_their_own_account_derive_each_in_a_folder_of_its_own():
+def _a_hosted_guest() -> tuple[dict, str]:
+    """The headers a new hosted guest signs in with, and an example of their
+    gallery, by its id."""
     body = _json("POST", "/api/auth/signin/guest", {})
     assert body.get("token"), body
     guest = {"Authorization": f"Bearer {body['token']}"}
     gallery = _json("GET", "/api/projects", headers=guest)
     examples = [entry["id"] for entry in gallery if isinstance(entry, dict) and entry.get("id")]
     assert examples, f"the hosted guests' gallery lists no example: {str(gallery)[:500]}"
+    return guest, examples[0]
 
-    rows = []
-    for shade in ("red", "green"):
-        reply = _json("POST", "/processPythonCode", {
-            "code": _as_played(GUEST_DRAW_CODE % shade), "nodeType": CODE,
-            "nodeId": "derived-files-per-run", "dataflowId": examples[0], "input": None,
-        }, guest)
-        assert reply.get("output", {}).get("path"), f"the guest's play made nothing: {str(reply)[:1500]}"
-        rows.append(_the_row_printed(reply))
+
+def test_a_hosted_guests_two_plays_as_their_own_account_derive_each_in_a_folder_of_its_own():
+    guest, example = _a_hosted_guest()
+
+    rows = [_the_row_printed(_play(guest, example, "derived-files-per-run", GUEST_DRAW_CODE % shade))
+            for shade in ("red", "green")]
 
     red, green = rows
     folders = [urllib.parse.parse_qs(urllib.parse.urlsplit(row["image_url"]).query).get("kept", [None])[0]
@@ -280,3 +298,64 @@ def test_a_hosted_guests_two_plays_as_their_own_account_derive_each_in_a_folder_
     for row in rows:
         status, drawn = _call("GET", row["image_url"], headers=guest)
         assert status == 200 and _sha256(drawn) == row["sha256"], (row["shade"], status, drawn[:200])
+
+
+#: The photo kept as map tiles that the job's seed step plants, and the one
+#: tile of it the server has, with what it holds (``plant_a_photo.py``). No
+#: other tile of it can come: no lookup finds its service.
+PHOTO = "source.ci.photo@1"
+TILE_ID = "16/16816/24357"
+TILE_HOLDS = "a tile of the stack's own photo"
+
+#: A node that reads the tile. A photo that keeps a tile gives the server's
+#: file of it one more name, so the row, returned and printed as one line of
+#: JSON, says how many names that file has.
+TILE_CODE = '''import json
+import os
+
+import pandas as pd
+
+photo = curio_load_collection("%s")
+tile = curio_load_tiles(photo, tiles=["%s"])["path"].iloc[0]
+with open(tile) as handle:
+    row = {"holds": handle.read().strip(), "names": os.stat(tile).st_nlink}
+print("ROW " + json.dumps(row))
+return pd.DataFrame([row])
+'''
+
+
+def _loads_a_tile_of_its_own_photo(headers: dict) -> str:
+    """The code of a node that reads the tile of the photo, which is first
+    added to the Data Catalog of whoever signs in with *headers*, as the
+    Discovery Catalog adds it."""
+    job = _json("POST", f"/api/discovery/sources/{PHOTO}/resources/photo/acquire", {}, headers, expect=202)
+    until = time.monotonic() + 60
+    while job["status"] not in ("completed", "failed", "refused", "cancelled") and time.monotonic() < until:
+        time.sleep(0.1)
+        job = _json("GET", f"/api/discovery/jobs/{job['jobId']}", headers=headers)
+    assert job["status"] == "completed", job
+    return TILE_CODE % (job["dataset"]["id"], TILE_ID)
+
+
+def test_a_viewers_step_and_a_hosted_guests_play_add_their_map_tile_to_no_account():
+    """The last run, the owner's own play, does add it: from then on the tile
+    counts among the owner's cached files."""
+    token = _sign_up()
+    owner = {"Authorization": f"Bearer {token}"}
+    guest, example = _a_hosted_guest()
+    code = _loads_a_tile_of_its_own_photo(owner)
+    project_id = _dashboard(token, "tiles", code, [])
+
+    rows = {
+        "a viewer's step": _viewers_row(project_id, _viewers_run(project_id, "tiles", {})),
+        "a hosted guest's play": _the_row_printed(
+            _play(guest, example, "tiles", _loads_a_tile_of_its_own_photo(guest))),
+        "the owner's play": _the_row_printed(_play(owner, project_id, "tiles", code)),
+    }
+
+    assert {run: row["holds"] for run, row in rows.items()} == dict.fromkeys(rows, TILE_HOLDS)
+    # The server's own name for the file and the one the run reads it by, and
+    # in the end the owner's photo's.
+    assert {run: row["names"] for run, row in rows.items()} == {
+        "a viewer's step": 2, "a hosted guest's play": 2, "the owner's play": 3,
+    }
