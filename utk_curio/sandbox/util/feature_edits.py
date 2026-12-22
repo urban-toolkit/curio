@@ -150,6 +150,8 @@ class _Layer:
         self.envelope = envelope
         # None for autk-db's default workspace, `autk`, named or not.
         self.workspace = workspace if isinstance(workspace, str) and workspace and workspace != "autk" else None
+        #: The input it is the only layer of, which names it too (``_only_layer_of``).
+        self.place = None
 
     @property
     def label(self) -> str:
@@ -239,11 +241,20 @@ def _layers_by_input(values):
         if value is None:
             continue
         found, _ = _layers_of(value)
+        _only_layer_of(f"input_{circle}", found)
         for n, item in enumerate(found):
             if not item.name:
                 item.name = f"input_{circle}" if n == 0 else f"input_{circle}_{n}"
         layers.extend(found)
     return layers
+
+
+def _only_layer_of(place, layers) -> None:
+    """*layers*, those of the input *place* names: the only one goes by that
+    name too, whatever its own, as on the map the node feeds
+    (``autkSourcesFrom``), which shows no name a table gives itself."""
+    if len(layers) == 1:
+        layers[0].place = place
 
 
 def _editable(layer: _Layer) -> bool:
@@ -258,18 +269,21 @@ def _pick_layer(layers, layer_name):
         for layer in editable:
             if layer.name == layer_name:
                 return layer
+        for layer in editable:
+            if layer.place == layer_name:
+                return layer
         if len(editable) == 1 and not editable[0].name:
             # One layer that lost its name on the way (a table saved without
             # it): the one the node's map showed.
             return editable[0]
-        # Unnamed layers, such as the tables an Autark map hands on as its
-        # inputs gave them: the node's map calls them by their place, input_<k>
+        # An unnamed layer, such as a table an Autark map hands on as its
+        # input gave it: the node's map calls it by its place, input_<k>
         # for the k-th, or input_0_<n> for the n-th more of one input
         # (``autkSourcesFrom``).
         place = _INPUT_PLACE.fullmatch(layer_name)
-        if place and not named:
+        if place:
             index = int(place.group(2)) if place.group(2) is not None else int(place.group(1))
-            if index < len(layers) and _editable(layers[index]):
+            if index < len(layers) and _editable(layers[index]) and not layers[index].name:
                 return layers[index]
         listed = ", ".join(named) if named else "none with a name"
         raise ValueError(f"{_NAME}: the input has no layer {layer_name}. Its layers are {listed}.")
@@ -1249,6 +1263,8 @@ def edited_layers(
     line and ``skipped`` (:func:`_say`): a read that keeps the lines out of
     its log counts them instead (``reads/networks.py``)."""
     layers, single_table = (_layers_by_input(value), False) if by_input else _layers_of(value)
+    if not by_input:
+        _only_layer_of("input_0", layers)
     made = _new_layers(new_layers, _drawn_crs(layers, crs), _shared_workspace(layers))
     made_names = {item.name for item in made}
     taken = {item.name for item in layers if item.name}

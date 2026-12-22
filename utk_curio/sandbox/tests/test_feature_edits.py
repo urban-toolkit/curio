@@ -577,6 +577,30 @@ class TestDrawnOnTheMap:
                     key="osm_id", layer="input_0", keys={"input_1": "building_id"})
         assert [f["properties"]["building_id"] for f in out["data"][1]["data"]["features"]] == [2]
 
+    def test_an_unnamed_layer_is_named_by_its_place_beside_one_with_a_name(self):
+        wrapper = _wrapper()
+        del wrapper["data"][1]["layerName"]
+        out = _edit(wrapper, [{"op": "remove", "layer": "input_1", "ids": [1]}], key="building_id")
+        assert _ids(out["data"][1]["data"]) == [2, 3]
+        # A layer with a name is called by it, and by no place.
+        with pytest.raises(ValueError, match=r"has no layer input_0\. Its layers are table_osm_roads\."):
+            _edit(wrapper, [{"op": "remove", "layer": "input_0", "ids": [1]}], key="building_id")
+
+    def test_the_only_layer_of_an_input_is_named_by_that_input_too_whatever_its_own_name(self):
+        """The node's map shows no name a table gives itself: the table is
+        called as its input is, which an edit made on the map writes."""
+        walks = gpd.GeoDataFrame({"osm_id": [7, 8]}, geometry=[Point(0, 2), Point(1, 2)], crs=3395)
+        walks.__dict__["metadata"] = {"name": "walks"}
+        for name in ("input_0", "walks"):
+            assert list(_edit(walks, [{"op": "remove", "ids": [7]}], key="osm_id", layer=name)["osm_id"]) == [8]
+        remove = [{"op": "remove", "layer": "input_1", "ids": [7]}]
+        for first in (_roads(), None):
+            layers = [first and {"dataType": "geodataframe", "data": first, "layerName": "roads"}, walks]
+            out = _edit(layers, remove, keys={"input_1": "osm_id"}, by_input=True)["data"][-1]
+            assert (out["layerName"], [f["properties"]["osm_id"] for f in out["data"]["features"]]) == ("walks", [8])
+        with pytest.raises(ValueError, match=r"has no layer input_0\. Its layers are walks\."):
+            _edit([None, walks], [{**remove[0], "layer": "input_0"}], key="osm_id", by_input=True)
+
     @pytest.mark.parametrize("edit", [
         {"op": "add", "id": "x", "geometry": {"type": "Circle"}},
         {"op": "add", "geometry": SQUARE},
