@@ -128,7 +128,7 @@ const isBox = (a: XY, b: XY): boolean => Math.abs(b[0] - a[0]) >= BOX_MIN_PX && 
 /** The point of the map nearest the screen point *s*, which a drag can take past its edge: a box holds only what the map shows. */
 const inView = ([x, y]: XY, p: Projection): XY => [Math.max(0, Math.min(p.width, x)), Math.max(0, Math.min(p.height, y))];
 
-/** Whether the layer worked on has coordinates for the place *at*: a grid such as a UTM zone's has none for the far side of the world. */
+/** Whether the layer worked on has coordinates for the place *at*: a UTM zone's grid has none near the equator, about 90 degrees of longitude from the zone. */
 const isPlace = (at: XY): boolean => Number.isFinite(at[0]) && Number.isFinite(at[1]);
 
 /** The box between the screen points *a* and *b*, as a shape of the layer worked on. */
