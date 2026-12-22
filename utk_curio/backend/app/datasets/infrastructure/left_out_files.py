@@ -66,6 +66,10 @@ The weights a shipped model package's ``fetch`` names download the first time
 a node needs them through the same code: :func:`download_checked`,
 :func:`one_download_at_a_time`, :func:`remove_stale_partials` and
 :func:`unavailable` (``packages/infrastructure/fetched_weights.py``).
+
+The map tiles a node's code asks for download before it runs as well
+(``execution/run_tiles.py``). They say how far they have come to the same
+reporter, counted in tiles (:func:`tile_meter`).
 """
 
 from __future__ import annotations
@@ -169,24 +173,33 @@ def _part_text(done: int, total: int) -> str:
     return f"{done} of {total} B"
 
 
+def _tiles_text(done: int, total: int) -> str:
+    """*done* of *total* map tiles: ``27 of 1,065 tiles``."""
+    return f"{done:,} of {total:,} {'tile' if total == 1 else 'tiles'}"
+
+
 @dataclass(frozen=True)
 class Progress:
     """How far one download on first use has come: *what* it downloads, as a
     person reads it, the bytes *done*, the *total*, None when the source
     names no size, and *resumed*, the bytes an earlier download had left,
-    which this one goes on from."""
+    which this one goes on from. With *tiles*, *done* and *total* are numbers
+    of map tiles, not of bytes."""
 
     what: str
     done: int
     total: int | None
     resumed: int = 0
+    tiles: bool = False
 
     @property
     def message(self) -> str:
         """What the node that reads it says while it downloads:
-        ``Downloading <what>: 1.21 of 3.44 GB (35%)``."""
+        ``Downloading <what>: 1.21 of 3.44 GB (35%)``, or, of map tiles,
+        ``Downloading <what>: 27 of 65 tiles (41%)``."""
         if self.total:
-            text = f"Downloading {self.what}: {_part_text(self.done, self.total)} ({self.done * 100 // self.total}%)"
+            part = _tiles_text(self.done, self.total) if self.tiles else _part_text(self.done, self.total)
+            text = f"Downloading {self.what}: {part} ({self.done * 100 // self.total}%)"
         else:
             text = f"Downloading {self.what}: {size_text(self.done)} so far"
         if self.resumed:
@@ -196,8 +209,9 @@ class Progress:
 
 def progress_fields(progress: Progress | None) -> dict:
     """What an event of a run says of a download's *progress*, wherever the
-    run shows it: its ``message``, the bytes ``done`` and the ``total``; an
-    empty message once the downloads are over (None, :func:`downloading`)."""
+    run shows it: its ``message``, the bytes, or the map tiles, ``done`` and
+    the ``total``; an empty message once the downloads are over (None,
+    :func:`downloading`)."""
     if progress is None:
         return {"message": ""}
     return {"message": progress.message, "done": progress.done, "total": progress.total}
@@ -260,13 +274,15 @@ def downloading():
 class _Meter:
     """Reports one download's progress to the run's reporter, if any: as it
     starts, as it passes each whole percent of its size, or of its bound when
-    the source names no size, and as it ends."""
+    the source names no size, and as it ends. It counts bytes, or, with
+    *tiles*, map tiles (:func:`tile_meter`)."""
 
-    def __init__(self, what: str, max_bytes: int):
+    def __init__(self, what: str, max_bytes: int, *, tiles: bool = False):
         self.reporter = _progress.get()
         self.what = what
         self.max_bytes = max(int(max_bytes), 1)
-        self.total: int | None = None
+        self.tiles = tiles
+        self.total: int | None = self.max_bytes if tiles else None
         self.resumed = 0
         self.last: tuple[int, int] | None = None
 
@@ -275,8 +291,8 @@ class _Meter:
         self.at(resumed)
 
     def at(self, done: int, *, end: bool = False) -> None:
-        """Report *done* bytes: the first time, at each whole percent not
-        reported yet, and with *end* unless that count was just reported."""
+        """Report *done* bytes, or tiles: the first time, at each whole percent
+        not reported yet, and with *end* unless that count was just reported."""
         if self.reporter is None:
             return
         whole = done * 100 // (self.total or self.max_bytes)
@@ -285,7 +301,15 @@ class _Meter:
             if done == last_done or (whole == last_whole and not end):
                 return
         self.last = (whole, done)
-        self.reporter.send(Progress(self.what, done, self.total, self.resumed))
+        self.reporter.send(Progress(self.what, done, self.total, self.resumed, self.tiles))
+
+
+def tile_meter(what: str, total: int) -> _Meter:
+    """The meter of a run's *total* map tiles, those that were here before it
+    among them: ``at(done)`` reports that *done* of them are here, to the
+    reporter of the thread this is called on (:func:`reporting`), as a
+    download reports its bytes."""
+    return _Meter(what, total, tiles=True)
 
 
 def _shipped_root() -> Path:

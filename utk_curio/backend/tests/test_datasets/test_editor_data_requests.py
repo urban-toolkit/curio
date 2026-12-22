@@ -264,6 +264,35 @@ def test_an_editors_own_collection_comes_to_her_store_with_its_files_once_she_ap
     ), body["dataset_paths"]
 
 
+def test_an_editors_photo_of_map_tiles_comes_to_her_store_as_its_row_alone(client, flow, tmp_path, monkeypatch):
+    """bob's photo keeps the tile his runs used, a link to the server's one
+    file of it. alice's Apply copies the photo's row into her store, where it
+    is hers to delete, and no tile: her runs link those they use."""
+    from utk_curio.backend.app.datasets.service import DatasetCatalogService
+    from utk_curio.backend.app.discovery.application import cache_collection
+    from utk_curio.backend.app.discovery.application.photo_links import Links
+    from utk_curio.backend.app.discovery.infrastructure import tile_store
+    from utk_curio.backend.tests._support import tile_runs, tile_sources
+    from utk_curio.common.tile_grid import tile_of_id
+
+    [source] = tile_runs.a_catalog(monkeypatch, tmp_path / "discovery", tile_sources.photo_source())
+    photo = tile_runs.add_photo(flow.bob, source)
+    digest, tile = tile_runs.digest_of(source), tile_of_id("18/67264/97432")
+    links = Links(_key(flow.bob), photo["id"], photo["path"])
+    links.add(digest, {tile: tile_store.keep(digest, tile, b"a picture", "jpg")})
+    links.close()
+    assert tile_runs.linked(flow.bob, photo["id"]) == [f"{tile.file_id}.jpg"]
+
+    request = _asked(client, flow, "bob", photo["id"], add=True)
+    resp = _apply(client, flow, "alice", request["proposalId"])
+
+    assert resp.status_code == 200, resp.get_data(as_text=True)[:300]
+    assert photo["id"] in _listed(flow)
+    assert tile_runs.linked(flow.alice, photo["id"]) == []
+    assert cache_collection.used_bytes(_key(flow.alice)) == 0
+    assert DatasetCatalogService(flow.alice).may_delete(photo["id"])
+
+
 def _index_rows(user) -> list:
     """The rows of *user*'s dataset index, one per folder of their store."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo

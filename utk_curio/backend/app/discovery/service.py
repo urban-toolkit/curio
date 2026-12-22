@@ -913,7 +913,18 @@ class DiscoveryService:
         return self._dataset_catalog
 
     def collection(self, dataset_id: str) -> tuple[dict[str, Any], DiscoverySourceManifest]:
-        """This account's collection dataset and the source its files are in.
+        """This account's collection dataset (:meth:`dataset`) and the source
+        its files are in (:meth:`source_of`)."""
+        from utk_curio.backend.app.discovery.domain.errors import ResourceNotFound
+
+        item = self.dataset(dataset_id)
+        if item.get("format") != "collection" or not (item.get("collection") or {}).get("sourceId"):
+            raise ResourceNotFound(f"{dataset_id!r} is not a collection")
+        return item, self.source_of(item)
+
+    def dataset(self, dataset_id: str) -> dict[str, Any]:
+        """A dataset as this account reads it, a collection or not;
+        ``ResourceNotFound`` when it reads none by that id.
 
         One this account's Data Catalog does not hold may be one the dataflow
         this service is for (*dataflow_id*) lists: it is looked up in the Data
@@ -923,7 +934,7 @@ class DiscoveryService:
         store (:meth:`collection_store`). Anyone else finds none of them.
 
         The lookups count no dataset's usage (``consumer_counts``): only the
-        collection's own fields are read, and a node's run asks for each
+        dataset's own fields are read, and a node's run asks for each
         collection it loads, while counting reads every dataflow of the
         account.
         """
@@ -939,10 +950,12 @@ class DiscoveryService:
                 item = self._listed_by_the_dataflow(dataset_id)
                 if item is None:
                     raise ResourceNotFound(f"no dataset {dataset_id!r}") from exc
-        block = item.get("collection") or {}
-        if item.get("format") != "collection" or not block.get("sourceId"):
-            raise ResourceNotFound(f"{dataset_id!r} is not a collection")
-        return item, self._catalog.get_manifest(_renamed_source_dir(str(block["sourceId"])))
+        return item
+
+    def source_of(self, item: dict[str, Any]) -> DiscoverySourceManifest:
+        """The source the files of the collection *item* are in, as the
+        Discovery Catalog has it now; ``SourceNotFound`` when it has none."""
+        return self._catalog.get_manifest(_renamed_source_dir(str(item["collection"]["sourceId"])))
 
     def _the_owners_copy(self, dataset_id: str) -> dict[str, Any] | None:
         """For an editor of :attr:`dataflow_id`, *dataset_id* as the dataflow

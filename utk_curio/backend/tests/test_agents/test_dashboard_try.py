@@ -494,6 +494,32 @@ def test_a_hosted_guests_try_runs_their_own_copy_and_leaves_nothing_on_the_examp
     assert _kept_rows() == 0
 
 
+def test_a_trys_step_is_started_by_the_person_who_asked_the_agent(app, alices, example, sandbox, monkeypatch):
+    """bob's try of alice's dashboard, and a hosted guest's of their own
+    copy's: bob's account, and the address the guest's turn was asked from,
+    never the dashboard's owner and never a dashboard's visitor."""
+    from utk_curio.backend.app.common.asker import Asker
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.app.projects import visitor_copies
+
+    made = []
+    execute = node_exec._execute
+
+    def noted(user, session_token, run, *, language):
+        made.append(run.started_by)
+        return execute(user, session_token, run, language=language)
+
+    monkeypatch.setattr(node_exec, "_execute", noted)
+
+    _tried(app, alices.key, alices.id, alices.bob, BOB_TOKEN)
+    # A turn runs in a request of its own, which names no address: the one
+    # the visitor asked from is carried to it.
+    with visitor_copies.serving(VISITOR_A, "203.0.113.7"):
+        _tried(app, example.key, example.copies[VISITOR_A], example.guest, VISITOR_A)
+
+    assert made == [Asker(f"account:{alices.bob.id}", False), Asker("address:203.0.113.7", True)]
+
+
 def test_one_persons_eleventh_try_in_a_minute_is_refused_while_another_guests_is_not(
     app, example, sandbox, monkeypatch,
 ):
