@@ -267,11 +267,14 @@ def test_an_editors_own_collection_comes_to_her_store_with_its_files_once_she_ap
 def test_an_editors_photo_of_map_tiles_comes_to_her_store_as_its_row_alone(client, flow, tmp_path, monkeypatch):
     """bob's photo keeps the tile his runs used, a link to the server's one
     file of it. alice's Apply copies the photo's row into her store, where it
-    is hers to delete, and no tile: her runs link those they use."""
+    is hers to delete, and no tile: her runs link those they use. Both photos
+    have one id, so which keeps the tiles of bob's runs is told by the one he
+    reads: on her dataflow hers, which keeps none of his."""
     from utk_curio.backend.app.datasets.service import DatasetCatalogService
     from utk_curio.backend.app.discovery.application import cache_collection
     from utk_curio.backend.app.discovery.application.photo_links import Links
     from utk_curio.backend.app.discovery.infrastructure import tile_store
+    from utk_curio.backend.app.discovery.service import DiscoveryService
     from utk_curio.backend.tests._support import tile_runs, tile_sources
     from utk_curio.common.tile_grid import tile_of_id
 
@@ -291,6 +294,13 @@ def test_an_editors_photo_of_map_tiles_comes_to_her_store_as_its_row_alone(clien
     assert tile_runs.linked(flow.alice, photo["id"]) == []
     assert cache_collection.used_bytes(_key(flow.alice)) == 0
     assert DatasetCatalogService(flow.alice).may_delete(photo["id"])
+
+    def keeps_tiles_of(user, dataflow_id=None) -> bool:
+        discovery = DiscoveryService(_key(user), user=user, dataflow_id=dataflow_id)
+        return discovery.keeps_tiles(discovery.dataset(photo["id"]))
+
+    assert keeps_tiles_of(flow.alice, flow.pid) and keeps_tiles_of(flow.bob)
+    assert not keeps_tiles_of(flow.bob, flow.pid)
 
 
 def _index_rows(user) -> list:

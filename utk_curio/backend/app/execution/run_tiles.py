@@ -268,21 +268,9 @@ def _in_the_catalog(user, dataflow_id: str | None, started_by: Asker | None, dat
     photo = Photo.of(source, block.get("resource") or block.get("resourceId"))
     if photo is None:
         raise _refused(tile_words.no_longer_offered(source.name))
-    keeps = _keeps_its_tiles(service, item, user, user_key, started_by)
+    # A dashboard's step runs for the dashboard's owner, whoever started it.
+    keeps = started_by == Asker(ACCOUNT + user_key, False) and service.keeps_tiles(item)
     return InCatalog(dataset_id, photo, Path(item["path"]), user_key if keeps else None)
-
-
-def _keeps_its_tiles(service, item: dict, user, user_key: str, started_by: Asker | None) -> bool:
-    """Whether the dataset *item* keeps what a run for *user* brings of it: when
-    it is in that account's own store, and the account started the run itself
-    and may delete the dataset."""
-    from utk_curio.backend.app.datasets.service import DatasetCatalogService
-
-    return (
-        started_by == Asker(ACCOUNT + user_key, False)
-        and service.collection_store(item) == user_key
-        and DatasetCatalogService(user).may_delete(item["id"])
-    )
 
 
 # -- the downloads ------------------------------------------------------------
