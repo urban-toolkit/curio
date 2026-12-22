@@ -342,6 +342,30 @@ def test_a_check_reads_the_lines_with_the_edits_the_map_editor_holds_now(tmp_pat
     assert "nowhere" not in said.out + said.err and "s1" not in said.out
 
 
+def test_nothing_a_run_says_of_its_edits_is_printed(tmp_path, capfd):
+    """A run of the Map Editor prints what it could not do as an edit is
+    written, with a value or an id of the data in the line: a label a row has
+    or that is none, a fraction of a duration, an id no line holds."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util import feature_edits
+
+    table = _table(took=pd.to_timedelta([10, 20, 30, 40], unit="s")).set_index(pd.Index([4, 5, 6, 7], name="row"))
+    drawn = {"op": "add", "geometry": _shape(_line((100, 0), (100, 100))), "crs": "EPSG:4326"}
+    edits = [
+        {"op": "set", "ids": ["s1"], "column": "took", "value": 2.5},
+        {**drawn, "id": "new-1", "values": {"row": 6, "took": 3.5}}, {**drawn, "id": "new-2", "values": {"row": "text"}},
+        {"op": "remove", "ids": ["nowhere"]},
+    ]
+    feature_edits.edit_features(table.copy(), edits, key="segment_id")
+    said = capfd.readouterr().out
+    assert "nowhere" in said and "new-2" in said
+
+    answer = _checked(tmp_path, table, editor=_editor(*edits))
+    assert (answer["lines"], answer["edits"], answer["editsUnmatched"]) == (6, 4, 1)
+    assert capfd.readouterr().out == ""
+
+
 def test_edits_a_run_refuses_are_refused_in_the_nodes_words(tmp_path):
     status, code, meta = _refused(tmp_path, _table(), {"check": {}}, editor=_editor(
         {"op": "set", "ids": ["s1"], "column": "geometry", "value": 1},
