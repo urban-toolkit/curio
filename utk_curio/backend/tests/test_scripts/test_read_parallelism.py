@@ -22,7 +22,8 @@ def _parser_flags():
 def test_read_parallelism_is_a_curio_py_argument():
     """``--read-parallelism 3`` gives ``CURIO_READ_PARALLELISM=3`` and three
     read slots, and the execution account's process budget counts them
-    beside the node runs' slots."""
+    beside the node runs' slots and the two places, an account's and a
+    visitor's, where the levels of map tiles are made."""
     from utk_curio.cli.environment import set_environment_variables
     from utk_curio.sandbox.isolation import runner, supervisor
 
@@ -36,4 +37,4 @@ def test_read_parallelism_is_a_curio_py_argument():
         {"CURIO_READ_PARALLELISM": "3", "CURIO_EXEC_PARALLELISM": "2", "CURIO_JS_PARALLELISM": "5"},
     )
     assert config.read_parallelism == 3
-    assert config.limits["nproc"] == supervisor.DEFAULT_LIMITS["nproc"] * (2 + 5 + 3)
+    assert config.limits["nproc"] == supervisor.DEFAULT_LIMITS["nproc"] * (2 + 5 + 3 + 2)

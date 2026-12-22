@@ -21,6 +21,9 @@ LEFT OUT, so the measure is the time people wait for Curio's own work:
 - Socket.IO, which never reaches the app: Flask-SocketIO wraps the app's WSGI
   callable in Engine.IO's, which answers ``/socket.io/`` itself (the prefix is
   left out here all the same);
+- a map tile (``projects/map_tiles.tile``), on a dataflow's path or on none: a
+  map asks for dozens as it moves, and one with nothing on it is answered at
+  once. Asking for the link to them is counted;
 - a streamed response (``Response.is_streamed``), whose body is sent as it is
   made, so its time to the response is not its time: an event stream (a
   run's, a turn's, a Solve's), an artifact relayed as the sandbox sends it
@@ -43,6 +46,8 @@ _STARTED = "curio.monitor.request_started"
 _PATHS = frozenset({"/api/monitor", "/version", "/health", "/live"})
 #: The paths left out, by their start.
 _PREFIXES = ("/api/monitor/", "/internal/", "/api/testing/", "/socket.io/")
+#: What the path of a map tile holds, which no other request's does.
+_MAP_TILE = "/map-tiles/"
 
 
 def install(app) -> None:
@@ -54,7 +59,8 @@ def install(app) -> None:
 
 def counted(method: str, path: str) -> bool:
     """Whether a request of *method* to *path* is one the measure counts."""
-    return method != "OPTIONS" and path not in _PATHS and not path.startswith(_PREFIXES)
+    left_out = path in _PATHS or path.startswith(_PREFIXES) or _MAP_TILE in path
+    return method != "OPTIONS" and not left_out
 
 
 def _stamp() -> None:

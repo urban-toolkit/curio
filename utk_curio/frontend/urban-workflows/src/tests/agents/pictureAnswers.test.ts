@@ -11,6 +11,7 @@
  * ends quietly.
  */
 import { MAP_READ_PAUSE_MS, MAP_READS } from "../../adapters/node/autkMapDrawing";
+import { SETTLE_WITHIN_MS } from "../../adapters/node/autkMapTiles";
 import { agentsApi } from "../../services/agents";
 import {
   answerPictureAsk,
@@ -181,5 +182,10 @@ describe("a tab's answer", () => {
     // adapters/node/autkMapDrawing mapPicture: MAP_READS reads, MAP_READ_PAUSE_MS apart.
     expect(MAP_READS).toBeGreaterThan(1);
     expect((MAP_READS - 1) * MAP_READ_PAUSE_MS).toBeLessThanOrEqual(DRAW_WITHIN_MS / 4);
+  });
+
+  test("a map whose tiles took all the time a picture waits for them still has seconds to be read in", () => {
+    const readFor = (MAP_READS - 1) * MAP_READ_PAUSE_MS;
+    expect(DRAW_WITHIN_MS - SETTLE_WITHIN_MS - readFor).toBeGreaterThanOrEqual(3_000);
   });
 });

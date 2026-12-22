@@ -36,11 +36,14 @@
     "heatmapWithoutAggregate": "Heatmap \"{table}\": the groupBy entry for column \"{column}\" has no aggregateFn to combine the rows near a cell, and a cell holds one value; use sum, avg, count, min, max or weighted.",
     "legendOnSeveralLayers": "Map {map}: layers {layers} each set legend: a map shows one legend.",
     "legendUnderShowUiFalse": "Layer \"{layer}\": legend shows the layer in the map's legend, and the map's showUi is false, which hides the legend.",
-    "legendUnderLegendFalse": "Layer \"{layer}\": legend shows the layer in the map's legend, and the map's showUi.legend is false, which hides the legend."
+    "legendUnderLegendFalse": "Layer \"{layer}\": legend shows the layer in the map's legend, and the map's showUi.legend is false, which hides the legend.",
+    "terrainTilesWithoutOrigin": "Map {map}: terrain tiles need a layer or a camera center and zoom.",
+    "basemapWithoutOrigin": "Map {map}: a basemap needs a layer, raster terrain or a camera center and zoom."
   },
   "rasterSources": ["heatmap", "geotiff"],
   "defaultWorkspace": "autk",
   "rasterPass": "a compute pass over the raster \"{table}\"",
+  "mapTilesInputMissing": "The basemap{at} names {input}, an input this node does not have. It has {inputs}.",
   "starterColoring": {
     "geometry+quantitative": { "getFnvType": "quantitative", "colorMapInterpolator": "interpolateViridis" },
     "geometry+nominal": { "getFnvType": "categorical", "colorMapInterpolator": "schemeTableau10" }

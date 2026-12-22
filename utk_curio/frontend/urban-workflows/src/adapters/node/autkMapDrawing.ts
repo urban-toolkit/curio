@@ -259,12 +259,13 @@ async function drawLegend(copy: HTMLCanvasElement, legend: Overlay, scale: numbe
  * not in it. A read that gives nothing to see, a canvas that reads back blank
  * or gives no PNG, is made again in a later frame, `MAP_READS` times in all,
  * `MAP_READ_PAUSE_MS` apart. A map whose canvas has no size has drawn
- * nothing; one that no read shows could not be drawn, and the console says
- * how each read went and how many frames the map rendered for them.
+ * nothing, and neither has one that was destroyed, as its node draws again;
+ * one that no read shows could not be drawn, and the console says how each
+ * read went and how many frames the map rendered for them.
  */
 export async function mapPicture(map: unknown, load: ImageLoader = loadImage): Promise<ViewPicture> {
-    const canvas = (map as { canvas?: unknown } | null | undefined)?.canvas;
-    if (!(canvas instanceof HTMLCanvasElement) || !canvas.width || !canvas.height) return { declined: 'not-drawn' };
+    const { canvas, _isDestroyed: gone } = (map ?? {}) as { canvas?: unknown; _isDestroyed?: unknown };
+    if (gone || !(canvas instanceof HTMLCanvasElement) || !canvas.width || !canvas.height) return { declined: 'not-drawn' };
     // The map itself is asked for each frame, kept by a node or not.
     const asked = typeof (map as { requestRender?: unknown }).requestRender === 'function'
         ? [map as Pick<AutkMap, 'requestRender'>]

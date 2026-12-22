@@ -2276,12 +2276,13 @@ def build_standalone_dashboard(
     fetch_raster=None,
     registry=None,
 ) -> dict:
-    """Everything the page at ``/dashboard/<id>`` needs, with nothing left to fetch.
+    """Everything the page at ``/dashboard/<id>`` needs, with nothing left to
+    fetch but the map tiles its maps show.
 
     Built on the shared-project load rather than the owner's, because a
     dashboard is opened by whoever holds the link and the two must see the same
     thing. Raises :class:`DashboardTooLargeError` when the rows, and the
-    GeoTIFFs of the rasters an Autark map reads, would not fit in a page; the
+    GeoTIFFs of the rasters an Autark map loads, would not fit in a page; the
     caller turns that into a message naming the heavy tiles. Raises
     :class:`DashboardOutputUnreadableError` when a tile needs a saved output
     that could not be read, one the load found no file of included, or a
@@ -2350,6 +2351,8 @@ def build_standalone_dashboard(
 #: (:func:`dashboard_media_links`): a page of cards asks for its own.
 MAX_DASHBOARD_MEDIA_FILES = 500
 
+_NO_TILE_READS_IT = "No tile of this dashboard reads that output."
+
 
 def dashboard_media_links(project_id: str, file_name: str, files, *, visitor: Optional[str] = None) -> list:
     """Signed links to the files of *files* (``{datasetId, fileId, kept}``)
@@ -2373,9 +2376,54 @@ def dashboard_media_links(project_id: str, file_name: str, files, *, visitor: Op
     :class:`NotFoundError` for anything else, and :class:`ProjectError` when
     the output cannot be read now."""
     from utk_curio.backend.app.discovery.application import media
+    from utk_curio.sandbox.util.collections import media_refs
+
+    output = card_output(project_id, file_name)
+    if output.private:
+        raise repo.NotFoundError(_NO_TILE_READS_IT)
+    named = media_refs(_card_output_rows(output))
+    links = []
+    for asked in files:
+        ref = (asked["datasetId"], asked["fileId"], asked.get("kept") or None)
+        if ref in named:
+            token = media.sign(output.owner_id, output.owner, ref[0], ref[1], visitor=visitor, kept=ref[2])
+            links.append((*ref, token))
+    return links
+
+
+@dataclasses.dataclass(frozen=True)
+class CardOutput:
+    """The output *file_name* of the node *node_id*, which a tile pinned to
+    *project_id*'s dashboard reads (:func:`card_output`): *owner* is the
+    storage key of the dataflow's owner and *owner_id* their account's id,
+    and *entry* what a run of the dashboard kept (``runs/kept.py``), or None
+    for one of the dataflow's saved outputs."""
+
+    project_id: str
+    file_name: str
+    node_id: str
+    owner: str
+    owner_id: int
+    entry: object = None
+
+    @property
+    def private(self) -> bool:
+        """Whether it is one page's own, built on what that page sent."""
+        return self.entry is not None and self.entry.private_to is not None
+
+
+def card_output(project_id: str, file_name: str, *, token: Optional[str] = None) -> CardOutput:
+    """Which output *file_name* is on *project_id*'s dashboard as the visitor
+    who asks sees it, when a pinned tile reads it, none of it read: a saved
+    output the page carries, of a node ``dashboard_source_node_ids`` gives as
+    the payload chooses them, a hosted guest's copy's among them; or what a
+    run of the dashboard kept for such a node, for every page, or for the
+    page that follows its run with *token* alone (``viewer.dashboard_output``).
+    Raises :class:`NotFoundError` for anything else."""
     from utk_curio.backend.app.projects.dashboard_payload import dashboard_source_node_ids
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
-    from utk_curio.sandbox.util.collections import media_refs
+    from utk_curio.backend.app.runs import viewer
+    from utk_curio.backend.app.runs.service import RunError
 
     project = _dashboard_row(project_id)
     if project is None or not file_name:
@@ -2383,52 +2431,43 @@ def dashboard_media_links(project_id: str, file_name: str, files, *, visitor: Op
     loaded = _visitors_new_dataflow(project_id) or _as_the_visitors_copy(
         project_id, load_shared_project(project_id),
     )
-    owner_key = _owner_user_dir_key(project)
-    tiles_read = dashboard_source_node_ids(loaded["spec"], TemplateGrammars.for_account(owner_key))
-    named = media_refs(_a_tiles_output(project_id, file_name, loaded, tiles_read, owner=owner_key))
-    links = []
-    for asked in files:
-        ref = (asked["datasetId"], asked["fileId"], asked.get("kept") or None)
-        if ref in named:
-            token = media.sign(project.user_id, owner_key, ref[0], ref[1], visitor=visitor, kept=ref[2])
-            links.append((*ref, token))
-    return links
+    owner = _owner_user_dir_key(project)
+    tiles_read = dashboard_source_node_ids(loaded["spec"], TemplateGrammars.for_account(owner))
+    entry = None
+    saved = next((ref for ref in loaded["outputs"] if ref.get("filename") == file_name), None)
+    if saved is None:
+        try:
+            entry = viewer.dashboard_output(project_id, file_name, token)
+        except RunError as exc:
+            raise repo.NotFoundError("No such output on this dashboard.") from exc
+    node_id = saved.get("node_id") if entry is None else entry.node_id
+    if node_id not in tiles_read:
+        raise repo.NotFoundError(_NO_TILE_READS_IT)
+    return CardOutput(project_id, file_name, node_id, owner, project.user_id, entry)
 
 
-def _a_tiles_output(project_id: str, file_name: str, loaded: dict, tiles_read, *, owner) -> dict:
-    """*file_name* as ``/get`` sends it, when a pinned tile reads it: a saved
-    output of a node in *tiles_read* that *loaded*, the dataflow as its
-    dashboard shows it, lists, read for *owner*, the dataflow's owner's
-    key, as the dashboard's own steps run; or what a run of the dashboard
-    kept for one, shared with every page, read for the account its step ran
-    as (``runs/viewer_routes._reader_of``). :class:`NotFoundError` for
-    anything else."""
+def _card_output_rows(output: CardOutput) -> dict:
+    """*output* as ``/get`` sends it: a saved output from its file, read for
+    the dataflow's owner, as the dashboard's own steps run; or what a run of
+    the dashboard kept, read for the account its step ran as
+    (``runs/viewer_routes._reader_of``)."""
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
-    from utk_curio.backend.app.runs import viewer
-    from utk_curio.backend.app.runs.service import RunError
     from utk_curio.backend.app.runs.viewer_routes import _reader_of
 
-    saved = next((ref for ref in loaded["outputs"] if ref.get("filename") == file_name), None)
-    if saved is not None:
-        if saved.get("node_id") not in tiles_read:
-            raise repo.NotFoundError("No tile of this dashboard reads that output.")
+    if output.entry is not None:
+        return _kept_output_envelope(
+            output.file_name, output.entry.session_id, account=_reader_of(output.project_id, output.entry),
+        )
 
-        def saved_path_of(filename: str):
-            found = saved_output_of(project_id, filename)
-            return found.path if found is not None else None
+    def saved_path_of(filename: str):
+        found = saved_output_of(output.project_id, filename)
+        return found.path if found is not None else None
 
-        reader = read_account(owner, dataflow_id=project_id, viewers_step=True)
-        try:
-            return _dashboard_envelope_reader(saved_path_of, account=reader)(file_name)
-        except Exception as exc:  # noqa: BLE001 - the page asks again
-            raise ProjectError("This output could not be read; try again in a moment.", 503) from exc
+    reader = read_account(output.owner, dataflow_id=output.project_id, viewers_step=True)
     try:
-        entry = viewer.dashboard_output(project_id, file_name, None)
-    except RunError as exc:
-        raise repo.NotFoundError("No such output on this dashboard.") from exc
-    if entry.private_to is not None or entry.node_id not in tiles_read:
-        raise repo.NotFoundError("No tile of this dashboard reads that output.")
-    return _kept_output_envelope(file_name, entry.session_id, account=_reader_of(project_id, entry))
+        return _dashboard_envelope_reader(saved_path_of, account=reader)(output.file_name)
+    except Exception as exc:  # noqa: BLE001 - the page asks again
+        raise ProjectError("This output could not be read; try again in a moment.", 503) from exc
 
 
 def _kept_output_envelope(file_name: str, session_id: str, *, account) -> dict:

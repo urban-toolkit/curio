@@ -1,8 +1,9 @@
 /**
  * What a grammar node calls its inputs, the views of an Autark document it
- * refuses, and the keys of a document it does not run, over the values in
- * autkGrammar.json, which the backend reads too (contracts.input_table_name,
- * autk_view_problem, autk_key_problem and autk_raster_pass_problem).
+ * refuses, the keys of a document it does not run, and the inputs a document
+ * draws as map tiles, over the values in autkGrammar.json, which the backend
+ * reads too (contracts.input_table_name, autk_view_problem, autk_key_problem,
+ * autk_raster_pass_problem and autk_map_tiles).
  * autkGrammar.cases.json holds the cases both sides run.
  */
 import autkGrammar from "./autkGrammar.json";
@@ -370,4 +371,85 @@ export function autkKeyProblem(spec: unknown): string | null {
     ?? autkFlowDataProblem(document)
     ?? autkOsmElementsProblem(document)
     ?? autkRasterPassProblem(document, ownRasters(document));
+}
+
+/** A chip standing as a whole value: `REFERENCE_PATTERN` in utils/references/codeReferences.ts, with nothing around it. */
+const WHOLE_CHIP = /^\[!!\s*(.*?)\s*!!\]$/;
+
+/** The name of an input, as inputTableName writes it. */
+const INPUT_NAME = new RegExp(`^${autkGrammar.inputTablePrefix}(?:0|[1-9][0-9]*)$`);
+
+/**
+ * The input *map* draws as map tiles, or null. A map names it as the
+ * `urlTemplate` of its basemap's source, where a tile service's address
+ * stands otherwise: `"basemap": {"source": {"urlTemplate": "input_0",
+ * "attribution": ""}}`. Before a document's chips are resolved the name
+ * stands there as its chip, `"[!! input_0 !!]"`, which names the same input.
+ */
+export function autkMapTilesInput(map: unknown): string | null {
+  const basemap = (map as Record<string, unknown> | null | undefined)?.basemap;
+  const template = fieldOf((basemap as Record<string, unknown> | null | undefined)?.source, "urlTemplate");
+  if (template === undefined) return null;
+  const name = WHOLE_CHIP.exec(template)?.[1] ?? template;
+  return INPUT_NAME.test(name) ? name : null;
+}
+
+/** Each map of *spec* that draws an input as map tiles (autkMapTilesInput): where the map is written, and that input. */
+export function autkMapTiles(spec: unknown): Array<{ path: string; input: string }> {
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return [];
+  return objectsAt(spec as Record<string, unknown>, "map[]").flatMap(({ path, object }) => {
+    const input = autkMapTilesInput(object);
+    return input === null ? [] : [{ path, input }];
+  });
+}
+
+/**
+ * The inputs *spec* draws as map tiles and names nowhere else, each once: the
+ * node loads none of them, and a dashboard's page holds none of their rasters
+ * (projects/dashboard_payload.py). A basemap reads no table, so its title and
+ * its credit may say the input's name. Every other text of the document counts,
+ * whatever it says of the input: a layer's or a plot's `dataRef`, a query, a
+ * plot's title, and the name of another table the input brings, `input_0_1`.
+ * So an input the document may read is never one of these.
+ */
+export function autkMapTilesOnly(spec: unknown): string[] {
+  const drawn = [...new Set(autkMapTiles(spec).map(({ input }) => input))];
+  if (drawn.length === 0) return [];
+  const texts: string[] = [];
+  const left: unknown[] = [spec];
+  while (left.length > 0) {
+    const value = left.pop();
+    if (typeof value === "string") {
+      texts.push(value);
+    } else if (Array.isArray(value)) {
+      for (const item of value) left.push(item);
+    } else if (value !== null && typeof value === "object") {
+      for (const [key, held] of Object.entries(value)) {
+        texts.push(key);
+        if (key !== "basemap") left.push(held);
+      }
+    }
+  }
+  return drawn.filter((input) => {
+    const named = new RegExp(`(?<![A-Za-z0-9_])${input}(?![A-Za-z0-9])`);
+    return !texts.some((text) => named.test(text));
+  });
+}
+
+/**
+ * What a document is told when a map draws as map tiles an input its node does
+ * not have, else null: the first such map, with where it is written
+ * (autkGrammar.json's `mapTilesInputMissing`). *inputs* are the names of the
+ * node's inputs, or null when they are not known. Nothing is said over a node
+ * with no input yet, which asks for one itself.
+ */
+export function autkMapTilesProblem(spec: unknown, inputs: readonly string[] | null): string | null {
+  if (inputs === null || inputs.length === 0) return null;
+  const missing = autkMapTiles(spec).find(({ input }) => !inputs.includes(input));
+  if (missing === undefined) return null;
+  return fill(autkGrammar.mapTilesInputMissing, {
+    at: fill(autkGrammar.keyAt, { path: missing.path }),
+    input: missing.input,
+    inputs: inputs.join(", "),
+  });
 }

@@ -309,6 +309,34 @@ function rasterEnvelopeIn(item: any): any | null {
   return isObject(value) && value.dataType === "raster" ? value : null;
 }
 
+/** Where a table that was read is stored, by its payload: its artifact, and its
+ * place there when that holds several. Read through `storedPlaceOf`. */
+const storedPlaces = new WeakMap<object, { artifact: string; part?: number }>();
+
+/** Keep that the table of *payload* was read from *artifact*, whole or at *part*. */
+function keepPlace(payload: unknown, artifact: string | undefined, part?: number): void {
+  if (!artifact || payload === null || typeof payload !== "object") return;
+  storedPlaces.set(payload, { artifact, ...(part === undefined ? {} : { part }) });
+}
+
+/** *frames*, as they were read from the artifact *source*, each table's place there kept (`keepPlace`). */
+function readFrom(source: string | undefined, frames: GrammarFrame[]): GrammarFrame[] {
+  for (const frame of frames) {
+    if (frame.dataType !== "raster") keepPlace(frame.payload, source, frame.fromBundle ? frame.index : undefined);
+  }
+  return frames;
+}
+
+/**
+ * Where what *frame* holds is stored: its artifact, and its place there when
+ * the artifact is a tuple, a list or a dict of several. Null for a table or a
+ * raster the browser holds alone, as one an Autark node made.
+ */
+export function storedPlaceOf(frame: GrammarFrame): { artifact: string; part?: number } | null {
+  if (frame.dataType !== "raster") return storedPlaces.get(frame.payload) ?? null;
+  return "artifact" in frame.payload ? frame.payload : null;
+}
+
 /** Strip Curio's `{dataType, data}` envelopes down to the value inside. */
 function unwrap(value: any): any {
   return isObject(value) && "data" in value && "dataType" in value ? unwrap(value.data) : value;
@@ -476,6 +504,7 @@ export async function readGrammarInput(input: any, opts: ReadOptions): Promise<G
   if (FRAME_TYPES.has(dataType)) {
     const payload = envelope.data;
     if (payload == null) return { frames: [] };
+    keepPlace(payload, source);
     return { frames: [frameOf(dataType, payload, envelope, input, { fromBundle: false, index: 0, name: named })] };
   }
 
@@ -487,7 +516,7 @@ export async function readGrammarInput(input: any, opts: ReadOptions): Promise<G
 
   const rasterOpts: RasterOptions = { rasters: opts.rasters };
   const found = framesFromPayload(envelope, { ...rasterOpts, source, values: opts.values });
-  const frames = [...found.frames];
+  const frames = [...readFrom(source, found.frames)];
   const skipped = [...found.skipped];
   const values = [...(found.values ?? [])];
   for (const { index, ref } of found.refs) {
@@ -498,6 +527,7 @@ export async function readGrammarInput(input: any, opts: ReadOptions): Promise<G
     const fetched = await read(ref.path);
     const type = ref.dataType ?? fetched?.dataType;
     if (FRAME_TYPES.has(type) && fetched?.data != null) {
+      keepPlace(fetched.data, ref.path);
       frames.push(frameOf(type, fetched.data, fetched, ref, { fromBundle: true, index, circle: index }));
       continue;
     }
@@ -510,7 +540,7 @@ export async function readGrammarInput(input: any, opts: ReadOptions): Promise<G
     // tuple, a pool with tabs) or a raster brings each of them, under the
     // input's position.
     const inner = (opts.bundles || opts.rasters) && fetched != null
-      ? framesFromPayload(fetched, { ...rasterOpts, source: ref.path }).frames.filter(
+      ? readFrom(ref.path, framesFromPayload(fetched, { ...rasterOpts, source: ref.path }).frames).filter(
         (frame) => opts.bundles || frame.dataType === "raster",
       )
       : [];

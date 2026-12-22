@@ -7,10 +7,13 @@ under Solve's validation.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from utk_curio.backend.app.datasets.domain.code_refs import (
     MAX_DATASET_IDS,
     collection_ids_in_code,
 )
+from utk_curio.backend.app.discovery.domain.errors import ResourceNotFound, SourceNotFound
 
 
 def resolve_exec_collections(
@@ -138,13 +141,59 @@ def read_account_for(user) -> str | None:
     return read_account(exec_user_key(user))
 
 
+@dataclass(frozen=True)
+class FoundCollection:
+    """The collection *id* as an account reads it (:func:`found_collections`):
+    *item*, what the Data Catalog says of it, *manifest*, the source its
+    files are in, and *service*, the ``DiscoveryService`` that found it."""
+
+    id: str
+    item: dict
+    manifest: object
+    service: object
+
+    @property
+    def store(self) -> str:
+        """The key of the store that holds it: the account's, or, for one an
+        editor reads through a dataflow, the dataflow owner's
+        (``DiscoveryService.collection_store``)."""
+        return self.service.collection_store(self.item)
+
+
+def found_collections(ids, user_key: str, *, user=None, dataflow_id: str | None = None, strict: bool = False):
+    """A :class:`FoundCollection` for each of *ids* that is a collection the
+    account reads, one after another: its own, and those a dataflow
+    *dataflow_id* it owns or was invited to edit lists. An id that is none of
+    them, or whose source is not there, is left out. So is one whose lookup
+    fails, as on a busy database, which the node that loads it reports as one
+    that is missing; with *strict* that error is raised, for a caller that
+    takes an id left out for one the account may not read. One lookup per id,
+    through the Data Catalog, which asks the database."""
+    from utk_curio.backend.app.discovery.service import DiscoveryService
+
+    service = DiscoveryService(user_key, user=user, dataflow_id=dataflow_id)
+    for dataset_id in ids:
+        try:
+            item, manifest = service.collection(dataset_id)
+        except (ResourceNotFound, SourceNotFound):
+            continue
+        except Exception:  # noqa: BLE001 - one missing collection is its node's error
+            if strict:
+                raise
+            continue
+        yield FoundCollection(dataset_id, item, manifest, service)
+
+
 def resolve_collections(
-    ids: list[str], user_key: str, *, user=None, dataflow_id: str | None = None,
+    ids: list[str], user_key: str, *, user=None, dataflow_id: str | None = None, found: dict | None = None,
+    strict: bool = False,
 ) -> dict:
     """``{datasetId: {root, objects, kind}}`` for each of *ids* that is a
     collection, as :func:`resolve_exec_collections` gives it to a run under
-    *user_key*. An id that is no collection the account reads is left out.
-    One lookup per id, through the Data Catalog, which asks the database.
+    *user_key*. An id that is no collection the account reads is left out,
+    and *strict* raises the error of a lookup that fails
+    (:func:`found_collections`). *found*, when given, is filled with each
+    :class:`FoundCollection`, by id.
 
     A bucket this deployment mounts is read in place: its ``root`` is its
     mount's folder, and ``tail`` what each file's path there starts with
@@ -153,16 +202,11 @@ def resolve_collections(
     copies cached before are not read."""
     from utk_curio.backend.app.discovery.application import bucket_mount_sources, cache_collection
     from utk_curio.backend.app.discovery.infrastructure import storage
-    from utk_curio.backend.app.discovery.service import DiscoveryService
 
-    service = DiscoveryService(user_key, user=user, dataflow_id=dataflow_id)
     out = {}
-    for dataset_id in ids:
-        try:
-            item, manifest = service.collection(dataset_id)
-        except Exception:  # noqa: BLE001 - one missing collection is its node's error
-            continue
-        entry = {"kind": (item.get("collection") or {}).get("kind")}
+    for collection in found_collections(ids, user_key, user=user, dataflow_id=dataflow_id, strict=strict):
+        manifest = collection.manifest
+        entry = {"kind": (collection.item.get("collection") or {}).get("kind")}
         mount = None if manifest.provider.type == "folder" else bucket_mount_sources.ensure(manifest)
         if manifest.provider.type == "folder":
             entry["root"] = str(storage.storage_root(manifest))
@@ -174,11 +218,13 @@ def resolve_collections(
         else:
             # The cached copies are where the collection's store keeps
             # them; a store other than the run's is read, never made into.
-            store_key = service.collection_store(item)
+            store_key = collection.store
             entry["objects"] = str(
-                cache_collection.objects_dir(store_key, dataset_id, create=store_key == user_key)
+                cache_collection.objects_dir(store_key, collection.id, create=store_key == user_key)
             )
-        out[dataset_id] = entry
+        out[collection.id] = entry
+        if found is not None:
+            found[collection.id] = collection
     return out
 
 
