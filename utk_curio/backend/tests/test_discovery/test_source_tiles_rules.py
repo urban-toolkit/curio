@@ -201,6 +201,13 @@ class TestAtOnce:
         desk.run(photo(), person("a"), row(4, y=1))
         assert desk.send() == row(2, y=1)
 
+    def test_an_accounts_places_are_none_of_the_visitors_two(self):
+        desk = Desk()
+        desk.run(photo(), person("a"), row(2))
+        assert desk.send() == row(2)
+        desk.run(photo(), visitor("1"), row(4, y=1))
+        assert desk.send() == row(2, y=1)
+
 
 class TestAMinute:
     def test_no_sixty_seconds_hold_more_requests_than_the_minute_from_the_first_on(self):
@@ -263,6 +270,14 @@ class TestTurns:
         desk.work(60, many, few)
         assert few.took is not None and few.took < 20
         assert many.took is None
+
+    def test_only_the_turns_of_the_last_people_served_are_remembered(self, monkeypatch):
+        monkeypatch.setattr(rules, "TURNS_KEPT", 2)
+        desk = Desk()
+        for y, name in enumerate("abac"):
+            desk.run(photo(), person(name), row(1, y=y))
+            desk.one_after_another(1)
+        assert list(desk.rules._host(photo()).served) == ["account:a", "account:c"]
 
     def test_two_runs_of_768_tiles_started_together_both_finish(self):
         desk = Desk()
@@ -473,6 +488,16 @@ class TestA404:
             desk.back(tile, NOT_FOUND)
         assert desk.rules.without_a_picture(photo(), row(3), desk.now) == row(3)[1:]
 
+    def test_one_that_is_answered_again_after_its_hour_is_known_from_then_on(self, monkeypatch):
+        monkeypatch.setattr(rules, "NONES_KEPT", 2)
+        first, second, third = row(3)
+        desk = Desk()
+        for desk.now, tile in ((0, first), (10, second), (3_600, first), (3_601, third)):
+            desk.run(photo(), person("a"), [tile])
+            assert desk.send() == [tile]
+            desk.back(tile, NOT_FOUND)
+        assert desk.rules.without_a_picture(photo(), row(3), desk.now) == [first, third]
+
 
 class TestTriedAgain:
     @pytest.mark.parametrize("answer", [NO_ANSWER, BROKEN, BUSY])
@@ -515,6 +540,21 @@ class TestTriedAgain:
         assert run.came == [(tile, answer)] and run.over is None
         desk.now = 100
         assert desk.send() == []
+
+    def test_each_run_has_its_own_three_tries_and_the_first_that_is_due_sends(self):
+        tile = Tile(18, 0, 0)
+        desk = Desk()
+        run = desk.run(photo(), person("a"), [tile])
+        desk.send()
+        desk.back(tile, BROKEN)
+        later = desk.run(photo(), person("b"), [tile])
+        for due in (5, 10, 40):  # the first run's 5 s, then the later one's 5 and 30
+            desk.now = due - 0.5
+            assert desk.send() == []
+            desk.now = due
+            assert desk.send() == [tile]
+            desk.back(tile, BROKEN)
+        assert run.came == later.came == [(tile, BROKEN)] and not desk.rules._host(photo()).wants
 
     def test_a_tile_one_run_misses_is_asked_for_again_by_the_next(self):
         tile = Tile(18, 0, 0)
@@ -633,6 +673,20 @@ class TestDown:
         for desk.now in (1_030, 1_149.5):
             assert desk.send() == []
         desk.now = 1_150
+        assert desk.send() == row(1)
+
+    def test_the_30_s_are_from_the_first_that_was_sent_though_it_ends_last(self):
+        desk = Desk()
+        desk.run(photo(), person("a"), row(1))
+        assert desk.send() == row(1)
+        desk.now = 20
+        for _ in range(4):
+            assert desk.fail() is None
+        desk.now = 30
+        desk.back(Tile(18, 0, 0), BUSY)
+        for desk.now in (30, 149.5):
+            assert desk.send() == []
+        desk.now = 150
         assert desk.send() == row(1)
 
     @pytest.mark.parametrize("answer", [NO_ANSWER, refused(502), refused(503), refused(504)])
@@ -804,6 +858,20 @@ class TestInAPause:
         desk.back(Tile(18, 0, 0), refused(429, wait_s=seconds))
         assert run.over == Why(ASKED, words="its own words", minutes=minutes)
 
+    def test_a_try_that_fails_in_a_pause_the_service_asked_for_is_one_of_the_three(self):
+        first, second = row(2)
+        desk = Desk()
+        run = desk.run(photo(), person("a"), [first, second])
+        for desk.now in (0, 5):
+            assert desk.send() == [first, second]
+            desk.back(first, BROKEN)
+            desk.back(second, BROKEN)
+        desk.now = 35
+        assert desk.send() == [first, second]
+        desk.back(second, refused(429, wait_s=60))
+        desk.back(first, NO_ANSWER)
+        assert [tile for tile, _ in run.came] == [second, first] and run.over is None
+
     def test_a_run_whose_last_tile_went_missing_needs_no_request_and_does_not_end(self):
         desk = Desk()
         run = desk.run(photo(), person("a"), row(1))
@@ -894,12 +962,18 @@ class TestTheEndOfARun:
         desk = Desk()
         run = desk.run(few, person("a"), row(50))
         assert len(desk.send()) == 4
-        desk.now = 40
-        desk.rules.heard_from(run, desk.now)
-        desk.now = 99.5
+        desk.now = 20
+        desk.rules.ask(run, [], desk.now)
+        desk.now = 79.5
         desk.rules.tick(desk.now)
         assert run.over is None
-        desk.now = 100
+        desk.rules.heard_from(run, desk.now)
+        for tile in row(4):
+            desk.back(tile, NO_ANSWER)  # so that none is out for 2 minutes
+        desk.now = 139
+        desk.rules.tick(desk.now)
+        assert run.over is None
+        desk.now = 139.5
         desk.rules.tick(desk.now)
         assert run.over == Why(LEFT)
         assert desk.whole_day(few, person("a")) == 96
@@ -935,6 +1009,14 @@ class TestTheEndOfARun:
         desk.rules.ask(run, row(16), desk.now)
         assert desk.send() == []
         assert desk.rules.run("another") is None
+
+    def test_only_the_last_runs_that_ended_are_remembered(self, monkeypatch):
+        monkeypatch.setattr(rules, "OVER_KEPT", 2)
+        desk = Desk()
+        runs = [desk.run(photo(), person("a"), row(1)) for _ in range(3)]
+        for run in runs:
+            desk.rules.end(run, desk.now)
+        assert [desk.rules.run(run.id) for run in runs] == [None, *runs[1:]]
 
     def test_an_open_run_names_its_tiles_those_that_were_here_too(self):
         here, new, another = row(3)

@@ -216,11 +216,10 @@ class Run:
     there is news."""
 
     def __init__(self, run_id: str, photo, asker: Asker, named: Iterable[Tile], new: Iterable[Tile],
-                 order: int, now: float) -> None:
+                 now: float) -> None:
         self.id = run_id
         self.photo = photo
         self.asker = asker
-        self.order = order
         self.wake: Callable[[], None] = _nobody
         #: Every tile it is about, those that were here already too: the store
         #: keeps them while the run is open.
@@ -385,7 +384,8 @@ class Rules:
         #: The tiles a service has no picture for, each until when it is not
         #: asked for again, the one known longest first.
         self._none: OrderedDict[tuple[str, Tile], float] = OrderedDict()
-        self._count = 0
+        #: How many turns were given.
+        self._turns = 0
 
     # -- a run ----------------------------------------------------------------
 
@@ -399,7 +399,7 @@ class Rules:
         their whole number is taken from the person's day. Or why it does not
         start: the day has too few left, or the service is paused for longer
         than a run waits."""
-        run = Run(run_id, photo, asker, named, new, self._next_count(), now)
+        run = Run(run_id, photo, asker, named, new, now)
         host = self._host(photo)
         day = self._day(photo, asker, now)
         wait = day.seconds_until(now, run.taken)
@@ -559,8 +559,8 @@ class Rules:
     def _turn(self, host: _Host, now: float) -> tuple[Want, Run] | None:
         """The tile that goes next at *host*, and the run whose turn it is: the
         person served longest ago goes first, one never served before all, then
-        so among a person's runs, and a run's tiles in order. None when nobody's
-        may be sent."""
+        so among a person's runs, and a run's tiles in order. Of two that are
+        even, the run that began first. None when nobody's may be sent."""
         ready = []
         for run in host.runs.values():
             first = next(
@@ -568,14 +568,15 @@ class Rules:
             )
             if first is not None:
                 ready.append((first, run))
-        ready.sort(key=lambda each: (host.served.get(each[1].asker.person, 0), each[1].served, each[1].order))
+        # The runs are held in the order they began, which a sort keeps among the even
+        ready.sort(key=lambda each: (host.served.get(each[1].asker.person, 0), each[1].served))
         return next((each for each in ready if host.has_room(each[1], now)), None)
 
     def _take_a_place(self, host: _Host, want: Want, run: Run) -> Want:
         person = run.asker.person
-        run.served = self._next_count()
+        self._turns += 1
         host.served.pop(person, None)
-        host.served[person] = run.served
+        host.served[person] = run.served = self._turns
         while len(host.served) > TURNS_KEPT:
             host.served.popitem(last=False)
         want.state, want.by = LOOKED_FOR, run
@@ -620,8 +621,7 @@ class Rules:
         the one that is on changes nothing."""
         if host.is_paused(now) and host.pause.until >= pause.until:
             return
-        host.pause = pause
-        host.failures, host.after_a_pause = 0, True
+        host.pause, host.after_a_pause = pause, True
 
     def _try_again(self, want: Want, answer: Answer, now: float) -> None:
         """A request failed: each run asks again a little later, or misses the
@@ -715,7 +715,3 @@ class Rules:
         self._none[key] = now + NONE_FOR_S
         while len(self._none) > NONES_KEPT:
             self._none.popitem(last=False)
-
-    def _next_count(self) -> int:
-        self._count += 1
-        return self._count
