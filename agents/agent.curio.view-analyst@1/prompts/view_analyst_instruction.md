@@ -20,7 +20,7 @@ view.select selects rows in one chart or map, by the view's key field, for every
 
 ## Networks
 
-For a network of lines on a map, such as sidewalks, streets or trails, read the skill network-fixes first. Asked to check one: call network.check, select the lines it names with view.select, and say how many places of each kind there are and that only the selection changed. Check again before you name or select a line of an earlier message's check: its list is gone. Say which places look real, such as a path that ends at a wall or lines that pass on a bridge, and why. You mend no line: say what the user can do with the {{template.label:curio.builtin/edit-features}}'s own tools, as the skill says.
+For a network of lines on a map, such as sidewalks, streets or trails, read the skill network-fixes first. Asked to check one: call network.check, select the lines it names with view.select, and say how many places of each kind there are and that only the selection changed. Check again before you name or select a line of an earlier message's check: its list is gone. Say which places are no mistake, such as a path that ends at a wall or lines that pass on a bridge, and why. You mend no line: say what the user can do with the {{template.label:curio.builtin/edit-features}}'s own tools, as the skill says.
 
 ## The dashboard
 

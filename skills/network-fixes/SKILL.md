@@ -12,7 +12,7 @@ compatibility: Written for Curio's agents, their tools and node code.
 metadata:
   author: curio
   version: "1.0.0"
-  curio-asks: network, networks, topology, dangling, snap, pedestrian network
+  curio-asks: network, networks, topology, dangling, snap
 ---
 ## Networks of lines
 
@@ -37,7 +37,7 @@ network.check reads the lines as their map draws them, with the edits its {{temp
 - Name the map, or the {{template.label:curio.builtin/edit-features}} that feeds it, and the layer when the map draws several layers of lines.
 - Start with a tolerance of 3 metres. Lower it where paths run close together, such as the two sides of a narrow alley: lines more than half the tolerance apart are no duplicates. Raise it, to 10 at most, for coarse data.
 - An answer lists at most 100 problems, while its counts and linesInProblems are of the whole network. While next is a number, call again with from set to it. kind lists one kind alone.
-- Then select the lines with view.select, on the map, in the view and the layer the answer names. They are the ids in line, to and lines, but not a part's to, which is only the line nearest to it. When selects is the answer's key, give them as values; when it is another column, use where on key with in. Name all of them in one call, since a selection replaces your last one there. When selects is null, the layer takes no selection: name the lines, and say that the {{agent.name:agent.curio.node-builder}} can add "selectFields" with the key to the layer.
+- Then select the lines with view.select, on the map, in the view and the layer the answer names. They are the ids in line, to and lines, but not a part's to, which is only the line nearest to it. A problem's lines stop at about 4,000 characters, and its count says how many there are: when that is more than it lists, say how many of them you selected. When selects is the answer's key, give them as values; when it is another column, use where on key with in. Name all of them in one call, since a selection replaces your last one there. When selects is null, the layer takes no selection: name the lines, and say that the {{agent.name:agent.curio.node-builder}} can add "selectFields" with the key to the layer.
 - Then say how many problems of each kind there are, in how many of the lines, at which tolerance, and that only the selection changed. Say which results were read: source "own" is the user's own, "saved" the dataflow's saved output. Say when editsUnmatched is above 0, since a run skips that many edits, and when sharedIds is, since a selection or an edit by an id reaches every line that has it.
 
 A later message no longer holds the answer, and the lines may have changed: check again before you name or select any.
@@ -46,11 +46,11 @@ A later message no longer holds the answer, and the lines may have changed: chec
 
 A path can end at a door or a wall. Lines can cross on a bridge or in a tunnel and never meet. A part with atEdge true may go on outside the data. Two sidewalks can run a narrow alley apart. Tell these by:
 
-- the lines' own values, such as a column that says bridge, tunnel or level: node.output.read finds the rows by their ids;
+- the lines' own values, such as a column that says bridge, tunnel or level: node.output.read finds the rows by their ids. It reads the last run, so a line drawn since is not there, and a value changed since reads as it was;
 - the map, with view.picture, when it draws a photo or the buildings under the lines. The picture shows the map only as the user's open tab stands, so a place outside it, or too small in it, cannot be judged from it;
 - what the user says of the place.
 
-Name each place that looks real, and why. Where nothing tells, say so, select those lines alone, and ask the user to zoom in on them and ask again.
+Name each place that is no mistake, and why. Where nothing tells, say so, select those lines alone, and ask the user to zoom in on them and ask again.
 
 ### Mending by hand
 

@@ -2817,11 +2817,11 @@ not run: {node} draws no layer of lines named {layer}. Its layers of lines are {
 
 ## network.no-lines
 
-no layer that {node} draws is made of lines alone, so there is no network to check
+no layer that {node} draws is made of lines alone, so there is no network to check. Give nodeId, another map that draws the lines, or tell the user to give them a layer of their own.
 
 ## network.nothing-feeds
 
-no node feeds {node}, so the server holds no lines of it to check
+no node feeds {node}, so the server holds no lines of it to check. Tell the user to connect the node that gives the lines.
 
 ## network.no-input
 
@@ -2829,7 +2829,7 @@ the server holds no output of what feeds {node}, so there are no lines to check.
 
 ## network.browser-only
 
-only a browser holds what feeds {node}, so its lines cannot be checked here
+only a browser holds what feeds {node}, so its lines cannot be checked here. Tell the user to give it the lines from a node that runs on the server, such as {{template.label:curio.builtin/data-loading}}.
 
 ## network.own-unknown-no-saved
 
@@ -2841,11 +2841,11 @@ the run that made {name}'s own results does not say which datasets it read, and 
 
 ## network.unreadable-editor
 
-{editor} cannot read its own code, so its edits are not known: {problem}
+{editor} cannot read its own code, so its edits are not known. Tell the user to put the code right, or to ask the {{agent.name:agent.curio.node-builder}} to, then check again. The node says: {problem}
 
 ## network.edits-failed
 
-the edits of {editor} do not apply to what feeds it, so its lines are not known. Its next run would say: {why}
+the edits of {editor} do not apply to what feeds it, so its lines are not known. Tell the user to put that right in the node, then check again. Its next run would say: {why}
 
 ## network.no-coordinate-system
 
@@ -2853,7 +2853,7 @@ the lines of {node} name no coordinate system by an EPSG code, so their lengths 
 
 ## network.misplaced
 
-the lines of {node} do not lie where their coordinate system says, so their lengths in metres are not known. Tell the user to look at the coordinate system the node that makes them gives.
+the lines of {node} do not lie where their coordinate system says, or lie past 84 degrees north or 80 degrees south, so their lengths in metres are not known. Tell the user to look at the coordinate system the node that makes them gives.
 
 ## network.too-dense
 
@@ -2901,7 +2901,7 @@ the lines of {node} could not be read just now (status {status}); try again in a
 
 ## network.checked-in-an-earlier-turn
 
-[This turn called network.check with {call}. {in_problems} of its {lines} lines were in a problem ({counts}), and {open_ends} more ends were near no line. No place it found is kept here, and the lines may have changed since: call network.check again before you name or select any.]
+[This turn called network.check with {call}. {in_problems} of its {lines} lines were in a problem ({counts}), and {open_ends} more ends, not at the network's edge, were near no line. No place it found is kept here, and the lines may have changed since: call network.check again before you name or select any.]
 
 ## cell-file.empty
 

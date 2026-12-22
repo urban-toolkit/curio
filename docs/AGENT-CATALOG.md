@@ -410,7 +410,7 @@ The View Analyst selects rows in a chart or a map for everyone in the dataflow w
 
 ### Networks of lines
 
-Ask the View Analyst whether the lines of a map join up, such as "Check the sidewalk network", and it finds the places where they do not, shows how many there are of each kind on a card, and selects their lines on the map for everyone in the dataflow ([Checking a network of lines](USAGE.md#checking-a-network-of-lines)). It says which places look real, such as a path that ends at a wall, by what the lines' own values and the map show. It mends none of them: it tells you which of the Map Editor's tools does, and checks again when you ask. It checks a map's lines from the same results it picks a selection's rows from, your own or the dataflow's saved output, and says which.
+Ask the View Analyst whether the lines of a map join up, such as "Check the sidewalk network", and it finds the places where they do not, shows how many there are of each kind on a card, and selects their lines on the map for everyone in the dataflow ([Checking a network of lines](USAGE.md#checking-a-network-of-lines)). It says which places are no mistake, such as a path that ends at a wall, by what the lines' own values and the map show. It mends no line. For an end, a near-duplicate or a cut-off part, it tells you which of the Map Editor's tools does. None of them mends a crossing without a shared vertex, so for an analysis of routes it tells you to split the lines there first, in a Python Computation node. It checks again when you ask. It checks a map's lines from the same results it picks a selection's rows from, your own or the dataflow's saved output, and says which.
 
 ### The Evaluator's report
 

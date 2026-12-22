@@ -862,9 +862,12 @@ of each kind:
 - **Cut-off parts**: lines joined to each other and to nothing else.
 
 It then selects those lines on the map for everyone in the dataflow, as
-[an agent's selection](#an-agents-selection), and says which places look real,
-such as a path that ends at a wall. It changes no line: mend them with the tools
-of the [Map Editor](#the-map-editor-node), then ask it to check again.
+[an agent's selection](#an-agents-selection), and says which places are no
+mistake, such as a path that ends at a wall. It changes no line: mend an end, a
+near-duplicate or a cut-off part with the tools of the
+[Map Editor](#the-map-editor-node), then ask it to check again. None of those
+tools mends a crossing without a shared vertex: for an analysis of routes, split
+the lines there first, in a Python Computation node.
 
 - It checks the lines as the map draws them, with the edits its Map Editor
   holds, committed or not.
