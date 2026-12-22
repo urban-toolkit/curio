@@ -34,7 +34,15 @@ import {
   withDeclaredWidgetValues,
 } from '../../utils/nodeSettingsWriters';
 import nodeSettings from '../../contracts/nodeSettings.json';
-import { matchSelections, objectRows, type IncomingSelection, type SelectDetail } from '../../utils/selectionMatch';
+import { selectionsForTable, type ViewTable } from '../../utils/autkSelects';
+import {
+  columnRows,
+  featureRows,
+  matchSelections,
+  objectRows,
+  type IncomingSelection,
+  type SelectDetail,
+} from '../../utils/selectionMatch';
 import {
   CARD_SELECT,
   PLAYER_SELECT,
@@ -171,17 +179,35 @@ interface Received {
   subscribe: (listener: () => void) => () => void;
 }
 
-/** The selections *received* holds, read again whenever they change. */
-function useReceived(received: Received): IncomingSelection[] {
-  return useSyncExternalStore(received.subscribe, received.get);
+/** A tab's selections: the view's, and the tab at *open* of its *tabs*. */
+interface TabReceived {
+  received: Received;
+  tabs: any[];
+  open: number;
+}
+
+/** The tables of *tabs*, by the names a pick on a map gives them. */
+const tablesOf = (tabs: any[]): ViewTable[] => tabs.map((tab) => ({ name: tab?.layerName, held: Object(tab) }));
+
+/** A tab's rows, read one at a time. */
+const rowsOfTab = (tab: any) => (tab.dataType === 'geodataframe' ? featureRows(tab.data) : columnRows(tab.data));
+
+/**
+ * The selections *received* holds, read again whenever they change, as the
+ * open tab matches them: a pick by row on another tab's table lights none of
+ * its rows, unless it holds the same ones (utils/autkSelects `selectionsForTable`).
+ */
+function useReceived({ received, tabs, open }: TabReceived): IncomingSelection[] {
+  const held = useSyncExternalStore(received.subscribe, received.get);
+  return useMemo(() => selectionsForTable(held, tablesOf(tabs), open, rowsOfTab), [held, tabs, open]);
 }
 
 /**
  * A table's tab (adapters/node/components/TabBodies) that lights the rows the
  * selections the view receives pick, as a chart linked to another lights them.
  */
-function LitTabTable({ received, ...table }: { received: Received } & React.ComponentProps<typeof TabTable>) {
-  const selections = useReceived(received);
+function LitTabTable({ received, tabs, open, ...table }: TabReceived & React.ComponentProps<typeof TabTable>) {
+  const selections = useReceived({ received, tabs, open });
   return <TabTable {...table} selections={selections} />;
 }
 
@@ -197,8 +223,8 @@ function litFlags(selections: IncomingSelection[], rows: any[], flags: string[])
 }
 
 /** The cards of a tab, each lit as `litFlags` says. */
-function LitCards({ received, rows, interacted, ...cards }: { received: Received } & React.ComponentProps<typeof ImageCardGrid>) {
-  const selections = useReceived(received);
+function LitCards({ received, tabs, open, rows, interacted, ...cards }: TabReceived & React.ComponentProps<typeof ImageCardGrid>) {
+  const selections = useReceived({ received, tabs, open });
   const lit = useMemo(() => litFlags(selections, rows, interacted), [selections, rows, interacted]);
   return <ImageCardGrid {...cards} rows={rows} interacted={lit} />;
 }
@@ -548,6 +574,8 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
           <div style={{ flex: 1, minHeight: 0 }}>
             <LitCards
               received={received}
+              tabs={view.tabs}
+              open={openTab}
               nodeId={data.nodeId}
               rows={rows}
               imageColumns={shownImageColumns}
@@ -568,6 +596,8 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
         <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, minWidth: 0 }}>
           <LitTabTable
             received={received}
+            tabs={view.tabs}
+            open={openTab}
             key={openTab}
             outputTable={rows}
             dtypes={dtypes}
