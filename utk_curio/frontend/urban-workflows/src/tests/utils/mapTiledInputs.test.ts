@@ -1,0 +1,243 @@
+/**
+ * The inputs an Autark document draws as map tiles (utils/mapTiledInputs):
+ * which stored output each names, whichever way the input holds it, what is
+ * refused before the server is asked, and what a draw then never loads.
+ */
+const mockFetchData = jest.fn();
+jest.mock("../../services/api", () => ({ fetchData: (path: string) => mockFetchData(path), fetchPreviewData: jest.fn() }));
+
+import { autkSourcesFrom, readAutkInput } from "../../utils/autkInput";
+import {
+  mapTiledFrames,
+  mapTiledOutputs,
+  readWithoutMapTiled,
+  withoutMapTiled,
+} from "../../utils/mapTiledInputs";
+
+const PLACE = { type: "Point", coordinates: [-87.6, 41.9] };
+const layer = (...names: string[]) => ({
+  type: "FeatureCollection",
+  features: names.map((name) => ({ type: "Feature", geometry: PLACE, properties: { name } })),
+});
+const geo = (...names: string[]) => ({ dataType: "geodataframe", data: layer(...names) });
+/** A raster collection's rows, a file each: a new table each time, as each read is. */
+const files = () => ({ dataType: "dataframe", data: { curio_file: { 0: "a.tif", 1: "b.tif" } } });
+const photo = { dataType: "raster", data: "/store/photo.tif", meta: { width: 9000, height: 9000, count: 3 } };
+/** A raster as an Autark node hands one on: its cells, held by the browser. */
+const heatmap = { dataType: "raster", data: { type: "FeatureCollection", features: [], grid: {} }, layerName: "heat" };
+
+const tiles = (input: string) => ({ source: { urlTemplate: input, attribution: "" } });
+/** A map of *input* as map tiles, under *layers*. */
+const map = (input: string, ...layers: string[]) => ({
+  basemap: tiles(input), layerRefs: layers.map((dataRef) => ({ dataRef })),
+});
+
+/** What the store answers, by artifact. */
+let stored: Record<string, unknown>;
+
+beforeEach(() => {
+  stored = {};
+  mockFetchData.mockReset();
+  mockFetchData.mockImplementation(async (path: string) => stored[path]);
+});
+
+const outputsOf = async (input: unknown, spec: unknown) => {
+  const { outputs, problem } = await mapTiledOutputs(input, spec, readAutkInput);
+  return { ...Object.fromEntries(outputs), ...(problem ? { problem } : {}) };
+};
+
+describe("the stored output an input names", () => {
+  it("is the artifact of a raster or a table, with nothing read", async () => {
+    for (const dataType of ["raster", "geodataframe", "dataframe"]) {
+      expect(await outputsOf({ path: "art-1", dataType }, { map: map("input_0") }))
+        .toEqual({ input_0: { fileName: "art-1", part: null } });
+    }
+    expect(mockFetchData).not.toHaveBeenCalled();
+  });
+
+  it("is the one on the circle its number names", async () => {
+    const input = {
+      dataType: "outputs",
+      data: [{ path: "photo", dataType: "raster" }, { path: "walks", dataType: "geodataframe" }],
+    };
+    expect(await outputsOf(input, { map: map("input_0", "input_1") })).toEqual({ input_0: { fileName: "photo", part: null } });
+    expect(await outputsOf(input, { map: map("input_1", "input_0") })).toEqual({ input_1: { fileName: "walks", part: null } });
+    expect(await outputsOf(input, { map: [map("input_0"), map("input_1"), map("input_0")] }))
+      .toEqual({ input_0: { fileName: "photo", part: null }, input_1: { fileName: "walks", part: null } });
+    expect(mockFetchData).not.toHaveBeenCalled();
+  });
+
+  it("is a tuple's raster or table by its place there, on one circle and on one of several", async () => {
+    stored.pair = { dataType: "outputs", data: [geo("a"), photo, files()] };
+    const alone = { path: "pair", dataType: "outputs" };
+    expect(await outputsOf(alone, { map: [map("input_1", "input_0"), map("input_2")] }))
+      .toEqual({ input_1: { fileName: "pair", part: 1 }, input_2: { fileName: "pair", part: 2 } });
+    stored.photoFirst = { dataType: "outputs", data: [photo, geo("a")] };
+    stored.filesFirst = { dataType: "outputs", data: [files(), geo("a")] };
+    const several = {
+      dataType: "outputs",
+      data: [
+        { path: "photoFirst", dataType: "outputs" }, { path: "walks", dataType: "geodataframe" },
+        { path: "filesFirst", dataType: "outputs" },
+      ],
+    };
+    stored.walks = geo("walk");
+    expect(await outputsOf(several, { map: [map("input_0", "input_1"), map("input_2")] }))
+      .toEqual({ input_0: { fileName: "photoFirst", part: 0 }, input_2: { fileName: "filesFirst", part: 0 } });
+  });
+
+  it("is a dict's by its place among the keys, and a list's by its place in it", async () => {
+    stored.keyed = { dataType: "dict", data: { walks: geo("a"), photo, table: files() } };
+    expect(await outputsOf({ path: "keyed", dataType: "dict" }, { map: [map("input_1", "walks"), map("input_2")] }))
+      .toEqual({ input_1: { fileName: "keyed", part: 1 }, input_2: { fileName: "keyed", part: 2 } });
+    stored.listed = { dataType: "list", data: [photo, photo] };
+    expect(await outputsOf({ path: "listed", dataType: "list" }, { map: map("input_1") }))
+      .toEqual({ input_1: { fileName: "listed", part: 1 } });
+  });
+
+  it("is what an input saved without its type turns out to be", async () => {
+    stored.table = files();
+    stored.raster = photo;
+    expect(await outputsOf({ path: "table" }, { map: map("input_0") })).toEqual({ input_0: { fileName: "table", part: null } });
+    expect(await outputsOf({ path: "raster" }, { map: map("input_0") })).toEqual({ input_0: { fileName: "raster", part: null } });
+    stored.other = files();
+    expect(await outputsOf(
+      { dataType: "outputs", data: [{ path: "raster" }, { path: "other" }] },
+      { map: [map("input_1"), map("input_0")] },
+    )).toEqual({ input_0: { fileName: "raster", part: null }, input_1: { fileName: "other", part: null } });
+  });
+
+  it("is what a Data Pool read, for the one table or the raster it hands on", async () => {
+    expect(await outputsOf({ ...files(), filename: "loaded" }, { map: map("input_0") }))
+      .toEqual({ input_0: { fileName: "loaded", part: null } });
+    const tab = { ...photo, artifact: "pair", part: 1 };
+    expect(await outputsOf({ ...tab, filename: "pair" }, { map: map("input_0") }))
+      .toEqual({ input_0: { fileName: "pair", part: 1 } });
+    expect(await outputsOf({ dataType: "outputs", data: [geo("a"), tab], filename: "pair" }, { map: map("input_1", "input_0") }))
+      .toEqual({ input_1: { fileName: "pair", part: 1 } });
+  });
+
+  it("is none while nothing arrived, and for a document with no map tiles", async () => {
+    expect(await outputsOf("", { map: map("input_0") })).toEqual({});
+    expect(await outputsOf(null, { map: map("input_0") })).toEqual({});
+    expect(await outputsOf({ path: "x", dataType: "outputs" }, { map: { basemap: { source: "cartoLight" }, layerRefs: [] } })).toEqual({});
+    expect(mockFetchData).not.toHaveBeenCalled();
+    stored.words = { dataType: "str", data: "nothing to draw" };
+    expect(await outputsOf({ path: "words", dataType: "str" }, { map: map("input_0") })).toEqual({});
+  });
+});
+
+describe("what is refused before the server is asked", () => {
+  it("is an input the node does not have, in the contract's words", async () => {
+    const two = {
+      dataType: "outputs",
+      data: [{ path: "photo", dataType: "raster" }, { path: "walks", dataType: "geodataframe" }],
+    };
+    expect(await outputsOf(two, { map: map("input_2", "input_1") })).toEqual({
+      problem: "The basemap at map names input_2, an input this node does not have. It has input_0, input_1.",
+    });
+    expect(await outputsOf({ path: "photo", dataType: "raster" }, { map: [map("input_0"), map("input_1")] })).toMatchObject({
+      problem: "The basemap at map[1] names input_1, an input this node does not have. It has input_0.",
+    });
+    stored.pair = { dataType: "outputs", data: [geo("a"), photo] };
+    expect(await outputsOf({ path: "pair", dataType: "outputs" }, { map: map("input_2") })).toEqual({
+      problem: "The basemap at map names input_2, an input this node does not have. It has input_0, input_1.",
+    });
+  });
+
+  it("is a raster an Autark node made, on its circle or in what it handed on", async () => {
+    const problem = "input_0 cannot be drawn: it was made in the browser, so it has no file to draw as map tiles. "
+      + 'Draw it as a layer: "layerRefs": [{"dataRef": "input_0"}].';
+    expect(await outputsOf(heatmap, { map: map("input_0") })).toEqual({ problem });
+    // From a Data Pool that names the output it read the raster's cells from.
+    expect(await outputsOf({ ...heatmap, filename: "kept" }, { map: map("input_0") })).toEqual({ problem });
+    expect(await outputsOf(
+      { dataType: "outputs", data: [heatmap, { path: "walks", dataType: "geodataframe" }] },
+      { map: map("input_0", "input_1") },
+    )).toEqual({ problem });
+  });
+
+  it("is a table with no file of its own, one of a Data Pool's several", async () => {
+    expect(await outputsOf({ dataType: "outputs", data: [files(), geo("a")], filename: "pair" }, { map: map("input_0", "input_1") }))
+      .toEqual({
+        problem: "input_0 cannot be drawn: it was handed on in the browser, so it has no file to draw as map tiles. "
+          + "Connect the node that returns it to this one.",
+      });
+  });
+
+  it("is an input of several named layers", async () => {
+    stored.layers = {
+      dataType: "list",
+      data: [{ name: "roads", type: "roads", geojson: layer("a") }, { name: "parks", type: "parks", geojson: layer("b") }],
+    };
+    expect(await outputsOf({ path: "layers", dataType: "list" }, { map: map("input_0", "roads") })).toEqual({
+      problem: "input_0 cannot be drawn: it brings several layers (roads, parks), and map tiles draw one image. "
+        + "Return the one to draw by itself.",
+    });
+  });
+});
+
+describe("what a draw loads", () => {
+  const two = {
+    dataType: "outputs",
+    data: [{ path: "files", dataType: "dataframe" }, { path: "walks", dataType: "geodataframe" }],
+  };
+
+  it("leaves an input only a basemap names out, its circle empty, so the others keep their names", async () => {
+    stored = { files: files(), walks: geo("walk") };
+    const spec = { map: map("input_0", "input_1") };
+    expect(withoutMapTiled(two, spec)).toEqual({ ...two, data: [null, two.data[1]] });
+    const read = await readWithoutMapTiled(two, spec, readAutkInput);
+    expect(mockFetchData.mock.calls).toEqual([["walks"]]);
+    const { sources, inputProblem } = autkSourcesFrom(read, spec);
+    expect(sources.map((source) => source.outputTableName)).toEqual(["input_1"]);
+    expect(inputProblem).toBeUndefined();
+  });
+
+  it("reads nothing when that is all the input", async () => {
+    expect(withoutMapTiled({ path: "files", dataType: "dataframe" }, { map: map("input_0") })).toBeNull();
+    const read = await readWithoutMapTiled({ path: "files", dataType: "dataframe" }, { map: map("input_0") }, readAutkInput);
+    expect(read).toEqual({ frames: [] });
+    expect(mockFetchData).not.toHaveBeenCalled();
+  });
+
+  it("reads one a layer draws too, or anything else of the document names", async () => {
+    stored = { files: files(), walks: geo("walk") };
+    for (const spec of [
+      { map: map("input_0", "input_0", "input_1") },
+      { map: map("input_0", "input_1"), plot: { dataRef: "input_0" } },
+      { map: map("input_0", "input_1"), data: [{ type: "sql", query: "SELECT * FROM input_0", outputTableName: "own" }] },
+    ]) {
+      expect(withoutMapTiled(two, spec)).toBe(two);
+      await readWithoutMapTiled(two, spec, readAutkInput);
+      expect(mockFetchData.mock.calls.map(([path]) => path)).toEqual(["files", "walks"]);
+      mockFetchData.mockClear();
+    }
+  });
+
+  it("reads the whole input where a layer names a table by the layer it holds", async () => {
+    stored = { named: { ...geo("a"), layerName: "sidewalks" }, walks: geo("walk") };
+    const named = { ...two, data: [{ path: "named", dataType: "geodataframe" }, two.data[1]] };
+    const spec = { map: map("input_0", "sidewalks", "input_1") };
+    const read = await readWithoutMapTiled(named, spec, readAutkInput);
+    expect(autkSourcesFrom(read, spec).sources.map((source) => source.outputTableName)).toEqual(["sidewalks", "input_1"]);
+  });
+
+  it("leaves a tuple whole, and says which of what it holds only a basemap names", async () => {
+    stored.pair = { dataType: "outputs", data: [photo, geo("a")] };
+    const pair = { path: "pair", dataType: "outputs" };
+    const spec = { map: map("input_0", "input_1") };
+    expect(withoutMapTiled(pair, spec)).toBe(pair);
+    const { frames } = await readWithoutMapTiled(pair, spec, readAutkInput);
+    expect([...mapTiledFrames(frames, spec)]).toEqual([frames[0]]);
+    expect(mapTiledFrames(frames, { map: map("input_0", "input_0") }).size).toBe(0);
+    expect(mapTiledFrames(frames, { map: { layerRefs: [{ dataRef: "input_0" }] } }).size).toBe(0);
+  });
+
+  it("keeps a dict's raster that a layer names by its key", async () => {
+    stored.keyed = { dataType: "dict", data: { photo, walks: geo("a") } };
+    const { frames } = await readAutkInput({ path: "keyed", dataType: "dict" });
+    expect([...mapTiledFrames(frames, { map: map("input_0", "walks") })]).toEqual([frames[0]]);
+    expect(mapTiledFrames(frames, { map: map("input_0", "photo", "walks") }).size).toBe(0);
+  });
+});

@@ -59,9 +59,9 @@ function frameNamed(frames: readonly GrammarFrame[], name: string): GrammarFrame
     ?? frames.find((frame) => namesOf(frame, frames).includes(name));
 }
 
-/** The input names that name one of *frames*, in order, or the frames' own names when none does. */
+/** The input names that name one of *frames*, in order, or the frames' own names when none does. None of no frames. */
 function inputsAmong(frames: readonly GrammarFrame[]): string[] {
-  const places = Math.max(...frames.flatMap(({ index, circle }) => [index, circle])) + 1;
+  const places = Math.max(-1, ...frames.flatMap(({ index, circle }) => [index, circle])) + 1;
   const inputs = Array.from({ length: places }, (_, at) => inputTableName(at)).filter((name) => frameNamed(frames, name));
   return inputs.length > 0 ? inputs : frames.map(autkTableName);
 }
@@ -89,12 +89,11 @@ export async function mapTiledOutputs(
 ): Promise<{ outputs: Map<string, StoredOutput>; problem: string | null }> {
   const outputs = new Map<string, StoredOutput>();
   const names = [...new Set(autkMapTiles(spec).map((tiles) => tiles.input))];
-  if (names.length === 0 || input == null || input === "") return { outputs, problem: null };
+  if (names.length === 0) return { outputs, problem: null };
   const circles = circlesOf(input);
   // One input that is no table and no raster holds them, by their places in it.
   const holdsThem = circles.length === 1 && !isOneOutput(circles[0]);
   let frames: GrammarFrame[] | null = holdsThem ? (await read(input)).frames : null;
-  if (frames?.length === 0) return { outputs, problem: null };
   for (const name of names) {
     if (!holdsThem) {
       const inputs = circles.map((_, circle) => inputTableName(circle));
