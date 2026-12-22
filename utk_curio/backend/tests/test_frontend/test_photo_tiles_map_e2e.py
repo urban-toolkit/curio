@@ -254,6 +254,11 @@ def _add_photo(backend: str, token: str, source: str) -> str:
         time.sleep(0.2)
 
 
+def _data_catalog(backend: str, token: str) -> set[str]:
+    """The ids of all that the Data Catalog lists for the one signed in as *token*."""
+    return {item["id"] for item in api_json(f"{backend}/api/datasets/catalog", token)["items"]}
+
+
 def _play_and_save(backend: str, token: str, dataflow: str, spec: dict) -> None:
     """Play the nodes that feed the maps of *dataflow*, as its owner's canvas
     does, and save what they made, which whoever opens the dataflow then reads."""
@@ -405,8 +410,8 @@ def test_someone_a_dataflow_is_shared_with_sees_its_photo_which_is_not_in_their_
             spec = _county_and_block("A county's photo, shared", added)
             dataflow = _new_dataflow(backend, token, spec, added)
             _play_and_save(backend, token, dataflow, spec)
-            theirs = api_json(f"{backend}/api/datasets/catalog?includeHub=false", readers_token)["items"]
-            assert added not in {item["id"] for item in theirs}, "the photo is in the reader's own Data Catalog"
+            assert added in _data_catalog(backend, token), "the photo is not in its owner's Data Catalog"
+            assert added not in _data_catalog(backend, readers_token), "the photo is in the reader's Data Catalog"
 
             stub_db_login(page, base, backend, username=reader, name="Shared With")
             _open(page, base, dataflow, "watcher")

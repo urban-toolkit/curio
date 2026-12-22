@@ -454,7 +454,7 @@ def test_a_photo_that_comes_as_map_tiles_is_told_by_its_datasets_id(sandbox, mon
         photo = helpers["curio_load_collection"](PHOTO)
     assert photo[["kind", "ext", "path"]].values.tolist() == [["raster", "tiles", None]]
 
-    assert sandbox.open(sandbox.stored(photo)) == (200, {"state": "collections", "collections": [PHOTO]})
+    assert sandbox.opening(sandbox.stored(photo)) == (200, {"state": "collections", "collections": [PHOTO]})
     assert (sandbox.reads.kinds(), sandbox.sources()) == (["map_tiles.open"], [])
 
 
@@ -466,7 +466,7 @@ def test_the_tiles_a_node_downloaded_of_a_photo_are_no_raster(sandbox):
     tiles = loader(named(NORTH_WEST, NORTH_EAST), zoom=16)(photo_row(), zoom=16)
     assert tiles[["kind", "dataset_id"]].values.tolist() == [["image", PHOTO]] * 2
 
-    assert sandbox.open(sandbox.stored(tiles)) == _refused(
+    assert sandbox.opening(sandbox.stored(tiles)) == _refused(
         422, "not-a-raster", "it is neither a raster nor the rows of a raster collection")
     assert (sandbox.reads.kinds(), sandbox.sources()) == (["map_tiles.open"], [])
 

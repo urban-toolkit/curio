@@ -107,9 +107,12 @@ class Chat(NamedTuple):
         return answer["content"]
 
     def photos_added(self) -> list[str]:
-        """The titles of what the account's Data Catalog holds of the source."""
-        listed = api_json(f"{self.backend}/api/datasets/catalog?includeHub=false", self.token)["items"]
-        return [item["title"] for item in listed if (item.get("discoverySource") or {}).get("sourceId") == SOURCE]
+        """The titles of what the account added of the source to its Data Catalog."""
+        listed = api_json(f"{self.backend}/api/datasets/catalog", self.token)["items"]
+        return [
+            item["title"] for item in listed
+            if item["origin"] == "imported" and (item["discoverySource"] or {}).get("sourceId") == SOURCE
+        ]
 
 
 @contextlib.contextmanager
