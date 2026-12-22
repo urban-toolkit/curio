@@ -1537,7 +1537,8 @@ class VerifiedRounds:
         # Each cut of it by the one rule for a kept text (``kept_text.kept``).
         head = kept_text.kept(detail, None, 160)
         traced = {
-            "download": f"awaiting its download: {head}",
+            # An endpoint is added, and downloads nothing.
+            "download": f"awaiting its {'add' if state.get('endpoint') else 'download'}: {head}",
             "install": f"awaiting its install: {head}",
             "search": f"awaiting another search: {head}",
         }.get(wait, f"awaiting dataset selection: {head}")

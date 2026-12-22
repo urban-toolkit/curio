@@ -9,8 +9,8 @@ account rather than the dataflow:
   tools ``src/contracts/agentInstalls.json`` names, which the review card reads
   too): only the owner applies or dismisses it (:func:`install_refusal`), in
   the same chat;
-* a download into the Data Catalog that confirming a dataset selection would
-  make (:func:`download_refusal`).
+* a download into the Data Catalog, or an endpoint's add to it, that
+  confirming a dataset selection would make (:func:`download_refusal`).
 
 An editor who asks for either is refused with a 403 that names the owner. The
 same review holds what an editor asks the owner to add to the dataflow from
@@ -25,6 +25,7 @@ them (``dataset_selection._ask_the_owner``).
 from __future__ import annotations
 
 from utk_curio.backend.app.agents.application import attachments
+from utk_curio.backend.app.agents.domain import content
 from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.app.projects.access import owners_review
 from utk_curio.common import shared_constants
@@ -46,10 +47,12 @@ def install_refusal(user_key: str, project_id: str, attachment_id: str, proposal
     return owners_review(owner)
 
 
-def download_refusal(owner: str) -> str:
+def download_refusal(owner: str, rows: list[dict]) -> str:
     """What an editor the owner invited is told whose dataset selection
-    would download a source into the Data Catalog: it waits for *owner*."""
+    would download *rows* into the Data Catalog, or add them to it when each
+    is an endpoint, which downloads nothing: it waits for *owner*."""
+    downloads = not all(content.is_endpoint(row) for row in rows)
     return (
-        f"Downloading a source into the Data Catalog waits for {owner}, who owns this "
-        "dataflow: ask them to confirm it."
+        f"{'Downloading a source into' if downloads else 'Adding an endpoint to'} the Data Catalog waits for "
+        f"{owner}, who owns this dataflow: ask them to confirm it."
     )

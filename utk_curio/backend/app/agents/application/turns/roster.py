@@ -226,6 +226,13 @@ class _LazyRoster:
                     self._sources[source["dirName"]] = source
         return self._sources.get(dir_name) if isinstance(dir_name, str) else None
 
+    def declared(self, dir_name: object, resource_id: object) -> dict | None:
+        """The resource *resource_id* the source *dir_name* declares, as its
+        row of the roster says it, or None: what a portal holds is found by a
+        search of it, so its row declares none."""
+        resources = (self.get(dir_name) or {}).get("resources") or []
+        return next((row for row in resources if row.get("resourceId") == resource_id), None)
+
     def direct(self) -> str | None:
         """The source that downloads a plain link, when the roster has one."""
         self.get(None)

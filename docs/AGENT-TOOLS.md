@@ -34,8 +34,8 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 | `skill.read` | Read a skill | Loads one of the agent's skills, or a file the skill names, when a task needs it | Reads | Every agent's chat |
 | `web.search` | Search the web | Searches the web through the search provider the operator set | Reads | Researcher |
 | `web.fetch` | Read a web page | Reads one public https page: its status, its type and the start of its text | Reads | Researcher |
-| `discovery.sources` | List the data portals | Lists the portals and storage of the Discovery Catalog, each with what it delivers and whether you saved the key it needs | Reads | Dataset Finder |
-| `discovery.search` | Search the data portals | Searches one portal of the Discovery Catalog, or all of them | Reads | Dataset Finder |
+| `discovery.sources` | List the data portals | Lists the portals of the Discovery Catalog, each with what it delivers and whether you saved the key it needs, then the services that offer an endpoint, such as an aerial photo, each with the area it covers | Reads | Dataset Finder |
+| `discovery.search` | Search the data portals | Searches one portal or service of the Discovery Catalog, or all of them | Reads | Dataset Finder |
 | `dashboard.write` | Change the dashboard | Pins and unpins nodes, each pinned node a tile of the dataflow's dashboard, as the pin in a node's header does, and places and sizes tiles, as the dashboard's **Save layout** does, only when the dataflow's owner asks. A node that loads its own data is never pinned | Changes | View Analyst |
 | `view.select` | Select in a chart or map | Selects rows in a chart, a map or another node's view for everyone on the dataflow, by the view's own key field: a list of values, the rows a condition on a column holds, or those with the largest or the smallest values of a column. It picks them from your own results when the dataflow's owner can read every dataset they read, else from the dataflow's saved output, and says which and why. Each person's view shows the selection over its own rows, marked as the agent's, until **Clear** or **Undo** takes it off | Changes | View Analyst |
 | `node.content.write` | Write a node's content | Replaces a node's code or spec | Changes | Node Builder |
@@ -46,7 +46,7 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 | `dataset.install` | Propose adding a dataset | Proposes adding a dataset of your Data Catalog to this dataflow | Proposes | Dataset Finder |
 | `package.install` | Propose a package install | Proposes adding a Node Catalog package to this dataflow, through the package's install review | Proposes | Researcher, Node Builder |
 | `package.draft.apply` | Propose a package draft | Proposes a new node package, or a change to one, built and shown for review with its code, its libraries and a preview | Proposes | Researcher, Node Builder, Dataflow Builder |
-| `discovery.acquire` | Propose a download | Proposes downloading one resource of a data portal into your Data Catalog | Proposes | Dataset Finder |
+| `discovery.acquire` | Propose a download | Proposes downloading one resource of a data portal into your Data Catalog, or adding one endpoint to it, which downloads nothing | Proposes | Dataset Finder |
 
 `skill.read` is held by every chat that lists skills, whatever the agent's manifest names ([3. Using a skill](SKILL-CATALOG.md#3-using-a-skill)).
 
@@ -66,8 +66,8 @@ Four tools send requests outside Curio while a chat runs:
 
 - `web.search` asks the search provider the operator set with `--agent-search-url`, DuckDuckGo when none is set ([Operator notes](AGENT-CATALOG.md#operator-notes)).
 - `web.fetch` reads the page it names. A private or internal address is refused.
-- `discovery.search` asks the portals it searches.
-- `discovery.acquire` asks the portal to describe the resource before it proposes the download.
+- `discovery.search` asks the portals it searches. What a service offers is listed in Curio, so a search of a service asks nobody.
+- `discovery.acquire` asks the portal to describe the resource before it proposes the download. An endpoint is described in Curio, so proposing one asks nobody.
 
 The other tools work on what Curio holds.
 
