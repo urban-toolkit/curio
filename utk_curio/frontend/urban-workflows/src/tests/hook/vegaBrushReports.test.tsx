@@ -13,6 +13,10 @@
  * Linked straight to another view, the chart gets its own selection back from
  * the flow, but one it tells as left to the others (`forOthers`).
  *
+ * And which of several selects holds its selection: once one is empty again, as
+ * a highlight is when the pointer leaves it, the newest of the others that no
+ * newer selection of another view took the place of.
+ *
  * useVega runs here on the vega and vega-lite the app bundles, so the brush is
  * theirs, and a drag sets the signal the pointer sets. utils/vegaBrushes.test.ts
  * tries every kind of axis.
@@ -112,6 +116,7 @@ const frame = (rows: Row[]) => ({
 });
 
 const BRUSH = { name: "brush", select: { type: "interval", encodings: ["x"] } };
+const PICK = { name: "pick", select: { type: "point", fields: ["k"] } };
 const W = { field: "w", type: "quantitative" };
 const NUMBERS = { params: [BRUSH], mark: "point", encoding: { x: { field: "v", type: "quantitative" }, y: W } };
 const BARS = { params: [BRUSH], mark: "bar", encoding: { x: { field: "k", type: "nominal" }, y: W } };
@@ -162,6 +167,24 @@ async function drawn(spec: object, meanwhile?: { given: Given; endDraw: () => vo
     await draw(spec);
   }
   const view = () => views[views.length - 1];
+  /** The rows the chart's marks of one type draw, in the scene's order. */
+  const rowsOf = (marktype: string) => {
+    const rows: any[] = [];
+    const walk = (node: any) => (node.items ?? []).forEach((item: any) => {
+      if (item.mark?.marktype === marktype) rows.push(item.datum);
+      walk(item);
+    });
+    walk(view().scenegraph().root);
+    return rows;
+  };
+  /** What the pointer gives the point select *select*: the *tuple* of a mark, or none. */
+  const point = async (select: string, tuple: object | null) => {
+    await act(async () => {
+      await view().signal(`${select}_tuple`, tuple && { unit: "", ...tuple }).runAsync();
+    });
+    await settle();
+  };
+  const ofCategory = (k: string) => ({ fields: [{ type: "E", field: "k" }], values: [k] });
   let given: Given = { input: frame(ROWS), ...meanwhile?.given };
   const receive = async (next: Partial<Given>) => {
     given = { ...given, ...next };
@@ -173,15 +196,7 @@ async function drawn(spec: object, meanwhile?: { given: Given; endDraw: () => vo
     /** What the flow hands the chart next. */
     receive,
     /** The rows the chart draws a point for, by their `v`. */
-    points: () => {
-      const rows: number[] = [];
-      const walk = (node: any) => (node.items ?? []).forEach((item: any) => {
-        if (item.mark?.marktype === "symbol") rows.push(item.datum.v);
-        walk(item);
-      });
-      walk(view().scenegraph().root);
-      return rows.sort((a, b) => a - b);
-    },
+    points: (): number[] => rowsOf("symbol").map(({ v }) => v).sort((a, b) => a - b),
     /** The pointer goes down in the chart. */
     press: () => document.getElementById("vegachart")!.dispatchEvent(new Event("pointerdown")),
     /** The press ends, by *end*. */
@@ -199,12 +214,11 @@ async function drawn(spec: object, meanwhile?: { given: Given; endDraw: () => vo
       await settle();
     },
     /** A pick of the row of category *k* by the point select `pick`. */
-    pick: async (k: string) => {
-      await act(async () => {
-        await view().signal("pick_tuple", { unit: "", fields: [{ type: "E", field: "k" }], values: [k] }).runAsync();
-      });
-      await settle();
-    },
+    pick: (k: string) => point("pick", ofCategory(k)),
+    /** The pointer reaches the mark of category *k*, which the highlight `hover` holds, or, with none, leaves the marks. */
+    hover: (k: string | null) => point("hover", k === null ? null : ofCategory(k)),
+    /** The pointer reaches the bar at *at*, which a highlight by row holds by the bar's own id. */
+    hoverBar: (at: number) => point("hover", { _vgsid_: rowsOf("rect")[at]._vgsid_ }),
     /** A pan of the view of a repeated chart that draws *column*, to *domain*, or, to null, a double click, which puts it back. */
     zoom: async (column: string, domain: [number, number] | null) => {
       await act(async () => {
@@ -436,6 +450,20 @@ describe("behind a Data Pool, a chart that filters its rows by the selection", (
     expect(chart.points()).toEqual([0, 1, 2, 3, 4, 5]);
   });
 
+  test("guard: keeps them while a press takes its brush off, though a click made before is its selection again", async () => {
+    const chart = await drawn({ ...FILTERED, params: [BRUSH, PICK] });
+    await chart.pick("c");
+    await chart.drag(80, 240);
+    await chart.receive(own(2, 3));
+    chart.press();
+    await chart.drag(80, 80);
+    await chart.receive(own(2));
+    expect(chart.points()).toEqual([2, 3]);
+
+    await chart.release();
+    expect(chart.points()).toEqual([2]);
+  });
+
   test("guard: draws every row again at once when a double click, over by then, takes its brush off", async () => {
     const chart = await brushed();
     await chart.drag(80, 80);
@@ -474,7 +502,6 @@ test("guard: behind a Data Pool, a chart that draws every row marks the rows of 
 });
 
 describe("linked straight to another view, a chart", () => {
-  const PICK = { name: "pick", select: { type: "point", fields: ["k"] } };
   type Chart = Awaited<ReturnType<typeof drawn>>;
   const brush = (chart: Chart) => chart.drag(80, 240);
   const click = (chart: Chart) => chart.pick("c");
@@ -509,6 +536,86 @@ describe("linked straight to another view, a chart", () => {
     await select(chart);
     const [details] = chart.news();
     expect(Object.values<any>(details).map(({ priority, forOthers }) => [priority, forOthers])).toEqual([[1, left]]);
+  });
+});
+
+describe("a chart with a click and another select", () => {
+  const POINTER = { on: "pointerover", clear: "pointerout" };
+  const HIGHLIGHTS = { ...NUMBERS, params: [PICK, { name: "hover", select: { type: "point", fields: ["k"], ...POINTER } }] };
+  /** What a select holds, as the chart tells it: at priority 1 the one that holds its selection. */
+  const told = (type: VisInteractionType, data: unknown, priority: number, more: object = {}) =>
+    ({ type, data, priority, source: NodeType.VIS_VEGA, ...more });
+  const points = (categories: string[], priority: number, more?: object) =>
+    told(VisInteractionType.POINT, categories.map((k) => ({ k })), priority, more);
+  /** The chart *spec* once the row of category c is clicked. */
+  const clicked = async (spec: object = HIGHLIGHTS) => {
+    const chart = await drawn(spec);
+    await chart.pick("c");
+    chart.news();
+    return chart;
+  };
+
+  test("holds the click again once the pointer leaves a highlight", async () => {
+    const chart = await clicked();
+    await chart.hover("e");
+    await chart.hover(null);
+    expect(chart.news()).toEqual([
+      { pick: points(["c"], 0), hover: points(["e"], 1) },
+      { pick: points(["c"], 1), hover: points([], 0) },
+    ]);
+  });
+
+  /** The selection of the view *nodeId*, as a direct link brings it. */
+  const linked = (nodeId: string, categories: string[]): Partial<Given> =>
+    ({ interactions: [{ nodeId, details: { pick: points(categories, 1) }, priority: 1 }] });
+
+  test.each<[string, Partial<Given>, number]>([
+    ["its own click comes back along a direct link", linked("chart", ["c"]), 1],
+    ["its own click comes back through a Data Pool", { input: pooled([2], "chart") }, 1],
+    ["another view clears its selection, linked directly", linked("other", []), 1],
+    ["another view clears its selection, behind a Data Pool", { input: pooled([], "other") }, 1],
+    ["guard: but not once another view selects, linked directly", linked("other", ["b"]), 0],
+    ["guard: but not once another view selects, behind a Data Pool", { input: pooled([1], "other") }, 0],
+  ])("and does so when %s", async (_, given, priority) => {
+    const chart = await clicked();
+    await chart.receive(given);
+    await chart.hover("e");
+    await chart.hover(null);
+    expect(chart.news().pop()).toEqual({ pick: points(["c"], priority), hover: points([], 1 - priority) });
+  });
+
+  test("tells nothing of a highlight that names no row, as one by row over a bar that counts rows", async () => {
+    const chart = await clicked({
+      ...BARS,
+      params: [PICK, { name: "hover", select: { type: "point", ...POINTER } }],
+      encoding: { ...BARS.encoding, y: { aggregate: "count" } },
+    });
+    await chart.hoverBar(4);
+    await chart.hover(null);
+    expect(chart.news()).toEqual([]);
+  });
+
+  test("holds the click again once a zoom is put back, and marks only the zoom as the others' alone", async () => {
+    const chart = await clicked({ ...NUMBERS, params: [PICK, { name: "grid", select: { type: "interval", encodings: ["x"] }, bind: "scales" }] });
+    await chart.zoom("v", [1, 3]);
+    await chart.zoom("v", null);
+    expect(chart.news()).toEqual([
+      { pick: points(["c"], 0), grid: told(VisInteractionType.INTERVAL, { v: [1, 3] }, 1, { forOthers: true }) },
+      { pick: points(["c"], 1), grid: told(VisInteractionType.INTERVAL, {}, 0) },
+    ]);
+  });
+
+  test("tells the click as the draw's when an axis takes its brush off", async () => {
+    const chart = await drawn({ ...BARS, params: [BRUSH, PICK] });
+    await chart.drag(80, 200);
+    await chart.pick("e");
+    chart.news();
+
+    await chart.feed(ROWS.map((row) => ({ ...row, k: row.k.toUpperCase() })));
+
+    expect(chart.news()).toEqual([
+      { brush: told(VisInteractionType.INTERVAL, {}, 0), pick: points(["e"], 1, { drawnAgain: true }) },
+    ]);
   });
 });
 
