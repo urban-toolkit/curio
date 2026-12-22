@@ -467,8 +467,6 @@ def test_every_end_on_a_line_of_either_network_is_a_corner_of_it(t2n, topology, 
     rounded to a centimetre, joining lines that share a corner gives the one
     part that joining lines that touch gives, and network.check finds no line
     that others end on with no corner there."""
-    from utk_curio.sandbox.util import network_check
-
     build_geometry, transform = topology
     classes = np.full((1024, 1024), 3, dtype=np.uint8)
     classes[70:80, 20:480] = 0
@@ -493,6 +491,9 @@ def test_every_end_on_a_line_of_either_network_is_a_corner_of_it(t2n, topology, 
         on = _ends_on_lines(network)
         assert [(one, other) for one, end, other in on if end not in network.geometry.iloc[other].coords] == [], name
         assert _parts(len(network), _sharing_a_corner(network)) == _parts(len(network), [(a, b) for a, _, b in on]) == 1
+
+        from utk_curio.sandbox.util import network_check
+
         found = network_check.problems(network_check.Network(network.geometry.to_numpy(), network.crs), 3)["problems"]
         assert [problem for problem in found if problem["kind"] == "touch"] == [], name
     assert layers["pedestrian_network"]["length_m"].tolist() == drawn["length_m"].tolist()
