@@ -12,7 +12,7 @@
  */
 import { interactionHandleView, isInteractionEdge, type EdgeLike } from '../../contracts/interactionEdges';
 import { selectsOfView } from '../../utils/autkSelects';
-import { holdsSelection, selectsNow } from '../../utils/references/selectionTags';
+import { holdsSelection, isForOthers, selectsNow } from '../../utils/references/selectionTags';
 import type { IInteraction } from './flowTypes';
 
 /** One way an interaction edge carries selections: out of a node, or one of its views, into a node, or one of its views. */
@@ -51,11 +51,11 @@ export function interactionRoutes(edges: readonly RoutedEdge[]): Map<string, Int
 }
 
 /**
- * The routes that hand a view its own selection back, by the view's id, as if
- * one more view linked to it told it: one for each view *takesItsOwn* names
- * that an interaction edge joins to another view. None for a view fed by a
- * Data Pool that an interaction edge reaches: its rows come with the pool's
- * marks, its own selection's among them.
+ * The routes that hand a view its own selection back, by their keys, as if one
+ * more view linked to it told it: one for each view *takesItsOwn* names that an
+ * interaction edge joins to another view. None for a view fed by a Data Pool
+ * that an interaction edge reaches: its rows come with the pool's marks, its
+ * own selection's among them.
  */
 export function ownRoutes(
   edges: readonly RoutedEdge[],
@@ -70,7 +70,8 @@ export function ownRoutes(
   );
   return new Map(routes
     .filter(({ from, to }) => !isPool(to) && !marked.has(from) && takesItsOwn(from))
-    .map(({ from }) => [from, { from, fromView: null, to: from, toView: null }]));
+    .map(({ from }) => ({ from, fromView: null, to: from, toView: null }))
+    .map((own) => [routeKey(own), own]));
 }
 
 /** Whether two deliveries are the same: from one node, to one view (or the whole node), of the same selects. */
@@ -128,26 +129,22 @@ export function staysNewest(held: IInteraction | undefined, given: IInteraction)
  * What the view *receiver*, which holds *held*, holds once *given*, one view's
  * deliveries, reach it: them, or still *held* (`staysNewest`). Its own
  * selection cleared takes no other view's off it, and another view's cleared
- * takes off none made in it.
+ * takes off none made in it. One it leaves to the others brings it only what
+ * became of its own that it shows: a double click takes off a zoom and a pick.
  */
 export function received(held: IInteraction[], given: IInteraction[], receiver: string): IInteraction[] {
-  const shown = held[held.length - 1];
-  const from = given[0]?.nodeId;
-  const clearsNoneOfThese = !given.some(({ details }) => selectsNow(details)) && from !== shown?.nodeId
-    && (from === receiver || (shown?.nodeId === receiver && selectsNow(shown.details)));
+  const [shown, told] = [held[held.length - 1], given[given.length - 1]];
+  if (told === undefined) return held;
+  const showsOwn = shown?.nodeId === receiver;
+  if (told.nodeId === receiver && isForOthers(told.details)) {
+    const select = Object.keys(showsOwn ? shown.details : {}).find((name) => shown.details[name].priority === 1);
+    const now = select === undefined ? undefined : told.details[select];
+    if (now === undefined || now.data === shown.details[select!].data) return held;
+    return [{ ...told, details: { [select!]: { ...now, priority: 1 } } }];
+  }
+  const clearsNoneOfThese = !selectsNow(told.details) && told.nodeId !== shown?.nodeId
+    && (told.nodeId === receiver || (showsOwn && selectsNow(shown.details)));
   return clearsNoneOfThese || given.every((delivery) => held.some((entry) => staysNewest(entry, delivery))) ? held : given;
-}
-
-/**
- * The deliveries among *choices*, each one view's, of the view a person
- * selected in last, by *selectedIn*, the views people selected in, the newest
- * last. The first of *choices* when none is known to be later.
- */
-export function madeLast(choices: IInteraction[][], selectedIn: readonly string[]): IInteraction[] | undefined {
-  const place = ([delivery]: IInteraction[]) => selectedIn.indexOf(delivery.nodeId);
-  return choices.reduce<IInteraction[] | undefined>(
-    (last, choice) => (last === undefined || place(choice) > place(last) ? choice : last), undefined,
-  );
 }
 
 /**
