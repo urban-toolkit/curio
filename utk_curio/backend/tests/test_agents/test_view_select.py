@@ -17,6 +17,12 @@ and refuses bob's agent, saying why. node.read and dataflow.read tell a
 selection by its count, never its values, and so does view.picture to a
 model that takes no pictures, which gets the view as node.read gives it.
 
+A tab replaces the chip of a map's layer before it draws, so a selection in
+that layer is kept under the table the tab then reads, and its rows are read
+as those of a layer written by its name. Below a Map Editor the rows are what
+the map draws before any run, the Map Editor's edits among them, or what the
+map last ran with when they cannot be read.
+
 A node is a view when its template declares one. A package's ring chart,
 which draws with a grammar of its own, is selected in by the field its
 document names where its template's ``keyFields`` points, over what reaches
@@ -28,7 +34,8 @@ node, a refusal's among them, and holds it from then on.
 
 The sandbox is a fake, as in ``test_node_output_read.py``, but for its
 answer to a match, which the sandbox's own read makes
-(``sandbox/reads/matches.py``) on a table each output name stands for. New
+(``sandbox/reads/matches.py``, and for a map below a Map Editor
+``sandbox/reads/networks.py``) on a table each output name stands for. New
 names are imported inside each test, so the module imports on a checkout
 without them and each test fails on its own.
 """
@@ -85,9 +92,10 @@ BOBS = range(1, 27), range(20, 27)
 @pytest.fixture()
 def sandbox(monkeypatch, tmp_path):
     """A play answers an artifact of its own, named after its node and its
-    turn. A match answers what the sandbox's own read finds on the table
-    ``frames`` holds for its output name, or what ``answers`` holds for it, or
-    not found; each is noted in ``matches``."""
+    turn, one table unless ``dataType`` says otherwise. A match answers what
+    the sandbox's own read finds on the table ``frames`` holds for its output
+    name, or what ``answers`` holds for it, or not found; each is noted in
+    ``matches``, and one of a map below a Map Editor in ``networks``."""
     from utk_curio.backend import config
     from utk_curio.backend.app.execution import node_exec
     from utk_curio.backend.app.projects import output_reads
@@ -95,7 +103,8 @@ def sandbox(monkeypatch, tmp_path):
     from utk_curio.sandbox.reads import ReadRefused, matches
 
     monkeypatch.setattr(config, "CURIO_DEFAULT_SAVE_NODE_OUTPUT", False)
-    state = {"made": {}, "plays": 0, "frames": {}, "answers": {}, "matches": []}
+    state = {"made": {}, "plays": 0, "dataType": "dataframe", "frames": {}, "answers": {}, "matches": [],
+             "networks": []}
 
     def run(method, path, **kwargs):
         body = json.loads(kwargs["data"])
@@ -103,7 +112,7 @@ def sandbox(monkeypatch, tmp_path):
         state["plays"] += 1
         made = f"art-{node}-{state['plays']}"
         state["made"][body["session_id"]] = made
-        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
+        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": state["dataType"]}})
 
     def sessions(method, path, **kwargs):
         named = json.loads(kwargs["data"])["sessionIds"]
@@ -114,6 +123,13 @@ def sandbox(monkeypatch, tmp_path):
     def read(method, path, *, label, timeout, **kwargs):
         params = dict(kwargs.get("params") or {})
         name = params.get("fileName")
+        if path == "/network":
+            from utk_curio.backend.tests.test_agents import _map_networks
+
+            state["networks"].append({"name": kwargs["json"]["file_path"], "match": kwargs["json"]["network"]["match"],
+                                      "account": kwargs.get("account")})
+            status, answer = _map_networks.answered(state["frames"], kwargs["json"], str(tmp_path))
+            return _Reply(answer) if status == 200 else _Refusal(status, answer)
         if path != "/output-match":
             return _Reply({"dataType": "dataframe", "data": {"made": [name]}, "totalRows": 1})
         match = kwargs["json"]["match"]
@@ -784,6 +800,239 @@ def test_a_call_the_model_can_fix_is_refused_with_what_to_give_and_changes_nothi
 
     assert _message(message_id, **named) in said
     assert _held(flow) == {}
+
+
+# ── a layer of a map ─────────────────────────────────────────────────────────
+
+EDITOR = "curio.builtin/edit-features"
+#: A layer written as a chip of its input, which holds one layer of buildings.
+CHIP = "[!! input_0:buildings !!]"
+#: The building alice draws in the Map Editor, the tallest of all.
+DRAWN = {"op": "add", "id": 31, "values": {"height_m": 300.0}, "crs": "EPSG:4326",
+         "geometry": {"type": "Polygon", "coordinates": [[[-87.7, 41.9], [-87.7, 41.901], [-87.699, 41.901],
+                                                          [-87.7, 41.9]]]}}
+
+
+def _on_the_map(ids, tall) -> "object":
+    """:func:`_buildings`, each with its shape, as a map draws them."""
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    table = _buildings(ids, tall)
+    shapes = [box(-87.63 + i / 1e4, 41.88, -87.62995 + i / 1e4, 41.8801) for i in table["building_id"]]
+    return gpd.GeoDataFrame(table, geometry=shapes, crs="EPSG:4326")
+
+
+def _a_layer(ref) -> dict:
+    """The document of a map of one layer, *ref*, selected in by ``building_id``."""
+    return {"map": {"layerRefs": [{"dataRef": ref, "selectFields": ["building_id"]}]}}
+
+
+def _joins(flow, node_id, node_type, title, content, *, fed_by) -> None:
+    """The node *node_id* joins alice's dataflow, fed by *fed_by*."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    spec["dataflow"]["nodes"].append({"id": node_id, "type": node_type, "title": title, "content": content})
+    spec["dataflow"]["edges"].append({"id": f"{fed_by}-{node_id}", "source": fed_by, "target": node_id,
+                                      "targetHandle": "in"})
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+
+
+def _a_map(flow, document, *, fed_by="heights") -> None:
+    _joins(flow, "map", AUTARK, "Buildings map", json.dumps(document), fed_by=fed_by)
+
+
+def _an_edited_map(flow, code, ref=CHIP) -> None:
+    """A map of the heights node's buildings below a Map Editor of *code*."""
+    _joins(flow, "edits", EDITOR, "My edits", code, fed_by="heights")
+    _a_map(flow, _a_layer(ref), fed_by="edits")
+
+
+def _saved_on_the_map(flow, node_id, name, table) -> str:
+    """The dataflow's saved output *name* of the node *node_id*, *table*,
+    recorded with its kind, as a save records it."""
+    from utk_curio.backend.app.projects import storage
+
+    _record_as_saved(flow.key, flow.pid, {node_id: name})
+    storage.record_outputs(flow.key, flow.pid, [{"node_id": node_id, "filename": name, "data_type": "geodataframe"}])
+    flow.sandbox["frames"][name] = table
+    return name
+
+
+def _landed(body, script) -> dict:
+    """The card of a selection that landed."""
+    said = _said(script)
+    assert said.startswith("[tool result] view.select: applied"), said
+    return _card(body)
+
+
+@pytest.mark.parametrize("document, layer", [
+    (_a_layer("[!! input_0:input_0 !!]"), "input_0"),
+    (_a_layer(CHIP), "input_0"),
+    ({"plot": {"dataRef": CHIP, "selectFields": ["building_id"]}}, None),
+], ids=["a-map-of-the-inputs-chip", "a-map-of-a-layers-chip", "a-plot"])
+def test_a_view_of_a_chip_is_selected_in_by_the_table_a_tab_reads_it_by(client, flow, script, document, layer):
+    """A tab replaces a chip before it draws, by its input's name while that
+    input is one table, whatever layer the chip names. The selection is
+    checked against alice's own result, takes a condition, and in a map is
+    kept under that table: under any other name no tab would light it."""
+    mine = _alices_result(client, flow)
+    flow.sandbox["frames"][mine] = _on_the_map(*SAVED)
+    _a_map(flow, document)
+
+    card = _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "values": [3, "4"]}), script)
+
+    assert (card["source"], card["count"], card["field"]) == ("own", 2, "building_id")
+    entry = _held(flow, "map")["*"]
+    assert (entry.get("layer"), entry["values"]) == (layer, [3, 4])
+
+    tall = {"nodeId": "map", "where": {"column": "height_m", "op": ">", "value": 200}}
+    card = _landed(_ask(client, flow, flow.token, script, tall), script)
+    assert (card["count"], card["lines"][-2]) == (21, _message("view-select.shown-all", name="Alice", count="21"))
+    entry = _held(flow, "map")["*"]
+    assert (entry.get("layer"), entry["values"]) == (layer, list(range(10, 31)))
+    assert [match["name"] for match in flow.sandbox["matches"]] == [mine, mine]
+
+
+def test_a_map_of_a_chip_that_nothing_has_reached_takes_no_selection(client, flow, script):
+    _a_map(flow, _a_layer(CHIP))
+
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "map", "values": [3]}), script)
+
+    assert _message("view-select.no-data", view="Buildings map") in said
+    assert _held(flow, "map") == {} and flow.sandbox["matches"] == []
+
+
+def test_a_chip_of_an_input_of_several_layers_is_kept_under_the_layers_own_name(client, flow, script):
+    """A tab reads each layer of an input that holds several by its own name.
+    The server holds no rows by it, so alice's values land there unchecked."""
+    flow.sandbox["dataType"] = "list"
+    _alices_result(client, flow)
+    _a_map(flow, _a_layer(CHIP))
+
+    card = _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "values": [3]}), script)
+
+    assert card["source"] == "unchecked"
+    entry = _held(flow, "map")["*"]
+    assert (entry["layer"], entry["values"]) == ("buildings", [3])
+    assert flow.sandbox["matches"] == flow.sandbox["networks"] == []
+
+
+def test_a_layer_that_names_no_select_fields_takes_no_selection(client, flow, script):
+    _alices_result(client, flow)
+    _a_map(flow, {"map": {"layerRefs": [{"dataRef": CHIP}]}})
+
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "map", "values": [3]}), script)
+
+    assert _message("view-select.no-select-fields", view="Buildings map") in said
+    assert _held(flow, "map") == {} and flow.sandbox["matches"] == []
+
+
+@pytest.mark.parametrize("ref", ["input_0", CHIP], ids=["by-its-table", "by-its-chip"])
+def test_a_map_below_a_map_editor_is_selected_in_as_it_draws_before_any_run(client, flow, script, ref):
+    """alice drew building 31 in the Map Editor and ran nothing since, so the
+    Map Editor's saved output lacks it while her map shows it. Its value, a
+    condition and the tallest one all find it, on the Map Editor's own input
+    with the edits its code holds, and a value or a column that is not there
+    is refused as in any view."""
+    from utk_curio.backend.app.projects import output_reads
+    from utk_curio.backend.tests.test_agents._map_networks import editor_code
+
+    mine = _alices_result(client, flow)
+    flow.sandbox["frames"][mine] = _on_the_map(*SAVED)
+    _an_edited_map(flow, editor_code(DRAWN, key="building_id"), ref)
+    _saved_on_the_map(flow, "edits", "art-before-the-edit", _on_the_map(*SAVED))
+
+    card = _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "values": [31, 3]}), script)
+
+    assert (card["source"], card["count"]) == ("own", 2)
+    assert card["lines"][1:3] == [_message("view-select.why-owner", name="Alice"),
+                                  _message("view-select.shown-all", name="Alice", count="2")]
+    entry = _held(flow, "map")["*"]
+    assert (entry["layer"], entry["values"]) == ("input_0", [31, 3])
+
+    _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "top": {"column": "height_m", "n": 1}}), script)
+    assert _held(flow, "map")["*"]["values"] == [31]
+    tall = {"column": "height_m", "op": ">", "value": 200}
+    _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "where": tall}), script)
+    assert _held(flow, "map")["*"]["values"] == list(range(10, 32))
+
+    own = _message("view-select.source-own", name="Alice")
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "map", "values": [31, 99]}), script)
+    assert _message("view-select.values-not-held", count="1", field="building_id", source=own, missing="99") in said
+    floors = {"column": "floors", "op": ">", "value": 2}
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "map", "where": floors}), script)
+    assert _message("view-select.no-column", column="floors", source=own) in said
+
+    assert flow.sandbox["matches"] == [], "the map's stored rows were read"
+    assert flow.sandbox["networks"][0] == {"name": mine, "match": {"field": "building_id", "values": [31, 3]},
+                                           "account": output_reads.reader_account(flow.alice, flow.pid)}
+    assert {asked["name"] for asked in flow.sandbox["networks"]} == {mine}
+
+
+@pytest.mark.parametrize("code, reached", [
+    ("return curio_edit_features(input_0, drawn_here())\n", True),
+    ("return curio_edit_features(input_0, [{'op': 'set', 'ids': [1], 'column': 'geometry', 'value': 1}], "
+     "key='building_id')\n", True),
+    ("return curio_edit_features(input_0, [], key='building_id')\n", False),
+], ids=["code-that-does-not-read", "edits-that-do-not-apply", "no-input-on-the-server"])
+def test_edits_that_cannot_be_read_leave_the_map_its_stored_rows(client, flow, script, code, reached):
+    """Where what the map draws now cannot be told, a selection in it is
+    checked against what it last ran with, the Map Editor's saved output."""
+    if reached:
+        flow.sandbox["frames"][_alices_result(client, flow)] = _on_the_map(*SAVED)
+    _an_edited_map(flow, code)
+    _saved_on_the_map(flow, "edits", "art-edits", _on_the_map(*SAVED))
+
+    card = _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "values": [3]}), script)
+
+    assert (card["source"], card["count"]) == ("saved", 1)
+    entry = _held(flow, "map")["*"]
+    assert (entry["layer"], entry["values"]) == ("input_0", [3])
+    assert [match["name"] for match in flow.sandbox["matches"]] == ["art-edits"]
+
+
+def test_a_layer_past_what_a_check_of_a_network_takes_is_still_selected_in(client, flow, script):
+    """A check of a network of lines takes 10,000 at most. A selection has no
+    such bound: alice's edited map draws 12,000 buildings."""
+    from utk_curio.backend.tests.test_agents._map_networks import editor_code
+
+    mine = _alices_result(client, flow)
+    flow.sandbox["frames"][mine] = _on_the_map(range(1, 12_001), range(11_990, 12_001))
+    _an_edited_map(flow, editor_code({"op": "remove", "ids": [11_995]}, key="building_id"))
+
+    tall = {"column": "height_m", "op": ">", "value": 200}
+    card = _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "where": tall}), script)
+
+    assert (card["source"], card["count"]) == ("own", 10)
+    assert _held(flow, "map")["*"]["values"] == [n for n in range(11_990, 12_001) if n != 11_995]
+    assert flow.sandbox["matches"] == [] and [asked["name"] for asked in flow.sandbox["networks"]] == [mine]
+
+
+def test_an_editor_of_an_edited_map_selects_from_the_saved_rows_with_the_same_edits(client, db, flow, script):
+    """bob's play recorded nothing it read, so everyone may see no value of
+    it. With no saved output his agent selects nothing in the map and says
+    why; with one, it picks from that output with the edits, and says how
+    much of it bob's own map holds: his buildings end at 26, but for the one
+    alice drew."""
+    from utk_curio.backend.tests.test_agents._map_networks import editor_code
+
+    _an_edited_map(flow, editor_code(DRAWN, key="building_id"))
+    his = _bobs_result(client, db, flow)
+    flow.sandbox["frames"][his] = _on_the_map(*BOBS)
+
+    said = _refused(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "map", "values": [30, 31]}), script)
+    assert _message("view-select.own-unknown-no-saved", name="Bob", view="Buildings map", owner="Alice") in said
+    assert flow.sandbox["networks"] == [] and _held(flow, "map") == {}
+
+    saved = _saved_on_the_map(flow, "heights", "art-saved", _on_the_map(*SAVED))
+    card = _landed(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "map", "values": [30, 31]}), script)
+    assert (card["source"], card["count"]) == ("saved", 2)
+    assert card["lines"][1:3] == [_message("view-select.why-unknown", name="Bob"),
+                                  _message("view-select.shown-some", name="Bob", shown="1", count="2")]
+    assert _held(flow, "map")["*"]["values"] == [30, 31]
+    assert [asked["name"] for asked in flow.sandbox["networks"]] == [saved, his]
 
 
 # ── a view of another grammar ────────────────────────────────────────────────
