@@ -36,6 +36,7 @@ import {
     agentChangeShown,
     agentChangeWasShown,
     agentSelectionOf,
+    awaitAgentSelection,
     isAgentReport,
     withoutAgentSelection,
 } from "../../utils/references/agentSelections";
@@ -268,6 +269,7 @@ export function useSelectionTags({
         const shownNow = () => agentChangeShown(latestViewSelection(nodeId), view);
         const first = entryNow();
         let showedIt = first === changeId || agentChangeWasShown(nodeId, view, changeId);
+        const waitIsOver = undone ? null : awaitAgentSelection(nodeId, view, changeId);
         let looks = 0;
         const look = () => {
             looks += 1;
@@ -278,12 +280,14 @@ export function useSelectionTags({
             const settled = undone
                 ? entry !== changeId && shown === entry && (entry !== null || showedIt)
                 : (entry === changeId && shown === changeId) || (first !== null && first !== changeId && cleared);
-            if (settled || (looks >= AGENT_TAGS_LOOKS && cleared)) {
+            const isLast = looks >= AGENT_TAGS_LOOKS;
+            if (settled || isLast) waitIsOver?.();
+            if (settled || (isLast && cleared)) {
                 const details = latestViewSelection(nodeId);
                 if (details) writeTags(nodeId, details);
                 return;
             }
-            if (looks < AGENT_TAGS_LOOKS) window.setTimeout(look, AGENT_TAGS_POLL_MS);
+            if (!isLast) window.setTimeout(look, AGENT_TAGS_POLL_MS);
         };
         look();
     }, [reactFlow, writeTags]);

@@ -106,6 +106,25 @@ const sameNumbers = (a: readonly number[] | null | undefined, b: readonly number
 
 const holdsIds = (tag: SelectionTag): boolean => (tag.ids?.length ?? 0) > 0;
 
+/** The tags among *tags* on the tiles of *map* alone: those that name it, or, in a node of one view (*ofOneView*), every one on tiles. */
+const tagsOfMap = (tags: readonly SelectionTag[], map: TileMap, ofOneView: boolean): SelectionTag[] =>
+    tags.filter((tag) => tag.column === TILE_ID && (ofOneView || (tag.view !== undefined && tag.view === map.id)));
+
+/** The tiles of *map* that *tags* hold together, by their numbers. */
+const numbersIn = (tags: readonly SelectionTag[], map: TileMap): number[] =>
+    tilesAt(tags.flatMap((tag) => tag.ids ?? []), map.zoom).numbers ?? [];
+
+/**
+ * Whether the tags on *map* hold other tiles than the agent's selection
+ * *agents*, which a draw can put back: what a person selected there instead,
+ * and what the next run reads. Tags that hold no tile, as one just added does,
+ * say nothing of the kind.
+ */
+export function tagsHoldOthers(tags: readonly SelectionTag[], map: TileMap, agents: AgentTiles, ofOneView: boolean): boolean {
+    const numbers = numbersIn(tagsOfMap(tags, map, ofOneView), map);
+    return map.hasClick && numbers.length > 0 && !sameNumbers(agents.numbers, numbers);
+}
+
 /** The tiles a draw shows again on a map: a person's, or, by its change, those of an agent's selection the map shows. */
 export type TilesBack = { map: TileMap; numbers: number[]; change: string | null };
 
@@ -142,27 +161,23 @@ export function tilesPutBack(
         before: ReadonlyMap<number, AutkSelect>;
     },
 ): PutBack {
-    const onTiles = tags.filter((tag) => tag.column === TILE_ID);
-    const names = (tag: SelectionTag, map: TileMap) => tag.view !== undefined && tag.view === map.id;
-    const numbersOf = (held: readonly SelectionTag[], map: TileMap) =>
-        tilesAt(held.flatMap((tag) => tag.ids ?? []), map.zoom).numbers ?? [];
     const back = new Map<TileMap, TilesBack>();
     const putBack = (map: TileMap, held: readonly SelectionTag[]) => {
-        const numbers = numbersOf(held, map);
+        const numbers = numbersIn(held, map);
         const agents = agentTiles(map);
         const change = agents && sameNumbers(agents.numbers, numbers) ? agents.change : null;
         if (numbers.length > 0 && (map.hasClick || change !== null)) back.set(map, { map, numbers, change });
     };
-    for (const map of maps) putBack(map, ofOneView ? onTiles : onTiles.filter((tag) => names(tag, map)));
+    for (const map of maps) putBack(map, tagsOfMap(tags, map, ofOneView));
 
-    const whole = ofOneView ? [] : onTiles.filter((tag) => tag.view === undefined);
+    const whole = ofOneView ? [] : tags.filter((tag) => tag.column === TILE_ID && tag.view === undefined);
     const held = whole.filter(holdsIds);
     let newest: TileMap | undefined;
     if (held.length > 0) {
-        const free = maps.filter((map) => map.hasClick && !onTiles.some((tag) => names(tag, map)));
-        newest = maps.find((map) => sameNumbers(agentTiles(map)?.numbers, numbersOf(held, map)))
-            ?? maps.find((map) => sameNumbers(back.get(map)?.numbers, numbersOf(held, map)))
-            ?? free.find((map) => sameNumbers(numbersHeld(before.get(map.index), map), numbersOf(held, map)))
+        const free = maps.filter((map) => map.hasClick && tagsOfMap(tags, map, false).length === 0);
+        newest = maps.find((map) => sameNumbers(agentTiles(map)?.numbers, numbersIn(held, map)))
+            ?? maps.find((map) => sameNumbers(back.get(map)?.numbers, numbersIn(held, map)))
+            ?? free.find((map) => sameNumbers(numbersHeld(before.get(map.index), map), numbersIn(held, map)))
             ?? free.find((map) => agentTiles(map) === null)
             ?? free[0];
         if (newest && !back.has(newest)) putBack(newest, held);

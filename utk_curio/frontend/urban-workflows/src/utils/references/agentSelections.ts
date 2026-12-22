@@ -208,7 +208,10 @@ const showers = new Map<string, () => void>();
 const listeners = new Set<() => void>();
 /** The changes each view of this tab showed, by view and change. */
 const shownChanges = new Set<string>();
+/** The changes this tab waits for a view to show, to write them into the tags on it, by view and change. */
+const awaitedChanges = new Set<string>();
 const keyOf = (nodeId: string, view: string) => JSON.stringify([nodeId, view]);
+const changeKeyOf = (nodeId: string, view: string, changeId: string) => JSON.stringify([nodeId, view, changeId]);
 
 const sameStatus = (a: AgentSelectionStatus | undefined, b: AgentSelectionStatus | null) =>
   a === undefined
@@ -219,7 +222,7 @@ const sameStatus = (a: AgentSelectionStatus | undefined, b: AgentSelectionStatus
 /** Tell what the view *view* of the node *nodeId* shows of its entry, or null for nothing. */
 export function setAgentSelectionStatus(nodeId: string, view: string, status: AgentSelectionStatus | null): void {
   const key = keyOf(nodeId, view);
-  if (status?.state === "shown") shownChanges.add(JSON.stringify([nodeId, view, status.changeId]));
+  if (status?.state === "shown") shownChanges.add(changeKeyOf(nodeId, view, status.changeId));
   if (sameStatus(statuses.get(key), status)) return;
   if (status === null) statuses.delete(key);
   else statuses.set(key, status);
@@ -230,7 +233,26 @@ export function setAgentSelectionStatus(nodeId: string, view: string, status: Ag
  * *changeId* in this tab: an Undo of it takes it off, where the Undo of an
  * agent's clear (a change no entry holds) brings one back. */
 export function agentChangeWasShown(nodeId: string, view: string, changeId: string): boolean {
-  return shownChanges.has(JSON.stringify([nodeId, view, changeId]));
+  return shownChanges.has(changeKeyOf(nodeId, view, changeId));
+}
+
+/**
+ * This tab asked for the change *changeId* in the view *view* of the node
+ * *nodeId*, and writes its selection into the tags on the view once the view
+ * shows it. Until then those hold an older one, so a view drawn meanwhile
+ * shows the agent's. Returns the way to say that the wait is over.
+ */
+export function awaitAgentSelection(nodeId: string, view: string, changeId: string): () => void {
+  const key = changeKeyOf(nodeId, view, changeId);
+  awaitedChanges.add(key);
+  return () => {
+    awaitedChanges.delete(key);
+  };
+}
+
+/** Whether this tab waits for the view *view* of the node *nodeId* to show the change *changeId* (`awaitAgentSelection`). */
+export function agentSelectionAwaited(nodeId: string, view: string, changeId: string): boolean {
+  return awaitedChanges.has(changeKeyOf(nodeId, view, changeId));
 }
 
 /** What the view *view* of the node *nodeId* shows of its entry, if it said. */
@@ -280,4 +302,5 @@ export function resetAgentSelections(): void {
   showers.clear();
   listeners.clear();
   shownChanges.clear();
+  awaitedChanges.clear();
 }

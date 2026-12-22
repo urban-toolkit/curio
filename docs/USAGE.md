@@ -855,7 +855,10 @@ map's tiles, the badge counts tiles of the zoom the map selects at: 16 for
   showed before.
 - The view's selection tags take its ids in the tab of the person who asked,
   once, and the nodes that read them need a new run.
-- A view drawn again, and the dataflow opened again, show it again.
+- A view drawn again, and the dataflow opened again, show it again. When the
+  tags on a map hold other tiles, which someone selected there since, the
+  dataflow opened again shows those, as its next run reads them, and the badge
+  offers **Show**.
 - A view that no longer has the key field shows none, and its badge says so.
 - The dashboard page shows none.
 

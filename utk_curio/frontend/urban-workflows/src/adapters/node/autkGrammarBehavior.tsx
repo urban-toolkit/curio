@@ -42,6 +42,7 @@ import {
     AGENT_CHANGE,
     NODE_VIEW,
     agentChangeWasShown,
+    agentSelectionAwaited,
     agentSelectionEntries,
     agentSelectionStatus,
     onShowAgentSelection,
@@ -115,8 +116,8 @@ import {
     type HandedFeature, type MapDrawing, type MapLayerState, type MapTableState,
 } from './autkMapState';
 import {
-    agentTilesOn, emptiedSelect, selectsAfterDraw, tileMapsOf, tileReadsHeld, tileReadsKept, tilesBounds, tilesLit, tilesPutBack,
-    tilesTold, type AgentTiles, type TileMap,
+    agentTilesOn, emptiedSelect, selectsAfterDraw, tagsHoldOthers, tileMapsOf, tileReadsHeld, tileReadsKept, tilesBounds, tilesLit,
+    tilesPutBack, tilesTold, type AgentTiles, type TileMap,
 } from './autkTileSelection';
 import {
     drawnInput, editFeedsOf, editedMapView, fedByInteraction, feedsVersion, newLayerTables, type EditFeed,
@@ -769,7 +770,8 @@ export const useAutkGrammarBehavior = (
     // as the agent's (utils/references/agentSelections). One on `tile_id`, on
     // a map whose tiles people select, stands for tiles of that map, which no
     // row holds (autkTileSelection `agentTilesOn`). A person's pick in
-    // the view takes its place in this tab alone, until Show; taken off, the
+    // the view takes its place in this tab alone, until Show, and so do the
+    // tiles its tags hold instead (`letTaggedTilesStay`); taken off, the
     // view goes back to what its select held before. None on the dashboard.
     const agentEntriesRef = useRef<Record<string, AgentSelectionEntry>>({});
     agentEntriesRef.current = dashboardOn ? {} : agentSelectionEntries((data as any).sharedSelections);
@@ -998,6 +1000,24 @@ export const useAutkGrammarBehavior = (
         const entry = key === null ? undefined : agentEntriesRef.current[key];
         if (key === null || !entry || agentDismissedRef.current.get(key) === entry.changeId) return null;
         return agentTilesOn(map, entry);
+    };
+    /**
+     * On each map *grammar* drew of *spec* in *panes*, the tiles its tags hold
+     * take the place of an agent's selection that this tab has yet to show
+     * there, when they are others, as a person's pick in this tab would: a
+     * page opened again shows what the next run reads. Not while this tab
+     * waits to write that selection into the tags (`awaitAgentSelection`),
+     * which hold an older one until then.
+     */
+    const letTaggedTilesStay = (grammar: unknown, spec: any, panes: ViewPanes) => {
+        const tags = tagsOnView(flowNodesRef.current ?? [], data.nodeId);
+        for (const map of tileMapsOf(grammar, spec, panes)) {
+            const key = agentKeyOfView({ kind: 'map', index: map.index }, panes);
+            const agents = agentTilesFor(map, panes);
+            if (key === null || !agents || agentShownRef.current.get(key) === agents.change) continue;
+            if (agentSelectionAwaited(data.nodeId, key, agents.change)) continue;
+            if (tagsHoldOthers(tags, map, agents, panes.length <= 1)) agentDismissedRef.current.set(key, agents.change);
+        }
     };
     /**
      * What a draw does of the tags on the node, given the maps *grammar* drew
@@ -2296,6 +2316,7 @@ export const useAutkGrammarBehavior = (
                 // on a map's R key or once a hidden map is shown, is told to
                 // the person (reportMapProblem).
                 attachSpecCameras(grammar, spec, applyCamera, playCameraMotion);
+                if (!preview) letTaggedTilesStay(grammar, spec, panes);
                 try {
                     // The node's resize may have come while the run loaded,
                     // when it saw only the last run's maps: each map of this

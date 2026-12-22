@@ -30,7 +30,9 @@ import { MapEvent } from "@urban-toolkit/autk-map";
 import { NodeType, VisInteractionType } from "../../../constants";
 import { editFeaturesCode, type FeatureEdit } from "../../../utils/editFeatures/editFeatures";
 import { publishMapSession, type MapEditSession } from "../../../utils/editFeatures/mapEditBus";
-import { NODE_VIEW, agentSelectionStatus, resetAgentSelections, showAgentSelection } from "../../../utils/references/agentSelections";
+import {
+    NODE_VIEW, agentSelectionStatus, awaitAgentSelection, resetAgentSelections, showAgentSelection,
+} from "../../../utils/references/agentSelections";
 import { SELECTION_ID_CAP } from "../../../utils/references/selectionTags";
 import { matchSelections, objectRows } from "../../../utils/selectionMatch";
 import { inWorkspace } from "../../_support/autkDbOfMaps";
@@ -706,6 +708,55 @@ describe("an agent's selection of map tiles", () => {
         act(() => showAgentSelection("map", NODE_VIEW));
         await settled();
         expect(lit()).toEqual([NW, NE, SW, SE]);
+        expect(status()).toMatchObject({ state: "shown" });
+    });
+
+    test("that a person changed since gives way, as the page is opened again, to the tiles the tag holds, until Show", async () => {
+        // One of its four tiles dropped, in a tab since closed.
+        tagged(tag([NW, NE, SW]));
+        const node = mount(ON_TILES, "", { sharedSelections: asked([ALL_FOUR]) });
+        await node.play();
+        expect(lit()).toEqual([NW, NE, SW]);
+        expect(told(node)).toEqual([{ autk_selection: ofTiles([NW, NE, SW], { drawnAgain: true }) }]);
+        expect(kept.mock.calls).toEqual([[[READ], lastTold(node)]]);
+        expect(status()).toEqual({ changeId: "change-1", state: "dismissed", here: 4, count: 4, kind: "map" });
+        act(() => showAgentSelection("map", NODE_VIEW));
+        await settled();
+        expect(lit()).toEqual([NW, NE, SW, SE]);
+        // This tab shows it now, so the map drawn again does too.
+        await node.play();
+        expect(lit()).toEqual([NW, NE, SW, SE]);
+        expect(status()).toMatchObject({ state: "shown" });
+    });
+
+    test.each([
+        ["holds just its tiles", [NW, NE, SW, SE]],
+        ["holds none", []],
+    ])("shows as the page is opened again where the tag %s", async (_what, ids) => {
+        tagged(tag(ids));
+        const node = mount(ON_TILES, "", { sharedSelections: asked([ALL_FOUR]) });
+        await node.play();
+        expect(lit()).toEqual([NW, NE, SW, SE]);
+        expect(status()).toMatchObject({ state: "shown" });
+    });
+
+    test("gives way on the map whose own tag holds others, and shows on the map beside it", async () => {
+        const [entry] = Object.values(asked([ALL_FOUR]));
+        tagged(tag([NW], { view: "city" }));
+        const node = mount(TWO_MAPS, "", { sharedSelections: { city: entry, port: { ...entry, changeId: "change-2" } } });
+        await node.play();
+        expect([lit(0), lit(1)]).toEqual([[NW], [NW, NE, SW, SE]]);
+        expect(agentSelectionStatus("map", "city")).toMatchObject({ changeId: "change-1", state: "dismissed" });
+        expect(agentSelectionStatus("map", "port")).toMatchObject({ changeId: "change-2", state: "shown" });
+    });
+
+    test("that this tab asked for shows over the older tiles of a tag it has yet to write", async () => {
+        tagged(tag([NW]));
+        const waitIsOver = awaitAgentSelection("map", NODE_VIEW, "change-1");
+        const node = mount(ON_TILES, "", { sharedSelections: asked([SE]) });
+        await node.play();
+        waitIsOver();
+        expect(lit()).toEqual([SE]);
         expect(status()).toMatchObject({ state: "shown" });
     });
 

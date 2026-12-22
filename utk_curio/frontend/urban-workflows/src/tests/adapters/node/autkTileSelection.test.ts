@@ -10,7 +10,8 @@
  */
 import { NodeType, VisInteractionType } from "../../../constants";
 import {
-  agentTilesOn, emptiedSelect, selectsAfterDraw, tileMapsOf, tileReadsHeld, tileReadsKept, tilesBounds, tilesLit, tilesPutBack, tilesTold,
+  agentTilesOn, emptiedSelect, selectsAfterDraw, tagsHoldOthers, tileMapsOf, tileReadsHeld, tileReadsKept, tilesBounds, tilesLit, tilesPutBack,
+  tilesTold,
   type AgentTiles, type PutBack, type TileMap,
 } from "../../../adapters/node/autkTileSelection";
 import type { AutkSelect } from "../../../utils/autkSelects";
@@ -132,6 +133,30 @@ describe("the tiles an agent's selection stands for", () => {
     expect(agentTilesOn(mapAt(0), entry(["3/1/0"], { field: "name" }))).toBeNull();
     expect(agentTilesOn(mapAt(0, { selects: false }), entry(["3/1/0"]))).toBeNull();
     expect(agentTilesOn(undefined, entry(["3/1/0"]))).toBeNull();
+  });
+});
+
+describe("the tags on a map hold others than an agent's selection of its tiles", () => {
+  const others = (tags: SelectionTag[], { map = mapAt(0), ofOneView = true } = {}) =>
+    tagsHoldOthers(tags, map, { numbers: [1, 2], count: 2, change: "asked" }, ofOneView);
+
+  test("when their tiles together are not just the agent's, whatever the zoom of their ids", () => {
+    expect(others([tag(["3/1/0"])])).toBe(true);
+    expect(others([tag(["3/1/0", "3/2/0", "3/3/0"])])).toBe(true);
+    expect(others([tag(["3/2/0"]), tag(["4/2/0"], "old")])).toBe(false);
+  });
+
+  test("not when they hold no tile, only how many or rows, nor where a click selects none", () => {
+    const { ids: _ids, ...counted } = { ...tag([]), count: 12000 };
+    const rows: SelectionTag = { name: "roads", node: "map", column: "name", ids: ["3/3/0"] };
+    for (const tags of [[], [tag([])], [counted], [rows]]) expect(others(tags)).toBe(false);
+    expect(others([tag(["3/3/0"])], { map: mapAt(0, { hasClick: false }) })).toBe(false);
+  });
+
+  test("in a node of several views, by the tags that name the map alone", () => {
+    expect(others([tag(["3/3/0"], "m0")], { ofOneView: false })).toBe(true);
+    // One on the whole node may hold another map's tiles.
+    expect(others([tag(["3/3/0"]), tag(["3/3/0"], "m1")], { ofOneView: false })).toBe(false);
   });
 });
 
