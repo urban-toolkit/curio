@@ -1167,8 +1167,8 @@ class VerifiedRounds:
         correction — and a valid one is written with a stronger, still
         truthful claim than "no code to run". dev/134: routed by the roster's
         own grammarId, and checked against the columns this node's input
-        actually has — the same rows the generation request was handed
-        (DEC-063) — and the names it reads its inputs by, where the graph and
+        actually has, the same rows the generation request was handed
+        (DEC-063), and the names it reads its inputs by, where the graph and
         those rows say them (``input_contract.input_names``). The roster's own
         row only: an unknown kind is not passive."""
         if self.verdict_result.get("verdict") != "not-executable" or not str(self.candidate or "").strip():
