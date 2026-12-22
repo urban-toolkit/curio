@@ -257,15 +257,27 @@ describe("partialRenderNote", () => {
     expect(note).toContain("the others name data the dataflow does not produce");
   });
 
-  it("adds why the input could not provide a table", () => {
+  it("says why the input could not provide a table, which is not one with no rows", () => {
     const note = partialRenderNote({
       layersRequested: 2, layersDrawn: 1,
       requestedRefs: ["roads", "stats"], availableRefs: ["roads", "stats"],
-      emptyRefs: ["stats"],
+      emptyRefs: [], refusedRefs: ["stats"],
       inputProblem: "stats has no geometry column, so there is nothing to draw.",
     });
-    expect(note).toBe(
-      "drew 1 of 2 layers: stats has no rows. stats has no geometry column, so there is nothing to draw.",
+    expect(note).toBe("drew 1 of 2 layers: stats has no geometry column, so there is nothing to draw.");
+  });
+
+  it("names an empty table and a ref to no data before the table the input could not provide", () => {
+    const inputProblem = "stats has no geometry column, so there is nothing to draw.";
+    const refs = { requestedRefs: ["roads", "parks", "stats"], availableRefs: ["roads", "parks", "stats"] };
+    expect(partialRenderNote({ layersRequested: 3, layersDrawn: 1, ...refs, emptyRefs: ["parks"], refusedRefs: ["stats"], inputProblem }))
+      .toBe(`drew 1 of 3 layers: parks has no rows. ${inputProblem}`);
+    expect(partialRenderNote({
+      layersRequested: 3, layersDrawn: 1, requestedRefs: ["roads", "lakes", "stats"], availableRefs: ["roads", "stats"],
+      emptyRefs: [], refusedRefs: ["stats"], inputProblem,
+    })).toBe(
+      "drew 1 of 3 layers: the rest name data the dataflow does not produce "
+      + `(asked for: roads, lakes, stats; available: roads, stats). ${inputProblem}`,
     );
   });
 

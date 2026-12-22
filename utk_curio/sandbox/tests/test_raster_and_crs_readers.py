@@ -169,7 +169,7 @@ ALLOWED = {
     ("sandbox/reads/geo_open.py", "area_box"): (
         4, "builds the coordinate system a remote GeoParquet names and turns an area into it",
     ),
-    ("sandbox/reads/geo_open.py", "epsg_code"): (1, "names the EPSG code of a frame's coordinate system"),
+    ("sandbox/reads/geo_open.py", "geojson_crs"): (1, "names a frame's coordinate system as its GeoJSON does"),
     ("sandbox/reads/geo_open.py", "authority_crs"): (
         1, "builds a coordinate system from its authority code alone, as a layer's FeatureCollection names it",
     ),

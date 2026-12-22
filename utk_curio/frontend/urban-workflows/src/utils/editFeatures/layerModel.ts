@@ -11,6 +11,7 @@
  * Nor is a column a view or Autark adds to the features, or the one a stored
  * table keeps its row labels in.
  */
+import { systemCode, systemOfLayer } from "../geoCrs";
 import type { SelectionId } from "../references/selectionTags";
 import { applyFeatureEdits, type EditStatus } from "./applyEdits";
 import {
@@ -254,9 +255,10 @@ export const newLayerKey = NEW_LAYER_KEY;
 
 /** Whether *fc*'s coordinates are longitude-latitude. */
 export function isGeographic(fc: { features?: any[]; crs?: any } | undefined): boolean {
-  const name = String(fc?.crs?.properties?.name ?? "");
-  if (/3395|3857|900913/.test(name)) return false;
-  if (/4326|CRS84/.test(name)) return true;
+  const { name, projected } = fc?.crs?.properties ?? {};
+  const code = systemCode(name);
+  if (projected === true || code === "EPSG:3395" || code === "EPSG:3857" || code === "EPSG:900913") return false;
+  if (code === "EPSG:4326") return true;
   let geographic = true;
   let seen = 0;
   for (const f of (fc?.features ?? []).slice(0, 30)) {
@@ -272,12 +274,15 @@ export function isGeographic(fc: { features?: any[]; crs?: any } | undefined): b
   return seen > 0 && geographic;
 }
 
-/** The CRS name a drawn shape in *fc*'s coordinates is in. */
+/**
+ * The CRS name a drawn shape in *fc*'s coordinates is in: a code, or, for a
+ * layer Autark cannot place (`systemOfLayer`), what its system calls itself.
+ */
 export function crsName(fc: { features?: any[]; crs?: any } | undefined): string {
-  const name = String(fc?.crs?.properties?.name ?? "");
-  const code = /EPSG::?(\d+)/.exec(name);
-  if (code) return `EPSG:${code[1]}`;
-  if (/CRS84/.test(name)) return "EPSG:4326";
+  const name = fc?.crs?.properties?.name;
+  const code = systemCode(name);
+  if (code !== null) return code;
+  if (systemOfLayer(fc, "").problem !== null) return String(name).trim();
   return isGeographic(fc) ? "EPSG:4326" : "EPSG:3395";
 }
 

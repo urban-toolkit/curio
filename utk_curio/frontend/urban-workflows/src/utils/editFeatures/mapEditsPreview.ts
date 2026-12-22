@@ -16,6 +16,7 @@
 import { inputTableName } from "../../contracts/autkGrammar";
 import { interactionHandleView } from "../../contracts/interactionEdges";
 import { autkSourcesFrom } from "../autkInput";
+import { systemCode } from "../geoCrs";
 import { framesFromPayload, type GrammarFrame, type GrammarInput } from "../grammarInput";
 import { inputSlotOf, wiredInputSlots } from "../inputSlots";
 import { editedCollection } from "./applyEdits";
@@ -119,8 +120,8 @@ export function mapTableName(table: string, ownName: boolean, feed: Pick<EditFee
 
 /** *crs*, a CRS the node's code names (`EPSG:4326`), as the GeoJSON `crs` a layer names. */
 function geojsonCrs(crs: string | undefined): unknown {
-  const code = crs ? /^EPSG:(\d+)$/.exec(crs) : null;
-  return code ? { type: "name", properties: { name: `urn:ogc:def:crs:EPSG::${code[1]}` } } : undefined;
+  const code = systemCode(crs);
+  return code ? { type: "name", properties: { name: `urn:ogc:def:crs:${code.replace(":", "::")}` } } : undefined;
 }
 
 /** The layer each edit applies to: the one it names, else the node's, else the only one there is. */

@@ -1160,6 +1160,153 @@ class TestAnAddedRowIsLabelledAsTheTablesRowsAre:
         )
 
 
+STREETS = pd.Index(["Ash", "Elm", "Oak"], name="street")
+DAYS = ["2024-05-01", "2024-05-02", "2024-05-03"]
+
+
+class TestAnEditNamesTheRowLabelsAsAColumn:
+    """The streets of a table ``dissolve(by="street")`` made are its row
+    labels. The page shows them as the column ``street``, and identifies its
+    features by it when no other column tells them apart, so every edit that
+    names it reads or writes the labels, which stay the rows' labels."""
+
+    def _kept(self, table):
+        from utk_curio.sandbox.util import parsers
+
+        return parsers.load_from_duckdb(parsers.save_to_duckdb(table))
+
+    def _table(self, labels):
+        lines = [LineString([(place, 0), (place + 1, 0)]) for place in range(3)]
+        return self._kept(gpd.GeoDataFrame({"segment_id": [1, 2, 3], "kind": ["path", "path", "steps"]}, geometry=lines, crs=4326, index=labels))
+
+    def _edited(self, labels, *edits, key="segment_id"):
+        """Three lines labelled by *labels*, edited, stored and read back."""
+        table = self._kept(_edit(self._table(labels), list(edits), key=key))
+        # The labels are no column of their own beside the rows'.
+        assert sorted(table.columns) == ["geometry", "kind", "segment_id"]
+        return table
+
+    def _line(self, feature_id, **values):
+        return {"op": "add", "id": feature_id, "geometry": {"type": "LineString", "coordinates": [[3, 0], [4, 0]]}, "values": values}
+
+    @pytest.mark.parametrize("edits, streets, kinds", [
+        pytest.param([{"op": "set", "ids": [2], "column": "street", "value": "Fir"}],
+                     ["Ash", "Fir", "Oak"], ["path", "path", "steps"], id="set"),
+        pytest.param([{"op": "set", "ids": [2], "column": "street", "value": None}],
+                     ["Ash", None, "Oak"], ["path", "path", "steps"], id="set to no value"),
+        pytest.param([{"op": "set", "where": "street == 'Ash'", "column": "kind", "value": "lane"}],
+                     ["Ash", "Elm", "Oak"], ["lane", "path", "steps"], id="a condition"),
+        pytest.param([{"op": "set", "ids": [1], "column": "street", "value": "Fir"}, {"op": "remove", "where": "street == 'Fir'"}],
+                     ["Elm", "Oak"], ["path", "steps"], id="a condition on what an edit wrote"),
+        pytest.param([{"op": "set", "ids": [1, 2, 3], "column": "street", "value": "Fir"}, {"op": "remove", "ids": [3]},
+                      {"op": "restore", "ids": [2, 3]}],
+                     ["Fir", "Elm", "Oak"], ["path", "path", "steps"], id="restore"),
+        pytest.param([{"op": "expr", "ids": [1], "column": "kind", "value": "street"}],
+                     ["Ash", "Elm", "Oak"], ["Ash", "path", "steps"], id="an expression from it"),
+        pytest.param([{"op": "expr", "where": "street != 'Ash'", "column": "street", "value": "kind"}],
+                     ["Ash", "path", "steps"], ["path", "path", "steps"], id="an expression into it"),
+        pytest.param([{"op": "add_column", "column": "street", "value": "Fir"}],
+                     ["Ash", "Elm", "Oak"], ["path", "path", "steps"], id="add_column, which fills only what is empty"),
+    ])
+    def test_every_edit_reads_and_writes_the_street(self, edits, streets, kinds, workspace):
+        table = self._edited(STREETS, *edits)
+        pd.testing.assert_index_equal(table.index, pd.Index(streets, name="street"))
+        assert table["kind"].tolist() == kinds
+
+    def test_an_added_line_takes_its_street_and_the_edits_after_it_find_it_by_it(self, workspace):
+        table = self._edited(
+            STREETS, self._line(4, street="Elm", kind="path"), self._line(5, street="Fir", kind="path"),
+            {"op": "set", "where": "street == 'Elm'", "column": "kind", "value": "lane"},
+            {"op": "set", "ids": [5], "column": "street", "value": "Yew"},
+        )
+        pd.testing.assert_index_equal(table.index, pd.Index(["Ash", "Elm", "Oak", "Elm", "Yew"], name="street"))
+        assert table["kind"].tolist() == ["path", "lane", "steps", "lane", "path"]
+
+    @pytest.mark.parametrize("labels, split, rest", [
+        pytest.param(STREETS, "Elm", "new-1", id="texts"),
+        pytest.param(pd.Index([4, 7, 9], name="fid"), 7, 10, id="numbers"),
+    ])
+    def test_the_label_identifies_the_lines_and_split_cuts_one_in_two(self, labels, split, rest, workspace):
+        """What Split writes when the page identifies the lines by their label:
+        the first part of the line, and the rest under an id no line has."""
+        first = {"type": "LineString", "coordinates": [[1, 0], [1.5, 0]]}
+        table = self._edited(
+            labels, {"op": "geometry", "ids": [split], "geometry": first},
+            {"op": "add", "id": rest, "geometry": {"type": "LineString", "coordinates": [[1.5, 0], [2, 0]]},
+             "values": {"segment_id": 2, "kind": "path"}},
+            {"op": "remove", "ids": [labels[0]]}, key=labels.name,
+        )
+        pd.testing.assert_index_equal(table.index, pd.Index([*labels[1:], rest], name=labels.name))
+        assert table["segment_id"].tolist() == [2, 3, 2]
+        assert table.geometry.length.tolist() == [0.5, 1.0, 0.5]
+
+    def test_each_of_two_named_levels_is_a_column(self, workspace):
+        labels = pd.MultiIndex.from_tuples([("Ash", 1), ("Ash", 2), ("Elm", 1)], names=["street", "block"])
+        table = self._edited(
+            labels, {"op": "set", "where": "street == 'Ash' and block == 2", "column": "block", "value": 3},
+            {"op": "set", "ids": [3], "column": "street", "value": "Fir"}, self._line(4, street="Oak", block=1, kind="path"),
+        )
+        held = pd.MultiIndex.from_tuples([("Ash", 1), ("Ash", 3), ("Fir", 1), ("Oak", 1)], names=["street", "block"])
+        pd.testing.assert_index_equal(table.index, held)
+
+    @pytest.mark.parametrize("labels, value, held", [
+        pytest.param(pd.Index([4, 7, 9], name="fid"), 12, pd.Index([4, 12, 9], name="fid"), id="numbers"),
+        pytest.param(pd.Index([0.5, 1.5, 2.5], name="km"), 3.25, pd.Index([0.5, 3.25, 2.5], name="km"), id="lengths"),
+        pytest.param(pd.Index([True, False, True], name="open"), True, pd.Index([True, True, True], name="open"), id="yes and no"),
+        pytest.param(pd.DatetimeIndex(DAYS, name="day"), "2024-06-09T00:00:00", pd.DatetimeIndex([DAYS[0], "2024-06-09", DAYS[2]], name="day"),
+                     id="times"),
+        pytest.param(pd.Index([datetime.date.fromisoformat(day) for day in DAYS], name="day"), "2024-06-09",
+                     pd.Index([datetime.date(2024, 5, 1), datetime.date(2024, 6, 9), datetime.date(2024, 5, 3)], name="day"), id="dates"),
+        pytest.param(pd.CategoricalIndex(["Ash", "Elm", "Oak"], name="street"), "Oak",
+                     pd.CategoricalIndex(["Ash", "Oak", "Oak"], categories=["Ash", "Elm", "Oak"], name="street"), id="a category"),
+        pytest.param(pd.CategoricalIndex(["Ash", "Elm", "Oak"], name="street"), "Fir", pd.Index(["Ash", "Fir", "Oak"], name="street"),
+                     id="a text beside a category's"),
+    ])
+    def test_a_label_set_is_read_as_the_others_are_and_they_keep_their_type(self, labels, value, held, workspace):
+        table = self._edited(labels, {"op": "set", "ids": [2], "column": labels.name, "value": value})
+        pd.testing.assert_index_equal(table.index, held)
+
+    @pytest.mark.parametrize("ids, rest", [([2], "1 row keeps its label."), ([2, 3], "2 rows keep their labels.")])
+    def test_a_value_of_another_kind_leaves_the_label_and_a_line_says_so(self, ids, rest, workspace, capsys):
+        """A number among texts stops the save of a geo table."""
+        table = self._edited(STREETS, {"op": "set", "ids": ids, "column": "street", "value": 5})
+        pd.testing.assert_index_equal(table.index, STREETS)
+        said = [line for line in capsys.readouterr().out.splitlines() if "labels its rows" in line]
+        assert said == [f"Map Editor: the input labels its rows by street, and 5 does not read as one; {rest}"]
+
+    def test_a_number_written_on_an_added_line_stays_when_another_line_has_it(self, workspace, capsys):
+        """Only the number an add brings, which Split copies from the line it
+        cuts, gives way to the next."""
+        table = self._edited(
+            pd.Index([4, 7, 9], name="fid"), self._line(4, kind="path"), {"op": "set", "ids": [4], "column": "fid", "value": 7},
+        )
+        pd.testing.assert_index_equal(table.index, pd.Index([4, 7, 9, 7], name="fid"))
+        assert "labels its rows" not in capsys.readouterr().out
+
+    @pytest.mark.parametrize("labels", [
+        pytest.param(pd.RangeIndex(3), id="row numbers"),
+        pytest.param(pd.RangeIndex(3, name="fid"), id="row numbers with a name, which the page does not show"),
+        pytest.param(pd.Index(["Ash", "Elm", "Oak"]), id="texts with no name"),
+        pytest.param(pd.Index(["Ash", "Elm", "Oak"], name="kind"), id="texts named as a column"),
+    ])
+    def test_labels_the_page_shows_by_no_name_of_their_own_stay_as_they_are(self, labels, workspace):
+        table = self._edited(
+            labels, {"op": "set", "where": "kind == 'path'", "column": "kind", "value": "lane"}, {"op": "remove", "ids": [3]},
+        )
+        pd.testing.assert_index_equal(table.index, labels[:2])
+        assert table["kind"].tolist() == ["lane", "lane"]
+        with pytest.raises(ValueError, match="the input has no column fid. Its columns are segment_id, kind, geometry."):
+            _edit(self._table(labels), [{"op": "remove", "ids": [1]}], key="fid")
+
+    def test_a_table_among_several_keeps_its_streets_as_properties(self, workspace):
+        """Several circles are handed on as layers of GeoJSON, which has no row
+        labels: the edited table's and the one no edit names."""
+        edits = [{"op": "set", "layer": "input_0", "where": "street == 'Elm'", "column": "street", "value": "Fir"}]
+        out = _edit([self._table(STREETS), self._table(STREETS)], edits, key="segment_id", by_input=True)
+        streets = [[feature["properties"]["street"] for feature in layer["data"]["features"]] for layer in out["data"]]
+        assert streets == [["Ash", "Fir", "Oak"], ["Ash", "Elm", "Oak"]]
+
+
 class ExecAppliesTheEditsTestCase(unittest.TestCase):
     """``/exec``, as a play or a run sends it: the input is an Autark node's
     stored output, read in process, and the output a new artifact."""
@@ -1278,6 +1425,24 @@ class ExecAppliesTheEditsTestCase(unittest.TestCase):
         self.assertEqual(out["segment_id"].tolist(), [101, 103, 104])
         # What a node below asks for the street of each line.
         self.assertEqual(out.reset_index()["street"].tolist(), ["Ash", "Elm", "Elm"])
+
+    def test_a_table_dissolved_by_street_is_edited_by_its_streets(self):
+        # Dissolved with no other column, so the page identifies the lines by their street.
+        streets = gpd.GeoDataFrame(
+            {"street": ["Ash", "Ash", "Elm", "Oak"]},
+            geometry=[LineString([(0, 0), (10, 0)]), LineString([(10, 0), (20, 0)]), LineString([(20, 0), (20, 5)]), LineString([(20, 5), (0, 5)])],
+            crs=3395,
+        ).dissolve(by="street")
+        body, out = self._run(streets, code=(
+            "return curio_edit_features(input_0, [\n"
+            '    {"op": "remove", "ids": ["Ash"]},\n'
+            '    {"op": "set", "where": "street == \'Oak\'", "column": "street", "value": "Oak Street"},\n'
+            '], key="street")\n'
+        ))
+        self.assertEqual(body["output"]["dataType"], "geodataframe")
+        self.assertEqual(out.reset_index()["street"].tolist(), ["Elm", "Oak Street"])
+        self.assertEqual(list(out.columns), ["geometry"])
+        self.assertIn("features matched on street: 1 removed, 1 changed.", "\n".join(body.get("stdout") or []))
 
 
 def test_an_autark_layer_reaching_python_keeps_its_name_and_type():

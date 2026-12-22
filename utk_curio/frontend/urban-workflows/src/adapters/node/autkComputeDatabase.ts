@@ -52,7 +52,7 @@
  * coordinates autk-db keeps it in. A pass or a source that fails is a failure,
  * named, and the step hands on the layers it was given.
  */
-import { detectCoordinateFormat } from '../../utils/geoCrs';
+import { coordinateFormatOf } from '../../utils/geoCrs';
 import { snapSourceToGrid } from '../../utils/geoPrecision';
 import { tablesToLoad } from '../../utils/autkInput';
 import { deriveBuildingHeight, withDefaultHeight } from '../../utils/buildingHeight';
@@ -203,23 +203,21 @@ export async function computeOnADatabase(
         }
         // The layers the step holds, as the sources a map node hands the
         // grammar: a buildings layer as its passes read it, each building with
-        // no height at the default and marked with the height it held.
+        // no height at the default and marked with the height it held. One in a
+        // system Autark cannot place it by fails the step, in words.
         const loadable = layers
             .filter((layer) => layer.type !== RASTER_TABLE && hasGeometry(layer.geojson))
-            .map((layer) => {
-                const geojson = layer.type === 'buildings' ? withMarkedDefaults(layer.geojson) : layer.geojson;
-                return {
-                    type: 'geojson',
-                    geojsonObject: geojson,
-                    outputTableName: layer.name,
-                    coordinateFormat: detectCoordinateFormat(geojson),
-                    ...(layer.type && layer.type !== 'polygons' ? { layerType: layer.type } : {}),
-                    ...(layer.workspace ? { workspace: layer.workspace } : {}),
-                };
-            });
+            .map((layer) => ({
+                type: 'geojson',
+                geojsonObject: layer.type === 'buildings' ? withMarkedDefaults(layer.geojson) : layer.geojson,
+                outputTableName: layer.name,
+                ...(layer.type && layer.type !== 'polygons' ? { layerType: layer.type } : {}),
+                ...(layer.workspace ? { workspace: layer.workspace } : {}),
+            }));
         for (const source of tablesToLoad(loadable, spec, loadable)) {
             try {
-                await steps.resolveSource(db, snapSourceToGrid(source) as any);
+                const coordinateFormat = coordinateFormatOf(source.geojsonObject, source.outputTableName);
+                await steps.resolveSource(db, snapSourceToGrid({ ...source, coordinateFormat }) as any);
             } catch (e) {
                 return failed(autkTableKey(autkWorkspaceOf(source), source.outputTableName), e);
             }
