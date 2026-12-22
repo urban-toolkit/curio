@@ -56,11 +56,11 @@ _NOT_A_RASTER = "it is neither a raster nor the rows of a raster collection"
 def open_output(values, options, folder):
     """What the output *values* holds is to a map, its part ``part`` when
     *options* names one: a raster, answered with its description
-    (``source``), its credit and the ``file`` it was opened from, by the path
-    this read has it at; or the rows of raster
-    collections, answered with the ``collections`` they name and each row's
-    file, as its collection's place among them and its id. Of a table, only its
-    ``dataset_id``, ``file_id`` and ``kind`` columns are read."""
+    (``source``), its credit and the ``file`` it was opened from
+    (:func:`_described`); or the rows of raster collections, answered with the
+    ``collections`` they name and each row's file, as its collection's place
+    among them and its id. Of a table, only its ``dataset_id``, ``file_id`` and
+    ``kind`` columns are read."""
     from utk_curio.sandbox.util import rasters
 
     value, part = values[0], options.get("part")
@@ -232,12 +232,14 @@ def _only_rasters(files) -> None:
 
 def _described(dataset, folder) -> dict:
     """The description of the raster *dataset*, one source, with its credit and
-    the ``file`` it was opened from."""
+    the ``file`` it was opened from: the path this read has it at, and its size
+    and time before any cell of it was read."""
     bands, dtype = _drawn_bands(dataset)
     if dataset.crs is None or dataset.transform.is_identity:
         raise RasterRefused(422, "not-placed", "it has no georeferencing, so it has no place on a map")
     sources.refuse_too_large(dataset.width, dataset.height, len(bands), dtype)
     path = _file_of(dataset)
+    seen = os.stat(path)
     _sources_open(dataset)
     own = _own_levels(dataset, path, bands)
     built = sources.needs_levels(dataset.width, dataset.height, own)
@@ -249,7 +251,8 @@ def _described(dataset, folder) -> dict:
     _place(source, folder)
     if not built:
         source["range"] = _range_of(source, _coarsest_read(source), folder, raster=path)
-    return {"source": source, "credit": _credit_of(dataset), "file": path}
+    file = {"path": path, "size": seen.st_size, "mtimeNs": seen.st_mtime_ns}
+    return {"source": source, "credit": _credit_of(dataset), "file": file}
 
 
 def _file_of(dataset) -> str:

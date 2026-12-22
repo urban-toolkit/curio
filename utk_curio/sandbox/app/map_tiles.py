@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import json
 import os
 import sys
@@ -174,8 +175,8 @@ def opened(body, *, session_id, account, owners) -> tuple:
 
 def _output(asked, isolation, session_id, account, owners):
     """The read that opens the output *asked* names. Refuses one that is not
-    there for the reader's session, 404. The store's DuckDB is held for this
-    read alone."""
+    there for the reader's session, or whose file is not, 404. The store's
+    DuckDB is held for this read alone."""
     from utk_curio.sandbox.util.staging import StagingError
 
     output = reads.artifact(asked.name, session_id=session_id, saved_path=asked.saved_path, saved_first=True)
@@ -186,7 +187,12 @@ def _output(asked, isolation, session_id, account, owners):
                 launched=True,
             )
     except (KeyError, StagingError):
-        raise ReadRefused(404, "not-found", "it is not there any more; run the node that makes it again") from None
+        pass
+    except ReadRefused as refused:
+        # With isolation off GDAL opens the file, and names its error last.
+        if refused.code != "unreadable" or not str(refused).endswith(os.strerror(errno.ENOENT)):
+            raise
+    raise ReadRefused(404, "not-found", "it is not there any more; run the node that makes it again")
 
 
 def _as_a_source(opens, *args) -> tuple:
@@ -216,24 +222,24 @@ def _raster(result, asked, isolation, account, owners) -> tuple:
 def _file_opened(result, named, isolation) -> dict:
     """The file a raster was opened from, *named* by the read that opened it,
     as ``{path, size, mtimeNs}``. A read made in a child names the file staged
-    for it, and this server knows which one it staged."""
-    if not isinstance(named, str):
+    for it: this server knows which one it staged, and looks at it itself. A
+    file that is not now as the read saw it, or as it was staged, is refused,
+    503."""
+    if not isinstance(named, dict) or not isinstance(named.get("path"), str):
         raise sources.NotASource("a raster of no file")
-    staged = None
-    path = named
-    if isolation is not None:
-        staged = os.path.join(result.folder, os.path.basename(named))
-        path = result.names.get(os.path.basename(named))
-        if path is None:
-            raise sources.NotASource("a raster of a file that was not staged")
-        path = os.path.abspath(os.path.join(os.environ.get("CURIO_LAUNCH_CWD") or os.getcwd(), path))
-    sources.plain_path(path)
+    path, seen = named["path"], [(named.get("size"), named.get("mtimeNs"))]
     try:
-        found = os.stat(path)
-        seen = found if staged is None else os.lstat(staged)
+        if isolation is not None:
+            staged = os.path.basename(path)
+            if staged not in result.names:
+                raise sources.NotASource("a raster of a file that was not staged")
+            there = os.lstat(os.path.join(result.folder, staged))
+            seen.append((there.st_size, there.st_mtime_ns))
+            path = os.path.abspath(os.path.join(reads._launch_folder(), result.names[staged]))
+        found = os.stat(sources.plain_path(path))
     except OSError as exc:
         raise _not_now(exc) from exc
-    if (found.st_size, found.st_mtime_ns) != (seen.st_size, seen.st_mtime_ns):
+    if any(each != (found.st_size, found.st_mtime_ns) for each in seen):
         raise ReadRefused(503, "unavailable", "its file changed as it was opened; try again")
     return {"path": path, "size": found.st_size, "mtimeNs": found.st_mtime_ns}
 
