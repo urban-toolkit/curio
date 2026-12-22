@@ -372,6 +372,15 @@ def main():
         ),
     )
     parser.add_argument(
+        "--source-tiles-max-gb", type=float, default=None, metavar="GB",
+        help=(
+            "How much the map tiles fetched from sources may take, shared by "
+            "every account, in gigabytes (sets CURIO_SOURCE_TILES_MAX_GB, "
+            "default 2). Past it, the least recently used are removed. A tile "
+            "in an account's collection stays and does not count."
+        ),
+    )
+    parser.add_argument(
         "--packages-root", default=None, metavar="PATH",
         help=(
             "Directory the shared Node Catalog is read from and published to "
@@ -611,6 +620,7 @@ def main():
         discovery_max_download_mb=args.discovery_max_download_mb,
         media_cache_max_gb=args.media_cache_max_gb,
         media_cache_max_file_gb=args.media_cache_max_file_gb,
+        source_tiles_max_gb=args.source_tiles_max_gb,
         db_pool_size=args.db_pool_size,
         db_pool_overflow=args.db_pool_overflow,
         db_pool_timeout=args.db_pool_timeout,

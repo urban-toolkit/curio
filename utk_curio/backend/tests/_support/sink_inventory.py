@@ -253,6 +253,8 @@ REASONS = {
         "tests that the operator set a key; its value goes nowhere",
     ('discovery/infrastructure/parquet_area.py', '_written', 'path.write_bytes(data)'):
         "bytes of a remote Parquet file through CredentialedTransport.download, a choke",
+    ('discovery/infrastructure/tile_store.py', 'keep', 'os.fdopen(fd, "wb")'):
+        "a map tile's picture, from a service asked with no key",
     ('discovery/providers/google_streetview.py', 'GoogleStreetViewService.load', 'part.open("wb")'):
         "image bytes through CredentialedTransport.download, a choke",
     ('discovery/providers/mapillary.py', 'MapillaryService._download', 'part.open("wb")'):
