@@ -163,15 +163,21 @@ def _wait_until_shown(page, expected: list[str], what: str) -> None:
 
 
 def _brush(page, node_id: str, units: list[str], drawn: list[str]) -> None:
-    """Drag across *units* in a chart that draws *drawn*, from inside the first's place on the axis to inside the last's."""
+    """Drag across *units* in a chart that draws *drawn*, from inside the first's place on the axis to inside the last's.
+
+    The drag's last move takes in the last unit. More moves after it would tell
+    the brush again, over whatever a linked chart answered it with.
+    """
     marks = {mark["datum"]["unit"]: mark for mark in _units(page, node_id)}
     assert list(marks) == drawn, f"the chart to brush draws {list(marks)}, not {drawn}"
-    reach = 0.3 * (marks[drawn[1]]["x"] - marks[drawn[0]]["x"])
+    apart = marks[drawn[1]]["x"] - marks[drawn[0]]["x"]
+    start, last = marks[units[0]]["x"] - 0.3 * apart, marks[units[-1]]["x"]
     # At the shortest unit's mark, well inside the plot: the tallest one's point is on its edge.
     y = max(mark["y"] for mark in marks.values())
-    page.mouse.move(*assert_in_view(page, marks[units[0]]["x"] - reach, y, "the brush's start"))
+    page.mouse.move(*assert_in_view(page, start, y, "the brush's start"))
     page.mouse.down()
-    page.mouse.move(*assert_in_view(page, marks[units[-1]]["x"] + reach, y, "the brush's end"), steps=8)
+    page.mouse.move(*assert_in_view(page, max(start, last - 0.7 * apart), y, "the brush before the last unit"), steps=8)
+    page.mouse.move(*assert_in_view(page, last + 0.3 * apart, y, "the brush's end"))
     page.mouse.up()
 
 
