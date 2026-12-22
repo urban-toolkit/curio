@@ -1498,8 +1498,6 @@ A `geoshape` mark draws a `Point` as a small filled circle. If a spec asks for
 body and lists the candidates.
 
 If you paste a spec into a vanilla Vega editor, add the projection yourself.
-An interval brush on a map with a projection selects nothing in the views
-linked to it; a point selection does.
 
 Geometry is attached only when the spec draws it; a bar chart over a
 `GeoDataFrame` sees its non-geometry columns.

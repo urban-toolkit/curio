@@ -563,6 +563,25 @@ test("a zoom of a chart of several views is told by the columns somebody moved, 
   expect(selectIndices(chart.news()[0].grid, objectRows(ROWS))).toEqual([]);
 });
 
+// Over a map, Vega-Lite names the marks under a brush, and no range of a column.
+test("a brush over a map is told as the rows under it", async () => {
+  const chart = await drawn({
+    params: [{ name: "brush", select: "interval" }], projection: { type: "mercator" },
+    mark: "point", encoding: { longitude: { field: "v", type: "quantitative" }, latitude: W },
+  });
+  chart.news();
+  const [view] = views;
+
+  await act(async () => {
+    await view.signal("brush_longitude", [0, view.width() / 2]).signal("brush_latitude", [0, view.height()]).runAsync();
+  });
+  await settle();
+
+  expect(chart.news()).toEqual([
+    { brush: { type: VisInteractionType.POINT, data: [0, 1, 2], priority: 1, source: NodeType.VIS_VEGA } },
+  ]);
+});
+
 test("a chart drawn again from a spec that selects nothing any more tells the flow that it holds nothing", async () => {
   const chart = await drawn(NUMBERS);
   await chart.drag(80, 200);

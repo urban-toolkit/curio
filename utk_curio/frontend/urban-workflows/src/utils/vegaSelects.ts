@@ -132,13 +132,13 @@ export function heldOf(value: Record<string, any> | null | undefined): Record<st
 
 /**
  * Whether a select's selection, *value*, names points rather than an
- * interval (#847): as the spec declares it, else by what vega reports. A
- * point select reports its rows' tuple ids (`_vgsid_`) or, over fields, also
- * lists each point under `vlPoint`; an interval reports field ranges only.
+ * interval (#847): it holds its rows' tuple ids (`_vgsid_`), as a point
+ * select's over no fields and a brush's over a map do, else as the spec
+ * declares it, else by what vega reports: a point select over fields lists
+ * each point under `vlPoint`, and an interval reports field ranges only.
  */
 export function isPointSelection(type: SelectType | undefined, value: Record<string, unknown>): boolean {
-  if (type !== undefined) return type === "point";
-  return "_vgsid_" in value || "vlPoint" in value;
+  return "_vgsid_" in value || (type === undefined ? "vlPoint" in value : type === "point");
 }
 
 /** What a point selection reports besides the values of its fields. */
