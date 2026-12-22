@@ -82,6 +82,8 @@ Pure-frontend is the right default; reach for the sandbox before a blueprint, an
 
 A third-party API reaches Curio as a **source** in the [Discovery Catalog](DISCOVERY-CATALOG.md): a manifest at `discovery/<sourceId>@<major>/manifest.json` names the host, the key it sends and what it offers, and a provider module under [`utk_curio/backend/app/discovery/providers/`](../utk_curio/backend/app/discovery/providers/) speaks the API. Street-level photos arrive this way, from [`source.mapillary.imagery@1`](../discovery/source.mapillary.imagery@1/manifest.json) ([`providers/mapillary.py`](../utk_curio/backend/app/discovery/providers/mapillary.py)) and [`source.google.street-view@1`](../discovery/source.google.street-view@1/manifest.json) ([`providers/google_streetview.py`](../utk_curio/backend/app/discovery/providers/google_streetview.py)), and image segmentation models from [`source.huggingface.models@1`](../discovery/source.huggingface.models@1/manifest.json) ([`providers/huggingface_models.py`](../utk_curio/backend/app/discovery/providers/huggingface_models.py)). A service that answers one request with one GeoTIFF needs a manifest alone: its resource describes the request, as [`source.cookcounty.aerial-imagery-2025@1`](../discovery/source.cookcounty.aerial-imagery-2025@1/manifest.json) does for Cook County's aerial photos ([`providers/request.py`](../utk_curio/backend/app/discovery/providers/request.py), [DISCOVERY-CATALOG.md, Request sources](DISCOVERY-CATALOG.md#request-sources)). A download lands in the Data Catalog (a model, in the Model Catalog), and a node reads it from there with `curio_load_collection("<id>")`, `curio_data_path("<id>")` or `curio_load_model("<id>")`. The patterns below are the conventions that code follows; [ARCHITECTURE.md, Providers](ARCHITECTURE.md#providers) lists the steps to add a provider.
 
+A source whose publisher asks to be credited says how in `credit`: one line of at most 300 characters, in the publisher's own words.
+
 ### 3.1 Always proxy through the backend
 
 Never call third-party APIs from the browser directly:
@@ -89,6 +91,8 @@ Never call third-party APIs from the browser directly:
 1. **API keys leak.** Anything built into the frontend bundle, even read-at-runtime values, is visible in DevTools' network tab.
 2. **CORS.** Most public APIs (Google, Nominatim) reject browser-origin requests.
 3. **Rate-limit hygiene.** Centralising in the backend lets you add caching, retries, and per-user quota in one place.
+
+A `request` source's manifest holds the address its map tiles are asked for at ([DISCOVERY-CATALOG.md, Request sources](DISCOVERY-CATALOG.md#request-sources)). A map asks this address from the browser of whoever opens the map, so write no key in it.
 
 Every Discovery request leaves the backend through one transport, [`discovery/infrastructure/transport.py`](../utk_curio/backend/app/discovery/infrastructure/transport.py): `HttpDiscoveryTransport` sends it under the egress policy with a timeout (`METADATA_TIMEOUT_S`) and a size bound, and refuses an answer that is not a 2xx. A source's `limits.requestsPerMinute` bounds each account's requests to it. A behavior hook that needs the backend calls a Curio route, as the scaffold's hook keeps its rows with `window.curio.storeOutput`, which posts them to `${backendUrl()}/storeOutput` ([`services/api.ts`](../utk_curio/frontend/urban-workflows/src/services/api.ts)).
 

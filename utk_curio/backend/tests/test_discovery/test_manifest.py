@@ -202,6 +202,33 @@ class TestCapabilities:
         assert m.capabilities.max_download_bytes == M.DEFAULT_MAX_DOWNLOAD_BYTES
 
 
+class TestCredit:
+    """How the publisher asks to be credited: optional, one line, for a source
+    of any type."""
+
+    def test_it_is_read_and_written_back(self):
+        m = _parse(credit=" Example City, Open Data (CC BY 4.0) ")
+        assert m.credit == "Example City, Open Data (CC BY 4.0)"
+        written = M.build_manifest_dict(m)
+        assert written["credit"] == m.credit
+        assert M._parse_manifest(written, where="manifest.json") == m
+
+    def test_a_source_need_not_name_one(self):
+        m = _parse()
+        assert m.credit is None and _parse(credit=None).credit is None
+        assert M._parse_manifest(M.build_manifest_dict(m), where="manifest.json") == m
+
+    @pytest.mark.parametrize("credit, why", [
+        ("", "non-empty"), ("   ", "non-empty"), (7, "non-empty"), (["Example City"], "non-empty"),
+        ("Example City\nOpen Data", "one line"), ("Example City\rOpen Data", "one line"),
+        ("x" * 301, "at most 300 characters"),
+    ])
+    def test_it_is_one_line_of_at_most_300_characters(self, credit, why):
+        assert _parse(credit="x" * 300).credit == "x" * 300
+        with pytest.raises(M.ManifestError, match=f"manifest.credit must be .*{why}"):
+            _parse(credit=credit)
+
+
 class TestIcon:
     def test_a_plain_png_name_is_accepted(self):
         assert _parse(icon="icon.png").icon == "icon.png"

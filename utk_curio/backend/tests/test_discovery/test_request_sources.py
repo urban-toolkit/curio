@@ -676,6 +676,21 @@ class TestTheManifestsCheck:
         assert "request only applies to a request source" in refused(tmp_path, raw)
 
 
+class TestHowAPhotoIsCredited:
+    def test_each_photo_of_the_catalog_in_its_publishers_own_words(self):
+        credited = {
+            SOURCE: "Cook County GIS 2025 Imagery",
+            RIO: "Instituto Pereira Passos, PCRJ (CC BY 4.0)",
+            NEW_YORK: "NYS ITS Geospatial Services",
+            FRANCE: "IGN, BD ORTHO (Licence Ouverte)",
+            USGS: "Map services and data available from U.S. Geological Survey, National Geospatial Program",
+        }
+        assert {source: shipped(source).credit for source in credited} == credited
+        assert {shipped(source).credit for source in PHOTOS} - set(credited.values()) == {
+            "Beeldmateriaal.nl (CC BY 4.0)",
+        }
+
+
 class TestHowManyTilesItIsAskedFor:
     def test_a_manifest_that_names_no_number_has_these(self, tmp_path):
         assert read(tmp_path, S.TAKEN["no limits"]).tile_limits == M.TileLimits(

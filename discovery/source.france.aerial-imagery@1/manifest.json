@@ -7,6 +7,7 @@
   "publisher": "Institut national de l'information géographique et forestière (IGN)",
   "homepage": "https://cartes.gouv.fr/rechercher-une-donnee/dataset/IGNF_BD-ORTHO",
   "license": "Licence Ouverte / Open License, https://www.etalab.gouv.fr/wp-content/uploads/2018/11/open-licence.pdf, as IGN's record of the photos says at https://cartes.gouv.fr/rechercher-une-donnee/dataset/IGNF_BD-ORTHO. Credit: Institut national de l'information géographique et forestière (IGN).",
+  "credit": "IGN, BD ORTHO (Licence Ouverte)",
   "tags": ["france", "aerial", "orthoimagery", "imagery", "ign", "wms"],
   "provider": {
     "type": "request",

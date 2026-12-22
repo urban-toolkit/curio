@@ -377,6 +377,7 @@ What you download is yours, like any imported dataset. To offer it to everyone o
 | `version` | Yes | The manifest's own version string. |
 | `compatibility.major` | | Defaults to 1. Together with `id` it forms the folder name. |
 | `description`, `publisher`, `homepage`, `license`, `tags` | | Shown on the card and in the details. |
+| `credit` | | How the publisher asks to be credited, in its own words: one line of at most 300 characters, such as `Cook County GIS 2025 Imagery`. |
 | `icon` | | A `.png` file in the source's folder, at most 256 KiB. Without one, the card shows the catalog's source glyph. |
 | `provider.type` | Yes | A portal: `socrata`, `ckan`, `arcgis`, `wfs`, or `direct`. Storage: `folder`, `s3`, or `huggingface`. A service: `autark-osm`, `mapillary`, `google-streetview`, `overture`, or `request`, a service whose resources each describe the one request it sends ([Request sources](#request-sources)). A model source: `huggingface-models`. |
 | `provider.baseUrl` | Yes, except for `direct` and `folder` | The portal's https address, the bucket's endpoint, or `https://huggingface.co`, with no trailing slash. `https://overpass-api.de` for `autark-osm`, where Autark sends its requests; `https://graph.mapillary.com` for `mapillary`; `https://maps.googleapis.com` for `google-streetview`; `https://stac.overturemaps.org`, Overture's catalog, for `overture`; for `request`, the service's address, which every request goes to or under. |
@@ -600,6 +601,8 @@ The source's `limits` say how many tiles its service is asked for. Each is a who
 | `tilesPerDay` | 20,000 | The new tiles one person downloads in a day. |
 
 A `request` source needs no key (`auth.mode` is `public`), and neither it nor its resources take `parameters`.
+
+`baseUrl`, `path` and `query` make the address its service is asked at. A map asks this address from the browser of whoever opens the map, so write no key in it.
 
 ### JSON Lines tables
 
