@@ -41,7 +41,7 @@ export function useApplyOutput({
             return newOpts;
         });
 
-        markNodeExecutedRef.current(newOutput.nodeId);
+        if (!newOutput.ranNothing) markNodeExecutedRef.current(newOutput.nodeId);
         // Schedule the install BEFORE signaling done: when this is the last node of
         // the run, signalNodeExecDone → finishPlayAll flushes the debounce, and we
         // need this node already queued so its dataset is included in that flush.
@@ -49,8 +49,8 @@ export function useApplyOutput({
         // producer nodes inside the handler) without a manual save.
         scheduleInstallSyncRef.current(newOutput.nodeId);
         // An output that ends no run goes on as any does, and the run waits on
-        // for the node (`endsNoRun`).
-        if (!newOutput.endsNoRun) signalNodeExecDone(newOutput.nodeId);
+        // for the node (`endsNoRun`, `ranNothing`).
+        if (!newOutput.endsNoRun && !newOutput.ranNothing) signalNodeExecDone(newOutput.nodeId);
     };
 
     // Refill downstream `data.input` (incl. input circles `in_N`) from the outputs
