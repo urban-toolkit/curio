@@ -94,6 +94,46 @@ def test_publisher_can_unpublish_own_dataset(app, db, client, catalog_root):
     assert not pub_dir.exists()
 
 
+#: Where a dataset is when alice asks whether she may delete it: whether her
+#: store holds a copy, who published its entry in the Data Catalog (None: it
+#: has none), and whether her delete takes it out of her store.
+WHERE = {
+    "in-her-store": (True, None, True),
+    "in-her-store-and-published-by-her": (True, "alice", True),
+    "published-by-her-with-no-copy": (False, "alice", False),
+    "her-copy-of-one-bob-published": (True, "bob", False),
+    "her-copy-of-one-curio-ships": (True, "Data Catalog", False),
+    "one-curio-ships": (False, "Data Catalog", False),
+    "nowhere": (False, None, False),
+}
+
+
+@pytest.mark.parametrize(("copy", "publisher", "may"), WHERE.values(), ids=WHERE)
+def test_who_may_delete_a_dataset_is_known_before_a_delete(app, db, client, catalog_root, copy, publisher, may):
+    """``may_delete`` says of alice, an account that may publish, what her
+    delete then does: it takes a dataset out of her store when her store
+    holds it and nobody else published it. It changes nothing."""
+    from utk_curio.backend.app.datasets.service import DatasetCatalogService
+
+    people = {name: _make_user(db, name, f"{name}-tok") for name in ("alice", "bob")}
+    alice = people["alice"]
+    dataset_id = "imported.photo"
+    if publisher is not None:
+        _publish_dir(catalog_root, dataset_id, publisher=str(people.get(publisher, publisher)))
+    if copy:
+        _publish_dir(_hers(alice, dataset_id).parent, dataset_id, publisher=str(alice))
+    held, entries = _left_of(alice, dataset_id), sorted(path.name for path in catalog_root.iterdir())
+
+    said = DatasetCatalogService(alice).may_delete(dataset_id)
+
+    assert said is may
+    assert (_left_of(alice, dataset_id), sorted(path.name for path in catalog_root.iterdir())) == (held, entries)
+    assert DatasetCatalogService(people["bob"]).may_delete(dataset_id) is False
+    assert DatasetCatalogService(None).may_delete(dataset_id) is False
+    client.delete(f"/api/datasets/{dataset_id}", headers=auth_headers("alice-tok"))
+    assert said is (bool(held) and not _left_of(alice, dataset_id))
+
+
 def test_an_unpublish_copies_the_entry_into_the_publishers_store(app, db, client, catalog_root):
     """alice unpublishes a dataset she published and holds no copy of: her
     store receives the entry's files, from the Data Catalog's folder the test

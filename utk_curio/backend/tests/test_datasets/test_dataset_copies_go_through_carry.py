@@ -385,6 +385,10 @@ ELSEWHERE = {
         {"os.link": 1}, "the key media links are signed with, made whole beside its place and linked into it",
         NOT_A_DATASET,
     ),
+    ("discovery/application/photo_links.py", "_put"): Site(
+        {".link_in": 1}, "a map tile the server keeps once for every account, given a name in a photo's cached files",
+        SECOND_NAME,
+    ),
     ("discovery/application/service_acquire.py", "ServiceAcquire._add_images"): Site(
         {".move_in": 1}, "a service's images, downloaded and moved into the account's media cache", NOT_A_DATASET,
     ),
