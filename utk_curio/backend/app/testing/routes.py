@@ -62,6 +62,7 @@ from utk_curio.backend.app.agents.domain import pictures as agent_pictures
 from utk_curio.backend.app.agents.infrastructure import agent_jobs
 from utk_curio.backend.app.agents.infrastructure import testing_provider
 from utk_curio.backend.app.agents.infrastructure.providers import Picture
+from utk_curio.backend.app.discovery.application import source_tiles
 from utk_curio.backend.extensions import db
 from utk_curio.backend.app.testing import every_process
 from utk_curio.backend.app.testing.in_flight import REFUSAL, RESET_WAIT_SECONDS, InFlightRequests
@@ -516,10 +517,13 @@ def _closed_for_a_reset(_arguments: dict) -> dict:
     (``agent_jobs.waits_running``); a job registered that never started is
     taken back, as none may start any more (``agent_jobs.take_back_unstarted``);
     and the jobs, what their ends already started, and the runs are waited
-    for, all within ``RESET_WAIT_SECONDS``. What it waited for and what is
-    still going, by name (:data:`_WAIT_LISTS`), a wait still running among
-    the agent jobs by its thread's name, and how long it waited. The door
-    stays closed until ``reset.open``."""
+    for, all within ``RESET_WAIT_SECONDS``. What the process knows of map
+    tiles is forgotten twice (``source_tiles.forget``): first, so that no call
+    waits for one any more, and once all has ended, for what was asked for
+    meanwhile. What it waited for and what is still going, by name
+    (:data:`_WAIT_LISTS`), a wait still running among the agent jobs by its
+    thread's name, and how long it waited. The door stays closed until
+    ``reset.open``."""
     in_flight = _in_flight()
     waited_for = in_flight.close()
     try:
@@ -529,6 +533,7 @@ def _closed_for_a_reset(_arguments: dict) -> dict:
         # A hold a failed test left standing would stop the next test's runs,
         # and a held run's stream would hold this reset for the whole wait.
         run_jobs.set_hold(False)
+        source_tiles.forget()
         solves, turns = _agent_jobs_stopped([], [])
         if waited_for:
             log.info("reset-db waits for %d request(s) in flight: %s",
@@ -555,6 +560,7 @@ def _closed_for_a_reset(_arguments: dict) -> dict:
         stopped_jobs = solves + turns
         jobs_still_running = sorted(_wait_for_jobs(stopped_jobs, _left()) + waits_still_running)
         runs_still_going = _wait_for_runs(runs, _left())
+        source_tiles.forget()
         waited_seconds = round(time.monotonic() - started, 3)
     except BaseException:
         agent_jobs.a_reset_ends()
