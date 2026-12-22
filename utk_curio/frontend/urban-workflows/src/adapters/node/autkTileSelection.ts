@@ -109,7 +109,7 @@ const holdsIds = (tag: SelectionTag): boolean => (tag.ids?.length ?? 0) > 0;
 /** The tiles a draw shows again on a map: a person's, or, by its change, those of an agent's selection the map shows. */
 export type TilesBack = { map: TileMap; numbers: number[]; change: string | null };
 
-/** The tiles a draw puts back: each map's, the newest last, and whether the node's newest selection stays an empty one. */
+/** The tiles a draw puts back: each map's, the newest last, and whether the node's newest selection is then an empty one all the same. */
 export type PutBack = { back: TilesBack[]; newestIsEmpty: boolean };
 
 /**
@@ -122,8 +122,9 @@ export type PutBack = { back: TilesBack[]; newestIsEmpty: boolean };
  * else whose own tag, holds the same tiles, else on one that no tag names: the
  * map that held them before the draw, else the first that shows no agent's.
  * Never on a map with another tag of its own: the two would be one selection,
- * and both be written anew. When it is empty, so is the node's newest
- * selection after the draw.
+ * and both be written anew. When it is empty, or comes back on none, the
+ * node's newest selection after the draw is an empty one, so it takes no
+ * other map's tiles.
  *
  * Nothing comes back where a click selects no tiles, as nobody could drop them
  * there, but for an agent's, which is taken off as it was put in.
@@ -170,7 +171,7 @@ export function tilesPutBack(
     const age = (map: TileMap) => (map === newest ? Infinity : order.indexOf(map.index));
     return {
         back: [...back.values()].sort(({ map: a }, { map: b }) => (age(a) === age(b) ? b.index - a.index : age(a) - age(b))),
-        newestIsEmpty: whole.length > 0 && held.length === 0,
+        newestIsEmpty: whole.length > 0 && !(newest && back.has(newest)),
     };
 }
 

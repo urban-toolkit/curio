@@ -148,6 +148,11 @@ describe("the map as a Map Editor node feeding it asks", () => {
     expect(shown()).toEqual({
       "Aerial photo": { shown: true, picks: true }, buildings: { shown: true, picks: false }, parks: { shown: true, picks: false },
     });
+    // So does one that picked before an action worked on a layer.
+    showForEdits(map, null, { solo: null, picking: "parks" }, before);
+    expect(shown()).toMatchObject({ "Aerial photo": { picks: false }, parks: { picks: true } });
+    showForEdits(map, { solo: null, picking: "parks" }, { solo: null, picking: null }, before);
+    expect(shown()).toMatchObject({ "Aerial photo": { picks: true }, parks: { picks: false } });
   });
 
   test("guard: a snapshot that marks autk-map 4's isPick gives picking back to no layer", () => {
