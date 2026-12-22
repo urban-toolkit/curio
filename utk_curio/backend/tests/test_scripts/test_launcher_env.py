@@ -22,6 +22,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
@@ -48,8 +49,17 @@ BASE = dict(
 
 
 @pytest.fixture(autouse=True)
+def _environment_put_back():
+    """The environment as it was, once a test ends: set_environment_variables
+    mutates os.environ in place, and monkeypatch puts back only what it changed
+    itself. What the launcher wrote would stay for every test that runs after
+    these in the same process."""
+    with mock.patch.dict(os.environ):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _isolate_env(monkeypatch, tmp_path):
-    # set_environment_variables mutates os.environ in place.
     for key in (
         "CURIO_CATALOG_ROOT",
         "CURIO_DEFAULT_SAVE_NODE_OUTPUT",

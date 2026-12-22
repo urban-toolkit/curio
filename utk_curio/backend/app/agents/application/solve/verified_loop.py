@@ -154,7 +154,7 @@ class VerifiedRounds:
         carry_forward=None, result_summary_fn=None,
         acting_user=None, artifact_session: str | None = None,
         download_failures: dict | None = None,
-        start_source: str = "current content", stopped=None,
+        start_source: str = "current content", stopped=None, lookups=None,
     ):
         self.user_key = user_key
         self.project_id = project_id
@@ -173,6 +173,8 @@ class VerifiedRounds:
         # A plan's Solve's record of the downloads on first use that failed in
         # its run, which no round downloads again (``left_out_files.keeping``).
         self.download_failures = download_failures
+        # A plan's Solve's lock over the database reads of its pool's threads.
+        self.lookups = lookups
         self.exec_user_key = exec_user_key
         # #485: the account's User row and the asker's session, captured in the
         # request; validation runs on a thread of its own, where the request is gone.
@@ -1035,16 +1037,28 @@ class VerifiedRounds:
 
         return job_registry.in_app_context(visitor_copies.carrying(look_up))
 
+    def _round_photos(self):
+        """The photos of map tiles the round's code reads, and who asked for
+        the Solve, whose turn and day their downloads take
+        (``run_tiles.Photos``), for the thread the attempt runs on, as
+        :meth:`_dataset_look_up` is: taken here, on the round's thread, and
+        each looked up under :attr:`lookups` when a plan's Solve handed it."""
+        from utk_curio.backend.app.execution import run_starter, run_tiles
+
+        started_by = run_starter.of(self.acting_user)
+        return run_tiles.photos_for(self.acting_user, self.project_id, started_by).carried(self.lookups)
+
     def _validate_with(self, prior, candidate_text, secret_values, collections, media_dir, *, look_up=None):
         """Run the attempt on a thread of its own, relaying what it says as
         it goes. With *look_up* (:meth:`_dataset_look_up`), the thread first
         looks up the paths of the datasets the round reads, so the round says
         how far a download of one has come while it waits, as it says a
-        model's weights'; without it, the attempt runs with the paths the
-        round looked up before. The run reads the widgets the round declares
-        (:meth:`_round_spec`)."""
+        model's weights' and a photo's map tiles'; without it, the attempt
+        runs with the paths the round looked up before. The run reads the
+        widgets the round declares (:meth:`_round_spec`)."""
         progress_queue: _queue.Queue = _queue.Queue()
         spec = self._round_spec()
+        photos = self._round_photos()
 
         def _run_validation():
             try:
@@ -1075,6 +1089,7 @@ class VerifiedRounds:
                     # the slice reads has come, as a run on the server says it.
                     downloads=lambda nid, fields: progress_queue.put(("download", nid, fields)),
                     download_failures=self.download_failures,
+                    photos=photos,
                 )
             except Exception as exc:  # the validator must never kill the stream
                 result = {

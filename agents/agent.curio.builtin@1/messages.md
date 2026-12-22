@@ -765,6 +765,14 @@ proposal {proposal_id} created to download {name} from {source}; it awaits the u
 
 proposal {proposal_id} created to add the endpoint {name} from {source} to the Data Catalog, which downloads nothing; it awaits the user's explicit review - do NOT assume it was added
 
+## acquire.applied
+
+Applied: {name} is in your Data Catalog.
+
+## acquire.applied-on-its-way
+
+Applied: {name} is {way} your Data Catalog.
+
 ## request.not-object
 
 toolRequest must be an object

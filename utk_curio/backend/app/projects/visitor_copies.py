@@ -36,7 +36,9 @@ Discovery Catalog: each is named after the guest (``imported.<visitor>.x<id>``,
 starts too. A run the guest's request starts on a thread of its own, an agent's
 job or a download, holds no request: it is handed the request's sign-in
 (:func:`carrying`, :func:`carried`) and serves it (:func:`serving`), so what is
-the guest's is theirs there as in their requests. A signed link to one of
+the guest's is theirs there as in their requests. The address the request came
+from goes with it (:func:`current_address`), by which what a guest asks of a
+service every account shares counts as theirs. A signed link to one of
 their files, which a ``<video>`` asks for with no sign-in
 (``discovery/media_routes.py``), names the guest as their datasets' names do
 (:func:`visitor_of`), never by the sign-in, and its file is read as theirs
@@ -123,6 +125,10 @@ _LISTS_LOCK = ".visitors.lock"
 #: request that started it handed it (:func:`serving`).
 _SERVING: ContextVar[Optional[str]] = ContextVar("visitor_copies_serving", default=None)
 
+#: The address that request came from, handed to the run beside the sign-in
+#: (:func:`serving`, :func:`current_address`).
+_ADDRESS: ContextVar[Optional[str]] = ContextVar("visitor_copies_address", default=None)
+
 #: An upload's or a download's name, ``imported.<visitor>.x<id>``, whose
 #: middle part names the visitor who added it (:func:`visitor_of`).
 _ADDED_BY = re.compile(r"^imported\.([a-z][a-z0-9-]*)\.[a-z][a-z0-9-]*(?:@\d+)?$")
@@ -161,19 +167,32 @@ def current_sign_in() -> Optional[str]:
     return _sign_in()
 
 
+def current_address() -> Optional[str]:
+    """The address the visitor's request or run comes from: the request's
+    own, or, on a thread of its own and in an agent's turn, whose request
+    names none (``askers.as_asked``), the one the request that started it
+    handed it (:func:`serving`). None for neither."""
+    from flask import has_request_context, request
+
+    own = request.remote_addr if has_request_context() else None
+    return own or _ADDRESS.get()
+
+
 @contextmanager
-def serving(sign_in: Optional[str]):
-    """The block serves the visitor signed in as *sign_in*: on a thread of
-    its own, which holds no request, :func:`_sign_in` answers it, so the
-    visitor's copies and datasets are theirs there as in their requests."""
-    token = _SERVING.set(sign_in)
+def serving(sign_in: Optional[str], address: Optional[str] = None):
+    """The block serves the visitor signed in as *sign_in*, whose request came
+    from *address*: on a thread of its own, which holds no request,
+    :func:`_sign_in` answers the one, so the visitor's copies and datasets are
+    theirs there as in their requests, and :func:`current_address` the other."""
+    tokens = [(_SERVING, _SERVING.set(sign_in)), (_ADDRESS, _ADDRESS.set(address))]
     try:
         yield
     finally:
-        try:
-            _SERVING.reset(token)
-        except ValueError:  # closed on another thread, whose context it never set
-            pass
+        for served, token in tokens:
+            try:
+                served.reset(token)
+            except ValueError:  # closed on another thread, whose context it never set
+                pass
 
 
 #: The visitor a block serves by name alone, as :func:`visitor_of` names
@@ -200,12 +219,12 @@ def serving_visitor(visitor: Optional[str]):
 
 def carrying(target):
     """*target*, a thread's work, run for the visitor whose request starts
-    it: the sign-in is taken now, in that request, and served while *target*
-    runs (:func:`serving`)."""
-    sign_in = _sign_in()
+    it: the sign-in and the address are taken now, in that request, and
+    served while *target* runs (:func:`serving`)."""
+    sign_in, address = _sign_in(), current_address()
 
     def run(*args, **kwargs):
-        with serving(sign_in):
+        with serving(sign_in, address):
             return target(*args, **kwargs)
 
     return run
@@ -214,11 +233,12 @@ def carrying(target):
 def carried(events):
     """*events*, a generator a job drives on a thread of its own, run for
     the visitor whose request starts it, as :func:`carrying` runs a thread's
-    work: the sign-in is taken now and served while the job drives it."""
-    sign_in = _sign_in()
+    work: the sign-in and the address are taken now and served while the job
+    drives it."""
+    sign_in, address = _sign_in(), current_address()
 
     def run():
-        with serving(sign_in):
+        with serving(sign_in, address):
             yield from events
 
     return run()

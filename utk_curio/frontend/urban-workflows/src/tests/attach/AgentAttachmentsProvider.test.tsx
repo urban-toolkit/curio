@@ -82,8 +82,9 @@ function runningView(executionId: string) {
 import { MemoryRouter } from "react-router-dom";
 
 import { agentsApi } from "../../services/agents";
-import type { AgentSessionTurn } from "../../services/agents";
+import type { AgentApplyResult, AgentSessionTurn } from "../../services/agents";
 import { solveNodeHoldFor } from "../../services/agents/planBuild";
+import { DATASET_CATALOG_REFRESH_EVENT } from "../../services/datasetCatalog/datasetCatalogApi";
 import {
   AgentAttachmentsProvider,
   useAgentAttachmentsContext,
@@ -961,6 +962,43 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
       fireEvent.click(screen.getByText("apply"));
     });
     await waitFor(() => expect(mockPaletteRefresh).toHaveBeenCalledTimes(1));
+  });
+
+  /** How often an apply that answers *result* has the Data Catalog's drawer
+   * and the Datasets palette read their lists again, by the event they hear. */
+  const listsReadAgain = async (result: Partial<AgentApplyResult>) => {
+    const heard = jest.fn();
+    window.addEventListener(DATASET_CATALOG_REFRESH_EVENT, heard);
+    try {
+      api.applyProposal.mockResolvedValue({ attachmentId: "a1", proposalId: "p1", status: "applied", ...result });
+      renderProvider();
+      fireEvent.click(screen.getByText("open"));
+      await waitFor(() => expect(screen.getByTestId("turns")).toHaveTextContent("old-q"));
+      await act(async () => {
+        fireEvent.click(screen.getByText("apply"));
+      });
+      expect(api.applyProposal).toHaveBeenCalledTimes(1);
+      return heard.mock.calls.length;
+    } finally {
+      window.removeEventListener(DATASET_CATALOG_REFRESH_EVENT, heard);
+    }
+  };
+
+  it.each<[string, Partial<AgentApplyResult>]>([
+    ["a file or an aerial photo into the Data Catalog", { datasetId: "imported.photo", jobId: "j1" }],
+    [
+      "a dataset into the dataflow",
+      { installedDataset: { id: "data.utk.chicago-boundary", name: "Chicago Boundary" } },
+    ],
+  ])("an apply that brings %s has the lists of datasets read again, once", async (_brought, result) => {
+    expect(await listsReadAgain(result)).toBe(1);
+  });
+
+  it.each<[string, Partial<AgentApplyResult>]>([
+    ["whose download still runs", { datasetId: null, jobId: "j1" }],
+    ["of an agent", { installedCoord: "agent.curio.node-builder@1" }],
+  ])("an apply %s leaves the lists of datasets as they are", async (_kind, result) => {
+    expect(await listsReadAgain(result)).toBe(0);
   });
 
   it("a plain apply response (project.install / legacy) dispatches nothing", async () => {

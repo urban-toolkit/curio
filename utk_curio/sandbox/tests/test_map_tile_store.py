@@ -220,7 +220,8 @@ def test_a_failure_is_answered_until_it_lapses(store):
 def test_what_is_kept_for_a_source_that_went_is_kept_nowhere(store):
     """A read that ends after its source went leaves no folder behind."""
     key = _kept(store, "one")
-    assert store.remove(key) and not store.remove(key)
+    went = [store.remove(key), store.remove(key)]
+    assert went == [True, False]
 
     store.keep_block(key, (5, 4, 8), _tiles(100))
     store.fail(key, "no")
@@ -364,8 +365,9 @@ def test_a_source_kept_in_another_format_is_not_there_and_is_swept(store, monkey
     looked_at = []
 
     assert after != before and store.record(before) is None
-    assert store.sweep(lambda key, record: looked_at.append(key)) == 1
+    swept = store.sweep(lambda key, record: looked_at.append(key))
 
+    assert swept == 1
     assert looked_at == [after] and os.listdir(store.folder) == [after]
     assert store.record(after) == {"needsLevels": True, "name": "a"}
 

@@ -3,7 +3,8 @@ backend asks them (``app/map_tiles.py``).
 
 - An output is opened for its reader, and what was opened names the folder
   that is kept: one that is not there for its reader reaches none, readers of
-  one file share theirs, and a layer over other files has one for each account.
+  one file share theirs, which is read for no account, and a layer over other
+  files has one for each account.
 - Of a table of raster files, only their ids are read. Where the files are is
   the backend's to say, in a second call.
 - A raster is ready as it is opened, a large one once its levels are made, for
@@ -38,7 +39,7 @@ from .test_isolation_accounts import (  # noqa: F401 - two_accounts is a fixture
     two_accounts,
 )
 from .test_map_tile_collections import _collection, _scenes_in
-from .test_map_tiles import CORNER, ZOOM, _flat, _placed, _write
+from .test_map_tiles import CORNER, ZOOM, _flat, _naming, _placed, _write
 
 #: How long a test waits for what must happen, in seconds.
 LONG = 60
@@ -144,7 +145,7 @@ class Sandbox:
             body = response.get_json() if response.mimetype == "application/json" else response.get_data()
             return response.status_code, body, response.headers
 
-    def open(self, name, *, session="mine", account=None, **body):
+    def opening(self, name, *, session="mine", account=None, **body):
         """The status and the body of the opening of the output *name*."""
         headers = {"X-Curio-Session": session, **({"X-Curio-Account": account} if account else {})}
         status, answer, sent = self.ask(
@@ -155,10 +156,10 @@ class Sandbox:
 
     def ready(self, name, **asked):
         """The answer of the opening of the output *name*, once it is ready."""
-        status, answer = self.open(name, **asked)
+        status, answer = self.opening(name, **asked)
         if status == 202:
             assert self.places.wait_for_builds(LONG), "its levels were never made"
-            status, answer = self.open(name, **asked)
+            status, answer = self.opening(name, **asked)
         assert (status, answer.get("state")) == (200, "ready"), answer
         return answer
 
@@ -183,9 +184,9 @@ class Sandbox:
             return picture.convert("RGBA").getpixel(at)
 
     def color(self, key, z=ZOOM):
-        """The pixel of zoom *z* that is 40 across and 40 down from the corner
-        the tests' rasters start at, from three zooms up to :data:`ZOOM`."""
-        return self.pixel(key, z, *(place >> (ZOOM - z) for place in CORNER))
+        """The pixel of zoom *z*, from three zooms up from :data:`ZOOM`, that is
+        40 across and 40 down from the corner the tests' rasters start at."""
+        return self.pixel(key, z, *(int(place * 2.0 ** (z - ZOOM)) for place in CORNER))
 
     def sweep(self):
         """What the store's sweep of a week answers."""
@@ -298,14 +299,14 @@ def test_a_raster_is_ready_as_it_is_opened(sandbox):
     from utk_curio.common import map_tiles
 
     path = _write(sandbox.folder / "roofs.tif", _flat(200, 100, 50), tags={"TIFFTAG_COPYRIGHT": "A city, 2024"})
-    status, answer = sandbox.open(sandbox.stored(path))
+    status, answer = sandbox.opening(sandbox.stored(path))
 
     assert status == 200, answer
     key, degrees = answer.pop("key"), answer.pop("degrees")
     assert re.fullmatch("[0-9a-f]{64}", key)
     assert answer == {
         "state": "ready", "bounds": pytest.approx(map_tiles.tile_box(ZOOM, *CORNER), abs=0.01), "minZoom": 0,
-        "maxZoom": ZOOM + 1, "tileSize": 256, "credit": "A city, 2024", "collections": [],
+        "maxZoom": ZOOM + 1, "tileSize": 256, "credit": "A city, 2024", "collections": [], "oneFile": True,
     }
     corners = [*map_tiles.web_position(*degrees[:2]), *map_tiles.web_position(*degrees[2:])]
     assert corners == pytest.approx(answer["bounds"], abs=0.01)
@@ -336,12 +337,12 @@ def test_a_large_raster_is_being_prepared_until_its_levels_are_made(sandbox):
     output = sandbox.stored(path)
     build = sandbox.reads.hold("map_tiles.overviews")
 
-    status, preparing = sandbox.open(output)
+    status, preparing = sandbox.opening(output)
 
     key = preparing["key"]
     assert (status, preparing) == (202, {"state": "preparing", "key": key})
     assert build.began.acquire(timeout=LONG), "nothing made its levels"
-    assert sandbox.open(output) == (202, preparing)
+    assert sandbox.opening(output) == (202, preparing)
     assert sandbox.tile(key, ZOOM, *CORNER) == _refused(503, "preparing", "it is being prepared for the map")
     build.go.set()
     assert sandbox.ready(output)["key"] == key
@@ -351,6 +352,20 @@ def test_a_large_raster_is_being_prepared_until_its_levels_are_made(sandbox):
     assert os.listdir(folder) == ["city.tif"]
 
 
+def test_a_large_raster_with_smaller_copies_of_its_own_is_ready_as_it_is_opened(sandbox):
+    """A COG has them, so no level is made for it."""
+    import rasterio.shutil
+
+    path = sandbox.folder / "cog.tif"
+    rasterio.shutil.copy(str(_large(sandbox.folder / "plain.tif", *GREEN)), str(path), driver="COG")
+
+    status, answer = sandbox.opening(sandbox.stored(path))
+
+    assert (status, answer.get("state")) == (200, "ready"), answer
+    assert _near(sandbox.color(answer["key"], ZOOM - 3), GREEN)
+    assert sandbox.reads.kinds() == ["map_tiles.open", "map_tiles.block"]
+
+
 def test_a_part_of_an_output_is_opened_by_its_place(sandbox):
     output = sandbox.stored(
         _write(sandbox.folder / "red.tif", _flat(*RED)), _write(sandbox.folder / "green.tif", _flat(*GREEN)),
@@ -358,8 +373,8 @@ def test_a_part_of_an_output_is_opened_by_its_place(sandbox):
     red, green = (sandbox.color(sandbox.ready(output, part=part)["key"]) for part in (0, 1))
 
     assert _near(red, RED) and _near(green, GREEN)
-    assert sandbox.open(output, part=2) == _refused(404, "not-found", "it has no part 2")
-    assert sandbox.open(output) == _refused(
+    assert sandbox.opening(output, part=2) == _refused(404, "not-found", "it has no part 2")
+    assert sandbox.opening(output) == _refused(
         422, "not-a-raster", "it is neither a raster nor the rows of a raster collection")
 
 
@@ -405,16 +420,55 @@ def test_a_table_of_raster_files_is_opened_in_two_calls(sandbox, monkeypatch):
     table, _files, where = _a_collection(sandbox, monkeypatch)
     output = sandbox.stored(table)
 
-    assert sandbox.open(output) == (200, {"state": "collections", "collections": ["scenes"]})
+    assert sandbox.opening(output) == (200, {"state": "collections", "collections": ["scenes"]})
     assert (sandbox.reads.kinds(), sandbox.sources()) == (["map_tiles.open"], [])
 
     answer = sandbox.ready(output, **where)
     assert (answer["collections"], answer["credit"], answer["maxZoom"]) == (["scenes"], None, ZOOM + 1)
+    assert answer["oneFile"] is False
     x, y = CORNER
     seen = [sandbox.pixel(answer["key"], ZOOM, *tile) for tile in (
         (x, y, (40, 40)), (x, y, (160, 40)), (x + 1, y, (80, 40)),
     )]
     assert _near(seen[0], RED) and _near(seen[1], GREEN) and _near(seen[2], BLUE), seen
+
+
+def test_a_photo_that_comes_as_map_tiles_is_told_by_its_datasets_id(sandbox, monkeypatch):
+    """Its one row, as ``curio_load_collection`` gives it, is a raster's with a
+    file's id and no path. Nothing of the photo is opened."""
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.util.collections import make_collection_helpers
+
+    from .test_collection_helpers import write_index
+    from .test_source_tiles import NORTH_WEST, PHOTO
+
+    row = {
+        "file_id": NORTH_WEST.file_id, "relpath": "photo", "name": "A photo", "ext": "tiles", "kind": "raster",
+        "zoom": NORTH_WEST.z,
+    }
+    index = write_index(sandbox.folder / "photo.parquet", [row], geo=True)
+    helpers = make_collection_helpers(lambda _id: str(index), {PHOTO: {"kind": "rasters"}}, None)
+    with monkeypatch.context() as in_a_node:
+        # A node reads the index in a process of its own.
+        in_a_node.setattr(api, "_isolation_state", False)
+        photo = helpers["curio_load_collection"](PHOTO)
+    assert photo[["kind", "ext", "path"]].values.tolist() == [["raster", "tiles", None]]
+
+    assert sandbox.opening(sandbox.stored(photo)) == (200, {"state": "collections", "collections": [PHOTO]})
+    assert (sandbox.reads.kinds(), sandbox.sources()) == (["map_tiles.open"], [])
+
+
+def test_the_tiles_a_node_downloaded_of_a_photo_are_no_raster(sandbox):
+    """Each row of the table ``curio_load_tiles`` gives is a picture's, though
+    it names the photo's dataset too."""
+    from .test_source_tiles import NORTH_EAST, NORTH_WEST, PHOTO, loader, named, photo_row
+
+    tiles = loader(named(NORTH_WEST, NORTH_EAST), zoom=16)(photo_row(), zoom=16)
+    assert tiles[["kind", "dataset_id"]].values.tolist() == [["image", PHOTO]] * 2
+
+    assert sandbox.opening(sandbox.stored(tiles)) == _refused(
+        422, "not-a-raster", "it is neither a raster nor the rows of a raster collection")
+    assert (sandbox.reads.kinds(), sandbox.sources()) == (["map_tiles.open"], [])
 
 
 def test_a_planted_path_or_no_data_value_opens_nothing(sandbox, monkeypatch):
@@ -450,9 +504,9 @@ def test_a_collection_whose_files_cannot_be_read_is_refused(here, monkeypatch):
         ({"indexes": {"scenes": str(elsewhere)}}, _refused(422, "not-available", (
             "the index of its collection 'scenes' is not in a folder this sandbox reads from"))),
     ):
-        assert here.open(output, **{**where, **given}) == refused
+        assert here.opening(output, **{**where, **given}) == refused
     files[2].unlink()
-    assert here.open(output, **where) == _refused(422, "files-missing", (
+    assert here.opening(output, **where) == _refused(422, "files-missing", (
         "1 of its 3 files is not on this machine yet: blue.tif; cache the collection's files first"))
     assert here.sources() == []
 
@@ -474,7 +528,7 @@ def test_an_output_that_is_not_there_for_its_reader_reaches_nothing(sandbox):
         (output, "another"), ("1700000000000_abcdef01", "mine"), (str(path), "mine"), (f"../{path.name}", "mine"),
         (forgotten, session), (no_more, "mine"),
     ):
-        assert sandbox.open(name, session=reader) == NOT_THERE, name
+        assert sandbox.opening(name, session=reader) == NOT_THERE, name
     assert sandbox.sources() == []
 
 
@@ -491,6 +545,39 @@ def test_readers_of_one_file_share_what_is_kept_of_it(here):
     assert len(set(keys)) == 1 and here.sources() == keys[:1]
 
 
+def _half_as_large(path, *color):
+    """A new raster of *color* at *path*, of half as many cells on a side as
+    :func:`_large`'s, with smaller copies of its own: GDAL takes it for the
+    smaller copies of that one, once that one's tags name it."""
+    return _write(path, np.stack([np.full((350, 1050), value, "uint8") for value in color]), levels=(2, 4))
+
+
+def _drawn_from_its_own_file(sandbox, output, order):
+    """Check that *output*, a green raster of :func:`_large`'s, is drawn green
+    for each account of *order*, one after the other: at its deepest zoom, and
+    at those that are read from its levels. What is kept of it names no account,
+    and is read for none."""
+    for account in order:
+        answer = sandbox.ready(output, account=account)
+        seen = {z: sandbox.color(answer["key"], z) for z in range(ZOOM - 3, answer["maxZoom"] + 1)}
+        assert all(_near(pixel, GREEN) for pixel in seen.values()), (account, seen)
+    [key] = sandbox.sources()
+    record = sandbox.store.record(key)
+    assert (record["account"], record["owners"]) == (None, [])
+    made = {(kind, account, *owners) for kind, account, owners in sandbox.reads.made if kind != "map_tiles.open"}
+    assert made == {("map_tiles.overviews", None), ("map_tiles.block", None)}
+
+
+@pytest.mark.parametrize("item", ["OVERVIEW_FILE", "overview_file"])
+@pytest.mark.parametrize("order", [["1", "2"], ["2", "1"]], ids="-then-".join)
+def test_a_geotiff_whose_tags_name_another_file_is_drawn_from_its_own(sandbox, order, item):
+    """The other, a red one, is named as the file its smaller copies are in."""
+    red = _half_as_large(sandbox.folder / "red.tif", *RED)
+    path = _naming(_large(sandbox.folder / "city.tif", *GREEN), red, item)
+
+    _drawn_from_its_own_file(sandbox, sandbox.stored(path), order)
+
+
 @pytest.mark.parametrize("order", [["1", "2"], ["2", "1"]], ids="-then-".join)
 def test_what_is_kept_of_a_layer_over_other_files_is_one_accounts(here, order):
     """A VRT may read files that one account can open and another cannot, so
@@ -499,8 +586,10 @@ def test_what_is_kept_of_a_layer_over_other_files_is_one_accounts(here, order):
     cells = _write(here.folder / "cells.tif", _flat(90))
     output = here.stored(_layer(here.folder / "layer.vrt", cells))
 
-    keys = [here.ready(output, account=account)["key"] for account in (*order, "2,1")]
+    answers = [here.ready(output, account=account) for account in (*order, "2,1")]
 
+    keys = [answer["key"] for answer in answers]
+    assert not any(answer["oneFile"] for answer in answers)
     assert len(set(keys)) == 3 and here.sources() == sorted(keys)
     here.reads.made.clear()
     assert all(_near(here.color(key), (90, 90, 90)) for key in keys)
@@ -508,21 +597,42 @@ def test_what_is_kept_of_a_layer_over_other_files_is_one_accounts(here, order):
     assert here.reads.made == [("map_tiles.block", *who) for who in ((order[0], []), (order[1], []), ("2", ["1"]))]
 
 
+def _a_file_of_41(two_accounts, write):
+    """The raster *write* writes at the path it is handed, made account 41's:
+    a read made for that account opens it."""
+    folder = two_accounts.drop / "sources-41"
+    folder.mkdir()
+    cells = write(folder / "cells.tif")
+    for path, mode in ((cells, 0o640), (folder, 0o710)):
+        os.chown(path, 2_000_041, 2_000_041)
+        os.chmod(path, mode)
+    return cells
+
+
+@pytest.mark.parametrize("order", [["41", "42"], ["42", "41"]], ids="-then-".join)
+def test_a_geotiff_whose_tags_name_a_file_of_41_is_drawn_from_its_own_for_each_account(
+    two_accounts, monkeypatch, order,
+):
+    """Whichever opens it first. Each read runs as the system account of whom it
+    is for."""
+    _sandbox_of(two_accounts, monkeypatch)
+    red = _a_file_of_41(two_accounts, lambda path: _half_as_large(path, *RED))
+    path = _naming(_large(two_accounts.base / "city.tif", *GREEN), red)
+    os.chmod(path, 0o644)
+    with _sandbox_in(two_accounts.base, monkeypatch, two_accounts.config) as sandbox:
+        _drawn_from_its_own_file(sandbox, sandbox.stored(path), order)
+
+
 @pytest.mark.parametrize("order", [["41", "42"], ["42", "41"]], ids="-then-".join)
 def test_a_layer_over_an_accounts_private_file_is_drawn_for_that_account_alone(two_accounts, monkeypatch, order):
     """And for an editor she invited, who reads her files. Each read runs as
     the system account of its account."""
     _sandbox_of(two_accounts, monkeypatch)
-    folder = two_accounts.drop / "sources-41"
-    folder.mkdir()
-    cells = _write(folder / "cells.tif", _flat(90))
-    for path, mode in ((cells, 0o640), (folder, 0o710)):
-        os.chown(path, 2_000_041, 2_000_041)
-        os.chmod(path, mode)
+    cells = _a_file_of_41(two_accounts, lambda path: _write(path, _flat(90)))
     with _sandbox_in(two_accounts.base, monkeypatch, two_accounts.config) as sandbox:
         output = sandbox.stored(_layer(two_accounts.base / "layer.vrt", cells))
 
-        answers = {account: sandbox.open(output, account=account) for account in order}
+        answers = {account: sandbox.opening(output, account=account) for account in order}
 
         assert answers["42"] == _refused(422, "unreadable", (
             "it reads cells.tif, which cannot be opened for this account"))
@@ -577,7 +687,7 @@ def test_what_is_kept_of_a_raster_goes_once_its_file_is_another(here, change):
     assert here.tile(key, ZOOM, *CORNER) == _refused(
         404, "not-found", "it is not open here any more; ask for its map tiles again")
     if change == "gone":
-        assert here.open(output) == NOT_THERE
+        assert here.opening(output) == NOT_THERE
     else:
         again = here.ready(output)["key"]
         assert again != key and _near(here.color(again), GREEN)
@@ -601,7 +711,7 @@ def test_a_raster_whose_file_changes_as_it_is_opened_is_refused_for_now(sandbox)
     # Its cells are read by then, and the file is the one it was, written over.
     sandbox.reads.after["map_tiles.open"] = lambda: path.write_bytes(other)
 
-    assert sandbox.open(output) == _refused(503, "unavailable", "its file changed as it was opened; try again")
+    assert sandbox.opening(output) == _refused(503, "unavailable", "its file changed as it was opened; try again")
     assert sandbox.sources() == []
 
     sandbox.reads.after.clear()
@@ -643,7 +753,7 @@ def test_what_is_kept_of_a_saved_output_outlasts_the_stores_week(here, monkeypat
     key = here.ready(output, savedPath=str(saved))["key"]
 
     assert here.sweep() == {"forgotten": 1, "mapTiles": 0}
-    assert here.open(output) == NOT_THERE
+    assert here.opening(output) == NOT_THERE
     assert here.ready(output, savedPath=str(saved))["key"] == key
     assert _near(here.color(key), GREEN)
 

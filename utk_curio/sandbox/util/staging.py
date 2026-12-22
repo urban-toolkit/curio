@@ -157,11 +157,11 @@ def stage_saved_output(saved, scratch_dir, *, name, slot="in", read_as=None, nam
 
     The parent parses no table here: a frame's kind is the data type the
     manifest records, and its decode metadata the ``.decode.json`` beside it,
-    which holds what a row's ``value_json`` holds. Raises ``KeyError`` for a
-    file that is not there, or that this cannot stage, so the caller falls
-    back as it does for a missing artifact, and ``reads.ReadRefused`` for
-    compressed JSON that holds more than the limit or cannot be
-    decompressed, in words.
+    which holds what a row's ``value_json`` holds but the name of a geo
+    table's coordinate system. Raises ``KeyError`` for a file that is not
+    there, or that this cannot stage, so the caller falls back as it does for
+    a missing artifact, and ``reads.ReadRefused`` for compressed JSON that
+    holds more than the limit or cannot be decompressed, in words.
     """
     scratch_dir = Path(scratch_dir)
     path = Path(saved["path"])
@@ -1237,7 +1237,7 @@ def _persist(keep, descriptor, *, node_id, exec_uid=None, art_id=None):
             _take_from_child(target)
         meta = descriptor.get("meta") or {}
         value_json = codec._serialize_parquet_meta(
-            meta.get("frame_metadata"), meta.get("encoded_object_columns"),
+            meta.get("frame_metadata"), meta.get("encoded_object_columns"), codec.short_crs_name(meta.get("crs")),
         )
         keep.row(art_id, kind, node_id=node_id, value_str=rel_path, value_json=value_json)
         return art_id

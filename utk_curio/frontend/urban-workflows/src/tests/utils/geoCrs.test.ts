@@ -8,11 +8,14 @@
  * than be guessed at.
  */
 import {
+  coordinateFormatOf,
   detectCoordinateFormat,
   detectCrs,
   epsgFromCrsName,
   firstCoordinate,
+  systemCode,
 } from "../../utils/geoCrs";
+import cases from "../../utils/geoCrs.cases.json";
 
 const urn = (code: number) => `urn:ogc:def:crs:EPSG::${code}`;
 
@@ -31,6 +34,46 @@ describe("epsgFromCrsName", () => {
     expect(epsgFromCrsName(undefined)).toBeNull();
     expect(epsgFromCrsName("")).toBeNull();
     expect(epsgFromCrsName("not a crs")).toBeNull();
+  });
+
+  test("reads the code of a urn with a version, not the version", () => {
+    expect(epsgFromCrsName("urn:ogc:def:crs:EPSG:9.9.1:2263")).toBe(2263);
+  });
+
+  test("is null for another authority's code", () => {
+    expect(epsgFromCrsName("ESRI:102003")).toBeNull();
+  });
+});
+
+describe("the shared cases (geoCrs.cases.json)", () => {
+  const collectionOf = ({ properties, shapes }: any) => ({
+    type: "FeatureCollection",
+    ...(properties ? { crs: { type: "name", properties } } : {}),
+    features: shapes.map((geometry: any) => ({ type: "Feature", geometry, properties: {} })),
+  });
+
+  test("each name is read as the strict code it names, or as none", () => {
+    const names = cases.names as unknown[][];
+    expect(names.map(([name]) => [name, systemCode(name)])).toEqual(names);
+    expect(systemCode(undefined)).toBeNull();
+  });
+
+  test("each table is placed by its code, else by its numbers", () => {
+    const read = cases.collections.map((one) => [one.says, detectCoordinateFormat(collectionOf(one))]);
+    expect(read).toEqual(cases.collections.map(({ says, format }) => [says, format]));
+  });
+
+  test("a load refuses the ones no map can place, saying which layer, its system and what to do", () => {
+    const load = (one: any) => {
+      try {
+        return { says: one.says, format: coordinateFormatOf(collectionOf(one), "roads"), problem: null };
+      } catch (error) {
+        return { says: one.says, format: one.format, problem: (error as Error).message };
+      }
+    };
+    expect(cases.collections.map(load)).toEqual(
+      cases.collections.map(({ says, format, problem }) => ({ says, format, problem })),
+    );
   });
 });
 
@@ -55,6 +98,12 @@ describe("firstCoordinate", () => {
     expect(firstCoordinate([])).toBeNull();
     expect(firstCoordinate(null)).toBeNull();
     expect(firstCoordinate({ type: "Point" })).toBeNull();
+  });
+
+  test("passes over an empty part, and a place that is no number", () => {
+    expect(firstCoordinate([[], [[5, 6]]])).toEqual([5, 6]);
+    expect(firstCoordinate([[NaN, NaN], [7, 8]])).toEqual([7, 8]);
+    expect(firstCoordinate({ type: "Point", coordinates: [NaN, NaN] })).toBeNull();
   });
 });
 
@@ -85,6 +134,12 @@ describe("detectCrs", () => {
 
   test("no geometries at all is treated as lon/lat", () => {
     expect(detectCrs(undefined, []).projected).toBe(false);
+  });
+
+  test("the shapes with no coordinate are passed over", () => {
+    const empty = { type: "Polygon", coordinates: [] };
+
+    expect(detectCrs(undefined, [...Array(6).fill(empty), polygon(-9755000, 5140000)]).projected).toBe(true);
   });
 
   test("a projected GeometryCollection is still detected", () => {

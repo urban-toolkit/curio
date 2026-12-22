@@ -756,11 +756,20 @@ class TestAnEndpointIsAdded:
         }
         assert asked == []
 
-    def test_by_the_proposal_a_person_applies(self, alice, asked, propose):
+    def test_by_the_proposal_a_person_applies(self, alice, asked, propose, monkeypatch):
+        """The proposal is settled as well: it is applied, and the dataflow
+        that keeps it is written."""
         source_id, resource_id = ENDPOINTS[0]
         *_said, proposal = propose(source_id, resource_id)
+        written: list[tuple[str, str]] = []
+        monkeypatch.setattr(
+            acquire.dataflow_docs, "write",
+            lambda user_key, project_id, _spec, _by: written.append((user_key, project_id)),
+        )
         applied = acquire._apply_discovery_acquire("1", "p", "a1", proposal["proposalId"], {}, proposal, None)
-        assert (applied["ok"], applied["status"]) == (True, "completed")
+        assert (applied["status"], applied["mutationApplied"]) == ("applied", True)
+        assert (proposal["status"], written) == ("applied", [("1", "p")])
+        assert applied["datasetId"]
         assert UserDatasetRepository(alice).discovery_resource_index() == {
             (source_id, resource_id): applied["datasetId"],
         }

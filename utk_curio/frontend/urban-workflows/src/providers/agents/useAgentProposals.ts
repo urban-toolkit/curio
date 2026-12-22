@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useFlowContext } from "../FlowProvider";
 import { useOptionalToastContext } from "../ToastProvider";
+import { notifyDatasetCatalogRefresh } from "../../services/datasetCatalog/datasetCatalogApi";
 import { useDatasetCatalog } from "../../services/datasetCatalog/datasetCatalogHooks";
 import { useDatasetImport } from "../../services/datasetCatalog/useDatasetImport";
 import {
@@ -165,6 +166,10 @@ export function useAgentProposals(opts: {
         // dev/106: a reviewed project.install landed a template (and its
         // required closure) in the lockfile: the AGENTS palette repaints.
         if (result.installedCoord) notifyAgentCatalogRefresh();
+        // A dataset it brought into the Data Catalog, or into this dataflow:
+        // every list of them reads again, as after the page's own adds, so
+        // none stays without what the chat says is there.
+        if (result.datasetId || result.installedDataset) notifyDatasetCatalogRefresh();
         return result;
       });
     },

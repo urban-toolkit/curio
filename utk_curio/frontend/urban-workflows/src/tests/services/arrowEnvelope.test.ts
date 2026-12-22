@@ -377,6 +377,43 @@ describe("tableToEnvelope, geodataframe", () => {
         );
     });
 
+    /** The `crs` the canvas reads of the fixture's table when its file defines its system as *definition* and the
+     * store kept the name *kept* of it, or none, as the sandbox sends both. */
+    function systemOf(definition: unknown, kept?: string) {
+        const table = tableFromIPC(Uint8Array.from(atob(fixture.arrow_base64), (c) => c.charCodeAt(0)));
+        const geo = JSON.parse(table.schema.metadata.get("geo")!);
+        geo.columns[geo.primary_column].crs = definition;
+        table.schema.metadata.set("geo", JSON.stringify(geo));
+        const headers = { ...fixture.headers, "X-Curio-Crs": kept === undefined ? undefined : JSON.stringify(kept) };
+        return tableToEnvelope(table, headers).data.crs;
+    }
+
+    it("names the system by what the store kept, whatever the file's definition is", () => {
+        // A system given as a PROJ text has no code in the file, and was read
+        // as World Mercator, thousands of kilometres away.
+        const text = { type: "ProjectedCRS", name: "unknown" };
+
+        expect(systemOf(text, "EPSG:32616")).toEqual({ type: "name", properties: { name: "urn:ogc:def:crs:EPSG::32616" } });
+        expect(systemOf(text, "ESRI:102003")).toEqual({ type: "name", properties: { name: "urn:ogc:def:crs:ESRI::102003" } });
+        expect(systemOf({ id: { authority: "EPSG", code: 4326 } }, "OGC:CRS84"))
+            .toEqual({ type: "name", properties: { name: "urn:ogc:def:crs:OGC::CRS84" } });
+    });
+
+    it("says a system no authority names is projected, by what it calls itself", () => {
+        expect(systemOf(null, "unknown")).toEqual({ type: "name", properties: { name: "unknown", projected: true } });
+    });
+
+    it("reads a table stored with no name by the code its file gives, with its authority", () => {
+        expect(systemOf({ id: { authority: "EPSG", code: 26916 } })).toEqual({ type: "name", properties: { name: "urn:ogc:def:crs:EPSG::26916" } });
+        expect(systemOf({ id: { authority: "ESRI", code: 102003 } })).toEqual({ type: "name", properties: { name: "urn:ogc:def:crs:ESRI::102003" } });
+    });
+
+    it("names no system where neither the store nor the file gives one", () => {
+        expect(systemOf({ type: "ProjectedCRS", name: "unknown" })).toBeUndefined();
+        expect(systemOf({ id: { authority: "a grid of ours", code: 3 } })).toBeUndefined();
+        expect(systemOf(null)).toBeUndefined();
+    });
+
     it("carries the schema the JSON envelope sends", () => {
         expect(decode().schema).toEqual(fixture.json_envelope.schema);
     });

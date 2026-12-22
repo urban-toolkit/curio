@@ -726,7 +726,7 @@ def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None, numbe
             value, geometry_col=codec.active_geometry_name(value)
         )
         codec._write_geo_parquet(prepared, os.path.join(scratch_dir, name), numbers=numbers)
-        meta = {"encoded_object_columns": encoded}
+        meta = {"encoded_object_columns": encoded, "crs": codec.frame_crs_name(value)}
         # The frame's own metadata, never a column of that name, its numpy
         # numbers JSON's (codec.kept_geo_table_metadata).
         frame_metadata = codec.kept_geo_table_metadata(value)
@@ -882,9 +882,11 @@ def _one_file_of(dataset):
     with files beside it (an ``.aux.xml``, a world file, overviews), a VRT,
     one in GDAL's virtual files (``/vsimem/``, ``/vsizip/``, ``/vsicurl/``)
     or a part of a file (``GTIFF_DIR:``, ``NETCDF:``)."""
+    from utk_curio.sandbox.reads import geo_open
+
     if dataset.driver != "GTiff":
         return None
-    files = dataset.files
+    files = geo_open.files_of(dataset)
     if len(files) != 1:
         return None
     [path] = files

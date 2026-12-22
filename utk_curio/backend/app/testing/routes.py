@@ -34,9 +34,10 @@ route reaches the home process, since it names no dataflow. A route whose
 change lives in a process's memory makes it in every process of the start
 (``every_process.py``): the record clock, Curio's own LLM endpoints, the run
 hold, pip's behaviour, the wheelhouse's pip settings, a broken library's
-import path and the monitor's histories written now (``monitor-flush``); and
-``reset-db`` closes every process's door before it deletes,
-and opens every one after. Users, projects, the shared catalog and the
+import path and the monitor's histories written now (``monitor-flush``).
+``discovery-requests`` reads in every process what it asked of the recorded
+Discovery corpus, and ``reset-db`` closes every process's door before it
+deletes, and opens every one after. Users, projects, the shared catalog and the
 package stores are the database and the disk, which every process reads, so
 those routes act once. The scripted model's queues are the dataflow's own
 process's, so ``agent-script`` is sent there by its dataflow's key.
@@ -992,6 +993,40 @@ def monitor_flush():
     except every_process.NotEveryProcess as exc:
         return _not_every_process(exc)
     return jsonify(answers[backend_processes.this_process()]), 200
+
+
+@every_process.step("discovery-requests")
+def _discovery_requests_here(_arguments: dict) -> dict:
+    """Every URL this process asked the recorded Discovery corpus for, in
+    order."""
+    from utk_curio.backend.app.discovery.infrastructure import transport
+
+    return {"requests": list(transport.RECORDED_CALLS)}
+
+
+@testing_bp.route("/discovery-requests", methods=["GET"])
+def discovery_requests():
+    """Every URL the backend asked the services of the Discovery Catalog for
+    since it started, whichever of its processes asked, so a test tells what
+    the backend asked a service from what a page asked it itself, such as the
+    tiles of an aerial photo.
+
+    The recorded corpus hears them (``CURIO_DISCOVERY_FIXTURES``), a URL it
+    holds no answer to among them.
+
+    Response: ``{"requests": [<URL>, ...]}``, each process's in order; 409 on
+    a backend that asks the services themselves, which keeps no such list; 502
+    naming a process that did not say what it asked.
+    """
+    from utk_curio.backend.app.discovery.infrastructure import transport
+
+    if transport.fixture_root() is None:
+        return jsonify({"error": f"this backend reads no recorded corpus: {transport.ENV_FIXTURES} is not set"}), 409
+    try:
+        answers = every_process.everywhere("discovery-requests")
+    except every_process.NotEveryProcess as exc:
+        return _not_every_process(exc)
+    return jsonify({"requests": [url for number in sorted(answers) for url in answers[number]["requests"]]}), 200
 
 
 @testing_bp.route("/monitor-status", methods=["POST"])

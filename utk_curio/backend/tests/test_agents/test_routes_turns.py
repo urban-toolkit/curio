@@ -3104,6 +3104,170 @@ class TestDatasetFinderTools:
             item = svc.get_dataset(dataset_id, dataflow_id=alice_project)
             assert item["installed"] is False
 
+    #: A resource of the shipped Discovery Catalog that is added with no
+    #: download, and one that is downloaded, each with how it comes into the
+    #: Data Catalog.
+    DISCOVERED = {
+        "an endpoint": ("source.cookcounty.aerial-imagery-2025@1", "photo", "being added to"),
+        "a download": ("source.cityofchicago.data-portal@1", "ijzp-q8t2", "downloading into"),
+    }
+
+    def _a_discovery_proposal(self, client, token, project_id, monkeypatch, which, *, started, job=None):
+        """A Dataset Finder's proposal of *which* of :attr:`DISCOVERED`, which
+        waits for its review: its attachment, its part in the chat and the
+        name the catalog gives the resource. Its Apply starts *started*, as
+        the Discovery Catalog answers one, and reads its job as *job*, so
+        nothing is asked of the portal or the service then."""
+        from utk_curio.backend.app.discovery.infrastructure import ratelimit, transport
+        from utk_curio.backend.app.discovery.infrastructure import storage as discovery_storage
+        from utk_curio.backend.app.discovery.service import DiscoveryService
+        from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT
+
+        monkeypatch.setenv(discovery_storage.ENV_ROOT, str(SHIPPED_ROOT))
+        monkeypatch.setenv(transport.ENV_FIXTURES, str(FIXTURES))
+        monkeypatch.setenv("CURIO_TESTING", "1")
+        ratelimit.limiter.reset()
+        monkeypatch.setattr(DiscoveryService, "start_acquire", lambda self, *_args, **_kwargs: started)
+        monkeypatch.setattr(DiscoveryService, "get_job", lambda self, _job_id: job)
+        source_id, resource_id, _way = self.DISCOVERED[which]
+        asks = json.dumps({"toolRequest": {
+            "tool": "discovery.acquire", "params": {"sourceId": source_id, "resourceId": resource_id},
+        }})
+        att_id, _calls = self._setup(
+            client, token, project_id, monkeypatch,
+            replies=[f"```curio.v1\n{asks}\n```", "Proposed: review it above."],
+        )
+        proposal = self._proposal_from_run(self._run(client, token, project_id, att_id))
+        assert proposal["tool"] == "discovery.acquire"
+        return att_id, proposal, proposal["summary"].split(" · ", 1)[1]
+
+    def _the_chat(self, client, token, project_id, att_id, proposal_id):
+        """The turns of the attachment's chat, and the status of its proposal
+        in the chat and on the attachment, which its card reads."""
+        turns = client.get(
+            f"/api/agents/projects/{project_id}/attachments/{att_id}/session", headers=_auth(token),
+        ).get_json()["turns"]
+        [in_the_chat] = [
+            part["status"] for turn in turns for part in turn.get("content") or []
+            if part.get("type") == "proposal" and part["proposalId"] == proposal_id
+        ]
+        [card] = client.get(
+            f"/api/agents/projects/{project_id}/attachments", headers=_auth(token),
+        ).get_json()["attachments"]
+        assert card["activeProposal"]["proposalId"] == proposal_id
+        return turns, (in_the_chat, card["activeProposal"]["status"])
+
+    @pytest.mark.parametrize("which", DISCOVERED)
+    @pytest.mark.parametrize("started, job", [
+        ({"jobId": "job-1", "status": "queued"}, {"status": "completed", "dataset": {"id": "discovered.it"}}),
+        ({"dataset": {"id": "discovered.it"}, "alreadyPresent": True}, None),
+    ], ids=["its job completed", "it was there already"])
+    def test_an_applied_discovery_proposal_is_settled_and_its_chat_says_it_is_in_the_data_catalog(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch, which, started, job
+    ):
+        """Its card offered Apply and Dismiss for good, with the dataset in
+        the Data Catalog."""
+        _, token = user_and_token
+        att_id, proposal, name = self._a_discovery_proposal(
+            client, token, alice_project, monkeypatch, which, started=started, job=job,
+        )
+        proposal_id = proposal["proposalId"]
+        before, status = self._the_chat(client, token, alice_project, att_id, proposal_id)
+        assert status == ("pending", "pending")
+        resp = self._apply(client, token, alice_project, att_id, proposal_id)
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        assert resp.get_json() == {
+            "attachmentId": att_id, "proposalId": proposal_id, "status": "applied", "mutationApplied": True,
+            "datasetId": "discovered.it", "jobId": started.get("jobId"),
+        }
+        turns, status = self._the_chat(client, token, alice_project, att_id, proposal_id)
+        assert status == ("applied", "applied")
+        assert len(turns) == len(before) + 1
+        assert turns[-1]["text"] == f"Applied: {name} is in your Data Catalog."
+        [result] = turns[-1]["content"]
+        assert (result["kind"], result["lines"][:2]) == ("result", [name, "discovered.it"])
+        # It is applied once.
+        again = self._apply(client, token, alice_project, att_id, proposal_id)
+        assert again.status_code == 409
+        assert self._the_chat(client, token, alice_project, att_id, proposal_id) == (turns, status)
+
+    def _applied_while_its_job_runs(self, client, token, project_id, monkeypatch, which):
+        """A Dataset Finder's proposal of *which*, whose job outlasts the wait
+        of its Apply: its attachment, its id, the name of the resource, and
+        what tells Curio that the job ended, called with the job's row."""
+        from utk_curio.backend.app.agents.application.proposals import acquire
+        from utk_curio.backend.app.discovery.service import DiscoveryService
+
+        told: dict = {}
+        monkeypatch.setattr(acquire, "_DISCOVERY_APPLY_WAIT_S", 0)
+        monkeypatch.setattr(DiscoveryService, "when_job_ends", lambda self, job_id, ended: told.update({job_id: ended}))
+        att_id, proposal, name = self._a_discovery_proposal(
+            client, token, project_id, monkeypatch, which, started={"jobId": "job-1", "status": "queued"},
+        )
+        resp = self._apply(client, token, project_id, att_id, proposal["proposalId"])
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        body = resp.get_json()
+        assert (body["status"], body["datasetId"], body["jobId"]) == ("applied", None, "job-1")
+        return att_id, proposal["proposalId"], name, told["job-1"]
+
+    @pytest.mark.parametrize("which", DISCOVERED)
+    def test_a_discovery_proposal_whose_job_outlasts_its_apply_is_settled_and_said_to_be_on_its_way(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch, which
+    ):
+        """And it stays so once the job brought its dataset."""
+        _, token = user_and_token
+        att_id, proposal_id, name, ends = self._applied_while_its_job_runs(
+            client, token, alice_project, monkeypatch, which,
+        )
+        turns, status = self._the_chat(client, token, alice_project, att_id, proposal_id)
+        assert status == ("applied", "applied")
+        *_source, way = self.DISCOVERED[which]
+        assert turns[-1]["text"] == f"Applied: {name} is {way} your Data Catalog."
+        ends({"status": "completed", "dataset": {"id": "discovered.it"}})
+        assert self._the_chat(client, token, alice_project, att_id, proposal_id) == (turns, status)
+
+    @pytest.mark.parametrize("which, row, said", [
+        ("an endpoint", {"status": "failed", "error": "its service is down"},
+         "The endpoint {name} could not be added: its service is down."),
+        ("a download", {"status": "failed", "error": "the portal sent no file"},
+         "The download of {name} failed: the portal sent no file."),
+        ("a download", {"status": "refused", "error": "the file is over the limit"},
+         "The download of {name} failed: the file is over the limit."),
+        ("a download", {"status": "cancelled", "error": None},
+         "The download of {name} failed: the download was cancelled."),
+    ], ids=["endpoint-failed", "download-failed", "download-refused", "download-cancelled"])
+    def test_a_discovery_proposal_whose_job_ends_with_nothing_after_its_apply_is_stale_and_its_chat_says_why(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch, which, row, said
+    ):
+        """Its card would go on reading Applied, and its chat that the dataset
+        was on its way, with nothing in the Data Catalog."""
+        _, token = user_and_token
+        att_id, proposal_id, name, ends = self._applied_while_its_job_runs(
+            client, token, alice_project, monkeypatch, which,
+        )
+        before, _status = self._the_chat(client, token, alice_project, att_id, proposal_id)
+        ends(row)
+        turns, status = self._the_chat(client, token, alice_project, att_id, proposal_id)
+        assert status == ("stale", "stale")
+        assert [turn["text"] for turn in turns[len(before):]] == [said.format(name=name)]
+
+    @pytest.mark.parametrize("ended", ["failed", "refused", "cancelled"])
+    def test_a_discovery_proposal_whose_job_ends_with_nothing_is_stale_and_never_said_to_be_applied(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch, ended
+    ):
+        _, token = user_and_token
+        att_id, proposal, _name = self._a_discovery_proposal(
+            client, token, alice_project, monkeypatch, "a download",
+            started={"jobId": "job-1", "status": "queued"},
+            job={"status": ended, "error": "The portal sent no file."},
+        )
+        proposal_id = proposal["proposalId"]
+        resp = self._apply(client, token, alice_project, att_id, proposal_id)
+        assert (resp.status_code, resp.get_json()["error"]) == (409, "The portal sent no file.")
+        turns, status = self._the_chat(client, token, alice_project, att_id, proposal_id)
+        assert status == ("stale", "stale")
+        assert not [turn for turn in turns if "Applied" in (turn.get("text") or "")]
+
 
 class TestRosterGrantCoverage:
     """dev/93 commit 4 — every agent that declares `installedTemplates` gets

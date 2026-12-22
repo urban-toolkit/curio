@@ -1,12 +1,11 @@
 import contextlib
-import re
 from pathlib import PurePosixPath
 
 from flask import request, abort, jsonify, g, Response, current_app
 
 import requests
 
-from utk_curio.backend.app.execution import node_exec, play_progress
+from utk_curio.backend.app.execution import node_exec, play_progress, run_starter
 from utk_curio.backend.app.execution.sandbox_client import (
     SANDBOX_STORE_TIMEOUT,
     SandboxTransportError,
@@ -614,7 +613,7 @@ def relay_output_file(file_name, session_id):
 @require_auth
 def process_python_code():
     body = request.json
-    run = node_exec.NodeRun.from_request_json(body)
+    run = node_exec.NodeRun.from_request_json(body, started_by=run_starter.of(g.user))
     try:
         # How far the node's downloads on first use have come, which the page
         # asks while it waits (``/processPythonCode/progress``), under the id
@@ -817,7 +816,7 @@ def read_node_runtime():
 @bp.route('/processJavaScriptCode', methods=['POST'])
 @require_auth
 def process_javascript_code():
-    run = node_exec.NodeRun.from_request_json(request.json)
+    run = node_exec.NodeRun.from_request_json(request.json, started_by=run_starter.of(g.user))
     try:
         return node_exec.for_the_page(node_exec.execute_js_node(g.user, get_current_token(), run))
     except SandboxTransportError as e:
@@ -850,24 +849,22 @@ def get_starters():
     return jsonify(starters)
 
 
-#: How a layer's coordinate system is named to ``/api/coordinate-systems/``:
-#: its EPSG code, and nothing else PROJ would build a system from.
-EPSG_CODE = re.compile(r"EPSG:[0-9]{1,6}")
-
-
 @bp.route("/api/coordinate-systems/<code>", methods=["GET"])
 @require_auth
 def read_coordinate_system(code):
-    """What the page places a layer in the EPSG system *code* on the map by
+    """What the page places a layer in the coordinate system *code*, any
+    authority's (``EPSG:3435``, ``ESRI:102003``), on the map by
     (``geo_open.authority_crs_on_the_map``): the system's definition, and
     places all over the area it is for, as PROJ puts them on the map. The Map
     Editor's tools ask for a code the page's own list of systems lacks, such
     as a State Plane one, once, and keep the answer. 400 for text that is no
-    code, 404 for a code no layer of the map can be in."""
+    code as the page reads one (``input_layers.system_code``), 404 for a code
+    no layer of the map can be in."""
     from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util.input_layers import system_code
 
-    if not EPSG_CODE.fullmatch(code):
-        return jsonify({"error": "Name a coordinate system by its EPSG code, as EPSG:3435."}), 400
+    if system_code(code) != code:
+        return jsonify({"error": "Name a coordinate system by its authority's code, as EPSG:3435 or ESRI:102003."}), 400
     system = geo_open.authority_crs_on_the_map(code)
     if system is None:
         return jsonify({"error": f"{code} names no coordinate system that Curio can place on the map."}), 404

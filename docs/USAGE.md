@@ -1180,7 +1180,10 @@ names. Edits of other layers are in the list but not in its count.
 A rule or an expression reads a feature's columns by name (`height`, or
 `` `Mean Acc shadow` `` in backticks). It takes numbers, quoted texts, `true`,
 `false`, `null`, `+ - * / %`, `== != < <= > >=`, `and`, `or`, `not`,
-parentheses, `abs`, `round`, `min` and `max`.
+parentheses, `abs`, `round`, `min` and `max`. An index level that has a name,
+such as `street` after `dissolve(by="street")`, is a column here too: rules and
+expressions read it, and a value set on it becomes the row's label. A
+`RangeIndex`, which only numbers the rows, is none, even with a name.
 
 In a scenario, a Map Editor node is one of its scenario-specific nodes: its edits
 are what that scenario changes.
@@ -1661,9 +1664,17 @@ interaction dot of its own, which links that view alone (see
   else `building:height`, else 3.4 m a level of `levels`, else of
   `building:levels`; one with none of them is 6 m tall above its base. The
   loader of an OpenStreetMap layer downloaded from the Discovery Catalog sets it.
-- Coordinates are read in the CRS the frame declares. A frame with no CRS is
-  read as EPSG:4326 when its coordinates look like longitude and latitude, and
-  as EPSG:3395 otherwise, so declare a projected CRS to place it correctly.
+- Coordinates are read in the CRS the frame declares, by its code: EPSG's, as
+  `EPSG:26916`, or another authority's, as `ESRI:102003`. A CRS written as a
+  PROJ text or as WKT is read by the code PROJ finds for it, as
+  `+proj=utm +zone=16 +datum=WGS84 +units=m` by `EPSG:32616`, and a CRS with
+  heights by its horizontal part. PROJ finds no code for some texts, such as one
+  whose `+towgs84` shifts its datum. A frame in a projected CRS with no code,
+  that one or a weather model's own, is not drawn and the node says so:
+  reproject it with `to_crs(4326)` in the node that makes it. A frame with no
+  CRS is read as EPSG:4326 when its coordinates look like longitude and
+  latitude, and as EPSG:3395 otherwise, so declare a projected CRS to place it
+  correctly.
 - A row without a geometry stays in the table and draws nothing; a selection
   still lands on the row it names.
 - A raster is a table too: a `rasterio` dataset from a Python node, or a raster
@@ -2138,13 +2149,16 @@ and *Imagery from this dataflow* when there is neither.
 **First draw.** Curio prepares a large raster the first time a map draws it,
 which takes seconds, or up to 5 minutes for the largest. Meanwhile the node
 shows that it is running, and a dashboard's tile says *Computing...*. After that
-the image opens at once, for everyone who may see it.
+the image opens at once, for everyone who draws the same file. A raster that
+reads its cells from other files, such as a VRT, is prepared once for each
+account.
 
 **Who sees it.** A raster shows to everyone who opens the dataflow or its
-dashboard. A collection's images show to the dataflow's owner and the editors
-they invited, and, with the map pinned, to everyone who opens the dashboard or
-the dataflow. Anyone else sees the map's other layers, and a message that says
-who can see the images.
+dashboard. One that reads its cells from other files shows in the dataflow only
+to those who may open these files. A collection's images show to the dataflow's
+owner and the editors they invited, and, with the map pinned, to everyone who
+opens the dashboard or the dataflow. Anyone else sees the map's other layers,
+and a message that says who can see the images.
 
 **Limits.**
 
@@ -2158,7 +2172,8 @@ who can see the images.
   collection, in a node before the map.
 - A collection draws up to 10,000 files, each north up and on Curio's machine
   (see [Collections](DATA-CATALOG.md#collections)). They share their CRS, cell
-  size, bands, number type and no-data value.
+  size, bands, number type and no-data value. Each draws from its own file
+  alone, so a mask kept in a file beside it, such as a `.msk`, is not read.
 - A raster an Autark node makes, such as a heatmap, draws as a layer.
 
 An image of up to 4096 by 4096 cells also draws as a layer in true color, with

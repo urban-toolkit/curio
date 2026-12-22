@@ -139,7 +139,12 @@ CORE = (
 #: Each function that refers to a reader, by its module and its name in it,
 #: with the number of references it holds and what it does.
 ALLOWED = {
-    ("sandbox/reads/geo_open.py", "raster"): (1, "opens a raster file with rasterio"),
+    ("sandbox/reads/geo_open.py", "raster"): (
+        2, "opens a raster file with rasterio, once more with no smaller copies when its tags name a file for them",
+    ),
+    ("sandbox/reads/geo_open.py", "files_of"): (
+        1, "opens a raster once more as it is, for the list of the files GDAL reads it from",
+    ),
     ("sandbox/reads/geo_open.py", "copy_raster"): (
         1, "writes an open raster to a GeoTIFF with GDAL, checked whole as its write ends",
     ),
@@ -164,7 +169,7 @@ ALLOWED = {
     ("sandbox/reads/geo_open.py", "area_box"): (
         4, "builds the coordinate system a remote GeoParquet names and turns an area into it",
     ),
-    ("sandbox/reads/geo_open.py", "epsg_code"): (1, "names the EPSG code of a frame's coordinate system"),
+    ("sandbox/reads/geo_open.py", "geojson_crs"): (1, "names a frame's coordinate system as its GeoJSON does"),
     ("sandbox/reads/geo_open.py", "authority_crs"): (
         1, "builds a coordinate system from its authority code alone, as a layer's FeatureCollection names it",
     ),

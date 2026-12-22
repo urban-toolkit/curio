@@ -142,7 +142,7 @@ def test_openings_of_one_raster_at_once_make_one_folder_and_one_build(here, pool
     output = here.stored(_large(here.folder / "city.tif", *RED))
     build = here.reads.hold("map_tiles.overviews")
 
-    asked = [pool.submit(here.open, output, address=str(place)) for place in range(6)]
+    asked = [pool.submit(here.opening, output, address=str(place)) for place in range(6)]
 
     answers = [each.result(LONG) for each in asked]
     key = answers[0][1]["key"]
@@ -386,13 +386,13 @@ def test_levels_whose_read_died_are_not_tried_again_for_ten_minutes(here, monkey
     """And are then, whatever it died of."""
     output = here.stored(_large(here.folder / "city.tif", *RED))
     here.reads.before["map_tiles.overviews"] = _dies(reason)
-    assert here.open(output)[0] == 202 and here.places.wait_for_builds(LONG)
+    assert here.opening(output)[0] == 202 and here.places.wait_for_builds(LONG)
     here.reads.before.clear()
 
     refused = _refused(422, "not-prepared", f"preparing it for the map {words}")
-    assert here.open(output) == refused
+    assert here.opening(output) == refused
     _later(monkeypatch, 590)
-    assert here.open(output) == refused
+    assert here.opening(output) == refused
     assert here.reads.kinds().count("map_tiles.overviews") == 1
 
     _later(monkeypatch, 601)
@@ -424,9 +424,9 @@ def test_levels_there_is_no_room_to_write_are_tried_again_in_a_minute(here, monk
     output = here.stored(_large(here.folder / "city.tif", *RED))
     with monkeypatch.context() as full:
         full.setattr(geo_open, "copy_with_levels", no_room)
-        assert here.open(output)[0] == 202 and here.places.wait_for_builds(LONG)
+        assert here.opening(output)[0] == 202 and here.places.wait_for_builds(LONG)
 
-    assert here.open(output) == _refused(503, "unavailable", "the sandbox cannot read it now; try again in a moment")
+    assert here.opening(output) == _refused(503, "unavailable", "the sandbox cannot read it now; try again in a moment")
     _later(monkeypatch, 61)
     assert _near(here.color(here.ready(output)["key"]), RED)
 
@@ -439,13 +439,13 @@ def test_levels_that_took_too_long_are_not_tried_again_for_ten_minutes(in_childr
     output = in_children.stored(_large(in_children.folder / "city.tif", *RED))
     with monkeypatch.context() as slow:
         slow.setitem(runner.READ_BUDGETS, "map_tiles.overviews", (1024, 0.001))
-        status, answer = in_children.open(output)
+        status, answer = in_children.opening(output)
         assert status == 202 and in_children.places.wait_for_builds(LONG)
 
     refused = _refused(422, "not-prepared", (
         "preparing it for the map takes longer than 0.001 s; "
         "crop the raster in the node that makes it, before the map"))
-    assert in_children.open(output) == refused
+    assert in_children.opening(output) == refused
     assert in_children.tile(answer["key"], ZOOM, *CORNER) == refused
     assert in_children.reads.kinds().count("map_tiles.overviews") == 1
 
@@ -458,7 +458,7 @@ def test_an_opening_that_takes_too_long_is_refused_for_now(in_children, monkeypa
     output = in_children.stored(_write(in_children.folder / "slow.tif", _flat(*RED)))
     with monkeypatch.context() as slow:
         slow.setattr(in_children.config, "wall_timeout", 0.001)
-        assert in_children.open(output) == _refused(503, "too-slow", "opening it takes longer than 0.001 s")
+        assert in_children.opening(output) == _refused(503, "too-slow", "opening it takes longer than 0.001 s")
         assert in_children.sources() == []
 
     assert _near(in_children.color(in_children.ready(output)["key"]), RED)
@@ -477,7 +477,7 @@ def test_a_sandbox_that_can_make_no_read_now_says_so(here, monkeypatch):
     refused = _refused(503, "unavailable", "the sandbox cannot read it now; try again in a moment")
     with monkeypatch.context() as down:
         down.setattr(api, "_isolated_runner", no_runner)
-        assert [here.open(output), here.tile(key, ZOOM, *CORNER)] == [refused, refused]
+        assert [here.opening(output), here.tile(key, ZOOM, *CORNER)] == [refused, refused]
 
     assert here.ready(output)["key"] == key and _near(here.color(key), RED)
 
@@ -522,7 +522,7 @@ def test_a_link_a_read_left_in_place_of_a_file_is_not_followed(here, monkeypatch
 
     monkeypatch.setitem(kinds.KINDS, kind, planted)
     output = here.stored(_large(here.folder / "city.tif", *RED))
-    status, answer = here.open(output)
+    status, answer = here.opening(output)
     assert status == 202 and here.places.wait_for_builds(LONG)
 
     assert here.tile(answer["key"], ZOOM, *CORNER) == refused
@@ -580,7 +580,7 @@ def test_a_visitors_levels_leave_the_accounts_place_free(here):
     build = here.reads.hold("map_tiles.overviews")
 
     def opened(output, **who):
-        status, answer = here.open(output, **who)
+        status, answer = here.opening(output, **who)
         assert status == 202, answer
         return answer["key"]
 
@@ -722,9 +722,9 @@ def test_levels_larger_than_all_that_may_be_kept_are_refused_with_the_flag(here,
     monkeypatch.setenv("CURIO_MAP_TILES_MAX_GB", repr(size / 2 / 1024 ** 3))
 
     output = _noisy(here, "second")
-    assert here.open(output)[0] == 202 and here.places.wait_for_builds(LONG)
+    assert here.opening(output)[0] == 202 and here.places.wait_for_builds(LONG)
 
-    status, refused = here.open(output)
+    status, refused = here.opening(output)
     assert (status, refused["error"]) == (422, "not-prepared")
     assert refused["message"].startswith("the smaller copies of it that its map tiles are drawn from take ")
     assert refused["message"].endswith(
@@ -741,7 +741,7 @@ def test_levels_a_restart_cut_short_are_made_again(here, monkeypatch):
     output = here.stored(_large(here.folder / "city.tif", *RED))
     with monkeypatch.context() as stopped:
         stopped.setattr(map_tiles, "_prepare", lambda store, key: None)
-        preparing = here.open(output)
+        preparing = here.opening(output)
         assert here.places.wait_for_builds(LONG)
     half_made = here.store.at(preparing[1]["key"], ".overviews.tif")
     half_made.write_bytes(b"half of them")
@@ -749,6 +749,6 @@ def test_levels_a_restart_cut_short_are_made_again(here, monkeypatch):
     monkeypatch.setattr(runner, "_places_here", None)
     assert here.reads.kinds() == ["map_tiles.open"]
 
-    assert here.open(output) == preparing == (202, {"state": "preparing", "key": preparing[1]["key"]})
+    assert here.opening(output) == preparing == (202, {"state": "preparing", "key": preparing[1]["key"]})
     assert _near(here.color(here.ready(output)["key"], ZOOM - 3), RED)
     assert not half_made.exists()

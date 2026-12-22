@@ -111,13 +111,38 @@ def require(kind: str) -> None:
 def raster(path, **options):
     """The raster at *path*, opened with rasterio to read: a mode other than
     ``"r"`` is refused, since a raster is written by :func:`copy_raster` or
-    :func:`new_geotiff` alone."""
+    :func:`new_geotiff` alone. One whose tags name the file its smaller
+    copies are in (GDAL's domain ``OVERVIEWS``) is opened with none of them,
+    so it is its own cells at any size it is read at."""
     if options.get("mode", "r") != "r":
         raise ValueError("geo_open.raster opens a raster to read; copy_raster or new_geotiff writes one")
     require("raster")
     import rasterio
 
-    return rasterio.open(path, **options)
+    dataset = rasterio.open(path, **options)
+    if not dataset.tags(ns="OVERVIEWS"):
+        return dataset
+    dataset.close()
+    return rasterio.open(path, **{**options, "overview_level": "NONE"})
+
+
+def files_of(dataset) -> list:
+    """The files the open raster *dataset* is read from, as GDAL lists them:
+    its own first, then those a VRT reads and those that lie beside it. Of
+    one opened with none of its smaller copies (:func:`raster`) GDAL lists
+    its own file alone, so that one is opened once more as it is, for the
+    list and for none of its cells."""
+    files = dataset.files
+    if len(files) > 1 or not dataset.tags(ns="OVERVIEWS"):
+        return files
+    require("raster")
+    import rasterio
+    from rasterio.errors import RasterioIOError
+
+    with contextlib.suppress(RasterioIOError):
+        with rasterio.open(dataset.name) as as_it_is:
+            files = as_it_is.files
+    return files
 
 
 def copy_raster(dataset, path, *, made=None, numbers=None, **options) -> None:
@@ -622,13 +647,15 @@ def area_box(crs, box):
     return tuple(float(value) for value in moved)
 
 
-def epsg_code(crs):
-    """The EPSG code of the coordinate system *crs* names (``EPSG:4326``,
-    4326, a pyproj CRS), None when it has none."""
+def geojson_crs(crs):
+    """The coordinate system *crs* names (``EPSG:4326``, 4326, a pyproj CRS)
+    as the GeoJSON ``crs`` of a table in it (``codec.geojson_crs``)."""
     require("crs")
     from pyproj import CRS
 
-    return CRS.from_user_input(crs).to_epsg()
+    from utk_curio.sandbox.util import codec
+
+    return codec.geojson_crs(CRS.from_user_input(crs))
 
 
 def authority_crs(name):
