@@ -49,6 +49,7 @@ class TestRegistry:
             "dataflow.try",  # nodes run with other widget values, keeping nothing, for the Evaluator
             "node.check",  # checks from a fixed list on all of what a node made, for the Evaluator
             "node.output.picture",  # an image a node made, drawn on the server
+            "network.check",  # where the lines a map draws do not join, for the Network Fixer
         }
         assert tools.REGISTRY["dataflow.read"].effect == "read"
         assert tools.REGISTRY["node.read"].effect == "read"
@@ -91,6 +92,8 @@ class TestRegistry:
         # A check reads what a node shows its asker and changes nothing.
         assert tools.REGISTRY["node.check"].effect == "read"
         assert tools.REGISTRY["node.output.picture"].effect == "read"
+        # A check of a network names the lines to mend and mends none.
+        assert tools.REGISTRY["network.check"].effect == "read"
 
     def test_contract_validates_effect(self):
         with pytest.raises(ValueError):

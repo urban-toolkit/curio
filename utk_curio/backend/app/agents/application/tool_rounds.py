@@ -27,6 +27,7 @@ from utk_curio.backend.app.agents.application.proposals import mint as agents_mi
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application import dataflow_tries as agents_dataflow_tries
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
+from utk_curio.backend.app.agents.application import networks as agents_networks
 from utk_curio.backend.app.agents.application import node_checks as agents_node_checks
 from utk_curio.backend.app.agents.application import output_pictures as agents_output_pictures
 from utk_curio.backend.app.agents.application import output_rows as agents_output_rows
@@ -608,6 +609,10 @@ def _own_tool_result(
         # Checks run on what a node shows the asker, their answers
         # kept on the turn for its report (node_checks).
         return agents_node_checks.run(user_key, project_id, loop_ctx, params)
+    if tool_id == agents_networks.TOOL:
+        # Where the lines a map draws do not join, with a card of its
+        # counts (networks).
+        return agents_networks.run(user_key, project_id, loop_ctx, params, minted)
     if tool_id == agents_view_pictures.OUTPUT_TOOL:
         # A picture of an image a node made, drawn on the server, as
         # view_pictures.ask readied it, or the file's details instead.

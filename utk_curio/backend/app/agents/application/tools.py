@@ -51,6 +51,7 @@ from utk_curio.backend.app.agents.domain import (
     contracts,
     data_pool_settings,
     kept_text,
+    networks,
     node_settings,
     plan_topology,
     widget_grammar,
@@ -515,9 +516,9 @@ REGISTRY: dict[str, ToolContract] = {
         label="Try the dashboard's controls",
         parameter_schema=lambda say: _object({"values": _values_map(say("values"), depth=2)}, "values"),
     ),
-    # Consumers: the View Analyst and the Evaluator. What a node made, as the
-    # canvas of the person the run asks for shows it (``node_outputs.py``), or
-    # its rows by a condition (``output_rows.py``).
+    # Consumers: the View Analyst, the Network Fixer and the Evaluator. What a
+    # node made, as the canvas of the person the run asks for shows it
+    # (``node_outputs.py``), or its rows by a condition (``output_rows.py``).
     "node.output.read": ToolContract(
         id="node.output.read",
         contract_version="1",
@@ -559,8 +560,9 @@ REGISTRY: dict[str, ToolContract] = {
             "part": {"type": "integer", "description": say("part")},
         }),
     ),
-    # Consumer: the View Analyst. Rows of a chart or a map selected for
-    # everyone in the dataflow, as the agent's change (``proposals/view_selects.py``).
+    # Consumers: the View Analyst and the Network Fixer. Rows of a chart or a
+    # map selected for everyone in the dataflow, as the agent's change
+    # (``proposals/view_selects.py``).
     "view.select": ToolContract(
         id="view.select",
         contract_version="1",
@@ -938,6 +940,23 @@ REGISTRY: dict[str, ToolContract] = {
             "checks": _node_checks(say("checks")),
             "part": {"type": "integer", "description": say("part")},
         }, "checks"),
+    ),
+    # Consumer: the Network Fixer. Where the lines a map draws do not join,
+    # found by the sandbox on the Map Editor's stored input with the edits its
+    # code holds (networks).
+    "network.check": ToolContract(
+        id="network.check",
+        contract_version="1",
+        effect="read",
+        label="Check a network of lines",
+        parameter_schema=lambda say: _object({
+            "nodeId": _node_id(say),
+            "layer": _text(say("layer")),
+            "key": _text(say("key")),
+            "tolerance": {"type": "number", "description": say("tolerance")},
+            "kind": {"type": "string", "enum": list(networks.KINDS), "description": say("kind")},
+            "from": {"type": "integer", "description": say("from")},
+        }),
     ),
 }
 

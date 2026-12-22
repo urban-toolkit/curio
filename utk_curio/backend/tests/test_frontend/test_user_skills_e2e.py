@@ -133,13 +133,14 @@ def test_a_skill_of_your_own_is_imported_through_its_review_exported_and_removed
     expect(review).to_contain_text("colon")
     expect(review).to_contain_text("author, which the format does not define")
     expect(review).to_contain_text("references/species.md")
-    # The catalog's six cards, each picked: an account with no imports is offered no other agent.
+    # The catalog's seven cards, each picked: an account with no imports is offered no other agent.
     boxes = review.get_by_role("checkbox")
-    expect(boxes).to_have_count(6)
+    expect(boxes).to_have_count(7)
     expect(review.locator("label").filter(has=page.get_by_role("checkbox"))).to_have_text(
-        ["Dataflow Builder", "Dataset Finder", "Evaluator", "Node Builder", "Researcher", "View Analyst"],
+        ["Dataflow Builder", "Dataset Finder", "Evaluator", "Network Fixer", "Node Builder", "Researcher",
+         "View Analyst"],
     )
-    for index in range(6):
+    for index in range(7):
         expect(boxes.nth(index)).to_be_checked()
     review.get_by_label("Researcher").uncheck()
     expect(review.get_by_label("Researcher")).not_to_be_checked()

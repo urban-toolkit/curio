@@ -16,7 +16,8 @@ at a position, its cells whole, and how many rows the table holds, as
 
 The table is read as a page shows its rows: a plain table with its index
 levels as its first columns (``codec.index_as_columns``), a geo table with
-its columns. Each column is found by its name, matched exactly, and only the
+those that have a name after its own (``codec.named_levels_as_columns``).
+Each column is found by its name, matched exactly, and only the
 columns a match reads are handed to DuckDB, under names of the read's own,
 so no name the caller gave is ever in the SQL; each value is bound as a
 parameter. A key value is a number or a text of at most
@@ -100,14 +101,14 @@ def _shown(name) -> str:
 
 def _table(value):
     """*value* as a page shows its rows: a plain table with its index levels
-    as its first columns, a geo table with its columns. Refused 422 for a
-    value that is no table."""
+    as its first columns, a geo table with those that have a name after its
+    own. Refused 422 for a value that is no table."""
     import pandas as pd
 
-    from utk_curio.sandbox.util.codec import index_as_columns, is_geospatial_frame
+    from utk_curio.sandbox.util.codec import index_as_columns, is_geospatial_frame, named_levels_as_columns
 
     if is_geospatial_frame(value):
-        return value
+        return named_levels_as_columns(value)[0]
     if isinstance(value, pd.DataFrame):
         return index_as_columns(value)
     raise _refused(422, "not-a-table", "This output is not a table, so no rows of it can be selected.")

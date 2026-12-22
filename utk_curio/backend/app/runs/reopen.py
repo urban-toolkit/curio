@@ -142,7 +142,7 @@ def last_results(
 
 def shown_outputs(
     owner, user_key: str, project_id: str, spec: dict, saved: list, *, editor=None, editor_key=None,
-    kept_on=None, kept: bool = True, handing_on: str | None = None,
+    kept_on=None, kept: bool = True, handing_on: str | None = None, fed: str | None = None,
 ) -> tuple[dict, dict]:
     """``({node id: the output it shows}, {node id: its role})``, the
     dataflow opened as :func:`last_results` opens it, with the same
@@ -157,8 +157,11 @@ def shown_outputs(
     browser runs (``browser``) shows none. The node *handing_on* names, when
     only a browser runs it, shows what reaches its input as a node a run
     forwards does, with the role ``forward``, unless a node above it is one
-    only a browser runs. A dataflow that cannot be planned gives the outputs
-    :func:`last_results` gives, and no role. Nothing runs and nothing is
+    only a browser runs. The node *fed* names, whatever runs it, shows its
+    input alone, never what it made of it: with the role ``forward``, or none
+    and the role ``browser`` when only a browser holds a part of it. A
+    dataflow that cannot be planned gives the outputs :func:`last_results`
+    gives, *fed*'s left out, and no role. Nothing runs and nothing is
     written."""
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.run_engine import PlanError, node_input, plan_run, reads_no_input
@@ -176,6 +179,7 @@ def shown_outputs(
             packages=TemplateGrammars.for_account(user_key),
         )
     except PlanError:
+        outputs.pop(fed, None)
         return outputs, {}
     roles = {node_id: step.role for node_id, step in plan.steps.items()}
     for level in plan.levels:
@@ -195,4 +199,12 @@ def shown_outputs(
                 given = node_input(plan.spec, node_id, outputs)
                 if given is not None:
                     outputs[node_id] = given
+    if fed in plan.steps:
+        given = node_input(plan.spec, fed, outputs)
+        outputs.pop(fed, None)
+        roles[fed] = "browser" if any(
+            roles.get(upstream) == "browser" for upstream in plan.spec.upstream_nodes(fed)
+        ) else "forward"
+        if given is not None and roles[fed] == "forward":
+            outputs[fed] = given
     return outputs, roles

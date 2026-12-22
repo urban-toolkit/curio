@@ -243,6 +243,17 @@ def test_city_batches_preserve_seam_and_restore_local_outputs(t2n, seg, tmp_path
             assert restored["provenance"].equals(result["provenance"])
             assert isinstance(restored["coverage"], gpd.GeoDataFrame)
             assert restored["coverage"].tile_id.tolist() == result["coverage"].tile_id.tolist()
+        # A baseline prepared before a line got a corner wherever another ends
+        # on it is one of another run, and is still restored.
+        before = deepcopy(recipe)
+        del before["topology"]["corners"]
+        earlier = hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest()
+        assert earlier != row.run_id
+        (folder / "baseline.json").write_text(json.dumps({"run_id": earlier, "recipe": before}))
+        city_cache.write_receipt(folder)
+        restored = t2n.run_city_tile2net(source, weights, tmp_path.joinpath)
+        with restored["classes"], restored["confidence"]:
+            assert restored["provenance"]["run_id"].tolist() == [earlier]
         (folder / "tile2net-confidence.tif").write_bytes(b"wrong")
         with pytest.raises(ValueError, match="changed"):
             t2n.run_city_tile2net(source, weights, tmp_path.joinpath)
@@ -373,6 +384,35 @@ def test_a_repeated_line_and_a_line_in_parts_each_keep_ids_of_their_own(t2n):
     assert parts["length_m"].tolist() == [geod.geometry_length(first), geod.geometry_length(second)]
 
 
+def test_a_line_gets_a_corner_at_each_end_on_it_and_keeps_its_id_and_its_place(t2n):
+    """A sidewalk with a side over a kilometre long and a bend. Two connections
+    end on that side, the farther one first, and each end is a corner of it,
+    in its place along it, though in degrees the side passes a centimetre
+    beside them. A third ends at the bend, a corner already, and a path that
+    crosses the sidewalk ends nowhere on it: neither gives it a corner. Its id
+    is the one it has alone, so an edit made before a connection came to end
+    on it finds it."""
+    import geopandas as gpd
+
+    x, y = -9_759_000, 5_142_000
+    drawn = gpd.GeoDataFrame({"f_type": ["sidewalk", *["sidewalk_connection"] * 3, "crosswalk"], "length_m": 1.0}, geometry=[
+        LineString([(x, y), (x + 1200, y + 1200), (x + 1260, y + 1200)]),
+        LineString([(x + 800, y + 800), (x + 808, y + 800)]),
+        LineString([(x + 328, y + 320), (x + 320, y + 320)]),
+        LineString([(x + 1200, y + 1208), (x + 1200, y + 1200)]),
+        LineString([(x + 495, y + 500), (x + 505, y + 500)]),
+    ], crs=3857).to_crs(4326)
+    sidewalk, far, near, *_ = drawn.geometry
+
+    network = t2n._with_ids({**_geometry(), "pedestrian_network": drawn})["pedestrian_network"]
+    start, bend, stop = sidewalk.coords
+    assert list(network.geometry.iloc[0].coords) == [start, near.coords[-1], far.coords[0], bend, stop]
+    assert network.geometry.iloc[1:].tolist() == drawn.geometry.iloc[1:].tolist()
+    alone = t2n._with_ids({**_geometry(), "pedestrian_network": drawn.iloc[[0]]})["pedestrian_network"]
+    assert alone.geometry.tolist() == [sidewalk]
+    assert alone["segment_id"].tolist() == network["segment_id"].tolist()[:1]
+
+
 # ---------------------------------------------------------------------------
 # Topology: Tile2Net's PedNet on the stitched contexts
 # ---------------------------------------------------------------------------
@@ -397,6 +437,77 @@ def test_native_pednet_connects_crosswalks_to_sidewalks(topology):
     assert network.f_type.tolist() == ["crosswalk", "sidewalk_connection", "sidewalk_connection", "sidewalk", "sidewalk"]
     assert network[network.f_type == "sidewalk_connection"].length_m.between(0.1, 12).all()
     assert all(frame.crs.to_epsg() == 4326 for frame in geometry.values())
+
+
+def _parts(count, pairs):
+    """How many parts *count* lines are in, joined two by two as *pairs* says."""
+    import networkx as nx
+
+    graph = nx.Graph()
+    graph.add_nodes_from(range(count))
+    graph.add_edges_from(pairs)
+    return nx.number_connected_components(graph)
+
+
+def _sharing_a_corner(frame):
+    """The pairs of lines that hold one point as a corner, to the last digit."""
+    holders: dict = {}
+    for index, line in enumerate(frame.geometry):
+        for corner in line.coords:
+            holders.setdefault(corner, []).append(index)
+    return [(lines[0], other) for lines in holders.values() for other in lines]
+
+
+def _ends_on_lines(frame):
+    """Each end that lies on a line, within the 5 cm network.check takes for
+    *on*: the line it is an end of, its point and the line it lies on."""
+    lines = frame.geometry.to_numpy()
+    metric = frame.geometry.to_crs(frame.estimate_utm_crs()).to_numpy()
+    tree = shapely.STRtree(metric)
+    return [
+        (one, lines[one].coords[at], other)
+        for at in (0, -1)
+        for one, other in tree.query(shapely.get_point(metric, at), predicate="dwithin", distance=0.05).T.tolist()
+    ]
+
+
+def test_every_end_on_a_line_of_either_network_is_a_corner_of_it(t2n, topology, tmp_path):
+    """Tile2Net ends a connection on a sidewalk and gives the sidewalk no
+    corner there, so no route, which turns only at a corner two lines share,
+    could pass. In the network a run returns, and in its copy for the map,
+    rounded to a centimetre, joining lines that share a corner gives the one
+    part that joining lines that touch gives, and network.check finds no line
+    that others end on with no corner there."""
+    build_geometry, transform = topology
+    classes = np.full((1024, 1024), 3, dtype=np.uint8)
+    classes[70:80, 20:480] = 0
+    classes[160:170, 20:480] = 0
+    for left in (145, 300, 466):
+        classes[91:147, left:left + 10] = 2
+    drawn = build_geometry(classes, transform, "EPSG:3857")["pedestrian_network"]
+    # As Tile2Net draws it: each crosswalk with its two connections, and each sidewalk alone.
+    assert _parts(len(drawn), _sharing_a_corner(drawn)) == 5
+
+    raster = tmp_path / "classes.tif"
+    with rasterio.open(raster, "w", driver="GTiff", width=1024, height=1024, count=1, dtype="uint8",
+                       crs="EPSG:3857", transform=transform, nodata=255) as out:
+        out.write(classes, 1)
+    layers = t2n._assemble(SimpleNamespace(
+        classes_path=raster, confidence_path=raster, skipped_contexts=(), provenance={"run_id": "made"}, tiles=None,
+    ))
+    layers["classes"].close()
+    layers["confidence"].close()
+    for name in ("pedestrian_network", "pedestrian_network_map"):
+        network = layers[name]
+        on = _ends_on_lines(network)
+        assert [(one, other) for one, end, other in on if end not in network.geometry.iloc[other].coords] == [], name
+        assert _parts(len(network), _sharing_a_corner(network)) == _parts(len(network), [(a, b) for a, _, b in on]) == 1
+
+        from utk_curio.sandbox.util import network_check
+
+        found = network_check.problems(network_check.Network(network.geometry.to_numpy(), network.crs), 3)["problems"]
+        assert [problem for problem in found if problem["kind"] == "touch"] == [], name
+    assert layers["pedestrian_network"]["length_m"].tolist() == drawn["length_m"].tolist()
 
 
 def test_tiles_are_polygonized_per_context_before_regional_merge(topology):
