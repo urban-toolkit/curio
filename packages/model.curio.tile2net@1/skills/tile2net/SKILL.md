@@ -82,7 +82,7 @@ A finding is drawn around the place judged, with its verdict, for a mapping issu
 }
 ```
 
-Tiles brushed in the plot light on the map. Add a candidate's column to the plot's `axis` to brush by its look.
+Tiles brushed in the plot light on the map. Add a candidate's column to the plot's `axis` to brush by its look. To select on the map with view.select, name the layer, Tiles or Network.
 
 ### The reviewer's job
 
