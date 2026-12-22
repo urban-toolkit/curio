@@ -30,6 +30,7 @@ from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import node_checks as agents_node_checks
 from utk_curio.backend.app.agents.application import output_pictures as agents_output_pictures
 from utk_curio.backend.app.agents.application import output_rows as agents_output_rows
+from utk_curio.backend.app.agents.application import skill_pictures as agents_skill_pictures
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.application import view_pictures as agents_view_pictures
 from utk_curio.backend.app.agents.domain import agent_text
@@ -693,10 +694,11 @@ def _execute_tool_request(
             if contract is None:
                 status, text = "refused", agent_text.message("tool-round.not-available", tool=repr(tool_id))
             elif tool_id == agents_skill_runs.TOOL and loop_ctx.get("skills") is not None:
-                # A skill, from the run's own list, recorded as loaded once
-                # read; a name or a path the model can fix is a parameter
-                # refusal.
-                status, text = agents_skill_runs.read(loop_ctx["skills"], req.get("params") or {})
+                # A skill or a file of one, from the run's own list, recorded
+                # once read, a picture as view_pictures.ask readied it; a name
+                # or a path the model can fix is a parameter refusal.
+                status, text = (agents_skill_pictures.see(loop_ctx)
+                                or agents_skill_runs.read(loop_ctx["skills"], req.get("params") or {}))
                 if status == "refused":
                     text = ParamRefusal(text)
                 else:
@@ -946,9 +948,10 @@ class _RunConversation:
     A refusal of a request that carries a picture (``PicturesRefused``) says
     nothing of the tools: the turn's pictures are taken out of both forms,
     each result that carried one saying none was sent, and each call of
-    ``view.picture`` or ``node.output.picture`` after answers at once that no
-    picture can be sent in this turn (:meth:`withhold_pictures`). The protocol
-    stays as it was, and nothing is recorded.
+    ``view.picture`` or ``node.output.picture``, and each ``skill.read`` of a
+    picture, after answers at once that no picture can be sent in this turn
+    (:meth:`withhold_pictures`). The protocol stays as it was, and nothing is
+    recorded.
     """
 
     def __init__(self, messages: list, loop_ctx: dict):
@@ -974,9 +977,9 @@ class _RunConversation:
         self._results: list[dict] = []
         #: The result that carries the latest picture of each view or file
         #: (:meth:`show_picture`), by the view or the file it shows
-        #: (``pictures.view_key``, ``pictures.output_key``), with what it says
-        #: of its picture and what it says once the picture is withheld
-        #: (:meth:`withhold_pictures`).
+        #: (``pictures.view_key``, ``pictures.output_key``,
+        #: ``pictures.skill_key``), with what it says of its picture and what
+        #: it says once the picture is withheld (:meth:`withhold_pictures`).
         self._pictured: dict[str, tuple] = {}
         #: Whether the turn's pictures go as their lines (:meth:`withhold_pictures`).
         self._withholding = False
@@ -1080,8 +1083,9 @@ class _RunConversation:
     def show_picture(self, seen) -> None:
         """Send the picture *seen*, ``(view, picture, taken, withheld)`` that
         the round just added saw (``view_pictures.seen``), *view* the view
-        ``view.picture`` drew or the file ``node.output.picture`` drew
-        (``pictures.view_key``, ``pictures.output_key``), with that round's
+        ``view.picture`` drew, the file ``node.output.picture`` drew or the
+        skill's picture ``skill.read`` read (``pictures.view_key``,
+        ``pictures.output_key``, ``pictures.skill_key``), with that round's
         result, in both forms; each provider puts it where its API takes one
         (``providers``). An earlier picture of the same view or the same file
         this turn is left out of the request, a line in its result saying a
@@ -1107,10 +1111,11 @@ class _RunConversation:
         """Take every picture out of both forms, the model's server having
         refused a request that carried one (``PicturesRefused``): each result
         that carried one says that none was sent (``view_pictures.seen``),
-        and each call of ``view.picture`` or ``node.output.picture`` after
-        answers at once that no picture can be sent in this turn, with no tab
-        asked and nothing drawn (``view_pictures.withhold``). False when no
-        message carried a picture.
+        and each call of ``view.picture`` or ``node.output.picture``, and each
+        ``skill.read`` of a picture, after answers at once that no picture can
+        be sent in this turn, with no tab asked and nothing drawn
+        (``view_pictures.withhold``). A skill's picture taken out so was not
+        read (:meth:`_let_go`). False when no message carried a picture.
 
         Each result changed is a new message in its place, so a list sent
         before keeps what it sent."""
@@ -1119,6 +1124,7 @@ class _RunConversation:
         withheld = False
         for result, taken, said in self._pictured.values():
             withheld = self._change(result, _picture_withheld, taken, said) or withheld
+            self._let_go(result, files_alone=True)
         self._pictured.clear()
         # show_picture put every picture there; any other would go in the
         # request asked again, and be refused again.

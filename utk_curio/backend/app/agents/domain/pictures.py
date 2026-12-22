@@ -10,7 +10,8 @@ no server draws a chart or a map. The tab scales it to at most
 :data:`MAX_SIDE` pixels on a side, reading only its signature and its header
 (:func:`png_size`). The tab and the server read the bounds and the reasons a
 tab gives for drawing none (:data:`DECLINES`) from one file
-(``src/contracts/agentPictures.json``).
+(``src/contracts/agentPictures.json``). A picture a skill holds keeps within
+the same bounds (``application/skill_pictures.py``).
 """
 
 from __future__ import annotations
@@ -101,6 +102,14 @@ def output_key(node_id: str, part: int, row: int | None, column: str | None, ind
     row, the column and the item of a list; a time of a video is not part of
     it, so a later frame of a row's video replaces an earlier one."""
     return json.dumps(["output", node_id, part, row, column, index], ensure_ascii=False)
+
+
+# ── a picture a skill holds (``skill.read``) ────────────────────────────────
+
+def skill_key(name: str, path: str) -> str:
+    """The picture at *path* of the skill *name*, as a turn keeps one picture
+    of each: never a view's nor an output's file."""
+    return json.dumps(["skill", name, path], ensure_ascii=False)
 
 
 #: The number a picture trial's picture shows, which a model that sees
