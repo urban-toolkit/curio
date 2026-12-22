@@ -378,13 +378,13 @@ describe("tableToEnvelope, geodataframe", () => {
     });
 
     /** The `crs` the canvas reads of the fixture's table when its file defines its system as *definition* and the
-     * store kept the name *kept* of it, as the sandbox sends both. */
+     * store kept the name *kept* of it, or none, as the sandbox sends both. */
     function systemOf(definition: unknown, kept?: string) {
         const table = tableFromIPC(Uint8Array.from(atob(fixture.arrow_base64), (c) => c.charCodeAt(0)));
         const geo = JSON.parse(table.schema.metadata.get("geo")!);
         geo.columns[geo.primary_column].crs = definition;
         table.schema.metadata.set("geo", JSON.stringify(geo));
-        const headers = kept === undefined ? fixture.headers : { ...fixture.headers, "X-Curio-Crs": JSON.stringify(kept) };
+        const headers = { ...fixture.headers, "X-Curio-Crs": kept === undefined ? undefined : JSON.stringify(kept) };
         return tableToEnvelope(table, headers).data.crs;
     }
 
