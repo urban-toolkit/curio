@@ -461,6 +461,29 @@ def relay_raster(file_name, session_id, saved_path=None, *, account=None, owners
     return _relay_sandbox_reply(resp, label='/raster', file_name=file_name, t0=t0)
 
 
+@bp.route('/api/map-tiles', methods=['POST'])
+@require_auth
+def link_map_tiles():
+    """``{fileName, part}``: a link to the map tiles of a raster, or of a
+    table of a raster collection's files, on a canvas that has no dataflow yet
+    (``projects/map_tiles.linked`` says what it answers). A dataflow's canvas
+    asks at ``/api/projects/<id>/map-tiles``."""
+    from utk_curio.backend.app.projects import map_tiles
+
+    return map_tiles.linked(
+        lambda asked: map_tiles.on_an_unsaved_canvas(g.user, asked, sign_in=get_current_token())
+    )
+
+
+@bp.route('/api/map-tiles/<z>/<x>/<y>', methods=['GET'])
+def map_tile(z, x, y):
+    """One map tile of a link given on a canvas with no dataflow, opened by
+    the link's token alone, ``?t=`` (``projects/map_tiles.tile``)."""
+    from utk_curio.backend.app.projects import map_tiles
+
+    return map_tiles.tile(None, z, x, y)
+
+
 class PictureNotDrawn(Exception):
     """The picture of a raster an agent sees that was not drawn, or that
     this process does not take (:func:`raster_picture`): the status the

@@ -6,18 +6,15 @@ goes through it, whatever keys are saved.
 
 from __future__ import annotations
 
-import http.client
 import logging
-import threading
 import time
 
 import pytest
-from werkzeug.serving import WSGIRequestHandler, make_server
 
 from utk_curio.backend.app.common import signed_links, sink_keys
 from utk_curio.backend.app.monitor import errors
+from utk_curio.backend.tests._support.served_app import served
 from utk_curio.backend.tests._unit_fixtures import app, tmp_curio  # noqa: F401
-from utk_curio.common.request_deadline import RequestHeadDeadline
 
 #: What a link says: short, as its token holds it plain, and long enough for
 #: the token to hold it compressed.
@@ -28,7 +25,8 @@ CLAIMS = {
 
 #: Texts that hold a link's token, by where in them it stands.
 TEXTS = {
-    "a map tile's address": "GET /api/projects/0f2c4e60-1a2b-4c3d-8e9f-a0b1c2d3e4f5/map-tiles/12/655/1583?t={} HTTP/1.1",
+    "a map tile's address":
+        "GET /api/projects/0f2c4e60-1a2b-4c3d-8e9f-a0b1c2d3e4f5/map-tiles/12/655/1583?t={} HTTP/1.1",
     "a map tile's address with no dataflow": "GET /api/map-tiles/12/655/1583?t={} HTTP/1.1",
     "among a map tile's other arguments": "/api/map-tiles/1/0/0?v=2&t={}&again=1",
     "the address template a page holds": '"urlTemplate": "/api/map-tiles/{{z}}/{{x}}/{{y}}?t={}", "minZoom": 3',
@@ -91,41 +89,17 @@ class TestTheLog:
     """The backend's log, with no key saved: its keys' scrub alone would let
     every line by."""
 
-    @pytest.fixture()
-    def served(self, app):  # noqa: F811
-        """The backend on its request handler (``server.RequestHandler``),
-        which writes the request log. Made here: importing ``server`` makes
-        an app of its own."""
-        handler = type("RequestHandler", (RequestHeadDeadline, WSGIRequestHandler), {})
-        httpd = make_server("127.0.0.1", 0, app, threaded=True, request_handler=handler)
-        serving = threading.Thread(target=httpd.serve_forever, daemon=True)
-        serving.start()
-        yield httpd
-        httpd.shutdown()
-        httpd.server_close()
-        serving.join(timeout=10)
-
-    @staticmethod
-    def _ask(httpd, path: str) -> int:
-        connection = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=30)
-        try:
-            connection.request("GET", path)
-            answer = connection.getresponse()
-            answer.read()
-            return answer.status
-        finally:
-            connection.close()
-
     @pytest.mark.parametrize(("place", "address"), [
         ("/api/media/", "/api/media/{}"),
         ("/api/map-tiles/3/2/1", "/api/map-tiles/3/2/1?t={}"),
     ])
-    def test_the_request_log_holds_no_links_token(self, served, caplog, place, address):
+    def test_the_request_log_holds_no_links_token(self, app, caplog, place, address):  # noqa: F811
         assert not sink_keys.keys(ask=False), "a key is saved, whose scrub could be what cleans the lines"
         caplog.set_level(logging.DEBUG)
         caplog.set_level(logging.INFO, logger="werkzeug")
         token = _token(CLAIMS["plain"])
-        status = self._ask(served, address.format(token))
+        with served(app) as backend:
+            status, _body = backend.ask(address.format(token))
         asked = [record.getMessage() for record in caplog.records
                  if record.name == "werkzeug" and place in record.getMessage()]
         assert len(asked) == 1 and str(status) in asked[0], caplog.text
@@ -157,11 +131,12 @@ class TestTheErrorLog:
 
     def test_a_kept_failure_holds_no_links_token(self):
         token = _token(CLAIMS["plain"])
+        tile = f"/api/map-tiles/1/0/0?t={token}"
         errors.record(
             "backend",
             summary=f"GET /api/media/{token} -> RuntimeError",
-            detail=f"Traceback\nRuntimeError: /api/map-tiles/1/0/0?t={token}",
-            context={"method": "GET", "path": f"/api/media/{token}", "asked": {"url": f"/api/map-tiles/1/0/0?t={token}"}},
+            detail=f"Traceback\nRuntimeError: {tile}",
+            context={"method": "GET", "path": f"/api/media/{token}", "asked": {"url": tile}},
         )
         entry = errors.snapshot()["errors"][0]
         assert token.rsplit(".", 1)[1] not in repr(entry) and token not in repr(entry), entry
