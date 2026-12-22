@@ -72,6 +72,14 @@ def no_longer_offered(source_name: str) -> str:
     return f"{source_name} no longer offers this photo. Add it again from its source's page."
 
 
+def source_gone(source_name: str) -> str:
+    """The photo's source is gone, so nothing says what to ask for."""
+    return (
+        f"{source_name} is not in the Discovery Catalog any more, so Curio cannot ask for its tiles. "
+        "Use another photo."
+    )
+
+
 # -- what the code writes in the call -----------------------------------------
 
 BOTH = "Give curio_load_tiles either tiles or bounds, not both."
@@ -313,5 +321,5 @@ __all__ = [
     "BOTH", "Count", "NOBODY_KNOWN", "NOT_NOW", "NOT_THERE", "Photo", "deleted", "more_than_a_run_takes",
     "more_than_the_node_takes", "more_than_the_source_gives", "no_box", "no_id", "no_limit", "no_list",
     "no_longer_offered", "no_picture", "no_such_zoom", "no_whole_zoom", "none_named", "none_on_the_photo",
-    "not_every_tile", "stopped", "unread",
+    "not_every_tile", "source_gone", "stopped", "unread",
 ]

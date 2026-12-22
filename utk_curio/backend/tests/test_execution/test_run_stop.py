@@ -418,6 +418,27 @@ def test_a_run_stopped_before_its_request_goes_is_never_sent(node, monkeypatch, 
     }[when]
 
 
+@pytest.mark.parametrize("refused", [False, True], ids=["on their way", "as one did not come"])
+def test_a_run_stopped_while_its_map_tiles_come_is_never_sent(node, monkeypatch, refused):
+    """And a tile that did not come by then is no failure of the node."""
+    from utk_curio.backend.app.execution.run_tiles import Brought
+    from utk_curio.backend.app.execution.tile_asks import Refused
+
+    told = _Told(monkeypatch)
+    stop = run_stop.RunStop()
+
+    def bring(*_run):
+        stop.set()
+        return Brought(refused=Refused("One tile is missing.", in_code=False) if refused else None)
+
+    monkeypatch.setattr(node_exec, "bring_tiles", bring)
+    _sandbox(monkeypatch, node, "whole")
+
+    assert node.run("python", stop) == _stopped()
+    assert node.sent == [] and told.calls == []
+    assert node.held() == NOTHING
+
+
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_a_run_with_no_stop_sends_the_body_it_always_did(node, monkeypatch, language):
     """Byte for byte: a stop puts its key at the end of the body, and changes

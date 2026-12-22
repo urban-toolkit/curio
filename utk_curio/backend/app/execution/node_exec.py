@@ -27,7 +27,9 @@ from utk_curio.backend.app.discovery.application.exec_collections import (
     resolve_exec_collections,
     visitor_field,
 )
+from utk_curio.backend.app.execution import run_tiles
 from utk_curio.backend.app.execution.run_stop import RunStop
+from utk_curio.backend.app.execution.run_tiles import Brought
 from utk_curio.backend.app.execution.sandbox_client import sandbox_request
 from utk_curio.backend.app.monitor import counters as _monitor_counters
 from utk_curio.backend.app.monitor import errors as _monitor_errors
@@ -94,6 +96,10 @@ class NodeRun:
     # account shares (``run_starter.py``): set by the place that makes the run,
     # never read from a request's body. None when nobody is known.
     started_by: Asker | None = field(default=None, repr=False, compare=False)
+    # What came of the map tiles the run's code asks for (:func:`bring_tiles`),
+    # when who makes the run brought them ahead of its turn (runs/viewer.py).
+    # None for any other run, which brings its own.
+    map_tiles: Brought | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_request_json(cls, body: dict, *, started_by: Asker | None = None) -> "NodeRun":
@@ -1155,21 +1161,52 @@ def input_value(user, session_token: str | None, run: NodeRun, slot: int):
     access = _input_access(user, session_token, run, parse_input_ref(run.input))
     if _reads_a_foreign_wrapper(session_token, access):
         raise InputReadError(FOREIGN_WRAPPER_MESSAGE)
+    return read_artifact_value(name, **_read_as(user, session_token, run, access, name))
+
+
+def _read_as(user, session_token: str | None, run: NodeRun, access: _InputAccess, name: str) -> dict:
+    """How a read made for *run* names the stored output *name*, one of its
+    inputs, as its run reads it (*access*): the session, the saved output's
+    file, the account and the accounts whose files it reads for it."""
     entry = access.saved_inputs.get(name) or {}
-    session = entry.get("session") or (access.kept_run.session_id if access.kept_run else session_token)
-    owners = library_keys_of(owners_packages_for(user, run.dataflow_id)).get("library_keys", [])
-    # A hosted guest's run reads for the hosted guests' account, as it runs.
-    account = read_account(exec_user_key(user), **_visitors_terms(run))
-    return read_artifact_value(name, session_id=session, saved_path=entry.get("path"), account=account, owners=owners)
+    return {
+        "session_id": entry.get("session") or (access.kept_run.session_id if access.kept_run else session_token),
+        "saved_path": entry.get("path"),
+        # A hosted guest's run reads for the hosted guests' account, as it runs.
+        "account": read_account(exec_user_key(user), **_visitors_terms(run)),
+        "owners": library_keys_of(owners_packages_for(user, run.dataflow_id)).get("library_keys", []),
+    }
 
 
 def _visitors_terms(run: NodeRun) -> dict:
     """What, beside its account, decides whether *run* is a hosted guest's
     (``exec_collections.visitors_run``): the dataflow whose kept outputs it
     reads as its own, and whether it is a dashboard viewer's step. Its mark
-    (:func:`_execute`) and the reads made for it (:func:`input_value`) take
+    (:func:`_execute`) and the reads made for it (:func:`_read_as`) take
     the same."""
     return {"dataflow_id": run.kept_on or run.dataflow_id, "viewers_step": run.viewers_step}
+
+
+def bring_tiles(user, session_token: str | None, run: NodeRun, access: _InputAccess | None = None) -> Brought:
+    """The map tiles that *run*'s code, a Python node's, asks for, brought as
+    for any run (``run_tiles.bring``): *user* reads the photos, and what comes in
+    on a circle is read as *run* reads it (*access*, looked up here for a run
+    that is not under way). Code that asks for none reads nothing."""
+    input_ref = parse_input_ref(run.input)
+
+    def first_row(slot: int):
+        name = run_tiles.stored_on(slot, input_ref["path"], input_ref["dataType"], run.input_slots)
+        if name is None:
+            return None
+        reads = access or _input_access(user, session_token, run, input_ref)
+        if _reads_a_foreign_wrapper(session_token, reads):
+            return None  # the run is refused for it before anything else
+        return run_tiles.read_first_row(name, **_read_as(user, session_token, run, reads, name))
+
+    return run_tiles.bring(
+        run.code, first_row=first_row, photos=run_tiles.photos_for(user, run.dataflow_id, run.started_by),
+        stopped=lambda: _stopped(run),
+    )
 
 
 def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag: str):
@@ -1357,16 +1394,24 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         # the node and its time limit starts. A download that fails ends the
         # run here, with its own error, where the sandbox would only say "not
         # available". A run on the server shows how far each has come on the
-        # node, and that they are over once this block ends.
+        # node, and that they are over once this block ends. The map tiles the
+        # code asks for come last, unless they were brought ahead of the run.
         with left_out_files.failures() as unavailable, left_out_files.downloading():
             dataset_paths = resolve_dataset_paths(run.code, run.dataflow_id, user, dataset_formats)
             exec_models = resolve_models(run.code, user, run.dataflow_id)
             exec_model_weights = resolve_fetched_weights(run.code, user, run.dataflow_id) if exec_models else {}
-        if unavailable and _stopped(run):
+            map_tiles = run.map_tiles
+            if map_tiles is None:
+                map_tiles = Brought() if unavailable else bring_tiles(user, session_token, run, access)
+        words = list(unavailable.values())
+        if map_tiles.refused is not None:
+            words.append(str(map_tiles.refused))
+        if words and _stopped(run):
             return _stopped_answer(run, input_ref, kept_run=kept_run)
-        if unavailable:
+        if words:
             return _unavailable_reply(
-                user, run, input_ref, unavailable, started=t0, journal_on=journal_on,
+                user, run, input_ref, words, started=t0, journal_on=journal_on,
+                summary=FILE_NOT_DOWNLOADED if unavailable else TILES_NOT_BROUGHT,
                 reads=_what_it_read(user, run, access.names, owners=owners, journal_on=journal_on,
                                     dataset_ids=list(dataset_paths or {})),
             ), 200
@@ -1398,6 +1443,8 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
             # a fetch names, kept under --model-weights-dir: read in place.
             **({"models": exec_models} if exec_models else {}),
             **({"model_weights": exec_model_weights} if exec_model_weights else {}),
+            # And only when it asks for the tiles of a photo of map tiles.
+            **({"tiles": map_tiles.tiles} if map_tiles.tiles else {}),
             # And only when the node's package ships modules beside its templates.
             **({"package_modules": package_modules} if package_modules else {}),
             # And only for an editor's run of the owner's dataflow: her node
@@ -1576,18 +1623,25 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     return reply, 200
 
 
+#: What the error list says of a run that ends before its code runs
+#: (:func:`_unavailable_reply`).
+FILE_NOT_DOWNLOADED = "A file Curio downloads on first use could not be downloaded"
+TILES_NOT_BROUGHT = "A node did not get the map tiles its code asks for"
+
+
 def _unavailable_reply(
-    user, run: NodeRun, input_ref: dict, unavailable: dict, *, started: float, journal_on: str | None,
-    reads=None,
+    user, run: NodeRun, input_ref: dict, words: list[str], *, started: float, journal_on: str | None,
+    summary: str, reads=None,
 ) -> dict:
-    """The reply of a Python run whose code reads a file Curio downloads on
-    first use that could not be downloaded (*unavailable*, ``{key:
-    message}``): a file the pip package leaves out, or the weights a model
-    package's ``fetch`` names. A failed run whose error is the download's
-    own, recorded as a failed run is, in the runtime journal of *journal_on*
-    (:func:`_journal_on`), with what it read (*reads*). The sandbox is not
-    asked to run code that would fail at that read."""
-    stderr = "\n\n".join(unavailable.values())
+    """The reply of a Python run whose code reads what could not be
+    downloaded for it: a file Curio downloads on first use, which the pip
+    package leaves out, the weights a model package's ``fetch`` names, or
+    map tiles (:func:`bring_tiles`). A failed run whose error is *words*, the
+    download's own, recorded as a failed run is, in the runtime journal of
+    *journal_on* (:func:`_journal_on`), with what it read (*reads*), and in the
+    error list as *summary*. The sandbox is not asked to run code that would
+    fail at that read."""
+    stderr = "\n\n".join(words)
     output = {'path': '', 'dataType': 'str'}
     duration_ms = (time.perf_counter() - started) * 1000.0
     record_runtime_outcome(
@@ -1601,7 +1655,7 @@ def _unavailable_reply(
     _monitor_usage.record("node.python", ms=duration_ms, failed=True)
     _monitor_errors.record(
         "node",
-        summary="A file Curio downloads on first use could not be downloaded",
+        summary=summary,
         detail=stderr,
         context={"nodeType": run.node_type, "language": "python"},
     )
