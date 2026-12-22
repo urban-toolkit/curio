@@ -1032,7 +1032,8 @@ export const useAutkGrammarBehavior = (
      * else the first. The overlay on that map reads its camera, its layers'
      * ids, and where the draw put a feature's rows, read back from what autk-db
      * exported, which the layer skips while the drawing tools draw the feature
-     * reshaped or moved.
+     * reshaped or moved. With the map goes the system the document sets its
+     * workspace to, if any, which the map draws in.
      */
     const registerEditedMap = (grammar: any, spec: any, panes: ViewPanes | null) => {
         const index = editIndexOf(panes);
@@ -1051,6 +1052,7 @@ export const useAutkGrammarBehavior = (
                 key,
                 id,
             ),
+            workspaceCrsOf(spec?.workspaces)[workspace ?? ''],
         );
         setEditPane((panes ?? []).length > 1
             ? wrapperRef.current?.querySelector<HTMLElement>(`[data-curio-autk-pane="map-${index}"]`) ?? null

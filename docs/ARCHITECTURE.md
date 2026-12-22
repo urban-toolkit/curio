@@ -837,6 +837,22 @@ whose code is its only state: one call of `curio_edit_features`
   Jest runs them on `networkTools.cases.json`, and pytest runs its splits
   through the step. The map draws, as tool layers too, the line to split, the
   corner under the pointer, the box, and the lines a pick would take.
+- The tools place a layer in any EPSG system where the map draws it
+  (`layerCoordinates.ts`): longitude and latitude by the Mercator formula,
+  EPSG:3395, which a map draws in, as it is, and every other code through proj4.
+  Where the map's document sets another system (its workspace's
+  `coordinateFormat`, which goes to `registerEditMap` with the map), a layer in
+  that system stays as it is, and every other goes on to it from EPSG:3395. A
+  code proj4 does not know, such as a State Plane one, is asked of the server
+  once for the page (`GET /api/coordinate-systems/<code>`), and the tools wait at
+  most 15 seconds for the answer: the system's definition, and places all over the
+  area it is for as PROJ puts them in EPSG:3395. Where proj4 puts one of them more
+  than 10 cm away, or the server does not know the code, the layer's or the map's,
+  or gives no answer, the tools are off and the workbench says why. A shape drawn
+  is written in the layer's own system, which its edit names, and every corner a
+  tool does not move keeps the numbers the layer holds, since two lines meet only
+  at a point both hold. `layerCoordinates.cases.json` is the server's answer for
+  EPSG:3435: Jest places a layer by it, and pytest compares the route's with it.
 - Fed by several nodes, the code hands the step every circle (`by_input=True`),
   and the step names each unnamed layer after its circle, `input_<k>`, as the
   map does.
@@ -853,11 +869,19 @@ whose code is its only state: one call of `curio_edit_features`
   (`REFUSED_AREA_LINE`).
 - `edit_features` matches features by their id column, never by position, edits
   an Autark node's GeoJSON layers in place and a table as a table, and hands on
-  every other feature, property and layer as it came. A date or a time given to a
-  feature added to a table is read as its column holds it (`_time_cell`), so the
-  column keeps its type. An Autark compute node's
-  layers reach it as GeoDataFrames that keep `layerName` and `layerType` in
-  their `metadata`, in process and in the isolated child alike
+  every other feature, property and layer as it came. A date or a time an `add`, a
+  `set` or an `add_column` writes into a table is read as its column holds it
+  (`_time_cell`), so the column keeps its type; a text that reads as none is
+  written as it is, and a duration is cut to a whole count of its column's unit,
+  which the run prints. The row of an added feature gets a label of the kind the
+  table's rows have (`_with_added_labels`), since a geo table whose labels mix
+  kinds stops the node at its save: the feature's value for a level that has a
+  name, which the page shows as a column, or, without one, the next whole number,
+  or the feature's id as text among texts. A whole number another row has, as the
+  rest of a split line brings, gives way to the next, which the run prints.
+  Among dates, or in several levels, a row given no label has none. An Autark
+  compute node's layers reach it as GeoDataFrames that keep `layerName` and
+  `layerType` in their `metadata`, in process and in the isolated child alike
   ([`util/stored_inputs.py`](../utk_curio/sandbox/util/stored_inputs.py)): one
   layer is one such frame, which it edits and hands on as a table.
 - `utk_curio/sandbox/util/feature_edits_code.py` is the node's reader ported to
@@ -3893,6 +3917,7 @@ Every error no route answers in words of its own ends at `create_app`'s last han
 | `/file/<path>` | GET | Serve a file relative to `CURIO_LAUNCH_CWD` so browser-side nodes can fetch binary assets (PBF, GeoTIFF) by the same relative path Python nodes use. `vendor/duckdb-extensions/` and `docs/examples/data/` come from the folders Curio ships ([Where the shipped folders are](#where-the-shipped-folders-are)), and under isolation (`CURIO_ISOLATION=fork`), where a node runs in its account's own work folder, they are all it serves. Otherwise, unauthenticated, it answers 403 for a path that leaves the launch folder as written and 404 for a hidden name, before it reads any folder on the path, and then refuses by their real paths a hidden name where a link leads and Curio's own folders and files, whatever their names (`common/own_folders.py`): the instance folder, the `.curio` state folder (`CURIO_STATE_DIR`), the shared data directory with the `exec-scratch` and `exec-overlays` folders beside it, the monitor's folder (`--monitor-dir`), the LLM endpoint file (`--llm-endpoint-file`), the dataset hub, the Discovery Catalog's and the packages' folders, the folders of `--model-weights-dir` and `--bucket-mounts-dir`, and the SQLite database. It sends the file at the real path its checks found, and answers 404 for a path that ends with `/` |
 | `/starters` | GET | Per-template starter source bodies from every installed package |
 | `/api/analyzeNotebook` | POST | `{cells}`, a notebook's code cells: each cell's analysis and the Vega-Lite spec the sandbox made of each Altair chart cell, under the caller's sign-in ([Importing a notebook](#importing-a-notebook)) |
+| `/api/coordinate-systems/<code>` | GET | What the page places a layer in the EPSG system `code`, as `EPSG:3435`, on the map by, for the Map Editor's tools ([Editing features](#editing-features)): `definition`, the system in PROJJSON, and `places`, 7 by 7 over the area it is for, each its x and y in the system and where PROJ puts it on the map (EPSG:3395). It needs a sign-in; 400 for text that is no EPSG code, 404 for a code no layer of the map can be in |
 
 File ingestion is **not** here - it lives in the datasets blueprint as `POST /api/datasets/import`.
 
@@ -4430,7 +4455,7 @@ such a widget.
 | `src/utils/renderOutcome.ts` | The empty-render decision every browser renderer calls (see [Render Outcomes](#render-outcomes)) |
 | `src/contracts/` | The constants the frontend shares with the backend, one JSON file each, and `autkGrammar.ts`, the code over two of them (see [Shared Constants](#shared-constants)) |
 | `src/ConnectionValidator.ts` | Edge validation logic |
-| `src/api/` | API client wrappers (`projectsApi`, `connectionKeysApi`, `llmConfigsApi`, `monitorApi`); `authApi` lives at `src/utils/authApi.ts` and the packages client in `src/services/packages/` |
+| `src/api/` | API client wrappers (`projectsApi`, `connectionKeysApi`, `coordinateSystemsApi`, `llmConfigsApi`, `monitorApi`); `authApi` lives at `src/utils/authApi.ts` and the packages client in `src/services/packages/` |
 | `src/services/packages/` | The node-package service layer (memo dev/143): `packagesApi` (the request object) + `packagesBlobTransport` (sideload, archive download, factory build, `triggerBlobDownload`) + `packageBackendApi` (the only transports), `usePackageCatalog` (THE catalog hook the canvas drawers and the `/catalog/nodes` and `/catalog/models` pages render, scope and `packageKind` as options, with `probeInstallConflicts` the one pre-install probe), the pure logic the surfaces share (`packageListUtils`, `forkPackageLineage`, `packageDependencyNotice`, `packageRestartCopy`, `factoryDraft`), the model package helpers (`modelPackages`, `modelApplication`, `modelCode`) and every package type by concern under `types/` (`SortMode` included). Import from its barrel, `services/packages`; `tests/packages/servicesBarrel.test.ts` enforces that the layer renders nothing, that no node-catalog surface reaches transport, and that the layer never imports `registry/` at runtime: the registry consumes the layer, never the reverse |
 | `src/providers/packages/` | `NodeCatalogDrawerProvider` and `PackagePaletteContext`, plus the two hooks that compose the layer with the node-kind registry (`usePackageArchiveImport`, the one sideload pathway, and `useEnsureWorkflowDeps`). `index.tsx` composes from the barrel; other consumers name the module (the barrel carries a rendering provider beside registry-touching hooks) |
 | `src/components/packages/publishing/NodeCatalogDrawer.tsx` | The canvas drawer that installs node packages from the catalog: a rendering surface over `usePackageCatalog({ kind: "project" })`; `pages/catalog/useNodeCatalogBrowse.ts` is the page's adapter over the same hook. With `packageKind="model"` both are the Model Catalog's (`components/models/catalog/ModelCatalogDrawer.tsx`, `pages/models/ModelCatalogBrowse.tsx`) |

@@ -14,6 +14,7 @@
  * every layer of every example extract then loads, with no feature lost.
  */
 import type { FeatureCollection, Geometry } from 'geojson';
+import { detectCoordinateFormat } from './geoCrs';
 
 /** 1 cm, in meters (EPSG:3395, the workspace CRS). */
 export const GRID_METERS = 0.01;
@@ -33,9 +34,17 @@ function snapGeometry(geometry: Geometry | null, scale: number): Geometry | null
     return { ...geometry, coordinates: roundCoords((geometry as any).coordinates, scale) } as Geometry;
 }
 
-/** A copy of *fc* on the grid for *coordinateFormat*; the input is not changed. */
+/**
+ * A copy of *fc* on the grid for *coordinateFormat*; the input is not changed.
+ * Any code but EPSG:4326 and EPSG:3395 does not say whether it is in degrees,
+ * so the layer's numbers do. NAD83 (EPSG:4269), the system of the Census's
+ * shapefiles, is in degrees: the grid of meters moved its corners by up to half
+ * a kilometer.
+ */
 export function snapCollectionToGrid(fc: FeatureCollection, coordinateFormat: string): FeatureCollection {
-    const grid = /(^|:)4326$/.test(String(coordinateFormat)) ? GRID_DEGREES : GRID_METERS;
+    const known = /(^|:)(4326|3395)$/.test(String(coordinateFormat));
+    const format = known ? String(coordinateFormat) : detectCoordinateFormat({ features: fc.features });
+    const grid = /(^|:)4326$/.test(format) ? GRID_DEGREES : GRID_METERS;
     const scale = Math.round(1 / grid);
     return {
         ...fc,

@@ -9,6 +9,8 @@
  * layers, over the others, and a layer removed leaves them.
  */
 import type { Geometry } from "../../utils/editFeatures/editFeatures";
+import { DEGREES, MAP_METRES } from "../../utils/editFeatures/layerCoordinates";
+import { toMercator } from "../../utils/editFeatures/mapEditBus";
 import { showMapEditTools, type MapEditTools } from "../../utils/editFeatures/mapEditLayers";
 
 const LINES = "Map Editor: lines";
@@ -55,17 +57,17 @@ const layersOf = (map: ReturnType<typeof toolMap>) => map.layers.map((layer) => 
 test("a box dragged on loads its lines again only when one enters it or leaves it, and always lies over them", () => {
   const map = toolMap();
   const one = [CROSSWALK];
-  showMapEditTools(map, dragging(one, 5), false);
+  showMapEditTools(map, dragging(one, 5), MAP_METRES);
   expect(map.loads.splice(0)).toEqual([LINES, AREA, SHAPE]);
 
   // Dragged on over no other line: the box alone.
-  showMapEditTools(map, dragging(one, 8), false);
+  showMapEditTools(map, dragging(one, 8), MAP_METRES);
   expect(map.loads.splice(0)).toEqual([AREA, SHAPE]);
   expect(layersOf(map)).toEqual([LINES, AREA, SHAPE]);
 
   // A line enters it: the lines, each piece of it one, and the box over them again.
   const two = [CROSSWALK, SIDEWALK];
-  showMapEditTools(map, dragging(two, 13), false);
+  showMapEditTools(map, dragging(two, 13), MAP_METRES);
   expect(map.loads.splice(0)).toEqual([LINES, AREA, SHAPE]);
   expect(layersOf(map)).toEqual([LINES, AREA, SHAPE]);
   expect(map.layers[0].features.map((feature) => feature.geometry.coordinates)).toEqual([
@@ -73,12 +75,23 @@ test("a box dragged on loads its lines again only when one enters it or leaves i
   ]);
 
   // The canvas drawn again with nothing changed: nothing is loaded.
-  showMapEditTools(map, dragging(two, 13), false);
+  showMapEditTools(map, dragging(two, 13), MAP_METRES);
   expect(map.loads).toEqual([]);
 
   // Let go, the map keeps none of them.
-  showMapEditTools(map, null, false);
+  showMapEditTools(map, null, MAP_METRES);
   expect(map.layers).toEqual([]);
+});
+
+test("one list of lines is drawn again once their coordinates go to the map another way", () => {
+  const map = toolMap();
+  const lit = [CROSSWALK];
+  const linesDrawn = () => map.layers.filter((layer) => layer.layerInfo.id === LINES).flatMap((layer) => layer.features.map((feature) => feature.geometry.coordinates));
+  showMapEditTools(map, dragging(lit, 5), MAP_METRES);
+  expect(linesDrawn()).toEqual([[[1, 1], [2, 2]]]);
+  // The same list, whose numbers are degrees now.
+  showMapEditTools(map, dragging(lit, 5), DEGREES);
+  expect(linesDrawn()).toEqual([[toMercator([1, 1]), toMercator([2, 2])]]);
 });
 
 test("a tool layer the map could not load is loaded at the next draw, with those over it", () => {
@@ -91,11 +104,11 @@ test("a tool layer the map could not load is loaded at the next draw, with those
       throw new Error("device lost");
     });
     const lit = [CROSSWALK];
-    showMapEditTools(map, dragging(lit, 5), false);
+    showMapEditTools(map, dragging(lit, 5), MAP_METRES);
     expect(layersOf(map)).toEqual([LINES]);
     expect(warned).toHaveBeenCalledTimes(1);
 
-    showMapEditTools(map, dragging(lit, 5), false);
+    showMapEditTools(map, dragging(lit, 5), MAP_METRES);
     expect(layersOf(map)).toEqual([LINES, AREA, SHAPE]);
     expect(map.loads).toEqual([LINES, AREA, SHAPE]);
   } finally {

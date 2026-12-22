@@ -3,7 +3,7 @@
  * geometry its features have, the properties a new feature is asked for, the
  * values one made of part of another keeps, the id it takes, the forms'
  * values, and the features as the log leaves them, shapes included; and the
- * corners the edit map handles (`toRings`).
+ * corners the edit map handles (`toRings`), moves and adds.
  */
 import {
   carriedValues,
@@ -18,7 +18,7 @@ import {
 } from "../../utils/editFeatures/layerModel";
 import { applyEdits } from "../../utils/editFeatures/applyEdits";
 import { normalizeEdit, normalizeEditFeatures, type FeatureEdit } from "../../utils/editFeatures/editFeatures";
-import { toRings } from "../../utils/editFeatures/geometryRings";
+import { addedCorner, movedCorner, toRings } from "../../utils/editFeatures/geometryRings";
 
 const line = (coords: number[][]) => ({ type: "LineString", coordinates: coords });
 const roads = {
@@ -199,5 +199,16 @@ describe("the edit map's corners", () => {
     expect(m.rebuild(m.rings)).toEqual(multi);
     const point = toRings({ type: "Point", coordinates: [1, 2] });
     expect(point.rebuild([[[3, 4]]])).toEqual({ type: "Point", coordinates: [3, 4] });
+  });
+
+  test("one moved keeps all it holds after x and y, and one added has what both its neighbors hold there, halfway between theirs", () => {
+    const corner = (...values: number[]) => values as [number, number];
+    expect(movedCorner(corner(1, 2), [3, 4])).toEqual([3, 4]);
+    expect(movedCorner(corner(1, 2, 30, 7), [3, 4])).toEqual([3, 4, 30, 7]);
+    expect(addedCorner(corner(0, 0), corner(4, 2))).toEqual([2, 1]);
+    expect(addedCorner(corner(0, 0, 10), corner(4, 2, 40))).toEqual([2, 1, 25]);
+    expect(addedCorner(corner(0, 0, 10), corner(4, 2, 40), [5, 6])).toEqual([5, 6, 25]);
+    expect(addedCorner(corner(0, 0, 10), corner(4, 2))).toEqual([2, 1]);
+    expect(addedCorner(corner(0, 0), corner(4, 2, 40))).toEqual([2, 1]);
   });
 });

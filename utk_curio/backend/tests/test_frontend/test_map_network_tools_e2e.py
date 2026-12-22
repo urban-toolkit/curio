@@ -21,13 +21,17 @@ interaction edge links the two.
 4. Remove's In a box: a drag with Shift held draws a box, the lines with a
    corner in it lit while it is dragged, and letting go picks them, the one
    partly outside it whole, for one removal.
+5. The same network held in metres, in a UTM zone: a line added where the map
+   draws a corner and a place between the lines is handed on there, and At a
+   point picks the lines that meet where the map draws their corner.
 
 Done, on the map, ends each way of picking and Split. Which lines the map
 lights before a pick is read off its own pixels: its drawing tools light them,
 not the lines' layer.
 
 Interaction frames take both nodes before and after each tool's gesture: the
-map with what the tool shows, then with what it did. They run an Autark map,
+map with what the tool shows, then with what it did. The network in UTM takes
+none: the map draws it as it draws the one in degrees. They run an Autark map,
 which needs WebGPU: without an adapter they fail.
 
 Run::
@@ -55,8 +59,10 @@ from .test_map_edits_e2e import (
     _assert_framed,
     _assert_linked,
     _assert_same_shape,
+    _back_to_layers,
     _commit,
     _done,
+    _drawn,
     _edits_of,
     _enter,
     _frame,
@@ -167,14 +173,23 @@ LOAD_CODE = (
     "    crs=4326,\n"
     ")\n"
 )
+#: The same lines in metres, in NAD83 / UTM zone 16N, a system the page asks
+#: the server about before the node's tools work on the layer.
+UTM_LOAD_CODE = LOAD_CODE.rstrip() + ".to_crs(26916)\n"
+#: How many steps of the grid the lines span, east and north of its origin.
+SPAN = tuple(max(corner[axis] for *_line, corners in NETWORK for corner in corners) for axis in (0, 1))
+#: How wide the map draws a line, in metres on the ground: a point drawn this
+#: near a place is on it, as the map shows it.
+LINE_WIDTH = 9.0
 #: The map's document: the lines, picked by segment_id.
 MAP_SPEC = json.dumps(
     {"map": {"layerRefs": [{"dataRef": "input_0", "isPick": True, "selectFields": [KEY]}]}}, indent=2,
 )
 
 
-def _spec() -> dict:
-    """The loader feeding the Map Editor node, which feeds the map, the two linked."""
+def _spec(load_code: str = LOAD_CODE) -> dict:
+    """The loader, running *load_code*, feeding the Map Editor node, which
+    feeds the map, the two linked."""
     def node(node_id, node_type, x, content, title):
         return {
             "id": node_id, "type": node_type, "x": x, "y": 0, "content": content, "title": title,
@@ -191,7 +206,7 @@ def _spec() -> dict:
             "timestamp": 1789193389280,
             "provenance_id": NAME,
             "nodes": [
-                node(LOAD, "curio.builtin/data-loading", 0, LOAD_CODE, "Sidewalks"),
+                node(LOAD, "curio.builtin/data-loading", 0, load_code, "Sidewalks"),
                 node(EDIT, EDIT_TYPE, 700, NO_EDITS, "Map Editor"),
                 node(MAP, MAP_TYPE, 1400, MAP_SPEC, MAP_TITLE),
             ],
@@ -204,11 +219,11 @@ def _spec() -> dict:
     }
 
 
-def _enter_network(page, app_frontend, current_server, username: str) -> None:
-    """Sign in, open the network as one's own dataflow and run it: the Map
-    Editor node lists the lines, by their segment_id, and edits on the map it
-    is linked to."""
-    _enter(page, app_frontend, current_server, _spec(), username, name=NAME)
+def _enter_network(page, app_frontend, current_server, username: str, load_code: str = LOAD_CODE) -> None:
+    """Sign in, open the network, which *load_code* loads, as one's own
+    dataflow and run it: the Map Editor node lists the lines, by their
+    segment_id, and edits on the map it is linked to."""
+    _enter(page, app_frontend, current_server, _spec(load_code), username, name=NAME)
     run_all_and_wait(page, timeout_ms=RUN_MS)
     for node_id, node_type in ((LOAD, ""), (EDIT, EDIT_TYPE), (MAP, MAP_TYPE)):
         _done(page, node_id, node_type)
@@ -246,6 +261,28 @@ def _shown_at(page, xy, what: str, by: tuple[float, float] = (0, 0)) -> tuple[fl
     point = page.evaluate(_SCREEN_AT_JS, {"id": MAP, "xy": list(xy), "by": list(by)})
     assert point, f"the map places no {what}: no Map Editor action is open on it"
     x, y = assert_in_view(page, point["x"], point["y"], what)
+    assert page.evaluate(_SHOWN_JS, [_map(MAP), x, y]), f"something lies over {what} on the map"
+    return x, y
+
+
+def _drawn_at(page, gx: float, gy: float, what: str) -> tuple[float, float]:
+    """Where the map draws the point *gx* steps east and *gy* steps north of
+    the grid's origin, in the page: in view, and on the map with nothing over
+    it. It is read off the map's own pixels, whose drawing spans the grid,
+    and not asked of the node's tools, which have to work there."""
+    drawn = _drawn(_map_pixels(page, MAP))
+    rows, columns = (drawn.any(axis=axis).nonzero()[0] for axis in (1, 0))
+    assert len(rows) and len(columns), "the map draws none of the lines"
+    (left, right), (top, bottom) = ((float(shown[0]), float(shown[-1] + 1)) for shown in (columns, rows))
+    height, width = drawn.shape
+    box = page.locator(_map(MAP)).bounding_box()
+    assert box, "the map has no layout box"
+    x, y = assert_in_view(
+        page,
+        box["x"] + (left + gx / SPAN[0] * (right - left)) / width * box["width"],
+        box["y"] + (bottom - gy / SPAN[1] * (bottom - top)) / height * box["height"],
+        what,
+    )
     assert page.evaluate(_SHOWN_JS, [_map(MAP), x, y]), f"something lies over {what} on the map"
     return x, y
 
@@ -305,9 +342,10 @@ def _same_point(got, expected, what: str) -> None:
     )
 
 
-def _handed_lines(page) -> dict:
-    """The lines the Map Editor node's last run handed on, by segment_id."""
-    stored = load_artifact_as_dict(page.evaluate(_OUTPUT_ARTIFACT_JS, EDIT))
+def _handed_lines(page, node_id: str = EDIT) -> dict:
+    """The lines *node_id*'s last run handed on, the Map Editor node's when it
+    is left out, by segment_id."""
+    stored = load_artifact_as_dict(page.evaluate(_OUTPUT_ARTIFACT_JS, node_id))
     data = stored.get("data") if stored.get("dataType") == "geodataframe" else _handed_layers(stored).get(LAYER)
     if isinstance(data, str):
         data = json.loads(data)
@@ -569,3 +607,73 @@ def test_remove_in_a_box_picks_every_line_with_a_corner_in_a_box_dragged_with_sh
     expect(edit.get_by_test_id("interaction-counts")).to_have_text(f"{len(IN_THE_BOX)} removed, 0 changed")
     _wait_for_redraw(page, MAP, f"Remove {len(IN_THE_BOX)} lines")
     _done_picks_by_a_click(edit, overlay)
+
+
+def test_on_a_network_in_utm_a_line_is_added_and_lines_are_picked_where_the_map_draws_them(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """The same network in metres, in NAD83 / UTM zone 16N. Each click goes
+    where the map draws a place, as a person's does. A line added from line
+    101's middle corner to a place between the lines starts on that corner, at
+    the numbers line 101 holds there, and ends at the place clicked. Remove's
+    At a point picks the three lines that meet at the corner clicked. Commit
+    edits hands the added line on and drops the three, and every other line
+    keeps the numbers it came with."""
+    _enter_network(page, app_frontend, current_server, "map_network_utm_e2e", UTM_LOAD_CODE)
+    held = {segment: line["geometry"]["coordinates"] for segment, line in _handed_lines(page, LOAD).items()}
+    corner = held[101][1]
+    # The place is halfway between line 101's west end and the corner where
+    # lines 102, 103 and 104 meet: on the grid, and to 2 mm in UTM.
+    place = [(a + b) / 2 for a, b in zip(held[101][0], held[102][1])]
+    edit = node_locator(page, EDIT)
+    overlay = _overlay(page, MAP)
+
+    _open(page, EDIT, "add")
+    # The tools wait until the server has said how UTM goes onto the map.
+    expect(overlay).to_have_attribute("data-edit-mode", "draw", timeout=30000)
+    frame_nodes(page, [EDIT, MAP])
+    dismiss_toasts(page)
+    wait_for_node_still(page, MAP)
+    first = _drawn_at(page, 6, 2, "line 101's middle corner")
+    last = _drawn_at(page, 3, 4, "a place between the lines")
+    page.mouse.click(*first)
+    page.mouse.click(*last)
+    page.keyboard.press("Enter")
+    form = edit.get_by_test_id("interaction-property-form")
+    form.wait_for(state="visible", timeout=10000)
+    form.get_by_test_id("interaction-field-f_type").locator('input[type="radio"][value="footway"]').check()
+    form.get_by_test_id("interaction-field-length_m").fill("153")
+    keep_drawing(page, _map(MAP))
+    form.get_by_test_id("interaction-form-submit").click()
+    code, _keywords = _wait_for_count_of_edits(page, EDIT, 1, "the footway's add")
+    (added,) = _edits_of(code)[0]
+    assert (added["op"], added.get("id"), added["geometry"]["type"]) == ("add", NEXT_ID, "LineString"), added
+    start, end = added["geometry"]["coordinates"]
+    assert start == corner, f"the line clicked on line 101's middle corner starts at {start}, not on it, at {corner}"
+    assert math.dist(end, place) < LINE_WIDTH, f"the line clicked at {place} ends at {end}"
+    expect(edit.locator('[data-edit-op="add"]')).to_contain_text(f"Add a line ({NEXT_ID})")
+    _wait_for_redraw(page, MAP, "the footway's add")
+
+    meeting = [102, 103, 104]
+    _back_to_layers(page, EDIT)
+    _open(page, EDIT, "remove")
+    edit.get_by_test_id("interaction-remove-at-a-point").click()
+    expect(overlay).to_have_attribute("data-edit-mode", "corner")
+    frame_nodes(page, [EDIT, MAP])
+    dismiss_toasts(page)
+    wait_for_node_still(page, MAP)
+    page.mouse.click(*_drawn_at(page, 6, 6, "the corner where three lines meet"))
+    expect(edit).to_contain_text("3 lines picked.")
+    _wait_for_selection(page, MAP, EDIT, set(meeting), "a click at the corner where three lines meet", key=KEY)
+    keep_drawing(page, _map(MAP))
+    edit.get_by_test_id("interaction-remove-picked").click()
+    _wait_for_edits(page, EDIT, [added, {"op": "remove", "ids": meeting}], "Remove 3 lines")
+    expect(edit.locator('[data-edit-op="remove"]')).to_contain_text("Remove segment_id 102, 103, 104")
+    expect(edit.get_by_test_id("interaction-counts")).to_have_text("3 removed, 0 changed, 1 added")
+    _wait_for_redraw(page, MAP, "Remove 3 lines")
+    _done_picks_by_a_click(edit, overlay)
+
+    _commit(page, EDIT, [EDIT], [MAP], below=1)
+    handed = {segment: line["geometry"]["coordinates"] for segment, line in _handed_lines(page).items()}
+    kept = {segment: corners for segment, corners in held.items() if segment not in meeting}
+    assert handed == {**kept, NEXT_ID: [start, end]}, f"Commit edits handed on the lines {handed}"

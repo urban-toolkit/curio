@@ -1,0 +1,196 @@
+{
+  "description": "What the server answers for EPSG:3435 (GET /api/coordinate-systems/EPSG:3435), Chicago's State Plane system in feet, which proj4 does not know: its definition, and places all over the area it is for, each its x and y there and where PROJ puts it on the map (EPSG:3395). Jest's tools place a layer by this answer (layerCoordinates.ts), and pytest compares the route's with it.",
+  "EPSG:3435": {
+    "definition": {
+      "$schema": "https://proj.org/schemas/v0.7/projjson.schema.json",
+      "type": "ProjectedCRS",
+      "name": "NAD83 / Illinois East (ftUS)",
+      "base_crs": {
+        "name": "NAD83",
+        "datum": {
+          "type": "GeodeticReferenceFrame",
+          "name": "North American Datum 1983",
+          "ellipsoid": {
+            "name": "GRS 1980",
+            "semi_major_axis": 6378137,
+            "inverse_flattening": 298.257222101
+          }
+        },
+        "coordinate_system": {
+          "subtype": "ellipsoidal",
+          "axis": [
+            {
+              "name": "Geodetic latitude",
+              "abbreviation": "Lat",
+              "direction": "north",
+              "unit": "degree"
+            },
+            {
+              "name": "Geodetic longitude",
+              "abbreviation": "Lon",
+              "direction": "east",
+              "unit": "degree"
+            }
+          ]
+        },
+        "id": {
+          "authority": "EPSG",
+          "code": 4269
+        }
+      },
+      "conversion": {
+        "name": "SPCS83 Illinois East zone (US survey foot)",
+        "method": {
+          "name": "Transverse Mercator",
+          "id": {
+            "authority": "EPSG",
+            "code": 9807
+          }
+        },
+        "parameters": [
+          {
+            "name": "Latitude of natural origin",
+            "value": 36.6666666666667,
+            "unit": "degree",
+            "id": {
+              "authority": "EPSG",
+              "code": 8801
+            }
+          },
+          {
+            "name": "Longitude of natural origin",
+            "value": -88.3333333333333,
+            "unit": "degree",
+            "id": {
+              "authority": "EPSG",
+              "code": 8802
+            }
+          },
+          {
+            "name": "Scale factor at natural origin",
+            "value": 0.999975,
+            "unit": "unity",
+            "id": {
+              "authority": "EPSG",
+              "code": 8805
+            }
+          },
+          {
+            "name": "False easting",
+            "value": 984250,
+            "unit": {
+              "type": "LinearUnit",
+              "name": "US survey foot",
+              "conversion_factor": 0.304800609601219
+            },
+            "id": {
+              "authority": "EPSG",
+              "code": 8806
+            }
+          },
+          {
+            "name": "False northing",
+            "value": 0,
+            "unit": {
+              "type": "LinearUnit",
+              "name": "US survey foot",
+              "conversion_factor": 0.304800609601219
+            },
+            "id": {
+              "authority": "EPSG",
+              "code": 8807
+            }
+          }
+        ]
+      },
+      "coordinate_system": {
+        "subtype": "Cartesian",
+        "axis": [
+          {
+            "name": "Easting",
+            "abbreviation": "X",
+            "direction": "east",
+            "unit": {
+              "type": "LinearUnit",
+              "name": "US survey foot",
+              "conversion_factor": 0.304800609601219
+            }
+          },
+          {
+            "name": "Northing",
+            "abbreviation": "Y",
+            "direction": "north",
+            "unit": {
+              "type": "LinearUnit",
+              "name": "US survey foot",
+              "conversion_factor": 0.304800609601219
+            }
+          }
+        ]
+      },
+      "scope": "Engineering survey, topographic mapping.",
+      "area": "United States (USA) - Illinois - counties of Boone; Champaign; Clark; Clay; Coles; Cook; Crawford; Cumberland; De Kalb; De Witt; Douglas; Du Page; Edgar; Edwards; Effingham; Fayette; Ford; Franklin; Gallatin; Grundy; Hamilton; Hardin; Iroquois; Jasper; Jefferson; Johnson; Kane; Kankakee; Kendall; La Salle; Lake; Lawrence; Livingston; Macon; Marion; Massac; McHenry; McLean; Moultrie; Piatt; Pope; Richland; Saline; Shelby; Vermilion; Wabash; Wayne; White; Will; Williamson.",
+      "bbox": {
+        "south_latitude": 37.06,
+        "west_longitude": -89.27,
+        "north_latitude": 42.5,
+        "east_longitude": -87.02
+      },
+      "id": {
+        "authority": "EPSG",
+        "code": 3435
+      }
+    },
+    "places": [
+      [758988.6382, 285614.043, -9919600.3107, 4475833.9369],
+      [852301.0381, 285004.7631, -9883819.0458, 4475833.9369],
+      [945612.3449, 284713.811, -9848037.7809, 4475833.9369],
+      [1038923.3317, 284741.1611, -9812256.516, 4475833.9369],
+      [1132234.7714, 285086.8158, -9776475.2511, 4475833.9369],
+      [1225547.4369, 285750.8055, -9740693.9862, 4475833.9369],
+      [1318862.1008, 286733.189, -9704912.7213, 4475833.9369],
+      [761339.757, 568610.6894, -9919600.3107, 4584918.6628],
+      [853678.1588, 567997.1477, -9883819.0458, 4584918.6628],
+      [946015.5875, 567704.1601, -9848037.7809, 4584918.6628],
+      [1038352.7312, 567731.7015, -9812256.516, 4584918.6628],
+      [1130690.2782, 568079.7744, -9776475.2511, 4584918.6628],
+      [1223028.9165, 568748.4085, -9740693.9862, 4584918.6628],
+      [1315369.3339, 569737.6613, -9704912.7213, 4584918.6628],
+      [763732.0271, 851644.2168, -9919600.3107, 4695184.8821],
+      [855079.3854, 851026.8641, -9883819.0458, 4695184.8821],
+      [946425.889, 850732.0563, -9848037.7809, 4695184.8821],
+      [1037772.1422, 850759.7689, -9812256.516, 4695184.8821],
+      [1129118.7497, 851110.0041, -9776475.2511, 4695184.8821],
+      [1220466.3156, 851782.7912, -9740693.9862, 4695184.8821],
+      [1311815.4441, 852778.186, -9704912.7213, 4695184.8821],
+      [766165.0211, 1134714.8608, -9919600.3107, 4806679.0512],
+      [856504.4675, 1134094.151, -9883819.0458, 4806679.0512],
+      [946843.176, 1133797.7398, -9848037.7809, 4806679.0512],
+      [1037181.6685, 1133825.6031, -9812256.516, 4806679.0512],
+      [1127520.4667, 1134177.7432, -9776475.2511, 4806679.0512],
+      [1217860.0923, 1134854.1886, -9740693.9862, 4806679.0512],
+      [1308201.0669, 1135854.9938, -9704912.7213, 4806679.0512],
+      [768638.3037, 1417822.8301, -9919600.3107, 4919449.6375],
+      [857953.1502, 1417199.2196, -9883819.0458, 4919449.6375],
+      [947267.3741, 1416901.4227, -9848037.7809, 4919449.6375],
+      [1036581.4155, 1416929.4163, -9812256.516, 4919449.6375],
+      [1125895.715, 1417283.2025, -9776475.2511, 4919449.6375],
+      [1215210.7129, 1417962.8088, -9740693.9862, 4919449.6375],
+      [1304526.8492, 1418968.2886, -9704912.7213, 4919449.6375],
+      [771151.4319, 1700968.3058, -9919600.3107, 5033547.2514],
+      [859425.1743, 1700342.2531, -9883819.0458, 5033547.2514],
+      [947698.4072, 1700043.2897, -9848037.7809, 5033547.2514],
+      [1035971.4907, 1700071.3929, -9812256.516, 5033547.2514],
+      [1124244.7855, 1700426.565, -9776475.2511, 5033547.2514],
+      [1212518.6517, 1701108.8326, -9740693.9862, 5033547.2514],
+      [1300793.4494, 1702118.2475, -9704912.7213, 5033547.2514],
+      [773703.9553, 1984151.4419, -9919600.3107, 5149024.7886],
+      [860920.2759, 1983523.4074, -9883819.0458, 5149024.7886],
+      [948136.1981, 1983223.4972, -9848037.7809, 5149024.7886],
+      [1035352.0035, 1983251.6894, -9812256.516, 5149024.7886],
+      [1122567.9741, 1983607.9862, -9776475.2511, 5149024.7886],
+      [1209784.3916, 1984292.4134, -9740693.9862, 5149024.7886],
+      [1297001.5373, 1985305.0211, -9704912.7213, 5149024.7886]
+    ]
+  }
+}
