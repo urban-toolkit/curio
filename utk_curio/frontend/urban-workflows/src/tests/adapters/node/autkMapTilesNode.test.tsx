@@ -83,8 +83,8 @@ const DREW = { code: "success", content: "" };
 const NOT_READABLE = {
     state: "refused", status: 403, code: "collection-not-readable", message: "you may not read the files of this collection",
 };
-const PRIVATE = "The imagery of input_0 is in files that only this dataflow's owner and the editors they invited can read. "
-    + "A dashboard card that draws it shows it to everyone who opens the dashboard.";
+const PRIVATE = "The imagery of input_0 comes from a dataset you cannot read in this dataflow. "
+    + "Once the owner pins this map to the dashboard, everyone who opens the dataflow or the dashboard sees it.";
 const HOURS_8 = 8 * 3_600_000;
 
 const handedOn = jest.fn();

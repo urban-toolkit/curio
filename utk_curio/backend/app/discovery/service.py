@@ -410,8 +410,8 @@ class DiscoveryService:
             ]
         portals = [m for m in manifests if not m.is_storage and not m.is_service]
         query = _query(q, fmt, limit, None)
-        # Of these sources' rows: those that say the search's words themselves,
-        # and those that only their source's words find.
+        # Of the rows storage and service sources declare: those that say the
+        # search's words themselves, and those only their source's words find.
         own_pages, source_pages = [], []
         storage_legs = []
         # Each storage row's files, by source and row, for what an add of it would refuse.

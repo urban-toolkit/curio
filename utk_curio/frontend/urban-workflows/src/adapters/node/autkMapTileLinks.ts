@@ -148,8 +148,8 @@ export async function tilesLink(
 /** Why the image of the input *name* is not drawn, as the person reads it. */
 export function tilesRefusal(name: string, { status, code, message }: TilesRefused): string {
     if (code === NOT_READABLE) {
-        return `The imagery of ${name} is in files that only this dataflow's owner and the editors they invited can read. `
-            + 'A dashboard card that draws it shows it to everyone who opens the dashboard.';
+        return `The imagery of ${name} comes from a dataset you cannot read in this dataflow. `
+            + 'Once the owner pins this map to the dashboard, everyone who opens the dataflow or the dashboard sees it.';
     }
     const unsaid = status === 401
         ? 'you are signed out; sign in, then run this node again'

@@ -248,10 +248,10 @@ describe("why an image is not drawn", () => {
         expect(why(502)).toBe("input_0 cannot be drawn: the server failed to open it (HTTP 502); try again in a moment.");
     });
 
-    test("says whose files a reader may not see, and what shows them", () => {
+    test("says that a reader may not have it here, and what shows it to them", () => {
         expect(why(403, "collection-not-readable", "its files are private")).toBe(
-            "The imagery of input_0 is in files that only this dataflow's owner and the editors they invited can read. "
-            + "A dashboard card that draws it shows it to everyone who opens the dashboard.",
+            "The imagery of input_0 comes from a dataset you cannot read in this dataflow. "
+            + "Once the owner pins this map to the dashboard, everyone who opens the dataflow or the dashboard sees it.",
         );
     });
 });

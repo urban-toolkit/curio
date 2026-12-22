@@ -61,7 +61,7 @@ const fromService = (urlTemplate = BY_EDGES) => ({
     urlTemplate, fromService: true, minZoom: 14, maxZoom: 21, attribution: "A county, 2025",
 });
 
-const basemap =(input: string, over: object = {}) => ({ source: { urlTemplate: input, attribution: "" }, ...over });
+const basemap = (input: string, over: object = {}) => ({ source: { urlTemplate: input, attribution: "" }, ...over });
 const STREETS = { source: { urlTemplate: "https://tile.example.org/{z}/{x}/{y}.png", attribution: "Streets" } };
 const WALKS = { layerRefs: [{ dataRef: "walks" }] };
 
