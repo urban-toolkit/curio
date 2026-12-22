@@ -244,10 +244,11 @@ export const useVega = ({
    * never rebuilt for it. Also re-applied after new rows arrive, so a selection
    * that is still active survives an upstream run. It picks out rows of the
    * first input, which a spec reading `inputs` draws there too, under
-   * `__input__` 0; the other inputs' rows there keep their flags. When the
-   * edge goes, or the chart at its other end, the flow hands an empty list,
-   * and the rows go back to the flags the chart's input carries. A view still
-   * at its first draw takes it when that ends (compileGrammar).
+   * `__input__` 0; the other inputs' rows there keep their flags. A map's pick
+   * by row on the table of another input picks out none. When the edge goes,
+   * or the chart at its other end, the flow hands an empty list, and the rows
+   * go back to the flags the chart's input carries. A view still at its first
+   * draw takes it when that ends (compileGrammar).
    */
   const applyDirectSelection = (view: any) => {
     const incoming = incomingSelectionRef.current;
