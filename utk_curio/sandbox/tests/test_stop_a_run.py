@@ -230,6 +230,12 @@ def _outputs_stored():
     return get_connection().execute("SELECT count(*) FROM artifacts").fetchone()[0]
 
 
+def _scratch():
+    """The scratch directories there are now: each isolated run's, and each
+    read's that a child of its own makes."""
+    return [name for name in os.listdir(_scratch_folders()) if name.startswith("exec-")]
+
+
 # ---------------------------------------------------------------------------
 # A run that waits for its place
 # ---------------------------------------------------------------------------
@@ -324,6 +330,35 @@ def test_a_run_whose_stop_came_ahead_of_its_request_never_runs(sandbox_log, queu
         another = {**body, "nodeType": "ANOTHER", "stop_key": secrets.token_hex(16)}
         queue.check(runs.start(queue.route, another).answer())
         assert ran.exists(), "the run under another key's code says nothing, so this test proves nothing"
+
+
+@pytest.mark.parametrize("ends", ["returns", "raises"])
+def test_the_log_says_a_run_was_stopped_when_its_reply_did(sandbox_log, key, ends):
+    """A run is stopped before it has its place, and its reply says so at
+    once. The run then ends by itself, never having taken a place, as one
+    whose input cannot be read does. The log's line on it says ``stopped``."""
+    from utk_curio.sandbox import run_place
+
+    began, let_go = threading.Event(), threading.Event()
+
+    def run():
+        began.set()
+        let_go.wait(WAIT)
+        if ends == "raises":
+            raise OSError("the input cannot be read")
+        return {}
+
+    reply = run_place.reply_when_run(
+        run, lambda result: json.dumps(result).encode("utf-8"), route="/exec", node_type="STOPPED", key=key,
+    )
+    try:
+        assert began.wait(WAIT), "the run never began"
+        assert run_place.stop(key) == 1
+        assert json.loads(b"".join(reply)) == STOPPED
+    finally:
+        let_go.set()
+    _until(lambda: _logged(sandbox_log, "/exec", "stopped", "STOPPED"),
+           lambda: f"the log does not say the run was stopped: {sandbox_log.getvalue()}")
 
 
 class _Gate:
@@ -678,9 +713,6 @@ def test_a_stopped_isolated_run_leaves_nothing_and_gives_its_slot_to_the_next(
     error. The next run takes the slot."""
     from utk_curio.sandbox import metrics
 
-    def scratch():
-        return [name for name in os.listdir(_scratch_folders()) if name.startswith("exec-")]
-
     config = _isolation_on(monkeypatch, isolated_in_places)
     metrics.reset()
     try:
@@ -688,7 +720,7 @@ def test_a_stopped_isolated_run_leaves_nothing_and_gives_its_slot_to_the_next(
             stored = _outputs_stored()
             run = runs.python("stopped", key)
             pids = run.pids()
-            assert len(scratch()) == 1, scratch()
+            assert len(_scratch()) == 1, _scratch()
 
             assert _stop_runs(key) == 1
             answer = run.answer()
@@ -697,7 +729,7 @@ def test_a_stopped_isolated_run_leaves_nothing_and_gives_its_slot_to_the_next(
             assert answer == STOPPED
             assert not still, f"the run was answered while these ran: {still}"
             assert free, "the stopped run was answered and kept its slot"
-            assert scratch() == [], "the stopped run left its scratch directory"
+            assert _scratch() == [], "the stopped run left its scratch directory"
             assert _outputs_stored() == stored, "the stopped run stored an output"
             assert (metrics.snapshot()["childDeaths"], metrics.errors()) == ({}, [])
             _runs_and_returns(runs)
@@ -763,8 +795,8 @@ def test_a_run_stopped_while_a_child_reads_its_input_is_answered_at_once_and_end
 ):
     """A run whose input is read in a child of its own is stopped during that
     read, before it has its place: its reply ends at once, the child that
-    reads is killed, and its node never runs. The same run under no key then
-    runs, so its input was one a node can have."""
+    reads is killed, its scratch directory goes, and its node never runs. The
+    same run under no key then runs, so its input was one a node can have."""
     from utk_curio.sandbox.util import db
 
     ran = tmp_path / "ran"
@@ -775,11 +807,13 @@ def test_a_run_stopped_while_a_child_reads_its_input_is_answered_at_once_and_end
     with _runs(tmp_path) as runs:
         run = runs.start(route, {**body, "stop_key": key})
         [reader] = _until(lambda: waiting.is_dir() and os.listdir(waiting), lambda: "no child read the run's input")
+        assert _scratch(), "the read has no scratch directory, so this test says nothing of one"
         assert _stop_runs(key) == 1
         assert run.answer() == STOPPED
         still = _still_running({"the child that reads the input": int(reader)}, within=10)
         assert not still, f"the run was stopped and this still runs: {still}"
         _until(lambda: db._in_use == 0, lambda: "the stopped run never left")
+        assert _scratch() == [], "the stopped run left a scratch directory"
         assert read_children.reads() == [read]
         assert not ran.exists(), "the stopped run ran its code"
 

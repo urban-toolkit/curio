@@ -384,9 +384,13 @@ def test_a_run_that_is_not_stopped_is_recorded_as_ever(node, monkeypatch, langua
 
 @pytest.mark.parametrize("when", ["before its turn", "as its data resolved", "as its download failed"])
 def test_a_run_stopped_before_its_request_goes_is_never_sent(node, monkeypatch, when):
-    """And a file it could not download by then is no failure of the node."""
+    """And a file it could not download by then is no failure of the node. What
+    the run had of its own by then is forgotten."""
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
+    session = kept_sessions.new_session_id()
+    monkeypatch.setattr(kept_sessions, "new_session_id", lambda: session)
     told = _Told(monkeypatch)
     stop = run_stop.RunStop()
     resolved = []
@@ -407,6 +411,11 @@ def test_a_run_stopped_before_its_request_goes_is_never_sent(node, monkeypatch, 
     assert resolved == ([] if when == "before its turn" else [node.dataflow_id])
     assert node.sent == [] and told.calls == []
     assert node.held() == NOTHING
+    assert node.forgotten == {
+        "before its turn": [],
+        "as its data resolved": [session, media_dirs.kept_media_name(session)],
+        "as its download failed": [session],
+    }[when]
 
 
 @pytest.mark.parametrize("language", LANGUAGES)

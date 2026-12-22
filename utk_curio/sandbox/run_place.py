@@ -271,6 +271,9 @@ def reply_when_run(run, serialize, *, route, node_type, key=None):
                       file=sys.__stderr__, flush=True)
                 body = serialize(_failed(exc))
             finished = time.perf_counter()
+            if this.body is not None:
+                # Stopped before it had its place, and answered so then.
+                how = "stopped"
             waited = (this.placed_at or finished) - started
             print(f"[sandbox {route}] {how}  total={finished - started:.3f}s"
                   f"  waited={waited:.3f}s  node={node_type}", file=sys.__stderr__, flush=True)
