@@ -2136,7 +2136,10 @@ Categories take `categoricalColorMapInterpolator`'s scheme,
 given. `tickFormats` holds the d3-format specifiers of the x and y tick
 labels, `axisLabels` the axes' titles in the order of `axis`, and `selection`
 the rows drawn selected, by their positions among the rows the plot draws,
-from 0; the map layers the plot links to light the same rows.
+from 0; the map layers the plot links to light the same rows. A `density` plot
+of groups, whose `axis` names the groups first, takes the titles of its values
+and of its density, such as `["Riders", "Density"]`: without them, the groups'
+column names the axis of the values.
 
 ```json
 {
