@@ -52,8 +52,9 @@ STORAGE_PROVIDER_TYPES = ("folder", "s3", "huggingface")
 
 #: Services: told where and what, they answer with one download. Nothing to
 #: browse, so their ``resources`` are declared, like storage's, with no path.
-#: A ``request`` source's resource describes the request it sends
-#: (``domain/request_form.py``), so a service of that kind needs no code.
+#: A ``request`` source's resource is a photo its service gives as map tiles:
+#: it describes the request that asks for one (``domain/request_form.py``), so
+#: a service of that kind needs no code.
 SERVICE_PROVIDER_TYPES = ("autark-osm", "mapillary", "google-streetview", "overture", "request")
 
 #: Models: searched like a portal, added to the Model Catalog rather than the
@@ -70,8 +71,8 @@ PROVIDER_TYPES = (
 #: The parameter ids each provider reads, by provider type. A manifest may
 #: declare only these, so a declared question can never be silently ignored.
 #: ``providers/__init__.py`` asserts each module's ``PARAMETER_IDS`` agrees.
-#: A ``request`` source reads the parameters its requests' placeholders
-#: name, whatever their ids (``request_form.check_parameters``).
+#: A type left out reads none, a ``request`` source's among them: its photo is
+#: added whole, with nothing asked.
 PROVIDER_PARAMETER_IDS: dict[str, tuple[str, ...]] = {
     "socrata": ("area",),
     "wfs": ("area",),
@@ -94,7 +95,6 @@ PROVIDER_AREA_FORMS: dict[str, tuple[str, ...]] = {
     "mapillary": ("box",),
     "google-streetview": ("box",),
     "overture": ("box",),
-    "request": ("box",),
     "direct": ("box",),
     "s3": ("box",),
     "huggingface": ("box",),
@@ -328,7 +328,7 @@ class ResourceSpec:
 
     A service resource has no ``path`` or ``template``: it names what to ask
     the service for, in ``options``, or, a ``request`` source's, the request
-    it sends, in ``request``.
+    that asks for one of its tiles, in ``request``.
     """
 
     id: str
@@ -359,7 +359,8 @@ class ResourceSpec:
     #: What a person answers before adding this resource. Replaces the
     #: source's entry with the same id; see ``domain/parameters.py``.
     parameters: tuple[P.ParameterSpec, ...] = ()
-    #: A ``request`` source's resource: the request it sends.
+    #: A ``request`` source's resource, a photo of map tiles: the request that
+    #: asks its service for one of them.
     request: request_form.RequestSpec | None = None
 
     @property
@@ -388,6 +389,28 @@ class ResourceSpec:
 
 
 @dataclass(frozen=True)
+class TileLimits:
+    """How many tiles Curio asks a ``request`` source's service for. A manifest
+    that names no limit has these numbers, and one may only lower them."""
+
+    #: Requests to the service's host at one time, over the whole Curio.
+    at_once: int = 4
+    #: Requests to the host in any 60 seconds, over the whole Curio.
+    per_minute: int = 600
+    #: Tiles one run of a node takes, those that are here already among them.
+    per_run: int = 2_000
+    #: New tiles one person downloads in a day.
+    per_day: int = 20_000
+
+
+#: The field of a manifest's ``limits`` each number of :class:`TileLimits` is
+#: read from.
+TILE_LIMIT_FIELDS = {
+    "tilesAtOnce": "at_once", "tilesPerMinute": "per_minute", "tilesPerRun": "per_run", "tilesPerDay": "per_day",
+}
+
+
+@dataclass(frozen=True)
 class DiscoverySourceManifest:
     id: str
     name: str
@@ -398,6 +421,8 @@ class DiscoverySourceManifest:
     capabilities: CapabilitySpec
     resources: tuple[ResourceSpec, ...] = ()
     max_files: int = DEFAULT_MAX_FILES
+    #: A ``request`` source's; None for a source of any other type.
+    tile_limits: TileLimits | None = None
     #: Which root the manifest was read from: ``shipped`` or ``instance``. Set
     #: by the roster, never read from the file.
     origin: str = "shipped"
@@ -725,9 +750,7 @@ def _parse_parameters(raw: object, *, where: str) -> tuple[P.ParameterSpec, ...]
 
 def _check_parameter_ids(provider_type: str, specs, where: str) -> None:
     allowed = PROVIDER_PARAMETER_IDS.get(provider_type, ())
-    # A request source reads what its requests' placeholders name, checked
-    # with each request (:func:`_check_request`).
-    unread = [] if provider_type == "request" else sorted(spec.id for spec in specs if spec.id not in allowed)
+    unread = sorted(spec.id for spec in specs if spec.id not in allowed)
     if unread:
         raise ManifestError(
             f"{where}: a {provider_type} source reads no parameter named {', '.join(unread)}"
@@ -792,7 +815,7 @@ def _parse_service_resource(raw: object, *, where: str, provider_type: str) -> R
     request = None
     if provider_type == "request":
         if options:
-            raise ManifestError(f"manifest.{where}.options: a request resource says what it sends in request")
+            raise ManifestError(f"manifest.{where}.options: a request resource says what it asks for in request")
         request = _parse_request(raw.get("request"), f"manifest.{where}.request")
     elif "request" in raw:
         raise ManifestError(f"manifest.{where}.request only applies to a request source")
@@ -815,13 +838,28 @@ def _parse_request(raw: object, where: str) -> request_form.RequestSpec:
         raise ManifestError(str(exc)) from exc
 
 
-def _check_request(spec: ResourceSpec, parameters: tuple[P.ParameterSpec, ...]) -> None:
-    """A request source's resource: each placeholder of its request filled
-    by one of *parameters*, the source's and its own, and each read."""
-    try:
-        request_form.check_parameters(spec.request, parameters, where=f"manifest.resources[{spec.id}].request")
-    except request_form.RequestFormError as exc:
-        raise ManifestError(str(exc)) from exc
+def _parse_tile_limits(limits: dict[str, Any], *, provider: ProviderSpec) -> TileLimits | None:
+    """How many tiles a ``request`` source may be asked for: each number its
+    ``limits`` lowers, and the largest for each it leaves out. No other source
+    is asked for tiles, so one that names a number of them is refused."""
+    named = [name for name in TILE_LIMIT_FIELDS if name in limits]
+    if provider.type != "request":
+        if named:
+            raise ManifestError(
+                f"manifest.limits: {', '.join(named)} only applies to a request source, which gives map tiles"
+            )
+        return None
+    lowered = {}
+    for name in named:
+        most = getattr(TileLimits, TILE_LIMIT_FIELDS[name])
+        number = request_form.whole_number(limits[name])
+        if number is None or not 1 <= number <= most:
+            raise ManifestError(
+                f"manifest.limits.{name} must be a whole number from 1 to {most}, which it is when left out: "
+                f"a manifest may lower it, never raise it; got {limits[name]!r}"
+            )
+        lowered[TILE_LIMIT_FIELDS[name]] = number
+    return TileLimits(**lowered)
 
 
 def _check_overture_resource(options: dict[str, Any], where: str) -> None:
@@ -1204,8 +1242,13 @@ def _parse_manifest(raw: dict[str, Any], *, where: str) -> DiscoverySourceManife
         raise ManifestError("manifest.parameters: tags is declared on the resource that asks for it")
     for spec in resources:
         _check_parameter_ids(provider.type, spec.parameters, f"manifest.resources[{spec.id}].parameters")
-        if spec.request is not None:
-            _check_request(spec, P.merge(source_parameters, spec.parameters))
+    tile_limits = _parse_tile_limits(limits, provider=provider)
+    auth = _parse_auth(raw.get("auth"))
+    if provider.type == "request" and auth.mode != "public":
+        raise ManifestError(
+            "manifest.auth.mode must be public for a request source: its service is asked for tiles with no key; "
+            f"got {auth.mode!r}"
+        )
     if provider.is_storage or provider.is_service:
         capabilities = _storage_capabilities(raw.get("capabilities"), resources)
     elif provider.is_model:
@@ -1222,10 +1265,11 @@ def _parse_manifest(raw: dict[str, Any], *, where: str) -> DiscoverySourceManife
         version=_require_str(raw.get("version"), "version"),
         major=major,
         provider=provider,
-        auth=_parse_auth(raw.get("auth")),
+        auth=auth,
         capabilities=capabilities,
         resources=resources,
         max_files=max_files,
+        tile_limits=tile_limits,
         description=str(raw.get("description") or ""),
         publisher=str(raw.get("publisher") or ""),
         homepage=homepage,
@@ -1288,6 +1332,11 @@ def build_manifest_dict(manifest: DiscoverySourceManifest) -> dict[str, Any]:
         "limits": {
             "requestsPerMinute": manifest.requests_per_minute,
             "maxFiles": manifest.max_files,
+            **(
+                {name: getattr(manifest.tile_limits, attribute) for name, attribute in TILE_LIMIT_FIELDS.items()}
+                if manifest.tile_limits
+                else {}
+            ),
         },
         "createdAt": manifest.created_at or None,
         "updatedAt": manifest.updated_at or None,

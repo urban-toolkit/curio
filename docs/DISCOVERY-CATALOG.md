@@ -505,7 +505,7 @@ Curio reads public S3 buckets, and Hugging Face dataset repositories, with your 
 
 ### Request sources
 
-A `request` source is a service that answers one request with one file. Each of its resources is a `rasters` resource with a `request`: where the request goes, its query, and what the answer must be. A **Download** of it sends the request once, under the source's `limits.requestsPerMinute`, and the file lands as a collection of one raster. Cook County's aerial photos (abridged):
+A `request` source is a photo its service gives as Web Mercator map tiles. Each of its resources is a `rasters` resource with a `request`: the request that asks for one tile. A **Download** adds the photo as a dataset of one row and asks its service for nothing. Cook County's aerial photo (abridged):
 
 ```jsonc
 {
@@ -513,39 +513,57 @@ A `request` source is a service that answers one request with one file. Each of 
   "provider": { "type": "request",
                 "baseUrl": "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer" },
   "auth": { "mode": "public" },
-  "limits": { "requestsPerMinute": 10 },
+  "limits": { "tilesAtOnce": 4, "tilesPerMinute": 600, "tilesPerRun": 2000, "tilesPerDay": 20000 },
   "resources": [ {
-    "id": "orthophotos", "name": "Aerial photo", "kind": "rasters",
+    "id": "photo", "name": "Cook County aerial photo 2025", "kind": "rasters",
     "request": {
       "path": "exportImage",
-      "query": { "bbox": "{area.west},{area.south},{area.east},{area.north}", "bboxSR": "4326",
-                 "imageSR": "32616", "size": "{width},{height}", "bandIds": "0,1,2",
-                 "format": "tiff", "compression": "LZ77", "f": "image" },
-      "returns": "geotiff",
-      "largestImage": [15000, 4100]
-    },
-    "parameters": [
-      { "id": "area", "type": "area", "label": "Area", "required": true, "accepts": ["box"],
-        "maxAreaKm2": 100 },
-      { "id": "pixelSize", "type": "number", "label": "Pixel size", "unit": "m", "default": 0.3,
-        "min": 0.15, "max": 10, "step": 0.05 }
-    ]
+      "query": { "bbox": "{tile.west},{tile.south},{tile.east},{tile.north}", "bboxSR": "3857",
+                 "imageSR": "3857", "size": "{tile.size},{tile.size}", "bandIds": "0,1,2",
+                 "format": "jpgpng", "f": "image" },
+      "returns": "tiles",
+      "tile": { "size": 256, "zoom": 19, "minZoom": 8, "maxZoom": 20,
+                "bounds": [-88.2942, 41.4410, -87.4912, 42.1782] }
+    }
   } ]
 }
 ```
 
-For a box in the Loop at 0.3 m, it asks `.../ImageServer/exportImage?bbox=-87.6305%2C41.8835%2C-87.6295%2C41.8843&bboxSR=4326&imageSR=32616&size=277%2C296&bandIds=0%2C1%2C2&format=tiff&compression=LZ77&f=image`.
+The tile at zoom 19, column 134528 and row 194864, in downtown Chicago, is asked for at `.../ImageServer/exportImage?bbox=-9754587.801641%2C5142606.825998%2C-9754511.364613%2C5142683.263027&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image`.
 
 | Field | What it declares |
 |---|---|
-| `path` | Where the request goes, under `baseUrl`: names of letters, digits and `._~-` joined by `/`, none starting with a dot. Without it, the request goes to `baseUrl` itself. |
-| `query` | The query's names and values, sent in this order, each percent-encoded. A value may be empty, and may hold placeholders: `{area.west}`, `{area.south}`, `{area.east}` and `{area.north}`, the area's box in degrees (EPSG:4326); `{width}` and `{height}`, the box's ground size in pixels at the `pixelSize` parameter's metres a pixel; and `{<id>}`, the answer to another parameter of the resource, a number in plain decimals, a yes or no as `true` or `false`, and several choices joined by commas. |
-| `returns` | What the answer must be: `geotiff`. Curio reads it from the answer's first bytes, whatever its Content-Type says, and refuses any other answer in the service's words: a JSON error's message, or an error page's text. It also refuses a TIFF with no coordinate system. |
-| `largestImage` | `[width, height]`: the largest image the service makes, in pixels. Required with `{width}` or `{height}`, and only then. A box whose image would be larger is refused before the service is asked. |
+| `path` | Where the request goes, under `baseUrl`: names of letters, digits, placeholders and `._~-` joined by `/`, none starting with a dot. Without it, the request goes to `baseUrl` itself. |
+| `query` | The query's names and values, at most 32, sent in this order, each percent-encoded. A value may be empty, and may hold placeholders. Leave it out when the path says which tile. |
+| `returns` | `tiles`: the answer is one tile, a JPEG or a PNG. Curio reads which from the answer's first bytes, whatever its Content-Type says, and refuses any other answer in the service's words: a JSON error's message, or an error page's text. It also refuses a picture of another size than `tile.size`, and one of more than 4 bytes a pixel. |
+| `tile.size` | How many pixels wide and tall a tile is: 256 or 512. |
+| `tile.zoom` | The zoom a node reads the photo at when its code names none. |
+| `tile.minZoom`, `tile.maxZoom` | The coarsest and the finest zoom the service is asked for, whole numbers from 0 to 24, with `tile.zoom` between them. |
+| `tile.bounds` | Where the photo lies: `[west, south, east, north]` in degrees, at most 180 east or west and 85.06 north or south. No tile outside it is asked for. |
 
-The manifest is refused when a placeholder has no parameter to fill it, a parameter fills no placeholder, a parameter a placeholder reads is neither required nor given a default, or `{width}` or `{height}` is used without an `area` parameter and a `pixelSize` parameter in metres (`"unit": "m"`) whose `min` is above 0. Ask the service for a coordinate system with an EPSG code, as `imageSR` 32616 (UTM zone 16N) does here: an Autark map places only a raster whose coordinate system has one.
+A placeholder is filled with a number of the tile asked for:
 
-A WMS takes the same form with a GetMap query, its `FORMAT` one the server answers with a GeoTIFF (an ArcGIS WMS answers `image/tiff` with one): `{ "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": "<layer>", "STYLES": "", "CRS": "CRS:84", "BBOX": "{area.west},{area.south},{area.east},{area.north}", "WIDTH": "{width}", "HEIGHT": "{height}", "FORMAT": "image/tiff" }`.
+| Placeholder | What fills it |
+|---|---|
+| `{tile.west}`, `{tile.south}`, `{tile.east}`, `{tile.north}` | The sides of the tile's box, in Web Mercator metres (EPSG:3857). |
+| `{tile.z}`, `{tile.x}`, `{tile.y}` | Its zoom, its column counted from the west and its row counted from the north. |
+| `{tile.tmsy}` | Its row counted from the south, as a TMS service counts rows. |
+| `{tile.size}` | `tile.size`. |
+
+Together they say which tile it is: all four sides, or `{tile.z}`, `{tile.x}` and one of `{tile.y}` and `{tile.tmsy}`.
+
+A ready tile service takes a `path` and no `query`, such as `tile/{tile.z}/{tile.y}/{tile.x}` or `{tile.z}/{tile.x}/{tile.y}.png`. A WMS takes a GetMap `query`: `{ "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": "<layer>", "STYLES": "", "CRS": "EPSG:3857", "BBOX": "{tile.west},{tile.south},{tile.east},{tile.north}", "WIDTH": "{tile.size}", "HEIGHT": "{tile.size}", "FORMAT": "image/jpeg" }`.
+
+The source's `limits` say how many tiles its service is asked for. Each is a whole number, at least 1, that a manifest may lower and not raise:
+
+| Limit | Default | What it counts |
+|---|---|---|
+| `tilesAtOnce` | 4 | The requests its host gets at one time. |
+| `tilesPerMinute` | 600 | The requests its host gets in a minute. |
+| `tilesPerRun` | 2,000 | The tiles one run of a node takes, those downloaded before among them. |
+| `tilesPerDay` | 20,000 | The new tiles one person downloads in a day. |
+
+A `request` source needs no key (`auth.mode` is `public`), and neither it nor its resources take `parameters`.
 
 ### JSON Lines tables
 
@@ -628,6 +646,7 @@ YOLOv10n saw nothing in that image, so it gives no row.
 | `CURIO_DEFAULT_SOCRATA_APP_TOKEN` | none | A Socrata app token every account inherits until it saves its own, for the City of Chicago Data Portal. A source whose manifest sets `auth.operatorDefault` reads its key's default from `CURIO_DEFAULT_` and its `auth.secretId` in capitals, with every other character as `_`, never from one of Curio's own settings such as `CURIO_DEFAULT_LLM_ENDPOINT_FILE`. |
 | `CURIO_MEDIA_CACHE_MAX_GB` | `--media-cache-max-gb` | How much each account may hold in cached bucket files and downloaded street-level images, in gigabytes. Default 20. |
 | `CURIO_MEDIA_CACHE_MAX_FILE_GB` | `--media-cache-max-file-gb` | The largest file **Cache files** copies from a bucket, in gigabytes. Default 4. |
+| `CURIO_SOURCE_TILES_MAX_GB` | `--source-tiles-max-gb` | How much the map tiles fetched from sources may take, in gigabytes, shared by every account. Past it, the least recently used are removed. A tile in an account's collection stays and does not count. Default 2. |
 
 **Sources ship with the deployment.** To change or remove a shipped one, edit the sources directory and restart. The Docker image bakes `discovery/` in; see [DEPLOYMENT.md § Configure the stack](DEPLOYMENT.md#1-configure-the-stack).
 

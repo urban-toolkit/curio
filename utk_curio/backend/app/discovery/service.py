@@ -39,7 +39,6 @@ from utk_curio.backend.app.discovery.domain.errors import (
     SourceNotFound,
 )
 from utk_curio.backend.app.discovery.domain import parameters as P
-from utk_curio.backend.app.discovery.domain import request_form
 from utk_curio.backend.app.discovery.domain import text_match
 from utk_curio.backend.app.discovery.domain.manifest import (
     AUTARK_OVERPASS_BASE,
@@ -727,11 +726,6 @@ class DiscoveryService:
                 raise ResourceNotFound(f"{resource_id!r} is not a resource of {manifest.name}")
             # What it lands as is the manifest's to say, not the caller's.
             fmt = spec.dataset_format
-            if spec.request is not None and spec.request.sized:
-                # A box too large for the service is refused here, before a
-                # job, a download slot or a request of the source's is spent
-                # on it; the job checks it again before it asks.
-                request_form.check_image_size(spec.request, values, name=manifest.name)
         held = None if narrowed or manifest.is_model else self._acquire.already_held(
             manifest, resource_id, fmt, parameters_hash=values_hash
         )
@@ -786,8 +780,10 @@ class DiscoveryService:
                         budget=budget,
                     )
                     job.status = "running"
+                    # A photo of map tiles is added with nothing asked of its service.
                     job.stage_message = (
                         "Reading the files…" if manifest.is_storage
+                        else "Adding to your Data Catalog…" if manifest.provider.type == "request"
                         else f"Contacting {manifest.name}…" if manifest.is_service or manifest.is_model
                         else "Contacting the portal…"
                     )

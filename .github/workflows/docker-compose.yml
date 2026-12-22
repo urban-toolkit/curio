@@ -1979,7 +1979,7 @@ jobs:
           # file itself, and could not once it is hardened. The seed runs after
           # the pull, so the stack's own image, never pulled, makes it root's.
           seed: |
-            mkdir -p .curio/data .curio/users/some-other-user .curio/discovery instance datasets
+            mkdir -p .curio/data .curio/users/some-other-user .curio/discovery .curio/source-tiles instance datasets
             echo "another user's private dataset" > .curio/users/some-other-user/canary.txt
             echo "SECRET_KEY=ci-planted-not-a-secret" > ci-planted.env
             docker run --rm --pull=never -v "$PWD:/w" curio-ci-exec-user-curio sh -c 'chown 0:0 /w/ci-planted.env && chmod 0644 /w/ci-planted.env'

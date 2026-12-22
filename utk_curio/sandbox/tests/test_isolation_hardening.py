@@ -527,9 +527,11 @@ class TestTheChildCanReachItsScratchDirectory(unittest.TestCase):
         """Tightening them would tighten the staged copy the child reads.
         Models ship as model packages, so their weights are under
         ``packages/*/models``; there is no ``models/`` folder to close."""
-        for relative in (".curio/data", ".curio/users", "datasets", "packages/*/models", ".curio/fetched"):
+        for relative in (".curio/data", ".curio/users", "datasets", "packages/*/models", ".curio/fetched",
+                         ".curio/source-tiles"):
             with self.subTest(relative=relative):
                 self.assertIn(relative, hardening.HARDLINK_SOURCES)
+                self.assertIn(relative, {path for path, _why in hardening.SENSITIVE_PATHS})
         # instance/ is not staged from, so its files are still tightened.
         self.assertNotIn("instance", hardening.HARDLINK_SOURCES)
         self.assertNotIn("models", hardening.HARDLINK_SOURCES)

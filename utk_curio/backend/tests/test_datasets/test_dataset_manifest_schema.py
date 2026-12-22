@@ -10,7 +10,8 @@ and ``discovery-source.v1.json`` for a source
 
 - every shipped manifest validates, as written and as Curio writes it back;
 - what Curio writes for each kind of dataset validates: an import, a published
-  dataset, a node's output (one file, or a bundle of parts), a collection;
+  dataset, a node's output (one file, or a bundle of parts), a collection of
+  files, a photo of map tiles;
 - the schema declares the fields the parser reads, no more and no fewer, and
   the writer writes those; the schema requires the fields the parser requires;
 - a value the parser refuses, the schema refuses: the format, a collection's
@@ -491,7 +492,36 @@ def test_a_collection_added_from_a_storage_source(app, db, user_and_token, resou
     raw = _written(Path(added["dataset"]["path"]).parents[1])
     assert raw["format"] == "collection" and raw["collection"]["kind"] in COLLECTION_KINDS
     _assert_valid(raw)
+    _assert_every_key_is_declared(raw)
+
+
+def _assert_every_key_is_declared(raw: dict) -> None:
+    """Each key of a collection's block and of where it came from is one the
+    schema declares."""
     properties = _schema()["properties"]
     for block in ("collection", "discoverySource"):
         undeclared = set(raw[block]) - set(properties[block]["properties"])
         assert not undeclared, f"{block} holds keys the schema does not declare: {sorted(undeclared)}"
+
+
+def test_a_photo_of_map_tiles_added_from_a_service(app, db, user_and_token):
+    """The add a Discovery Catalog job runs on Cook County's photo, with the
+    service the routes build. The block keeps its tiles when the manifest is
+    read and written again, and each number of them is a whole one."""
+    from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
+    from utk_curio.backend.app.discovery.service import DiscoveryService
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user, _ = user_and_token
+    source = load_source_manifest(REPO / "discovery" / "source.cookcounty.aerial-imagery-2025@1")
+    added = DiscoveryService(_user_dir_key(user), user=user)._service_acquire.acquire(source, "photo")
+    raw = _written(Path(added["dataset"]["path"]).parents[1])
+    tiles = _schema()["properties"]["collection"]["properties"]["tiles"]
+    assert set(raw["collection"]["tiles"]) == set(tiles["properties"]) == set(tiles["required"])
+    _assert_valid(raw)
+    _assert_every_key_is_declared(raw)
+    assert json.loads(manifest_text(_parse(raw)))["collection"] == raw["collection"]
+    for name in tiles["properties"]:
+        for wrong in ("19", 19.5, None):
+            changed = {**raw["collection"], "tiles": {**raw["collection"]["tiles"], name: wrong}}
+            assert _errors({**raw, "collection": changed}), f"the schema takes tiles whose {name} is {wrong!r}"

@@ -1,0 +1,60 @@
+"""A map tile service for tests, in place of the request for a tile
+(``discovery/application/tile_home.fetch``), and a run that loads tiles through
+Curio's queue as a node's does. Nothing here opens a socket."""
+
+from __future__ import annotations
+
+import threading
+
+from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
+from utk_curio.backend.app.discovery.application.tile_home import Fetched
+from utk_curio.backend.app.discovery.application.tile_rules import WAITING_OF_A_RUN
+from utk_curio.backend.app.discovery.infrastructure.tile_store import Held
+from utk_curio.common.tile_grid import Tile
+
+#: The picture the service sends for every tile, and what the store holds of it.
+PICTURE = Fetched(b"a picture", "jpg")
+HELD = Held("jpg", len(PICTURE.data))
+
+
+class StandIn:
+    """Sends :data:`PICTURE` for each tile, or what *answers* has for it: an
+    answer, an error to raise, or a list of them, one for each time it is asked
+    and then the picture. It answers at once, or while *may_answer* is cleared,
+    when it is set again. *asked* are the tiles it was asked for, in order."""
+
+    def __init__(self) -> None:
+        self.asked: list[Tile] = []
+        self.answers: dict = {}
+        self.may_answer = threading.Event()
+        self.may_answer.set()
+
+    def __call__(self, _photo, tile: Tile):
+        self.asked.append(tile)
+        assert self.may_answer.wait(30), "the service was never told to answer"
+        answer = self.answers.get(tile, PICTURE)
+        if isinstance(answer, list):
+            answer = answer.pop(0) if answer else PICTURE
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+
+def load(calls, begun: Begun) -> Came:
+    """All of a run's new tiles, asked for through *calls*, ``source_tiles`` or
+    its ``Home``, up to 16 at a time, and what came of them."""
+    left, here, none, missing, waiting = list(begun.new), {}, [], {}, 0
+    while True:
+        room = WAITING_OF_A_RUN - waiting
+        more, left = left[:room], left[room:]
+        came = calls.ask(begun.run, more)
+        here.update(came.here)
+        none += came.none
+        missing.update(came.missing)
+        waiting += len(more) - len(came.here) - len(came.none) - len(came.missing)
+        if came.over or not (left or waiting):
+            calls.end(begun.run)
+            return Came(here, tuple(none), missing, came.over)
+
+
+__all__ = ["HELD", "PICTURE", "StandIn", "load"]

@@ -1,53 +1,44 @@
-"""The ``request`` provider: sends the request a manifest describes, and keeps
-the one file it answers.
+"""The ``request`` provider: a photo its service gives as map tiles.
 
-A ``request`` source's resource holds its request (``domain/request_form.py``):
-the URL is the source's ``baseUrl`` joined with the request's ``path``, held to
-the base as every provider's URLs are (``assert_on_base``), and its query is
-the manifest's names with a person's answers in their placeholders. It goes
-through the source's transport, under the address policy, the source's key
-when it sends one, and its byte bound (``capabilities.maxDownloadBytes``); one
-add is one request, under the source's rate limit.
+A ``request`` source's resource holds the request that asks for one tile
+(``domain/request_form.py``). This module says what such a source offers, the
+address a tile is asked for at, held to the source's base as every provider's
+addresses are (``assert_on_base``), and what of an answer is taken for a tile
+(:func:`check_tile`). It sends nothing itself: adding the photo to the Data
+Catalog asks its service for nothing.
 
-The answer must be what ``returns`` names, read from its first bytes rather
-than its Content-Type: an ArcGIS image service answers an error with a 200,
-a TIFF content type and a JSON body. Anything else is refused in the
-service's own words: a JSON error's message and details, or the text of an
-error page. The file lands in the Data Catalog as a collection of one raster,
-as a bucket's rasters do, and a refused answer leaves no file behind.
+An answer is told by its own bytes rather than its Content-Type: an ArcGIS
+image service answers an error with a 200, a picture's content type and a JSON
+body. One that is no tile is refused in the service's own words: a JSON
+error's message and details, or the text of an error page. No picture is
+decoded: its first bytes say what it is, and its header how large.
 """
 
 from __future__ import annotations
 
-import hashlib
 import html
 import json
 import re
-from pathlib import Path
-from typing import Any, Callable
 
-from utk_curio.backend.app.datasets.domain.constants import TIFF_SIGNATURES
 from utk_curio.backend.app.discovery.domain import request_form
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, ProviderError
 from utk_curio.backend.app.discovery.domain.manifest import ResourceSpec
 from utk_curio.backend.app.discovery.domain.resource import DiscoveryResource
-from utk_curio.backend.app.discovery.infrastructure.transport import DiscoveryTransportError
-from utk_curio.backend.app.discovery.providers.autark_osm import Cancelled
 from utk_curio.backend.app.discovery.providers.base import BaseProvider
-from utk_curio.backend.app.discovery.providers.mapillary import DownloadedImage, ImageSet
+from utk_curio.common.tile_grid import Tile
+from utk_curio.sandbox.reads.media import sniff
 
-#: How much of the answer's start is kept to read: what it is, and the words
-#: of one that is not the file.
+#: How much of an answer that is no tile is read for its words.
 HEAD_BYTES = 64 * 1024
 
 #: The most characters of a service's words a refusal repeats.
 WORDS_CHARS = 300
 
-#: For each format ``returns`` names: its first bytes, its extension, and
-#: what a refusal calls it.
-_SIGNATURES = {"geotiff": TIFF_SIGNATURES}
-_EXTENSIONS = {"geotiff": "tif"}
-_NAMED = {"geotiff": "a GeoTIFF"}
+#: The most bytes a tile takes for each of its pixels.
+MAX_BYTES_A_PIXEL = 4
+
+#: The extension a tile is kept with, by what its first bytes say it is.
+_EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png"}
 
 _TAG_RE = re.compile(r"<[^>]*>")
 #: A page's style sheets and scripts, which say nothing to a person: each to
@@ -56,18 +47,15 @@ _STYLE_OR_SCRIPT_RE = re.compile(r"<(style|script)\b[^>]*>.*?(?:</\1\s*>|\Z)", r
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
 
-class _NotTheFile(Exception):
-    """An answer whose first bytes are not the file's, stopped once they are read."""
-
-
 class RequestService(BaseProvider):
-    """The ``request`` provider: declared resources in, one file each out."""
+    """The ``request`` provider: the photos its source declares, and where each
+    of their tiles is asked for."""
 
     type = "request"
 
     @property
     def attribution(self) -> str | None:
-        """What a dataset's description says of where its file comes from:
+        """What a dataset's description says of where its photo comes from:
         the source's license, as its manifest gives it, with no closing
         period, which the description adds."""
         return (self.manifest.license or "").strip().rstrip(".").rstrip() or None
@@ -86,95 +74,62 @@ class RequestService(BaseProvider):
             kind=spec.kind,
         )
 
-    def load(
-        self,
-        spec: ResourceSpec,
-        values: dict[str, Any],
-        out_dir: Path,
-        *,
-        stage: Callable[[str], None] | None = None,
-        cancelled: Callable[[], bool] | None = None,
-    ) -> ImageSet:
-        """Send *spec*'s request for *values*, the answers already checked,
-        and keep its answer in *out_dir*: one image, refused when it is not
-        what the request ``returns``."""
-        request = spec.request
-        if request is None:  # pragma: no cover - the manifest's check
+    def tile_address(self, spec: ResourceSpec, tile: Tile) -> str:
+        """The address *tile* of the photo *spec* is asked for at, refused when
+        it is not under the source's own base."""
+        if spec.request is None:  # pragma: no cover - the manifest's check
             raise DiscoveryError(f"{spec.name} describes no request")
-        asked = "its file"
-        if request.sized:
-            width, height = request_form.check_image_size(request, values, name=self.manifest.name)
-            asked = f"a {width:,} by {height:,} image"
-        url = self.assert_on_base(request_form.request_url(
-            self.base, request, self.manifest.declared_parameters(spec.id), values,
-        ))
-        if cancelled is not None and cancelled():
-            raise Cancelled()
-        if stage is not None:
-            stage(f"Asking {self.manifest.name} for {asked}…")
-        relpath = f"{spec.id}.{_EXTENSIONS[request.returns]}"
-        path = out_dir / relpath
-        part = path.with_name(path.name + ".part")
-        head = bytearray()
-        digest = hashlib.sha256()
-        try:
-            with part.open("wb") as handle:
-
-                def sink(chunk: bytes) -> None:
-                    if cancelled is not None and cancelled():
-                        raise Cancelled()
-                    if len(head) < HEAD_BYTES:
-                        head.extend(chunk[:HEAD_BYTES - len(head)])
-                        if len(head) == HEAD_BYTES and not _starts_as(request.returns, head):
-                            raise _NotTheFile()
-                    digest.update(chunk)
-                    handle.write(chunk)
-
-                self.transport.download(url, sink, max_bytes=self.manifest.capabilities.max_download_bytes)
-        except _NotTheFile:
-            part.unlink(missing_ok=True)
-            raise ProviderError(self._not_the_file(request.returns, head)) from None
-        except DiscoveryTransportError as exc:
-            part.unlink(missing_ok=True)
-            words = service_words(head)
-            if exc.portal_status is not None and words:
-                raise ProviderError(f"{self.manifest.name} answered {exc.portal_status}: {words}") from exc
-            raise
-        except BaseException:
-            part.unlink(missing_ok=True)
-            raise
-        if not _starts_as(request.returns, head):
-            part.unlink(missing_ok=True)
-            raise ProviderError(self._not_the_file(request.returns, head))
-        part.replace(path)
-        image = DownloadedImage(relpath=relpath, path=path, size=path.stat().st_size, image_id=digest.hexdigest())
-        return ImageSet(images=[image], found=1)
-
-    def _not_the_file(self, returns: str, head: bytearray) -> str:
-        words = service_words(head)
-        return f"{self.manifest.name} did not send {_NAMED[returns]}" + (f": {words}" if words else "")
+        return self.assert_on_base(request_form.tile_address(self.base, spec.request, tile))
 
 
-def refuse_unplaced(name: str, rows: list[dict[str, Any]]) -> None:
-    """Refuse the file a request source *name* answered when the read that
-    describes it for the collection's index (``collection.probe``) found no
-    coordinate system in it, as for a TIFF that names none, has no
-    transform or cannot be opened: what ``returns`` names is a GeoTIFF,
-    which a map places by its coordinate system."""
-    if any(not row.get("crs") for row in rows):
-        raise ProviderError(f"{name} sent a TIFF with no coordinate system, so no map can place it.")
+class NoTile(ProviderError):
+    """An answer that is no map tile. *words* say what the source sent instead,
+    the service's own where it has any."""
+
+    def __init__(self, source: str, words: str) -> None:
+        super().__init__(f"{source} did not send a map tile: {words}")
+        self.words = words
 
 
-def _starts_as(returns: str, head: bytearray) -> bool:
-    """Whether *head*, an answer's first bytes, starts as *returns* does."""
-    return bytes(head[:4]) in _SIGNATURES[returns]
+def check_tile(answer: bytes, *, size: int, source: str) -> str:
+    """What the *answer* to a tile's request is kept as, ``jpg`` or ``png``:
+    one picture of *size* by *size* pixels, of at most
+    :data:`MAX_BYTES_A_PIXEL` bytes for each. Any other answer raises
+    :class:`NoTile`, which names the *source* and says what it sent."""
+    kind = sniff(answer)
+    if kind not in _EXTENSIONS:
+        words = service_words(answer[:HEAD_BYTES])
+        raise NoTile(source, words or ("its answer is no JPEG or PNG" if answer else "its answer is empty"))
+    most = MAX_BYTES_A_PIXEL * size * size
+    if len(answer) > most:
+        raise NoTile(source, f"its picture takes {len(answer):,} bytes, more than the {most:,} a tile may take")
+    found = _picture_size(answer, kind)
+    if found is None:
+        raise NoTile(source, "its picture's header gives no size")
+    if found != (size, size):
+        raise NoTile(source, f"its picture is {found[0]:,} by {found[1]:,} pixels, not {size} by {size}")
+    return _EXTENSIONS[kind]
+
+
+def _picture_size(picture: bytes, kind: str) -> tuple[int, int] | None:
+    """The width and height the header of a JPEG or a PNG gives, or None when
+    it gives none."""
+    if kind == "image/jpeg":
+        from utk_curio.backend.app.discovery.application.media import jpeg_size
+
+        return jpeg_size(picture)
+    # A PNG starts with its signature of 8 bytes, then its header's length and
+    # name, then the width and the height, 4 bytes each.
+    if len(picture) < 24 or picture[8:16] != b"\x00\x00\x00\rIHDR":
+        return None
+    return int.from_bytes(picture[16:20], "big"), int.from_bytes(picture[20:24], "big")
 
 
 def service_words(head: bytes | bytearray) -> str:
-    """What an answer that is not the file says, read from its first bytes:
-    a JSON error's message and details, the text of an XML or HTML page
-    but its style sheets and scripts, or plain text, at most
-    :data:`WORDS_CHARS` characters of it. Empty for bytes that are no text."""
+    """What an answer that is no tile says, read from its first bytes: a JSON
+    error's message and details, the text of an XML or HTML page but its style
+    sheets and scripts, or plain text, at most :data:`WORDS_CHARS` characters
+    of it. Empty for bytes that are no text."""
     raw = bytes(head)
     if b"\x00" in raw[:1024]:
         return ""
@@ -213,4 +168,4 @@ def _cut(text: str) -> str:
     return words if len(words) <= WORDS_CHARS else words[:WORDS_CHARS - 1].rstrip() + "…"
 
 
-__all__ = ["RequestService", "refuse_unplaced", "service_words"]
+__all__ = ["NoTile", "RequestService", "check_tile", "service_words"]
