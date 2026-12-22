@@ -4,7 +4,7 @@
  * map's layers, each layer's settings, the camera and `fitBounds` are
  * autk-map's own. jsdom has no WebGPU, so a layer makes no GPU pipeline, and a
  * map asks for no tile and draws no frame. A canvas has no size in jsdom, which
- * a map's `setView` asks of its own: `mapCanvas` gives it one.
+ * a map's `setView` asks of its own: `layOutCanvases` gives every one a size.
  *
  *     jest.mock("@urban-toolkit/autk-map", () => require("<this file>").autkMapWithoutGpu(), { virtual: true });
  *
@@ -14,6 +14,9 @@
 import * as path from "path";
 
 const BUILD = path.resolve(__dirname, "../../../node_modules/@urban-toolkit/autk-map/dist/autk-map.umd.cjs");
+
+/** Every map made, in order, for a suite whose node makes its own. */
+export const mapsMade: any[] = [];
 
 /** autk-map, as CommonJS, whose maps start and draw without a GPU. */
 export function autkMapWithoutGpu(): any {
@@ -28,6 +31,7 @@ export function autkMapWithoutGpu(): any {
                 return register.call(layerManager, layer);
             };
             renderer.configureContext = () => undefined;
+            mapsMade.push(this);
         }
 
         async init(): Promise<void> {}
@@ -37,13 +41,22 @@ export function autkMapWithoutGpu(): any {
     return { ...build, AutkMap };
 }
 
-/** A canvas of *id* on the page, laid out at *width* by *height* CSS pixels. */
-export function mapCanvas(id: string, width = 480, height = 300): HTMLCanvasElement {
+/** The layers of *map*, the bottom one first: each one's title, and whether it is hidden. */
+export const layersOf = (map: any): string[] =>
+    map.layerManager.layers.map((layer: any) => `${layer.layerInfo.id}${layer.layerRenderInfo.isSkip ? " (hidden)" : ""}`);
+
+/** Lay every canvas out at 480 by 300 CSS pixels, one a node makes too. */
+export function layOutCanvases(): void {
+    for (const [name, value] of Object.entries({ clientWidth: 480, clientHeight: 300, offsetWidth: 480, offsetHeight: 300 })) {
+        Object.defineProperty(HTMLCanvasElement.prototype, name, { value, configurable: true });
+    }
+}
+
+/** A canvas of *id* on the page, laid out. */
+export function mapCanvas(id: string): HTMLCanvasElement {
+    layOutCanvases();
     const canvas = document.createElement("canvas");
     canvas.id = id;
-    for (const [name, value] of Object.entries({ clientWidth: width, clientHeight: height, offsetWidth: width, offsetHeight: height })) {
-        Object.defineProperty(canvas, name, { value, configurable: true });
-    }
     document.body.appendChild(canvas);
     return canvas;
 }

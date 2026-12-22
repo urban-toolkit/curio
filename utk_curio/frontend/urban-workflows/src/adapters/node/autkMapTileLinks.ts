@@ -16,10 +16,12 @@
  * but goes on with the address it holds while that one opens the same image:
  * the browser then draws the tiles it kept.
  */
+import { autkMapTiles } from '../../contracts/autkGrammar';
 import { mapTilesRoute, mintMapTiles, type MapTilesAnswer } from '../../services/api';
 import { getToken } from '../../utils/authApi';
 import type { GrammarInput } from '../../utils/grammarInput';
 import { mapTiledOutputs, type StoredOutput } from '../../utils/mapTiledInputs';
+import { describeError } from './autkRunSettlement';
 
 /** A link to an output's map tiles: where a tile is, and what a map needs to place, limit and credit them. */
 export type TilesLink = Omit<Extract<MapTilesAnswer, { state: 'ready' }>, 'expiresIn'> & {
@@ -159,18 +161,25 @@ export type RunTiles = {
     problem: string | null;
 };
 
+/** What a run has of them when its document draws no input as map tiles. */
+export const NO_TILES: RunTiles = { outputs: new Map(), links: new Map(), unread: new Map(), problem: null };
+
 /**
  * What a run of *spec* has of the inputs of *input* its maps draw as map
  * tiles, all asked for at once; null once it was stopped. *read* reads the
- * node's input (`mapTiledOutputs`). The first one refused, but for files its
- * reader may not see, ends the asking for the others.
+ * node's input (`mapTiledOutputs`): one that fails is why the document is not
+ * drawn. The first one refused, but for files its reader may not see, ends the
+ * asking for the others.
  */
 export async function tilesForRun(
     input: any,
     spec: any,
     { read, signal, ...ask }: TilesAsk & { read: (input: any) => Promise<GrammarInput> },
 ): Promise<RunTiles | null> {
-    const { outputs, problem } = await mapTiledOutputs(input, spec, read);
+    const { outputs, problem } = await mapTiledOutputs(input, spec, read).catch((error: unknown) => ({
+        outputs: new Map<string, StoredOutput>(),
+        problem: `${autkMapTiles(spec)[0].input} cannot be drawn: ${describeError(error).replace(/\.+$/, '')}.`,
+    }));
     const tiles: RunTiles = { outputs, links: new Map(), unread: new Map(), problem };
     if (problem === null) {
         const asking = new AbortController();

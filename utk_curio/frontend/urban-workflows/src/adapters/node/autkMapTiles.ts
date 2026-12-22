@@ -16,6 +16,7 @@
  * basemap's `title`, and shows their credit.
  */
 import { autkMapTilesInput } from '../../contracts/autkGrammar';
+import type { RenderCounts } from '../../utils/renderOutcome';
 import { grammarMaps } from './autkMapDrawing';
 import { drawnTilesOf } from './autkMapState';
 import { mayPass, pause, tilesLink, tilesRefusal, type RunTiles, type TilesLink } from './autkMapTileLinks';
@@ -90,6 +91,63 @@ export function documentWithTiles(spec: any, { links }: Pick<RunTiles, 'links'>)
     });
     if (maps.every((entry, index) => entry === written[index])) return spec;
     return { ...spec, map: Array.isArray(spec.map) ? maps : maps[0] };
+}
+
+/** What the maps of a document draw by their basemaps, beside their layers (`basemapsDrawn`). */
+export type BasemapsDrawn = {
+    /** Whether each map, by its place in the document, draws with no layer. */
+    draws: boolean[];
+    /** The inputs asked for as map tiles, one for each map, but one whose files its reader may not see. */
+    images: string[];
+    /** Those of them whose image is at hand. */
+    atHand: string[];
+    /** The maps that ask for a tile service's tiles and for no layer, which draw. */
+    services: number;
+};
+
+/**
+ * What the maps of *spec* draw by their basemaps, given what a run has of the
+ * inputs they name (*tiles*): the image of an input at hand, whether or not the
+ * map has a layer to draw, and a tile service's tiles where the document writes
+ * no layer. Beside layers, a service's tiles are no reason to keep a map whose
+ * layers all went.
+ */
+export function basemapsDrawn(spec: any, { links, unread }: Pick<RunTiles, 'links' | 'unread'>): BasemapsDrawn {
+    const maps = mapEntries(spec).map((entry) => {
+        const input = autkMapTilesInput(entry);
+        const service = input === null && Boolean(entry?.basemap)
+            && !(Array.isArray(entry.layerRefs) && entry.layerRefs.length > 0);
+        return { input, service, draws: service || (input !== null && links.has(input)) };
+    });
+    const images = maps.flatMap(({ input }) => (input === null || unread.has(input) ? [] : [input]));
+    return {
+        draws: maps.map((map) => map.draws),
+        images,
+        atHand: images.filter((input) => links.has(input)),
+        services: maps.filter((map) => map.service).length,
+    };
+}
+
+/**
+ * *counts*, what a document's layers ask for and draw (utils/renderOutcome),
+ * with its basemaps: each is a layer asked for, and one that draws a layer
+ * drawn. A basemap that draws needs no rows, so none are claimed then. An image
+ * asked for while nothing is at hand is a known zero, as a table is.
+ */
+export function countedWithBasemaps(counts: RenderCounts, { images, atHand, services }: BasemapsDrawn): RenderCounts {
+    if (images.length + services === 0) return counts;
+    const { layersRequested = 0, layersResolved = 0, layersDrawn = 0, requestedRefs = [], availableRefs = [] } = counts;
+    const drawn = atHand.length + services;
+    return {
+        ...counts,
+        layersRequested: layersRequested + images.length + services,
+        layersResolved: layersResolved + drawn,
+        layersDrawn: layersDrawn + drawn,
+        requestedRefs: [...images, ...requestedRefs],
+        availableRefs: [...new Set([...atHand, ...availableRefs])],
+        rowsIn: drawn > 0 ? undefined : availableRefs.length === 0 ? 0 : counts.rowsIn,
+        sourceRows: drawn > 0 ? undefined : counts.sourceRows,
+    };
 }
 
 /** The address of a map tile, or of all of an image's, wherever a text holds one. */

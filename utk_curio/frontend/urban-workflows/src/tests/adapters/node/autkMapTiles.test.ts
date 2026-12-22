@@ -21,39 +21,14 @@ jest.mock("@urban-toolkit/autk-core", () => require("../../_support/autkComputeS
 jest.mock("@urban-toolkit/autk-map", () => require("../../_support/autkMapWithoutGpu").autkMapWithoutGpu(), { virtual: true });
 jest.mock("@urban-toolkit/autk-plot", () => require("../../_support/autkComputeStandIns").autkPlotModule, { virtual: true });
 jest.mock("@urban-toolkit/autk-compute", () => ({}), { virtual: true });
-// The grammar asks its database for the CRS of a map's workspace, for the point
-// of a camera's center there, and for the tables of the document's layers.
-jest.mock("@urban-toolkit/autk-db", () => ({
-    AutkDb: class {
-        private tables = new Map<string, any>();
-        async init() {}
-        getCurrentWorkspace() { return "autk"; }
-        async setWorkspace() {}
-        getWorkspaceConfiguration() { return { crs: "EPSG:3395" }; }
-        async rawQuery({ query }: { query: string }) {
-            const [, longitude, latitude] = /ST_Point\(([^,]+), ([^)]+)\)/.exec(query)!;
-            const [x, y] = require("@urban-toolkit/autk-core").lonLatToCrs("EPSG:3395", Number(longitude), Number(latitude));
-            return [{ x, y }];
-        }
-        async loadGeojson({ outputTableName, geojsonObject }: any) { this.tables.set(outputTableName, geojsonObject); }
-        getTablesMetadata() { return [...this.tables.keys()].map((name) => ({ name, type: "polylines", source: "geojson" })); }
-        getLayersMetadata() { return this.getTablesMetadata(); }
-        async getLayer(name: string) { return this.tables.get(name); }
-        async getBoundingBoxFromLayer(name: string) {
-            const points = this.tables.get(name).features.flatMap((feature: any) => feature.geometry.coordinates);
-            const [xs, ys] = [0, 1].map((axis) => points.map((point: number[]) => point[axis]));
-            return { minLon: Math.min(...xs), minLat: Math.min(...ys), maxLon: Math.max(...xs), maxLat: Math.max(...ys) };
-        }
-    },
-    DEFAULT_WORKSPACE_CRS: "EPSG:3395",
-    DEFAULT_WORKSPACE_NAME: "autk",
-}), { virtual: true });
+jest.mock("@urban-toolkit/autk-db", () => require("../../_support/autkDbOfMaps").autkDbOfMaps, { virtual: true });
 
 import { documentWithTiles, keepTilesOpen, runWithTiles, tilesSettled } from "../../../adapters/node/autkMapTiles";
 import { tilesForRun, type RunTiles, type TilesLink } from "../../../adapters/node/autkMapTileLinks";
 import { frameMaps } from "../../../adapters/node/autkMapView";
-import { autkCoreBuild, grammarBuild } from "../../_support/autkComputeStandIns";
-import { mapCanvas } from "../../_support/autkMapWithoutGpu";
+import { grammarBuild } from "../../_support/autkComputeStandIns";
+import { inWorkspace } from "../../_support/autkDbOfMaps";
+import { layersOf, mapCanvas } from "../../_support/autkMapWithoutGpu";
 
 const MINUTE = 60_000;
 const HOURS_8 = 8 * 60 * MINUTE;
@@ -84,20 +59,13 @@ function frozen<T>(value: T): T {
     return value;
 }
 
-/** The layers of *map*, the bottom one first: each one's id, and whether it is shown. */
-const layersOf = (map: any): string[] =>
-    map.layerManager.layers.map((layer: any) => `${layer.layerInfo.id}${layer.layerRenderInfo.isSkip ? " (hidden)" : ""}`);
-
 const { AutkGrammar } = grammarBuild();
-/** A street south of the image, in the workspace's CRS. */
+/** A street south of the image. */
 const STREET = {
-    type: "geojson", outputTableName: "walks", coordinateFormat: "EPSG:3395",
+    type: "geojson", outputTableName: "walks", coordinateFormat: "EPSG:4326",
     geojsonObject: {
         type: "FeatureCollection",
-        features: [{
-            type: "Feature", properties: {},
-            geometry: { type: "LineString", coordinates: [[-87.66, 41.7], [-87.64, 41.7]].map(([lon, lat]) => autkCoreBuild().lonLatToCrs("EPSG:3395", lon, lat)) },
-        }],
+        features: [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [[-87.66, 41.7], [-87.64, 41.7]] } }],
     },
 };
 
@@ -208,7 +176,7 @@ describe("a map of the image alone", () => {
         expect(layersOf(map)).toEqual(["Basemap"]);
         const [x, y] = map.layerManager.origin;
         const [lookX, lookY] = map.camera.getLookAt();
-        const middle = autkCoreBuild().lonLatToCrs("EPSG:3395", -87.65, 41.85);
+        const middle = inWorkspace(-87.65, 41.85);
         expect([x + lookX, y + lookY]).toEqual([expect.closeTo(middle[0], 0), expect.closeTo(middle[1], 0)]);
         expect(entry).toEqual({ basemap: basemap("input_0") });
     });
@@ -218,8 +186,7 @@ describe("a map of the image alone", () => {
         const [map] = grammar.maps;
         const fit = jest.spyOn(map, "fitBounds");
         frameMaps(grammar);
-        const [southWest, northEast] = [[-87.7, 41.8], [-87.6, 41.9]]
-            .map(([lon, lat]) => autkCoreBuild().lonLatToCrs("EPSG:3395", lon, lat));
+        const [southWest, northEast] = [inWorkspace(-87.7, 41.8), inWorkspace(-87.6, 41.9)];
         expect(fit).toHaveBeenCalledTimes(1);
         const [bounds, options] = fit.mock.calls[0] as [number[], { height: number }];
         expect(bounds).toEqual([...southWest, ...northEast].map((value) => expect.closeTo(value, 0)));
@@ -230,8 +197,8 @@ describe("a map of the image alone", () => {
         const grammar = await run({ map: { basemap: basemap("input_0"), ...WALKS } });
         const fit = jest.spyOn(grammar.maps[0], "fitBounds");
         frameMaps(grammar);
-        const [, south] = autkCoreBuild().lonLatToCrs("EPSG:3395", -87.66, 41.7);
-        const [, north] = autkCoreBuild().lonLatToCrs("EPSG:3395", -87.6, 41.9);
+        const [, south] = inWorkspace(-87.66, 41.7);
+        const [, north] = inWorkspace(-87.6, 41.9);
         const [bounds] = fit.mock.calls[0] as [number[]];
         expect([bounds[1], bounds[3]]).toEqual([expect.closeTo(south, 0), expect.closeTo(north, 0)]);
     });
