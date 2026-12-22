@@ -843,11 +843,12 @@ export const useAutkGrammarBehavior = (
     /**
      * What *entry* selects in *view*: the select a pick of it sends, on the
      * map's tiles or on the rows of the layer `agentLayerOf` finds, and how
-     * many of its values are there. Null when the view holds neither.
+     * many of its values are there; for tiles, how many the map selects of
+     * those it stands for (*count*). Null when the view holds neither.
      */
-    const agentSelectIn = (view: DrawnView & { workspace: string | undefined }, entry: AgentSelectionEntry): { select: AutkSelect; here: number } | null => {
+    const agentSelectIn = (view: DrawnView & { workspace: string | undefined }, entry: AgentSelectionEntry): { select: AutkSelect; here: number; count?: number } | null => {
         const tiles = agentTilesIn(view, entry);
-        if (tiles) return { select: tilesTold(tiles.numbers, tiles.zoom), here: tiles.here };
+        if (tiles) return { select: tilesTold(tiles.numbers, tiles.zoom), here: tiles.numbers.length, count: tiles.count };
         const layer = agentLayerOf(view, entry);
         if (!layer) return null;
         const { features, picked, here } = agentRowsOf(entry, layer.layer, view.workspace);
@@ -934,16 +935,16 @@ export const useAutkGrammarBehavior = (
                 tellAgentStatus(key, { changeId: entry.changeId, state: 'gone', here: null, kind });
                 continue;
             }
-            const { select, here } = selected;
+            const { select, ...held } = selected;
             if (agentDismissedRef.current.get(key) === entry.changeId) {
-                tellAgentStatus(key, { changeId: entry.changeId, state: 'dismissed', here, kind });
+                tellAgentStatus(key, { changeId: entry.changeId, state: 'dismissed', ...held, kind });
                 continue;
             }
             if (agentShownRef.current.get(key) !== entry.changeId) {
                 putAgentIn(key, view, entry, select, drawn && agentChangeWasShown(data.nodeId, key, entry.changeId));
                 relight = true;
             }
-            tellAgentStatus(key, { changeId: entry.changeId, state: 'shown', here, kind });
+            tellAgentStatus(key, { changeId: entry.changeId, state: 'shown', ...held, kind });
         }
         if (relight) syncHighlightsNow();
     };

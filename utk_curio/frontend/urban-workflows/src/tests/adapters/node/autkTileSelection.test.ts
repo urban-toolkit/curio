@@ -30,7 +30,7 @@ const tag = (ids: string[], view?: string): SelectionTag =>
 
 /** The agent's selection that map *at* shows, of the tiles *numbers*. */
 const agentOn = (at: number, numbers: number[]) => ({ index }: TileMap): AgentTiles | null =>
-  (index === at ? { numbers, here: numbers.length, change: "asked" } : null);
+  (index === at ? { numbers, count: numbers.length, change: "asked" } : null);
 
 /** What *tags* put back on *maps*, each map by its place. */
 const putBack = (tags: SelectionTag[], maps: TileMap[], given: Partial<Parameters<typeof tilesPutBack>[2]> = {}) => {
@@ -100,11 +100,15 @@ describe("the tiles an agent's selection stands for", () => {
   const entry = (values: Array<string | number>, extra: Partial<AgentSelectionEntry> = {}): AgentSelectionEntry =>
     ({ field: "tile_id", values, changeId: "asked", ...extra });
 
-  test("ids of any zoom are tiles of the map's, and those that name a tile are counted once each", () => {
+  test("ids of any zoom are tiles of the map's, each of which is counted once", () => {
     // A tile of zoom 2 is four of zoom 3, and two of zoom 4 are in one.
-    expect(agentTilesOn(mapAt(0), entry(["2/0/0"]))).toEqual({ numbers: [0, 1, 8, 9], here: 1, change: "asked" });
+    expect(agentTilesOn(mapAt(0), entry(["2/0/0"]))).toEqual({ numbers: [0, 1, 8, 9], count: 4, change: "asked" });
     expect(agentTilesOn(mapAt(0), entry(["4/2/0", "4/3/1", "3/3/0", "3/3/0", "3/8/0", "north", 7])))
-      .toEqual({ numbers: [1, 3], here: 3, change: "asked" });
+      .toEqual({ numbers: [1, 3], count: 2, change: "asked" });
+  });
+
+  test("more of them than a map selects are none of its tiles, and are counted all the same", () => {
+    expect(agentTilesOn(mapAt(0, { zoom: 19 }), entry(["8/65/95"]))).toEqual({ numbers: [], count: 4 ** 11, change: "asked" });
   });
 
   test("an entry on a layer, or on another field, is on rows, and a map nobody selects tiles on takes none", () => {
@@ -266,7 +270,7 @@ describe("the tiles a map lights", () => {
   const map = mapAt(0, { picked: [40] });
   const received = [{ details: { bar: { type: VisInteractionType.POINT, data: [{ tile_id: "3/2/0" }], priority: 1 } }, priority: 1 }];
   const ofAnotherTable = [{ details: { bar: { type: VisInteractionType.POINT, data: [{ species: "oak" }], priority: 1 } }, priority: 1 }];
-  const agents: AgentTiles = { numbers: [3], here: 1, change: "asked" };
+  const agents: AgentTiles = { numbers: [3], count: 1, change: "asked" };
   const own = tilesTold([1], 3);
 
   test("those of the agent's selection it shows, else those it receives, else its own, else its document's", () => {

@@ -588,8 +588,18 @@ describe("an agent's selection of map tiles", () => {
         await node.play();
         expect(lit()).toEqual([NW, NE, SW, SE]);
         expect(told(node)).toEqual([{ autk_selection: ofTiles([NW, NE, SW, SE], { agentChange: "change-1" }) }]);
-        // One of the two values names a tile.
-        expect(status()).toEqual({ changeId: "change-1", state: "shown", here: 1, kind: "map" });
+        expect(status()).toEqual({ changeId: "change-1", state: "shown", here: 4, count: 4, kind: "map" });
+    });
+
+    test("is counted at the map's own zoom, and none of it is here when it is more than a map selects", async () => {
+        const data: Record<string, unknown> = { sharedSelections: asked(["17/33632/48716"]) };
+        const node = mount({ map: { basemap: { ...TILES, source: { ...TILES.source, maxZoom: 19 }, pickZoom: 19 }, ...HERE } }, "", data);
+        await node.play();
+        expect(lit(0, 19)).toHaveLength(16);
+        expect(status()).toEqual({ changeId: "change-1", state: "shown", here: 16, count: 16, kind: "map" });
+        await bring(node, data, asked(["8/65/95"], "change-2"));
+        expect(lit(0, 19)).toEqual([]);
+        expect(status()).toEqual({ changeId: "change-2", state: "shown", here: 0, count: 4 ** 11, kind: "map" });
     });
 
     test("replaced shows the other's tiles, and taken off gives the map the person's pick back", async () => {
@@ -622,7 +632,7 @@ describe("an agent's selection of map tiles", () => {
         await node.play();
         await pick([NW, SE]);
         expect(lastTold(node)).toEqual({ autk_selection: ofTiles([NW, SE]) });
-        expect(status()).toEqual({ changeId: "change-1", state: "dismissed", here: 1, kind: "map" });
+        expect(status()).toEqual({ changeId: "change-1", state: "dismissed", here: 1, count: 1, kind: "map" });
         act(() => showAgentSelection("map", NODE_VIEW));
         await settled();
         expect(lit()).toEqual([NW]);

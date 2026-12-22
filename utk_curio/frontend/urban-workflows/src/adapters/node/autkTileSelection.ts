@@ -16,7 +16,7 @@ import { newestAutkSelect, selectsOfView, type AutkSelect } from '../../utils/au
 import { AGENT_CHANGE, agentChangeOfSelect, type AgentSelectionEntry } from '../../utils/references/agentSelections';
 import { DRAWN_AGAIN, type SelectionTag } from '../../utils/references/selectionTags';
 import {
-    TILE_ID, isTileSelect, tileIdsPicked, tileOfId, tileSelect, tileSelectState, tilesAt,
+    TILE_ID, isTileSelect, tileIdsPicked, tileSelect, tileSelectState, tilesAt,
 } from '../../utils/references/tileSelections';
 import { isActiveSelect, type IncomingSelection } from '../../utils/selectionMatch';
 import { grammarMaps } from './autkMapDrawing';
@@ -81,8 +81,8 @@ export function emptiedSelect(select: AutkSelect | undefined): AutkSelect {
     };
 }
 
-/** The tiles of a map that an agent's selection stands for, by their numbers, how many of its values name a tile, and its change. */
-export type AgentTiles = { numbers: number[]; here: number; change: string };
+/** What an agent's selection is on a map: its tiles, by their numbers, none when they are more than a map selects; how many they are all the same; and its change. */
+export type AgentTiles = { numbers: number[]; count: number; change: string };
 
 /**
  * What the agent's selection *entry* stands for on *map*: null when the entry
@@ -90,8 +90,8 @@ export type AgentTiles = { numbers: number[]; here: number; change: string };
  */
 export function agentTilesOn(map: TileMap | undefined, entry: AgentSelectionEntry): AgentTiles | null {
     if (!map?.selects || entry.field !== TILE_ID || entry.layer !== undefined) return null;
-    const named = new Set(entry.values.filter((id) => tileOfId(id) !== null));
-    return { numbers: tilesAt([...named], map.zoom).numbers ?? [], here: named.size, change: entry.changeId };
+    const { numbers, count } = tilesAt(entry.values, map.zoom);
+    return { numbers: numbers ?? [], count, change: entry.changeId };
 }
 
 /** The tiles of *map* that its select *select* holds, by their numbers: none for rows, and null when it holds only how many there are. */
