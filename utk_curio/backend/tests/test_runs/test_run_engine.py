@@ -540,6 +540,20 @@ class TestAnAutarkNodeThatOnlyLoadsData:
         assert "count" not in recorder.calls
         assert outcome(events)["status"] == "failed"
 
+    def test_an_attempt_that_was_stopped_is_not_tried_again(self):
+        """Its reply says so (``run_place.STOPPED``), with no output, as a
+        failed attempt's has none: a Stop is no failure to try once more."""
+        from utk_curio.sandbox import run_place
+
+        attempts = []
+
+        def stopped(step, code, input_ref):
+            attempts.append(step.node_id)
+            return run_place.stopped_reply()
+
+        run(spec([node("osm", AUTARK, DATA_SPEC)]), stopped)
+        assert attempts == ["osm"]
+
     def test_any_other_node_is_tried_once(self):
         attempts = []
         recorder = Recorder(fail={"a", "j"}, on_call=lambda step: attempts.append(step.node_id))
