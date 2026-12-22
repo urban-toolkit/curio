@@ -12,7 +12,9 @@ of ``reads.read``, run in a process of its own while isolation is on:
 
 A description is ``util/map_tile_source.py``'s. Every raster is opened through
 ``geo_open.py``, by its path or through a VRT the read writes in its own folder
-from the description the server checked.
+from the description the server checked. Cells are read from a copy the read
+makes of what it needs of them (:func:`_copy_cells`), so those that cannot be
+read are never taken for cells with no data.
 """
 from __future__ import annotations
 
@@ -367,13 +369,14 @@ def _range_of(source, level, folder, **files) -> list:
         return [0.0, 255.0]
     import numpy as np
 
-    path = os.path.join(folder, "range.vrt")
+    path, copy = os.path.join(folder, "range.vrt"), os.path.join(folder, "range.tif")
     _write(path, sources.vrt(source, level, **files))
-    low, high = math.inf, -math.inf
     with geo_open.raster(path) as dataset:
+        _copy_cells(source, dataset, copy, TILED="YES")
+    low, high = math.inf, -math.inf
+    with _copy_of_its_own(), geo_open.raster(copy) as dataset:
         for _place, window in dataset.block_windows(1):
-            with _cells_of(source):
-                cells = dataset.read(window=window)
+            cells = dataset.read(window=window)
             cells = cells[np.isfinite(cells)]
             if cells.size:
                 low, high = min(low, float(cells.min())), max(high, float(cells.max()))
@@ -421,6 +424,10 @@ def build_overviews(values, options, folder):
     with written_now("What this read writes"):
         _write(path, sources.vrt(source, raster=raster))
         _write(half, sources.half_vrt(source, path))
+        # First, since a copy that may take minutes is not made once more, as
+        # a block's is (_copy_cells;
+        # test_levels_are_made_though_gdal_remembers_their_file).
+        geo_open.forget_kept_files()
         # The finest level alone first: it is read twice for the others, and
         # the source once.
         with geo_open.raster(half) as dataset, _cells_of(source):
@@ -495,7 +502,7 @@ def _block_pixels(source, z, x, y, columns, rows, folder, files):
         if not near:
             return None
         _unchanged(near)
-    path = os.path.join(folder, "block.vrt")
+    path, copy = os.path.join(folder, "block.vrt"), os.path.join(folder, "block.tif")
     _write(path, sources.vrt(source, level, window=window, **files))
     # Without a no-data value of its own, a floating-point band's NaN cells
     # would spread to the pixels around them.
@@ -505,9 +512,13 @@ def _block_pixels(source, z, x, y, columns, rows, folder, files):
         with geo_open.on_the_web_map(
             dataset, box, columns * side, rows * side, src_nodata=nodata, nodata=nodata, UNIFIED_SRC_NODATA="NO",
         ) as warped:
-            with _cells_of(source):
-                cells = warped.read()
-            return _as_pixels(cells, source)
+            # In one strip, since GDAL copies no less than one at a time: it
+            # resamples each part of a warp by itself, not as it does the whole
+            # (test_three_bands_alike_are_drawn_as_one_of_them_alone).
+            _copy_cells(source, warped, copy, INTERLEAVE="PIXEL", BLOCKYSIZE=rows * side)
+    with _copy_of_its_own(), geo_open.raster(copy) as dataset:
+        cells = dataset.read()
+    return _as_pixels(cells, source)
 
 
 def _cells_a_pixel(source, seen, pixel) -> float:
@@ -541,12 +552,36 @@ def _window_of(source, seen, coarser) -> tuple:
     return left, top, right - left, bottom - top
 
 
+def _copy_cells(source, dataset, path, **options) -> None:
+    """Copy the cells of *source* that *dataset* reads, its VRT or a warp of
+    it, to a GeoTIFF of this read's own at *path*, which they are then read
+    from.
+
+    A copy fails when any of its cells cannot be read. rasterio's read of
+    *dataset* fails only when GDAL says why, and gives cells with no data, or
+    whatever was in memory, when it does not: for an error in a thread of
+    GDAL's own, as in a tile of a JPEG 2000 file, and for a file GDAL could not
+    open before in this process. That file may open now, as a disk that was
+    full may have room, so a copy that fails is made once more, from files
+    opened anew (``geo_open.forget_kept_files``)."""
+    with written_now("What this read writes"), _cells_of(source):
+        try:
+            geo_open.copy_raster(dataset, path, **options)
+        except Exception as exc:
+            if not _is_gdals(exc):
+                raise
+            geo_open.forget_kept_files()
+            geo_open.copy_raster(dataset, path, **options)
+
+
 @contextlib.contextmanager
 def _cells_of(source):
-    """While cells of *source* are read: an error of GDAL's over cells it cannot
-    read refuses the read, 422, in words a person can use, which name the file
-    of a collection they are in when that can be told. GDAL's own go to the log.
-    One that ran out of memory is raised as it is."""
+    """While cells of *source* are copied: an error of GDAL's over cells it
+    cannot read refuses the read, 422, in words a person can use, which name the
+    file of a collection they are in when that can be told. GDAL's own go to the
+    log. A later read of this process, or a node's code in it, then opens the
+    files anew (``geo_open.forget_kept_files``). An error that ran out of memory
+    is raised as it is."""
     from utk_curio.sandbox.util.map_tile_store import without_keys
 
     try:
@@ -554,6 +589,7 @@ def _cells_of(source):
     except Exception as exc:
         if not _is_gdals(exc):
             raise
+        geo_open.forget_kept_files()
         said = f"{exc} {exc.__cause__ or ''}".strip()
         print(
             f"[read] cells of map tiles that could not be read: {without_keys(said)}", file=sys.__stderr__, flush=True,
@@ -566,10 +602,10 @@ def _cells_of(source):
 
 @contextlib.contextmanager
 def _copy_of_its_own():
-    """While a read copies a file it wrote itself: an error of GDAL's, which
-    names no number as it runs out of room (``reads.written_now``), says nothing
-    of the source, so the read is refused as one that cannot be made now, 503.
-    One that ran out of memory is raised as it is."""
+    """While a read copies or reads a file it wrote itself: an error of GDAL's,
+    which names no number as it runs out of room (``reads.written_now``), says
+    nothing of the source, so the read is refused as one that cannot be made
+    now, 503. One that ran out of memory is raised as it is."""
     try:
         yield
     except Exception as exc:
@@ -580,10 +616,12 @@ def _copy_of_its_own():
 
 def _is_gdals(exc) -> bool:
     """Whether *exc* is an error of GDAL's, but for one that ran out of
-    memory."""
+    memory: rasterio raises ``SystemError`` for a copy that GDAL gives no reason
+    for not making."""
     from utk_curio.sandbox.reads.imports import _ran_out_of_memory
 
-    return type(exc).__module__.split(".")[0] == "rasterio" and not _ran_out_of_memory(exc)
+    gdals = isinstance(exc, SystemError) or type(exc).__module__.split(".")[0] == "rasterio"
+    return gdals and not _ran_out_of_memory(exc)
 
 
 def _damaged_file(source, said):

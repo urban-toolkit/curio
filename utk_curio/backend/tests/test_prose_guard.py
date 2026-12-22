@@ -125,6 +125,8 @@ CODE = {
      "\n        CREATE TABLE IF NOT EXISTS arti"): "SQL",
     ("utk_curio/sandbox/util/edit_expr.py", "<module>",
      "(?P<num>[0-9]+(?:\\.[0-9]*)?(?:[eE][+-]?["): "a pattern",
+    ("utk_curio/sandbox/util/map_tile_source.py", "half_vrt",
+     '<VRTRasterBand dataType="" band=""><Colo'): "the XML of a band of map tiles' first level, which GDAL reads",
     ("utk_curio/tools/preview_runner.py", "<module>",
      "\nwindow.__curioDrive = function (stateNa"): "the JavaScript the preview runner runs",
 }
