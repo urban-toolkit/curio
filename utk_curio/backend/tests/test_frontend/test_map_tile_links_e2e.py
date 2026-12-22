@@ -342,20 +342,21 @@ def test_a_hosted_guest_draws_their_own_copys_raster_and_no_other_guest_gets_a_l
 
     The second guest names the first one's output, as their own canvas would,
     with the first one's copy in the header, on the path of that copy, and on
-    the example's dashboard, and each time is told it is not there."""
+    the example's dashboard, and each time is told it is not there. The first
+    one's link opens nothing on the path of the second one's copy."""
     backend = current_server
     example = _example(backend, True, _spec())
     guests = _guests_off_the_examples_process(backend, example, _processes(), 2)
     copies = [named_dataflow(backend, guest, example) for guest in guests]
     assert len({example, *copies}) == 3, f"the copies of {example}: {copies}"
 
-    made = []
+    made, links = [], []
     for guest, copy, color in zip(guests, copies, (BRICK, LEAF)):
         made.append(_play(backend, guest, example, _writes(color), names=copy))
-        link = _link(backend, _canvas(example), made[-1], token=guest, names=copy)
-        path = urlsplit(link["urlTemplate"]).path
+        links.append(_link(backend, _canvas(example), made[-1], token=guest, names=copy))
+        path = urlsplit(links[-1]["urlTemplate"]).path
         assert path.startswith(f"/api/projects/{copy}/map-tiles/"), f"{path} is not of the copy {copy}"
-        _draws(backend, link, color)
+        _draws(backend, links[-1], color)
 
     firsts, seconds = copies
     for route, names in (
@@ -363,6 +364,7 @@ def test_a_hosted_guest_draws_their_own_copys_raster_and_no_other_guest_gets_a_l
         (_dashboard(example), seconds),
     ):
         _refused(_asked_for(backend, route, made[0], token=guests[1], names=names), 404, "not-found")
+    _refused(_ask(backend + _tile(links[0])[0].replace(firsts, seconds)), 403, "link-refused")
 
 
 # ---------------------------------------------------------------------------
