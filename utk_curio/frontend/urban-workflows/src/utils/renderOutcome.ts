@@ -79,6 +79,8 @@ export interface RenderCounts {
   layersResolved?: number;
   /** Refs dropped because their table holds no rows, for the partial note. */
   emptyRefs?: string[];
+  /** Refs dropped because the input could not give their table; `inputProblem` says why. */
+  refusedRefs?: string[];
   /** The data the document asked for, for the `no-layers` message. */
   requestedRefs?: string[];
   /** What the dataflow actually produced, for the same message. */
@@ -235,21 +237,23 @@ export function partialRenderNote(counts: RenderCounts): string {
     return "";
   }
   // An empty table exists, so it is named apart from the refs to data the
-  // dataflow does not produce.
+  // dataflow does not produce. One the input could not give is named by
+  // `inputProblem`, which ends the note.
   const emptyRefs = counts.emptyRefs ?? [];
   const emptyNames = [...new Set(emptyRefs)];
-  const missing = layersRequested - layersDrawn - emptyRefs.length;
+  const refused = counts.inputProblem ? counts.refusedRefs?.length ?? 0 : 0;
+  const missing = layersRequested - layersDrawn - emptyRefs.length - refused;
   const reasons: string[] = [];
   if (emptyNames.length > 0) {
     reasons.push(`${names(emptyNames)} ${emptyNames.length === 1 ? "has" : "have"} no rows`);
   }
-  if (missing > 0 || reasons.length === 0) {
+  if (missing > 0 || reasons.length + refused === 0) {
     reasons.push(
       `${emptyNames.length > 0 ? "the others" : "the rest"} name data the ` +
       `dataflow does not produce (asked for: ${names(counts.requestedRefs)}; ` +
       `available: ${names(counts.availableRefs)})`,
     );
   }
-  const note = `drew ${layersDrawn} of ${layersRequested} layers: ${reasons.join("; ")}.`;
-  return bounded(counts.inputProblem ? `${note} ${counts.inputProblem}` : note);
+  const why = [reasons.length > 0 ? `${reasons.join("; ")}.` : "", counts.inputProblem ?? ""];
+  return bounded(`drew ${layersDrawn} of ${layersRequested} layers: ${why.filter(Boolean).join(" ")}`);
 }

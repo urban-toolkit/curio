@@ -1,6 +1,6 @@
 import { apiFetch } from "../utils/authApi";
 
-/** What the server knows of an EPSG coordinate system, by PROJ's own list. */
+/** What the server knows of a coordinate system, by PROJ's own list. */
 export interface CoordinateSystem {
   /** The system in PROJJSON, which proj4 reads. */
   definition: { type: string; name: string };
@@ -13,9 +13,9 @@ const ANSWER_TIMEOUT_MS = 15_000;
 
 export const coordinateSystemsApi = {
   /**
-   * The system *code* names, as `EPSG:3435`, or null when the code names none
-   * a layer of the map can be in. Fails when the server gives no answer, or
-   * none within {@link ANSWER_TIMEOUT_MS}.
+   * The system *code* names, as `EPSG:3435` or `ESRI:102003`, or null when the
+   * code names none a layer of the map can be in. Fails when the server gives
+   * no answer, or none within {@link ANSWER_TIMEOUT_MS}.
    */
   async read(code: string): Promise<CoordinateSystem | null> {
     const stop = new AbortController();

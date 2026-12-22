@@ -2849,7 +2849,7 @@ the edits of {editor} do not apply to what feeds it, so its lines are not known.
 
 ## network.no-coordinate-system
 
-the lines of {node} name no coordinate system by an EPSG code, so their lengths in metres are not known. Tell the user to give them one in the node that makes them.
+the lines of {node} are in no coordinate system, or in one with no code, so their lengths in metres are not known. Tell the user to put that right in the node that makes them: `set_crs` says which system their coordinates are in, and `to_crs(4326)` moves lines whose system has no code to degrees.
 
 ## network.misplaced
 

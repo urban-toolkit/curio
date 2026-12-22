@@ -6,14 +6,18 @@ Autark writes it, or ``urn:x-ogc:def:crs:EPSG:6.6:4326``; or its OGC URI,
 such as ``http://www.opengis.net/def/crs/EPSG/0/4326``. A layer that names it
 any other way is read with no coordinate system, as one that names an unknown
 system already is. An Autark raster's grid is read in the coordinate system of
-its EPSG code.
+its EPSG code. The page reads a name by the same rule: ``geoCrs.cases.json``
+holds the cases both run.
 """
 from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
 
 import pytest
+
+SHARED_CASES = Path(__file__).resolve().parents[3] / "utk_curio/frontend/urban-workflows/src/utils/geoCrs.cases.json"
 
 #: Names a layer's coordinate system is read from, without the white space
 #: around them.
@@ -154,6 +158,38 @@ def test_rows_kept_from_a_page_whose_coordinate_system_pyproj_does_not_know_are_
     assert read == {"/artifacts/store": None, "/artifact-sessions/store": None}
 
 
+def test_a_geo_table_with_no_rows_kept_from_a_page_keeps_its_coordinate_system(workspace):
+    """What a page keeps for a run's session, and for a kept run's, when none
+    of a layer's rows are left: a geo table still, in the coordinate system its
+    FeatureCollection names."""
+    from utk_curio.common.kept_sessions import new_session_id
+    from utk_curio.sandbox.app import app
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    read = {}
+    for route, session_id in (("/artifacts/store", "a-page-session"), ("/artifact-sessions/store", new_session_id())):
+        for name in (URN_3395, UNKNOWN):
+            response = app.test_client().post(route, json={
+                "sessionId": session_id,
+                "value": {"dataType": "geodataframe", "data": {**_collection(name), "features": []}},
+            })
+            try:
+                stored = response.status_code, response.get_data(as_text=True)
+            finally:
+                response.close()
+            assert stored[0] == 200, stored
+            output = json.loads(stored[1])["output"]
+            table = load_from_duckdb(output["path"], session_id=session_id)
+            read[route, name] = output["dataType"], len(table), _epsg(table.crs)
+
+    assert read == {
+        ("/artifacts/store", URN_3395): ("geodataframe", 0, 3395),
+        ("/artifacts/store", UNKNOWN): ("geodataframe", 0, None),
+        ("/artifact-sessions/store", URN_3395): ("geodataframe", 0, 3395),
+        ("/artifact-sessions/store", UNKNOWN): ("geodataframe", 0, None),
+    }
+
+
 def test_an_inline_layer_takes_its_coordinate_system_from_an_authority_code():
     from utk_curio.sandbox.util.stored_inputs import read_element
 
@@ -163,6 +199,36 @@ def test_an_inline_layer_takes_its_coordinate_system_from_an_authority_code():
     }
 
     assert read == {URN_3395: 3395, PROJ_STRING: None}
+
+
+def _shared(part):
+    """A part of the cases the page's twins read too (tests/utils/geoCrs.test.ts)."""
+    return json.loads(SHARED_CASES.read_text(encoding="utf-8"))[part]
+
+
+def test_a_systems_name_is_read_as_the_code_the_page_reads_it_as():
+    from utk_curio.sandbox.util.input_layers import system_code
+
+    names = _shared("names")
+    assert [[name, system_code(name)] for name, _ in names] == names
+
+
+def test_a_table_is_placed_by_its_code_else_by_its_numbers_as_the_page_places_it():
+    from utk_curio.sandbox.util.area_check import detect_coordinate_format
+
+    def placed(shapes, properties=None):
+        return detect_coordinate_format({
+            "type": "FeatureCollection",
+            "crs": properties and {"type": "name", "properties": properties},
+            "features": [{"type": "Feature", "geometry": shape, "properties": {}} for shape in shapes],
+        })
+
+    cases = _shared("collections")
+    read = {case["says"]: placed(case["shapes"], case["properties"]) for case in cases}
+    assert read == {case["says"]: case["format"] for case in cases}
+    # A place that is no number is none, as an empty shape's.
+    nowhere = {"type": "Point", "coordinates": [float("nan"), float("nan")]}
+    assert placed([nowhere] * 6 + [{"type": "Point", "coordinates": [-9755000, 5140000]}]) == "EPSG:3395"
 
 
 def test_an_autark_rasters_grid_takes_its_coordinate_system_from_its_epsg_code(tmp_path):

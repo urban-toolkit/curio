@@ -182,6 +182,7 @@ _TABLE_HEADERS = (
     "X-Curio-Schema",
     "X-Curio-Encoded-Object-Columns",
     "X-Curio-Frame-Metadata",
+    "X-Curio-Crs",
     "X-Curio-Index-Columns",
     "X-Curio-Resettable-Index-Columns",
 )

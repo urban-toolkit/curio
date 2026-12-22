@@ -1,4 +1,3 @@
-import geopandas as gpd
 import pandas as pd
 import contextlib
 import json
@@ -56,6 +55,9 @@ from utk_curio.sandbox.util.codec import (
     _write_geo_parquet,
     active_geometry_name,
     cannot_hand_on,
+    frame_crs_name,
+    frame_of_features,
+    geojson_crs,
     is_geospatial_frame,
     detect_kind,
     holds_only_row_numbers,
@@ -69,6 +71,7 @@ from utk_curio.sandbox.util.codec import (
     safe_json_loads,
     periods_and_intervals_as_text,
     spill_folder_beside,
+    stored_crs_name,
     stored_index_levels,
     text_of_each_value,
 )
@@ -110,7 +113,7 @@ def parse_geodataframe(data_value):
     # df = pd.DataFrame.from_dict(data_value)
     # df['geometry'] = df['geometry'].apply(wkt.loads)
     # gdf = gpd.GeoDataFrame(df, geometry='geometry')
-    gdf = gpd.GeoDataFrame.from_features(data_value["features"])
+    gdf = frame_of_features(data_value["features"])
     # Its layer's name, Autark layer type and workspace, which parseOutput
     # hands on, and the label of the bundle part it was read from.
     sent = data_value.get('metadata')
@@ -575,13 +578,9 @@ def parseOutput(output, stored_levels=None):
         # (deprecated since 0.9, following RFC 7946). Re-inject it so that
         # JavaScript consumers (e.g. the autk-grammar behavior) can determine
         # the coordinate reference system without guessing from coordinate values.
-        if output.crs is not None:
-            epsg = output.crs.to_epsg()
-            if epsg is not None:
-                geojson_dict['crs'] = {
-                    'type': 'name',
-                    'properties': {'name': f'urn:ogc:def:crs:EPSG::{epsg}'},
-                }
+        crs = geojson_crs(output.crs)
+        if crs is not None:
+            geojson_dict['crs'] = crs
         # Which column holds the geometry, under its own pandas name. Without
         # this the browser has to guess, and cannot tell a frame whose geometry
         # is called `geom` from one that has no geometry at all.
@@ -1065,6 +1064,7 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             meta_json = _serialize_parquet_meta(
                 frame_metadata=kept_geo_table_metadata(value),
                 encoded_object_columns=encoded_object_columns,
+                crs=frame_crs_name(value),
             )
             keep.row(art_id, 'geodataframe', node_id=node_id, value_str=rel_path, value_json=meta_json)
 
@@ -1411,7 +1411,9 @@ def open_tabular_arrow_from_duckdb(art_id, session_id=None, *, allow_geometry=Fa
     batch at a time rather than the whole table (#408).
 
     Returns:
-        (parquet_file, kind, frame_metadata, encoded_object_columns)
+        (parquet_file, kind, frame_metadata, encoded_object_columns, crs),
+        *crs* the name the table's coordinate system was stored with
+        (``codec.stored_crs_name``), None for a table that has none.
 
     Raises:
         KeyError: artifact does not exist or belongs to a different session.
@@ -1457,7 +1459,7 @@ def open_tabular_arrow_from_duckdb(art_id, session_id=None, *, allow_geometry=Fa
             parquet_file.close()
             raise ValueError("Arrow IPC sends no table with no columns")
         frame_metadata, encoded_object_columns = _parse_parquet_meta(v_json)
-        return parquet_file, kind, frame_metadata, encoded_object_columns
+        return parquet_file, kind, frame_metadata, encoded_object_columns, stored_crs_name(v_json)
     finally:
         try:
             con.close()
@@ -2267,6 +2269,7 @@ def save_dataset_parquet(output, kind):
             meta_json = _serialize_parquet_meta(
                 frame_metadata=kept_geo_table_metadata(output),
                 encoded_object_columns=encoded_object_columns,
+                crs=frame_crs_name(output),
             )
         else:
             prepared, encoded_object_columns = _prepare_frame_for_parquet(output)

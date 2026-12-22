@@ -21,6 +21,7 @@ import base64
 import contextlib
 import datetime
 import errno
+import functools
 import json
 import math
 import os
@@ -107,6 +108,16 @@ def is_geospatial_frame(value):
     changing shape as it moves through the system.
     """
     return isinstance(value, gpd.GeoDataFrame) and active_geometry_name(value) is not None
+
+
+def frame_of_features(features):
+    """The GeoDataFrame of *features*, a FeatureCollection's. With no features
+    it has its geometry column too, which ``from_features`` of geopandas
+    before 1.2 makes from the rows it reads: a layer with no rows, such as a
+    new one in Map Editor with nothing drawn in it yet, is a geo table
+    (:func:`is_geospatial_frame`), so it keeps its layer's name and coordinate
+    system, and can be written as GeoJSON."""
+    return gpd.GeoDataFrame.from_features(features, columns=None if features else ["geometry"])
 
 
 def _make_serializable(val):
@@ -313,12 +324,16 @@ def _prepare_frame_for_parquet(frame, geometry_col=None):
 
     return prepared, encoded_object_columns
 
-def _serialize_parquet_meta(frame_metadata=None, encoded_object_columns=None):
+def _serialize_parquet_meta(frame_metadata=None, encoded_object_columns=None, crs=None):
     payload = {}
     if frame_metadata:
         payload["frame_metadata"] = frame_metadata
-    if encoded_object_columns:
-        payload["encoded_object_columns"] = encoded_object_columns
+    if encoded_object_columns or crs:
+        # Beside a system's name even when empty: a payload with neither of
+        # these two keys is read as an older row's own metadata.
+        payload["encoded_object_columns"] = encoded_object_columns or []
+    if crs:
+        payload["crs"] = crs
     return json.dumps(payload) if payload else None
 
 def _parse_parquet_meta(meta_json):
@@ -337,6 +352,90 @@ def _parse_parquet_meta(meta_json):
 
     # Backward compatibility: older geodataframe rows stored only ``gdf.metadata``.
     return payload, []
+
+def stored_crs_name(meta_json):
+    """The name of its coordinate system a geo table was stored with
+    (:func:`crs_name`), from its row's *meta_json*, or None: it had none, or
+    the row is from before tables were stored with one."""
+    try:
+        payload = json.loads(meta_json or "null")
+    except ValueError:
+        return None
+    # An older row's own metadata has no such list, and a "crs" in it is the user's.
+    return payload.get("crs") if isinstance(payload, dict) and "encoded_object_columns" in payload else None
+
+#: What pyproj calls a system whose definition gives it no name.
+NO_CRS_NAME = "unknown"
+
+def short_crs_name(name):
+    """*name*, what a coordinate system calls itself, cut to the 120
+    characters a stored table keeps of it, which every answer of its rows
+    carries in a header; None for no text."""
+    return (name.strip()[:120] or None) if isinstance(name, str) else None
+
+def crs_name(crs):
+    """What names *crs*, a frame's own coordinate system, wherever a table in
+    it is stored: the EPSG code PROJ finds for it (``EPSG:26916``), else its
+    code of another authority (``ESRI:102003``), else, for a projected system
+    no code is found for, what it calls itself. None for no system, and for
+    one in degrees with no code: the page reads a table in either by its
+    numbers.
+
+    A projected system in 3D, and any system beside a vertical one, is named by
+    its horizontal part, which says where its shapes lie. A shift to another
+    datum that is all zeros (``+towgs84=0,0,0,0,0,0,0``) moves nothing and is
+    left out; PROJ finds no code for a system with any other."""
+    if crs is None:
+        return None
+    if crs.is_compound:
+        crs = crs.sub_crs_list[0]
+    # A shift by a grid has no numbers.
+    shift = crs.coordinate_operation.towgs84 if crs.is_bound else None
+    if shift and not any(shift):
+        crs = crs.source_crs
+    if crs.is_projected and len(crs.axis_info) == 3:
+        crs = crs.to_2d()
+    return _searched_crs_name(crs)
+
+@functools.lru_cache(maxsize=100)
+def _searched_crs_name(crs):
+    """What :func:`crs_name` finds for *crs*. The last hundred names are kept,
+    each by its system's definition, as pyproj tells two systems apart: PROJ
+    can search its database for seconds for one, and a node can return a
+    hundred tables in one system."""
+    from utk_curio.sandbox.util.input_layers import system_code
+
+    epsg = crs.to_epsg()
+    found = ("EPSG", epsg) if epsg else crs.to_authority()
+    code = "%s:%s" % found if found else None
+    if system_code(code):
+        return code
+    if not crs.is_projected:
+        return None
+    name = short_crs_name(crs.name)
+    return NO_CRS_NAME if name is None or system_code(name) else name
+
+def frame_crs_name(frame):
+    """:func:`crs_name` of a geo table's own system, or None when its geometry
+    column is gone or holds no shapes, for which geopandas has no ``crs``."""
+    try:
+        return crs_name(frame.crs)
+    except AttributeError:
+        return None
+
+def geojson_crs(crs):
+    """*crs* as the GeoJSON ``crs`` of a table in it (:func:`crs_name`): a code
+    as its OGC urn, and a system with no code by what it calls itself, marked
+    ``projected``, for which the page draws no map (``utils/geoCrs.ts``). None
+    when it has no name."""
+    from utk_curio.sandbox.util.input_layers import system_code
+
+    name = crs_name(crs)
+    if name is None:
+        return None
+    if system_code(name) is None:
+        return {"type": "name", "properties": {"name": name, "projected": True}}
+    return {"type": "name", "properties": {"name": "urn:ogc:def:crs:" + name.replace(":", "::")}}
 
 #: The key of a frame's ``metadata`` that holds the label of the bundle part it
 #: was read from (``catalog_helpers._read_bundle``), which a zip of the frames
@@ -1289,6 +1388,28 @@ def index_as_columns(frame, names=None):
     if all(isinstance(label, str) and label == name for label, name in zip(frame.columns, columns)):
         return frame
     return frame.set_axis(pd.Index(columns, dtype=object), axis=1)
+
+
+def named_levels_as_columns(frame):
+    """``(table, names)``: *frame* with a column after its own for each level of
+    its row labels that has a name, such as ``street`` after
+    ``dissolve(by="street")``, as the page shows a geo table, and the names of
+    those levels. The labels stay as they are, and a category's are the values
+    they are in the column. A ``RangeIndex`` has none, as a stored geo table
+    keeps its numbers in no column, and a level named as one of the columns is
+    not shown by that name."""
+    index = frame.index
+    names = [] if isinstance(index, pd.RangeIndex) else [
+        name for name in index.names if name is not None and name not in frame.columns and index.names.count(name) == 1
+    ]
+    if not names:
+        return frame, names
+    shown = frame.copy(deep=False)
+    shown.__dict__["metadata"] = frame.__dict__.get("metadata")
+    for name in names:
+        level = index.get_level_values(name)
+        shown[name] = pd.Index(level.tolist()) if isinstance(level.dtype, pd.CategoricalDtype) else level
+    return shown, names
 
 
 def _as_label(value):

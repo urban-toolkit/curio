@@ -82,10 +82,13 @@ class _Drawn:
         return self
 
     def table(self):
-        """Its features as a table, GeoJSON ones in no coordinate system."""
-        import geopandas as gpd
+        """Its features as a table: GeoJSON ones in no coordinate system, and
+        row labels that have a name in a column, as a map reads them."""
+        from utk_curio.sandbox.util import codec
 
-        return self.frame if self.frame is not None else gpd.GeoDataFrame.from_features(self.fc["features"])
+        if self.frame is None:
+            return codec.frame_of_features(self.fc["features"])
+        return codec.named_levels_as_columns(self.frame)[0]
 
 
 class _Shown(NamedTuple):
@@ -315,17 +318,17 @@ def _asked_layer(shown, wanted):
 
 
 def _placed(layer):
-    """``(table, crs)``: *layer* as a table, and the coordinate system of its
-    lines: its own, or for GeoJSON the one the map draws it in."""
-    from utk_curio.sandbox.reads import geo_open
-    from utk_curio.sandbox.util import area_check
+    """``(table, crs)``: *layer* as a table, and the code of the coordinate
+    system the map draws its lines in: a table's own, any authority's, or for
+    GeoJSON the one the map reads it in."""
+    from utk_curio.sandbox.util import area_check, codec, input_layers
 
     table = layer.table()
     if layer.fc is not None:
         return table, area_check.detect_coordinate_format(layer.fc)
-    crs = table.crs
-    if crs is None or (geo_open.epsg_code(crs) is None and not crs.equals("EPSG:4326", ignore_axis_order=True)):
-        raise _refused(422, "no-coordinate-system", "the layer names no coordinate system by an EPSG code")
+    crs = input_layers.system_code(codec.frame_crs_name(table))
+    if crs is None:
+        raise _refused(422, "no-coordinate-system", "the layer names no coordinate system by a code")
     return table, crs
 
 

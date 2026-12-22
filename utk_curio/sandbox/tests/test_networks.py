@@ -589,15 +589,52 @@ def test_geojson_that_names_no_system_is_read_as_the_map_draws_it(tmp_path, crs)
     assert answer["problems"][0]["at"] == pytest.approx(_lonlat(100, 98.2), abs=1e-6)
 
 
+@pytest.mark.parametrize("crs", [
+    "ESRI:102003", "+proj=utm +zone=16 +datum=WGS84 +units=m +no_defs", "EPSG:32616+5703",
+], ids=["another-authoritys-code", "a-proj-text", "heights-beside"])
+def test_a_table_is_checked_in_each_system_the_map_places_it_by(tmp_path, crs):
+    """The map draws a table by the code of its system, which PROJ finds for
+    one written as a text too, and a check finds there what it finds in
+    degrees."""
+    found, degrees = (_checked(tmp_path, _table(_unsound(), crs=each)) for each in (crs, "EPSG:4326"))
+
+    def told(answer):
+        return [{k: v for k, v in problem.items() if k != "at"} for problem in answer["problems"]]
+
+    assert found["counts"] == {"end": 2, "crossing": 2, "touch": 1, "duplicate": 1, "part": 1}
+    assert told(found) == told(degrees)
+    for problem, same in zip(found["problems"], degrees["problems"]):
+        assert problem["at"] == pytest.approx(same["at"], abs=1e-6)
+
+
+def test_the_lines_are_told_apart_by_row_labels_that_have_a_name(tmp_path):
+    """Those of ``dissolve(by="street")`` are the column ``street`` on the map,
+    in its Map Editor and for a selection, before and after an edit."""
+    table = _table().rename(columns={"segment_id": "street"}).set_index("street")
+    layers = [{**CHIP, "selects": "street"}]
+    joined = {"op": "geometry", "ids": ["s1"], "geometry": _shape(_line((100, 0), (100, 100))), "crs": "EPSG:4326"}
+    renamed = {"op": "set", "ids": ["s1"], "column": "street", "value": "Elm"}
+
+    for editor, line in ((None, "s1"), (_editor(key="street"), "s1"), (_editor(renamed, key="street"), "Elm")):
+        answer = _checked(tmp_path, table, layers=layers, editor=editor)
+        assert (answer["key"], [(p["kind"], p["line"], p["to"]) for p in answer["problems"]]) == (
+            "street", [("end", line, "s2")])
+        found = _ask(tmp_path, table, {"match": {"field": "street", "values": [line, "zz"]}}, layers=layers, editor=editor)
+        assert (found["values"], found["missing"]) == ([line], ["zz"])
+    assert _checked(tmp_path, table, layers=layers, editor=_editor(joined, key="street"))["counts"]["end"] == 0
+    assert _refused(tmp_path, table, {"check": {"key": "nope"}}, layers=layers)[2]["columns"] == ["street"]
+
+
 def test_a_network_that_cannot_be_measured_is_refused(tmp_path):
-    """A table with no coordinate system, one no EPSG code names, one said to
-    be in another than its coordinates are in, and an input of nothing. A
-    system with no code whose axes are EPSG:4326's is taken."""
+    """A table with no coordinate system, one in a system with no code, one said
+    to be in another than its coordinates are in, and an input of nothing.
+    Longitude and latitude by OGC's name are taken."""
     bare = _table().set_crs(None, allow_override=True)
+    own_grid = _table(crs="+proj=aea +lat_0=40 +lon_0=-96 +lat_1=20 +lat_2=60 +x_0=1000 +datum=NAD83 +units=m +no_defs")
     check = {"check": {}}
 
     assert _refused(tmp_path, bare, check)[:2] == (422, "no-coordinate-system")
-    assert _refused(tmp_path, _table(crs="ESRI:102003"), check)[:2] == (422, "no-coordinate-system")
+    assert _refused(tmp_path, own_grid, check)[:2] == (422, "no-coordinate-system")
     assert _refused(tmp_path, _table(crs=UTM).set_crs("EPSG:4326", allow_override=True), check)[:2] == (422, "misplaced")
     assert _refused(tmp_path, None, check)[:2] == (422, "no-input")
     assert _checked(tmp_path, _table().set_crs("OGC:CRS84", allow_override=True))["counts"]["end"] == 1

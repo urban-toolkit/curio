@@ -35,14 +35,15 @@ const LINE: Record<string, XY[]> = {
   "EPSG:3395": [[-9754904.7143, 5114205.7292], [-9754771.1309, 5114205.7292], [-9754771.1309, 5114339.7875], [-9754593.0197, 5114399.3695]],
   "EPSG:3857": [[-9754904.7143, 5142736.8692], [-9754771.1309, 5142736.8692], [-9754771.1309, 5142871.4283], [-9754593.0197, 5142931.233]],
   "EPSG:32616": [[447741.9167, 4636433.684], [447841.488, 4636432.954], [447842.2198, 4636532.8785], [447975.3041, 4636576.3183]],
-  // Illinois East, in feet, which proj4 does not know.
+  // Illinois East, in feet, which proj4 does not know, by EPSG's code and by ESRI's.
   "EPSG:3435": [[1175844.3966, 1898954.8763], [1176171.1964, 1898957.5574], [1176168.5034, 1899285.5166], [1176603.0308, 1899434.8583]],
+  "ESRI:102671": [[1175844.3966, 1898954.8763], [1176171.1964, 1898957.5574], [1176168.5034, 1899285.5166], [1176603.0308, 1899434.8583]],
 };
 
-/** A layer of one line, its system named as geopandas names it. */
+/** A layer of one line, its system named by its code as the sandbox names it. */
 const lineIn = (code: string, coordinates: XY[]) => ({
   type: "FeatureCollection",
-  crs: { type: "name", properties: { name: code.replace("EPSG:", "urn:ogc:def:crs:EPSG::") } },
+  crs: { type: "name", properties: { name: `urn:ogc:def:crs:${code.replace(":", "::")}` } },
   features: [{ type: "Feature", properties: { id: 1 }, geometry: { type: "LineString", coordinates } }],
 });
 
@@ -79,7 +80,7 @@ function streetMap() {
 /** Where the map draws the line's corners, in its own pixels. */
 const DRAWN = LINE["EPSG:3395"].map(([x, y]): XY => [(x - ORIGIN[0]) / UNITS, SIZE - (y - ORIGIN[1]) / UNITS]);
 
-/** What the server says of Illinois East in feet. */
+/** What the server says of Illinois East in feet, by either code (test_coordinate_systems.py). */
 const STATE_PLANE = cases["EPSG:3435"] as unknown as CoordinateSystem;
 /** What the server says of each system it is asked for: one it does not list, it does not know. */
 let known: Record<string, CoordinateSystem> = {};
@@ -103,7 +104,7 @@ const ONE_MAP = MAPS.slice(0, 1);
 const drawIn = (system?: string, mapId = "map") => act(() => registerEditMap(mapId, {}, undefined, undefined, system));
 
 beforeEach(() => {
-  known = { "EPSG:3435": STATE_PLANE };
+  known = { "EPSG:3435": STATE_PLANE, "ESRI:102671": STATE_PLANE };
   up = true;
   server.mockClear();
   global.fetch = server as unknown as typeof fetch;
@@ -183,6 +184,10 @@ describe("a system that goes through proj4", () => {
     expect(coordinates!.toMap(corner)).toBe(coordinates!.toMap(corner));
     // The corner itself is left as its layer holds it.
     expect(corner).toEqual([447741.9167, 4636433.684]);
+    // A code written with its version, or as a uri, is that system.
+    for (const name of ["urn:ogc:def:crs:EPSG:9.9.1:32616", "http://www.opengis.net/def/crs/EPSG/0/32616"]) {
+      expect(placingOf({ ...layerIn("EPSG:32616"), crs: { type: "name", properties: { name } } }).coordinates).toBe(coordinates);
+    }
   });
 
   test("a height is left out on the way to the map, and a place the system has no coordinates for is not a number", () => {
@@ -290,6 +295,24 @@ describe("a system proj4 does not know", () => {
     });
   });
 
+  test("one of another authority than EPSG is asked for by that authority's code", async () => {
+    known["ESRI:102672"] = STATE_PLANE;
+    expect(await opened(lineIn("ESRI:102672", FEET))).toEqual({ coordinates: expect.anything(), problem: null });
+    expect(askedFor()).toEqual(["ESRI:102672"]);
+  });
+
+  test.each([
+    ["in metres", "unknown", LINE["EPSG:32616"]],
+    ["whose numbers pass for degrees", "City grid", LINE["EPSG:4326"]],
+  ])("a projected one with no code, %s, gets no tools, and nothing is asked", async (_numbers, name, corners) => {
+    const layer = { ...lineIn("", corners), crs: { type: "name", properties: { name, projected: true } } };
+    expect(await opened(layer)).toEqual({
+      coordinates: null,
+      problem: `The map's tools cannot work on this layer: Curio cannot place its coordinate system, ${name}, on the map. Change it to EPSG:4326 upstream.`,
+    });
+    expect(askedFor()).toEqual([]);
+  });
+
   test("one that proj4 and PROJ put more than 10 cm apart, at one place of its area alone, gets no tools", async () => {
     known["EPSG:2272"] = lastPlaceOff(0.09);
     expect(await opened(lineIn("EPSG:2272", FEET))).toEqual({ coordinates: expect.anything(), problem: null });
@@ -364,6 +387,15 @@ describe("a system proj4 does not know", () => {
     await waitFor(() => expect(result.current.coordinates).not.toBeNull());
     expect(LINE["EPSG:4326"].map((corner) => result.current.coordinates!.toMap(corner))).toEqual(FEET.map((corner) => corner.map((v) => expect.closeTo(v, 2))));
     expect(askedFor()).toEqual(["EPSG:3436"]);
+  });
+
+  test("where the map's is a text that is no code, a layer in another gets no tools, and nothing is asked", async () => {
+    drawIn("+proj=utm +zone=16");
+    expect(await opened(layerIn("EPSG:4326"))).toEqual({
+      coordinates: null,
+      problem: "The map's tools cannot work on this layer: Curio cannot place the map's coordinate system, +PROJ=UTM +ZONE=16. Set coordinateFormat to EPSG:3395 in the map's document.",
+    });
+    expect(askedFor()).toEqual([]);
   });
 
   test.each<[string, string, () => void, string]>([
