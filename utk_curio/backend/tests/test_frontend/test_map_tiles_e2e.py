@@ -705,6 +705,7 @@ def test_a_hosted_guest_draws_the_raster_from_their_own_copy(
         assert copy != example, "the guest's canvas works on the example itself"
         _shows_the_image(page, lambda pixels: _shows_the_areas(pixels, streets=True), asked, current_server, copy,
                          what="a raster as map tiles for a hosted guest")
+        save_node_closeup(page, STEM, MAP, test_name="guest", still=True, sweep_toasts=True)
 
 
 def test_an_agents_picture_of_the_map_holds_its_image(
@@ -722,6 +723,7 @@ def test_an_agents_picture_of_the_map_holds_its_image(
         _play_the_map(page)
         _shows_the_image(page, lambda pixels: _shows_the_areas(pixels, streets=True), asked, current_server,
                          room.project_id, what="a map of map tiles an agent looks at")
+        save_node_closeup(page, STEM, MAP, test_name="agent", still=True, sweep_toasts=True)
 
         script_agent_replies(current_server, look(MAP), REPLY, dataflow=room.project_id,
                              native_tools=True, pictures=True)
