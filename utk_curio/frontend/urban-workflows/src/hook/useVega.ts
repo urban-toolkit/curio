@@ -13,10 +13,10 @@ import { INPUTS_DATASET } from "../utils/vegaDatasets";
 import { inputTableName } from "../contracts/autkGrammar";
 import { usableCounts } from "../utils/vegaUsableRows";
 import { selectionsForTable } from "../utils/autkSelects";
-import { isActiveSelect, matchSelections, objectRows, selectIndices, type PointValue } from "../utils/selectionMatch";
+import { isActiveSelect, matchSelections, objectRows, selectIndices, type SelectDetail } from "../utils/selectionMatch";
 import { columnsOfRows, outdateReport, provideViewRows } from "../utils/references/viewSelections";
 import { providePicture, vegaPicture } from "../utils/viewPictures";
-import { DRAWN_AGAIN, FOR_OTHERS, rowsHeldBy, selectionSize, tagsOnView } from "../utils/references/selectionTags";
+import { DRAWN_AGAIN, FOR_OTHERS, rowsHeldBy, selectionSize, selectsNow, tagsOnView } from "../utils/references/selectionTags";
 import {
   AGENT_CHANGE,
   NODE_VIEW,
@@ -162,9 +162,14 @@ export const useVega = ({
     interactionsRef.current = data;
     _setInteractions(data);
   };
-  /** The select of the chart that changed last, by name, and what it holds. */
+  /** The select that holds the chart's selection, by name, and what it holds. */
   const newestSelect = (): [string, any] =>
     Object.entries<any>(interactionsRef.current).find(([, held]) => held.priority === 1) ?? ["", undefined];
+  // The select that changed last, which can hold none now while another holds the chart's selection.
+  const changedRef = React.useRef("");
+  // The selects that hold a selection no newer one of another view took the place of, the newest last: a click is the
+  // chart's selection again once the pointer leaves a highlight.
+  const standingRef = React.useRef<string[]>([]);
 
   const vgsidToIndexRef = React.useRef<Map<number, number>>(new Map());
 
@@ -309,8 +314,10 @@ export const useVega = ({
       ([circle, rows]) => rows !== null && rows.length === heldRows(circle)?.length,
     );
     if (!viewHoldsThem) return false;
-    if (pressedRef.current && filteredBrushesRef.current.has(newestSelect()[0])
-      && selectionEchoSource(input, heldInputRef.current) === data.nodeId) return true;
+    const source = selectionEchoSource(input, heldInputRef.current);
+    if (pressedRef.current && filteredBrushesRef.current.has(changedRef.current) && source === data.nodeId) return true;
+    if (source !== undefined && source !== data.nodeId
+      && Array.from(echoRows.values()).some((rows) => rows?.some((row: any) => row?.interacted === "1"))) standingRef.current = [];
     heldInputRef.current = input;
     if (echoRows.has(0)) keepInputFlags(echoRows.get(0));
     const flagOf = (t: any, circle: number) => echoRows.get(circle)?.[t.__row_index__]?.interacted ?? t.interacted;
@@ -501,6 +508,8 @@ export const useVega = ({
   }, [data.input]);
 
   useEffect(() => {
+    const newest = Array.isArray(data.interactions) ? data.interactions[data.interactions.length - 1] : undefined;
+    if (newest && newest.nodeId !== data.nodeId && selectsNow(newest.details)) standingRef.current = [];
     applyDirectSelection(currentViewRef.current);
   }, [data.interactions]);
 
@@ -1099,119 +1108,48 @@ export const useVega = ({
     // What the select *select* holds now, *value* (its top-level signal's
     // value), told to the flow: as a click, a hover or a brush in the chart
     // tells it, and as one the chart holds with nobody selecting is told, put
-    // back from the tags (#884) among them, marked as the draw's
-    // (*drawnAgain*), and one the chart leaves to the views linked to it as
-    // theirs (`selectsForOthers`). An agent's selection put in, or
+    // back from the tags (#884) among them. The one at priority 1 is the
+    // chart's selection: the select that changed or, when it holds none now,
+    // the newest that stands (`standingRef`), marked as the draw's
+    // (*drawnAgain*), and as theirs when the chart leaves it to the views
+    // linked to it (`selectsForOthers`). An agent's selection put in, or
     // taken off, is told marked (*agentChange*,
     // utils/references/agentSelections), and so is every other select that
-    // still holds one.
+    // still holds one. A select that held none and names no row now, as a
+    // hover by row over a bar that counts rows, tells nothing.
     const report = (select: string, declared: SelectType | undefined, value: any, agentChange?: string | null, drawnAgain = false) => {
-      const tell = (all: Record<string, any>) => {
-        for (const [key, detail] of Object.entries(all)) {
-          const mark = key === select ? agentChange : interactionsRef.current[key]?.[AGENT_CHANGE];
-          if (key === select ? mark !== undefined : typeof mark === "string") all[key] = { ...detail, [AGENT_CHANGE]: mark };
-        }
-        if (drawnAgain) all[select] = { ...all[select], [DRAWN_AGAIN]: true };
-        if (forOthers.has(select)) all[select] = { ...all[select], [FOR_OTHERS]: true };
-        setInteractions(all);
-      };
-      // detecting the type of interaction (point/hover or interval (brush))
+      const before: Record<string, any> = interactionsRef.current;
       const held = heldOf(value);
-      let signalAttributes = Object.keys(held);
-
-      // what a point/hover selection names: the rows' positions, or (a
-      // select over fields) the values it picked
-      let interactedElementsPoint: Array<number | PointValue> = [];
-
-      if (signalAttributes.length == 0) {
+      let detail: SelectDetail;
+      if (Object.keys(held).length === 0) {
         // no interaction
-        let previousValue = interactionsRef.current[select];
-
-        let type = VisInteractionType.UNDETERMINED;
-        let data: any = [];
-
-        if (previousValue != undefined) {
-          type = previousValue.type;
-          if (type == VisInteractionType.INTERVAL) {
-            data = {};
-          }
-        }
-
-        let interactionsKeys = Object.keys(interactionsRef.current);
-
-        let newObj: any = {};
-        for (const interactionKey of interactionsKeys) {
-          newObj[interactionKey] = {
-            type: interactionsRef.current[interactionKey].type,
-            data: interactionsRef.current[interactionKey].data,
-            priority: 0,
-            source: NodeType.VIS_VEGA,
-          };
-        }
-
-        newObj[select] = {
-          type: type,
-          data: data,
-          priority: 1,
-          source: NodeType.VIS_VEGA,
-        };
-
-        tell(newObj);
+        const type = before[select]?.type ?? VisInteractionType.UNDETERMINED;
+        detail = { type, data: type === VisInteractionType.INTERVAL ? {} : [] };
       } else if (isPointSelection(declared, held)) {
         // point/hover: the rows vega's tuple ids name, or the values a
         // select over fields picked, which every reader matches its own
         // rows against (#847)
-        if (signalAttributes.includes("_vgsid_")) {
-          for (const elem of held._vgsid_) {
-            const idx = vgsidToIndexRef.current.get(elem);
-            if (idx !== undefined) interactedElementsPoint.push(idx);
-          }
-        } else {
-          interactedElementsPoint = pointValues(held);
-        }
-
-        let interactionsKeys = Object.keys(interactionsRef.current);
-
-        let newObj: any = {};
-        for (const interactionKey of interactionsKeys) {
-          newObj[interactionKey] = {
-            type: interactionsRef.current[interactionKey].type,
-            data: interactionsRef.current[interactionKey].data,
-            priority: 0,
-          };
-        }
-
-        newObj[select] = {
-          type: VisInteractionType.POINT,
-          data: interactedElementsPoint,
-          priority: 1,
-          source: NodeType.VIS_VEGA,
-        };
-
-        tell(newObj);
+        const rows = (ids: Iterable<number>) =>
+          Array.from(ids, (id) => vgsidToIndexRef.current.get(id)).filter((index): index is number => index !== undefined);
+        detail = { type: VisInteractionType.POINT, data: "_vgsid_" in held ? rows(held._vgsid_) : pointValues(held) };
       } else {
         // interval
-
-        let interactionsKeys = Object.keys(interactionsRef.current);
-
-        let newObj: any = {};
-        for (const interactionKey of interactionsKeys) {
-          newObj[interactionKey] = {
-            type: interactionsRef.current[interactionKey].type,
-            data: interactionsRef.current[interactionKey].data,
-            priority: 0,
-          };
-        }
-
-        newObj[select] = {
-          type: VisInteractionType.INTERVAL,
-          data: held,
-          priority: 1,
-          source: NodeType.VIS_VEGA,
-        };
-
-        tell(newObj);
+        detail = { type: VisInteractionType.INTERVAL, data: held };
       }
+      const holds = isActiveSelect(detail);
+      if (!holds && !isActiveSelect(before[select]) && agentChange === undefined && !drawnAgain) return;
+      changedRef.current = select;
+      standingRef.current = [...standingRef.current.filter((name) => name !== select), ...(holds ? [select] : [])];
+      const newest = standingRef.current[standingRef.current.length - 1] ?? select;
+      const all: Record<string, any> = {};
+      for (const [key, { type, data: kept, [AGENT_CHANGE]: mark }] of Object.entries(before)) {
+        all[key] = { type, data: kept, priority: 0, source: NodeType.VIS_VEGA, ...(typeof mark === "string" ? { [AGENT_CHANGE]: mark } : {}) };
+      }
+      all[select] = { ...detail, priority: 0, source: NodeType.VIS_VEGA, ...(agentChange === undefined ? {} : { [AGENT_CHANGE]: agentChange }) };
+      all[newest] = {
+        ...all[newest], priority: 1, ...(drawnAgain ? { [DRAWN_AGAIN]: true } : {}), ...(forOthers.has(newest) ? { [FOR_OTHERS]: true } : {}),
+      };
+      setInteractions(all);
     };
     reportRef.current = report;
 
@@ -1246,6 +1184,8 @@ export const useVega = ({
     // flow holds it.
     if (!carried && (heard.length > 0 || Object.keys(interactionsRef.current).length > 0)) {
       outdateReport(interactionsRef.current);
+      changedRef.current = "";
+      standingRef.current = [];
       setInteractions(Object.fromEntries(heard.map(([select]) => [select, {
         type: VisInteractionType.UNDETERMINED,
         data: [],
