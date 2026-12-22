@@ -35,6 +35,7 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 
 import pytest
@@ -2188,6 +2189,181 @@ def test_every_process_a_node_starts_ends_when_the_node_is_stopped(isolated, wor
         # What a failure left, the node itself among it: its run then ends,
         # and its reply with it.
         for pid in [*_children_of(lifecycle._process.pid), *ran.values()]:
+            if _alive(pid):
+                os.kill(pid, signal.SIGKILL)
+        reply.read_to_the_end()
+
+
+# ---------------------------------------------------------------------------
+# Map tiles: a run reads the server's own files, each linked into a folder of
+# the run's (staging.stage_source_tiles)
+# ---------------------------------------------------------------------------
+
+def _keep_a_tile(monkeypatch, state):
+    """Keep a tile of the photo ``test_source_tiles.READS`` loads as Curio
+    keeps one it has downloaded, with its state in the folder *state*, and
+    give the tile's file."""
+    from utk_curio.backend.app.discovery.infrastructure import tile_store
+    from utk_curio.common import tile_files
+
+    from .test_source_tiles import NORTH_WEST, STORE
+
+    monkeypatch.setenv("CURIO_STATE_DIR", str(state))
+    tile_store.keep(STORE, NORTH_WEST, NORTH_WEST.tile_id.encode(), "jpg")
+    return tile_files.store_root() / STORE / tile_files.shard(NORTH_WEST) / tile_files.file_name(NORTH_WEST, "jpg")
+
+
+def _says_it_read(kept):
+    """What ``test_source_tiles.READS`` prints first of the tile whose file is
+    *kept*: its id, what the file holds, and which file it is."""
+    from .test_source_tiles import NORTH_WEST
+
+    status = kept.stat()
+    return f"{NORTH_WEST.tile_id} {NORTH_WEST.tile_id} {status.st_dev} {status.st_ino}"
+
+
+#: What a node that has read its tile tries next, each with what came of it: to
+#: change a picture of its own and the folder that is in, to change its tile and
+#: the folder that is in, and to reach the tile where the server keeps it, KEPT.
+_TRIES = '''
+def came(do):
+    try:
+        do()
+    except PermissionError:
+        return "refused"
+    except OSError as error:
+        return type(error).__name__
+    return "done"
+
+
+def changes(tile, another):
+    beside = os.path.join(os.path.dirname(tile), "beside.jpg")
+    return {
+        "written": came(lambda: open(tile, "r+b").close()),
+        "cut short": came(lambda: os.truncate(tile, 0)),
+        "given another mode": came(lambda: os.chmod(tile, 0o666)),
+        "replaced": came(lambda: os.replace(another, tile)),
+        "removed": came(lambda: os.remove(tile)),
+        "one put beside it": came(lambda: open(beside, "xb").close()),
+    }
+
+
+os.mkdir("mine")
+for name in ("mine/a.jpg", "mine/b.jpg", "c.jpg"):
+    with open(name, "wb") as handle:
+        handle.write(b"a picture of the node's own")
+kept = KEPT
+shard = os.path.dirname(kept)
+photo = os.path.dirname(shard)
+return {
+    "account": os.getuid(),
+    "a picture of its own": changes("mine/a.jpg", "mine/b.jpg"),
+    "its tile": changes(rows["path"][0], "c.jpg"),
+    "the tile where the server keeps it": {
+        "read": came(lambda: open(kept, "rb").close()),
+        "given another name": came(lambda: os.link(kept, "kept.jpg")),
+        "its folder listed": came(lambda: os.listdir(shard)),
+        "its photo's folder listed": came(lambda: os.listdir(photo)),
+        "every photo's folder listed": came(lambda: os.listdir(os.path.dirname(photo))),
+    },
+}
+'''
+
+
+def test_a_node_reads_its_tile_and_can_neither_change_it_nor_reach_where_the_server_keeps_it(
+    isolated_dropped, monkeypatch,
+):
+    """Needs the dropped fixture: root ignores mode bits. What the node does
+    with a picture of its own shows that each change is one it could make."""
+    from pathlib import Path
+
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    from .test_source_tiles import ASKED, NORTH_WEST, READS
+
+    kept = _keep_a_tile(monkeypatch, Path(os.environ["CURIO_LAUNCH_CWD"]) / ".curio")
+    code = READS + _TRIES.replace("KEPT", repr(str(kept)))
+
+    result = run_isolated(isolated_dropped, textwrap.indent(code, "    "), tiles=ASKED)
+
+    assert result["stderr"] == "", result["stderr"]
+    assert result["stdout"][0] == _says_it_read(kept), result["stdout"]
+    said = load_from_duckdb(result["output"]["path"])
+    assert said["account"] != os.getuid(), "the node ran as the server's own account"
+    came_of_it = {what: sorted(set(came.values())) for what, came in said.items() if what != "account"}
+    assert came_of_it == {
+        "a picture of its own": ["done"], "its tile": ["refused"], "the tile where the server keeps it": ["refused"],
+    }, said
+    assert kept.read_bytes() == NORTH_WEST.tile_id.encode()
+
+
+@pytest.mark.parametrize("ends", ["return 1\n", "raise RuntimeError('it ends here')\n"], ids=["returns", "raises"])
+def test_a_run_lets_go_of_its_tiles_when_the_node_ends(isolated, workspace, monkeypatch, ends):
+    """The node read the server's own file, whose one name is the server's
+    again once the run is over."""
+    from .test_source_tiles import ASKED, READS
+
+    kept = _keep_a_tile(monkeypatch, workspace / "state")
+
+    result = run_isolated(isolated, textwrap.indent(READS + ends, "    "), tiles=ASKED)
+
+    assert result["stdout"][:1] == [_says_it_read(kept)], result
+    assert ("it ends here" in result["stderr"]) is ends.startswith("raise"), result["stderr"]
+    linked_in = result["stdout"][2]
+    assert os.path.realpath(linked_in).startswith(os.path.join(_scratch_folders(), "exec-")), linked_in
+    assert (os.path.exists(linked_in), kept.stat().st_nlink) == (False, 1)
+
+
+def test_a_run_lets_go_of_its_tiles_when_the_node_is_stopped(isolated, workspace, monkeypatch):
+    """The server's file has a second name for as long as the node runs, and
+    its own alone once the run answers that it was stopped (``POST /stop``)."""
+    import copy
+    import secrets
+    import signal
+
+    from utk_curio.sandbox.app import api, app
+    from utk_curio.sandbox.isolation import lifecycle, runner
+
+    from .test_exec_reply_while_queued import _exec_body, _post
+    from .test_source_tiles import ASKED, READS
+
+    # A deadline as long as the node sleeps, so only the stop can end it
+    # within the test.
+    config = copy.copy(isolated)
+    config.wall_timeout = 120
+    monkeypatch.setattr(api, "_isolation_state", (runner.execute_isolated, config))
+    kept = _keep_a_tile(monkeypatch, workspace / "state")
+    record, part = workspace / "linked.txt", workspace / "linked.part"
+    key = secrets.token_hex(16)
+    reply = _post("/exec", {
+        **_exec_body(READS + (
+            f"with open({str(part)!r}, 'w') as handle:\n"
+            "    handle.write(rows['path'][0])\n"
+            f"os.replace({str(part)!r}, {str(record)!r})\n"
+            "import time\n"
+            "time.sleep(120)\n"
+            "return 1\n"
+        ), "curio.builtin/python-computation"),
+        "tiles": ASKED,
+        "stop_key": key,
+    })
+    try:
+        for _ in range(1200):
+            if record.exists():
+                break
+            time.sleep(0.05)
+        assert record.exists(), "the node did not read its tile"
+        linked = record.read_text()
+        assert (os.path.exists(linked), kept.stat().st_nlink) == (True, 2)
+
+        app.test_client().post("/stop", json={"key": key})
+
+        answer = reply.read_to_the_end().json()
+        assert answer.get("stopped") is True and answer["output"]["path"] == "", answer
+        assert (os.path.exists(os.path.dirname(linked)), kept.stat().st_nlink) == (False, 1)
+    finally:
+        # A node no stop ended: its run then ends, and its reply with it.
+        for pid in _children_of(lifecycle._process.pid):
             if _alive(pid):
                 os.kill(pid, signal.SIGKILL)
         reply.read_to_the_end()
