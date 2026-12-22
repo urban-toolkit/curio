@@ -30,7 +30,8 @@ Two separate things go into the page and they come from different places:
     page answers ``fetchRaster`` from these as it answers ``fetchData`` from
     ``outputs``. A raster the page's maps draw only as map tiles is not here
     (:func:`map_tiled_places`): each map asks the backend for the tiles it
-    shows, by the output's filename.
+    shows, by the output's filename. Nor is one that no map of the page reads:
+    what any other tile shows of a raster is in its envelope.
 
 Only the outputs a tile actually needs are embedded. A dataflow saved under
 ``--save-node-outputs`` has an output for every node, and a dashboard has no
@@ -375,16 +376,17 @@ def _map_tiled_inputs(node: dict) -> Set[int]:
 
 
 def map_tiled_places(spec: dict, packages: Optional["TemplateGrammars"] = None) -> Dict[str, Set[Optional[int]]]:
-    """The rasters the page's maps draw only as map tiles, by the id of the
-    node whose saved output holds them: the places in it (as
-    :func:`raster_places` gives them) whose rasters no node of the page loads.
+    """The saved outputs the page's maps read, by the id of the node that made
+    each, with the places in it (as :func:`raster_places` gives them) whose
+    rasters those maps draw only as map tiles.
 
-    The nodes that may load an output are the pinned ones, and each Autark
-    node it goes through on its way to one, which draws it before it hands it
-    on. A raster is here when each of them is an Autark node that draws it
-    only as map tiles (:func:`_map_tiled_inputs`): a map that also draws it as
-    a layer loads it, and a pinned node of another kind counts as loading all
-    it is fed. An interaction edge feeds a node nothing.
+    The maps are the pinned Autark nodes, and each Autark node an output goes
+    through on its way to a pinned one, which draws it before it hands it on.
+    No other node asks for a raster's cells, so an output that is not here
+    brings the page none of its rasters. A place is here when each map that
+    reads the output draws the raster there only as map tiles
+    (:func:`_map_tiled_inputs`): a map that also draws it as a layer loads it.
+    An interaction edge feeds a node nothing.
 
     A document names what its node's circle k is fed ``input_<k>``
     (``workflow_spec.input_slot``), and each part p of a tuple or a list wired
@@ -435,11 +437,10 @@ def map_tiled_places(spec: dict, packages: Optional["TemplateGrammars"] = None) 
         node = by_id[node_id]
         edges = sorted(incoming.get(node_id, []), key=input_slot)
         readers.extend(edge["source"] for edge in edges if passes_through(by_id[edge["source"]], packages))
-        draws = _is_autark_node(node, packages)
-        if not draws and not is_pinned(node):
+        if not _is_autark_node(node, packages):
             continue
         named = [input_slot(edge) for edge in edges] == list(range(len(edges)))
-        tiled = _map_tiled_inputs(node) if draws and named else set()
+        tiled = _map_tiled_inputs(node) if named else set()
         for circle, edge in enumerate(edges):
             for producer, alone in producers(edge["source"]).items():
                 drawn: Set[Optional[int]] = {None} if alone and circle in tiled else set()
@@ -619,10 +620,10 @@ def build_dashboard_payload(
     whether it reads over HTTP or off the disk.
 
     *fetch_raster* is handed a filename and a ``part`` (``None`` for the whole
-    output) for each raster an Autark map asks ``/raster`` for in an output a
-    tile reads as its input (:func:`raster_places`), but those the page's maps
-    draw only as map tiles (:func:`map_tiled_places`), and returns what
-    ``/raster`` answered:
+    output) for each raster an Autark map of the page asks ``/raster`` for in
+    an output it reads as its input (:func:`raster_places`), but those the
+    page's maps draw only as map tiles (:func:`map_tiled_places`), and returns
+    what ``/raster`` answered:
     ``{"status": 200, "meta", "geotiff": bytes}``, or ``{"status", "meta",
     "message"}`` for a refusal. Its GeoTIFF counts toward *limit_bytes* with
     the output's rows.
@@ -640,10 +641,10 @@ def build_dashboard_payload(
     packages = packages or TemplateGrammars.for_account()
     _refuse_tiles_that_fetch_their_own_data(spec, packages, name=name)
 
-    # The outputs the tiles read as their inputs, which a map on the page may
-    # ask /raster for.
+    # The outputs the tiles read as their inputs, and those of them a map on
+    # the page reads, whose rasters it may ask /raster for.
     needed = dashboard_source_node_ids(spec, packages)
-    tiled = map_tiled_places(spec, packages)
+    read_by_maps = map_tiled_places(spec, packages)
     unreadable: List[str] = []
 
     def cannot_read(node_id: str, filename: str, reason: str) -> None:
@@ -684,7 +685,8 @@ def build_dashboard_payload(
             continue
         outputs[filename] = envelope
         size = _json_bytes(envelope)
-        for part in raster_places(envelope, data_type, tiled.get(node_id, ())) if fetch_raster else []:
+        asks = fetch_raster is not None and node_id in read_by_maps
+        for part in raster_places(envelope, data_type, read_by_maps[node_id]) if asks else []:
             try:
                 answer = fetch_raster(filename, part)
             except Exception as exc:

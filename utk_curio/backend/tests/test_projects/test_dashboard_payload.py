@@ -830,7 +830,7 @@ def page_of(nodes, edges, outputs=None, geotiff=GEOTIFF, **fields):
 class TestARasterDrawnAsMapTiles:
     """A map draws a raster as map tiles, which the page asks the backend for as
     a person looks at them. The raster's GeoTIFF counts toward the page's
-    limit, so it travels only for a node that loads it
+    limit, so it travels only for a map that loads it
     (``map_tiled_places``)."""
 
     @pytest.mark.parametrize("name", ["input_0", "[!! input_0 !!]"], ids=["name", "chip"])
@@ -871,12 +871,21 @@ class TestARasterDrawnAsMapTiles:
     @pytest.mark.parametrize("node_type", [
         "curio.builtin/data-pool", "curio.builtin/vis-simple", "curio.builtin/vis-vega", "curio.builtin/python-computation",
     ])
-    def test_a_raster_a_card_of_another_kind_reads_travels(self, node_type):
-        _, asked = page_of(
-            [python("photo"), card("map", tiles_map("input_0")), node("other", node_type, dashboardPinned=True)],
-            [edge("photo", "map"), edge("photo", "other")],
-        )
+    def test_a_card_of_another_kind_brings_no_raster(self, node_type):
+        # Only a map asks for a raster's cells. A page of such a card alone was
+        # refused for the size of a GeoTIFF that nothing on it reads.
+        other = node("other", node_type, dashboardPinned=True)
 
+        payload, asked = page_of(
+            [python("photo"), other], [edge("photo", "other")], geotiff=b"\x00" * 3000, limit_bytes=2048,
+        )
+        assert asked == [] and payload.to_dict()["outputs"] == {"photo": RASTER_ENVELOPE}
+
+        beside = [edge("photo", "map"), edge("photo", "other")]
+        _, asked = page_of([python("photo"), card("map", tiles_map("input_0")), other], beside)
+        assert asked == []
+
+        _, asked = page_of([python("photo"), card("map", layer_map("input_0")), other], beside)
         assert asked == [("photo", None)]
 
     @pytest.mark.parametrize("photo, heights, document", [
@@ -934,12 +943,14 @@ class TestARasterDrawnAsMapTiles:
 
         assert asked == [("photo", None), ("heights", None)]
 
-    def test_an_interaction_edge_brings_a_card_no_raster(self):
-        link = {**edge("map", "chart"), "type": "Interaction", "sourceHandle": "in/out", "targetHandle": "in/out"}
+    @pytest.mark.parametrize("linked", [
+        node("linked", "curio.builtin/vis-vega", dashboardPinned=True), card("linked", layer_map("input_0")),
+    ], ids=["a-chart", "a-map"])
+    def test_an_interaction_edge_brings_a_card_no_raster(self, linked):
+        link = {**edge("map", "linked"), "type": "Interaction", "sourceHandle": "in/out", "targetHandle": "in/out"}
         payload, asked = page_of(
-            [python("photo"), python("rows"), card("map", tiles_map("input_0")),
-             node("chart", "curio.builtin/vis-vega", dashboardPinned=True)],
-            [edge("photo", "map"), edge("rows", "chart"), link],
+            [python("photo"), python("rows"), card("map", tiles_map("input_0")), linked],
+            [edge("photo", "map"), edge("rows", "linked"), link],
             {"photo": RASTER_ENVELOPE, "rows": envelope()},
         )
 
