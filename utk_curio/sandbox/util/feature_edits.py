@@ -727,7 +727,7 @@ def _time_cell(value, dtype, label):
                 # Placed by a column: from 2100 on, a summer time pandas places alone joins one an hour off.
                 placed = pd.Series([cell], index=[label]).dt.tz_localize(zone, ambiguous=True, nonexistent="shift_forward")
                 if cell.year < 1678 and placed.dt.tz_localize(None).iloc[0] != cell:
-                    return None  # pandas moves a time this old in most zones
+                    return None  # pandas before 3.1 moves a time this old in most zones
                 return placed.astype(dtype)
         return pd.Series([cell], index=[label]).astype(dtype)
     except (TypeError, ValueError, OverflowError):
