@@ -30,10 +30,17 @@ def _host(address: str) -> str | None:
         return None
 
 
+def _page_host() -> str:
+    """The one host ``--frontend-host`` serves the page on, in lower case and
+    without brackets, or "" where it opens at ``localhost``."""
+    host = config.CURIO_FRONTEND_HOST.strip("[]").lower()
+    return "" if is_loopback(host) or host in _EVERY_ADDRESS else host
+
+
 def _is_own(origin: str, host: str) -> bool:
     if is_loopback(host) or host in _EVERY_ADDRESS:
         return True
-    if host in (config.CURIO_FRONTEND_HOST.strip("[]").lower(), _host(config.BACKEND_URL)):
+    if host in (_page_host(), _host(config.BACKEND_URL)):
         return True
     return origin in [listed.strip() for listed in config.COLLAB_CORS_ORIGINS.split(",")]
 
@@ -53,9 +60,11 @@ def check(origin: str | None) -> None:
             403,
         )
     if not _is_own(origin, host):
+        elsewhere = (f"You can open it at {config.CURIO_FRONTEND_HOST} instead." if _page_host()
+                     else "On the computer it runs on, you can open it at localhost instead.")
         raise AuthError(
             f"Curio was not started for a page at {origin}. To open it there, start it again with "
             f"--collab-origins {origin}, and list every other address you open it at too, with "
-            "commas between them. On the computer it runs on, you can open it at localhost instead.",
+            f"commas between them. {elsewhere}",
             403,
         )

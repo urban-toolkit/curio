@@ -39,7 +39,7 @@ def _assert_signed_in(answer):
 
 def _refusal(answer) -> str:
     """The words of *answer*, which must sign nobody in."""
-    assert answer.status_code == 403, answer.get_json()
+    assert answer.status_code == 403, sorted(answer.get_json())
     assert set(answer.get_json()) == {"error"}
     return answer.get_json()["error"]
 
@@ -75,6 +75,18 @@ def test_a_page_at_an_address_no_option_names_is_told_the_option_that_names_it(c
     # The option also says which pages the room's connection opens for, so a
     # start that named this address alone would leave the others out.
     assert "every other address you open it at" in words
+
+
+@pytest.mark.parametrize("frontend_host, where", [
+    ("localhost", "On the computer it runs on, you can open it at localhost instead."),
+    ("0.0.0.0", "On the computer it runs on, you can open it at localhost instead."),
+    ("", "On the computer it runs on, you can open it at localhost instead."),
+    ("192.168.1.7", "You can open it at 192.168.1.7 instead."),
+    ("[fd00::7]", "You can open it at [fd00::7] instead."),
+])
+def test_the_words_end_with_where_the_page_opens_already(client, monkeypatch, frontend_host, where):
+    monkeypatch.setattr(config, "CURIO_FRONTEND_HOST", frontend_host, raising=False)
+    assert _refusal(_ask(client, UNNAMED)).endswith(where)
 
 
 @pytest.mark.parametrize("setting, value, origin", [
@@ -121,12 +133,25 @@ def test_with_accounts_a_page_signs_in_wherever_it_is_opened(client, monkeypatch
     _assert_signed_in(answer)
 
 
-#: What makes a sign-in or hands one on, and what calls it, down to the routes.
-#: On a Curio without accounts, signin_auto_guest_route asks own_page first;
-#: signup_route, signin_route and signin_guest_route refuse everyone
+#: What holds, makes or hands on a sign-in, and what uses it, down to the
+#: routes. On a Curio without accounts, signin_auto_guest_route asks own_page
+#: first; signup_route, signin_route and signin_guest_route refuse everyone
 #: (test_routes.py); and only a test rig has stub_login.
-CALLERS = {
-    "UserSession": {"users/repositories.py::create_session"},
+USES = {
+    "UserSession": {
+        "users/repositories.py::create_session",
+        # By the sign-in the asker holds.
+        "users/repositories.py::session_by_token",
+        "users/repositories.py::touch_session",
+        "users/repositories.py::invalidate_session",
+        "collaboration/auth.py::authenticate_handshake",
+        "collaboration/events.py::_sign_in",
+        # Counted, or read for the server's own reads of an account's outputs.
+        "monitor/stats.py::accounts",
+        "monitor/usage.py::_seen_since",
+        "runs/kept.py::account_sign_ins",
+    },
+    "account_sign_ins": {"runs/kept.py::readable_by_account"},
     "create_session": {"users/services.py::_auth_out", "testing/routes.py::stub_login"},
     "_auth_out": {
         "users/services.py::signup",
@@ -141,22 +166,31 @@ CALLERS = {
 }
 
 
-def _callers() -> dict[str, set[str]]:
-    """What calls each name of ``CALLERS`` in the backend's app, as
+def _name_used(node: ast.AST) -> str | None:
+    """The name *node* calls, passes on or imports under another name."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.alias) and node.asname:
+        return node.name
+    return None
+
+
+def _uses() -> dict[str, set[str]]:
+    """What uses each name of ``USES`` in the backend's app, as
     ``<file>::<function or class>``."""
-    found = {name: set() for name in CALLERS}
+    found = {name: set() for name in USES}
     for path in sorted(APP.rglob("*.py")):
         for part in ast.parse(path.read_text(encoding="utf-8")).body:
             where = f"{path.relative_to(APP).as_posix()}::{getattr(part, 'name', '<module>')}"
-            for call in ast.walk(part):
-                if isinstance(call, ast.Call):
-                    name = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
-                    if name in found:
-                        found[name].add(where)
+            for node in ast.walk(part):
+                if _name_used(node) in found:
+                    found[_name_used(node)].add(where)
     return found
 
 
 def test_nothing_else_hands_out_a_sign_in():
     """A route added here answers a Curio without accounts only after
     ``own_page.check``, or refuses there."""
-    assert _callers() == CALLERS
+    assert _uses() == USES

@@ -194,7 +194,7 @@ def test_a_hosted_guest_owns_only_its_own_copys_room_and_watches_an_accounts_dat
 
 
 def test_without_deploy_the_shared_guest_edits_its_own_dataflows(collab_app, monkeypatch):
-    """A clone without --deploy signs everyone in as the shared guest, the one
+    """A clone without --deploy signs its page in as the shared guest, the one
     local user, who owns its dataflows and edits them in their room."""
     from utk_curio.backend import config
 

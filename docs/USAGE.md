@@ -124,7 +124,7 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 
 Each server listens on its own host alone, so with the defaults only this machine reaches Curio. In a container, start Curio with `--backend-host 0.0.0.0` and `--frontend-host 0.0.0.0`, as Curio's Dockerfile and compose files do.
 
-Without `--deploy`, Curio's page signs in by itself when you open it on this machine (`localhost`, `127.0.0.1`), at the host `--frontend-host` or `--backend-url` names, or at an address `--collab-origins` lists. Opened at any other address, it does not sign in, and shows the option to add. List every address you open Curio at, as in `--collab-origins http://localhost:8080,http://192.168.1.5:8080`.
+Without `--deploy`, Curio's page signs in by itself when you open it on this machine (`localhost`, `127.0.0.1`), at the host `--frontend-host` or `--backend-url` names, or at an address `--collab-origins` lists. Opened at any other address, it does not sign in, and shows the option to add. List every address you open Curio at, as in `--collab-origins http://localhost:8080,http://192.168.1.5:8080`. If you start the servers one by one, give these options to `curio start backend` too.
 
 > [!WARNING]
 > Leave `--sandbox-host` at `127.0.0.1` unless you are genuinely running the backend on another machine. The sandbox executes arbitrary node code and, while it requires a shared secret, there is no reason to offer that surface to the network.
