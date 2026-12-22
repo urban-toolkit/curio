@@ -719,7 +719,8 @@ def _apply_discovery_acquire(
     Waits briefly on the job so the common case - a small file from a
     responsive portal - answers with the dataset. A slow one hands back the
     job id and says so, which is honest either way and is one code path rather
-    than two.
+    than two. The proposal is applied either way (:func:`_proposal_applied`),
+    but for a job that ends with nothing, which marks it ``stale`` with why.
     """
     from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 
@@ -743,25 +744,68 @@ def _apply_discovery_acquire(
             user_key, project_id, proposal_id, spec, proposal, session_id, str(exc)
         )
 
-    if started.get("alreadyPresent"):
-        dataset = started.get("dataset") or {}
-        return {"ok": True, "datasetId": dataset.get("id"), "alreadyPresent": True}
+    job_id, outcome = None, started
+    if not started.get("alreadyPresent"):
+        job_id = started.get("jobId")
+        outcome = _await_discovery_job(service, job_id) or {}
+        if outcome.get("status") in _ENDS_WITH_NO_FILE:
+            raise agents_store._mark_stale(
+                user_key, project_id, proposal_id, spec, proposal, session_id,
+                outcome.get("error") or (
+                    "that endpoint could not be added" if content.is_endpoint(proposal) else "that download did not finish"
+                ),
+            )
+    return _proposal_applied(
+        user_key, project_id, attachment_id, proposal_id, proposal, session_id,
+        dataset_id=(outcome.get("dataset") or {}).get("id"), job_id=job_id,
+    )
 
-    job_id = started.get("jobId")
-    outcome = _await_discovery_job(service, job_id)
-    if outcome is not None and outcome.get("status") == "failed":
-        raise agents_store._mark_stale(
-            user_key, project_id, proposal_id, spec, proposal, session_id,
-            outcome.get("error") or (
-                "that endpoint could not be added" if content.is_endpoint(proposal) else "that download did not finish"
-            ),
+
+def _proposal_applied(
+    user_key: str,
+    project_id: str,
+    attachment_id: str,
+    proposal_id: str,
+    proposal: dict,
+    session_id: object,
+    *,
+    dataset_id: str | None,
+    job_id: str | None,
+) -> dict:
+    """The proposal *proposal_id*, applied, as the Apply of every other
+    install leaves its own (``apply.py``): its card reads Applied and offers
+    no Apply any more, and a turn of its chat says what came of it. The
+    dataset *dataset_id* is in the Data Catalog, or, with none yet, the job
+    *job_id* is bringing it there.
+
+    The dataflow may have changed while the job was waited for, so it is read
+    again, and written under the spec lock."""
+    with projects_storage.spec_write_lock(user_key, project_id):
+        spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
+        proposal = attachments.find_proposal(spec, attachment_id, proposal_id) or proposal
+        proposal["status"] = "applied"
+        dataflow_docs.write(
+            user_key, project_id, spec, agents_spec_reads._agent_actor(user_key, spec, attachment_id, "apply"),
         )
-    dataset = (outcome or {}).get("dataset") or {}
+    name = str(proposal.get("datasetName") or proposal.get("resourceId"))
+    if dataset_id:
+        title = "Applied: in your Data Catalog"
+        said = agent_text.message("acquire.applied", name=name)
+    else:
+        [(_name, way)] = agents_dataset_resolution.ways_in([{**proposal, "name": name}])
+        title = "Applied: on its way to your Data Catalog"
+        said = agent_text.message("acquire.applied-on-its-way", name=name, way=way)
+    agents_store._log_applied_turn(
+        user_key, project_id, session_id, attachment_id, proposal_id, said, title,
+        [name, *([dataset_id] if dataset_id else []), f"proposal {proposal_id[:8]}"],
+    )
     return {
-        "ok": True,
+        "attachmentId": attachment_id,
+        "proposalId": proposal_id,
+        "status": "applied",
+        "mutationApplied": True,
+        "datasetId": dataset_id,
         "jobId": job_id,
-        "datasetId": dataset.get("id"),
-        "status": (outcome or {}).get("status", "running"),
     }
 
 
