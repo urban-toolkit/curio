@@ -858,11 +858,15 @@ describe("where a map of a tile service's image opens", () => {
     test("is where its document's camera says, tiles selected on it or not", async () => {
         const node = mount({ map: { basemap: image(15), camera: { center: [-87.65, 41.85], zoom: 13 } } }, FROM_COUNTY);
         await node.play();
-        const views = () => JSON.stringify((window as any).__curio_mapViews("map"));
-        const before = views();
+        // All of the map's view but `framed`, the one it would have with no camera.
+        const shown = () => {
+            const [{ framed: _framed, ...view }] = (window as any).__curio_mapViews("map");
+            return view;
+        };
+        const before = shown();
         tagged(tag([TILE]));
         await node.play();
         expect(lit(0, 15)).toEqual([TILE]);
-        expect(views()).toBe(before);
+        expect(shown()).toEqual(before);
     });
 });
