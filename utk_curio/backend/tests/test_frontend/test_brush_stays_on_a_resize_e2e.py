@@ -113,21 +113,19 @@ def _spec(axis: str) -> dict:
     }}
 
 
-def _open(page, app_frontend, current_server, axis: str) -> None:
-    """Open the dataflow, run it and frame its three charts."""
-    spec = _spec(axis)
+def _open(page, app_frontend, current_server, spec: dict, charts: list[str], username: str) -> None:
+    """Open the dataflow, run it and frame its *charts*."""
     name = spec["dataflow"]["name"]
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page, frontend_url=app_frontend.base_url, backend_url=current_server,
-        username=f"brush_stays_{axis}", name=name, project_name=name, project_spec=spec,
+        username=username, name=name, project_name=name, project_spec=spec,
     )
     require_owner_view(page)
     for node in spec["dataflow"]["nodes"]:
         node_locator(page, node["id"]).wait_for(state="visible", timeout=45000)
     run_all_and_wait(page, timeout_ms=180000)
     dismiss_toasts(page)
-    charts = [BRUSHED_ID, CLICKED_ID, LINKED_ID]
     for node_id in charts:
         page.locator(f"#vega{node_id} canvas").first.wait_for(state="attached", timeout=60000)
     frame_nodes(page, charts)
@@ -143,11 +141,11 @@ def _units(page, node_id: str) -> list[dict]:
     return sorted((mark for mark in _marks(page, node_id) if "unit" in mark["datum"]), key=lambda mark: mark["x"])
 
 
-def _under_brush(page) -> list[str]:
-    """The units the brushed chart's brush is drawn over: none without one."""
-    brush = next((mark for mark in _marks(page, BRUSHED_ID) if "unit" not in mark["datum"] and mark["width"] > 1), None)
+def _under_brush(page, node_id: str) -> list[str]:
+    """The units a chart's brush is drawn over: none without one."""
+    brush = next((mark for mark in _marks(page, node_id) if "unit" not in mark["datum"] and mark["width"] > 1), None)
     return [] if brush is None else [
-        mark["datum"]["unit"] for mark in _units(page, BRUSHED_ID)
+        mark["datum"]["unit"] for mark in _units(page, node_id)
         if abs(mark["x"] - brush["x"]) <= brush["width"] / 2
     ]
 
@@ -164,16 +162,16 @@ def _wait_until_shown(page, expected: list[str], what: str) -> None:
     assert _shown(page) == expected, f"{what}: the linked chart shows {_shown(page)}, not {expected}"
 
 
-def _brush_the_units(page) -> None:
-    """Drag across the units of BRUSHED, from inside the first one's place on the axis to inside the last one's."""
-    drawn = {mark["datum"]["unit"]: mark for mark in _units(page, BRUSHED_ID)}
-    assert list(drawn) == UNITS, f"the brushed chart draws {list(drawn)}"
-    reach = 0.3 * (drawn["B"]["x"] - drawn["A"]["x"])
+def _brush(page, node_id: str, units: list[str], drawn: list[str]) -> None:
+    """Drag across *units* in a chart that draws *drawn*, from inside the first's place on the axis to inside the last's."""
+    marks = {mark["datum"]["unit"]: mark for mark in _units(page, node_id)}
+    assert list(marks) == drawn, f"the chart to brush draws {list(marks)}, not {drawn}"
+    reach = 0.3 * (marks[drawn[1]]["x"] - marks[drawn[0]]["x"])
     # At the shortest unit's mark, well inside the plot: the tallest one's point is on its edge.
-    y = drawn[BRUSHED[-1]]["y"]
-    page.mouse.move(*assert_in_view(page, drawn[BRUSHED[0]]["x"] - reach, y, "the brush's start"))
+    y = max(mark["y"] for mark in marks.values())
+    page.mouse.move(*assert_in_view(page, marks[units[0]]["x"] - reach, y, "the brush's start"))
     page.mouse.down()
-    page.mouse.move(*assert_in_view(page, drawn[BRUSHED[-1]]["x"] + reach, y, "the brush's end"), steps=8)
+    page.mouse.move(*assert_in_view(page, marks[units[-1]]["x"] + reach, y, "the brush's end"), steps=8)
     page.mouse.up()
 
 
@@ -209,15 +207,18 @@ def test_a_brush_stays_on_its_data_when_its_node_is_resized_and_a_newer_click_st
 ):
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
     page.set_viewport_size(INTERACTION_VIEWPORT)
-    _open(page, app_frontend, current_server, axis)
+    _open(page, app_frontend, current_server, _spec(axis), [BRUSHED_ID, CLICKED_ID, LINKED_ID], f"brush_stays_{axis}")
     _wait_until_shown(page, [], "Before the brush")
 
-    _brush_the_units(page)
+    def under_brush() -> list[str]:
+        return _under_brush(page, BRUSHED_ID)
+
+    _brush(page, BRUSHED_ID, BRUSHED, UNITS)
     _wait_until_shown(page, BRUSHED, "After the brush")
-    assert _under_brush(page) == BRUSHED, f"the brush is drawn over {_under_brush(page)}"
+    assert under_brush() == BRUSHED, f"the brush is drawn over {under_brush()}"
 
     _resize(page, -0.3)
-    assert _under_brush(page) == BRUSHED, f"once its node was narrowed the brush is drawn over {_under_brush(page)}"
+    assert under_brush() == BRUSHED, f"once its node was narrowed the brush is drawn over {under_brush()}"
     assert _shown(page) == BRUSHED, f"once the brushed node was narrowed the linked chart shows {_shown(page)}"
 
     clicked = next(mark for mark in _units(page, CLICKED_ID) if mark["datum"]["unit"] == CLICKED)
@@ -229,4 +230,4 @@ def test_a_brush_stays_on_its_data_when_its_node_is_resized_and_a_newer_click_st
         f"nobody brushed again, but once the brushed node was widened the linked chart shows {_shown(page)}, "
         f"not the unit clicked since, {CLICKED}"
     )
-    assert _under_brush(page) == BRUSHED, f"once its node was widened the brush is drawn over {_under_brush(page)}"
+    assert under_brush() == BRUSHED, f"once its node was widened the brush is drawn over {under_brush()}"
