@@ -647,7 +647,7 @@ The build also installs the sandbox's Node.js packages (autk-db and autk-grammar
 > **Always deploy with both compose files.** `docker-compose.yml` alone starts
 > Curio the way a local dev instance starts: the image's default command has no
 > `--deploy`, so [`cli/environment.py`](../utk_curio/cli/environment.py) sets `CURIO_NO_AUTH=1` and
-> **anyone who can reach the URL gets straight in with no login**. The
+> **anyone who can reach the URL can get in with no login**. The
 > [`docker-compose.deploy.yml`](../docker/docker-compose.deploy.yml) overlay is what adds
 > `--deploy` (auth + projects on), `--no-allow-publish` (locks the author-only
 > catalog mutators), and `restart: unless-stopped`, and `docker-compose.site.yml`
