@@ -49,12 +49,13 @@ export interface LayerPlacing {
   problem: string | null;
 }
 
-/**
- * What the page has of a system: the placing of a layer in it on a map in
- * World Mercator and, where that is a problem, the one of any other layer on a
- * map that draws in it.
- */
-type System = LayerPlacing & { ofMap?: LayerPlacing };
+/** What the page has of a system. */
+interface System {
+  /** The placing of a layer in it, on a map in World Mercator. */
+  placing: LayerPlacing;
+  /** Where that is a problem, the placing of any other layer on a map that draws in it. */
+  ofMap?: LayerPlacing;
+}
 
 /** Longitude and latitude, on a map in World Mercator. */
 export const DEGREES: LayerCoordinates = { toMap: toMercator, fromMap: fromMercator };
@@ -63,11 +64,12 @@ export const MAP_METRES: LayerCoordinates = { toMap: (xy) => xy, fromMap: (xy) =
 
 const IN_DEGREES: LayerPlacing = { coordinates: DEGREES, problem: null };
 const AS_THEY_ARE: LayerPlacing = { coordinates: MAP_METRES, problem: null };
+const WAITING: LayerPlacing = { coordinates: null, problem: null };
 
 /** No tools on a layer, for *why* and what to do about it. */
 const noTools = (why: string): LayerPlacing => ({ coordinates: null, problem: `The map's tools cannot work on this layer: ${why}` });
 /** No tools on a layer in a system, for *why*, nor on another on a map that draws in it, for *whyOfMap*. */
-const unplaced = (why: string, whyOfMap: string): System => ({ ...noTools(why), ofMap: noTools(whyOfMap) });
+const unplaced = (why: string, whyOfMap: string): System => ({ placing: noTools(why), ofMap: noTools(whyOfMap) });
 
 /**
  * EPSG:3395 in PROJ's words, as autk-core names it to proj4. It goes to proj4
@@ -130,22 +132,22 @@ function placedBy(code: string, { definition, places }: CoordinateSystem): Syste
   } catch {
     // proj4 has no projection of that kind.
   }
-  if (coordinates) return { coordinates, problem: null };
+  if (coordinates) return { placing: { coordinates, problem: null } };
   const beside = `coordinate system, ${definition.name} (${code}), they could draw beside its features.`;
   return unplaced(`in its ${beside} Change it to EPSG:4326 upstream.`, `in the map's ${beside} Set coordinateFormat to EPSG:3395 in the map's document.`);
 }
 
 /** Each EPSG system a layer or a map named so far, by its code, built once for the page. */
 const systems = new Map<string, System>([
-  ["EPSG:4326", IN_DEGREES],
-  [DEFAULT_MAP_SYSTEM, AS_THEY_ARE],
+  ["EPSG:4326", { placing: IN_DEGREES }],
+  [DEFAULT_MAP_SYSTEM, { placing: AS_THEY_ARE }],
 ]);
 /** The codes the server was asked for, each once, but for one whose request got no answer. */
 const asked = new Set<string>();
 const listeners = new Set<() => void>();
 
-function keep(code: string, placing: System): void {
-  systems.set(code, placing);
+function keep(code: string, system: System): void {
+  systems.set(code, system);
   for (const listener of listeners) listener();
 }
 
@@ -160,16 +162,16 @@ function subscribe(listener: () => void): () => void {
 function systemOf(code: string): System {
   const known = systems.get(code);
   if (known) return known;
-  const made: LayerPlacing = { coordinates: proj4.defs(code) ? through(code) : null, problem: null };
+  const made: System = { placing: proj4.defs(code) ? { coordinates: through(code), problem: null } : WAITING };
   systems.set(code, made);
   return made;
 }
 
 /** Asks the server for the system *code* names, unless the page has it or asked already. */
 function learn(code: string): void {
-  if (asked.has(code) || systemOf(code).coordinates) return;
+  if (asked.has(code) || systemOf(code).placing.coordinates) return;
   asked.add(code);
-  keep(code, { coordinates: null, problem: null });
+  keep(code, { placing: WAITING });
   coordinateSystemsApi.read(code).then(
     (system) => keep(code, system ? placedBy(code, system) : unplaced(
       `Curio cannot place its coordinate system, ${code}, on the map. Change it to EPSG:4326 upstream.`,
@@ -190,7 +192,7 @@ function learn(code: string): void {
  * is from WGS 84.
  */
 function placingIn(code: string, fc: Features): LayerPlacing {
-  const placing = systemOf(code);
+  const { placing } = systemOf(code);
   return placing.problem !== null && isGeographic(fc) ? IN_DEGREES : placing;
 }
 
@@ -214,8 +216,8 @@ function placingOn(code: string, mapCode: string, fc: Features): LayerPlacing {
   if (code === mapCode) return AS_THEY_ARE;
   const layer = placingIn(code, fc);
   if (mapCode === DEFAULT_MAP_SYSTEM || !layer.coordinates) return layer;
-  const map = systemOf(mapCode);
-  if (!map.coordinates) return map.ofMap ?? map;
+  const { placing: map, ofMap } = systemOf(mapCode);
+  if (!map.coordinates) return ofMap ?? map;
   const [there, on] = [layer.coordinates, map.coordinates];
   const both = `${layer === IN_DEGREES ? "EPSG:4326" : code} ${mapCode}`;
   const made = onward.get(both) ?? {
