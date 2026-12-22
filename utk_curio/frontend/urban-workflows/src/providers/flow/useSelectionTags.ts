@@ -4,13 +4,15 @@
 // same ones. A new selection in the view writes new ids into every tag on it,
 // and the nodes holding them go stale: their run key covers the ids. A view
 // drawn again without the selection its tags hold empties them (#884,
-// clearViewTags). An agent's selection a view shows writes them only in the
-// tab that asked for it, once (writeAgentSelectionTags). In a shared dataflow
-// each tag names the tab whose selection wrote it, and a view drawn again
-// leaves a tag another person's tab in the dataflow's room wrote
+// clearViewTags); one that puts some of it back, the tiles selected on a map,
+// leaves the tags that hold it. An agent's selection a view shows writes them
+// only in the tab that asked for it, once (writeAgentSelectionTags). In a
+// shared dataflow each tag names the tab whose selection wrote it, and a view
+// drawn again leaves a tag another person's tab in the dataflow's room wrote
 // (keptOnRedraw).
 import React, { useCallback, useEffect, useRef } from "react";
 import type { Node, ReactFlowInstance } from "reactflow";
+import type { TagRead } from "./flowContextTypes";
 import type { IInteraction } from "./flowTypes";
 import {
     changesSelection,
@@ -73,8 +75,9 @@ export function keptOnRedraw(tag: SelectionTag, room: SelectionTagRoom | null): 
 }
 
 /** What a view drawn again before its tab's room told it who is in it waits
- * with when it emptied its tags, rather than put their selection back. */
-const EMPTIED = Symbol("emptied");
+ * with: the selection it put back, or, when it emptied its tags, the reads
+ * (`tagReadKey`) of those whose selection it put back all the same. */
+type WaitingView = { putBack: unknown } | { kept: ReadonlySet<string> };
 
 /** How the tab that asked for an agent's selection, pressed its Undo or its
  * Clear waits for its view to show what the dataflow holds after it: a look
@@ -94,8 +97,8 @@ export function tagReadKey(view: string | undefined, column: string): string {
 }
 
 /** What the tags among *nodes* read the view *viewId* by: each tag's view of it and its column, each once. */
-export function tagReadsOn(nodes: readonly NodeLike[], viewId: string): Array<{ view: string | undefined; column: string }> {
-    const reads = new Map<string, { view: string | undefined; column: string }>();
+export function tagReadsOn(nodes: readonly NodeLike[], viewId: string): TagRead[] {
+    const reads = new Map<string, TagRead>();
     for (const node of nodes) {
         for (const tag of normalizeSelections(node.data?.selections)) {
             if (tag.node === viewId) reads.set(tagReadKey(tag.view, tag.column), { view: tag.view, column: tag.column });
@@ -165,13 +168,17 @@ export function useSelectionTags({
     // brush reports at every move, and only the last one's ids are kept.
     const seen = useRef(new Map<string, unknown>());
     const asked = useRef(new Map<string, number>());
+    // Every report read.
+    const read = useRef(new WeakSet<object>());
     // The views drawn again since their selection was last read, which they
     // no longer show.
     const drawnAgain = useRef(new Set<string>());
+    // What each view drawn again since shows, told as it put it back, until a
+    // report of the view is read: of several told at once, the last alone is.
+    const shows = useRef(new Map<string, object>());
     // The views drawn again before this tab's room had told it who is in it,
-    // whose tags naming another tab wait for that: EMPTIED, or the selection
-    // the view put back.
-    const waiting = useRef(new Map<string, unknown>());
+    // whose tags naming another tab wait for that.
+    const waiting = useRef(new Map<string, WaitingView>());
     const roomRef = useRef(room);
     roomRef.current = room;
 
@@ -191,7 +198,7 @@ export function useSelectionTags({
         void viewStates(nodes, viewId, details as ViewDetails).then((states) => {
             if (asked.current.get(viewId) !== turn || states.size === 0) return;
             const here = roomRef.current?.() ?? null;
-            if (putBack && here !== null && !here.synced) waiting.current.set(viewId, details);
+            if (putBack && here !== null && !here.synced) waiting.current.set(viewId, { putBack: details });
             else if (putBack) waiting.current.delete(viewId);
             const write = putBack
                 ? (tag: SelectionTag, state: SelectionState) => (keptOnRedraw(tag, here) ? tag : withState(tag, state))
@@ -216,11 +223,13 @@ export function useSelectionTags({
             const previous = seen.current.get(viewId);
             if (previous === details) continue;
             seen.current.set(viewId, details);
+            if (details && typeof details === "object") read.current.add(details);
             // Told by the view a new one took the place of meanwhile.
             if (isOutdatedReport(details)) continue;
-            // A view drawn again shows none of what it selected before: a
-            // report after the draw clears none of it.
-            const held = drawnAgain.current.delete(viewId) ? undefined : previous;
+            // A view drawn again shows none of what it selected before, but
+            // what it put back: a report after the draw clears that alone.
+            const held = drawnAgain.current.delete(viewId) ? undefined : shows.current.get(viewId) ?? previous;
+            shows.current.delete(viewId);
             recordViewSelection(viewId, details);
             // An agent's selection a view put in, or the one it went back to
             // when that was taken off, writes no tag here: every tab's view
@@ -300,18 +309,21 @@ export function useSelectionTags({
         writeAgentSelectionTags(nodeId, view, entry.changeId, true);
     }, [reactFlow, setNodes, writeAgentSelectionTags]);
 
-    /** Empty the tags on the view *viewId* but those keptOnRedraw keeps in the
-     * room as it is now; the nodes holding them go stale. Before the room has
-     * told this tab who is in it, the view waits for that to empty them again. */
-    const emptyViewTags = useCallback((viewId: string) => {
+    /** Empty the tags on the view *viewId* but those that read it by one of
+     * *kept* (`tagReadKey`), and those keptOnRedraw keeps in the room as it is
+     * now; the nodes holding them go stale. Before the room has told this tab
+     * who is in it, the view waits for that to empty them again, unless it
+     * waits already with the selection it put back, told as *told*. */
+    const emptyViewTags = useCallback((viewId: string, kept: ReadonlySet<string>, told?: unknown) => {
         const nodes = reactFlow.getNodes?.() ?? [];
-        const empty = new Map<string, SelectionState>(
-            tagReadsOn(nodes, viewId).map(({ view, column }) => [tagReadKey(view, column), { ids: [] }]),
-        );
-        if (empty.size === 0) return;
+        const reads = tagReadsOn(nodes, viewId).map(({ view, column }) => tagReadKey(view, column));
+        if (reads.length === 0) return;
         const here = roomRef.current?.() ?? null;
-        if (here !== null && !here.synced) waiting.current.set(viewId, EMPTIED);
-        else waiting.current.delete(viewId);
+        const waits = waiting.current.get(viewId);
+        const holdsTold = told !== undefined && waits !== undefined && "putBack" in waits && waits.putBack === told;
+        if (here === null || here.synced) waiting.current.delete(viewId);
+        else if (!holdsTold) waiting.current.set(viewId, { kept });
+        const empty = new Map<string, SelectionState>(reads.filter((key) => !kept.has(key)).map((key) => [key, { ids: [] }]));
         const emptied = (tag: SelectionTag, state: SelectionState) => (keptOnRedraw(tag, here) ? tag : withState(tag, state));
         const changed = nodes
             .filter((node) => withViewStates(node.data?.selections, viewId, empty, emptied) !== null)
@@ -335,12 +347,28 @@ export function useSelectionTags({
      * view; a selection read before is not written over them, and a tag added
      * now starts from none. A tag another person's tab in the dataflow's room
      * wrote stays as it is (keptOnRedraw).
+     *
+     * A draw that put some of the selection back, the tiles selected on an
+     * Autark map, names what the tags holding it read the view by (*kept*),
+     * and its report (*told*), which may be read before this or after: those
+     * tags are never empty. The view shows what it told, so a tag added now
+     * starts from that, and an empty report after it clears it. A run that
+     * drew nothing, so that the next one puts them back, names the tags alone.
      */
-    const clearViewTags = useCallback((viewId: string) => {
-        asked.current.set(viewId, (asked.current.get(viewId) ?? 0) + 1);
-        forgetViewSelection(viewId);
-        drawnAgain.current.add(viewId);
-        emptyViewTags(viewId);
+    const clearViewTags = useCallback((viewId: string, kept: readonly TagRead[] = [], told?: unknown) => {
+        const report = told && typeof told === "object" ? told : null;
+        const isRead = report !== null && read.current.has(report);
+        // What was read before the draw is written no more. What it told, and
+        // what the view told since, is.
+        if (!isRead) asked.current.set(viewId, (asked.current.get(viewId) ?? 0) + 1);
+        if (report === null) {
+            forgetViewSelection(viewId);
+            drawnAgain.current.add(viewId);
+        } else if (!isRead) {
+            drawnAgain.current.delete(viewId);
+            shows.current.set(viewId, report);
+        }
+        emptyViewTags(viewId, new Set(kept.map(({ view, column }) => tagReadKey(view, column))), told);
     }, [emptyViewTags]);
 
     // Once the room has told this tab who is in it, which renders the flow
@@ -353,9 +381,9 @@ export function useSelectionTags({
         if (here !== null && !here.synced) return;
         const views = [...waiting.current];
         waiting.current.clear();
-        for (const [viewId, putBack] of views) {
-            if (putBack === EMPTIED) emptyViewTags(viewId);
-            else writeTags(viewId, putBack, true);
+        for (const [viewId, waits] of views) {
+            if ("kept" in waits) emptyViewTags(viewId, waits.kept);
+            else writeTags(viewId, waits.putBack, true);
         }
     });
 
