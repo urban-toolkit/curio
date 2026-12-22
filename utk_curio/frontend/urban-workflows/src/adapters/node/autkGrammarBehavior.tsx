@@ -1630,14 +1630,17 @@ export const useAutkGrammarBehavior = (
                 // not provide (a DataFrame with no geometry column, a refused
                 // input type) are known zeros from upstream: the verdict blames
                 // the upstream and says why, instead of calling the ref one to
-                // data the dataflow does not produce.
+                // data the dataflow does not produce, or its table empty.
+                const refusedTables = new Set<string>();
                 if (preparedInput?.inputProblem) {
                     const own = new Set(ownTableNames(spec));
                     const unusable = new Set(preparedInput.unusable);
                     const refused = preparedInput.sources.length === 0;
                     for (const ref of documentTableRefs(spec)) {
                         if (tableRows.has(ref) || own.has(ref)) continue;
-                        if (refused || unusable.has(ref)) tableRows.set(ref, { rows: 0, own: false });
+                        if (!refused && !unusable.has(ref)) continue;
+                        tableRows.set(ref, { rows: 0, own: false });
+                        refusedTables.add(ref);
                     }
                 }
                 // A table a compute pass of the document writes is a table this
@@ -1867,7 +1870,8 @@ export const useAutkGrammarBehavior = (
                 // A table a source after compute makes has no rows known yet, which is no empty table.
                 const emptyRefs = requestedRefs.filter((r) => {
                     const table = tableRows.get(r);
-                    return !!table && !madeAfterPasses.has(r) && !(typeof table.rows === 'number' && table.rows > 0);
+                    return !!table && !refusedTables.has(r) && !madeAfterPasses.has(r)
+                        && !(typeof table.rows === 'number' && table.rows > 0);
                 });
                 const renderCounts: RenderCounts = {
                     layersRequested: requestedRefs.length,
@@ -1876,6 +1880,7 @@ export const useAutkGrammarBehavior = (
                     requestedRefs,
                     availableRefs,
                     emptyRefs,
+                    refusedRefs: requestedRefs.filter((r) => refusedTables.has(r)),
                     // A table named while none is at hand is a known zero:
                     // nothing arrived and nothing was loaded. Otherwise no
                     // claim when the document names no table to count.

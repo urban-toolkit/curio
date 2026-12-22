@@ -136,10 +136,7 @@ describe('a table in a projected system with no code', () => {
 
     expect(mockRuns).toHaveLength(1);
     expect(mockRuns[0].spec.map.layerRefs).toEqual([{ dataRef: 'input_0' }]);
-    const { code, content } = node.lastOutput();
-    expect(code).toBe('success');
-    expect(content).toContain('drew 1 of 2 layers: ');
-    expect(content).toContain(said('input_1'));
+    expect(node.lastOutput()).toEqual({ code: 'success', content: `drew 1 of 2 layers: ${said('input_1')}` });
   });
 
   test('a compute step that loads it into a database of its own fails in the same words', async () => {
