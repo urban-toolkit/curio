@@ -114,6 +114,15 @@ class DatasetManifest:
         return f"{self.id}@{self.major}"
 
 
+def is_photo_of_tiles(collection: dict[str, Any] | None) -> bool:
+    """Whether the dataset whose manifest's ``collection`` block is
+    *collection* is a photo kept as map tiles: the block has ``tiles``, their
+    size and zooms. Such a dataset holds one row that says which photo it is,
+    and its tiles are downloaded for what reads them. Every other collection,
+    one GeoTIFF of an area among them, has none."""
+    return isinstance(collection, dict) and isinstance(collection.get("tiles"), dict)
+
+
 def _require_str(raw: object, field_name: str) -> str:
     if not isinstance(raw, str) or not raw.strip():
         raise ManifestError(f"manifest.{field_name} must be a non-empty string")

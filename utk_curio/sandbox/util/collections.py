@@ -66,6 +66,11 @@ AUDIO_EXTENSIONS = ("wav", "flac", "mp3", "ogg", "opus", "m4a", "aiff", "aif")
 #: an image a Simple View card shows, a video or a recording it plays.
 FAMILIES = {"image": IMAGE_EXTENSIONS, "video": VIDEO_EXTENSIONS, "audio": AUDIO_EXTENSIONS}
 
+#: The ``ext`` of the one row of a photo kept as map tiles, by which code that
+#: sees only the table tells that row from a file's. The photo's tiles are
+#: downloaded for the runs that read them, so the row itself names no file.
+TILES_EXT = "tiles"
+
 #: The kinds of row the media route draws a thumbnail of: a collection's
 #: files but those of a ``files`` resource, and the derived ones.
 DRAWN = ("image", "frame", "raster", "video", "audio")

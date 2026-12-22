@@ -10,6 +10,11 @@ numeric tags written as numbers, by the read ``discovery.osm_layer``
 layer as an ordinary dataset, several as one ``osm.x`` layer group, the group
 an uploaded ``.pbf`` forms. A service whose resource is GeoParquet (Overture)
 writes its table itself, already in WGS84, and the file is moved in as it is.
+
+A photo a ``request`` source's service gives as map tiles is added without
+asking the service for anything: its dataset is one row that says which photo
+it is and where it lies, and its tiles are downloaded for the runs that read
+them.
 """
 
 from __future__ import annotations
@@ -150,6 +155,10 @@ class ServiceAcquire:
         is added, and it raises :class:`FolderBeingHandedOver`, in words
         that say so; and so, with ``FolderNotOpenedNow``, while the look
         that tells it cannot be made now (``cache_collection.reaching``).
+
+        A photo of map tiles (``spec.request``) asks its service for nothing
+        and moves no file, so its add takes none of the source's requests a
+        minute and waits for neither (:meth:`_add_photo`).
         """
         from utk_curio.backend.app.discovery.application import cache_collection
         from utk_curio.backend.app.discovery.infrastructure import media_dirs
@@ -162,6 +171,9 @@ class ServiceAcquire:
         held = self._find_held(manifest.dir_name, resource_id, spec.dataset_format, values_hash)
         if held is not None and not refresh:
             return {"dataset": held, "alreadyPresent": True, "unchanged": True}
+        if spec.request is not None:
+            dataset = self._add_photo(manifest, spec, resource_id, title=title, stage=stage)
+            return {"dataset": dataset, "alreadyPresent": False, "unchanged": False}
         if spec.is_collection:
             with cache_collection.reaching(self.user_key, f"{spec.name} cannot be added now"):
                 ready = media_dirs.handed_over(self.user_key, strict=True)
@@ -305,12 +317,6 @@ class ServiceAcquire:
             rows = index_collection.build_rows(
                 manifest, _Folder(root), spec, files, cancelled=cancelled, account=self._read_account(),
             )
-            if spec.request is not None:
-                # A request source's GeoTIFF is refused here, before it is
-                # added, when no map could place it.
-                from utk_curio.backend.app.discovery.providers.request import refuse_unplaced
-
-                refuse_unplaced(manifest.name, rows)
             for row, image in zip(rows, answer.images):
                 # What the service says about an image is more than its pixels say:
                 # the photographer, the capture time and the corrected position.
@@ -353,6 +359,53 @@ class ServiceAcquire:
                     cache_collection.land(functools.partial(target.move_in, image.path, name), self.user_key,
                                           room, image.size)
         return dataset
+
+    def _add_photo(self, manifest, spec, resource_id, *, title, stage) -> dict[str, Any]:
+        """A photo of map tiles as a collection of one row
+        (``index_collection.photo_row``), written from the manifest alone, so
+        it is added while the service is down too. The collection's
+        fingerprint is of the request the manifest makes for a tile
+        (``request_form.request_digest``) and of the time of the add."""
+        from utk_curio.backend.app.discovery.application import index_collection
+        from utk_curio.backend.app.discovery.application.scan import MatchedFile
+        from utk_curio.backend.app.discovery.domain.request_form import request_digest
+
+        if self._install_path is None:  # pragma: no cover - wired in service.py
+            raise DiscoveryError("this Curio cannot add a collection from a service")
+        if stage is not None:
+            stage("Adding to your Data Catalog…")
+        now = time.time()
+        said = MatchedFile(
+            relpath=spec.id, size=0, mtime=now, values={},
+            etag=request_digest(manifest.provider.base_url, spec.request),
+        )
+        frame, columns = index_collection.to_frame(spec, [index_collection.photo_row(spec, now)])
+        work = self._work_dir()
+        try:
+            dest = work / "index.parquet"
+            has_gps = index_collection.write_index(spec, frame, columns, dest)
+            block = index_collection.collection_block(
+                manifest, spec, resource_id, _WHOLE, [said], frame, has_gps=has_gps
+            )
+            provenance = {
+                "sourceId": manifest.dir_name,
+                "sourceName": manifest.name,
+                "resourceId": resource_id,
+                "fileCount": 1,
+                "fetchedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "fingerprint": block["fingerprint"],
+            }
+            description = f"{spec.name} from {manifest.name}, as map tiles"
+            attribution = getattr(self._service_for(manifest), "attribution", None)
+            if attribution:
+                description += f". {attribution}"
+            return self._install_path(
+                dest, "index.parquet", "collection",
+                title=(title or "").strip() or spec.name, discovery_source=provenance, row_count=1,
+                collection=block, description=description + ".",
+            )
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
 
     def _work_dir(self) -> Path:
         """A fresh folder under the user's own tree, removed when the add

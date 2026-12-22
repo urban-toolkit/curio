@@ -1,68 +1,80 @@
-"""The request form: a service that answers one request with one file.
+"""The request form: a photo a service gives as Web Mercator map tiles.
 
-A ``request`` source's resource describes, in its manifest, the request the
-``request`` provider sends for it (``providers/request.py``): the source's
-``baseUrl`` joined with ``path``, and a query whose names the manifest lists,
-each with a value that may hold placeholders a person's answers fill:
+A ``request`` source's resource describes, in its manifest, the request that
+asks the service for one tile: the source's ``baseUrl`` joined with ``path``,
+and a query whose names the manifest lists, or none. Both may hold
+placeholders, which each tile fills with its own numbers
+(``utk_curio/common/tile_grid.py``):
 
-- ``{area.west}``, ``{area.south}``, ``{area.east}`` and ``{area.north}``: the
-  sides of the ``area`` parameter's box, in degrees (EPSG:4326);
-- ``{width}`` and ``{height}``: the box's ground size at ``pixelSize`` metres
-  a pixel, in pixels (:func:`image_size`);
-- ``{<id>}``: the answer to any other parameter the resource takes.
+- ``{tile.west}``, ``{tile.south}``, ``{tile.east}`` and ``{tile.north}``: the
+  sides of its box, in Web Mercator metres (EPSG:3857);
+- ``{tile.size}``: how many pixels wide and tall it is;
+- ``{tile.z}``, ``{tile.x}`` and ``{tile.y}``: its zoom, its column counted
+  from the west and its row counted from the north;
+- ``{tile.tmsy}``: its row counted from the south, for a service that counts so.
 
-The manifest's check, as it loads, refuses a placeholder no parameter fills
-and a parameter no placeholder reads (:func:`check_parameters`), so a request
-never fails for a value it lacks, and no question is asked and then ignored.
-``returns`` is what the answer must be, and ``largestImage`` the widest and
-tallest image the service sends, by which a box too large for it is refused
-before it is asked (:func:`check_image_size`).
+So a service that cuts any box out of its photo and one that has ready tiles
+are two requests of one form, and neither needs code. The manifest's check, as
+it loads, refuses a request that does not say which tile it asks for.
+
+``returns`` is ``tiles``, and ``tile`` (:class:`TileSpec`) says how large a tile
+is, at which zooms the service gives them and where the photo lies.
 """
 
 from __future__ import annotations
 
-import math
+import hashlib
+import json
 import re
+import reprlib
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from utk_curio.backend.app.discovery.domain import parameters as P
+from utk_curio.common.tile_grid import MAX_ZOOM, Tile, tile_at
 
-#: What the answer to a request can be.
-RETURNS = ("geotiff",)
+#: What a request asks for.
+RETURNS = "tiles"
 
-#: The sides of the area's box a placeholder names, in a box's order.
-AREA_SIDES = ("west", "south", "east", "north")
+#: How many pixels wide and tall a tile may be.
+TILE_SIZES = (256, 512)
 
-#: The placeholders filled from the area and the pixel size.
-SIZE_NAMES = ("width", "height")
+#: How far north and south a photo's ``bounds`` may reach, in degrees: the area
+#: EPSG:3857 is defined for. Its square of tiles ends just inside it.
+MAX_LATITUDE = 85.06
 
-#: The parameters ``{width}`` and ``{height}`` are measured from.
-AREA_ID = "area"
-PIXEL_SIZE_ID = "pixelSize"
+#: The sides of a tile's box a placeholder names, in a box's order.
+SIDES = ("west", "south", "east", "north")
 
-#: The parameter types whose answer a ``{<id>}`` placeholder sends: one value.
-SCALAR_TYPES = ("number", "integer", "boolean", "choice", "text", "url")
+#: What a placeholder may name of a tile: ``{tile.<name>}``.
+TILE_NAMES = SIDES + ("size", "z", "x", "y", "tmsy")
 
-#: A path under the base: names of letters, digits and ``._~-`` joined by
-#: ``/``, none starting with a dot, so none is ``.`` or ``..``.
-PATH_RE = re.compile(r"^[A-Za-z0-9_~-][A-Za-z0-9._~-]*(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*$")
+_PLACEHOLDER = rf"\{{tile\.(?:{'|'.join(TILE_NAMES)})\}}"
+_PATH_NAME = rf"(?:[A-Za-z0-9_~-]|{_PLACEHOLDER})(?:[A-Za-z0-9._~-]|{_PLACEHOLDER})*"
+
+#: A path under the base: names of letters, digits, placeholders and ``._~-``
+#: joined by ``/``, none starting with a dot, so none is ``.`` or ``..``.
+PATH_RE = re.compile(rf"^{_PATH_NAME}(/{_PATH_NAME})*$")
 
 #: The name of a query parameter.
 QUERY_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,63}$")
 
-#: A placeholder in a value: ``{name}``, or ``{area.<side>}``.
-PLACEHOLDER_RE = re.compile(r"\{([A-Za-z][A-Za-z0-9]*(?:\.[a-z]+)?)\}")
+#: The value of one: any text whose braces are those of placeholders.
+VALUE_RE = re.compile(rf"^(?:[^{{}}]|{_PLACEHOLDER})*$")
+
+#: One placeholder of a path or a value those have passed.
+PLACEHOLDER_RE = re.compile(r"\{tile\.([a-z]+)\}")
 
 MAX_QUERY = 32
 MAX_VALUE_CHARS = 2000
 
-#: The most decimals a coordinate or a number is sent with.
-_DECIMALS = 10
+#: The fields of a request, and those of its ``tile``.
+_FIELDS = ("path", "query", "returns", "tile")
+_TILE_FIELDS = ("size", "zoom", "minZoom", "maxZoom", "bounds")
 
-#: The fields of a request.
-_FIELDS = ("path", "query", "returns", "largestImage")
+#: The placeholders of the form a request had before: one GeoTIFF of a box a
+#: person drew.
+_OLD_PLACEHOLDER_RE = re.compile(r"\{(?:area\.[A-Za-z]*|width|height)\}")
 
 
 class RequestFormError(ValueError):
@@ -70,141 +82,165 @@ class RequestFormError(ValueError):
 
 
 @dataclass(frozen=True)
-class RequestSpec:
-    """The request a resource sends: ``<baseUrl>/<path>?<query>``."""
+class TileSpec:
+    """The tiles a photo is asked for in."""
 
-    #: ``(name, value)`` in the manifest's order, each value with its placeholders.
+    #: How many pixels wide and tall each one is: 256 or 512.
+    size: int
+    #: The zoom a node reads the photo at when its code names none.
+    zoom: int
+    #: The coarsest and the finest zoom the service is asked for.
+    min_zoom: int
+    max_zoom: int
+    #: Where the photo lies: west, south, east and north, in degrees.
+    bounds: tuple[float, float, float, float]
+
+
+@dataclass(frozen=True)
+class RequestSpec:
+    """The request that asks for one tile: ``<baseUrl>/<path>?<query>``."""
+
+    #: Under the source's ``baseUrl``, with its placeholders; empty for the
+    #: base itself.
+    path: str
+    #: ``(name, value)`` in the manifest's order, each value with its
+    #: placeholders; empty when the path says which tile.
     query: tuple[tuple[str, str], ...]
     returns: str
-    #: Under the source's ``baseUrl``; empty for the base itself.
-    path: str = ""
-    #: ``(width, height)``: the largest image the service sends, in pixels.
-    largest_image: tuple[int, int] | None = None
-
-    @property
-    def placeholders(self) -> tuple[str, ...]:
-        """Each placeholder the query's values hold, once, in order."""
-        return tuple(dict.fromkeys(
-            name for _name, value in self.query for name in PLACEHOLDER_RE.findall(value)
-        ))
-
-    @property
-    def sized(self) -> bool:
-        """Whether it sends the image's size in pixels, ``{width}`` or ``{height}``."""
-        return any(name in SIZE_NAMES for name in self.placeholders)
+    tile: TileSpec
 
 
 # ── reading a manifest ────────────────────────────────────────────────────
 
 
 def parse_request(raw: object, *, where: str) -> RequestSpec:
-    """A resource's ``request``, its shape checked. Its placeholders are
-    checked against the parameters by :func:`check_parameters`."""
+    """A resource's ``request``, or a refusal that says how to put it right."""
     if not isinstance(raw, dict):
-        raise RequestFormError(f"{where} must be an object: the request the resource sends")
+        raise RequestFormError(
+            f"{where} must be an object: the request that asks for one tile, with {', '.join(_FIELDS)}"
+        )
+    _refuse_the_old_form(raw, where)
     unknown = sorted(set(raw) - set(_FIELDS))
     if unknown:
         raise RequestFormError(f"{where} has no field {', '.join(unknown)}; it takes {', '.join(_FIELDS)}")
-    path = raw.get("path", "")
-    if not isinstance(path, str) or (path and not PATH_RE.match(path)):
+    if raw.get("returns") != RETURNS:
         raise RequestFormError(
-            f"{where}.path must stay under provider.baseUrl: names of letters, digits and ._~- "
-            f"joined by /, none starting with a dot; got {path!r}"
+            f'{where}.returns must be "{RETURNS}", since a request asks for map tiles; '
+            f"got {_shown(raw.get('returns'))}"
         )
+    path = _parse_path(raw["path"], f"{where}.path") if "path" in raw else ""
+    query = _parse_query(raw["query"], f"{where}.query") if "query" in raw else ()
+    named = {name for text in (path, *(value for _name, value in query)) for name in PLACEHOLDER_RE.findall(text)}
+    if not (named >= set(SIDES) or (named >= {"z", "x"} and named & {"y", "tmsy"})):
+        raise RequestFormError(
+            f"{where} does not say which tile it asks for: its path and query must hold {{tile.west}}, "
+            "{tile.south}, {tile.east} and {tile.north}, or {tile.z}, {tile.x} and one of {tile.y} and {tile.tmsy}"
+        )
+    return RequestSpec(path=path, query=query, returns=RETURNS, tile=_parse_tile(raw.get("tile"), f"{where}.tile"))
+
+
+def _refuse_the_old_form(raw: dict, where: str) -> None:
+    """Refuse a request written in the form it had before, one GeoTIFF of a box
+    a person drew, in words that say what takes its place."""
     query = raw.get("query")
-    if not isinstance(query, dict) or not query or len(query) > MAX_QUERY:
-        raise RequestFormError(f"{where}.query must name 1 to {MAX_QUERY} query parameters")
-    pairs = []
-    for name, value in query.items():
-        if not QUERY_NAME_RE.match(name):
-            raise RequestFormError(f"{where}.query: {name!r} is not a query parameter's name")
+    texts = [raw.get("path"), *(query.values() if isinstance(query, dict) else ())]
+    old = ["largestImage"] if "largestImage" in raw else []
+    old += dict.fromkeys(
+        found for text in texts if isinstance(text, str) for found in _OLD_PLACEHOLDER_RE.findall(text)
+    )
+    if raw.get("returns") == "geotiff":
+        old.append("returns geotiff")
+    if old:
+        raise RequestFormError(
+            f"{where} holds {', '.join(old)}: the form of a request changed, and it asks for one map tile now, "
+            'not for one image of an area. Write "returns": "tiles", a tile with its size, zoom, minZoom, '
+            "maxZoom and bounds, and {tile.west}, {tile.south}, {tile.east} and {tile.north}, or {tile.z}, "
+            "{tile.x} and {tile.y}, where the area was. docs/DISCOVERY-CATALOG.md shows one"
+        )
+
+
+def _parse_path(raw: object, where: str) -> str:
+    if isinstance(raw, str):
+        _refuse_a_stray_brace(raw, where)
+        if PATH_RE.fullmatch(raw):
+            return raw
+    raise RequestFormError(
+        f"{where} must stay under provider.baseUrl: names of letters, digits, placeholders and ._~- "
+        f"joined by /, none starting with a dot; got {_shown(raw)}. Leave it out to ask the base itself"
+    )
+
+
+def _parse_query(raw: object, where: str) -> tuple[tuple[str, str], ...]:
+    if not isinstance(raw, dict) or not raw or len(raw) > MAX_QUERY:
+        raise RequestFormError(
+            f"{where} must name 1 to {MAX_QUERY} query parameters; leave it out when the path says which tile"
+        )
+    for name, value in raw.items():
+        if not QUERY_NAME_RE.fullmatch(name):
+            raise RequestFormError(f"{where}: {_shown(name)} is not a query parameter's name")
         if not isinstance(value, str) or len(value) > MAX_VALUE_CHARS:
-            raise RequestFormError(f"{where}.query.{name} must be text of at most {MAX_VALUE_CHARS} characters")
-        rest = PLACEHOLDER_RE.sub("", value)
-        if "{" in rest or "}" in rest:
-            raise RequestFormError(
-                f"{where}.query.{name} holds a brace that is no placeholder: {value!r}. A placeholder "
-                "is {area.west}, {area.south}, {area.east}, {area.north}, {width}, {height} or {<parameter id>}"
-            )
-        pairs.append((name, value))
-    returns = raw.get("returns")
-    if returns not in RETURNS:
-        raise RequestFormError(f"{where}.returns must be one of {list(RETURNS)}")
-    largest = raw.get("largestImage")
-    if largest is not None:
-        if (
-            not isinstance(largest, list) or len(largest) != 2
-            or any(isinstance(n, bool) or not isinstance(n, int) or n < 1 for n in largest)
-        ):
-            raise RequestFormError(f"{where}.largestImage must be [width, height], two whole numbers of pixels")
-        largest = (largest[0], largest[1])
-    return RequestSpec(query=tuple(pairs), returns=returns, path=path, largest_image=largest)
+            raise RequestFormError(f"{where}.{name} must be text of at most {MAX_VALUE_CHARS} characters")
+        _refuse_a_stray_brace(value, f"{where}.{name}")
+    return tuple(raw.items())
 
 
-def check_parameters(request: RequestSpec, parameters: tuple[P.ParameterSpec, ...], *, where: str) -> None:
-    """Refuse a placeholder no parameter of *parameters* fills, a parameter
-    no placeholder reads, and one read that may go unanswered: neither
-    required nor given a default. ``{width}`` and ``{height}`` need the area
-    and a pixel size in metres above 0, and ``largestImage`` with them."""
-    by_id = {spec.id: spec for spec in parameters}
-    taken = sorted(set(by_id) & set(SIZE_NAMES))
-    if taken:
+def _refuse_a_stray_brace(text: str, where: str) -> None:
+    """Refuse a brace that is part of no placeholder of a tile."""
+    if not VALUE_RE.fullmatch(text):
+        placeholders = ", ".join(f"{{tile.{name}}}" for name in TILE_NAMES)
         raise RequestFormError(
-            f"{where}: {{{taken[0]}}} is filled from the area and the pixel size, so no parameter is named {taken[0]}"
+            f"{where} holds a brace that is no placeholder: {_shown(text)}. The placeholders are {placeholders}"
         )
-    read: list[str] = []
-    for name in request.placeholders:
-        if name in SIZE_NAMES:
-            _need_size(by_id, name, where)
-            read += [AREA_ID, PIXEL_SIZE_ID]
-        elif "." in name:
-            owner, side = name.split(".", 1)
-            if owner != AREA_ID or side not in AREA_SIDES:
-                raise RequestFormError(
-                    f"{where}: {{{name}}} is no side of the area; write {{area.west}}, {{area.south}}, "
-                    "{area.east} or {area.north}"
-                )
-            _need_area(by_id, name, where)
-            read.append(AREA_ID)
-        else:
-            spec = by_id.get(name)
-            if spec is None:
-                raise RequestFormError(f"{where}: no parameter fills {{{name}}}")
-            if spec.type not in SCALAR_TYPES:
-                raise RequestFormError(
-                    f"{where}: one query value cannot send {{{name}}}, a parameter of type {spec.type}"
-                    + ("; name the area's sides, such as {area.west}" if spec.type == "area" else "")
-                )
-            read.append(name)
-    unread = sorted(set(by_id) - set(read))
-    if unread:
+
+
+def _parse_tile(raw: object, where: str) -> TileSpec:
+    fields = ", ".join(_TILE_FIELDS)
+    if not isinstance(raw, dict):
+        raise RequestFormError(f"{where} must be an object that gives the {fields} of the photo's tiles")
+    unknown = sorted(set(raw) - set(_TILE_FIELDS))
+    if unknown:
+        raise RequestFormError(f"{where} has no field {', '.join(unknown)}; it takes {fields}")
+    missing = [name for name in _TILE_FIELDS if name not in raw]
+    if missing:
+        raise RequestFormError(f"{where} must give {', '.join(missing)} too; it takes {fields}")
+    size = whole_number(raw["size"])
+    if size not in TILE_SIZES:
         raise RequestFormError(
-            f"{where} reads no parameter named {', '.join(unread)}: each parameter fills a placeholder"
+            f"{where}.size must be {' or '.join(map(str, TILE_SIZES))}, the pixels of a tile's side; "
+            f"got {_shown(raw['size'])}"
         )
-    for pid in dict.fromkeys(read):
-        spec = by_id[pid]
-        if not spec.required and spec.default is None:
-            raise RequestFormError(f"{where}: {pid} fills a placeholder, so it is required or has a default")
-    if request.sized and request.largest_image is None:
-        raise RequestFormError(f"{where}.largestImage must give the largest image the service sends, [width, height]")
-    if not request.sized and request.largest_image is not None:
-        raise RequestFormError(f"{where}.largestImage bounds {{width}} and {{height}}, which the query does not send")
-
-
-def _need_area(by_id: dict, name: str, where: str) -> None:
-    spec = by_id.get(AREA_ID)
-    if spec is None or spec.type != "area":
-        raise RequestFormError(f"{where}: {{{name}}} needs an area parameter named {AREA_ID}")
-
-
-def _need_size(by_id: dict, name: str, where: str) -> None:
-    _need_area(by_id, name, where)
-    spec = by_id.get(PIXEL_SIZE_ID)
-    if spec is None or spec.type != "number" or spec.unit != "m" or spec.minimum is None or spec.minimum <= 0:
+    low, zoom, high = (whole_number(raw[name]) for name in ("minZoom", "zoom", "maxZoom"))
+    if None in (low, zoom, high) or not 0 <= low <= zoom <= high <= MAX_ZOOM:
         raise RequestFormError(
-            f"{where}: {{{name}}} needs a number parameter named {PIXEL_SIZE_ID}, in metres "
-            "(unit m), whose min is above 0"
+            f"{where} must have whole zooms with 0 <= minZoom <= zoom <= maxZoom <= {MAX_ZOOM}; got minZoom "
+            f"{_shown(raw['minZoom'])}, zoom {_shown(raw['zoom'])}, maxZoom {_shown(raw['maxZoom'])}"
         )
+    return TileSpec(
+        size=size, zoom=zoom, min_zoom=low, max_zoom=high, bounds=_parse_bounds(raw["bounds"], f"{where}.bounds"),
+    )
+
+
+def _parse_bounds(raw: object, where: str) -> tuple[float, float, float, float]:
+    if isinstance(raw, list) and len(raw) == 4 and all(
+        isinstance(number, (int, float)) and not isinstance(number, bool) for number in raw
+    ):
+        west, south, east, north = raw
+        # A NaN, which Python's JSON reads, fails every comparison.
+        if -180 <= west < east <= 180 and -MAX_LATITUDE <= south < north <= MAX_LATITUDE:
+            return west, south, east, north
+    raise RequestFormError(
+        f"{where} must say where the photo lies, [west, south, east, north] in degrees: west before east, from "
+        f"-180 to 180, and south before north, from -{MAX_LATITUDE} to {MAX_LATITUDE}, where Web Mercator ends; "
+        f"got {_shown(raw)}"
+    )
+
+
+def whole_number(value: Any) -> int | None:
+    """*value* as a whole number, ``4.0`` too, as JSON Schema has it. None for
+    anything else, a yes or no among them."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value) if isinstance(value, int) or value.is_integer() else None
 
 
 def as_dict(request: RequestSpec) -> dict[str, Any]:
@@ -212,122 +248,71 @@ def as_dict(request: RequestSpec) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if request.path:
         out["path"] = request.path
-    out["query"] = dict(request.query)
+    if request.query:
+        out["query"] = dict(request.query)
     out["returns"] = request.returns
-    if request.largest_image is not None:
-        out["largestImage"] = list(request.largest_image)
+    out["tile"] = {
+        "size": request.tile.size,
+        "zoom": request.tile.zoom,
+        "minZoom": request.tile.min_zoom,
+        "maxZoom": request.tile.max_zoom,
+        "bounds": list(request.tile.bounds),
+    }
     return out
 
 
-# ── sending one ───────────────────────────────────────────────────────────
+# ── asking for a tile ─────────────────────────────────────────────────────
 
 
-def ground_size(box: list[float]) -> tuple[float, float]:
-    """A WGS84 box's ground size in metres, west to east and south to
-    north, measured along its middle latitude and a meridian, on the WGS84
-    ellipsoid."""
-    west, south, east, north = box
-    phi = math.radians((south + north) / 2)
-    along_a_parallel = 111_412.84 * math.cos(phi) - 93.5 * math.cos(3 * phi) + 0.118 * math.cos(5 * phi)
-    along_a_meridian = (
-        111_132.92 - 559.82 * math.cos(2 * phi) + 1.175 * math.cos(4 * phi) - 0.0023 * math.cos(6 * phi)
+def tile_address(base_url: str, request: RequestSpec, tile: Tile) -> str:
+    """The address one *tile* is asked for at: each placeholder filled with the
+    tile's number, and each value of the query percent-encoded. It is the same
+    on every machine, since a recorded answer is found by it."""
+    numbers = {
+        **{side: _decimal(metres) for side, metres in zip(SIDES, tile.metres)},
+        "size": str(request.tile.size),
+        "z": str(tile.z), "x": str(tile.x), "y": str(tile.y), "tmsy": str(tile.tmsy),
+    }
+
+    def filled(text: str) -> str:
+        return PLACEHOLDER_RE.sub(lambda found: numbers[found.group(1)], text)
+
+    address = f"{base_url}/{filled(request.path)}" if request.path else base_url
+    query = [(name, filled(value)) for name, value in request.query]
+    return f"{address}?{urlencode(query, safe='', quote_via=quote)}" if query else address
+
+
+def request_digest(base_url: str, request: RequestSpec) -> str:
+    """A digest of all that decides which picture a tile's address answers with:
+    the base, the path, the query and the tile's size. Two sources that ask
+    alike have the same one, and a source whose request changes gets another."""
+    said = json.dumps(
+        [base_url, request.path, [list(pair) for pair in request.query], request.tile.size], separators=(",", ":")
     )
-    return (east - west) * along_a_parallel, (north - south) * along_a_meridian
+    return hashlib.sha256(said.encode("ascii")).hexdigest()
 
 
-def image_size(box: list[float], pixel_size: float) -> tuple[int, int]:
-    """``(width, height)`` in pixels: *box*'s ground size at *pixel_size*
-    metres a pixel, at least 1 each."""
-    width_m, height_m = ground_size(box)
-    return max(1, round(width_m / pixel_size)), max(1, round(height_m / pixel_size))
+def picture_tile(tile: TileSpec) -> Tile:
+    """The one tile that stands for the whole photo as its picture: the one
+    under the middle of its bounds, two zooms coarser than nodes read it."""
+    west, south, east, north = tile.bounds
+    return tile_at((west + east) / 2, (south + north) / 2, max(tile.min_zoom, tile.zoom - 2))
 
 
-def check_image_size(request: RequestSpec, values: dict[str, Any], *, name: str) -> tuple[int, int]:
-    """The size of the image a sized request asks for with *values*, or a
-    refusal that says the largest box the source *name* takes at that pixel
-    size, when the image is wider or taller than ``largestImage``."""
-    box, pixel = _box(values), _pixel_size(values)
-    width, height = image_size(box, pixel)
-    most_wide, most_tall = request.largest_image or (width, height)
-    if width > most_wide or height > most_tall:
-        width_m, height_m = ground_size(box)
-        raise P.ParameterError(
-            f"At {_decimal(pixel)} m a pixel, {name} takes a box of at most {_km(most_wide * pixel)} "
-            f"west to east and {_km(most_tall * pixel)} south to north ({most_wide:,} by {most_tall:,} "
-            f"pixels); this box is {_km(width_m)} by {_km(height_m)} ({width:,} by {height:,} pixels). "
-            "Draw a smaller box or choose a larger pixel size."
-        )
-    return width, height
+def _decimal(metres: float) -> str:
+    """*metres* in plain decimals, to a millionth, with no exponent and no
+    trailing zeros: ``-9754587.801641``, ``0``."""
+    text = f"{metres:.6f}".rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
 
 
-def request_url(base: str, request: RequestSpec, parameters: tuple[P.ParameterSpec, ...],
-                values: dict[str, Any]) -> str:
-    """The URL the request is sent to for *values*, answers already checked
-    against *parameters*: each placeholder filled with its value's text, and
-    every name and value percent-encoded."""
-    texts = _texts(request, {spec.id: spec for spec in parameters}, values)
-    query = [(key, PLACEHOLDER_RE.sub(lambda found: texts[found.group(1)], value)) for key, value in request.query]
-    url = f"{base}/{request.path}" if request.path else base
-    return f"{url}?{urlencode(query, safe='', quote_via=quote)}"
-
-
-def _texts(request: RequestSpec, by_id: dict, values: dict[str, Any]) -> dict[str, str]:
-    """Each placeholder's text for *values*."""
-    texts: dict[str, str] = {}
-    for name in request.placeholders:
-        if name in SIZE_NAMES:
-            texts["width"], texts["height"] = (str(n) for n in image_size(_box(values), _pixel_size(values)))
-        elif "." in name:
-            texts[name] = _decimal(_box(values)[AREA_SIDES.index(name.split(".", 1)[1])])
-        else:
-            spec = by_id[name]
-            if values.get(name) is None:
-                raise P.ParameterError(f"{spec.label} is required")
-            texts[name] = _text(spec, values[name])
-    return texts
-
-
-def _text(spec: P.ParameterSpec, value: Any) -> str:
-    """One answer as a query value: a number in plain decimals, a yes or no
-    as ``true`` or ``false``, the choices of a multiple choice joined by commas."""
-    if spec.type == "boolean":
-        return "true" if value else "false"
-    if spec.type == "integer":
-        return str(int(value))
-    if spec.type == "number":
-        return _decimal(float(value))
-    if isinstance(value, list):
-        return ",".join(str(item) for item in value)
-    return str(value)
-
-
-def _box(values: dict[str, Any]) -> list[float]:
-    box = (values.get(AREA_ID) or {}).get("box")
-    if not box:
-        raise P.ParameterError("this request needs an area: a box")
-    return box
-
-
-def _pixel_size(values: dict[str, Any]) -> float:
-    pixel = values.get(PIXEL_SIZE_ID)
-    if isinstance(pixel, bool) or not isinstance(pixel, (int, float)) or not pixel > 0:
-        raise P.ParameterError("this request needs a pixel size above 0 m")
-    return float(pixel)
-
-
-def _decimal(number: float) -> str:
-    """*number* in plain decimals, with no exponent and no trailing zeros:
-    ``-87.6305``, ``0.3``, ``15``."""
-    text = f"{number:.{_DECIMALS}f}".rstrip("0").rstrip(".")
-    return "0" if text in ("", "-0") else text
-
-
-def _km(metres: float) -> str:
-    return f"{metres / 1000:,.2f} km"
+def _shown(value: Any) -> str:
+    """*value* as a refusal quotes it, cut when it is long."""
+    return reprlib.Repr(maxstring=160).repr(value)
 
 
 __all__ = [
-    "AREA_ID", "AREA_SIDES", "PIXEL_SIZE_ID", "RETURNS", "SIZE_NAMES", "RequestFormError", "RequestSpec",
-    "as_dict", "check_image_size", "check_parameters", "ground_size", "image_size", "parse_request",
-    "request_url",
+    "MAX_LATITUDE", "MAX_QUERY", "MAX_VALUE_CHARS", "PATH_RE", "QUERY_NAME_RE", "RETURNS", "SIDES", "TILE_NAMES",
+    "TILE_SIZES", "VALUE_RE", "RequestFormError", "RequestSpec", "TileSpec", "as_dict", "parse_request",
+    "picture_tile", "request_digest", "tile_address", "whole_number",
 ]
