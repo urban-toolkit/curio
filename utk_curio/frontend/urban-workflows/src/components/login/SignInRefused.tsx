@@ -3,8 +3,8 @@ import CSS from "csstype";
 import { AuthFormHeading } from "../AuthForm/AuthFormHeading";
 import { AuthFormWrapper } from "../AuthForm/AuthFormWrapper";
 
-/** What a Curio without accounts shows a page it did not sign in: the server's
- * *words*, which say why and what to do. */
+/** What a Curio without accounts shows a page it did not sign in: the *words*
+ * that say why. */
 export const SignInRefused: React.FC<{ words: string }> = ({ words }) => (
   <AuthFormWrapper>
     <div style={containerStyle} role="alert">

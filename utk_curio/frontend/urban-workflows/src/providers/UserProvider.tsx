@@ -14,6 +14,7 @@ import {
   UserData,
 } from "../utils/authApi";
 import { askAgain } from "../utils/askAgain";
+import { reportHandledError } from "../utils/clientErrorReporter";
 import { refreshPackageRegistry } from "../registry/packageRegistryBootstrap";
 import { UserContext } from "./userContext";
 import { Loading } from "../components/login/Loading";
@@ -156,10 +157,13 @@ const UserProvider = ({ children }: { children: React.ReactNode }) => {
             const res = await authApi.signinAutoGuest();
             if (!cancelled) handleAuth(res);
           } catch (e) {
-            // A page the server does not sign in (users/own_page.py): its
-            // words go on the page (RequireAuth).
-            if (!isForbidden(e)) throw e;
-            if (!cancelled) setSignInRefusal((e as Error).message);
+            if (cancelled) return;
+            // The page says why (RequireAuth), in the server's words where it
+            // answered. The monitor's error log gets a failure, and not the
+            // refusal of a page the server does not sign in (own_page.py).
+            const { message, stack } = e as Error;
+            setSignInRefusal(message);
+            if (!isForbidden(e)) reportHandledError(`Curio did not sign this page in: ${message}`, stack);
           }
           return;
         }

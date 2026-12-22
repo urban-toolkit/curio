@@ -1,8 +1,9 @@
 /**
  * A Curio without accounts signs its own page in with no password, and answers
  * 403 to a page at an address it was not started for, in words that say what to
- * do (`users/own_page.py`). Where the app would be, that page shows the words.
- * The monitor, which needs no sign-in, opens there as anywhere.
+ * do (`users/own_page.py`). Where the app would be, a page that is not signed
+ * in shows why: those words, or what went wrong, which the monitor's error log
+ * gets too. The monitor, which needs no sign-in, opens there as anywhere.
  *
  * Drives the real `apiFetch`; only `fetch` is scripted.
  */
@@ -26,9 +27,15 @@ const answer = (status: number, body: unknown) =>
 
 /** The server's answer to the sign-in with no password. */
 let mockSignIn: () => Promise<unknown>;
-const mockFetch = jest.fn((url: string) => {
+/** What the page told the monitor's error log. */
+let mockReports: string[];
+const mockFetch = jest.fn((url: string, opts?: RequestInit) => {
   if (String(url).endsWith("/api/config/public")) return answer(200, { curio_no_auth: true });
   if (String(url).endsWith("/api/auth/signin/auto-guest")) return mockSignIn();
+  if (String(url).endsWith("/api/monitor/errors/client")) {
+    mockReports.push(JSON.parse(String(opts?.body)).message);
+    return answer(204, undefined);
+  }
   return Promise.reject(new TypeError(`unrouted ${url}`));
 });
 
@@ -44,6 +51,7 @@ const mount = () =>
 
 beforeEach(() => {
   (global as any).fetch = mockFetch;
+  mockReports = [];
   Cookies.remove(COOKIE);
 });
 
@@ -59,6 +67,25 @@ test("a page the server does not sign in shows its words where the app would be"
   expect(screen.queryByText("the app")).toBeNull();
   expect(screen.getByText("the monitor")).toBeInTheDocument();
   expect(Cookies.get(COOKIE)).toBeUndefined();
+  // A refusal is no fault, so the monitor's error log hears nothing of it.
+  expect(mockReports).toEqual([]);
+});
+
+const DISK_ERROR = "Curio could not finish this now: disk I/O error.";
+
+test.each([
+  ["a server error", () => answer(503, { error: DISK_ERROR }), DISK_ERROR],
+  ["no answer", () => Promise.reject(new TypeError("Failed to fetch")), "Failed to fetch"],
+])("a sign-in that ends in %s says so where the app would be", async (_, reply, words) => {
+  mockSignIn = reply;
+  mount();
+
+  const refusal = await screen.findByRole("alert");
+  expect(refusal).toHaveTextContent("Curio did not sign you in");
+  expect(refusal).toHaveTextContent(words);
+  expect(screen.queryByText("the app")).toBeNull();
+  expect(screen.getByText("the monitor")).toBeInTheDocument();
+  expect(mockReports).toEqual([`Curio did not sign this page in: ${words}`]);
 });
 
 test("a page the server signs in shows the app and no refusal", async () => {
@@ -68,4 +95,5 @@ test("a page the server signs in shows the app and no refusal", async () => {
   expect(await screen.findByText("the app")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(Cookies.get(COOKIE)).toBe("new-token");
+  expect(mockReports).toEqual([]);
 });
