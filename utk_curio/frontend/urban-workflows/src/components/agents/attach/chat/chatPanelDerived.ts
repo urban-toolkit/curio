@@ -462,6 +462,10 @@ export function planNodeStateFor(
         .filter((w) => w.kind === "dataset-selection" && w.sourceWait === "search")
         .map((w) => w.nodeId),
     ],
+    waitsForAdd: (pause?.nodes ?? [])
+      .filter((n) => n.endpoint)
+      .map((n) => n.nodeId ?? nodeIds[n.ref])
+      .filter((id): id is string => Boolean(id)),
     upstream: live.upstream,
   };
 }

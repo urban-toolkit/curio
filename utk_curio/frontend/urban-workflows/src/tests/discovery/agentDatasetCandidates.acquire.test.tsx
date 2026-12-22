@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import { AgentDatasetCandidatesCard, composeConfirmationPrompt } from '../../components/agents/content/AgentDatasetCandidatesCard';
+import { AgentDatasetCandidatesCard, composeConfirmationPrompt, rowWarning } from '../../components/agents/content/AgentDatasetCandidatesCard';
 import type { AgentDatasetCandidateRow } from '../../services/agents';
 import { discoveryCatalogApi } from '../../services/discoveryCatalog/discoveryCatalogApi';
 import { resetDiscoveryAcquisitions } from '../../services/discoveryCatalog/discoveryCatalogHooks';
@@ -180,6 +180,53 @@ describe('the Download button', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('that resource is an archive');
     expect(screen.getByRole('button', { name: 'Retry download' })).toBeEnabled();
     expect(onRecordSelection).not.toHaveBeenCalled();
+  });
+
+  // An endpoint is added, and adding it downloads nothing: no word on its row
+  // speaks of a download, whatever becomes of the click.
+  describe('of an endpoint adds it', () => {
+    const photo = external({
+      name: 'City aerial photo', acquirable: true, sourceId: 'source.a.photo@1', resourceId: 'photo',
+      returns: 'tiles', bounds: [-88.3, 41.4, -87.5, 42.2],
+    });
+    const photoPart = { type: 'datasetCandidates', lanes: { external: [photo], catalog: [] } } as never;
+    const saysNoDownload = () => expect(document.body.textContent).not.toMatch(/download/i);
+
+    test('its button adds it to the Data Catalog, and it is confirmed as the source', async () => {
+      api.acquire.mockResolvedValue(job() as never);
+      api.getJob.mockResolvedValue(job({ status: 'completed', datasetId: 'imported.photo' }) as never);
+      const onRecordSelection = jest.fn().mockResolvedValue(recorded);
+      render(<AgentDatasetCandidatesCard part={photoPart} onRecordSelection={onRecordSelection} />);
+      saysNoDownload();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Add to Data Catalog' }));
+      });
+      expect(api.acquire).toHaveBeenCalledWith('source.a.photo@1', 'photo', {});
+      expect(screen.getByRole('button', { name: 'Adding…' })).toBeDisabled();
+      saysNoDownload();
+      await act(async () => { jest.advanceTimersByTime(1000); });
+      expect(screen.getByRole('button', { name: 'Added' })).toBeDisabled();
+      expect(onRecordSelection).toHaveBeenCalledWith([{ lane: 'catalog', key: 'imported.photo' }]);
+      saysNoDownload();
+    });
+
+    test('one that is not added says so, and is offered again', async () => {
+      api.acquire.mockResolvedValue(job() as never);
+      api.getJob.mockResolvedValue(job({ status: 'cancelled' }) as never);
+      render(<AgentDatasetCandidatesCard part={photoPart} onRecordSelection={jest.fn()} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Add to Data Catalog' }));
+      });
+      await act(async () => { jest.advanceTimersByTime(1000); });
+      expect(screen.getByRole('alert')).toHaveTextContent('Adding City aerial photo was cancelled.');
+      expect(screen.getByRole('button', { name: 'Retry adding' })).toBeEnabled();
+      saysNoDownload();
+    });
+
+    test('one a pick could not add says why, as its warning', () => {
+      const failed = { ...photo, acquirable: undefined, acquireError: 'the store is full.' };
+      expect(rowWarning('external', failed)).toBe('It could not be added: the store is full.');
+    });
   });
 
   test('with no node to confirm for, the download still lands and says so', async () => {

@@ -132,8 +132,17 @@ export interface AgentBuilderSession {
     /** Each loader the pause is about. `added`: its source came while no
      * run went on (an owner's Apply of an editor's pick, an applied
      * install), so the pause stands for it and its Resume, or, while another
-     * loader still waits for a pick, its row's Solve, builds it. */
-    nodes?: Array<{ ref: string; nodeId: string | null; attachmentId: string | null; added?: boolean }>;
+     * loader still waits for a pick, its row's Solve, builds it. `endpoint`:
+     * the source picked is an endpoint, which is being added to the Data
+     * Catalog and downloads nothing; its `nodeStates` entry stays
+     * `awaiting-download`. */
+    nodes?: Array<{
+      ref: string;
+      nodeId: string | null;
+      attachmentId: string | null;
+      added?: boolean;
+      endpoint?: boolean;
+    }>;
   };
   /** ref → the change its validated code landed as, and the attachment
    * whose chat holds it (dev/72: the node's own agent). */
