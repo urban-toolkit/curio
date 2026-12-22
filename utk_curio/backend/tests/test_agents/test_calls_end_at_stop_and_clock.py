@@ -605,35 +605,43 @@ def test_a_real_model_call_ends_within_seconds_and_its_server_stops_writing(
         model_server, monkeypatch, asked, answer):
     """A model server on 127.0.0.1 writes a reply a piece at a time, or holds
     the request unanswered. The bound the call is made under says it must
-    end: the call raises CallEnded within BOUND_S, asked whole or streamed,
-    and a server that was writing finds its connection shut, so it stops."""
+    end END_AFTER_S after the server has the request: the call raises
+    CallEnded within BOUND_S, asked whole or streamed, and a server that was
+    writing finds its connection shut, so it stops."""
     monkeypatch.setitem(stalls._ANSWERS, "drip", _drip)
     llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(answer)
     server.cut = threading.Event()
-    must_end = threading.Event()
+    must_end, gave_up = threading.Event(), threading.Event()
     ended_at: list[float] = []
 
-    def _end() -> None:
-        ended_at.append(time.monotonic())
-        must_end.set()
+    def _end_once_asked() -> None:
+        # Counted from the request, not from the call's start: on a busy
+        # machine a call can take longer than END_AFTER_S to reach its server.
+        while not server.requests:
+            if gave_up.wait(0.02):
+                return
+        if not gave_up.wait(END_AFTER_S):
+            ended_at.append(time.monotonic())
+            must_end.set()
 
     def _call():
         if asked == "whole":
             return providers.run_chat_turn(server.config(), stalls.MESSAGES)
         return list(providers.stream_chat_turn(server.config(), stalls.MESSAGES))
 
-    timer = threading.Timer(END_AFTER_S, _end)
-    timer.start()
+    ender = threading.Thread(target=_end_once_asked, name="ends-the-call", daemon=True)
+    ender.start()
     try:
         with providers.bounded(must_end.is_set):
             outcome = stalls._outcome(_call)
         returned = time.monotonic()
     finally:
-        timer.cancel()
+        gave_up.set()
+        ender.join(WAIT_S)
+    assert ended_at, f"the call ended before its bound did: {outcome!r}"
     assert isinstance(outcome, providers.CallEnded), f"the call ended with {outcome!r}"
-    assert ended_at and returned - ended_at[0] <= BOUND_S, (
-        f"the call went on {returned - ended_at[0]:.1f} s past its end")
+    assert returned - ended_at[0] <= BOUND_S, f"the call went on {returned - ended_at[0]:.1f} s past its end"
     if answer == "drip":
         assert server.cut.wait(BOUND_S), "the server went on writing to the call that ended"
     assert len(server.requests) == 1, f"the model was asked {len(server.requests)} times"
