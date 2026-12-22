@@ -286,6 +286,22 @@ def test_an_edit_counts_before_any_run(app, client, flow):
     assert [asked["names"] for asked in flow.sandbox["asked"]] == [[mine], [mine]]
 
 
+def test_a_layer_is_checked_beside_a_new_one_that_no_run_made_yet(app, client, flow):
+    """alice made a layer of benches in the Map Editor and ran nothing since:
+    her map still draws the sidewalks, which its document names by a chip of
+    their layer."""
+    walks = {**WALKS["map"]["layerRefs"][0], "dataRef": "[!! input_0:walks !!]"}
+    benches = {"name": "benches", "geometry": "Point", "properties": []}
+    _join(flow, content={"map": json.dumps({"map": {"layerRefs": [walks]}}),
+                         "edits": editor_code(key="segment_id", new_layers=(benches,))})
+    _played(client, flow)
+
+    for params in ({"nodeId": "map"}, {"nodeId": "map", "layer": "walks"}, {"nodeId": "edits"}):
+        answer = _answer(app, flow, params)
+        assert (answer["nodeId"], answer["layer"], answer["selects"]) == ("map", "input_0", "segment_id")
+        assert (answer["lines"], answer["counts"]) == (4, ONE_END)
+
+
 def test_the_answer_and_the_card_hold_no_value_of_the_data_but_the_lines_ids(app, client, flow):
     """Everyone in the dataflow reads the card, and the agent's words after
     the answer: what the sidewalks' other columns hold is in neither."""

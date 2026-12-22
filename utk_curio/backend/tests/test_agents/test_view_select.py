@@ -811,6 +811,8 @@ CHIP = "[!! input_0:buildings !!]"
 DRAWN = {"op": "add", "id": 31, "values": {"height_m": 300.0}, "crs": "EPSG:4326",
          "geometry": {"type": "Polygon", "coordinates": [[[-87.7, 41.9], [-87.7, 41.901], [-87.699, 41.901],
                                                           [-87.7, 41.9]]]}}
+#: A layer alice makes there, which no run made yet.
+TREES = {"name": "trees", "geometry": "Point", "properties": []}
 
 
 def _on_the_map(ids, tall) -> "object":
@@ -929,19 +931,20 @@ def test_a_layer_that_names_no_select_fields_takes_no_selection(client, flow, sc
     assert _held(flow, "map") == {} and flow.sandbox["matches"] == []
 
 
-@pytest.mark.parametrize("ref", ["input_0", CHIP], ids=["by-its-table", "by-its-chip"])
-def test_a_map_below_a_map_editor_is_selected_in_as_it_draws_before_any_run(client, flow, script, ref):
-    """alice drew building 31 in the Map Editor and ran nothing since, so the
-    Map Editor's saved output lacks it while her map shows it. Its value, a
-    condition and the tallest one all find it, on the Map Editor's own input
-    with the edits its code holds, and a value or a column that is not there
-    is refused as in any view."""
+@pytest.mark.parametrize("ref, new_layers", [("input_0", ()), (CHIP, ()), (CHIP, (TREES,))],
+                         ids=["by-its-table", "by-its-chip", "by-its-chip-beside-a-new-layer"])
+def test_a_map_below_a_map_editor_is_selected_in_as_it_draws_before_any_run(client, flow, script, ref, new_layers):
+    """alice drew building 31 in the Map Editor, and may have made a layer of
+    trees there, and ran nothing since, so the Map Editor's saved output lacks
+    it while her map shows it. Its value, a condition and the tallest one all
+    find it, on the Map Editor's own input with the edits its code holds, and
+    a value or a column that is not there is refused as in any view."""
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.backend.tests.test_agents._map_networks import editor_code
 
     mine = _alices_result(client, flow)
     flow.sandbox["frames"][mine] = _on_the_map(*SAVED)
-    _an_edited_map(flow, editor_code(DRAWN, key="building_id"), ref)
+    _an_edited_map(flow, editor_code(DRAWN, key="building_id", new_layers=new_layers), ref)
     _saved_on_the_map(flow, "edits", "art-before-the-edit", _on_the_map(*SAVED))
 
     card = _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "values": [31, 3]}), script)

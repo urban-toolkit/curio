@@ -157,8 +157,9 @@ class MapLayers:
         #: How many edits are applied, and how many of them a run skips, whole
         #: or in part.
         self.edits = self.unmatched = 0
-        #: Whether what feeds the map's circle is one table (:meth:`table_of`).
-        self.one_table = False
+        #: Whether what feeds the map's circle is one table, and whether it is a
+        #: Map Editor's one table, new layers beside it or not (:meth:`table_of`).
+        self.one_table = self.from_one_table = False
         layers = []
         if options.get("editor"):
             place = int(options.get("place") or 0) if options.get("several") else None
@@ -200,7 +201,7 @@ class MapLayers:
             )
         except ValueError as exc:
             raise _refused(422, "edits-failed", "the Map Editor's edits do not apply", why=str(exc)) from None
-        self.one_table = done.one_table
+        self.one_table, self.from_one_table = done.one_table, done.single_table
         layers = [*done.layers, *done.made]
         drawn = []
         for index, layer in enumerate(layers):
@@ -218,11 +219,14 @@ class MapLayers:
         brings no such table. The document names a table (``table``), in the
         map's ``workspace``, or holds a chip, which a run replaces with the
         layer's name, or with its input's, ``oneTable``, when that input is
-        one table (``code_references._resolved_text``). *ref* also holds the
-        layer's ``title``, the field it ``selects`` by and the other ``names``
-        a call may ask for it by."""
-        name = ref["oneTable"] if self.one_table and ref.get("oneTable") else ref.get("table")
-        return name, self._tables.get((ref.get("workspace"), name))
+        one table (``code_references._resolved_text``), as a Map Editor's of
+        one table is until a run makes the new layers it holds. *ref* also
+        holds the layer's ``title``, the field it ``selects`` by and the other
+        ``names`` a call may ask for it by."""
+        workspace, name = ref.get("workspace"), ref.get("table")
+        if ref.get("oneTable") and (self.one_table or (self.from_one_table and (workspace, name) not in self._tables)):
+            name = ref["oneTable"]
+        return name, self._tables.get((workspace, name))
 
     def shown(self) -> list:
         """The layers of the map's document this input brings, each table once,

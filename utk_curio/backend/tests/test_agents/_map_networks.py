@@ -13,10 +13,11 @@ from __future__ import annotations
 import json
 
 
-def editor_code(*edits, key: str) -> str:
+def editor_code(*edits, key: str, new_layers: tuple = ()) -> str:
     """A Map Editor's code: *edits* on its first input, whose features the
-    column *key* names."""
-    return f"return curio_edit_features(input_0, {list(edits)!r}, key={key!r})\n"
+    column *key* names, beside the *new_layers* it makes."""
+    made = f", new_layers={list(new_layers)!r}" if new_layers else ""
+    return f"return curio_edit_features(input_0, {list(edits)!r}, key={key!r}{made})\n"
 
 
 def answered(frames: dict, body: dict, folder: str) -> tuple[int, dict]:

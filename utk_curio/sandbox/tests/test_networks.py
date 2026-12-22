@@ -526,6 +526,25 @@ def test_a_layer_is_read_by_the_name_a_tab_gives_it(tmp_path):
     assert _checked(tmp_path, one, one_table=(False,), layers=[named], editor=_editor(removed))["layer"] == "input_0"
 
 
+def test_a_layer_is_read_beside_a_new_one_that_no_run_made_yet(tmp_path):
+    """The Map Editor's last run handed on one table, so a tab still reads a
+    chip of it by its input's name, and draws the edits the code holds now. A
+    chip of a layer that an input of named layers no longer brings is none."""
+    chip = [{"table": "walks", "oneTable": "input_0", "selects": "segment_id"}]
+    added = {"op": "add", "id": "new-1", "geometry": _shape(_line((0, 0), (0, 98.2))), "values": {}, "crs": "EPSG:4326"}
+    editor = _editor(added, newLayers=[{"name": "trees", "geometry": "Point", "properties": []}], layer="input_0")
+
+    answer = _checked(tmp_path, _table(), layers=chip, editor=editor)
+    assert (answer["layer"], answer["lines"], answer["counts"]["end"]) == ("input_0", 5, 2)
+    found = _ask(tmp_path, _table(), {"match": {"field": "segment_id", "values": ["new-1"]}}, layers=chip, editor=editor)
+    assert (found["layer"], found["values"]) == ("input_0", ["new-1"])
+
+    others = [{"name": name, "type": "polylines", "geojson": _features(_table())} for name in ("streets", "paths")]
+    gone = {"layers": chip, "one_table": (False,), "editor": _editor(newLayers=editor["settings"]["newLayers"])}
+    assert _refused(tmp_path, others, {"check": {}}, **gone)[1] == "no-lines"
+    assert _refused(tmp_path, others, {"match": {"field": "segment_id", "values": ["s1"]}}, **gone)[1] == "layer-not-here"
+
+
 def test_a_map_of_several_inputs_names_each_by_its_place(tmp_path):
     """The layers a Map Editor hands on are ``input_1`` when it feeds the map's
     second circle, and each circle's own when it reads several."""
