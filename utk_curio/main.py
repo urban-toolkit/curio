@@ -325,9 +325,9 @@ def main():
         help=(
             "How many reverse proxies in front of the backend add the visitor's "
             "address to X-Forwarded-For; the limits per address (sign-in "
-            "attempts, error reports, a dashboard's runs) then read it there "
-            "(sets CURIO_PROXY_HOPS, default 0: each request's own address). "
-            "Give no more than the proxies that add it."
+            "attempts, error reports, a dashboard's runs, map tiles) then read "
+            "it there (sets CURIO_PROXY_HOPS, default 0: each request's own "
+            "address). Give no more than the proxies that add it."
         ),
     )
     parser.add_argument(
@@ -378,6 +378,16 @@ def main():
             "every account, in gigabytes (sets CURIO_SOURCE_TILES_MAX_GB, "
             "default 2). Past it, the least recently used are removed. A tile "
             "in an account's collection stays and does not count."
+        ),
+    )
+    parser.add_argument(
+        "--map-tiles-max-gb", type=float, default=None, metavar="GB",
+        help=(
+            "How much disk the map tiles of large rasters and of collections' "
+            "raster files may take together, in gigabytes (sets "
+            "CURIO_MAP_TILES_MAX_GB, default 10). Past it, those of the "
+            "rasters shown longest ago go first, and are made again when a "
+            "map asks for them."
         ),
     )
     parser.add_argument(
@@ -621,6 +631,7 @@ def main():
         media_cache_max_gb=args.media_cache_max_gb,
         media_cache_max_file_gb=args.media_cache_max_file_gb,
         source_tiles_max_gb=args.source_tiles_max_gb,
+        map_tiles_max_gb=args.map_tiles_max_gb,
         db_pool_size=args.db_pool_size,
         db_pool_overflow=args.db_pool_overflow,
         db_pool_timeout=args.db_pool_timeout,

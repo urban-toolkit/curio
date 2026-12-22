@@ -287,6 +287,27 @@ LOCATOR_COLUMNS = (
 )
 
 
+#: The most collections one request says the place of (:func:`shape_collections`).
+MAX_COLLECTIONS = 32
+
+
+def shape_collections(raw):
+    """Where the files of each collection a request names are, ``{id: entry}``
+    as :func:`make_collection_helpers` takes them: ``raw`` as the backend
+    resolved it (``exec_collections.resolve_collections``), each entry's known
+    fields as text, and nothing else."""
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(key): {
+            k: str(v) for k, v in value.items()
+            if k in ("root", "objects", "kind", "tail", "unavailable") and v
+        }
+        for key, value in list(raw.items())[:MAX_COLLECTIONS]
+        if isinstance(value, dict)
+    }
+
+
 def collection_rows(frame, dataset_id, entry):
     """Rows of collection *dataset_id*'s index, *frame*, as
     ``curio_load_collection`` gives them to node code: with ``dataset_id``,

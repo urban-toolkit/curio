@@ -495,45 +495,77 @@ export function inputTablesFrom(inputs: any, wanted: SectionInputTable[]): any[]
     });
 }
 
-// A GeoJSON source's `coordinateFormat` for a FeatureCollection, which
-// autk-grammar's data adapter hands autk-db as its `sourceCrs`, as utils/geoCrs
-// `detectCoordinateFormat` gives it: the EPSG code its `crs` names, else
-// EPSG:3395 when a coordinate of its first five features lies outside the
-// longitude and latitude ranges, else EPSG:4326. The sandbox's code loads an
-// input table with it (compileDataSpecToAutkDbJs embeds its source), so the
-// body avoids what loadableFeatures avoids.
-export function coordinateFormatOf(collection: any): string {
-    const crs = collection != null && collection.crs != null && collection.crs.properties != null
-        ? collection.crs.properties.name
-        : null;
-    const declared = typeof crs === 'string' ? crs.match(/EPSG:{1,2}(\d+)/i) : null;
-    if (declared) return 'EPSG:' + Number(declared[1]);
-    const first = function (held: any): any {
-        if (held != null && !Array.isArray(held) && Object.prototype.toString.call(held) === '[object Object]') {
-            if (Array.isArray(held.geometries)) {
-                for (let i = 0; i < held.geometries.length; i++) {
-                    const found = first(held.geometries[i]);
-                    if (found) return found;
-                }
-                return null;
-            }
-            return held.coordinates !== undefined ? first(held.coordinates) : null;
-        }
-        if (!Array.isArray(held) || held.length === 0) return null;
-        return typeof held[0] === 'number' ? held : first(held[0]);
-    };
-    const features = collection != null && Array.isArray(collection.features) ? collection.features.slice(0, 5) : [];
-    const geometries = features
-        .map(function (feature: any) { return feature != null ? feature.geometry : null; })
-        .filter(function (geometry: any) { return Boolean(geometry); });
-    for (let i = 0; i < geometries.length; i++) {
-        const coordinate = first(geometries[i]);
-        if (!coordinate) continue;
-        const x = coordinate[0];
-        const y = coordinate[1];
-        if (Number.isFinite(x) && Number.isFinite(y) && (Math.abs(x) > 180 || Math.abs(y) > 90)) return 'EPSG:3395';
+// The strict `AUTHORITY:CODE` the coordinate system *name* names, or null for
+// any other text: `ESRI:102003`, the same with two colons (`EPSG::26916`), an
+// OGC urn with a version or none (`urn:ogc:def:crs:EPSG:9.9.1:2263`), an OGC
+// URI, and the first of a compound code's two. Longitude and latitude by OGC's
+// names are EPSG:4326. autk-db is given no other text. Its twin is
+// `input_layers.system_code` in the sandbox; both read
+// `utils/geoCrs.cases.json`. The page reads a name through utils/geoCrs, and the
+// sandbox's code embeds this function, `firstCoordinate` and `layerSystem`
+// (compileDataSpecToAutkDbJs), so each reads nothing but what it is given and
+// avoids what loadableFeatures avoids.
+export function systemCode(name: unknown): string | null {
+    const text = typeof name === 'string' ? name.trim() : '';
+    const found = /^([a-z]\w*)::?(\w+)(?:\+(?:[a-z]\w*:)?\w+)?$/i.exec(text)
+        || /^urn:(?:x-)?ogc:def:crs:([a-z]\w*):(?:[\d.]*:)?(\w+)$/i.exec(text)
+        || /^https?:\/\/www\.opengis\.net\/def\/crs\/([a-z]\w*)\/[\d.]+\/(\w+)$/i.exec(text);
+    const code = found ? found[1].toUpperCase() + ':' + found[2] : text;
+    if (/^(?:(?:OGC|CRS):(?:CRS)?|CRS)84$/i.test(code)) return 'EPSG:4326';
+    return found ? code : null;
+}
+
+// The first `[x, y]` pair inside a GeoJSON geometry or an arbitrarily nested
+// coordinate array, or null: an empty shape has none. A GeometryCollection's
+// is in its `geometries`, as it has no `coordinates` of its own.
+export function firstCoordinate(held: any): [number, number] | null {
+    const inside = held == null || Array.isArray(held) ? held : held.geometries || held.coordinates;
+    if (!Array.isArray(inside)) return null;
+    if (Number.isFinite(inside[0]) && Number.isFinite(inside[1])) return inside as [number, number];
+    for (let i = 0; i < inside.length; i++) {
+        const found = firstCoordinate(inside[i]);
+        if (found) return found;
     }
-    return 'EPSG:4326';
+    return null;
+}
+
+// How autk-db places the FeatureCollection *collection* of the layer *layer*:
+// the `coordinateFormat` of its GeoJSON source, which autk-grammar's data
+// adapter hands autk-db as its `sourceCrs`. It is the code its `crs` names,
+// else what its numbers say, EPSG:3395 (autk-db's own system) when one of the
+// first five shapes that have a coordinate lies outside longitude and latitude,
+// and EPSG:4326 when none does. Or why it cannot, in words: its system is
+// projected, as its `crs` (`codec.geojson_crs`) or its numbers say, and has a
+// name and no code. *codeOf* is `systemCode` and *firstOf* `firstCoordinate`.
+export function layerSystem(
+    collection: any,
+    layer: string,
+    codeOf: (name: unknown) => string | null,
+    firstOf: (held: any) => [number, number] | null,
+): { format: string; problem: string | null } {
+    const crs = collection != null && collection.crs != null && collection.crs.properties != null
+        ? collection.crs.properties
+        : {};
+    const code = codeOf(crs.name);
+    if (code !== null) return { format: code, problem: null };
+    const features = collection != null && Array.isArray(collection.features) ? collection.features : [];
+    let projected = false;
+    for (let i = 0, seen = 0; i < features.length && seen < 5 && !projected; i++) {
+        const at = firstOf(features[i] != null ? features[i].geometry : null);
+        if (at === null) continue;
+        seen += 1;
+        projected = Math.abs(at[0]) > 180 || Math.abs(at[1]) > 90;
+    }
+    const format = projected ? 'EPSG:3395' : 'EPSG:4326';
+    const own = typeof crs.name === 'string' ? crs.name.trim() : '';
+    if (own === '' || !(projected || crs.projected === true)) return { format: format, problem: null };
+    // What PROJ calls a system whose definition gives it no name.
+    const system = own === 'unknown' || own === 'unnamed' ? 'a CRS with no name or code' : own + ', which has no code';
+    return {
+        format: format,
+        problem: layer + ' is in ' + system + ', so Autark cannot place it. '
+            + 'Reproject it with to_crs(4326) in the node that makes it.',
+    };
 }
 
 // A data section's sources in the order both loaders load them, with the input
@@ -1034,26 +1066,33 @@ if (__tableProblem) throw new Error(__tableProblem);
     const inputTables = wanted.length > 0 ? `// The tables of the node's input this section's heatmaps, joins, updates and
 // drops read, found in the inputs the sandbox gives the run before anything
 // loads (inputTablesFrom, as the host defines it): one the input does not
-// carry fails with the words the host gives it. Each is loaded just before the
-// first entry that reads it, in that entry's workspace (withInputTables), and
-// handed on only when a join wrote its columns onto it or an update changed it
+// carry fails with the words the host gives it, and so does one in a system
+// Autark cannot place (layerSystem). Each is loaded just before the first entry
+// that reads it, in that entry's workspace (withInputTables), and handed on
+// only when a join wrote its columns onto it or an update changed it
 // (handedOn).
 const __inputTables = ${JSON.stringify(wanted)};
 const __inputTablesFrom = ${inputTablesFrom.toString()};
-const __coordinateFormatOf = ${coordinateFormatOf.toString()};
+const __systemCode = ${systemCode.toString()};
+const __firstCoordinate = ${firstCoordinate.toString()};
+const __layerSystem = ${layerSystem.toString()};
 const __withInputTables = ${withInputTables.toString()};
 const __inputKeys = ${JSON.stringify(wanted.map((table) => autkTableKey(table.workspace, table.name)))};
-const __carried = __inputTablesFrom(typeof __inputs === 'undefined' ? {} : __inputs, __inputTables).map((table) => ({
-  before: table.before,
-  source: {
-    type: 'geojson',
-    outputTableName: table.name,
-    geojsonObject: table.rows,
-    coordinateFormat: __coordinateFormatOf(table.rows),
-    ...(table.layerType ? { layerType: table.layerType } : {}),
-    ...(table.workspace ? { workspace: table.workspace } : {}),
-  },
-}));
+const __carried = __inputTablesFrom(typeof __inputs === 'undefined' ? {} : __inputs, __inputTables).map((table) => {
+  const { format, problem } = __layerSystem(table.rows, table.name, __systemCode, __firstCoordinate);
+  if (problem) throw new Error(problem);
+  return {
+    before: table.before,
+    source: {
+      type: 'geojson',
+      outputTableName: table.name,
+      geojsonObject: table.rows,
+      coordinateFormat: format,
+      ...(table.layerType ? { layerType: table.layerType } : {}),
+      ...(table.workspace ? { workspace: table.workspace } : {}),
+    },
+  };
+});
 const __runs = __withInputTables(__sources, __carried);
 ` : '';
     const handOnCheck = wanted.length > 0 ? `const __handedOn = ${handedOn.toString()};

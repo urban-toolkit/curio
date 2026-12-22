@@ -42,6 +42,7 @@ import logging
 import re
 
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import contracts
 from utk_curio.backend.app.agents.domain import labels
 
 log = logging.getLogger(__name__)
@@ -222,6 +223,30 @@ def with_schemas(shape: dict, rows: list | None) -> dict:
         schema = by_node.get(str(shape.get("upstreamNodeId")))
         return {**shape, "schema": _trim_schema(schema)} if schema else shape
     return shape
+
+
+#: The kinds of a schema (``upstream_schema.summarize``) of an output that is
+#: one table or one raster, which a document names by its circle alone.
+_ONE_OUTPUT = frozenset({"table", "geotable", "raster"})
+
+
+def input_names(shape: dict | None) -> list[str] | None:
+    """The names an Autark document reads these inputs by, ``input_0`` for the
+    first circle, or None where the shape does not say them all: one input
+    that has not run, or that holds several tables, as a tuple does, each a
+    name of its own; a list on one circle, for the same reason; and a circle
+    wired past an empty one, whose chip has another number than its name."""
+    kind = _kind(shape) if isinstance(shape, dict) else None
+    if kind == KIND_NONE:
+        return []
+    if kind == KIND_SEVERAL:
+        count = len(shape["circles"]) if shape["circles"] == list(range(shape["length"])) else 0
+    elif kind == KIND_SINGLE:
+        schema = shape.get("schema") if isinstance(shape.get("schema"), dict) else {}
+        count = 1 if shape.get("chip") == _chip(0) and schema.get("kind") in _ONE_OUTPUT else 0
+    else:
+        count = 0
+    return [contracts.input_table_name(place) for place in range(count)] or None
 
 
 def _trim_schema(schema: object) -> object:

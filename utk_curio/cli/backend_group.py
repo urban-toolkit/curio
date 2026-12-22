@@ -40,7 +40,9 @@ routes that pass a table's Arrow rows on (:data:`ARROW_ROWS_ROUTES`) take a
 buffer for an answer's head that holds the header lines of its columns, the
 routes that pass a raster on (:data:`RASTER_ROUTES`) one that holds the
 header line of its description, and every other request and socket nginx's
-default.
+default. nginx keeps no log of requests, and writes none of its errors on the
+routes whose URL holds a signed link's token (:data:`SIGNED_LINK_ROUTES`),
+since such a line holds the URL.
 """
 
 from __future__ import annotations
@@ -115,6 +117,13 @@ ARROW_ROWS_ROUTES = r"^/(?:get|api/projects/[^/]+/(?:dashboard/)?outputs/get)$"
 #: its dashboard's ``outputs/raster``, as an nginx location's regex. They take
 #: a buffer for an answer's head that holds that line.
 RASTER_ROUTES = r"^/(?:raster|api/projects/[^/]+/(?:dashboard/)?outputs/raster)$"
+
+#: The routes whose URL holds a signed link's token
+#: (``common/signed_links.py``): a map tile's, on a dataflow's path or on
+#: none, and a collection's file's, as an nginx location's regex. nginx writes
+#: the URL of a request its backend fails in its error log, so that log is off
+#: for them.
+SIGNED_LINK_ROUTES = r"^/api/(?:(?:projects/[^/]+/)?map-tiles/|media/)"
 
 #: Never through a proxy the environment names: every server here is local.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -309,6 +318,14 @@ http {{
             proxy_buffer_size 68k;
             proxy_buffers 2 68k;
             proxy_busy_buffers_size 68k;
+            proxy_pass http://$curio_backend;
+        }}
+
+        # The URL of a map tile, or of a collection's file, holds the token of
+        # its signed link, and a line of nginx's errors holds the URL of the
+        # request that failed: nginx writes none of these requests' errors.
+        location ~ {SIGNED_LINK_ROUTES} {{
+            error_log /dev/null emerg;
             proxy_pass http://$curio_backend;
         }}
 

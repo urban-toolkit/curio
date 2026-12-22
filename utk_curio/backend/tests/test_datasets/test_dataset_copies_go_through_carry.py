@@ -377,12 +377,12 @@ ELSEWHERE = {
     ("collaboration/history.py", "copy_history"): Site(
         {"shutil.copytree": 1}, "a dataflow's history, into its copy", NOT_A_DATASET,
     ),
-    ("discovery/application/gtfs.py", "_as_utf8"): Site(
-        {"text_encoding.transcode_file_to_utf8": 1}, "a GTFS feed's text file, as UTF-8, read for its add",
+    ("common/signed_links.py", "link_secret"): Site(
+        {"os.link": 1}, "the key signed links are signed with, made whole beside its place and linked into it",
         NOT_A_DATASET,
     ),
-    ("discovery/application/media.py", "_link_secret"): Site(
-        {"os.link": 1}, "the key media links are signed with, made whole beside its place and linked into it",
+    ("discovery/application/gtfs.py", "_as_utf8"): Site(
+        {"text_encoding.transcode_file_to_utf8": 1}, "a GTFS feed's text file, as UTF-8, read for its add",
         NOT_A_DATASET,
     ),
     ("discovery/application/photo_links.py", "_put"): Site(

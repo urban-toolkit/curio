@@ -26,7 +26,7 @@
  * No autk import here: this stays testable under jest.
  */
 import type { FeatureCollection } from "geojson";
-import { inputTableName } from "../contracts/autkGrammar";
+import { autkMapTiles, inputTableName } from "../contracts/autkGrammar";
 import {
   autkTableKey,
   autkWorkspaceOf,
@@ -43,7 +43,7 @@ import {
   withDefaultHeight,
   withoutEmptyHeights,
 } from "./buildingHeight";
-import { detectCoordinateFormat } from "./geoCrs";
+import { systemOfLayer } from "./geoCrs";
 import { resolveGeometryField } from "./geometryField";
 import { readGrammarInput, type GrammarFrame, type GrammarInput, type RasterPayload } from "./grammarInput";
 import type { NodeEmptyReason } from "./nodeEmptyState";
@@ -489,12 +489,13 @@ export function sectionInputRefs(spec: any): string[] {
 
 /**
  * Whether the document needs the node's input: when it names a table it does
- * not make (`autkNeedsInput`), or when its data section reads tables of the
- * input (`sectionInputRefs`). Until one arrives, the node says what feeds it,
- * as any node that reads its input does.
+ * not make (`autkNeedsInput`), when its data section reads tables of the
+ * input (`sectionInputRefs`), or when a map draws an input as map tiles
+ * (contracts/autkGrammar `autkMapTiles`). Until one arrives, the node says what
+ * feeds it, as any node that reads its input does.
  */
 export function autkReadsInput(spec: any): boolean {
-  return autkNeedsInput(spec) || sectionInputRefs(spec).length > 0;
+  return autkNeedsInput(spec) || sectionInputRefs(spec).length > 0 || autkMapTiles(spec).length > 0;
 }
 
 /** The table a frame becomes: its own name, else `input_<k>`, after its place
@@ -899,12 +900,15 @@ type FrameTable =
   | { raster: AutkRasterInput }
   | { refusal: { reason: NodeEmptyReason; detail: string } };
 
-function frameTable(frame: GrammarFrame, name: string, readable = true): FrameTable {
+/** *placed*: whether the document needs the table to be where it is, so one Autark cannot place is refused. */
+function frameTable(frame: GrammarFrame, name: string, readable: boolean, placed: boolean): FrameTable {
   // A table handed on from another workspace than the default one is loaded there.
   const workspace = frame.workspace ? { workspace: frame.workspace } : {};
   if (frame.dataType === "raster") return { raster: { outputTableName: name, payload: frame.payload, ...workspace } };
   const result = featuresOf(frame, name);
   if ("reason" in result) return { refusal: result };
+  const { format, problem } = systemOfLayer(result.fc, name);
+  if (placed && problem !== null) return { refusal: { reason: "input-type-rejected", detail: problem } };
   // A layer an Autark data node stored empty comes back with no feature
   // list: it has no rows, and the render leaves it out like any empty table.
   const features = (result.fc as any).features;
@@ -914,7 +918,7 @@ function frameTable(frame: GrammarFrame, name: string, readable = true): FrameTa
       type: "geojson",
       geojsonObject,
       outputTableName: name,
-      coordinateFormat: detectCoordinateFormat(geojsonObject as any),
+      coordinateFormat: format,
       ...(frame.layerType ? { layerType: frame.layerType } : {}),
       ...workspace,
     },
@@ -935,12 +939,16 @@ export function readAutkInput(input: any, opts: { preview?: boolean } = {}): Pro
  * the data holds them, which the Map Editor's edits apply to, as its run
  * applies them. A frame with no geometry whose table a map's `flowData` reads
  * its trips from keeps its rows (`trips`), and is no problem of the input
- * unless something else of the document reads it.
+ * unless something else of the document reads it. The frames of `leaveOut`,
+ * those a map draws as map tiles (utils/mapTiledInputs `mapTiledFrames`), are
+ * no tables: the others keep the names they have beside them. A table the
+ * document places, in a system Autark cannot place it by, is refused in words
+ * (`systemOfLayer`).
  */
 export function autkSourcesFrom(
   read: GrammarInput,
   spec: any,
-  opts: { alias?: boolean; asHeld?: boolean } = {},
+  opts: { alias?: boolean; asHeld?: boolean; leaveOut?: ReadonlySet<GrammarFrame> } = {},
 ): PreparedAutkInput {
   if (read.emptyReason) {
     return {
@@ -974,13 +982,25 @@ export function autkSourcesFrom(
   // The tables the maps read trips from, and those anything else reads.
   const ofTrips = new Set(asList(spec?.map).map(tripsTableOf));
   const drawn = new Set([...documentTableRefs(spec, { trips: false }), ...sectionInputRefs(spec)]);
-  const trips = new Map<string, Row[]>();
-  // Keeps the rows of a frame with no geometry that a map reads trips from, by
-  // its name or, when it is all its input holds, by its input's. Whether the
-  // document reads it for nothing else, so that it needs no geometry.
-  const keptAsTrips = (frame: GrammarFrame, name: string): boolean => {
+  // Those the document places: a map with its passes, and its data section. A
+  // plot reads columns alone, and a compute step's own database says what it
+  // cannot place (adapters/node/autkComputeDatabase).
+  const placed = new Set([
+    ...(asList(spec?.map).length > 0 ? documentTableRefs({ ...spec, plot: undefined }, { trips: false }) : []),
+    ...sectionInputRefs(spec),
+  ]);
+  // What the document can read a frame by: its name and, when it is all its
+  // input holds, its input's.
+  const keysOf = (frame: GrammarFrame, name: string): string[] => {
     const names = byCircle.get(frame.circle)!.length === 1 ? [name, inputTableName(frame.circle)] : [name];
-    const keys = names.map((each) => autkTableKey(frame.workspace, each));
+    return names.map((each) => autkTableKey(frame.workspace, each));
+  };
+  const trips = new Map<string, Row[]>();
+  // Keeps the rows of a frame with no geometry that a map reads trips from.
+  // Whether the document reads it for nothing else, so that it needs no
+  // geometry.
+  const keptAsTrips = (frame: GrammarFrame, name: string): boolean => {
+    const keys = keysOf(frame, name);
     const asTrips = keys.filter((key) => ofTrips.has(key));
     for (const key of asTrips) trips.set(key, lazyRows({ dataType: frame.dataType, data: frame.payload }));
     return asTrips.length > 0 && !keys.some((key) => drawn.has(key));
@@ -1006,7 +1026,8 @@ export function autkSourcesFrom(
       }
     }
     if (!taken) broughtBy.set(keyOf(name), frame.circle);
-    const table = frameTable(frame, name, opts.asHeld !== true);
+    if (opts.leaveOut?.has(frame)) continue;
+    const table = frameTable(frame, name, opts.asHeld !== true, keysOf(frame, name).some((key) => placed.has(key)));
     became.set(frame, { table, taken });
     if (taken) continue;
     if ("raster" in table) {

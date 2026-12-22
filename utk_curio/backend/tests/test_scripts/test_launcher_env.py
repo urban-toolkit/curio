@@ -1853,13 +1853,15 @@ def test_the_flag_rule_loads_nothing_of_the_backend_the_sandbox_or_flask():
 
 #: Every variable these flags write: #615's table but the guest configuration's,
 #: CURIO_PACKAGES_ROOT, CURIO_PROXY_HOPS, CURIO_MODEL_WEIGHTS_DIR,
-#: CURIO_MONITOR_DIR, CURIO_MEDIA_CACHE_MAX_FILE_GB, CURIO_SOURCE_TILES_MAX_GB
-#: and the bucket mount service's two. And CURIO_STATE_DIR, which no flag writes:
-#: the e2e shards set it, and a start must leave it as they set it.
+#: CURIO_MONITOR_DIR, CURIO_MEDIA_CACHE_MAX_FILE_GB, CURIO_SOURCE_TILES_MAX_GB,
+#: CURIO_MAP_TILES_MAX_GB and the bucket mount service's two. And
+#: CURIO_STATE_DIR, which no flag writes: the e2e shards set it, and a start must
+#: leave it as they set it.
 OPERATOR_KEYS = (
     "CURIO_MEDIA_CACHE_MAX_GB",
     "CURIO_MEDIA_CACHE_MAX_FILE_GB",
     "CURIO_SOURCE_TILES_MAX_GB",
+    "CURIO_MAP_TILES_MAX_GB",
     "CURIO_DB_POOL_SIZE",
     "CURIO_DB_POOL_OVERFLOW",
     "CURIO_DB_POOL_TIMEOUT",
@@ -1886,6 +1888,7 @@ OPERATOR_FLAG_NAMES = (
     "--media-cache-max-gb",
     "--media-cache-max-file-gb",
     "--source-tiles-max-gb",
+    "--map-tiles-max-gb",
     "--db-pool-size",
     "--db-pool-overflow",
     "--db-pool-timeout",
@@ -1965,6 +1968,12 @@ def _source_tiles_bytes():
     return tile_store.cap_bytes()
 
 
+def _map_tiles_bytes():
+    from utk_curio.sandbox.util import map_tile_store
+
+    return map_tile_store.most_bytes()
+
+
 def _package_workers():
     from utk_curio.backend.app.packages.infrastructure import backend_runtime
 
@@ -1996,6 +2005,8 @@ OPERATOR_FLAGS = [
                  _media_cache_file_bytes, 8 * 1024**3, id="media-cache-max-file-gb"),
     pytest.param("source_tiles_max_gb", 0.5, "CURIO_SOURCE_TILES_MAX_GB", "0.5",
                  _source_tiles_bytes, 1024**3 // 2, id="source-tiles-max-gb"),
+    pytest.param("map_tiles_max_gb", 2.5, "CURIO_MAP_TILES_MAX_GB", "2.5",
+                 _map_tiles_bytes, int(2.5 * 1024**3), id="map-tiles-max-gb"),
     pytest.param("db_pool_size", 16, "CURIO_DB_POOL_SIZE", "16",
                  _backend(f"{_POOL}['pool_size']"), 16, id="db-pool-size"),
     pytest.param("db_pool_overflow", 0, "CURIO_DB_POOL_OVERFLOW", "0",

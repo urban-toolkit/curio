@@ -715,3 +715,19 @@ def test_forgetting_a_sessions_outputs_takes_their_runs_folders(store):
 
     assert not output_files.run_output_dir(alice).exists()
     assert (output_files.run_output_dir(bob) / "parks.csv").is_file()
+
+
+def test_a_sessions_bytes_hold_the_file_the_store_keeps_its_raster_in(store, tmp_path):
+    """An isolated run's raster is moved into the store, which keeps it under
+    the name of its artifact."""
+    from utk_curio.sandbox.util import parsers, staging
+
+    heights = _geotiff(tmp_path / "heights.tif")
+    size = heights.stat().st_size
+    art_id = staging.persist_output({"kind": "raster", "path": str(heights)}, node_id=EXPORT_TYPE, session_id="alice")
+    assert (store / "artifacts" / f"{art_id}.tif").stat().st_size == size
+
+    described = parsers.describe_session_artifacts(["alice"])["alice"]
+
+    assert described["ids"] == [art_id]
+    assert described["bytes"] >= size, described

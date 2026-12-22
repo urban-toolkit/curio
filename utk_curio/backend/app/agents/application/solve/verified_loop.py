@@ -1182,8 +1182,10 @@ class VerifiedRounds:
         correction — and a valid one is written with a stronger, still
         truthful claim than "no code to run". dev/134: routed by the roster's
         own grammarId, and checked against the columns this node's input
-        actually has — the same rows the generation request was handed
-        (DEC-063). The roster's own row only: an unknown kind is not passive."""
+        actually has, the same rows the generation request was handed
+        (DEC-063), and the names it reads its inputs by, where the graph and
+        those rows say them (``input_contract.input_names``). The roster's own
+        row only: an unknown kind is not passive."""
         if self.verdict_result.get("verdict") != "not-executable" or not str(self.candidate or "").strip():
             return None
         grammar_id = workflow_spec.grammar_id_of(self.node_type, self.loop_templates)
@@ -1204,6 +1206,7 @@ class VerifiedRounds:
             content_kind=roster_row.get("contentKind"),
             columns=upstream_schema.columns_of(upstream),
             geometry_columns=upstream_schema.geometry_columns_of(upstream),
+            inputs=input_contract.input_names(self.arg_contract),
         )
         if document["status"] == document_validation.STATUS_INVALID:
             refusal = document_validation.refusal_text(

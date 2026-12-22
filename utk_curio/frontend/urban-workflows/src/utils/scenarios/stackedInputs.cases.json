@@ -216,6 +216,16 @@
       ]
     },
     {
+      "name": "a GeoDataFrame with no rows adds none",
+      "inputs": [
+        {"scenario": "s-base", "name": "Baseline", "value": {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::3857"}}, "features": [{"type": "Feature", "properties": {"pop": 1}, "geometry": {"type": "Point", "coordinates": [10, 10]}}]}}},
+        {"scenario": "s-tall", "name": "Twice as tall", "value": {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::3857"}}, "features": []}}}
+      ],
+      "rows": [
+        {"__input__": 0, "scenario": "s-base", "scenario_name": "Baseline", "pop": 1}
+      ]
+    },
+    {
       "name": "one input that carries a tuple of tables is refused",
       "inputs": [
         {"scenario": "s-base", "name": "Baseline", "value": {"dataType": "outputs", "data": [{"dataType": "dataframe", "data": {"pop": [1]}}, {"dataType": "dataframe", "data": {"pop": [2]}}]}}
@@ -256,6 +266,7 @@
     {"name": "a DataFrame as the sandbox writes it is its rows", "value": {"dataType": "dataframe", "data": {"x": [1, 2]}}, "rows": [{"x": 1}, {"x": 2}]},
     {"name": "a DataFrame with no rows is no rows", "value": {"dataType": "dataframe", "data": {"x": []}}, "rows": []},
     {"name": "a GeoDataFrame is its rows, its geometry left out", "value": {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"pop": 1}, "geometry": {"type": "Point", "coordinates": [0, 0]}}]}}, "rows": [{"pop": 1}]},
+    {"name": "a GeoDataFrame with no rows is no rows", "value": {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::3857"}}, "features": []}}, "rows": []},
     {"name": "a tuple of tables is no rows", "value": {"dataType": "outputs", "data": [{"dataType": "dataframe", "data": {"x": [1]}}, {"dataType": "dataframe", "data": {"x": [2]}}]}, "rows": []}
   ]
 }

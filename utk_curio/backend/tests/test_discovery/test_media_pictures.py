@@ -280,3 +280,26 @@ def test_a_jpeg_whose_header_does_not_give_its_size_has_none(made):
     from utk_curio.backend.app.discovery.application import media
 
     assert media.jpeg_size(made) is None
+
+
+def _with_a_thumbnail(jpeg: bytes) -> bytes:
+    """*jpeg* with a whole JPEG of its own in a segment before its frame
+    header, as a camera keeps a photo's thumbnail."""
+    held = b"Exif\0\0" + _a_jpeg((16, 12))
+    return jpeg[:2] + b"\xff\xe1" + (len(held) + 2).to_bytes(2, "big") + held + jpeg[2:]
+
+
+@pytest.mark.parametrize("make, whole", [
+    (lambda jpeg: jpeg, True),
+    (lambda jpeg: jpeg + b"a phone's second picture", True),
+    (_with_a_thumbnail, True),
+    (lambda jpeg: jpeg[:-2], False),
+    (lambda jpeg: _with_a_thumbnail(jpeg)[:-2], False),
+    (lambda jpeg: b"\x89PNG\r\n\x1a\n\xff\xd9", False),
+], ids=["as-made", "bytes-after-its-end", "a-thumbnail", "cut-short", "cut-short-after-a-thumbnail", "a-png"])
+def test_a_jpeg_is_whole_when_it_holds_its_own_end_mark(make, whole):
+    """``jpeg_is_whole`` takes the end mark after a JPEG's own frame header,
+    never that of a thumbnail before it."""
+    from utk_curio.backend.app.discovery.application import media
+
+    assert media.jpeg_is_whole(make(_a_jpeg((321, 123)))) is whole

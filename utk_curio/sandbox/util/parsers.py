@@ -1,4 +1,3 @@
-import geopandas as gpd
 import pandas as pd
 import contextlib
 import json
@@ -56,6 +55,9 @@ from utk_curio.sandbox.util.codec import (
     _write_geo_parquet,
     active_geometry_name,
     cannot_hand_on,
+    frame_crs_name,
+    frame_of_features,
+    geojson_crs,
     is_geospatial_frame,
     detect_kind,
     holds_only_row_numbers,
@@ -69,6 +71,7 @@ from utk_curio.sandbox.util.codec import (
     safe_json_loads,
     periods_and_intervals_as_text,
     spill_folder_beside,
+    stored_crs_name,
     stored_index_levels,
     text_of_each_value,
 )
@@ -110,7 +113,7 @@ def parse_geodataframe(data_value):
     # df = pd.DataFrame.from_dict(data_value)
     # df['geometry'] = df['geometry'].apply(wkt.loads)
     # gdf = gpd.GeoDataFrame(df, geometry='geometry')
-    gdf = gpd.GeoDataFrame.from_features(data_value["features"])
+    gdf = frame_of_features(data_value["features"])
     # Its layer's name, Autark layer type and workspace, which parseOutput
     # hands on, and the label of the bundle part it was read from.
     sent = data_value.get('metadata')
@@ -575,13 +578,9 @@ def parseOutput(output, stored_levels=None):
         # (deprecated since 0.9, following RFC 7946). Re-inject it so that
         # JavaScript consumers (e.g. the autk-grammar behavior) can determine
         # the coordinate reference system without guessing from coordinate values.
-        if output.crs is not None:
-            epsg = output.crs.to_epsg()
-            if epsg is not None:
-                geojson_dict['crs'] = {
-                    'type': 'name',
-                    'properties': {'name': f'urn:ogc:def:crs:EPSG::{epsg}'},
-                }
+        crs = geojson_crs(output.crs)
+        if crs is not None:
+            geojson_dict['crs'] = crs
         # Which column holds the geometry, under its own pandas name. Without
         # this the browser has to guess, and cannot tell a frame whose geometry
         # is called `geom` from one that has no geometry at all.
@@ -1065,6 +1064,7 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             meta_json = _serialize_parquet_meta(
                 frame_metadata=kept_geo_table_metadata(value),
                 encoded_object_columns=encoded_object_columns,
+                crs=frame_crs_name(value),
             )
             keep.row(art_id, 'geodataframe', node_id=node_id, value_str=rel_path, value_json=meta_json)
 
@@ -1411,7 +1411,9 @@ def open_tabular_arrow_from_duckdb(art_id, session_id=None, *, allow_geometry=Fa
     batch at a time rather than the whole table (#408).
 
     Returns:
-        (parquet_file, kind, frame_metadata, encoded_object_columns)
+        (parquet_file, kind, frame_metadata, encoded_object_columns, crs),
+        *crs* the name the table's coordinate system was stored with
+        (``codec.stored_crs_name``), None for a table that has none.
 
     Raises:
         KeyError: artifact does not exist or belongs to a different session.
@@ -1457,7 +1459,7 @@ def open_tabular_arrow_from_duckdb(art_id, session_id=None, *, allow_geometry=Fa
             parquet_file.close()
             raise ValueError("Arrow IPC sends no table with no columns")
         frame_metadata, encoded_object_columns = _parse_parquet_meta(v_json)
-        return parquet_file, kind, frame_metadata, encoded_object_columns
+        return parquet_file, kind, frame_metadata, encoded_object_columns, stored_crs_name(v_json)
     finally:
         try:
             con.close()
@@ -1905,7 +1907,8 @@ def stored_table_levels(art_id, session_id=None, saved_paths=None):
 
 #: The kinds whose ``value_str`` names the file this store wrote the value to,
 #: under ``artifacts/``. Any other kind keeps its value in the row, or, for a
-#: raster, names a file the node's own code wrote, which is never deleted here.
+#: raster, names a file: the node's own code's, which is never deleted here, or
+#: the store's own (:func:`_kept_raster_file`).
 _STORED_FILE_KINDS = ("dataframe", "geodataframe", "list", "dict")
 
 
@@ -1921,6 +1924,15 @@ def _stored_file(kind, value_str):
         return None
 
 
+def _kept_raster_file(art_id, value_str):
+    """The file the store keeps the raster *art_id* in, whose row names
+    *value_str*: the one an isolated run's raster is moved into, named after
+    its artifact (``staging.persist_output``). None for a row that names
+    another file."""
+    path = _file_under((_shared_data_dir() / "artifacts").resolve(), value_str)
+    return path if path is not None and path.stem == str(art_id) else None
+
+
 def _session_rows(con, session_ids):
     placeholders = ",".join("?" for _ in session_ids)
     return con.execute(
@@ -1933,8 +1945,9 @@ def _session_rows(con, session_ids):
 
 def describe_session_artifacts(session_ids) -> dict:
     """``{session id: {"bytes", "ids"}}``: the artifacts each session made, by
-    id, and how many bytes they hold, the files they were written to, the
-    files their runs wrote (``output_files``) and the values their rows keep."""
+    id, and how many bytes they hold, the files they were written to, the file
+    the store keeps a raster in among them, the files their runs wrote
+    (``output_files``) and the values their rows keep."""
     from utk_curio.sandbox.util.output_files import folder_bytes
 
     session_ids = list(session_ids)
@@ -1949,7 +1962,7 @@ def describe_session_artifacts(session_ids) -> dict:
         con.close()
     for art_id, session_id, kind, value_str, blob_bytes, json_bytes in rows:
         size = (blob_bytes or 0) + (json_bytes or 0) + folder_bytes(str(art_id))
-        path = _stored_file(kind, value_str)
+        path = _kept_raster_file(art_id, value_str) if kind == "raster" else _stored_file(kind, value_str)
         if path is not None:
             with contextlib.suppress(OSError):
                 size += path.stat().st_size
@@ -1971,10 +1984,24 @@ def _rows_naming_run_files(con) -> list:
     ).fetchall()
 
 
+def _rasters_still_named(con, files) -> set:
+    """Those of *files*, by the name a raster's row gave each, that a raster's
+    row names now: a run in this process that hands a raster on keeps the name
+    it was opened by."""
+    if not files:
+        return set()
+    placeholders = ",".join("?" for _ in files)
+    return {name for (name,) in con.execute(
+        f"SELECT value_str FROM artifacts WHERE kind = 'raster' AND value_str IN ({placeholders})", files,
+    ).fetchall()}
+
+
 def forget_session_artifacts(session_ids) -> int:
     """Delete every artifact the sessions made: its row, the file the store
-    wrote its value to, and the folder of the files its run wrote, unless a
-    remaining row names a file there. Returns how many rows went."""
+    wrote its value to or keeps its raster in, and the folder of the files its
+    run wrote, unless a remaining row names that raster or a file there. A
+    raster's map tiles go with its file (``app/map_tiles.py``). Returns how
+    many rows went."""
     from utk_curio.sandbox.util.output_files import folders_named_by, forget_run_output
 
     session_ids = list(session_ids)
@@ -1987,10 +2014,14 @@ def forget_session_artifacts(session_ids) -> int:
         placeholders = ",".join("?" for _ in session_ids)
         con.execute(f"DELETE FROM artifacts WHERE session_id IN ({placeholders})", session_ids)
         named = folders_named_by(_rows_naming_run_files(con))
+        rasters = _rasters_still_named(con, [row[3] for row in rows if row[2] == "raster"])
     finally:
         con.close()
     for art_id, _session_id, kind, value_str, _blob, _json in rows:
-        path = _stored_file(kind, value_str)
+        if kind == "raster":
+            path = None if value_str in rasters else _kept_raster_file(art_id, value_str)
+        else:
+            path = _stored_file(kind, value_str)
         if path is not None:
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()
@@ -2267,6 +2298,7 @@ def save_dataset_parquet(output, kind):
             meta_json = _serialize_parquet_meta(
                 frame_metadata=kept_geo_table_metadata(output),
                 encoded_object_columns=encoded_object_columns,
+                crs=frame_crs_name(output),
             )
         else:
             prepared, encoded_object_columns = _prepare_frame_for_parquet(output)

@@ -11,6 +11,7 @@ import {
   type SkillCard,
   type SkillText,
 } from "../../../services/agents";
+import { SkillPictureCard } from "./SkillPictureCard";
 import styles from "../../agents/catalog/AgentDetailModal.module.css";
 
 export interface SkillDetailModalProps {
@@ -22,16 +23,17 @@ export interface SkillDetailModalProps {
  * "View details" for one skill: a modal, as an agent's details are, never a
  * page.
  *
- * What the skill is for, in its own words; what it serves, the kinds of node
- * whose templates name one of its behaviors and the features of a dataflow it
- * names; the agents that use it, after this account's changes; its facts; its
- * text as an agent reads it, collapsed as an agent's prompts are; and its
- * other files. The text is the one thing the card does not carry, so it is
- * read when the window opens. **Export** saves the skill as a zip of its
- * folder, as an agent's details export the agent: a skill Curio ships with
- * its markers filled, so it reads as the format has it in any Agent Skills
- * tool. A package's skill has no Export: it comes and goes with its package,
- * and every agent on a dataflow that uses the package holds it.
+ * What the skill is for, in its own words; its pictures, when it has any; what
+ * it serves, the kinds of node whose templates name one of its behaviors and
+ * the features of a dataflow it names; the agents that use it, after this
+ * account's changes; its facts; its text as an agent reads it, collapsed as an
+ * agent's prompts are; and its other files. The card carries neither the text
+ * nor the pictures, so they are read when the window opens. **Export** saves
+ * the skill as a zip of its folder, as an agent's details export the agent: a
+ * skill Curio ships with its markers filled, so it reads as the format has it
+ * in any Agent Skills tool. A package's skill has no Export: it comes and goes
+ * with its package, and every agent on a dataflow that uses the package holds
+ * it.
  */
 export const SkillDetailModal: React.FC<SkillDetailModalProps> = ({ skill, onClose }) => {
   const [text, setText] = useState<SkillText | null>(null);
@@ -73,6 +75,7 @@ export const SkillDetailModal: React.FC<SkillDetailModalProps> = ({ skill, onClo
 
   const serves = skillServes(skill);
   const files = text?.files ?? skill.files;
+  const pictures = text?.pictures ?? [];
   const rows: [string, React.ReactNode][] = [
     ["Name", skill.name],
     ["From", skillSource(skill)],
@@ -119,6 +122,15 @@ export const SkillDetailModal: React.FC<SkillDetailModalProps> = ({ skill, onClo
           <h3 className={styles.sectionLabel}>Description</h3>
           <p className={styles.sectionText}>{skill.description}</p>
         </section>
+
+        {pictures.length > 0 ? (
+          <section className={styles.section}>
+            <h3 className={styles.sectionLabel}>Pictures</h3>
+            {pictures.map((picture) => (
+              <SkillPictureCard key={picture.path} skill={skill.name} picture={picture} />
+            ))}
+          </section>
+        ) : null}
 
         <section className={styles.section}>
           <h3 className={styles.sectionLabel}>Serves</h3>

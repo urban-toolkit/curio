@@ -17,7 +17,7 @@ import { clearEmptyState, writeEmptyState } from '../../utils/writeEmptyState';
 import { isEmptySpecBuffer } from '../../utils/starterSpec';
 import { backendUrl } from '../../utils/backendUrl';
 import { RenderCounts, emptyRenderKind, partialRenderNote, renderOutcome } from '../../utils/renderOutcome';
-import { detectCoordinateFormat } from '../../utils/geoCrs';
+import { coordinateFormatOf } from '../../utils/geoCrs';
 import { snapSourceToGrid } from '../../utils/geoPrecision';
 import { fitPlotToPane } from '../../utils/autkPlotSizing';
 import { UNREPORTED_MESSAGE, describeError, runAndAlwaysSettle } from './autkRunSettlement';
@@ -25,7 +25,7 @@ import { withExtensionRetry } from './duckdbExtensionRetry';
 import { RunCancelled, isRunCancelled, newAutkDb, runDatabase } from './autkDbClose';
 import { awaitMapDevice } from './autkMapDevice';
 import { AutkSpecKind, autkOnlyDrawsItsInput, classifyAutkSpec, classifyAutkSpecString } from '../../utils/autkSpecKind';
-import { autkKeyProblem, autkRasterPassProblem, autkViewProblem } from '../../contracts/autkGrammar';
+import { autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkViewProblem } from '../../contracts/autkGrammar';
 import {
     autkReadsInput, autkSourcesFrom, documentTableRefs, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
     loadableSource, madeTables, ownTableNames, passesAtHand, readAutkInput, selectFieldsOf, selectFieldsProblem, tableKeyOf, tablePositions,
@@ -34,6 +34,7 @@ import {
     type PreparedAutkInput,
 } from '../../utils/autkInput';
 import { type GrammarInput } from '../../utils/grammarInput';
+import { mapTiledFrames, readerForDraws } from '../../utils/mapTiledInputs';
 import { featureRows, matchSelections, type IncomingSelection } from '../../utils/selectionMatch';
 import { EDIT_SELECTION, type SentSelection } from '../../utils/editFeatures/mapEditSelection';
 import {
@@ -94,6 +95,8 @@ import {
 import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
 import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, sizedOffCanvas, sizeMapsToCanvas, type MapView } from './autkMapView';
+import { NO_TILES, tilesForRun } from './autkMapTileLinks';
+import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles, tilesSettled } from './autkMapTiles';
 import { destroyFailedGrammar, grammarMaps, mapPicture, plotPicture, trackMaps } from './autkMapDrawing';
 import {
     layOutPanes, lightViews, linksAtHand, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries, plotEntryOf, plotKey,
@@ -981,24 +984,36 @@ export const useAutkGrammarBehavior = (
     )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [dotsKey]);
+    // The document the node draws, when its maps draw an input as map tiles and
+    // nothing else of it reads that input (contracts/autkGrammar
+    // `autkMapTilesOnly`): a draw never loads it, and it is no table of the
+    // run (utils/mapTiledInputs). Null for any other document.
+    const tiledDocRef = useRef<any>(null);
+    const [readForDraw] = useState(() => readerForDraws(readInput));
     // The input a draw reads: the map's own, with each fed circle drawn from
     // its node's input and edits; read once per input and edits.
-    const drawnReadRef = useRef<{ input: unknown; version: string; read: Promise<GrammarInput> } | null>(null);
+    const drawnReadRef = useRef<{ input: unknown; version: string; tiled: unknown; read: Promise<GrammarInput> } | null>(null);
     const readDrawnInput = (input: unknown): Promise<GrammarInput> => {
         const current = feedsRef.current;
-        if (current.length === 0) return readInput(input);
+        const tiled = tiledDocRef.current;
+        if (current.length === 0 && tiled === null) return readInput(input);
         const version = feedsVersion(current);
-        if (drawnReadRef.current?.input !== input || drawnReadRef.current?.version !== version) {
+        const last = drawnReadRef.current;
+        if (last === null || last.input !== input || last.version !== version || last.tiled !== tiled) {
             const kept = new Set(current.map((feed) => feed.input));
             for (const fed of [...fedReadsRef.current.keys()]) if (!kept.has(fed)) fedReadsRef.current.delete(fed);
-            const read = readInput(input).then((own) => drawnInput(own, current, readFed));
-            drawnReadRef.current = { input, version, read };
+            const read = (tiled === null ? readInput(input) : readForDraw(input, tiled))
+                .then((own) => drawnInput(own, current, readFed));
+            drawnReadRef.current = { input, version, tiled, read };
             read.catch(() => {
                 if (drawnReadRef.current?.read === read) drawnReadRef.current = null;
             });
         }
         return drawnReadRef.current!.read;
     };
+    /** The tables *spec* draws from of *read*, the input as a draw reads it. */
+    const drawnSourcesFrom = (read: GrammarInput, spec: any): PreparedAutkInput =>
+        autkSourcesFrom(read, spec, { leaveOut: mapTiledFrames(read.frames, tiledDocRef.current) });
     // What was set on each layer through the map's menu, kept across that draw too.
     const savedLayersRef = useRef<MapLayerState | null>(null);
     // What the Map Editor node feeding the map asks of it: the table shown
@@ -1072,10 +1087,12 @@ export const useAutkGrammarBehavior = (
     // `whileItsWorkerLives`), which `cancel` aborts once the drawing is no
     // longer wanted (`supersede`), whether it ended so, saying nothing
     // (`cancelled`), and whether it let the node's last drawing go as it
-    // started (`letLastGo`), as one that ends so lets its own go.
+    // started (`letLastGo`), as one that ends so lets its own go. Whether it
+    // still waits for the links to its map tiles (`awaitsTiles`), and whether
+    // a stop ended it there (`stopped`, setOutputFromOutside).
     type Drawing = {
         trigger: number; overtaken: boolean; preview: boolean; cancel: AbortController; cancelled: boolean;
-        letLastGo: boolean;
+        letLastGo: boolean; awaitsTiles: boolean; stopped: boolean;
     };
     const drawingRef = useRef<Drawing | null>(null);
     // A drawing no longer wanted: its node left the page, or a document that
@@ -1188,6 +1205,13 @@ export const useAutkGrammarBehavior = (
         // drawing it asked for: the widgets pass's refusal, a Stop, or what the
         // node showed before given back. No later drawing is that run.
         if (output?.code !== 'exec') runReachedRef.current = null;
+        // A Stop, or a failure shown on the node, ends a drawing that waits
+        // for the links to its map tiles, which can take the server minutes:
+        // it asks no more, and what is shown stays.
+        if (output?.code === 'error' && drawingRef.current?.awaitsTiles) {
+            drawingRef.current.stopped = true;
+            supersede(drawingRef.current);
+        }
         const code = isEmptySpecBuffer(nodeState.code) ? data.defaultCode : nodeState.code;
         const loadsData = classifyAutkSpecString(code) === 'data';
         const ran = output?.code === 'exec' || output?.code === 'success' || output?.code === 'error';
@@ -1213,7 +1237,7 @@ export const useAutkGrammarBehavior = (
 
     const runGrammar = async (
         specString: string,
-        emit: (o: { code: string; content: string }) => void,
+        emit: (o: { code: string; content: string; waits?: boolean }) => void,
         // A draw of the map again, for an edit a Map Editor node feeding it
         // made: it draws, and hands nothing on.
         preview = false,
@@ -1292,6 +1316,46 @@ export const useAutkGrammarBehavior = (
         const keepView = keepsView || editFedRef.current;
         letLastDrawingGo(keepView);
         if (drawing) drawing.letLastGo = true;
+        // What fails the run before it draws, as the checks below do: no
+        // grammar is kept, and the node and a toast say why. So does the
+        // node's body, as it says why a layer's raster is not drawn: a
+        // dashboard's tile says nothing else once the toast is gone.
+        const refuse = (message: string) => {
+            grammarRef.current = null;
+            specRef.current = null;
+            inputProblemRef.current = { reason: 'input-type-rejected', detail: message };
+            showInputProblem('render');
+            emit({ code: 'error', content: message });
+            showToast(message, 'error');
+        };
+        // The links to the inputs its maps draw as map tiles come first
+        // (autkMapTileLinks): the server can take minutes to prepare an image.
+        // Meanwhile the node shows it runs, and a dashboard's tile that it
+        // computes. A drawing stopped or no longer wanted ends there, as one
+        // whose node left the page does: a new input is drawn at once, in its
+        // place (`waits`, UniversalNode).
+        tiledDocRef.current = autkMapTilesOnly(spec).length > 0 ? spec : null;
+        let tiles = NO_TILES;
+        if (autkMapTiles(spec).length > 0) {
+            if (drawing) drawing.awaitsTiles = true;
+            const asked = await tilesForRun(data.input, spec, {
+                read: readInput, held: preview, signal,
+                onWait: () => {
+                    emit({ code: 'exec', content: '', waits: true });
+                    if (dashboardOn) writeEmptyState(wrapperRef.current, 'upstream-running');
+                },
+            });
+            if (drawing) drawing.awaitsTiles = false;
+            if (asked === null) return;
+            wrapperRef.current?.replaceChildren();
+            clearEmptyState(wrapperRef.current);
+            if (asked.problem !== null) {
+                refuse(asked.problem);
+                return;
+            }
+            tiles = asked;
+        }
+        const basemaps = basemapsDrawn(spec, tiles);
         const wrapper = wrapperRef.current;
         // The element each view draws in, in its pane (autkViews layOutPanes).
         let laidOut: LaidOutViews | null = null;
@@ -1352,7 +1416,7 @@ export const useAutkGrammarBehavior = (
                 // A map draws each circle a Map Editor node feeds from that
                 // node's input with its edits (mapEditsPreview); a compute
                 // step, which draws nothing, reads what it was fed.
-                let prepared = autkSourcesFrom(await ((hasMaps || hasPlot) ? readDrawnInput(data.input) : readInput(data.input)), spec);
+                let prepared = drawnSourcesFrom(await ((hasMaps || hasPlot) ? readDrawnInput(data.input) : readInput(data.input)), spec);
                 // The new layers a Map Editor node feeding the map makes are
                 // drawn on top of its first map, once they have features.
                 const made = newLayerTables(feedsRef.current).filter((table) =>
@@ -1608,7 +1672,7 @@ export const useAutkGrammarBehavior = (
                     // coordinateFormat must reflect the coordinates as loaded
                     // (autk-db returns layers in the workspace CRS, EPSG:3395
                     // meters): the layers carry a crs stamp set by the loader,
-                    // which detectCoordinateFormat reads (falling back to the
+                    // which coordinateFormatOf reads (falling back to the
                     // coordinate-magnitude heuristic). Each goes back into the
                     // workspace it was loaded into, where the grammar's data
                     // adapter loads it.
@@ -1616,7 +1680,7 @@ export const useAutkGrammarBehavior = (
                         type: 'geojson',
                         geojsonObject: l.geojson,
                         outputTableName: l.name,
-                        coordinateFormat: detectCoordinateFormat(l.geojson as any),
+                        coordinateFormat: coordinateFormatOf(l.geojson, l.name),
                         ...(l.type && l.type !== 'polygons' ? { layerType: l.type } : {}),
                         ...(l.workspace ? { workspace: l.workspace } : {}),
                     }));
@@ -1656,14 +1720,17 @@ export const useAutkGrammarBehavior = (
                 // not provide (a DataFrame with no geometry column, a refused
                 // input type) are known zeros from upstream: the verdict blames
                 // the upstream and says why, instead of calling the ref one to
-                // data the dataflow does not produce.
+                // data the dataflow does not produce, or its table empty.
+                const refusedTables = new Set<string>();
                 if (preparedInput?.inputProblem) {
                     const own = new Set(ownTableNames(spec));
                     const unusable = new Set(preparedInput.unusable);
                     const refused = preparedInput.sources.length === 0;
                     for (const ref of documentTableRefs(spec)) {
                         if (tableRows.has(ref) || own.has(ref)) continue;
-                        if (refused || unusable.has(ref)) tableRows.set(ref, { rows: 0, own: false });
+                        if (!refused && !unusable.has(ref)) continue;
+                        tableRows.set(ref, { rows: 0, own: false });
+                        refusedTables.add(ref);
                     }
                 }
                 // A table a compute pass of the document writes is a table this
@@ -1751,7 +1818,7 @@ export const useAutkGrammarBehavior = (
                         ...resolveDataSourceUrls({ data: afterPasses }, false).data,
                     ],
                 };
-                if (dataSectionSources.length === 0 && (hasMaps || hasPlot)) {
+                if (dataSectionSources.length === 0 && !basemaps.draws.includes(true)) {
                     console.warn(
                         '[autk-grammar] render node has no data sources left: the '
                         + 'grammar engine will produce no data context and the '
@@ -1848,9 +1915,11 @@ export const useAutkGrammarBehavior = (
                         return !unavailable;
                     });
                 }
-                // A map left with no layer to draw draws nothing: it is left
-                // out, as a plot of no table is, and its pane stays empty.
-                maps = maps.filter(({ entry }) => refsOf(entry).length > 0);
+                // A map left with no layer to draw, and no basemap that draws
+                // without one (autkMapTiles `basemapsDrawn`), draws nothing: it
+                // is left out, as a plot of no table is, and its pane stays
+                // empty.
+                maps = maps.filter(({ index, entry }) => refsOf(entry).length > 0 || basemaps.draws[index]);
                 // The document the grammar runs holds the views it draws, one
                 // object for one view of a kind, and the links between them:
                 // a link to a view or a layer left out is left out too, which
@@ -1869,6 +1938,14 @@ export const useAutkGrammarBehavior = (
                     }
                     if (links.length > 0) drawn.links = links;
                     spec = drawn;
+                }
+                // Why the maps go without an image whose files this reader may
+                // not see: the node's error when nothing else of the document
+                // draws, else said once it has drawn.
+                const unread = [...tiles.unread.values()];
+                if (unread.length > 0 && maps.length === 0 && plots.length === 0) {
+                    refuse(unread.join(' '));
+                    return;
                 }
                 // The refs that name a table this node holds, whether or not it
                 // had rows: what the document resolved against, and what its
@@ -1893,15 +1970,17 @@ export const useAutkGrammarBehavior = (
                 // A table a source after compute makes has no rows known yet, which is no empty table.
                 const emptyRefs = requestedRefs.filter((r) => {
                     const table = tableRows.get(r);
-                    return !!table && !madeAfterPasses.has(r) && !(typeof table.rows === 'number' && table.rows > 0);
+                    return !!table && !refusedTables.has(r) && !madeAfterPasses.has(r)
+                        && !(typeof table.rows === 'number' && table.rows > 0);
                 });
-                const renderCounts: RenderCounts = {
+                const renderCounts = countedWithBasemaps({
                     layersRequested: requestedRefs.length,
                     layersResolved,
                     layersDrawn,
                     requestedRefs,
                     availableRefs,
                     emptyRefs,
+                    refusedRefs: requestedRefs.filter((r) => refusedTables.has(r)),
                     // A table named while none is at hand is a known zero:
                     // nothing arrived and nothing was loaded. Otherwise no
                     // claim when the document names no table to count.
@@ -1914,7 +1993,7 @@ export const useAutkGrammarBehavior = (
                         ? totalCount(ownRows.map((t) => t.rows))
                         : undefined,
                     ...(preparedInput?.inputProblem ? { inputProblem: preparedInput.inputProblem } : {}),
-                };
+                }, basemaps);
                 const outcome = renderOutcome(renderCounts);
                 if (outcome.empty) {
                     grammarRef.current = null;
@@ -2046,7 +2125,7 @@ export const useAutkGrammarBehavior = (
                         // mark a failed attempt's maps got does not carry over.
                         attempt = g;
                         resizedWhileLoading = false;
-                        await database.whileItsWorkerLives(g.run(spec));
+                        await database.whileItsWorkerLives(runWithTiles(g, spec, tiles));
                         if (handsOnWhatItMakes && afterPasses.length > 0) {
                             await database.whileItsWorkerLives(readAfterCompute(database.db));
                         }
@@ -2062,8 +2141,14 @@ export const useAutkGrammarBehavior = (
                 }).finally(() => window.removeEventListener('resize', onResizeWhileLoading));
                 // The node keeps the grammar's maps, handed over first, so they
                 // are destroyed with the next run or the node even if a step
-                // below fails, and with them the grammar let go.
-                destroyMapsRef.current = trackMaps(grammar);
+                // below fails, and with them the grammar let go. Until then
+                // their map tiles are kept open past the hours a link lasts.
+                const destroyMaps = trackMaps(grammar);
+                const closeTiles = keepTilesOpen(grammar, spec, tiles, reportMapProblem);
+                destroyMapsRef.current = () => {
+                    closeTiles();
+                    destroyMaps();
+                };
                 // What the run's maps were handed of each table, kept with the
                 // node (drawnRef), which a pick and a highlight read. The run
                 // has read all it needs of its database, which ends now, and
@@ -2336,9 +2421,11 @@ export const useAutkGrammarBehavior = (
                 }
                 // A partial drop still drew something; say what it lost rather
                 // than leaving the console as the only record. It rides as the
-                // success output, since a render node's body is its map.
-                const note = partialRenderNote(renderCounts);
+                // success output, since a render node's body is its map, with
+                // why a map goes without its image.
+                const note = [partialRenderNote(renderCounts), ...unread].filter(Boolean).join(' ');
                 if (note) summary = note;
+                if (!preview) unread.forEach(reportMapProblem);
             } else {
                 grammarRef.current = null;
                 specRef.current    = null;
@@ -2632,7 +2719,7 @@ export const useAutkGrammarBehavior = (
         // This drawing, as a run that reaches the node sees it.
         const drawing: Drawing = {
             trigger: triggerSeenRef.current, overtaken: false, preview, cancel: new AbortController(), cancelled: false,
-            letLastGo: false,
+            letLastGo: false, awaitsTiles: false, stopped: false,
         };
         drawingRef.current = drawing;
         // The run as the provenance drawer lists it, once, as it ends (#860). A
@@ -2647,7 +2734,7 @@ export const useAutkGrammarBehavior = (
             run.listed = true;
             recordRun(run, outcome);
         };
-        const emit = (o: { code: string; content: string }) => {
+        const emit = (o: { code: string; content: string; waits?: boolean }) => {
             // A dropped run says nothing (see mountedRef), nor does a drawing
             // no longer wanted (supersede), whatever it had done by then.
             if (leftPage() || drawing.cancelled || drawing.cancel.signal.aborted) return;
@@ -2684,9 +2771,10 @@ export const useAutkGrammarBehavior = (
             // node's last drawing as it started, it lets go of its own as it
             // ends, however it ended: the maps it drew, if any, and what the
             // node's body shows, so no map of a drawing no longer wanted
-            // stays, whatever is drawn next.
+            // stays, whatever is drawn next. One a stop ended as it waited for
+            // its map tiles is listed as a run that failed is.
             if (drawing.cancelled || drawing.cancel.signal.aborted) {
-                listRun('replaced');
+                listRun(drawing.stopped ? 'error' : 'replaced');
                 if (drawing.letLastGo && !leftPage()) letLastDrawingGo(keepsView || editFedRef.current);
             }
         } finally {
@@ -2805,7 +2893,7 @@ export const useAutkGrammarBehavior = (
 
         // The layers as the map drew them, a Map Editor node's edits made. A
         // map drawn again meanwhile lights them itself.
-        const layers = autkSourcesFrom(await readDrawnInput(current.input), spec).sources;
+        const layers = drawnSourcesFrom(await readDrawnInput(current.input), spec).sources;
         if (layers.length === 0 || grammarRef.current !== grammar) return;
 
         const incoming: Array<IncomingSelection & { toView?: string }> = Array.isArray((current as any).interactions)
@@ -3019,7 +3107,7 @@ export const useAutkGrammarBehavior = (
                 const spec = specRef.current;
                 const input = dataRef.current.input;
                 if (!spec || !input) return null;
-                const sources = autkSourcesFrom(await readDrawnInput(input), spec).sources;
+                const sources = drawnSourcesFrom(await readDrawnInput(input), spec).sources;
                 // A view's tables are of its workspace: that of the views
                 // that draw the layer, else of the first view.
                 const layerName = layer ?? selectionLayerOf(spec);
@@ -3039,8 +3127,10 @@ export const useAutkGrammarBehavior = (
     // An agent's view.picture sees one of this node's maps or plots as this
     // tab shows it (utils/viewPictures): the view *view* names by its id (a
     // plot by its key too), else the first map, else the first plot, among
-    // the views the last draw made (autkViews `mapIndexOf`). A plot is drawn
-    // from the SVG autk-plot drew in its element (autkMapDrawing `plotPicture`).
+    // the views the last draw made (autkViews `mapIndexOf`). A map is seen
+    // once the tiles in its view have come (autkMapTiles `tilesSettled`), and
+    // a plot is drawn from the SVG autk-plot drew in its element
+    // (autkMapDrawing `plotPicture`).
     useEffect(
         () =>
             providePicture(data.nodeId, async (view) => {
@@ -3050,7 +3140,11 @@ export const useAutkGrammarBehavior = (
                 const index = view === null
                     ? (panes.some((pane) => pane.kind === 'map') ? 0 : -1)
                     : mapIndexOf(panes, view);
-                if (index >= 0) return mapPicture(grammarMaps(grammar)[index]);
+                if (index >= 0) {
+                    const map = grammarMaps(grammar)[index];
+                    await tilesSettled(map);
+                    return mapPicture(map);
+                }
                 const plot = panes.find((pane) => pane.kind === 'plot' && (view === null || pane.id === view || pane.key === view));
                 if (!plot) return { declined: 'no-view' };
                 return plotPicture(document.getElementById(viewElementId(data.nodeId, 'plot', plot.index)));

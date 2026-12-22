@@ -157,11 +157,11 @@ def stage_saved_output(saved, scratch_dir, *, name, slot="in", read_as=None, nam
 
     The parent parses no table here: a frame's kind is the data type the
     manifest records, and its decode metadata the ``.decode.json`` beside it,
-    which holds what a row's ``value_json`` holds. Raises ``KeyError`` for a
-    file that is not there, or that this cannot stage, so the caller falls
-    back as it does for a missing artifact, and ``reads.ReadRefused`` for
-    compressed JSON that holds more than the limit or cannot be
-    decompressed, in words.
+    which holds what a row's ``value_json`` holds but the name of a geo
+    table's coordinate system. Raises ``KeyError`` for a file that is not
+    there, or that this cannot stage, so the caller falls back as it does for
+    a missing artifact, and ``reads.ReadRefused`` for compressed JSON that
+    holds more than the limit or cannot be decompressed, in words.
     """
     scratch_dir = Path(scratch_dir)
     path = Path(saved["path"])
@@ -801,14 +801,14 @@ def _saved_wrapper_refs(art_id, saved_path):
         return None
 
 
-def _stage_with_companions(source: Path, folder: Path, *, for_a_read: bool = False) -> None:
+def _stage_with_companions(source: Path, folder: Path, *, for_a_read: bool = False, alone: bool = False) -> None:
     """Link *source* into *folder* with the files read beside it
     (``catalog_helpers.files_read_beside``: a parquet's ``.decode.json``, a
-    shapefile's ``.shx``, ``.dbf`` and ``.prj``). A file already staged is
-    left as it is. For a read (*for_a_read*), *folder* is this server's own:
-    one it cannot make (an ``OSError``) refuses the read as one that cannot
-    be made now, 503 ``runner-unavailable``, as the read's own folder is
-    (``reads._read_in_a_child``)."""
+    shapefile's ``.shx``, ``.dbf`` and ``.prj``), or *alone*, without them. A
+    file already staged is left as it is. For a read (*for_a_read*), *folder*
+    is this server's own: one it cannot make (an ``OSError``) refuses the read
+    as one that cannot be made now, 503 ``runner-unavailable``, as the read's
+    own folder is (``reads._read_in_a_child``)."""
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
     try:
@@ -821,7 +821,7 @@ def _stage_with_companions(source: Path, folder: Path, *, for_a_read: bool = Fal
         raise ReadRefused(
             503, "runner-unavailable", f"Could not make a folder for this read: {exc.strerror or exc}",
         ) from exc
-    for path in [source, *files_read_beside(source)]:
+    for path in [source, *([] if alone else files_read_beside(source))]:
         if not (folder / path.name).exists():
             _link_or_copy(path, folder / path.name, for_a_read=for_a_read)
 
@@ -837,7 +837,7 @@ def _bundle_parts(bundle: Path):
     return [(resolved, resolved.relative_to(base)) for _part, resolved in listed_bundle_parts(bundle)]
 
 
-def stage_dataset_paths(dataset_paths, scratch_dir, *, for_a_read=False):
+def stage_dataset_paths(dataset_paths, scratch_dir, *, for_a_read=False, alone=()):
     """Stage the files behind ``curio_data_path`` calls, or the files a read
     names by their paths (*for_a_read*, ``reads._staged``).
 
@@ -852,8 +852,9 @@ def stage_dataset_paths(dataset_paths, scratch_dir, *, for_a_read=False):
     is documented as fail-open (see docs/ARCHITECTURE.md).
 
     Each dataset gets a folder, ``ds_<i>/``, holding its file and the files
-    read beside it (``_stage_with_companions``), never the rest of the folder
-    the file sits in, which can be a workspace folder or the artifact store. A
+    read beside it (``_stage_with_companions``), its file alone for one of
+    *alone*, and never the rest of the folder the file sits in, which can be a
+    workspace folder or the artifact store. A
     ``bundle.json`` is staged as ``ds_<i>/data/bundle.json`` with each part it
     names at the same path relative to ``ds_<i>/`` that it has relative to the
     dataset's folder, which is where ``curio_load_data`` looks for them.
@@ -878,7 +879,9 @@ def stage_dataset_paths(dataset_paths, scratch_dir, *, for_a_read=False):
                 for part, relative in _bundle_parts(source_path):
                     _stage_with_companions(part, scratch_dir / folder / relative.parent, for_a_read=for_a_read)
                 folder = folder / source_path.parent.name
-            _stage_with_companions(source_path, scratch_dir / folder, for_a_read=for_a_read)
+            _stage_with_companions(
+                source_path, scratch_dir / folder, for_a_read=for_a_read, alone=dataset_id in alone,
+            )
             staged[dataset_id] = (folder / source_path.name).as_posix()
         except OSError as exc:
             if for_a_read:
@@ -1234,7 +1237,7 @@ def _persist(keep, descriptor, *, node_id, exec_uid=None, art_id=None):
             _take_from_child(target)
         meta = descriptor.get("meta") or {}
         value_json = codec._serialize_parquet_meta(
-            meta.get("frame_metadata"), meta.get("encoded_object_columns"),
+            meta.get("frame_metadata"), meta.get("encoded_object_columns"), codec.short_crs_name(meta.get("crs")),
         )
         keep.row(art_id, kind, node_id=node_id, value_str=rel_path, value_json=value_json)
         return art_id

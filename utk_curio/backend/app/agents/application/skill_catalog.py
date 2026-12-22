@@ -23,7 +23,8 @@ never removed, published, exported or added to an agent.
   the preamble Curio's agents read places it), whose it is and whether it is
   published, the agents that use it, after the account's changes, and for a
   package's skill its package's id and name.
-- :func:`skill_text`: one skill's body as an agent reads it, and its files.
+- :func:`skill_text`: one skill's body as an agent reads it, its files, and
+  which of them are pictures, whose bytes :func:`skill_picture` gives.
 - :func:`agent_skill_rows`: one agent's skills as its details list them: the
   core skills its preamble holds, those its manifest names after the
   account's changes, and those its instruction or a capability of it names
@@ -48,6 +49,7 @@ import logging
 from dataclasses import dataclass, field
 
 from utk_curio.backend.app.agents.application import catalog
+from utk_curio.backend.app.agents.application import skill_pictures
 from utk_curio.backend.app.agents.application import skill_runs
 from utk_curio.backend.app.agents.application import spec_reads
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
@@ -324,17 +326,36 @@ def skills_listing(user_key: str) -> list[dict]:
     return cards
 
 
-def skill_text(user_key: str | None, name: str) -> dict:
-    """The skill *name* the account sees: its body as an agent reads it,
-    its frontmatter left out (a skill Curio ships with its markers filled,
-    any other, a package's too, as written), and its other files."""
+def _seen_skill(user_key: str | None, name: str) -> skill_format.Skill:
+    """The skill *name* the account sees, of any kind, a package's too."""
     seen = seen_skills(user_key)
     skill = seen.find(name)
     if skill is None and name in seen.packaged:
         skill = seen.packaged[name][1]
     if skill is None:
         raise AgentServiceError(f"Curio ships no skill named {name}, and you see none by that name", 404)
-    return {"name": skill.name, "text": skill_runs.text_of(skill), "files": list(skill.files)}
+    return skill
+
+
+def skill_text(user_key: str | None, name: str) -> dict:
+    """The skill *name* the account sees: its body as an agent reads it,
+    its frontmatter left out (a skill Curio ships with its markers filled,
+    any other, a package's too, as written), its other files, and the
+    pictures among them (``skill_pictures.listed``)."""
+    skill = _seen_skill(user_key, name)
+    return {"name": skill.name, "text": skill_runs.text_of(skill), "files": list(skill.files),
+            "pictures": skill_pictures.listed(skill)}
+
+
+def skill_picture(user_key: str | None, name: str, path: str) -> tuple[bytes, str]:
+    """The picture at *path* of the skill *name* the account sees: its bytes,
+    and the media type they say (``skill_pictures.picture_at``)."""
+    skill = _seen_skill(user_key, name)
+    try:
+        picture = skill_pictures.picture_at(skill, path)
+    except (skill_pictures.NotAPicture, OSError):
+        raise AgentServiceError(f"the skill {name} holds no picture {path}", 404) from None
+    return picture.data, picture.media_type
 
 
 # --- One agent's skills ----------------------------------------------------------------

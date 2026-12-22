@@ -22,15 +22,17 @@ A picture a tab sent is kept for the asker alone
 (``repositories/view_pictures.py``): the turn's events, its chat and its
 ask carry the picture's id, never its bytes. The model gets it with the
 call's result (:func:`seen`, ``_RunConversation.show_picture``), and a turn
-sees at most ``pictures.MAX_PER_TURN``, ``node.output.picture``'s among them.
+sees at most ``pictures.MAX_PER_TURN``, ``node.output.picture``'s and the
+pictures of its skills (``skill_pictures.py``) among them.
 
 A request that carries a picture and that the model's server refuses (a 400,
 413 or 422, ``providers.PicturesRefused``) is asked again, each result that
 carried a picture saying that none was sent
 (``_RunConversation.withhold_pictures``). From then on the turn's pictures
 are withheld (:func:`withhold`): each call of the tool, and of
-``node.output.picture``, answers at once that no picture can be sent in this
-turn, and no tab is asked. The picture trial's answer stays as it was.
+``node.output.picture``, and each ``skill.read`` of a picture, answers at once
+that no picture can be sent in this turn, and no tab is asked. The picture
+trial's answer stays as it was.
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ from typing import Callable, Optional
 
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import output_pictures as agents_output_pictures
+from utk_curio.backend.app.agents.application import skill_pictures as agents_skill_pictures
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
@@ -170,12 +173,19 @@ def ask(user_key: str, project_id: str, loop_ctx: dict, req: dict, config) -> Op
     at once, as for a model that takes no pictures, with no tab of the
     asker's open, past the turn's pictures, or once they are withheld. Only
     a granted call of the tool asks. A granted call of
-    ``node.output.picture`` (:data:`OUTPUT_TOOL`) asks no tab: what it does
-    is decided here too, the picture trial among it (``output_pictures.ready``)."""
-    if req.get("tool") == OUTPUT_TOOL and OUTPUT_TOOL in (loop_ctx.get("granted") or ()):
+    ``node.output.picture`` (:data:`OUTPUT_TOOL`) or of ``skill.read`` asks
+    no tab: what it does is decided here too, the picture trial among it
+    (``output_pictures.ready``, and ``skill_pictures.ready`` for a picture of
+    a skill's)."""
+    if req.get("tool") not in (loop_ctx.get("granted") or ()):
+        return None
+    if req["tool"] == OUTPUT_TOOL:
         agents_output_pictures.ready(user_key, project_id, loop_ctx, req, config)
         return None
-    if req.get("tool") != TOOL or TOOL not in (loop_ctx.get("granted") or ()):
+    if req["tool"] == tools.SKILL_TOOL:
+        agents_skill_pictures.ready(user_key, loop_ctx, req, config)
+        return None
+    if req["tool"] != TOOL:
         return None
     try:
         plan = _plan(user_key, project_id, loop_ctx, req.get("params") or {}, config)

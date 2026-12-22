@@ -529,6 +529,87 @@ def autk_key_problem(document: object) -> str | None:
             or autk_osm_elements_problem(document) or autk_raster_pass_problem(document, _own_rasters(document)))
 
 
+#: A chip standing as a whole value: ``REFERENCE_RE`` in
+#: ``execution/code_references.py``, with nothing around it.
+_WHOLE_CHIP_RE = re.compile(r"\[!!\s*(.*?)\s*!!\]")
+#: The name of an input, as :func:`input_table_name` writes it.
+_INPUT_NAME_RE = re.compile(re.escape(INPUT_TABLE_PREFIX) + r"(?:0|[1-9][0-9]*)")
+
+
+def autk_map_tiles_input(view: object) -> str | None:
+    """The input *view*, a map, draws as map tiles, or None. A map names it as
+    the ``urlTemplate`` of its basemap's source, where a tile service's
+    address stands otherwise: ``"basemap": {"source": {"urlTemplate":
+    "input_0", "attribution": ""}}``. Before a document's chips are resolved
+    the name stands there as its chip, ``"[!! input_0 !!]"``, which names the
+    same input. ``autkMapTilesInput`` is the node's twin."""
+    basemap = view.get("basemap") if isinstance(view, dict) else None
+    template = _field_of(basemap.get("source") if isinstance(basemap, dict) else None, "urlTemplate")
+    if template is None:
+        return None
+    chip = _WHOLE_CHIP_RE.fullmatch(template)
+    name = chip.group(1) if chip else template
+    return name if _INPUT_NAME_RE.fullmatch(name) else None
+
+
+def autk_map_tiles(document: object) -> list[dict[str, str]]:
+    """Each map of *document* that draws an input as map tiles
+    (:func:`autk_map_tiles_input`): ``path``, where the map is written, and
+    ``input``, that input's name. ``autkMapTiles`` is the node's twin."""
+    if not isinstance(document, dict):
+        return []
+    drawn = [(path, autk_map_tiles_input(view)) for path, view in _objects_at(document, "map[]")]
+    return [{"path": path, "input": name} for path, name in drawn if name is not None]
+
+
+def autk_map_tiles_only(document: object) -> list[str]:
+    """The inputs *document* draws as map tiles and names nowhere else, each
+    once: the node loads none of them, and a dashboard's page holds none of
+    their rasters (``projects/dashboard_payload.py``). A basemap reads no
+    table, so its title and its credit may say the input's name. Every other
+    text of the document counts, whatever it says of the input: a layer's or a
+    plot's ``dataRef``, a query, a plot's title, and the name of another table
+    the input brings, ``input_0_1``. So an input the document may read is never
+    one of these. ``autkMapTilesOnly`` is the node's twin."""
+    drawn = list(dict.fromkeys(tiles["input"] for tiles in autk_map_tiles(document)))
+    if not drawn:
+        return []
+    texts: list[str] = []
+    left: list = [document]
+    while left:
+        value = left.pop()
+        if isinstance(value, str):
+            texts.append(value)
+        elif isinstance(value, list):
+            left.extend(value)
+        elif isinstance(value, dict):
+            texts.extend(value)
+            left.extend(held for key, held in value.items() if key != "basemap")
+
+    def named(name: str) -> bool:
+        written = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9])")
+        return any(written.search(text) for text in texts)
+
+    return [name for name in drawn if not named(name)]
+
+
+def autk_map_tiles_problem(document: object, inputs: list[str] | None) -> str | None:
+    """What a document is told when a map draws as map tiles an input its node
+    does not have, else None: the first such map, with where it is written
+    (the file's ``mapTilesInputMissing``). *inputs* are the names of the node's
+    inputs, or None when they are not known. Nothing is said over a node with
+    no input yet, which asks for one itself. ``autkMapTilesProblem`` is the
+    node's twin, held to this function by the cases in
+    ``autkGrammar.cases.json``."""
+    if not inputs:
+        return None
+    missing = next((tiles for tiles in autk_map_tiles(document) if tiles["input"] not in inputs), None)
+    if missing is None:
+        return None
+    return _fill(_AUTK_GRAMMAR["mapTilesInputMissing"], at=_fill(_AUTK_GRAMMAR["keyAt"], path=missing["path"]),
+                 input=missing["input"], inputs=", ".join(inputs))
+
+
 #: autk-grammar's own words for what its run refuses in a document
 #: (``autk_grammar_refusal``). The node's run says them through the grammar
 #: itself.
@@ -581,6 +662,29 @@ def _legend_refusal(view: object, index: int) -> str | None:
     return None
 
 
+def autk_origin_refusal(document: object) -> str | None:
+    """What autk-grammar's map adapter refuses of the first map of *document*
+    whose ``basemap`` nothing places, in its words (``AUTK_GRAMMAR_REFUSES``),
+    else None. A layer says where the tiles lie, or a raster terrain, or the
+    map's ``camera`` with both its ``center`` and its ``zoom``; a map whose
+    ``terrain`` is tiles too is told of those first. A map that draws an
+    input as map tiles needs none of the three: the input's bounds place it."""
+    for index, view in enumerate(_listed(document.get("map")) if isinstance(document, dict) else []):
+        if not isinstance(view, dict) or view.get("layerRefs") != [] or not view.get("basemap"):
+            continue
+        if autk_map_tiles_input(view) is not None:
+            continue
+        camera = view.get("camera")
+        if isinstance(camera, dict) and camera.get("center") is not None and "zoom" in camera:
+            continue
+        terrain = view.get("terrain")
+        if not isinstance(terrain, dict):
+            return _fill(AUTK_GRAMMAR_REFUSES["basemapWithoutOrigin"], map=str(index))
+        if "tileSource" in terrain:
+            return _fill(AUTK_GRAMMAR_REFUSES["terrainTilesWithoutOrigin"], map=str(index))
+    return None
+
+
 def autk_grammar_refusal(document: object) -> str | None:
     """What autk-grammar's run refuses in a document, in the grammar's own
     words (``AUTK_GRAMMAR_REFUSES``), else None. First what its
@@ -593,7 +697,8 @@ def autk_grammar_refusal(document: object) -> str | None:
     (autk-grammar 5.5.1), and which 5.7.0's schema refuses too, in other
     words. The sources in the order of ``data``. Last what its map adapter
     refuses of a map's ``legend`` (autk-grammar 5.7.2, ``_legend_refusal``),
-    which its schema only describes, the maps in the order of ``map``."""
+    which its schema only describes, the maps in the order of ``map``. What
+    it refuses of a map that nothing places is ``autk_origin_refusal``."""
     if not isinstance(document, dict):
         return None
     sources = _listed(document.get("data"))
@@ -758,6 +863,9 @@ AUTK_NODE_WORDS: dict[tuple[str, str], str] = {
     ("LinkSpec", "action"): "links-action", ("LinkSpec", "target"): "links-target",
     ("MapSpec", "regions"): "regions", ("NamedRegionSpec", "name"): "region-name",
     ("MapSpec", "flowData"): "flow-data", ("MapUiSpec", ""): "map-ui",
+    ("MapSpec", "basemap"): "basemap", ("BasemapSpec", ""): "basemap",
+    ("BasemapSpec", "source"): "basemap-source", ("BasemapPreset", ""): "basemap-preset",
+    ("BasemapSource", "urlTemplate"): "basemap-url",
 }
 
 
@@ -1154,7 +1262,7 @@ def _view_lines(schema: dict) -> list[str]:
 
 #: The keys of a map, and of each of its layers, whose schema's words the
 #: ``autark`` skill gives below the map's line, one line each.
-AUTK_MAP_KEYS = ("style", "highlightColor", "invalidValueColor", "showUi", "terrain")
+AUTK_MAP_KEYS = ("style", "highlightColor", "invalidValueColor", "showUi", "terrain", "basemap")
 AUTK_LAYER_KEYS = (
     "layerType", "widthBy", "widthScale", "legend", "skippedComps", "pickedComps", "buildingsZeroHeight", "rgbBands",
 )

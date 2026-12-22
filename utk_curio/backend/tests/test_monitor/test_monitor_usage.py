@@ -586,6 +586,8 @@ def test_a_request_is_timed_to_its_response_and_a_5xx_counts_as_failed(probed, c
     ("POST", "/internal/dataflows/413a5c1e/write"),
     ("POST", "/api/testing/monitor-flush"),
     ("GET", "/socket.io/"),
+    ("GET", "/api/map-tiles/14/4205/6091"),
+    ("GET", "/api/projects/413a5c1e/map-tiles/14/4205/6091"),
 ])
 def test_a_request_the_measure_leaves_out(method, path):
     assert monitor_requests.counted(method, path) is False
@@ -598,6 +600,9 @@ def test_a_request_the_measure_leaves_out(method, path):
     ("PUT", "/api/projects/413a5c1e"),
     ("GET", "/api/auth/me"),
     ("GET", "/api/monitoring"),
+    ("POST", "/api/map-tiles"),
+    ("POST", "/api/projects/413a5c1e/map-tiles"),
+    ("POST", "/api/projects/413a5c1e/dashboard/map-tiles"),
 ])
 def test_a_request_the_measure_counts(method, path):
     assert monitor_requests.counted(method, path) is True

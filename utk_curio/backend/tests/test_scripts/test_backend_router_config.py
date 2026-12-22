@@ -13,8 +13,9 @@ a request's head, the address it was reached from added to
 ``X-Forwarded-For``, and a buffer for an answer's head that holds a table's
 column headers on the routes that pass its Arrow rows on, and one that holds
 a raster's description on the routes that pass a raster on, nginx's default
-for every other request and socket. Calls between the backends never go
-through it.
+for every other request and socket. Its log names no request on the routes
+whose URL holds a signed link's token, and it adds no header to an answer.
+Calls between the backends never go through it.
 
 What the config says is read here as text, and real nginx checks each count's
 config (``nginx -t``): the CI image installs nginx (Dockerfile), and the
@@ -197,11 +198,26 @@ RASTERS = ("/raster", f"/api/projects/{_A_DATAFLOW}/outputs/raster",
 NOT_RASTERS = ("/", "/rasters", "/raster/x", "/get", "/socket.io/", f"/api/projects/{_A_DATAFLOW}",
                f"/api/projects/{_A_DATAFLOW}/outputs/get", f"/api/projects/{_A_DATAFLOW}/x/outputs/raster",
                f"/x/api/projects/{_A_DATAFLOW}/outputs/raster")
+#: The routes whose URL holds a signed link's token (``common/signed_links.py``):
+#: a map tile's, on a dataflow's path and on none, and a collection's file's;
+#: and routes beside them whose URL holds none, those that give the links
+#: among them.
+SIGNED_LINKS = (f"/api/projects/{_A_DATAFLOW}/map-tiles/14/4200/6088", "/api/map-tiles/14/4200/6088",
+                "/api/media/a-token")
+NOT_SIGNED_LINKS = ("/", "/get", "/raster", "/socket.io/", f"/api/projects/{_A_DATAFLOW}", "/api/map-tiles",
+                    f"/api/projects/{_A_DATAFLOW}/map-tiles", f"/api/projects/{_A_DATAFLOW}/dashboard/map-tiles",
+                    "/api/datasets/a-collection/media/a-file", "/api/datasets/a-collection/media/a-file/link",
+                    f"/x/api/projects/{_A_DATAFLOW}/map-tiles/14/4200/6088", "/x/api/media/a-token")
 #: The directives of the buffers nginx reads an answer's head and body in.
 _BUFFERS = ("proxy_buffer_size", "proxy_buffers", "proxy_busy_buffers_size")
 #: What a buffer of an answer's head holds beside its long header lines: the
 #: status line and the backend's other headers.
 _THE_REST = 4 * 1024
+
+
+def _regexes(text: str) -> list[str]:
+    """The regex of each location of the config *text* that has one."""
+    return re.findall(r"^\s*location ~ (\S+) \{", text, re.M)
 
 
 def test_only_the_routes_that_pass_long_header_lines_on_take_a_buffer_that_holds_them(tmp_path):
@@ -217,14 +233,15 @@ def test_only_the_routes_that_pass_long_header_lines_on_take_a_buffer_that_holds
     from utk_curio.sandbox.reads import HEADER_LINE_BYTES
 
     text, _ = _config(4, tmp_path)
-    regexes = re.findall(r"^\s*location ~ (\S+) \{", text, re.M)
-    assert len(regexes) == 2, f"the config has {len(regexes)} location(s) of a regex: {regexes}"
+    regexes = _regexes(text)
+    assert len(regexes) == 3, f"the config has {len(regexes)} location(s) of a regex: {regexes}"
 
     def located(route):
         return [regex for regex in regexes if re.search(regex, route)]
 
-    arrow, raster = located("/get"), located("/raster")
-    assert len(arrow) == 1 and len(raster) == 1 and arrow != raster, regexes
+    arrow, raster, linked = located("/get"), located("/raster"), located(SIGNED_LINKS[0])
+    assert [len(each) for each in (arrow, raster, linked)] == [1, 1, 1], regexes
+    assert sorted(arrow + raster + linked) == sorted(regexes), "two of these routes share a location"
     assert [route for route in ARROW_ROWS if located(route) != arrow] == []
     assert [route for route in NOT_ARROW_ROWS if arrow[0] in located(route)] == []
     assert [route for route in RASTERS if located(route) != raster] == []
@@ -242,6 +259,35 @@ def test_only_the_routes_that_pass_long_header_lines_on_take_a_buffer_that_holds
     assert [name for name in _BUFFERS if re.search(rf"^\s*{name}\s", elsewhere, re.M)] == [], (
         "a buffer of the routes that pass long header lines on is set for every request and socket"
     )
+
+
+def test_nginx_logs_no_error_on_the_routes_whose_url_holds_a_signed_links_token(tmp_path):
+    """A line of nginx's error log holds the URL of the request that failed,
+    and whoever reads a link's token there reads what the link draws. The one
+    location of the routes whose URL holds a token turns that log off; every
+    other route keeps the config's, and nginx keeps no log of requests at all
+    (``test_backend_router_nginx.py`` has a backend fail each)."""
+    text, _ = _config(4, tmp_path)
+    linked = [regex for regex in _regexes(text) if re.search(regex, SIGNED_LINKS[0])]
+    assert len(linked) == 1, linked
+    assert [route for route in SIGNED_LINKS if not re.search(linked[0], route)] == []
+    assert [route for route in NOT_SIGNED_LINKS if re.search(linked[0], route)] == []
+    # The locations nginx picks before it asks a regex take none of them.
+    first = re.findall(r"^\s*location (?:\^~|=) (\S+) \{", text, re.M)
+    assert [(route, each) for route in SIGNED_LINKS for each in first if route.startswith(each)] == []
+
+    block = _block(text, f"location ~ {linked[0]} ")
+    assert re.findall(r"^\s*error_log ([^;]+);", block, re.M) == ["/dev/null emerg"], block
+    assert re.search(r"^\s*proxy_pass http://\$curio_backend;", block, re.M), block
+    assert re.findall(r"^\s*error_log ([^;]+);", text.replace(block, ""), re.M) == ["stderr warn"]
+    assert re.findall(r"^\s*access_log ([^;]+);", text, re.M) == ["off"]
+
+
+def test_nginx_adds_no_header_to_an_answer(tmp_path):
+    """A backend's answer has its CORS header (``CORS_HEADERS``), and a
+    browser refuses one that comes with two."""
+    text, _ = _config(4, tmp_path)
+    assert "add_header" not in text
 
 
 @pytest.mark.parametrize("host, listen", [("0.0.0.0", "listen 0.0.0.0:5999"), ("::", "listen [::]:5999"),
