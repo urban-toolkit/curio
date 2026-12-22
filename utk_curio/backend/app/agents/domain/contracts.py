@@ -610,6 +610,57 @@ def autk_map_tiles_problem(document: object, inputs: list[str] | None) -> str | 
                  input=missing["input"], inputs=", ".join(inputs))
 
 
+#: An input's chip as it reads in words, ``[!! input 0 !!]``, for the table ``input_0``.
+_INPUT_WORDS_RE = re.compile(r"input\s+([0-9]+)")
+
+
+def autk_table_named(ref: object) -> str | None:
+    """The table *ref* names, as a layer's or a plot's ``dataRef`` and a
+    plot's ``mapRef`` do, or None. Before a document's chips are resolved it
+    stands there as its chip, ``[!! input_0 !!]`` or ``[!! input 0 !!]``.
+    ``autkTableNamed`` is the node's twin."""
+    if not isinstance(ref, str):
+        return None
+    chip = _WHOLE_CHIP_RE.fullmatch(ref.strip())
+    if chip is None:
+        return ref.strip() or None
+    in_words = _INPUT_WORDS_RE.fullmatch(chip.group(1))
+    return f"input_{in_words.group(1)}" if in_words else chip.group(1) or None
+
+
+def autk_tile_picks(document: object) -> list[dict[str, int | None]]:
+    """The maps of *document* whose tiles people select: ``index``, the map's
+    place among the maps, and ``zoom``, the zoom of the tiles a selection
+    holds: the basemap's ``pickZoom``, or None when no whole number is written
+    there, which leaves it to the basemap's source. A basemap says so with
+    ``isPick: true``, as a layer does. One layer of a map takes its picks, and
+    the basemap comes last: a layer takes them that sets ``isPick``, whose
+    table a plot names as its ``mapRef``, or that a link joins to a plot.
+    ``autkTilePicks`` is the node's twin, held to this function by the cases in
+    ``autkGrammar.cases.json``."""
+    if not isinstance(document, dict):
+        return []
+    joined = {autk_table_named(_field_of(plot, "mapRef")) for plot in _list_of(document.get("plot"))} - {None}
+    linked = {_field_of(link, "target") for link in _list_of(document.get("links"))}
+
+    def takes_picks(layer: object) -> bool:
+        return isinstance(layer, dict) and (
+            layer.get("isPick") is True or autk_table_named(layer.get("dataRef")) in joined)
+
+    picks: list[dict[str, int | None]] = []
+    for index, view in enumerate(_list_of(document.get("map"))):
+        basemap = view.get("basemap") if isinstance(view, dict) else None
+        if not isinstance(basemap, dict) or basemap.get("isPick") is not True:
+            continue
+        named = _field_of(view, "id")
+        if (named is not None and named in linked) or any(map(takes_picks, _list_of(view.get("layerRefs")))):
+            continue
+        zoom = basemap.get("pickZoom")
+        whole = zoom.is_integer() if isinstance(zoom, float) else isinstance(zoom, int) and not isinstance(zoom, bool)
+        picks.append({"index": index, "zoom": int(zoom) if whole else None})
+    return picks
+
+
 #: autk-grammar's own words for what its run refuses in a document
 #: (``autk_grammar_refusal``). The node's run says them through the grammar
 #: itself.

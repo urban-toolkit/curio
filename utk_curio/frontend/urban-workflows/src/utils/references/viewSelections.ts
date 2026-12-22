@@ -10,7 +10,7 @@
  * reports it (`useSelectionTags`), so a tag added later starts from it.
  */
 import { VisInteractionType } from "../../constants";
-import { autkSelects, selectsOfView, selectsOnLayer } from "../autkSelects";
+import { autkSelects, newestAutkSelect, selectsOfView, selectsOnLayer } from "../autkSelects";
 import { isActiveSelect, matchSelections, type SelectDetail, type SelectionRows } from "../selectionMatch";
 import {
   idColumns,
@@ -23,6 +23,7 @@ import {
   type SelectionTag,
 } from "./selectionTags";
 import { agentChangeOfSelect } from "./agentSelections";
+import { isTileSelect, TILE_ID, tileSelectState } from "./tileSelections";
 
 /** A view's rows: how to read them, and the columns they have. */
 export interface ViewRows {
@@ -108,7 +109,9 @@ function readBy(details: ViewDetails | undefined, view: string | undefined): Vie
  * What the selection *details* of the view *nodeId* hold for a tag on
  * *column*, or on *column* of the node's view *view* (its `id`): its ids, or
  * how many there were. Null when the view holds no rows yet, so nothing can
- * be read.
+ * be read. The tiles picked on a map are rows of no table: their ids are read
+ * from the selection itself, by a tag on `tile_id`, and any other column holds
+ * none of them.
  */
 export async function selectionStateOf(
   nodeId: string,
@@ -120,6 +123,8 @@ export async function selectionStateOf(
   // own table: the tag reads the newest's, or its view's, over that table's
   // rows.
   const read = readBy(details, view);
+  const newest = newestAutkSelect(read);
+  if (isTileSelect(newest)) return column === TILE_ID ? tileSelectState(newest) : { ids: [] };
   const layer = selectionLayer(read);
   const held = await viewRowsOf(nodeId, layer);
   if (!held) return null;

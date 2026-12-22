@@ -248,18 +248,6 @@ def _as_list(value) -> list:
     return value if isinstance(value, list) else [value]
 
 
-def _table_named(ref) -> Optional[str]:
-    """A table an Autark document names, its chip read as the table it stands
-    for (``autkDocumentViews.ts``'s ``tableNamed``)."""
-    import re
-
-    if not isinstance(ref, str) or not ref.strip():
-        return None
-    chip = re.match(r"^\[!!\s*(.*?)\s*!!\]$", ref.strip())
-    named = re.sub(r"^input\s+(\d+)$", r"input_\1", chip.group(1)) if chip else ref.strip()
-    return named or None
-
-
 def _part_of(table: Optional[str]) -> Optional[int]:
     """The input an Autark table is, ``input_<n>``; None for a table the
     document loads itself."""
@@ -299,21 +287,21 @@ def _autark_view(spec: dict, name: str, params: dict) -> _View:
         fields = _select_fields(entry)
         if fields is None:
             raise _Refused(agent_text.message("view-select.no-select-fields", view=view_name))
-        return _View(key, view_name, fields[0], _part_of(_table_named(entry.get("dataRef"))))
+        return _View(key, view_name, fields[0], _part_of(contracts.autk_table_named(entry.get("dataRef"))))
     layers = [ref for ref in _as_list(entry.get("layerRefs") if isinstance(entry, dict) else None)
-              if _select_fields(ref) and _table_named(ref.get("dataRef"))]
+              if _select_fields(ref) and contracts.autk_table_named(ref.get("dataRef"))]
     if not layers:
         raise _Refused(agent_text.message("view-select.no-select-fields", view=view_name))
     layer = layers[0]
     if len(layers) > 1:
         wanted = params.get("layer")
-        layer = next((ref for ref in layers
-                      if wanted is not None and wanted in (ref.get("title"), _table_named(ref.get("dataRef")))), None)
+        layer = next((ref for ref in layers if wanted is not None
+                      and wanted in (ref.get("title"), contracts.autk_table_named(ref.get("dataRef")))), None)
         if layer is None:
-            named = [str(ref.get("title") or _table_named(ref.get("dataRef"))) for ref in layers]
+            named = [str(ref.get("title") or contracts.autk_table_named(ref.get("dataRef"))) for ref in layers]
             raise _Refused(agent_text.message("view-select.which-layer", view=view_name,
                                               layers=", ".join(map(repr, named))), params=True)
-    table = _table_named(layer.get("dataRef"))
+    table = contracts.autk_table_named(layer.get("dataRef"))
     return _View(key, view_name, _select_fields(layer)[0], _part_of(table), table)
 
 

@@ -1,5 +1,5 @@
 {
-  "description": "What a grammar node calls its inputs, which Autark documents' views autk-grammar refuses, which write a key a node does not run, and which draw an input as map tiles, as the node and the backend decide it. inputTableNames: the name a node's input on each circle is read by. views: a document, and the sentence it is told (one of autkGrammar.json's viewRules, filled), or null for a document whose views the grammar draws. keys: a document, and the sentence it is told (autkGrammar.json's renamedKey or notRunYetKey, filled), or null for a document that writes no such key. mapTiles: a document; draws, each map of it that draws an input as map tiles, where the map is written and that input; only, the inputs it draws so and names nowhere else; and the sentence it is told on a node with the inputs named in inputs, null for inputs that are not known (autkGrammar.json's mapTilesInputMissing, filled), or null for a document whose map tiles are all inputs of its node. Read by src/tests/contracts/autkGrammarCases.test.ts (inputTableName and autkViewProblem in contracts/autkGrammar.ts), src/tests/contracts/autkGrammarKeys.test.ts (autkKeyProblem) and src/tests/contracts/autkGrammarMapTiles.test.ts (autkMapTiles, autkMapTilesOnly and autkMapTilesProblem), and by backend/tests/test_agents/test_autk_grammar_cases.py (contracts.input_table_name and autk_view_problem, which the agents' document check uses), test_autk_grammar_keys.py (autk_key_problem, which it uses too) and test_autk_grammar_map_tiles.py (autk_map_tiles, autk_map_tiles_only and autk_map_tiles_problem).",
+  "description": "What a grammar node calls its inputs, which Autark documents' views autk-grammar refuses, which write a key a node does not run, which draw an input as map tiles, and on which of their maps people select tiles, as the node and the backend decide it. inputTableNames: the name a node's input on each circle is read by. views: a document, and the sentence it is told (one of autkGrammar.json's viewRules, filled), or null for a document whose views the grammar draws. keys: a document, and the sentence it is told (autkGrammar.json's renamedKey or notRunYetKey, filled), or null for a document that writes no such key. mapTiles: a document; draws, each map of it that draws an input as map tiles, where the map is written and that input; only, the inputs it draws so and names nowhere else; and the sentence it is told on a node with the inputs named in inputs, null for inputs that are not known (autkGrammar.json's mapTilesInputMissing, filled), or null for a document whose map tiles are all inputs of its node. tilePicks: a document, and the maps of it whose tiles people select, each by its place among the maps (index) with the zoom of the tiles a selection holds, null when the document writes no whole number as the basemap's pickZoom. Read by src/tests/contracts/autkGrammarCases.test.ts (inputTableName and autkViewProblem in contracts/autkGrammar.ts), src/tests/contracts/autkGrammarKeys.test.ts (autkKeyProblem), src/tests/contracts/autkGrammarMapTiles.test.ts (autkMapTiles, autkMapTilesOnly and autkMapTilesProblem) and src/tests/contracts/autkGrammarTilePicks.test.ts (autkTilePicks), and by backend/tests/test_agents/test_autk_grammar_cases.py (contracts.input_table_name and autk_view_problem, which the agents' document check uses), test_autk_grammar_keys.py (autk_key_problem, which it uses too), test_autk_grammar_map_tiles.py (autk_map_tiles, autk_map_tiles_only and autk_map_tiles_problem) and test_autk_grammar_tile_picks.py (autk_tile_picks).",
   "inputTableNames": [
     { "position": 0, "name": "input_0" },
     { "position": 1, "name": "input_1" },
@@ -701,6 +701,101 @@
       "only": ["input_7"],
       "inputs": null,
       "says": null
+    }
+  ],
+  "tilePicks": [
+    {
+      "name": "a basemap with isPick takes the picks of its map, at its pickZoom",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 19 }, "layerRefs": [] } },
+      "picks": [{ "index": 0, "zoom": 19 }]
+    },
+    {
+      "name": "a tile service's address is selected on as an input is",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "https://tiles.example.org/{z}/{x}/{y}.png", "attribution": "" }, "isPick": true, "pickZoom": 0 }, "camera": { "center": [-87.6, 41.8], "zoom": 14 } } },
+      "picks": [{ "index": 0, "zoom": 0 }]
+    },
+    {
+      "name": "without a pickZoom the zoom is the source's to say",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true }, "layerRefs": [] } },
+      "picks": [{ "index": 0, "zoom": null }]
+    },
+    {
+      "name": "a pickZoom that is no whole number is not known",
+      "spec": { "map": [
+        { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": "[!! zoom !!]" }, "layerRefs": [] },
+        { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 18.5 }, "layerRefs": [] },
+        { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": true }, "layerRefs": [] },
+        { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 19.0 }, "layerRefs": [] }
+      ] },
+      "picks": [{ "index": 0, "zoom": null }, { "index": 1, "zoom": null }, { "index": 2, "zoom": null }, { "index": 3, "zoom": 19 }]
+    },
+    {
+      "name": "a basemap without isPick takes none, nor one whose isPick is not true",
+      "spec": { "map": [
+        { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" } }, "layerRefs": [] },
+        { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": false, "pickZoom": 19 }, "layerRefs": [] },
+        { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": "[!! picks !!]" }, "layerRefs": [] },
+        { "basemap": null, "layerRefs": [{ "dataRef": "input_1" }] },
+        { "layerRefs": [{ "dataRef": "input_1", "isPick": true }] }
+      ] },
+      "picks": []
+    },
+    {
+      "name": "a layer drawn over the tiles leaves the picks to them",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 19 }, "layerRefs": [{ "dataRef": "input_1" }, { "dataRef": "input_2", "isPick": false }] } },
+      "picks": [{ "index": 0, "zoom": 19 }]
+    },
+    {
+      "name": "a layer that sets isPick takes the picks",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 19 }, "layerRefs": [{ "dataRef": "input_2" }, { "dataRef": "input_1", "isPick": true }] } },
+      "picks": []
+    },
+    {
+      "name": "a layer whose table a plot names as its mapRef takes the picks",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 19 }, "layerRefs": [{ "dataRef": "input_1" }] }, "plot": { "dataRef": "input_1", "mapRef": "input_1", "mark": "bar", "axis": ["area"] } },
+      "picks": []
+    },
+    {
+      "name": "a plot of a layer's table that names no mapRef leaves the picks to the tiles",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 19 }, "layerRefs": [{ "dataRef": "input_1" }] }, "plot": { "dataRef": "input_1", "mark": "bar", "axis": ["area"] } },
+      "picks": [{ "index": 0, "zoom": 19 }]
+    },
+    {
+      "name": "a mapRef takes the picks of every map that draws its table, and of no other",
+      "spec": { "map": [
+        { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 19 }, "layerRefs": [{ "dataRef": "input_1" }] },
+        { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 17 }, "layerRefs": [{ "dataRef": "input_2" }] },
+        { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 17 }, "layerRefs": [{ "dataRef": "input_2" }, { "dataRef": "input_1" }] }
+      ], "plot": [{ "id": "areas", "dataRef": "input_1", "mapRef": "input_1", "mark": "bar", "axis": ["area"] }] },
+      "picks": [{ "index": 1, "zoom": 17 }]
+    },
+    {
+      "name": "a table named by its chip is the table, however its chip is written",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "[!! input_0 !!]", "attribution": "" }, "isPick": true, "pickZoom": 19 }, "layerRefs": [{ "dataRef": "[!! input_1 !!]" }] }, "plot": { "dataRef": "input_1", "mapRef": "[!! input 1 !!]", "mark": "bar", "axis": ["area"] } },
+      "picks": []
+    },
+    {
+      "name": "a link to the map takes its picks for the layer it joins",
+      "spec": { "map": { "id": "city", "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 19 }, "layerRefs": [{ "dataRef": "input_1" }] }, "plot": { "id": "areas", "dataRef": "input_1", "mark": "bar", "axis": ["area"] }, "links": [{ "source": "areas", "target": "city" }] },
+      "picks": []
+    },
+    {
+      "name": "a link to another map leaves this one's picks to its tiles",
+      "spec": { "map": [
+        { "id": "city", "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 19 }, "layerRefs": [{ "dataRef": "input_1" }] },
+        { "id": "photo", "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true, "pickZoom": 19 }, "layerRefs": [{ "dataRef": "input_1" }] }
+      ], "plot": { "id": "areas", "dataRef": "input_1", "mark": "bar", "axis": ["area"] }, "links": [{ "source": "areas", "target": "city" }] },
+      "picks": [{ "index": 1, "zoom": 19 }]
+    },
+    {
+      "name": "a document that draws no map has no tiles to select",
+      "spec": { "plot": { "dataRef": "input_0", "mark": "bar", "axis": ["year"] } },
+      "picks": []
+    },
+    {
+      "name": "what is no document has no map",
+      "spec": [{ "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true }, "layerRefs": [] } }],
+      "picks": []
     }
   ]
 }
