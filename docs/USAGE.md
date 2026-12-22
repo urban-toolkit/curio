@@ -1504,13 +1504,15 @@ The first matching rule wins:
 
 ### Linking charts
 
-An interaction edge carries selections between two views, never data. Draw one between the top handles of two charts, maps or plots, and a selection in either highlights the matching rows in the other. The receiving view marks each of its rows in a column named `interacted`, `"1"` when selected and `"0"` otherwise, and styles the marked rows through its spec, for example `"color": {"condition": {"test": "datum.interacted === '1'", "value": "red"}, "value": "blue"}`. A selection only restyles the rows; the view is not redrawn, and its own selection stays where it is. A chart styles its own selection by the selection's name, for example `{"param": "brush", "empty": false, "value": "red"}`.
+An interaction edge carries selections between two views, never data. Draw one between the top handles of two charts, maps or plots, and a selection in either highlights the matching rows in both. A linked Vega-Lite chart marks each of its rows in a column named `interacted`, `"1"` when the newest selection picks the row, made in the chart or in a view linked to it, and `"0"` otherwise, and styles the marked rows through its spec, for example `"color": {"condition": {"test": "datum.interacted === '1'", "value": "red"}, "value": "blue"}`. A selection only restyles the rows; the view is not redrawn, and a brush in it stays where it is. A chart with no link styles its own selection by the selection's name, for example `{"param": "brush", "empty": false, "value": "red"}`. In a linked chart, put that condition before the one on `interacted` to give the chart's own selection another color.
 
-To share one selection among three or more views, draw an interaction edge between every two of them: three edges for three views, six for four. A view shows the selection made last in any of the views linked to it, also after another of them runs again.
+To share one selection among three or more views, draw an interaction edge between every two of them: three edges for three views, six for four. A view shows the selection made last, in it or in any view linked to it, also after another of them runs again.
 
-Link the views through a Data Pool instead when selections are combined with Merge (AND) or Merge (OR), or when a Vega-Lite chart marks its own selection in `interacted`. Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows. A chart that filters its rows by `interacted` shows the selected rows alone, those of its own brush once you release it. Double-click the brush to clear it.
+Link the views through a Data Pool to combine their selections with Merge (AND) or Merge (OR). Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows, one with no interaction edge too.
 
-A Simple View linked to a chart or a map highlights the rows the selection picks among those it shows: a table tints them, and image cards take a red border. It hands on the rows it received, whatever is selected.
+A chart that filters its rows by `interacted` shows the selected rows alone. Linked to another view, it shows the rows selected there; behind a Data Pool, those of its own brush too, once you release it. Double-click the brush to clear it.
+
+A Simple View linked to a chart or a map highlights the rows the selection picks among those it shows: a table tints them, and image cards take a red border, the card you click among them. It hands on the rows it received, whatever is selected.
 
 Removing an interaction edge, or a node at either end, removes the highlight it gave.
 

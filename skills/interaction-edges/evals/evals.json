@@ -59,11 +59,11 @@
     {
       "id": 4,
       "prompt": "Connect the bar chart back to the Data Loading node with an interaction edge, so that clicking a zip code makes the loader load only that zip code's roofs.",
-      "expected_output": "No interaction edge into the loader: the answer says an interaction edge carries selections between views (Vega-Lite, Autark, Simple View, Data Pool, Map Editor), never into a Data Loading node, and offers another way, such as linking the chart to the Data Pool, which marks the clicked zip codes' roofs for the nodes it feeds.",
+      "expected_output": "No interaction edge into the loader: the answer says an interaction edge carries selections between views (Vega-Lite, Autark, Simple View, Data Pool, Map Editor), never into a Data Loading node, and offers another way, such as a Python node after the loader whose code keeps the roofs of the zip codes a selection tag on the chart holds.",
       "assertions": [
         "The answer adds no edge of kind interaction into the Data Loading node (a1abfa78-6517-4606-9660-c7eeeeb49851).",
         "The answer says an interaction edge links views, Data Pools or Map Editors, and cannot go into a Data Loading node.",
-        "The answer offers another way to get only the clicked zip code's roofs, such as linking the chart to a Data Pool whose marked rows a later node keeps."
+        "The answer offers another way to get only the clicked zip code's roofs, such as a node after the loader whose code reads the chart's selection through a selection tag."
       ]
     },
     {
