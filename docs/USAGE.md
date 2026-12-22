@@ -2661,8 +2661,10 @@ ran in 58s. The Evaluator checks what it made, then its code …*. **Stop**, or
 the message's 15 minutes, ends the message at once while the node runs or while
 the check reads what it made: nothing the run makes is used or kept, the node's
 code stays as the builder wrote it, and the reply says so. The node's run ends
-on its own, as a node already running does when **Run All** stops a run, and
-until then it counts among the Solves and tries you may run at once.
+too, and its place among the Solves and tries you may run at once is free
+again. On a Curio started without isolated node execution (`--deploy` turns it
+on), a Python node already running finishes first, and holds that place until
+then.
 
 What each does in chat, the tools it uses, the modes other agents ask it for
 and the skills it reads are in [AGENT-CATALOG.md](AGENT-CATALOG.md#the-agents).

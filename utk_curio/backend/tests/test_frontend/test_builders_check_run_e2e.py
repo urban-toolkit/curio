@@ -1,4 +1,4 @@
-"""Playwright E2E: the builder's chat says while its check runs a node, and Stop ends the turn at once.
+"""Playwright E2E: the builder's chat says while its check runs a node, and Stop ends the turn and the node.
 
 Ana owns a dataflow of one Python node, Grid, with the Node Builder attached
 to it. Ben, an editor she invited, has it open too, and both have the Node
@@ -13,9 +13,13 @@ chat says the same, with no reload. Ana presses Stop while Grid still runs:
 Send comes back at once, and the stopped reply says who stopped it, and that
 nothing the run makes is kept and Grid's code stays as the builder wrote it.
 
-The model is the scripted one, its replies kept for Ana's dataflow; runs on
-the server are held (``/api/testing/run-hold``) from Ana's ask to the test's
-end, and let go then.
+That hold keeps Grid out of the sandbox. In the second test nothing is held:
+Grid is a JavaScript node that takes two minutes, and the sandbox runs it as
+Ana presses Stop. The sandbox ends it within seconds.
+
+The model is the scripted one, its replies kept for Ana's dataflow; in the
+first test runs on the server are held (``/api/testing/run-hold``) from Ana's
+ask to the test's end, and let go then.
 """
 
 from __future__ import annotations
@@ -47,6 +51,11 @@ OWNER, EDITOR = "check_run_owner_e2e", "check_run_editor_e2e"
 OWNER_NAME, EDITOR_NAME = "Ana", "Ben"
 NODE_BUILDER = "agent.curio.node-builder@1"
 PYTHON = "curio.builtin/python-computation"
+JAVASCRIPT = "curio.builtin/js-computation"
+#: JavaScript that takes two minutes, far past what a Stop may take.
+TWO_MINUTES = "await new Promise((next) => setTimeout(next, 120000));\nreturn 1;"
+#: How soon after Stop the sandbox must have ended the node, in seconds.
+ENDS_WITHIN = 30
 GRID = "check-run-grid"
 CHAT = '[role="dialog"][aria-label^="Chat with Node Builder"]'
 FRAMES = "builders-check-run"
@@ -59,8 +68,8 @@ STOPPED_NOTE = ("Stopped while Grid ran for the check. Nothing the run makes is 
                 "and Grid's code stays as the builder wrote it.")
 
 
-def _spec() -> dict:
-    node = {"id": GRID, "type": PYTHON, "x": 0, "y": 0, "title": "Grid", "content": "return 1",
+def _spec(node_type: str = PYTHON, content: str = "return 1") -> dict:
+    node = {"id": GRID, "type": node_type, "x": 0, "y": 0, "title": "Grid", "content": content,
             "goal": "Return one row"}
     return {"name": "Check run", "dataflow": {"name": "Check run", "nodes": [node], "edges": []}}
 
@@ -74,13 +83,14 @@ class _Room:
         self.tokens: dict[str, str] = {}
         self.project_id = None
 
-    def person(self, username: str, name: str, *, owns: bool = False):
+    def person(self, username: str, name: str, *, owns: dict | None = None):
+        """*name*'s own browser page, with the dataflow *owns* made as theirs."""
         context = self.browser.new_context(viewport={"width": 1280, "height": 768}, reduced_motion="reduce")
         self.contexts.append(context)
         page = context.new_page()
         login = stub_db_login(
             page, frontend_url=self.base, backend_url=self.backend, username=username, name=name,
-            **({"project_name": "Check run", "project_spec": _spec()} if owns else {}),
+            **({"project_name": "Check run", "project_spec": owns} if owns else {}),
         )
         self.tokens[username] = login["token"]
         if owns:
@@ -147,8 +157,25 @@ def _wait_until_held(backend: str, timeout: float = 30.0) -> None:
     raise AssertionError("no node of the check's run waited at the hold")
 
 
+def _nodes_in_the_sandbox(room) -> int | None:
+    """How many node runs the sandbox has now, those of every backend process
+    (``/api/monitor``), or None when one of them did not say."""
+    body = api_json(f"{room.backend}/api/monitor", room.tokens[OWNER])
+    if (body.get("backendProcesses") or {}).get("missing"):
+        return None
+    return body["execution"]["backend"]["inFlight"]
+
+
+def _wait_for_nodes_in_the_sandbox(room, count: int, timeout: float, failure: str) -> None:
+    """Wait until the sandbox has *count* node runs."""
+    deadline = time.monotonic() + timeout
+    while (running := _nodes_in_the_sandbox(room)) != count:
+        assert time.monotonic() < deadline, f"{failure}: it has {running} node runs after {timeout:.0f} s"
+        time.sleep(0.25)
+
+
 def test_the_builders_chat_says_while_its_check_runs_grid_and_stop_ends_the_turn_at_once(room):
-    owner = room.person(OWNER, OWNER_NAME, owns=True)
+    owner = room.person(OWNER, OWNER_NAME, owns=_spec())
     room.attach_builder()
     editor = room.person(EDITOR, EDITOR_NAME)
     room.invite(EDITOR)
@@ -183,3 +210,28 @@ def test_the_builders_chat_says_while_its_check_runs_grid_and_stop_ends_the_turn
     while held_server_nodes(room.backend) and time.monotonic() < deadline:
         time.sleep(0.1)
     assert held_server_nodes(room.backend) == 0, "Grid's run still waits after the hold was let go"
+
+
+def test_stop_ends_the_node_the_check_runs_in_the_sandbox(room):
+    """Ana presses Stop while the sandbox runs Grid for the check: Grid's code
+    ends there within seconds, not after its two minutes."""
+    owner = room.person(OWNER, OWNER_NAME, owns=_spec(JAVASCRIPT, TWO_MINUTES))
+    room.attach_builder()
+    room.open(owner, "owner")
+    ana = _open_chat(owner)
+    script_agent_replies(room.backend, REQUEST, "[note] The code returns one row.\nVerdict: fits",
+                         "The check found nothing that contradicts the goal.", dataflow=room.project_id)
+    _wait_for_nodes_in_the_sandbox(room, 0, 60, "the sandbox still runs a node of an earlier test")
+
+    ana.get_by_role("textbox", name=re.compile(r"^Message ")).fill("Check the code you wrote for Grid")
+    ana.get_by_role("button", name="Send", exact=True).click()
+    expect(ana.get_by_text(RUNNING, exact=True)).to_be_visible(timeout=30000)
+    _wait_for_nodes_in_the_sandbox(room, 1, 30, "the sandbox never ran Grid for the check")
+    # Past five seconds of the run's own clock Node runs Grid's code.
+    expect(ana.get_by_text(re.compile(
+        r"^Running Grid for the check… · (0:0[5-9]|0:[1-5]\d|[1-9]\d*:\d{2})$"))).to_be_visible(timeout=20000)
+
+    ana.get_by_role("button", name="Stop", exact=True).click()
+    expect(ana.get_by_role("button", name="Send", exact=True)).to_be_visible(timeout=10000)
+    expect(ana.get_by_text(STOPPED_NOTE, exact=True)).to_be_visible(timeout=10000)
+    _wait_for_nodes_in_the_sandbox(room, 0, ENDS_WITHIN, "Ana pressed Stop and the sandbox still runs Grid")

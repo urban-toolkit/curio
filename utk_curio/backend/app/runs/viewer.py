@@ -95,6 +95,7 @@ from typing import Callable, Iterator, Optional
 from utk_curio.backend.app.common import shared_budgets
 from utk_curio.backend.app.common.address_limiter import AddressLimiter
 from utk_curio.backend.app.common.job_registry import JobRefused, JobRegistry
+from utk_curio.backend.app.execution.run_stop import RunStop
 from utk_curio.backend.app.execution.sandbox_client import SANDBOX_STORE_TIMEOUT, sandbox_request
 from utk_curio.backend.app.runs import jobs
 from utk_curio.backend.app.runs.kept import (
@@ -362,14 +363,16 @@ class Try:
     id, that output, the session it is stored under, and the account a read
     of it is made for (:func:`page_reader`): a step the run made, which the
     run forgets at its end, or an output a viewer's run kept, which it
-    reuses. :attr:`settled` holds how each of those steps ended, and
-    :attr:`stop`, once set, stops the run as a cancelled run stops."""
+    reuses. :attr:`settled` holds how each of those steps ended.
+    :attr:`stop`, once set, stops the run: no step starts, and the sandbox
+    ends the steps it runs, with every process their code started
+    (``execution/run_stop.py``)."""
 
     def __init__(self, counted_as: str, guest: bool, read: Callable[[str, dict, str, Optional[str]], None]):
         self.counted_as = counted_as
         self.guest = guest
         self.read = read
-        self.stop = threading.Event()
+        self.stop = RunStop()
         #: ``{node id: {"status", "said"}}``: how each step a tile draws ended,
         #: with what it said (the end of its error, or why it was skipped).
         self.settled: dict = {}
@@ -671,7 +674,7 @@ def _run_events(
     the tiles draw, is read for it on its own thread, for *reader*, as soon
     as it has its output (``Try.read``), and what every step made goes at the
     run's end, as what is too big to keep goes; *trial*'s stop cancels the
-    run. A step in
+    run and ends the steps the sandbox runs. A step in
     *tainted* is built on what a page sent: what it makes is kept for that
     page alone (*private_to*). What a step makes that is too big for the
     dashboard to keep (``kept.keep``) goes at the run's end
@@ -752,6 +755,7 @@ def _run_events(
             node_id=None, input=call.input, dataflow_id=project_id, node_name=step.label,
             save_output_dataset=False, input_slots=call.slots,
             kept_on=kept_on if kept_on != project_id else None, kept_media=kept_media, viewers_step=True,
+            stop=trial.stop if trial is not None else None,
         )
         run_node = node_exec.execute_js_node if call.engine == "javascript" else node_exec.execute_python_node
         try:

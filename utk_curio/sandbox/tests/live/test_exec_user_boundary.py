@@ -98,13 +98,13 @@ def _request(path, payload=None, *, method="GET", timeout=180):
 
 
 def run_node(code, *, file_path="", data_type="", user_key=USER_KEY,
-             save_dataset=False):
+             save_dataset=False, stop_key=None):
     """Execute *code* as a Python node and return the sandbox's response.
 
     ``code`` is written here as an ordinary top-level snippet and indented on
     the way out, because the worker drops it under the ``def userCode(...)``
     header -- see ``worker.execute_code``. Its input, when there is one,
-    arrives as ``input_0``.
+    arrives as ``input_0``. *stop_key* is the key ``/stop`` ends it by.
     """
     body = textwrap.indent(textwrap.dedent(code).strip("\n"), "    ")
     return _request("/exec", {
@@ -115,6 +115,7 @@ def run_node(code, *, file_path="", data_type="", user_key=USER_KEY,
         "user_key": user_key,
         "save_dataset": save_dataset,
         **({"input_slots": [0]} if file_path else {}),
+        **({"stop_key": stop_key} if stop_key else {}),
     })
 
 
@@ -247,6 +248,73 @@ def test_node_code_can_neither_write_nor_join_a_cgroup():
     allowed = {name: answer for name, answer in seen.items()
                if name != "cgroup" and answer in ("written", "made")}
     assert not allowed, "%s could write cgroups: %s (every answer: %s)" % (EXEC_USER, allowed, seen)
+
+
+# ---------------------------------------------------------------------------
+# A run that is stopped
+# ---------------------------------------------------------------------------
+
+def test_a_stopped_node_of_an_account_ends_with_the_process_it_started():
+    """``POST /stop`` ends a node that runs as its account's system account,
+    and a process it started, and the run answers that it was stopped. The
+    node says who it is in a file of the account's work folder, which other
+    runs of the account read: this module reaches the stack through node code
+    alone."""
+    import secrets
+    import threading
+
+    key, name = secrets.token_hex(16), "stopped-" + secrets.token_hex(4)
+    replies = []
+
+    def ask():
+        replies.append(run_node("""
+            import json, os, subprocess, time
+            started = subprocess.Popen(["sleep", "600"])
+            with open(%r, "w") as handle:
+                json.dump({"uid": os.getuid(), "pids": [os.getpid(), started.pid]}, handle)
+            os.replace(%r, %r)
+            while not os.path.exists(%r):
+                time.sleep(0.05)
+            return 1
+        """ % (name + ".part", name + ".part", name + ".json", name + ".release"), stop_key=key))
+
+    run = threading.Thread(target=ask, daemon=True)
+    run.start()
+    try:
+        seen = json.loads(printed(assert_ran(run_node("""
+            import os, time
+            give_up = time.monotonic() + 60
+            while not os.path.exists(%r) and time.monotonic() < give_up:
+                time.sleep(0.05)
+            with open(%r) as handle:
+                print(handle.read())
+        """ % (name + ".json", name + ".json")), "reading what the node wrote")))
+        assert seen["uid"] == 2_990_001, "the node ran as %s" % seen["uid"]
+
+        assert _request("/stop", {"key": key}) == {"stopped": 1}
+        run.join(60)
+        assert replies == [{
+            "stopped": True, "stdout": [], "stderr": "This run was stopped.",
+            "output": {"path": "", "dataType": "str"},
+        }]
+        still = printed(assert_ran(run_node("""
+            import time
+            def runs(pid):
+                try:
+                    with open("/proc/%%d/status" %% pid) as status:
+                        return [line.split()[1] for line in status if line.startswith("State:")][0] not in ("Z", "X")
+                except OSError:
+                    return False
+            give_up = time.monotonic() + 10
+            while any(map(runs, %r)) and time.monotonic() < give_up:
+                time.sleep(0.05)
+            print(*filter(runs, %r))
+        """ % (seen["pids"], seen["pids"])), "looking for what it left"))
+        assert not still.strip(), "the run was stopped and these still run: %s of %s" % (still, seen["pids"])
+    finally:
+        # A node that no stop ended returns now.
+        run_node("open(%r, 'w').close()" % (name + ".release"))
+        run.join(60)
 
 
 # ---------------------------------------------------------------------------

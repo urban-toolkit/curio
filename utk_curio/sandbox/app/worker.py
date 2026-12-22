@@ -881,6 +881,10 @@ _RUN_MARK = 'CURIO_JS_RUN'
 #: How often a reader waiting on a quiet pipe looks whether to stop.
 _PIPE_POLL_SECONDS = 0.1
 
+#: How often the wait for Node looks whether the run was stopped where
+#: ``Popen.wait`` waits for it (:func:`_wait_for_node`).
+_STOP_LOOK_SECONDS = 0.25
+
 #: The longest line of Node's standard output a run reads, in characters:
 #: the most JSON Curio keeps of a node's output (``json_zlib.MAX_JSON_BYTES``).
 #: A result line longer than this fails its run (:func:`run_js_script`).
@@ -1009,7 +1013,8 @@ def _read_node_pipe(pipe, keep, stop, most=None):
 
 def _wait_for_node(proc, timeout):
     """Wait up to *timeout* for Node to exit, and raise
-    ``subprocess.TimeoutExpired`` past it, as ``Popen.wait`` does.
+    ``subprocess.TimeoutExpired`` past it, as ``Popen.wait`` does, or
+    ``run_place.RunStopped`` once the run is stopped.
 
     Where ``os.waitid`` is (Linux), Node is left unreaped: until it is reaped
     its pid, which is its process group's id, names no other process, so the
@@ -1018,12 +1023,20 @@ def _wait_for_node(proc, timeout):
     """
     import subprocess
 
-    if not (_IS_POSIX and hasattr(os, 'waitid') and proc.pid > 0):
-        proc.wait(timeout=timeout)
-        return
     deadline = time.monotonic() + timeout
+    if not (_IS_POSIX and hasattr(os, 'waitid') and proc.pid > 0):
+        while True:
+            run_place.raise_if_stopped()
+            remaining = max(deadline - time.monotonic(), 0)
+            try:
+                proc.wait(timeout=min(remaining, _STOP_LOOK_SECONDS))
+                return
+            except subprocess.TimeoutExpired:
+                if remaining <= _STOP_LOOK_SECONDS:
+                    raise subprocess.TimeoutExpired(proc.args, timeout) from None
     delay = 0.0005
     while True:
+        run_place.raise_if_stopped()
         try:
             if os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
                 return
@@ -1256,7 +1269,8 @@ def _node_command(env, user=None):
 
 
 def _end_node_run(proc, threads, stop, node_type, mark, since):
-    """End a Node run once Node has exited, or reached its timeout.
+    """End a Node run once Node has exited or reached its timeout, or the run
+    was stopped.
 
     Owner rule, 11-07, never to change and with no option to turn it off:
     every process a JavaScript node starts ends when the node returns. So
@@ -1305,9 +1319,12 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
     and raises ``reads.ReadRefused`` in the words a Python node's output of
     that size fails with (``parsers.output_past_the_limit``). A missing Node
     raises, as ``subprocess`` does. Node runs at most ``JS_TIMEOUT_SECONDS``:
-    past it, it is killed, and this raises ``subprocess.TimeoutExpired``.
-    Every process Node started is killed when Node exits, or at that timeout
-    (:func:`_end_node_run`), so a run always ends and gives its slot back.
+    past it, it is killed, and this raises ``subprocess.TimeoutExpired``. A
+    run that is stopped (``run_place.stop``) has Node killed then, and this
+    raises ``run_place.RunStopped``.
+    Every process Node started is killed when Node exits, at that timeout or
+    at the stop (:func:`_end_node_run`), so a run always ends and gives its
+    slot back.
 
     Where an isolated Python run of the account *user_key* would switch to
     that account's system account, Node runs as it, with the groups of the
@@ -1513,6 +1530,11 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
         except subprocess.TimeoutExpired:
             print(f"[execJs] Node.js ran past {JS_TIMEOUT_SECONDS} s; killing it with every "
                   f"process it started  node={node_type}", file=_sys.__stderr__, flush=True)
+            _end_node_run(proc, threads, stop, node_type, mark, since)
+            raise
+        except run_place.RunStopped:
+            print(f"[execJs] the run was stopped; killing Node.js with every process it "
+                  f"started  node={node_type}", file=_sys.__stderr__, flush=True)
             _end_node_run(proc, threads, stop, node_type, mark, since)
             raise
         _end_node_run(proc, threads, stop, node_type, mark, since)
