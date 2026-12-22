@@ -429,6 +429,20 @@ class TestWhatARunRecords:
                 assert "Connection error" in text and "/chat/completions" in text, text
         assert "sage.example.edu" not in providers._redacted(error, own)
 
+    def test_provider_errors_lose_the_bytes_of_a_picture(self):
+        """A server that repeats the request in its error repeats the picture
+        the request carried, a PNG or a JPEG in base64, which each SDK writes
+        in one of its two alphabets. What the error says around it stays."""
+        import base64
+
+        for starts in (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff\xe0"):
+            for encode in (base64.b64encode, base64.urlsafe_b64encode):
+                data = encode(starts + bytes(range(256))).decode("ascii")
+                text = pc.redact_error(RuntimeError(
+                    f"Error code: 500 - {{'input': 'data:image/png;base64,{data}', 'msg': 'cannot read it'}}"), None)
+                assert text == ("Error code: 500 - {'input': 'data:image/png;base64,«redacted:picture»', "
+                                "'msg': 'cannot read it'}")
+
     def test_a_short_host_is_taken_out_too(self, deployment, monkeypatch):
         llm_deployment.change_first(monkeypatch, base_url="http://gw7:8080/v1")
         text = pc.redact_error(RuntimeError("HTTPConnectionPool(host='gw7', port=8080) at gw7:8080"), None)

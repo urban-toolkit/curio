@@ -13,6 +13,8 @@
  * and its far plane reaches past the ground however high that is. The extent
  * is that of the geometry each layer drew, which autk-map keeps relative to
  * the map's origin and `fitBounds` takes in the world's coordinates.
+ * A map that draws an input as map tiles is framed on that image too, whose
+ * extent its run gives it (`drawsImageryIn`).
  * Buildings lift the camera by the tallest one (`fitBounds`' `height`), so
  * their roofs fit as flat ground would. The map's R key frames it the same
  * way, and `fitBounds` asks the map for a frame, since it draws on demand
@@ -301,6 +303,39 @@ export function drawnExtent(layers: any[]): MapExtent | null {
     return Number.isFinite(minX) ? { minX, minY, maxX, maxY, top } : null;
 }
 
+/** Set on a map that draws an input as map tiles: the extent of that image, in the world's coordinates. */
+const IMAGERY = Symbol.for('curio.autk.imagery');
+
+/**
+ * Keep on *map* that the image it draws as map tiles lies in *extent*, west,
+ * south, east and north in the map's CRS: autk-map asks for the tiles of its
+ * view and knows no extent of theirs.
+ */
+export function drawsImageryIn(map: any, extent: readonly number[]): void {
+    if (extent.length === 4 && extent.every(Number.isFinite)) map[IMAGERY] = [...extent];
+}
+
+/** The extent of all *map* draws, its layers and the image under them, in the world's coordinates, or null when it draws nothing. */
+function shownExtent(map: any): MapExtent | null {
+    const origin = originOf(map);
+    if (!origin) return null;
+    const [x, y] = origin;
+    const layers = drawnExtent(map.layerManager?.layers ?? []);
+    const imagery = map[IMAGERY] as number[] | undefined;
+    const extents = [
+        ...(layers ? [[layers.minX + x, layers.minY + y, layers.maxX + x, layers.maxY + y]] : []),
+        ...(imagery ? [imagery] : []),
+    ];
+    if (extents.length === 0) return null;
+    return {
+        minX: Math.min(...extents.map((extent) => extent[0])),
+        minY: Math.min(...extents.map((extent) => extent[1])),
+        maxX: Math.max(...extents.map((extent) => extent[2])),
+        maxY: Math.max(...extents.map((extent) => extent[3])),
+        top: layers?.top ?? 0,
+    };
+}
+
 /** The canvas a map draws into, when it is laid out. */
 function shownCanvas(map: any): HTMLCanvasElement | null {
     const canvas = map?.canvas;
@@ -372,17 +407,14 @@ export function sizeMapsToCanvas(grammar: unknown, resizedWhileLoading = false):
 function frameMap(map: any): boolean {
     const camera = map?.camera;
     if (!shownCanvas(map) || typeof map.fitBounds !== 'function' || typeof camera?.getEye !== 'function') return false;
-    const extent = drawnExtent(map.layerManager?.layers ?? []);
+    const extent = shownExtent(map);
     // One point has no extent to fit: autk-map's own view stays.
     if (!extent || (extent.maxX <= extent.minX && extent.maxY <= extent.minY)) return false;
-    const origin = originOf(map);
-    if (!origin) return false;
-    const [x, y] = origin;
     // fitBounds fits the size the renderer draws at, which can still be the
     // node's size before its last resize was sent: `reframe` sized the map
     // already, `showFramedViews` has not.
     sizeToCanvas(map);
-    map.fitBounds([extent.minX + x, extent.minY + y, extent.maxX + x, extent.maxY + y], { height: extent.top });
+    map.fitBounds([extent.minX, extent.minY, extent.maxX, extent.maxY], { height: extent.top });
     const framed: FramedView = { eye: [...camera.getEye()], lookAt: [...camera.getLookAt()], up: [...camera.getUp()] };
     map[FRAMED_VIEW] = framed;
     // fitBounds built the camera's matrices and asked for a frame: a turn needs both again.

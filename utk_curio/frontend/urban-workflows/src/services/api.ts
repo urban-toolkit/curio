@@ -1,11 +1,11 @@
 import { getToken } from "../utils/authApi";
 import { backendUrl } from "../utils/backendUrl";
-import { requestHeaders } from "../utils/requestHeaders";
+import { pageDashboard, requestHeaders } from "../utils/requestHeaders";
 import { embeddedArtifact, EmbeddedEnvelope, embeddedRaster, EmbeddedRaster } from "../standalone/dashboardPayload";
-import { dashboardRunRead } from "./runs/dashboardRunFiles";
+import { dashboardRunHeaders, dashboardRunProject, dashboardRunRead } from "./runs/dashboardRunFiles";
 import { noteDashboardOutput } from "./runs/dashboardMedia";
 import { askedOfPage, keepPageResult } from "./runs/dashboardRunSteps";
-import { dataflowRead } from "./dataflowReads";
+import { dataflowRead, openDataflowId } from "./dataflowReads";
 import { refusedReadWords } from "./refusedReads";
 
 export const ARROW_IPC_MIME = "application/vnd.apache.arrow.stream";
@@ -339,4 +339,88 @@ export async function fetchRaster(
         return { ok: false, status: response.status, message: "the raster came without its description" };
     }
     return { ok: true, bytes: await response.arrayBuffer(), meta };
+}
+
+/** What a page is answered when it asks for a link to an output's map tiles (`mintMapTiles`). */
+export type MapTilesAnswer =
+    | {
+        state: "ready";
+        /** The address of a tile, with `{z}`, `{x}` and `{y}` for its place: a signed link, which opens with no sign-in. */
+        urlTemplate: string;
+        /** West, south, east and north, in degrees. */
+        bounds: [number, number, number, number];
+        minZoom: number;
+        maxZoom: number;
+        tileSize: number;
+        /** The image's credit, a text and never HTML, or null when it names none. */
+        attribution: string | null;
+        /** How long the link lasts from when it was asked for, in seconds. */
+        expiresIn: number;
+    }
+    /** Curio is preparing the image: the same is asked again in a moment. */
+    | { state: "preparing" }
+    /** No link: the answer's status (0 when none came) and why, in the server's words when it said them. */
+    | { state: "refused"; status: number; code: string | null; message: string | null };
+
+/**
+ * The route a page asks for a link to *fileName*'s map tiles on: on a
+ * dashboard's page the dashboard's, for a card's saved output and for what a
+ * viewer's own run made; on a canvas its dataflow's, or, while the canvas has
+ * no dataflow, one of its own.
+ */
+export function mapTilesRoute(fileName: string): string {
+    const dashboard = pageDashboard() ?? dashboardRunProject(fileName);
+    if (dashboard) return `/api/projects/${encodeURIComponent(dashboard)}/dashboard/map-tiles`;
+    const dataflow = openDataflowId();
+    return dataflow ? `/api/projects/${encodeURIComponent(dataflow)}/map-tiles` : "/api/map-tiles";
+}
+
+/**
+ * Ask for a link to the map tiles of the output *fileName*, a raster or a
+ * table of a raster collection's files, for an Autark map to draw; `part`
+ * picks one out of a tuple, a list or a dict, as `fetchRaster`'s does. It
+ * never rejects: a request that got no answer is a refusal of status 0. The
+ * link opens the image to whoever holds it, so nothing here writes it to the
+ * console.
+ */
+export async function mintMapTiles(
+    fileName: string,
+    opts: { part: number | null; signal?: AbortSignal },
+): Promise<MapTilesAnswer> {
+    let status = 0;
+    let body: any = null;
+    try {
+        const response = await fetch(`${backendUrl()}${mapTilesRoute(fileName)}`, {
+            method: "POST",
+            headers: requestHeaders(getToken(), {
+                ...dashboardRunHeaders(fileName),
+                "Content-Type": "application/json",
+            }),
+            body: JSON.stringify({ fileName, part: opts.part }),
+            signal: opts.signal,
+        });
+        status = response.status;
+        body = await response.json();
+    } catch {
+        // No answer, or one that is no JSON: the status says which.
+    }
+    if (status === 202) return { state: "preparing" };
+    if (status === 200 && typeof body?.urlTemplate === "string" && Array.isArray(body.bounds)) {
+        return {
+            state: "ready",
+            urlTemplate: `${backendUrl()}${body.urlTemplate}`,
+            bounds: body.bounds,
+            minZoom: body.minZoom,
+            maxZoom: body.maxZoom,
+            tileSize: body.tileSize,
+            attribution: typeof body.attribution === "string" ? body.attribution : null,
+            expiresIn: body.expiresIn,
+        };
+    }
+    return {
+        state: "refused",
+        status,
+        code: typeof body?.error === "string" ? body.error : null,
+        message: typeof body?.message === "string" ? body.message : null,
+    };
 }

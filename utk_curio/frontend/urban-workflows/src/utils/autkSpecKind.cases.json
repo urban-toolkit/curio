@@ -224,6 +224,12 @@
       "role": "browser"
     },
     {
+      "name": "a map of the input as map tiles alone, with no list of layers, only draws its input",
+      "spec": "{\"map\": {\"basemap\": {\"title\": \"Photo\", \"source\": {\"urlTemplate\": \"[!! input_0 !!]\", \"attribution\": \"\"}}}}",
+      "kind": "render",
+      "role": "forward"
+    },
+    {
       "name": "a map beside an empty data section only draws its input",
       "spec": "{\"data\": [], \"map\": {\"layerRefs\": [{\"dataRef\": \"input_0\"}]}}",
       "kind": "render",
@@ -238,6 +244,12 @@
     {
       "name": "a map and a plot of the input, arranged and linked, in a workspace of their own, only draw their input",
       "spec": "{\"workspaces\": [{\"name\": \"loop\", \"coordinateFormat\": \"EPSG:3857\"}], \"layout\": {\"type\": \"horizontal\"}, \"map\": {\"id\": \"city\", \"workspace\": \"loop\", \"layerRefs\": [{\"dataRef\": \"input_0\"}]}, \"plot\": {\"id\": \"values\", \"workspace\": \"loop\", \"dataRef\": \"input_0\"}, \"links\": [{\"source\": \"values\", \"target\": \"city\"}]}",
+      "kind": "render",
+      "role": "forward"
+    },
+    {
+      "name": "a map with no layer that draws the input as map tiles, its basemap naming it, only draws its input",
+      "spec": "{\"map\": {\"basemap\": {\"source\": {\"urlTemplate\": \"[!! input_0 !!]\", \"attribution\": \"\"}}, \"layerRefs\": []}}",
       "kind": "render",
       "role": "forward"
     }

@@ -65,7 +65,9 @@ record (``endedBy``, beside the model's replies, ``rounds``):
   change, a proposal or a delegation that succeeded asked for again with
   nothing landed since, which is not made twice
   (:meth:`AttachmentTurn._made_again`). Anything that landed, or a result
-  the turn had not had, begins the count again. The turn ends with
+  the turn had not had, begins the count again, and a call made again after
+  its result was left out counts as such a result, once
+  (:meth:`AttachmentTurn._forget`). The turn ends with
   ``turn.ended-unchanged``.
 
 A plan its last rounds asked for again and could not make gets the card that
@@ -77,9 +79,10 @@ rounds that changed nothing.
   for it (``providers.ContextWindowExceeded``), the results of the reads made
   before the last round are left out, one line each that names the call and
   says it can be made again (``_RunConversation.shrink``), and the request
-  is asked once more. A change's, a proposal's and a delegation's results
-  stay whole, and nothing is left out before such a refusal. Refused
-  again, or with nothing left to leave out, the turn ends with
+  is asked once more. A call made again brings what its result held, a
+  skill or a skill's file too. A change's, a proposal's and a delegation's
+  results stay whole, and nothing is left out before such a refusal.
+  Refused again, or with nothing left to leave out, the turn ends with
   ``turn.ended-context-full``.
 - The server's limit: a round whose server stopped the reply at its own
   limit (``ChatTurn.cut_at_output_cap``). What the model wrote stays, all but
@@ -362,11 +365,13 @@ class AttachmentTurn:
         # The replies the model gave this turn (the record's rounds).
         self.replies = 0
         # The rounds in a row that changed nothing (_unchanged), the
-        # corrections the turn asked for (each event's attempt), and each
-        # result a call had, by its call (_changed_by).
+        # corrections the turn asked for (each event's attempt), each result
+        # a call had, by its call (_changed_by), and the calls whose results
+        # were taken out of those as they were left out (_forget).
         self.unchanged = 0
         self.corrections = 0
         self.results_seen: set = set()
+        self.forgotten: set[str] = set()
         # Each change or proposal the turn made, and each delegation that
         # succeeded, by its call, with the count of the turn's changes that
         # had landed once it was made (_made_again); and how the latest
@@ -476,9 +481,11 @@ class AttachmentTurn:
             except ContextWindowExceeded:
                 # Too long for the model's context window: the same round once
                 # more, the results before the last round left out.
-                if self.context_refused or not self.conversation.shrink():
+                left_out = [] if self.context_refused else self.conversation.shrink()
+                if not left_out:
                     self._end("context", agent_text.message("turn.ended-context-full"))
                     break
+                self._forget(left_out)
                 self.context_refused = True
                 continue
             self.context_refused = False
@@ -561,6 +568,17 @@ class AttachmentTurn:
             return False
         self.results_seen.add(result)
         return True
+
+    def _forget(self, calls: list[str]) -> None:
+        """The results of *calls*, by their keys, were left out of the
+        conversation (``_RunConversation.shrink``): each call made again has a
+        result the turn had not had (:meth:`_changed_by`), so a model that
+        reads again what it lost goes on. Once a call: two results that never
+        fit the model's context window together, each read again as the other
+        is left out, still end the turn."""
+        gone = set(calls) - self.forgotten
+        self.forgotten |= gone
+        self.results_seen = {seen for seen in self.results_seen if seen[0] not in gone}
 
     def _made_again(self, req: dict) -> bool:
         """Whether *req* asks again for a change or a proposal the turn made

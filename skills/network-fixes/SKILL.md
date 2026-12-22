@@ -22,6 +22,8 @@ A network is a layer of lines that something travels along: sidewalks, streets, 
 
 ### The five kinds of problem
 
+![The five kinds of problem a check finds, each as it is and mended.](assets/kinds.png)
+
 network.check finds five kinds of problem. Each has a name, the one you tell the user, and, in parentheses, its key in the tool's answer:
 
 1. An end that stops short (`end`): one line's end lies within the tolerance of another line, and not on it. Two ends that face each other count once. The missing piece mends it, drawn with both its ends on a corner.

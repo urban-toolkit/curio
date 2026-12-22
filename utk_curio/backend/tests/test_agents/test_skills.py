@@ -344,11 +344,13 @@ def test_every_skill_curio_ships_carries_curios_frontmatter():
     or phrases in lowercase, a comma between each, each once), as strings.
     ``images`` and ``scenarios`` alone name words: photo, photos, image,
     images, frame, frames, video and videos; scenario, scenarios, what if
-    and what-if."""
+    and what-if. ``network-fixes`` alone holds a file beside its
+    ``SKILL.md``, the picture of its five kinds of problem."""
     skills = _skills()
     shipped = skills.shipped_skills()
     assert [skill.name for skill in shipped] == sorted(path.parent.name for path in SKILLS.glob("*/SKILL.md"))
     assert len(shipped) == 27
+    files = {"network-fixes": ("assets/kinds.png",)}
     asks = {}
     for skill in shipped:
         assert skill.description.startswith("Use this skill when "), skill.name
@@ -363,7 +365,7 @@ def test_every_skill_curio_ships_carries_curios_frontmatter():
             "curio-behaviors", "curio-features", "curio-refusals", "curio-asks", "curio-categories",
         }, skill.name
         assert all(value == " ".join(value.split()) and value for value in skill.metadata.values()), skill.name
-        assert skill.files == () and skill.warnings == (), skill.name
+        assert skill.files == files.get(skill.name, ()) and skill.warnings == (), skill.name
         assert skill.body.startswith("## ") and skill.body.endswith("\n"), skill.name
         if "curio-asks" in skill.metadata:
             words = [" ".join(part.split()) for part in skill.metadata["curio-asks"].split(",")]

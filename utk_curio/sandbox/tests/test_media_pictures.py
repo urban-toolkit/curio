@@ -96,12 +96,14 @@ def _a_clip(path):
     return path
 
 
-def _drawn(read_kind, kind, path, **options):
+def _drawn(read_kind, kind, path, *, by_path=False, **options):
     """The JPEG the read *read_kind* draws of the *kind* file at *path*,
-    taken open below its folder, in this process."""
-    from utk_curio.sandbox.reads import held_file, read
+    taken open below its folder, or named *by_path* alone, in this
+    process."""
+    from utk_curio.sandbox.reads import file, held_file, read
 
-    result = read(read_kind, [held_file(str(path), str(Path(path).parent))], {"kind": kind, **options})
+    source = file(str(path)) if by_path else held_file(str(path), str(Path(path).parent))
+    result = read(read_kind, [source], {"kind": kind, **options})
     try:
         with result.open(result.files[0]) as handle:
             return handle.read()
@@ -326,6 +328,78 @@ def test_a_raster_whose_header_gives_more_cells_than_the_bound_is_refused_before
     assert "4 by 4 pixels" in str(refused.value), str(refused.value)
     assert read_cells == [], "the raster's cells were read"
     assert _size(_drawn("media.thumbnail", "raster", raster)) == (4, 4)
+
+
+def _in_two_halves(path, left, right, size):
+    """A GeoTIFF of one band at *path*, *size* cells, those of its left half
+    *left* and the others *right*."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    width, height = size
+    cells = np.full((1, height, width), right, dtype="uint8")
+    cells[:, :, :width // 2] = left
+    with rasterio.open(
+        path, "w", driver="GTiff", width=width, height=height, count=1, dtype="uint8", crs="EPSG:32616",
+        transform=from_origin(447000.0, 4641000.0, 1.0, 1.0),
+    ) as target:
+        target.write(cells)
+    os.chmod(path, 0o644)
+    return path
+
+
+@pytest.mark.parametrize("by_path", [True, False], ids=["by-its-path", "open"])
+@pytest.mark.parametrize("read_kind", ["media.thumbnail", "media.picture"])
+def test_a_raster_whose_tags_name_another_file_is_drawn_from_its_own(tmp_path, read_kind, by_path):
+    """A raster larger than its picture, whose tags name another file for its
+    smaller copies, is drawn from its own cells, dark and then bright, where
+    the other's are bright and then dark: given to the read by its path, and
+    as a file it takes open."""
+    import rasterio
+    from PIL import Image
+
+    raster = _in_two_halves(tmp_path / "cells.tif", 50, 200, (3200, 400))
+    other = _in_two_halves(tmp_path / "other.tif", 200, 50, (1600, 200))
+    with rasterio.open(raster, "r+") as tagged:
+        tagged.update_tags(ns="OVERVIEWS", OVERVIEW_FILE=str(other))
+
+    made = _drawn(read_kind, "raster", raster, by_path=by_path)
+
+    with Image.open(io.BytesIO(made)) as picture:
+        grey = picture.convert("L")
+        left, right = (grey.getpixel((grey.width * quarter // 4, grey.height // 2)) for quarter in (1, 3))
+    assert left < 20 and right > 235, (left, right)
+
+
+@pytest.mark.parametrize("read_kind", ["media.thumbnail", "media.picture"])
+def test_a_jpeg_2000_cut_short_has_no_picture(tmp_path, monkeypatch, read_kind):
+    """A JPEG 2000 raster is drawn, and one whose file is cut short is
+    refused, 415 ``undrawable``, not drawn with black cells in place of those
+    that do not decode. GDAL has threads of its own to decode them here, as on
+    any machine of several CPUs, and tells rasterio of no error met there."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from utk_curio.sandbox.reads import ReadRefused
+
+    monkeypatch.setenv("GDAL_NUM_THREADS", "4")
+    raster = tmp_path / "tiles.jp2"
+    with rasterio.open(
+        raster, "w", driver="JP2OpenJPEG", width=512, height=512, count=1, dtype="uint8", crs="EPSG:32616",
+        transform=from_origin(447000.0, 4641000.0, 1.0, 1.0), QUALITY="100", REVERSIBLE="YES",
+        BLOCKXSIZE=128, BLOCKYSIZE=128,
+    ) as target:
+        target.write(np.random.default_rng(7).integers(1, 255, (1, 512, 512), dtype="uint8"))
+    os.chmod(raster, 0o644)
+    assert _size(_drawn(read_kind, "raster", raster))[0] >= 384
+
+    os.truncate(raster, raster.stat().st_size // 2)
+    with pytest.raises(ReadRefused) as refused:
+        _drawn(read_kind, "raster", raster)
+
+    assert (refused.value.status, refused.value.code) == (415, "undrawable"), str(refused.value)
 
 
 def test_a_pictures_jpeg_is_written_smaller_until_it_fits_its_bytes(monkeypatch):

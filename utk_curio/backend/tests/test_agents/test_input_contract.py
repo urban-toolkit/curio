@@ -256,6 +256,7 @@ class TestTheKinds:
             lambda: ic.describe(listed),
             lambda: ic.refusal_text(listed, {"attribute": "crs", "name": "input_0", "line": 1}),
             lambda: ic.with_schemas(listed, TestWithSchemas.ROWS),
+            lambda: ic.input_names(listed),
         ):
             try:
                 read()
@@ -292,6 +293,60 @@ class TestWithSchemas:
         shape = ic.arg_shape(MULTI_INPUT_SPEC, "a")
         assert ic.with_schemas(shape, None) == shape
         assert ic.with_schemas(shape, []) == shape
+
+
+class TestInputNames:
+    """The names an Autark document reads the inputs by, with which the
+    document check tells a map that it names an input the node lacks: only
+    those the shape says for certain, or None."""
+
+    def _one_input(self, schema: dict | None, handle: str = "in") -> list[str] | None:
+        """The names of a node with one input, on *handle*, of *schema*."""
+        spec = {"dataflow": {
+            "nodes": MULTI_INPUT_SPEC["dataflow"]["nodes"],
+            "edges": [{"id": "e", "source": "b", "target": "a", "targetHandle": handle}],
+        }}
+        rows = [{"nodeId": "b", "schema": schema}] if schema else []
+        return ic.input_names(ic.with_schemas(ic.arg_shape(spec, "a"), rows))
+
+    def test_each_of_several_circles_has_a_name(self):
+        assert ic.input_names(ic.arg_shape(MULTI_INPUT_SPEC, "a")) == ["input_0", "input_1"]
+
+    def test_more_circles_than_a_shape_describes_all_have_names(self):
+        count = ic.MAX_SLOTS + 2
+        feeds = [f"n{at}" for at in range(count)]
+        spec = {"dataflow": {
+            "nodes": [{"id": name, "type": "curio.builtin/data-loading"} for name in [*feeds, "a"]],
+            "edges": [{"id": f"e{at}", "source": name, "target": "a", "targetHandle": f"in_{at}" if at else "in"}
+                      for at, name in enumerate(feeds)],
+        }}
+        assert ic.input_names(ic.arg_shape(spec, "a")) == [f"input_{at}" for at in range(count)]
+
+    def test_one_input_that_is_one_table_or_one_raster_is_input_0(self):
+        for kind in ("table", "geotable", "raster"):
+            assert self._one_input({"kind": kind}) == ["input_0"], kind
+
+    def test_one_input_whose_tables_are_not_known_says_no_names(self):
+        # A tuple's second table is input_1, and a node that has not run says nothing of its output.
+        for schema in (None, {"kind": "parts", "parts": [{"kind": "table"}, {"kind": "raster"}]}, {"kind": "dict"}):
+            assert self._one_input(schema) is None, schema
+
+    def test_a_circle_past_an_empty_one_says_no_names(self):
+        # Its chip is [!! input_1 !!] or [!! input_3 !!], and its name in the document input_0 or input_1.
+        assert self._one_input({"kind": "table"}, handle="in_1") is None
+        spec = {"dataflow": {
+            "nodes": MULTI_INPUT_SPEC["dataflow"]["nodes"],
+            "edges": [{"id": "e0", "source": "p", "target": "a", "targetHandle": "in_3"},
+                      {"id": "e1", "source": "b", "target": "a", "targetHandle": "in"}],
+        }}
+        assert ic.input_names(ic.arg_shape(spec, "a")) is None
+
+    def test_a_list_on_one_circle_says_no_names(self):
+        assert ic.input_names(ic.with_schemas(ic.arg_shape(POOL_SPEC, "a"), TestWithSchemas.ROWS)) is None
+
+    def test_a_node_with_no_input_has_no_name(self):
+        assert ic.input_names(ic.arg_shape(MULTI_INPUT_SPEC, "b")) == []
+        assert ic.input_names(None) is None
 
 
 class TestCheck:

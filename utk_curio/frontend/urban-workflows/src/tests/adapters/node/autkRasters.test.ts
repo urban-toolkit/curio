@@ -94,6 +94,19 @@ describe("resolveRasterInputs", () => {
     ]);
   });
 
+  test("one the document can draw as map tiles is told so, by the bands the sandbox counted", async () => {
+    const refusalOf = async (count: number) => {
+      mockFetchRaster.mockResolvedValue({
+        ok: false, status: 413, meta: { ...META, width: 15000, height: 4100, count }, message: "the raster is 15000 by 4100 cells",
+      });
+      return (await resolveRasterInputs([{ outputTableName: "input_0", payload: { artifact: "photo" } }])).problems[0];
+    };
+    const form = ' or draw it as map tiles: "basemap": {"source": {"urlTemplate": "input_0", "attribution": ""}}.';
+    expect(await refusalOf(3)).toMatch(/^input_0 is 15000 by 4100 cells, .* and run that node again,/);
+    expect((await refusalOf(3)).endsWith(form)).toBe(true);
+    expect((await refusalOf(2)).endsWith("and run that node again.")).toBe(true);
+  });
+
   test("a raster with no CRS is refused, naming it", async () => {
     mockFetchRaster.mockResolvedValue({ ok: true, bytes: new ArrayBuffer(8), meta: { ...META, crs: null } });
     const resolved = await resolveRasterInputs([{ outputTableName: "input_0", payload: { artifact: "art" } }]);

@@ -6,7 +6,10 @@ says why in a line at the end of its reply (``turn_loop``, "What ends a
 turn"): its clock (``policy.TURN_DEADLINE_S``), four rounds in a row that
 change nothing (``policy.UNCHANGED_ROUNDS``), and a conversation too long for
 the model's context window, which is asked once more with the results of the
-calls before the last round left out (``_RunConversation.shrink``).
+calls before the last round left out (``_RunConversation.shrink``). What a
+result left out carried can be had again: a skill, one of its files, the
+skills a view tool's result handed, and a read's result, which made again is a
+result the turn had not had, once.
 
 Runs go through the scripted provider, scripted to call tools natively
 (``testing_provider.script_chat_capabilities``). What a test checks is read
@@ -17,6 +20,7 @@ assertion.
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -27,9 +31,12 @@ from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.app.projects.services import _user_dir_key
 from utk_curio.backend.tests._support.agent_routes import READER, _auth, _write_reader
 from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
+from utk_curio.backend.tests.test_agents import test_user_skills as user_skills
 
 NB = "agent.curio.node-builder@1"
+VA = "agent.curio.view-analyst@1"
 CA = "curio.builtin/python-computation"
+CHART = "curio.builtin/vis-vega"
 TEMPLATES = [
     {
         "id": "python-computation", "label": "Python Computation",
@@ -297,3 +304,111 @@ class TestWhatElseEndsATurn:
             ("dataflow.read", "ok"), ("node.read", "ok")], execution["toolCalls"]
         assert (execution["status"], execution.get("endedBy"), execution.get("rounds")) == (
             "ok", "answer", 3), execution
+
+
+class TestWhatALeftOutResultCarriedIsHadAgain:
+    """The line of a result left out says to make its call again if the model
+    still needs it, and the call made again brings what the result carried."""
+
+    @pytest.mark.parametrize("path", PATHS)
+    @pytest.mark.parametrize("what", ["skill", "file"])
+    def test_a_skill_or_its_file_left_out_is_read_again(self, client, headers, project, what, path):
+        """The Node Builder reads a skill of the account's own, or one of its
+        files; that result is left out, and the same call made again brings
+        the same text, never the line that the conversation holds it already.
+        Read a third time, the conversation does hold it, and the line says
+        so. The turn records the skill once."""
+        files = {"SKILL.md": user_skills._skill_md(), "references/species.md": "Oak, elm, maple."}
+        given = client.post(user_skills.IMPORT, headers=headers, content_type="multipart/form-data",
+                            data=user_skills._form(files, agents=[NB]))
+        assert given.status_code == 201, given.get_data(as_text=True)
+        read, text, already = {
+            "skill": ({"name": user_skills.NAME}, "Count trees by block.",
+                      _message("skills.already-loaded", name=user_skills.NAME)),
+            "file": ({"name": user_skills.NAME, "path": "references/species.md"}, "Oak, elm, maple.",
+                     _message("skills.file-already-read", name=user_skills.NAME, path="references/species.md")),
+        }[what]
+        att = _attach(client, headers, project, NB)
+        testing_provider.push_replies(
+            {"toolCalls": [_call("skill.read", read, "c1")]},
+            {"toolCalls": [_call("node.read", {"nodeId": "n1"}, "c2")]},
+            TOO_LONG,
+            {"toolCalls": [_call("skill.read", read, "c3")]},
+            {"toolCalls": [_call("skill.read", read, "c4")]},
+            "Done.",
+        )
+        ended = _ask(client, headers, project, att, path)
+        assert ended.get("reply") == "Done.", ended
+        _, second, *_, last = _run_calls()
+        whole = _tool_message(second, "c1")["content"]
+        assert text in whole, whole
+        assert _tool_message(last, "c1")["content"] == _message(
+            "tool-round.result-left-out", call=f"skill.read {json.dumps(read, separators=(',', ':'))}")
+        assert _tool_message(last, "c3")["content"] == whole, _tool_message(last, "c3")
+        assert already is not None and _tool_message(last, "c4")["content"] == already, _tool_message(last, "c4")
+        execution = _last_turn(client, headers, project, att)["execution"]
+        assert execution.get("skillsLoaded") == ([user_skills.NAME] if what == "skill" else None), execution
+
+    @pytest.mark.parametrize("path", PATHS)
+    def test_the_skills_a_views_result_handed_are_had_again_once_it_was_left_out(self, client, headers, path):
+        """The View Analyst's first result on the chart hands its chat on the
+        canvas the chart's skills, and is left out. The model reads one of
+        them, which comes whole, then asks of the chart again, whose result
+        hands the others again. The turn records each once."""
+        nodes = [{"id": "n1", "type": CA, "goal": "", "content": "return 1", "x": 0, "y": 0},
+                 {"id": "chart", "type": CHART, "goal": "", "content": "{}", "x": 200, "y": 0}]
+        made = client.post("/api/projects", headers=headers, json={
+            "name": "chart", "outputs": [], "spec": {"dataflow": {"nodes": nodes, "edges": [], "packages": []}}})
+        assert made.status_code == 201, made.get_data(as_text=True)
+        project = made.get_json()["id"]
+        att = _attach(client, headers, project, VA)
+        testing_provider.push_replies(
+            {"toolCalls": [_call("view.picture", {"nodeId": "chart"}, "c1")]},
+            {"toolCalls": [_call("node.read", {"nodeId": "n1"}, "c2")]},
+            TOO_LONG,
+            {"toolCalls": [_call("skill.read", {"name": "vega-lite-views"}, "c3")]},
+            {"toolCalls": [_call("view.picture", {"nodeId": "chart"}, "c4")]},
+            "Done.",
+        )
+        ended = _ask(client, headers, project, att, path)
+        assert ended.get("reply") == "Done.", ended
+        _, second, *_, last = _run_calls()
+
+        def held(messages, call_id) -> list[str]:
+            return re.findall(r'<skill_content name="([^"]+)">', _tool_message(messages, call_id)["content"])
+
+        handed = held(second, "c1")
+        assert len(handed) > 1 and "vega-lite-views" in handed, handed
+        assert held(last, "c1") == [], _tool_message(last, "c1")
+        assert held(last, "c3") == ["vega-lite-views"], _tool_message(last, "c3")["content"][:300]
+        assert held(last, "c4") == [name for name in handed if name != "vega-lite-views"], held(last, "c4")
+        execution = _last_turn(client, headers, project, att)["execution"]
+        assert execution["skillsLoaded"] == handed, execution["skillsLoaded"]
+
+    @pytest.mark.parametrize("path", PATHS)
+    def test_reads_made_again_once_left_out_are_no_rounds_that_changed_nothing(self, client, headers, project, path):
+        """Five nodes read, the first four's results left out: the model reads
+        those four again, one after the other, and each answers what it did
+        before. The conversation held none of them any more, so the turn goes
+        on to its answer."""
+        att = _attach(client, headers, project, READER)
+        reads = [{"toolCalls": [_call("node.read", {"nodeId": f"n{i}"})]} for i in range(1, UNCHANGED + 2)]
+        testing_provider.push_replies(*reads, TOO_LONG, *reads[:UNCHANGED], "All five read.", attachment=att)
+        ended = _ask(client, headers, project, att, path)
+        assert ended.get("reply") == "All five read.", ended
+        assert testing_provider.pending() == 0
+        assert _last_turn(client, headers, project, att)["execution"].get("endedBy") == "answer"
+
+    @pytest.mark.parametrize("path", PATHS)
+    def test_two_results_that_never_fit_together_still_end_the_turn(self, client, headers, project, path):
+        """Each of two reads leaves the other out, round after round: each made
+        again counts once as a result the turn had not had, and from then on
+        as a round that changed nothing, so the fourth ends the turn."""
+        att = _attach(client, headers, project, READER)
+        one, two = ({"toolCalls": [_call("node.read", {"nodeId": node})]} for node in ("n1", "n2"))
+        testing_provider.push_replies(one, two, *[TOO_LONG, one, TOO_LONG, two] * 3, "Not asked for.", attachment=att)
+        ended = _ask(client, headers, project, att, path)
+        line = _message("turn.ended-unchanged", rounds=UNCHANGED)
+        assert line is not None and ended.get("reply") == line, ended
+        assert (len(_run_calls()), testing_provider.pending()) == (14, 1)
+        assert _last_turn(client, headers, project, att)["execution"].get("endedBy") == "unchanged"

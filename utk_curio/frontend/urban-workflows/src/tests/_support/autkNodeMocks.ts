@@ -436,17 +436,44 @@ export const toastProviderModule = {
   useToastContext: () => ({ showToast }),
   useOptionalToastContext: () => ({ showToast }),
 };
+/** How many links to map tiles the server signed. */
+let linksSigned = 0;
+
+/**
+ * A link to the map tiles of the output *fileName*, an image near Chicago, as
+ * the server answers one (services/api `mintMapTiles`). Its token says what it
+ * opens, then when it was signed and the signature, so no two are the same.
+ */
+export const mapTilesLink = (fileName: string) => {
+  linksSigned += 1;
+  return {
+    state: 'ready',
+    urlTemplate: `/api/projects/flow/map-tiles/{z}/{x}/{y}?t=${fileName}.${linksSigned}.signed`,
+    bounds: [-87.7, 41.8, -87.6, 41.9],
+    minZoom: 0,
+    maxZoom: 15,
+    tileSize: 256,
+    attribution: null,
+    expiresIn: 28_800,
+  };
+};
+
 export const apiModule = {
   fetchData: jest.fn(async (path?: string) => (
     (path !== undefined && inputsByPath.current[path]) || { dataType: 'geodataframe', data: nodeInput.current }
   )),
   fetchPreviewData: jest.fn(),
+  fetchRaster: jest.fn(),
+  mintMapTiles: jest.fn(),
+  mapTilesRoute: () => '/api/projects/flow/map-tiles',
 };
 export const autkGrammarModule = { AutkGrammar, arrangeViews, enterWorkspace };
 
-/** Forget the runs and calls of the last test, read ONE_ROW again, and hold no
- * scenario, node or edge. */
+/** Forget the runs and calls of the last test, read ONE_ROW again, answer each
+ * ask for map tiles with a link, and hold no scenario, node or edge. */
 export function resetAutkNodeMocks(): void {
+  apiModule.mintMapTiles.mockReset();
+  apiModule.mintMapTiles.mockImplementation(async (fileName: string) => mapTilesLink(fileName));
   grammarRuns.length = 0;
   drawnMaps.make = null;
   drawnMaps.makeEach = null;

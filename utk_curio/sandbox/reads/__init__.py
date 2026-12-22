@@ -158,7 +158,12 @@ class ReadFailed(Exception):
 class ReadStopped(ReadFailed):
     """A read whose process was stopped, or ended, before it wrote a result:
     past its time or its memory budget, among others, in the words
-    :data:`READ_DEATH_WORDS` gives, which name no folder."""
+    :data:`READ_DEATH_WORDS` gives, which name no folder. *reason* is what
+    ``supervisor.classify_child_death`` calls its end."""
+
+    def __init__(self, words, reason=None):
+        super().__init__(words)
+        self.reason = reason
 
 
 #: The most bytes of one header line of the sandbox's answers that
@@ -209,12 +214,14 @@ def answer_beside_a_file(answer) -> str:
     return json_in_a_header("X-Curio-Read", answer, what="This read's answer", beside="the file it made")
 
 
-def artifact(art_id, *, session_id=None, saved_path=None, rows=None) -> dict:
+def artifact(art_id, *, session_id=None, saved_path=None, rows=None, saved_first=False) -> dict:
     """An input: the stored output *art_id*, read under *session_id*, or a
     dataflow's saved output from its own file, *saved_path*, which only the
-    backend names (``parsers.load_artifact``). With *rows*, a geo table is
-    read as its first *rows* rows alone (:class:`FirstRows`)."""
-    return {"artifact": str(art_id), "session": session_id, "saved": saved_path, "rows": rows}
+    backend names (``parsers.load_artifact``): when the store does not have
+    it, or, with *saved_first*, before the store is asked. With *rows*, a geo
+    table is read as its first *rows* rows alone (:class:`FirstRows`)."""
+    item = {"artifact": str(art_id), "session": session_id, "saved": saved_path, "rows": rows}
+    return {**item, "saved_first": True} if saved_first and saved_path else item
 
 
 class FirstRows:
@@ -233,11 +240,12 @@ def node_input(file_path, data_type, *, session_id=None, saved_paths=None) -> di
             "saved_paths": saved_paths or None}
 
 
-def file(path) -> dict:
+def file(path, *, alone=False) -> dict:
     """An input: the file at *path*, a catalog's or the store's, with the
-    files read beside it (``catalog_helpers.files_read_beside``); a
-    ``bundle.json`` with its parts."""
-    return {"path": str(path)}
+    files read beside it (``catalog_helpers.files_read_beside``), or
+    *alone*, as a stored raster is staged; a ``bundle.json`` with its
+    parts."""
+    return {"path": str(path), "alone": True} if alone else {"path": str(path)}
 
 
 def bytes_file(data) -> dict:
@@ -385,6 +393,11 @@ class ReadResult:
         self.folder = folder
         self.json = answer
         self._files = {entry["name"]: entry for entry in files}
+        #: The path of each stored raster the read was handed, by the name it
+        #: was staged under, as this server staged it (:func:`_staged`): what a
+        #: read made in a child cannot say otherwise. Empty for a read made in
+        #: this process, which reads each from its own path.
+        self.names = {}
 
     @property
     def files(self) -> list:
@@ -735,7 +748,6 @@ def _loaded(item, folder, slot):
     from utk_curio.sandbox.isolation import runner
     from utk_curio.sandbox.isolation.child import rebuild_input
     from utk_curio.sandbox.util.codec import is_geospatial_frame
-    from utk_curio.sandbox.util.parsers import load_artifact
 
     if "bytes" in item:
         return os.path.join(folder, _write_bytes_file(item["bytes"], folder, slot))
@@ -746,8 +758,7 @@ def _loaded(item, folder, slot):
     if "fd" in item:
         return _held_value(item["fd"])
     if "artifact" in item:
-        saved = {item["artifact"]: {"path": item["saved"]}} if item.get("saved") else None
-        value = load_artifact(item["artifact"], session_id=item.get("session"), saved_paths=saved)
+        value = _artifact_here(item)
         if item.get("rows") is not None and is_geospatial_frame(value):
             return FirstRows(value.head(item["rows"]), len(value))
         return value
@@ -755,6 +766,19 @@ def _loaded(item, folder, slot):
         item["node_input"], item["dataType"], folder, item.get("session"), item.get("saved_paths"),
     )
     return rebuild_input(spec, folder)
+
+
+def _artifact_here(item):
+    """The value of the artifact input *item* (:func:`artifact`), read in this
+    process: the store's, or its saved output's from its own file, whichever
+    *item* asks for first when it has both."""
+    from utk_curio.sandbox.util.parsers import load_artifact, load_saved_output
+
+    if item.get("saved_first"):
+        with contextlib.suppress(KeyError):  # not there: the store may have it
+            return load_saved_output(item["saved"], item["artifact"])
+    saved = {item["artifact"]: {"path": item["saved"]}} if item.get("saved") else None
+    return load_artifact(item["artifact"], session_id=item.get("session"), saved_paths=saved)
 
 
 def _write_bytes_file(data, folder, slot) -> str:
@@ -806,7 +830,7 @@ def _read_in_a_child(kind, inputs, options, config, identity) -> ReadResult:
         request = protocol.build_read_request(
             kind=kind, inputs=specs, options=options, scratch_dir=folder,
             work_dir=os.environ.get("CURIO_LAUNCH_CWD") or None,
-            limits=limits, wall_timeout=config.wall_timeout,
+            limits=limits, wall_timeout=runner.read_timeout(config, kind),
         )
         if identity is not None:
             request["identity"] = identity
@@ -819,8 +843,9 @@ def _read_in_a_child(kind, inputs, options, config, identity) -> ReadResult:
         if died in (READ_DEATH_WORDS["refused"], RESULT_NOT_WRITTEN_WORDS):
             raise ReadRefused(503, "runner-unavailable", died)
         if died is not None:
-            raise ReadStopped(died)
+            raise ReadStopped(died, getattr(died, "reason", None))
         result = _result(folder, read_result(folder))
+        result.names = names
         done = True
         return result
     finally:
@@ -845,7 +870,8 @@ def _staged(inputs, folder):
 
     names = {}
     files = {f"in_{index}": item["path"] for index, item in enumerate(inputs) if "path" in item}
-    staged_files = staging.stage_dataset_paths(files, folder, for_a_read=True) if files else {}
+    alone = {f"in_{index}" for index, item in enumerate(inputs) if item.get("alone")}
+    staged_files = staging.stage_dataset_paths(files, folder, for_a_read=True, alone=alone) if files else {}
     specs = []
     for index, item in enumerate(inputs):
         slot = f"in_{index}"
@@ -856,10 +882,7 @@ def _staged(inputs, folder):
                 raise ReadRefused(404, "not-found", f"{Path(item['path']).name} is not there.")
             specs.append({"kind": STAGED_FILE, "file": staged_files[slot]})
         elif "artifact" in item:
-            spec = staging.stage_input(
-                item["artifact"], folder, session_id=item.get("session"), slot=slot,
-                saved_paths=_saved_output(item), read_as=None, names=names,
-            )
+            spec = _staged_artifact(item, folder, slot, names)
             if item.get("rows") is not None and spec.get("kind") == "geodataframe":
                 spec = {**spec, "rows": int(item["rows"])}
             specs.append(spec)
@@ -871,6 +894,29 @@ def _staged(inputs, folder):
                 names=names,
             ))
     return specs, names
+
+
+def _staged_artifact(item, folder, slot, names):
+    """The input spec of the artifact input *item*, staged into *folder* as
+    the read's *slot*, its rasters named in *names*: from the store, or from
+    its saved output's own file, as :func:`_artifact_here` reads one."""
+    from utk_curio.sandbox.util import staging
+
+    saved = _saved_output(item)
+    if saved and item.get("saved_first"):
+        # Under names of its own: a file it staged before it failed is a link
+        # to the saved one, which the store's copy must not be written over.
+        found = {}
+        with contextlib.suppress(KeyError, OSError, ValueError):  # not there: the store may have it
+            spec = staging.stage_saved_output(
+                saved[item["artifact"]], folder, name=item["artifact"], slot=f"{slot}_saved", names=found,
+            )
+            names.update(found)
+            return spec
+    return staging.stage_input(
+        item["artifact"], folder, session_id=item.get("session"), slot=slot,
+        saved_paths=saved, read_as=None, names=names,
+    )
 
 
 def _saved_output(item):

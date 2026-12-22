@@ -144,7 +144,7 @@ async function resolveCells(raster: AutkRasterInput): Promise<CurioRasterSource 
     if (!fetched.ok) {
         const meta = fetched.meta;
         const oversize = fetched.status === 413 && meta
-            ? oversizeSentence(name, Number(meta.width), Number(meta.height))
+            ? oversizeSentence(name, Number(meta.width), Number(meta.height), 'node', Number(meta.count))
             : null;
         return { refused: oversize ?? `${name} cannot be drawn: ${fetched.message}` };
     }

@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from typing import NamedTuple
 
 logger = logging.getLogger(__name__)
@@ -194,6 +195,14 @@ def dataflow_dataset_dirs(spec: dict | None) -> tuple[str, ...]:
     return tuple(sorted(dir_names))
 
 
+def _in_the_catalog(dir_name: str) -> bool:
+    """Whether the Data Catalog has the dataset *dir_name*, for a copy to be
+    made of it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root
+
+    return os.path.isdir(catalog_root() / dir_name)
+
+
 def ensure_dataflow_datasets_installed(user_key: str, spec: dict | None) -> list[str]:
     """Provision the datasets *this* dataflow declares, into *user_key*'s store,
     and return the words of each whose files could not be copied, which the
@@ -216,15 +225,16 @@ def ensure_dataflow_datasets_installed(user_key: str, spec: dict | None) -> list
       (docs/DATA-CATALOG.md). Opening one example should not deposit five other
       examples' data in your store.
 
-    Only datasets present in the committed catalog can be provisioned; a ref to
-    something else (a computed output, a dataset imported on another machine) is
-    left alone for the catalog listing to report as it always has.
+    Only a dataset the Data Catalog has can be provisioned. A ref to something
+    else (a file or a collection the user brought, a computed output, a dataset
+    imported on another machine) is left alone, and nothing is logged of it: the
+    catalog listing reports it as it always has.
     """
     dir_names = dataflow_dataset_dirs(spec)
     if not dir_names:
         return []
     try:
-        provisioned = _install_missing(user_key, dir_names)
+        provisioned = _install_missing(user_key, tuple(filter(_in_the_catalog, dir_names)))
     except Exception:  # noqa: BLE001 - seeding must never block a project request
         logger.warning(
             "Dataflow dataset provisioning failed for user_key=%s", user_key,

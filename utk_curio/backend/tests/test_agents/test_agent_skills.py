@@ -287,7 +287,7 @@ def test_one_skill_reads_as_an_agent_reads_it(client, user_and_token, tmp_curio)
 
     _, token = user_and_token
     body = client.get("/api/agents/skills/widgets", headers=_auth(token)).get_json()
-    assert body == {"name": "widgets", "text": agent_text.skill_text("widgets"), "files": []}
+    assert body == {"name": "widgets", "text": agent_text.skill_text("widgets"), "files": [], "pictures": []}
     assert not body["text"].startswith("---") and "{{" not in body["text"]
     assert client.get("/api/agents/skills/no-such-skill", headers=_auth(token)).status_code == 404
 
