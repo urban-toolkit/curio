@@ -41,6 +41,7 @@ from utk_curio.backend.app.discovery.domain.templates import (
     TemplateError,
     compile_template,
 )
+from utk_curio.common.tile_files import MOST_A_RUN
 from utk_curio.sandbox.reads import json_rows
 from utk_curio.sandbox.util.collections import AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 
@@ -398,7 +399,7 @@ class TileLimits:
     #: Requests to the host in any 60 seconds, over the whole Curio.
     per_minute: int = 600
     #: Tiles one run of a node takes, those that are here already among them.
-    per_run: int = 2_000
+    per_run: int = MOST_A_RUN
     #: New tiles one person downloads in a day.
     per_day: int = 20_000
 
