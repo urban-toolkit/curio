@@ -238,7 +238,7 @@ function featureCollection(table: Table, columns: Record<string, unknown[]>, hea
     // kept a name has the code its file's definition gives, or none.
     const kept = parseJsonHeader(headers, "X-Curio-Crs");
     const id = geo?.columns?.[geometryColumn]?.crs?.id;
-    const name = kept ?? `${id?.authority}:${id?.code}`;
+    const name = kept ?? (id && `${id.authority}:${id.code}`);
     const coded = systemCode(name) !== null;
     if (coded || typeof kept === "string") {
         collection.crs = {
