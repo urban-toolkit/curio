@@ -569,15 +569,25 @@ class TestTheAutarkRenderers:
             assert word not in shape
             assert word not in region
 
-    def test_a_maps_layers_are_its_list_of_layers_though_its_lists_of_regions_and_flows_come_first(self):
-        """autk-grammar 5.7.4's schema lists a map's flows before its layers,
-        each a list of objects of a definition of its own: the agents'
-        document check read the flows as the map's layers, and refused every
-        map as one with no layers."""
+    def test_a_maps_layers_are_its_list_of_layers_though_its_list_of_regions_comes_first(self, monkeypatch):
+        """A map lists its named regions as it lists its layers, each a list
+        of objects of a definition of its own. The agents' document check read
+        the first such list of the schema as the map's layers (autk-grammar
+        5.7.4's names a map's flows before them), and refused every map as one
+        with no layers. The schema here names the regions first, which a node
+        runs, so both the grammar's schema and the agents' hold a list before
+        the layers."""
         from utk_curio.backend.app.agents.domain import document_validation as dv
 
         schema = contracts.load_autk_schema()
-        assert contracts.map_layers(schema) == ("layerRefs", ["dataRef"])
+        spec = contracts._definition(schema, "MapSpec")
+        spec["properties"] = {"regions": spec["properties"]["regions"], **spec["properties"]}
+        for held in (schema, contracts.autk_schema_curio_runs(schema)):
+            lists = [key for key, prop in contracts._definition(held, "MapSpec")["properties"].items()
+                     if "$ref" in prop.get("items", {})]
+            assert lists.index("regions") < lists.index("layerRefs"), lists
+            assert contracts.map_layers(held) == ("layerRefs", ["dataRef"])
+        monkeypatch.setattr(contracts, "load_autk_schema", lambda: schema)
         drawn = {"map": {"layerRefs": [{"dataRef": contracts.input_table_name(0)}]}}
         assert dv.validate(contracts.AUTK_TEMPLATE, json.dumps(drawn)) == {"status": dv.STATUS_VALID}
         bare = {"map": {"layerRefs": []}}
