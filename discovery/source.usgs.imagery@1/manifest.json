@@ -3,7 +3,7 @@
   "name": "United States Aerial Imagery (USGS)",
   "version": "1.0.0",
   "compatibility": { "major": 1 },
-  "description": "Aerial photos of the contiguous United States from The National Map, most of them the National Agriculture Imagery Program's, as map tiles of 256 pixels in Web Mercator. The finest tiles, of zoom 16, have pixels of about 2 m, and the coarse ones show satellite pictures.",
+  "description": "Aerial photos of the contiguous United States from The National Map, most of them the National Agriculture Imagery Program's of 2017 to 2021, as map tiles of 256 pixels in Web Mercator. The finest tiles, of zoom 16, have pixels of about 2 m, and the coarse ones show satellite pictures. A newer photo takes an older one's place at the same address.",
   "publisher": "U.S. Geological Survey",
   "homepage": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer",
   "license": "Public domain. The USGS says at https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map: “Map services and data downloaded from The National Map are free and in the public domain.” Credit: Map services and data available from U.S. Geological Survey, National Geospatial Program.",
