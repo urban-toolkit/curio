@@ -46,6 +46,10 @@ KINDS = ("end", "crossing", "touch", "duplicate", "part")
 #: of the largest network it takes. Lines given in the wrong coordinate system,
 #: degrees read as metres, all lie within a metre.
 MOST_PAIRS = 1_000_000
+#: The most steps a check takes along the lines that run together, to tell
+#: which are one drawn twice (:func:`_steps`): under a minute's worth, as those
+#: of 260 recordings of one walk of 1 km are.
+MOST_STEPS = 3_000_000_000
 
 #: How finely a corner's coordinates are compared (``cornerKey``).
 _CORNER = 1e8
@@ -57,7 +61,8 @@ _AT_A_TIME = 500
 
 
 class TooDense(Exception):
-    """More pairs of lines lie near each other than a check compares."""
+    """More pairs of lines lie near each other than a check compares, or run
+    together than it measures."""
 
 
 class Misplaced(Exception):
@@ -147,19 +152,21 @@ class Network:
         self.start = np.searchsorted(self.line_of, np.arange(len(self.own) + 1))
         #: A line and a point as one number, and each such pair there is, sorted.
         self._points = len(points)
-        self._held, place, times = np.unique(
-            self.line_of * self._points + self.corner, return_inverse=True, return_counts=True,
-        )
+        pairs = self.line_of * self._points + self.corner
+        self._held, place = np.unique(pairs, return_inverse=True)
+        place = place.reshape(-1)
 
         # The two ends of each piece of each line, by their places among the
         # corners. A closed piece has none, and an end on another corner of its
-        # own line is joined to it.
+        # own line is joined to it. A corner written twice in a row counts once.
         pieces = shapely.get_num_coordinates(parts)
         last = np.cumsum(pieces) - 1
         first = last - pieces + 1
         is_open = self.corner[first] != self.corner[last]
         ends = np.sort(np.concatenate([first[is_open], last[is_open]]))
-        self.ends = ends[times[place.reshape(-1)[ends]] == 1]
+        counted = np.append(True, pairs[1:] != pairs[:-1])
+        counted[first] = True
+        self.ends = ends[np.bincount(place, counted)[place[ends]] == 1]
 
     def __len__(self) -> int:
         return len(self.own)
@@ -285,9 +292,12 @@ def _duplicates(network: Network, tree, tolerance: float):
         at = np.flatnonzero(beside)
         points = shapely.line_interpolate_point(network.metres[short[at]], share, normalized=True)
         beside[at] = shapely.distance(points, network.metres[long[at]]) <= reach
+    short, long = short[beside], long[beside]
+    if _steps(network, short, long) > MOST_STEPS:
+        raise TooDense
     twins: dict = {}
     longer: dict = {}
-    for line, to in zip(short[beside].tolist(), long[beside].tolist()):
+    for line, to in zip(short.tolist(), long.tolist()):
         apart = _runs_beside(network, line, to, reach)
         if apart is not None:
             twins[line, to] = apart
@@ -301,6 +311,21 @@ def _duplicates(network: Network, tree, tolerance: float):
     return twins, goes
 
 
+def _places(length):
+    """How many places a line of *length* metres is measured at past its start:
+    one a metre, from 10 to 2,000."""
+    return np.clip(np.ceil(length), 10, 2000).astype(int)
+
+
+def _steps(network: Network, lines, others) -> int:
+    """The steps :func:`_runs_beside` takes in all, for each of *lines* and the
+    line beside it in *others*: one for each place and corner of the first
+    against each corner of the two, and 50 more for each place by itself."""
+    corners = np.diff(network.start)
+    here, there = corners[lines], corners[others]
+    return int(((_places(network.lengths[lines]) + here) * (here + there + 50)).sum())
+
+
 def _runs_beside(network: Network, line: int, to: int, reach: float):
     """How far *line* lies from *to* at most, in metres, when it is within
     *reach* all along and runs along it for :data:`BESIDE_SHARE` of its
@@ -309,7 +334,7 @@ def _runs_beside(network: Network, line: int, to: int, reach: float):
     import shapely
 
     length = float(network.lengths[line])
-    count = int(np.clip(np.ceil(length), 10, 2000))
+    count = int(_places(length))
     points = shapely.line_interpolate_point(network.metres[line], np.linspace(0, length, count + 1))
     corners = shapely.points(network.xy[network.corners_of(line)])
     apart = max(shapely.distance(points, network.metres[to]).max(), shapely.distance(corners, network.metres[to]).max())

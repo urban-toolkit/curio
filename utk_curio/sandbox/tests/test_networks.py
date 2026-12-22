@@ -149,6 +149,12 @@ def test_each_kind_of_problem_is_found_the_same_in_each_coordinate_system(crs):
     pytest.param(
         [[(0, 0), (50, 0)], [(0, 0.5), (49, 0.5)], [(0, -0.5), (48, -0.5)], [(50, 0), (50, 40)]],
         [("duplicate", 1, 0), ("duplicate", 2, 0)], 0, id="of-three-alike-the-longest-stays"),
+    pytest.param(
+        [[(0, 0), (50, 0), (90, 0)], [(50, 60), (50, 1.8), (50, 1.8)]],
+        [("end", 1, 0)], 0, id="an-end-written-twice-stops-short"),
+    pytest.param(
+        [[(0, 0), (90, 0)], [(50, 60), (50, 0), (50, 0)]],
+        [("touch", 0, [1])], 0, id="an-end-written-twice-lies-on-another"),
 ])
 def test_lines_that_meet_in_an_odd_way(lines, told, open_ends):
     """What is one place on the ground is one problem, and a short line that
@@ -161,11 +167,15 @@ def test_lines_that_meet_in_an_odd_way(lines, told, open_ends):
 
 
 def test_a_line_of_several_pieces_has_the_ends_of_each():
-    """The gap inside it joins to nothing, so its two inner ends are open."""
-    found = _found([_pieces([(0, 0), (20, 0)], [(40, 30), (50, 0)]), _line((50, 0), (50, 80)), _line((0, 0), (0, 80), (50, 80))])
+    """The gap inside it joins to nothing, so its two inner ends are open. Two
+    pieces that share a corner are joined there, written twice or once."""
+    around = [_line((50, 0), (50, 80)), _line((0, 0), (0, 80), (50, 80))]
+    found = _found([_pieces([(0, 0), (20, 0)], [(40, 30), (50, 0)]), *around])
 
     assert found["problems"] == []
     assert found["openEnds"] == 2
+    for corners in ([(0, 0), (20, 0)], [(0, 0), (20, 0), (20, 0)]):
+        assert _found([_pieces(corners, [(20, 0), (50, 0)]), *around]) == {"problems": [], "openEnds": 0, "lines": 0}
 
 
 def test_the_tolerance_says_how_near_an_end_and_a_double_are():
@@ -215,6 +225,21 @@ def test_a_tangle_of_lines_is_refused_before_it_is_compared():
 
     with pytest.raises(network_check.TooDense):
         _found(star)
+
+
+def test_one_way_recorded_too_often_is_refused_before_it_is_measured(monkeypatch):
+    """Lines that run together are measured all along, pair by pair. Twenty
+    recordings of a walk of 1 km are nineteen doubles of the first; sixty, of
+    a thousand corners each, are refused with no pair measured."""
+    from utk_curio.sandbox.util import network_check
+
+    def recordings(count, corners):
+        return [_line(*((k * 1000 / (corners - 1), n * 0.01) for k in range(corners))) for n in range(count)]
+
+    assert _told(_found(recordings(20, 18))) == [("duplicate", n, 0) for n in range(1, 20)]
+    monkeypatch.setattr(network_check, "_runs_beside", lambda *_given: pytest.fail("a pair was measured"))
+    with pytest.raises(network_check.TooDense):
+        _found(recordings(60, 1000))
 
 
 # ── the read ─────────────────────────────────────────────────────────────────
