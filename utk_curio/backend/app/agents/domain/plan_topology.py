@@ -15,7 +15,9 @@ saved spec, so the mint, both apply paths, and the applied summary agree:
    selections, never data, so one of its ends must show what it receives: it
    links two visualizations of which one highlights, a visualization and a
    pool, or two pools, all read from the roster's ``bidirectional`` templates.
-   The canvas refuses the same edges (``src/registry/interactionRoles.ts``).
+   The package schema allows two categories of visualization, ``vis_grammar``
+   and ``vis_simple``, and both highlight, so the canvas draws any interaction
+   edge between two nodes that have the handle.
 
 Before this module, plan mint validated endpoints and fan-in only; the bulk
 bridge inserts edges without the canvas's connect-time cycle check; and the
@@ -74,14 +76,21 @@ def interaction_roles(templates: dict) -> tuple[frozenset[str], frozenset[str]]:
     return frozenset(capable - visualizations), visualizations
 
 
+#: The categories of the visualizations that highlight what they receive: the
+#: grammar charts and maps, and a Simple View, which lights the rows a linked
+#: view picks and passes none of it on.
+HIGHLIGHTING_CATEGORIES = frozenset({"vis_grammar", "vis_simple"})
+
+
 def interaction_highlighters(templates: dict) -> frozenset[str]:
     """The visualizations that highlight the rows another visualization, linked
     to them directly by an interaction edge with no pool between, selects: the
-    roster's grammar charts (category ``vis_grammar``). A selection crosses a
-    direct edge both ways, so one such end is enough."""
+    roster's grammar charts and maps (category ``vis_grammar``) and its Simple
+    Views (``vis_simple``). A selection crosses a direct edge both ways, so one
+    such end is enough."""
     _, visualizations = interaction_roles(templates)
     return frozenset(
-        tid for tid in visualizations if templates[tid].get("category") == "vis_grammar"
+        tid for tid in visualizations if templates[tid].get("category") in HIGHLIGHTING_CATEGORIES
     )
 
 

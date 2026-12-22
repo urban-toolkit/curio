@@ -1503,7 +1503,9 @@ The first matching rule wins:
 
 An interaction edge carries selections between two views, never data. Draw one between the top handles of two charts, maps or plots, and a selection in either highlights the matching rows in the other. The receiving view marks each of its rows in a column named `interacted`, `"1"` when selected and `"0"` otherwise, and styles the marked rows through its spec, for example `"color": {"condition": {"test": "datum.interacted === '1'", "value": "red"}, "value": "blue"}`. A selection only restyles the rows; the view is not redrawn, and its own selection stays where it is. A chart styles its own selection by the selection's name, for example `{"param": "brush", "empty": false, "value": "red"}`.
 
-Link the views through a Data Pool instead when a Simple View shows the selection, when selections are combined with Merge (AND) or Merge (OR), when a Vega-Lite chart marks its own selection in `interacted`, or when three or more views share one selection. Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows.
+Link the views through a Data Pool instead when selections are combined with Merge (AND) or Merge (OR), when a Vega-Lite chart marks its own selection in `interacted`, or when three or more views share one selection. Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows.
+
+A Simple View linked to a chart or a map highlights the rows the selection picks among those it shows: a table tints them, and image cards take a red border. It hands on the rows it received, whatever is selected.
 
 Removing an interaction edge, or a node at either end, removes the highlight it gave.
 
@@ -2659,8 +2661,10 @@ ran in 58s. The Evaluator checks what it made, then its code …*. **Stop**, or
 the message's 15 minutes, ends the message at once while the node runs or while
 the check reads what it made: nothing the run makes is used or kept, the node's
 code stays as the builder wrote it, and the reply says so. The node's run ends
-on its own, as a node already running does when **Run All** stops a run, and
-until then it counts among the Solves and tries you may run at once.
+too, and its place among the Solves and tries you may run at once is free
+again. On a Curio started without isolated node execution (`--deploy` turns it
+on), a Python node already running finishes first, and holds that place until
+then.
 
 What each does in chat, the tools it uses, the modes other agents ask it for
 and the skills it reads are in [AGENT-CATALOG.md](AGENT-CATALOG.md#the-agents).

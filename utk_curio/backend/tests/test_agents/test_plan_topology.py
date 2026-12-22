@@ -110,7 +110,7 @@ class TestInteractionEdgeErrors:
         (err,) = pt.interaction_edge_errors(plan, self.type_of, ROSTER)
         assert err.startswith(
             "edges[0]: an interaction edge links two views when one of them highlights "
-            "what it receives (autk-grammar, vis-vega), or links a view "
+            "what it receives (autk-grammar, vis-simple, vis-vega), or links a view "
             "(autk-grammar, vis-simple, vis-vega) or a data-pool to a data-pool"
         )
         assert "'combine' is python-computation" in err
@@ -128,12 +128,25 @@ class TestInteractionEdgeErrors:
             plan = {"edges": [{"from": src, "to": dst, "kind": "interaction"}]}
             assert pt.interaction_edge_errors(plan, types.get, ROSTER) == [], (src, dst)
 
-    def test_two_visualizations_that_highlight_nothing_are_refused(self):
+    def test_two_simple_views_link_directly(self):
+        # A Simple View lights the rows a linked view picks (#1329 case 1), so
+        # an edge between two of them carries a click on a card.
         types = {"t1": "curio.builtin/vis-simple@1", "t2": "curio.builtin/vis-simple@1"}
         plan = {"edges": [{"from": "t1", "to": "t2", "kind": "interaction"}]}
-        (err,) = pt.interaction_edge_errors(plan, types.get, ROSTER)
-        assert "two views when one of them highlights what it receives (autk-grammar, vis-vega)" in err
-        assert "'t1' is vis-simple" in err
+        assert pt.interaction_edge_errors(plan, types.get, ROSTER) == []
+        assert pt.interaction_highlighters(ROSTER) == {
+            "curio.builtin/vis-vega", "curio.builtin/vis-simple", "curio.builtin/autk-grammar",
+        }
+
+    def test_two_visualizations_that_highlight_nothing_are_refused(self):
+        # No category a package declares is such a visualization; a manifest
+        # the schema refuses could still name one, and the roster reads it.
+        roster = dict(ROSTER, **{"acme.views/plain": {"category": "vis_plain", "bidirectional": True}})
+        types = {"t1": "acme.views/plain@1", "t2": "acme.views/plain@1"}
+        plan = {"edges": [{"from": "t1", "to": "t2", "kind": "interaction"}]}
+        (err,) = pt.interaction_edge_errors(plan, types.get, roster)
+        assert "two views when one of them highlights what it receives (autk-grammar, vis-simple, vis-vega)" in err
+        assert "'t1' is plain" in err
 
     def test_pool_to_pool_is_legal_both_directions(self):
         # Two Data Pools linked by an interaction edge, as the canvas links

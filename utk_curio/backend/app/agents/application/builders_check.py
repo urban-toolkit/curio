@@ -27,7 +27,8 @@ What the check is handed is decided before anything runs (:func:`decided`),
 so the turn that hands it off can say, as it happens, which node the check
 is about and that the node runs for it, and can stop while it runs
 (``turn_loop``): the run is a try that the turn waits for, which its Stop
-or its clock leaves to end on its own (``dataflow_tries.TryRun``).
+or its clock ends, the node's code in the sandbox with it
+(``dataflow_tries.TryRun``).
 """
 
 from __future__ import annotations
@@ -92,7 +93,8 @@ class Check:
 
     def wait(self, stopping: Callable[[], bool]) -> bool:
         """Wait for the node's run to end: False as soon as *stopping* says
-        the turn stops first, the run then left to end on its own."""
+        the turn stops first, the run then stopped with it
+        (``dataflow_tries.TryRun.wait``)."""
         return self.run.wait(stopping) if self._trying() else True
 
     def outcome(self) -> str:

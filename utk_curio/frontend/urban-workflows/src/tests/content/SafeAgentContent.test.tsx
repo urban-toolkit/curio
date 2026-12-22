@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { sanitizeAgentUrl } from "../../services/agents";
@@ -129,6 +129,240 @@ describe("SafeAgentContent (hostile-content fixtures, RISK-RENDER-001)", () => {
     );
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("pre")?.textContent).toContain("<script>");
+  });
+});
+
+describe("SafeAgentContent tables", () => {
+  const TABLE = [
+    "Two buildings stand out:",
+    "",
+    "| Building | Height (m) | Checked |",
+    "|---|---:|---|",
+    "| B-104 | 212 | 2026-12-18 |",
+    "| B-087 | 187 | 2026-12-17 |",
+    "",
+    "Both are on the map.",
+  ].join("\n");
+
+  /** A table's words, row by row. */
+  const rowsOf = (table: HTMLElement) =>
+    within(table)
+      .getAllByRole("row")
+      .map((row) => Array.from(row.children, (cell) => cell.textContent));
+
+  it("draws a table with its headings and cells, in a box of its own", () => {
+    const { container } = render(<SafeAgentContent text={TABLE} />);
+    // The box scrolls sideways, so the keyboard reaches it and it has a name.
+    const box = screen.getByRole("group", { name: "Table" });
+    expect(box).toHaveAttribute("tabindex", "0");
+    const table = within(box).getByRole("table");
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((heading) => heading.textContent),
+    ).toEqual(["Building", "Height (m)", "Checked"]);
+    expect(rowsOf(table).slice(1)).toEqual([
+      ["B-104", "212", "2026-12-18"],
+      ["B-087", "187", "2026-12-17"],
+    ]);
+    // The words around it stay paragraphs, and none of its bars show.
+    expect(Array.from(container.querySelectorAll("p"), (p) => p.textContent)).toEqual([
+      "Two buildings stand out:",
+      "Both are on the map.",
+    ]);
+    expect(container.textContent).not.toContain("|");
+  });
+
+  it("draws a table written right under a sentence, with no blank line between", () => {
+    const { container } = render(
+      <SafeAgentContent text={"The tallest:\n| Building | Floors |\n|---|---|\n| B-104 | 54 |"} />,
+    );
+    expect(container.querySelector("p")?.textContent).toBe("The tallest:");
+    expect(rowsOf(screen.getByRole("table"))).toEqual([
+      ["Building", "Floors"],
+      ["B-104", "54"],
+    ]);
+  });
+
+  it("lines each column up as the agent wrote it", () => {
+    render(
+      <SafeAgentContent
+        text={"| Left | Right | Middle | None |\n|:---|---:|:---:|---|\n| a | 1 | b | c |"}
+      />,
+    );
+    const rows = screen.getAllByRole("row");
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(Array.from(row.children, (cell) => (cell as HTMLElement).style.textAlign)).toEqual([
+        "left",
+        "right",
+        "center",
+        "",
+      ]);
+    }
+  });
+
+  it("draws bold, code and links in a cell as in a paragraph", () => {
+    const onInternalLink = jest.fn();
+    render(
+      <MemoryRouter>
+        <SafeAgentContent
+          text={[
+            "| Column | From | In Curio |",
+            "|---|---|---|",
+            "| **height** in `buildings` | [the portal](https://example.com) | [Bike Routes](/catalog/data/imported.bikes) |",
+          ].join("\n")}
+          onInternalLink={onInternalLink}
+        />
+      </MemoryRouter>,
+    );
+    const [, row] = screen.getAllByRole("row");
+    expect(row.querySelector("td strong")?.textContent).toBe("height");
+    expect(row.querySelector("td code")?.textContent).toBe("buildings");
+    const outside = within(row).getByRole("link", { name: "the portal ↗" });
+    expect(outside).toHaveAttribute("href", "https://example.com");
+    expect(outside).toHaveAttribute("target", "_blank");
+    expect(outside.getAttribute("rel")).toContain("noopener");
+    // A Curio page still goes through the router, in the same tab.
+    const inside = within(row).getByRole("link", { name: "Bike Routes" });
+    expect(inside).not.toHaveAttribute("target");
+    fireEvent.click(inside);
+    expect(onInternalLink).toHaveBeenCalledWith("/catalog/data/imported.bikes");
+  });
+
+  it("keeps HTML in a cell as text and drops an unsafe link there", () => {
+    const html = '<b onclick="window.__cellPwned = true">hi</b><script>window.__cellPwned = true;</script>';
+    render(
+      <SafeAgentContent
+        text={`| Note | Link | Picture |\n|---|---|---|\n| ${html} | [click me](javascript:alert(1)) | ![x](javascript:alert(1)) |`}
+      />,
+    );
+    const table = screen.getByRole("table");
+    expect(table.querySelector("b, script, [onclick], img")).toBeNull();
+    expect(Array.from(table.querySelectorAll("a")).every((a) => !a.getAttribute("href"))).toBe(true);
+    expect(rowsOf(table)[1]).toEqual([html, "click me", ""]);
+    expect((window as unknown as { __cellPwned?: boolean }).__cellPwned).toBeUndefined();
+  });
+
+  it("keeps every word of a row with more cells than headings, in its last column", () => {
+    // A bar the agent did not escape starts a new cell, in code and in a link too.
+    render(
+      <SafeAgentContent
+        text={[
+          "| Setting | Type | What it does |",
+          "|---|---|---|",
+          "| `column` | `str | None` | The column to read |",
+          "",
+          "| Source | Year |",
+          "|---|---|",
+          "| [Street Trees | NYC Open Data](https://example.com/trees) | 2015 |",
+        ].join("\n")}
+      />,
+    );
+    const [settings, sources] = screen.getAllByRole("table").map(rowsOf);
+    expect(settings).toEqual([
+      ["Setting", "Type", "What it does"],
+      ["column", "`str", "None` | The column to read"],
+    ]);
+    expect(sources).toEqual([
+      ["Source", "Year"],
+      ["[Street Trees", "NYC Open Data](https://example.com/trees) | 2015"],
+    ]);
+  });
+
+  it("draws a row with an empty cell too many, or a cell too few, as wide as its headings", () => {
+    render(<SafeAgentContent text={"| Building | Floors |\n|---|---|\n| B-104 | 54 | |\n| B-087 |"} />);
+    expect(rowsOf(screen.getByRole("table"))).toEqual([
+      ["Building", "Floors"],
+      ["B-104", "54"],
+      ["B-087", ""],
+    ]);
+  });
+
+  it("draws a table in a list and in a quote, and keeps every word there too", () => {
+    const { container } = render(
+      <SafeAgentContent
+        text={[
+          "1. The tallest:",
+          "",
+          "   | Building | Floors |",
+          "   |---|---|",
+          "   | B-104 | 54 | the tallest |",
+          "",
+          "> | Building | Floors |",
+          "> |---|---|",
+          "> | B-087 | 46 | by the park |",
+        ].join("\n")}
+      />,
+    );
+    const inList = within(container.querySelector("li") as HTMLElement).getByRole("table");
+    expect(rowsOf(inList)).toEqual([
+      ["Building", "Floors"],
+      ["B-104", "54 | the tallest"],
+    ]);
+    const inQuote = within(container.querySelector("blockquote") as HTMLElement).getByRole("table");
+    expect(rowsOf(inQuote)).toEqual([
+      ["Building", "Floors"],
+      ["B-087", "46 | by the park"],
+    ]);
+  });
+
+  it("leaves lines with bars and no row of dashes as text", () => {
+    const text = "| Building | Floors |\n| B-104 | 54 |";
+    const { container } = render(<SafeAgentContent text={text} />);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(container.textContent).toBe(text);
+  });
+
+  it("draws a table cut short at each stage of its stream", () => {
+    const complaints = jest.spyOn(console, "error");
+    const { container, rerender } = render(<SafeAgentContent text="" />);
+    const heading = "| Building | Floors |";
+    // The headings alone, then part of the row of dashes: text until it is whole.
+    for (const cut of [heading, `${heading}\n|`, `${heading}\n|--`, `${heading}\n|---|`]) {
+      rerender(<SafeAgentContent text={cut} />);
+      expect(screen.queryByRole("table")).toBeNull();
+      expect(container.textContent).toBe(cut);
+    }
+    // Then its headings, half a row, and the row whole.
+    for (const [cut, rows] of [
+      ["", []],
+      ["\n| B-1", [["B-1", ""]]],
+      ["\n| B-104 | 5", [["B-104", "5"]]],
+      ["\n| B-104 | 54 |", [["B-104", "54"]]],
+    ] as [string, string[][]][]) {
+      rerender(<SafeAgentContent text={`${heading}\n|---|---|${cut}`} />);
+      expect(rowsOf(screen.getByRole("table"))).toEqual([["Building", "Floors"], ...rows]);
+    }
+    expect(complaints).not.toHaveBeenCalled();
+    complaints.mockRestore();
+  });
+
+  it("keeps a table's box, its scroll and its focus as the reply grows", () => {
+    const { rerender } = render(<SafeAgentContent text={TABLE} />);
+    const box = screen.getByRole("group", { name: "Table" });
+    box.focus();
+    rerender(<SafeAgentContent text={`${TABLE} The next one is lower.`} />);
+    // The same element: a new one would start again at the left, out of focus.
+    expect(screen.getByRole("group", { name: "Table" })).toBe(box);
+    expect(box).toHaveFocus();
+    // And with one more row in the table itself.
+    rerender(
+      <SafeAgentContent text={TABLE.replace("\n\nBoth", "\n| B-231 | 164 | 2026-12-16 |\n\nBoth")} />,
+    );
+    expect(rowsOf(screen.getByRole("table"))).toHaveLength(4);
+    expect(screen.getByRole("group", { name: "Table" })).toBe(box);
+    expect(box).toHaveFocus();
+  });
+
+  it("adds tables and nothing else: an address, a ~ and a checkbox read as before", () => {
+    // GitHub's Markdown would link the address, strike out what lies between
+    // the ~ of the two ranges, and draw a checkbox.
+    const words = "See https://example.com, ~100 m to ~200 m away: 100~200 m or 300~400 m.";
+    const { container } = render(<SafeAgentContent text={`${words}\n\n- [ ] item`} />);
+    expect(container.querySelector("a, del, input")).toBeNull();
+    expect(container.querySelector("p")?.textContent).toBe(words);
+    expect(container.querySelector("li")?.textContent).toBe("[ ] item");
   });
 });
 

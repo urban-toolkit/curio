@@ -49,8 +49,8 @@ record (``endedBy``, beside the model's replies, ``rounds``):
   (``providers.bounded``), the native-tools trial its preparation or a
   delegate's asks among them, which then keeps no answer, so the next turn
   asks again. So does a try it waits for (``dataflow_tries.TryRun``), the
-  builders' check's run of its node among them: the step that runs ends on
-  its own and nothing it makes is kept, and, for the builders' check, the
+  builders' check's run of its node among them: the sandbox ends the steps
+  that run and nothing they make is kept, and, for the builders' check, the
   delegate is not asked and the record says so (``stoppedNote``,
   :meth:`AttachmentTurn._check_run`). Its record names who stopped it
   (``stoppedBy``).
@@ -1163,9 +1163,9 @@ class AttachmentTurn:
         with the time it started, and its end, with how it ended and how
         long it ran, each naming the delegate and whether Curio ships it
         (*shipped*). A run that does not happen says nothing. Stop, or the
-        clock, ends the wait at once (``dataflow_tries.TryRun``): the run
-        ends on its own, and the turn's record says that nothing of it is
-        kept (``stoppedNote``). Whether the turn goes on."""
+        clock, ends the wait at once and stops the run
+        (``dataflow_tries.TryRun``), and the turn's record says that nothing
+        of it is kept (``stoppedNote``). Whether the turn goes on."""
         if self._stopping():
             return False
         if not check.start(self._stopping):

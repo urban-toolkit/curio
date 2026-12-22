@@ -503,7 +503,7 @@ Two families of baseline live in that folder:
   `library-manager`, `node-catalog-drawer`, `data-catalog-drawer`,
   `agent-catalog-drawer`, `agent-run` (one per built-in agent, plus a
   `_chat` companion for the four that mutate), `agent-change-card`,
-  `dataset-export`, `dataset-lineage`, `autark-grammar-edit`,
+  `agent-reply-table`, `dataset-export`, `dataset-lineage`, `autark-grammar-edit`,
   `multi-input-authoring`, `canvas-delete-key`, `projects-page-scroll`,
   `global-imports`, `uhvi-install`, `data-pool-scroll`,
   `computed-json-output` and `workflow-deps-import`. These guard what the semantic assertions cannot see -
@@ -678,7 +678,7 @@ test_frontend/
   test_data_catalog.py        # Data Catalog drawer: hub datasets, search, add/remove, import
   test_agent_catalog.py       # Agent Catalog drawer: list, search, add -> palette, requiresAgents closure
   test_agent_runs_e2e.py      # EVERY built-in agent: install -> attach -> run a scripted turn (NO browser)
-  test_agent_chat_e2e.py      # one chat-panel baseline screenshot per agent + a change card and its Undo
+  test_agent_chat_e2e.py      # one chat-panel baseline screenshot per agent + a change card and its Undo + a table in a reply
   test_dataset_export.py      # Data Catalog detail panel -> Export: the downloaded name and bytes
   test_dataset_lineage_e2e.py # one edge -> the dataset's lineage grows (panel, card badge, server)
   test_computed_json_output_e2e.py # dict/scalar node output installs as json, no warning (#180)
@@ -885,7 +885,7 @@ agent arriving by some other path cannot slip past.
 | Module | Browser | What it is for |
 |---|---|---|
 | `test_agent_runs_e2e.py` | no | The correctness gate: install -> attach -> run -> the reply, the change that landed or the tool round, and the persisted transcript. ~1-2 s per agent. Each agent runs twice, fenced and on native tools, and one run falls back from native to fenced. One more writes an Autark document under its reply schema, and one holds the Dataflow Builder's model call past `api_json`'s default wait: a turn is waited for until it ends (`TURN_S` bounds only a turn that never does). Another answers the scripted LLM configuration's write 30 s late, through a loopback server in front of the backend, as a stalled CI disk did: setup waits for it. |
-| `test_agent_chat_e2e.py` | yes | Drives a real chat turn per agent and captures the baselines below. A mutate-capable agent's **change lands with the reply and is held to the canvas actually changing**; a report-only one is held to the canvas NOT changing. |
+| `test_agent_chat_e2e.py` | yes | Drives a real chat turn per agent and captures the baselines below. A mutate-capable agent's **change lands with the reply and is held to the canvas actually changing**; a report-only one is held to the canvas NOT changing. A table in a reply, wider than the chat, scrolls sideways in its own box and breaks no word, but for one longer than its column, which breaks inside its own cell. |
 
 **What gets captured, and why it differs by agent.** 3 of the 4 catalog agents
 make a change these tests can see land; the Dataset Finder's turn is a read
