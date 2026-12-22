@@ -52,6 +52,14 @@ export function declaresBehavior(
   return builtinTypes.has(withoutMajor(nodeType));
 }
 
+const AUTK_GRAMMAR_BEHAVIORS: ReadonlySet<string> = new Set(['autk-grammar']);
+const AUTK_GRAMMAR_NODE_TYPES: ReadonlySet<string> = new Set([NodeType.AUTK_GRAMMAR]);
+
+/** Whether a node of *nodeType* is the Autark node, or a package's that behaves as it. */
+export function isAutarkNodeType(nodeType: string | null | undefined): boolean {
+  return declaresBehavior(nodeType, AUTK_GRAMMAR_BEHAVIORS, AUTK_GRAMMAR_NODE_TYPES);
+}
+
 /**
  * Whether a node of *nodeType* brings the dataset it names into its dataflow,
  * as the Data Loading node does: its template declares `loadsDataset`, the

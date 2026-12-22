@@ -3,20 +3,27 @@
 Each key under the node's interim refusal (``contracts.AUTK_NOT_RUN_YET``,
 from ``autkGrammar.json``'s ``notRunYet``) is left out of the schema the
 agents read (``contracts.autk_schema_curio_runs``), so it is out of the
-autark skill's text and out of the reply schema a provider holds a reply to,
-in both flavors. A document of the kinds a node runs is still described and
-still fits. Everything is imported inside each test, so a checkout without it
-fails each test on its own.
+autark skill's text, out of the reply schema a provider holds a reply to, in
+both flavors, and out of what the document check says is wrong with a
+document. A document of the kinds a node runs is still described and still
+fits. Everything is imported inside each test, so a checkout without it fails
+each test on its own.
 """
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
+AUTK = "curio.builtin/autk-grammar"
+
 #: Where each place of a rule is in the schema: the root's property it names,
-#: or a list in each object that property holds (``map[].layerRefs[]``).
-_PLACES = ("", "data[]", "compute[]", "map[]", "plot[]", "map[].layerRefs[]")
+#: or a list or an object in each object that property holds
+#: (``map[].layerRefs[]``, ``map[].flowData``).
+_PLACES = (
+    "", "data[]", "compute[]", "map[]", "plot[]", "links[]", "map[].layerRefs[]", "map[].flowData", "map[].showUi",
+)
 
 #: Rules of the shape ``notRunYet`` holds, for the keys a node ran last, a
 #: document's ``layout`` and ``links``: what leaves a key out is tested on
@@ -153,6 +160,90 @@ def test_the_reply_schema_lets_no_reply_write_a_refused_key(flavor, monkeypatch)
         rs.autk_reply_schema.cache_clear()
 
 
+RING = [[-87.64, 41.87], [-87.63, 41.87], [-87.63, 41.88], [-87.64, 41.87]]
+LAYERS = [{"dataRef": "input_0"}]
+
+#: A map that writes the two keys autk-map draws over the map, which a node
+#: refuses, beside what a node runs of the same objects.
+DRAWN_OVER_THE_MAP = {
+    "map": {
+        "showUi": {"menu": False, "selection": True},
+        "regions": [
+            {"name": "West", "color": "#126a82", "ring": RING}, {"name": "East", "color": "#d95f02", "ring": RING},
+        ],
+        "flows": [{
+            "name": "West to east", "color": "#0f172a", "from": "West", "to": "East",
+            "a": [-87.635, 41.875], "b": [-87.615, 41.875],
+        }],
+        "flowData": {"dataRef": "input_1", "origin": ["olon", "olat"], "destination": ["dlon", "dlat"]},
+        "layerRefs": LAYERS,
+    },
+}
+
+#: The words the grammar's schema has for those two keys.
+_DRAWN_OVER_WORDS = re.compile(r"\bflows\b|selection editor", re.IGNORECASE)
+
+
+@pytest.mark.parametrize("flavor", ["closed", "strict"])
+def test_the_reply_schema_offers_no_flows_and_no_selection_editor(flavor):
+    """With the file's own rules: a reply can write neither key, one that does
+    loses them alone, and no words of the schema tell of either."""
+    from utk_curio.backend.app.agents.application import reply_schemas as rs
+    from utk_curio.backend.app.agents.domain import contracts
+
+    assert _DRAWN_OVER_WORDS.search(json.dumps(contracts.load_autk_schema()))
+    reply = rs.autk_reply_schema(rs.FLAVOR_CLOSED if flavor == "closed" else rs.FLAVOR_STRICT)
+    assert [where for rule in contracts.AUTK_NOT_RUN_YET for where in _written(reply.schema, rule)] == []
+    encoded, dropped = reply.encode(DRAWN_OVER_THE_MAP)
+    assert sorted(dropped) == ["$.map.flows", "$.map.showUi.selection"]
+    kept = {key: value for key, value in DRAWN_OVER_THE_MAP["map"].items() if key != "flows"}
+    assert json.loads(reply.decode(json.dumps(encoded))) == {"map": {**kept, "showUi": {"menu": False}}}
+    said = _DRAWN_OVER_WORDS.search(json.dumps(reply.schema))
+    assert said is None, said
+
+
+def test_the_autark_skill_tells_of_no_flows_and_no_selection_editor():
+    from utk_curio.backend.tests._support.prompt_files import prompt_text
+
+    said = _DRAWN_OVER_WORDS.search(prompt_text("autark/SKILL.md"))
+    assert said is None, said
+
+
+@pytest.mark.parametrize("document, refused", [
+    pytest.param({"map": {"regions": [{"color": "#126a82", "ring": RING}], "layerRefs": LAYERS}}, "flows",
+                 id="a-region-without-a-name"),
+    pytest.param({"map": {"regions": {"name": "West"}, "layerRefs": LAYERS}}, "selection",
+                 id="regions-that-are-no-list"),
+    pytest.param({"map": {"showUi": {"layers": False}, "layerRefs": LAYERS}}, "selection",
+                 id="a-showUi-of-another-key"),
+    pytest.param({**LINKED_VIEWS, "links": [{"source": "heights", "target": "city", "action": "hide"}]}, "filter",
+                 id="a-link-of-another-action"),
+])
+def test_the_document_check_names_no_key_or_value_a_node_refuses(document, refused, monkeypatch):
+    """A document the schema refuses is told what is wrong by the schema the
+    agents read, where the grammar's own names what a node refuses."""
+    from utk_curio.backend.app.agents.domain import contracts
+    from utk_curio.backend.app.agents.domain import document_validation as dv
+
+    verdict = dv.validate(AUTK, json.dumps(document))
+    assert verdict["status"] == dv.STATUS_INVALID, verdict
+    assert refused not in verdict["detail"], verdict
+    # Told by the grammar's own schema, it reads of it.
+    monkeypatch.setattr(contracts, "autk_schema_curio_runs", lambda schema: schema)
+    assert refused in dv.validate(AUTK, json.dumps(document))["detail"]
+
+
+@pytest.mark.parametrize("key", ["flows", "params"])
+def test_the_document_check_refuses_a_refused_key_written_null(key):
+    """The grammar's own schema says whether a document is one, and it holds
+    the key: a map whose key is null is no map of the grammar's."""
+    from utk_curio.backend.app.agents.domain import document_validation as dv
+
+    verdict = dv.validate(AUTK, json.dumps({"map": {key: None, "layerRefs": LAYERS}}))
+    assert verdict["status"] == dv.STATUS_INVALID, verdict
+    assert verdict["detail"].startswith(f"map.{key}: None is not of type 'array'"), verdict
+
+
 @pytest.mark.parametrize("flavor", ["closed", "strict"])
 def test_the_reply_schema_keeps_a_layout_and_links(flavor):
     """A node runs ``layout`` and ``links``, so a reply that writes them keeps
@@ -258,6 +349,23 @@ def test_the_autark_skill_names_no_family_or_kind_a_node_refuses():
     for family in ("compute", "data", "map", "plot"):
         assert f'"{family}"' in families
     assert '- "join":' in text
+
+
+def test_the_autark_skill_says_which_links_a_node_does_not_run_yet():
+    """autk-grammar 5.7.4's words on ``links`` tell of links between plots and
+    of links that filter, which a node refuses (``plotToPlotLink`` and the
+    ``notRunYet`` rule of ``"action": "filter"``), so the skill's line on a
+    node's views names both."""
+    from utk_curio.backend.app.agents.domain import contracts
+    from utk_curio.backend.tests._support.prompt_files import prompt_text
+
+    assert {"in": "links[]", "key": "action", "value": "filter"}.items() <= next(
+        rule for rule in contracts.AUTK_NOT_RUN_YET if rule["in"] == "links[]"
+    ).items()
+    lines = prompt_text("autark/SKILL.md").splitlines()
+    [views] = [line for line in lines if line.startswith("- A node draws every map and plot of its document")]
+    assert "a node does not run yet a link from one plot to another" in views, views
+    assert '"action" is "filter"' in views, views
 
 
 #: A map whose buildings layer writes ``buildingsZeroHeight``, which a node

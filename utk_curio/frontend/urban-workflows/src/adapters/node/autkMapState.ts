@@ -408,7 +408,33 @@ export type DrawnLayer = {
     tops: Array<number | null> | null;
     /** Each building's points in the layer's mesh, from its first to past its last, in the same order. */
     spans: Array<[number, number]> | null;
+    /** The size autk-map draws its points at, in the map's planar units (`pointSize`, `pointSizeUnits`), or null. */
+    pointSize: number | null;
+    /** How many points a layer of points draws, one x, y pair each; null for another layer. */
+    points: number | null;
+    /** What a raster layer draws (`DrawnRaster`), or null for a layer of features. */
+    raster: DrawnRaster | null;
 };
+
+/**
+ * What a raster layer draws: its cells as a true color image of three bands
+ * (`rgb`, `rgbBands`) or as values a color scale colors (`scalar`), whether
+ * that scale is one of categories, its cells across and down, and, for a
+ * raster of at most `RASTER_CELLS_READ` cells, the red, green, blue and
+ * alpha it draws each cell in, from 0 to 255, and each cell's value, each
+ * from the south row up, west to east, as autk-map keeps them.
+ */
+export type DrawnRaster = {
+    mode: string | null;
+    categorical: boolean;
+    width: number;
+    height: number;
+    rgba: number[] | null;
+    values: number[] | null;
+};
+
+/** The most cells of a raster `mapDrawingOf` reads each cell of. */
+export const RASTER_CELLS_READ = 4096;
 
 /** What a map draws of a document's keys on the map: its layers, its legend, its controls and its terrain. */
 export type MapDrawing = {
@@ -431,6 +457,14 @@ export type MapDrawing = {
      */
     highlightColor: unknown;
     invalidValueColor: unknown;
+    /** The map's named selections, one for each of its `regions`: its name and color, and how many regions it holds. */
+    namedSelections: Array<{ name: string; color: string; regions: number }>;
+    /** The rows of `flowData` whose trips the named selections hold, before its `limit`; null with none to hold them. */
+    flowRows: number[] | null;
+    /** What the map's `buildingAnalysis` measured, as the grammar gives it; null for a map without one, or nothing yet. */
+    buildingAnalysis: unknown;
+    /** How the terrain tiles the map streams have loaded (`terrain.tileSource`), or null for a map without them. */
+    terrainTiles: { readyTiles: number; failedTiles: number; complete: boolean } | null;
 };
 
 /**
@@ -465,14 +499,45 @@ function buildingTops(layer: any, spans: Array<[number, number]> | null): Array<
     });
 }
 
+/** What a raster *layer* of autk-map draws (`DrawnRaster`), or null for a layer of features. */
+function drawnRaster(layer: any, numbers: (values: unknown) => number[]): DrawnRaster | null {
+    const width = Number(layer?.rasterResX), height = Number(layer?.rasterResY);
+    if (!ArrayBuffer.isView(layer?.rasterData) || !(width > 0) || !(height > 0)) return null;
+    const read = width * height <= RASTER_CELLS_READ;
+    return {
+        mode: typeof layer.rasterMode === 'string' ? layer.rasterMode : null,
+        categorical: layer.isCategoricalRaster === true,
+        width,
+        height,
+        rgba: read ? numbers(layer.rasterData).map((value) => Math.round(value)) : null,
+        values: read && ArrayBuffer.isView(layer.rasterValues) && layer.rasterValues.length > 0
+            ? numbers(layer.rasterValues)
+            : null,
+    };
+}
+
+/** The grammar's answer to *ask* for map *index*, as plain data: null when it has none or cannot answer. */
+function grammarAnswer(grammar: unknown, ask: 'getFlowRows' | 'getBuildingAnalysis', index: number): unknown {
+    const read = (grammar as Record<string, unknown> | null | undefined)?.[ask];
+    if (typeof read !== 'function') return null;
+    try {
+        const answer = read.call(grammar, index);
+        return answer === undefined ? null : JSON.parse(JSON.stringify(answer));
+    } catch {
+        return null;
+    }
+}
+
 /**
  * What map *index* of *grammar* draws of the keys a document writes on a map
  * and its layers, read from autk-map's own objects: each layer's type, the
  * features it lights and hides, each line's width, each building's top and
- * its points,
- * the layer its legend shows and the labels of its color scale, whether its
- * menu and legend are on the page, and the heights of its terrain. The drawing tools a Map Editor node puts on the
- * map are left out. The e2e tests read it (`window.__curio_mapDrawing`).
+ * its points, the size of its points and what a raster draws, the layer its
+ * legend shows and the labels of its color scale, whether its menu and
+ * legend are on the page, the heights of its terrain and how its terrain
+ * tiles loaded, its named selections, and what the grammar read of its trips
+ * and measured of its buildings. The drawing tools a Map Editor node puts on
+ * the map are left out. The e2e tests read it (`window.__curio_mapDrawing`).
  */
 export function mapDrawingOf(grammar: unknown, index = 0): MapDrawing | null {
     const map = grammarMaps(grammar)[index];
@@ -494,6 +559,9 @@ export function mapDrawingOf(grammar: unknown, index = 0): MapDrawing | null {
             widths: ArrayBuffer.isView(widths) ? numbers(widths) : null,
             tops: buildingTops(layer, spans),
             spans,
+            pointSize: Number.isFinite(layer?.layerRenderInfo?.pointSize) ? Number(layer.layerRenderInfo.pointSize) : null,
+            points: ArrayBuffer.isView(layer?.pointInstances) ? Math.floor(layer.pointInstances.length / 2) : null,
+            raster: drawnRaster(layer, numbers),
         }];
     });
     const ui = map.ui;
@@ -504,6 +572,9 @@ export function mapDrawingOf(grammar: unknown, index = 0): MapDrawing | null {
     // height source, whose finest level is the grid of a terrain raster.
     const heights = map._terrainRenderPath?.heightSource;
     const finest = heights?.levels?.[0];
+    const tiles = typeof map.getTerrainTileStats === 'function' ? map.getTerrainTileStats() : null;
+    const selections: any[] = Array.isArray(map.namedSelections) ? map.namedSelections : [];
+    const flowRows = grammarAnswer(grammar, 'getFlowRows', index);
     return {
         layers,
         legend: idOf(ui?.activeLayer) ?? null,
@@ -514,6 +585,16 @@ export function mapDrawingOf(grammar: unknown, index = 0): MapDrawing | null {
             : null,
         highlightColor: map.style?.getHighlightColor?.() ?? null,
         invalidValueColor: map.style?.getInvalidValueColor?.() ?? null,
+        namedSelections: selections.map((selection) => ({
+            name: String(selection?.name ?? ''),
+            color: String(selection?.color ?? ''),
+            regions: (selection?.places ?? []).filter((place: any) => place?.kind === 'region').length,
+        })),
+        flowRows: Array.isArray(flowRows) ? flowRows.map(Number) : null,
+        buildingAnalysis: grammarAnswer(grammar, 'getBuildingAnalysis', index),
+        terrainTiles: tiles
+            ? { readyTiles: Number(tiles.readyTiles), failedTiles: Number(tiles.failedTiles), complete: tiles.complete === true }
+            : null,
     };
 }
 

@@ -18,8 +18,10 @@
  * moved and added to part by part, each edit naming the part it changes; one
  * whose parts no column tells apart keeps its shape. A corner dragged, or an
  * area drawn, that would make an outline cross itself is refused: nothing is
- * written, and the map's tip says why. A corner dragged keeps its height, and
- * one added at a midpoint gets the height halfway between its neighbors'.
+ * written, and the node says why, in place of its hint. While a line or an area
+ * is drawn, the node counts its points, beside Finish. A corner dragged keeps
+ * its height, and one added at a midpoint gets the height halfway between its
+ * neighbors'.
  *
  * Each node is the behavior the canvas registers for its type, with the
  * node's own state (hook/useNodeState) for the Map Editor node; the map draws
@@ -36,7 +38,7 @@
  * On a network of lines, the map shows what a click would do and does it:
  * Remove's At a point picks every line that meets at a corner, In a box every
  * line with a corner in a box dragged with Shift held, lit while it is
- * dragged and none out of view, and Done goes back to picking by a click; a
+ * dragged and none out of view, and Click goes back to picking by a click; a
  * line drawn in Add ends on the corners near its ends while Snap ends to
  * corners is on, each told as it is clicked, whatever the zoom after; and
  * Split splits the picked line where it is clicked, but near its ends.
@@ -46,7 +48,9 @@
  * layer's own coordinates, and every corner they do not move as it holds it.
  * In a system the page does not know, such as a State Plane one, they wait for
  * the server to say how it is placed; where it cannot say, the workbench says
- * why no tool works there, and a rule still edits the layer.
+ * why no tool works there, and a rule still edits the layer. On a map whose
+ * document sets another system than EPSG:3395 they work where that map draws
+ * the layer: one in the map's own system by its own numbers, with nothing asked.
  */
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -79,7 +83,7 @@ import { useInteractions } from "../../../providers/flow/useInteractions";
 import ProvenanceProvider, { useProvenanceContext } from "../../../providers/ProvenanceProvider";
 import { editFeaturesCode, readEditFeaturesCode, type EditFeaturesSettings } from "../../../utils/editFeatures/editFeatures";
 import { editSelection } from "../../../utils/editFeatures/mapEditSelection";
-import { toMercator } from "../../../utils/editFeatures/mapEditBus";
+import { mapSession, toMercator } from "../../../utils/editFeatures/mapEditBus";
 import systems from "../../../utils/editFeatures/layerCoordinates.cases.json";
 import {
   drawnExports, drawnMaps, grammarRuns, heldDraws, inputsByPath, nodeInput, resetAutkNodeMocks,
@@ -214,7 +218,7 @@ function mountCanvas({ settings = KEYED, link = true }: { settings?: EditFeature
     interactionsOf: (nodeId: string) => dataOf(nodeId).interactions,
     /** Every node's latest selection, as the flow keeps them. */
     selections: () => latest.interactions,
-    /** What the map's overlay sends for a click: the map's selection, through the map's node. */
+    /** What the node's work on the map sends for a click: the map's selection, through the map's node. */
     sendAsMap: (details: Record<string, any>) =>
       act(() => {
         dataOf(MAP).interactionsCallback(details, MAP);
@@ -313,7 +317,7 @@ test("a node's first edit, which gives its code the layer's id column, names tha
   expect(canvas.runsOf(NODE)).toEqual([expect.objectContaining({ kind: "edit", label: "Remove building_id 200" })]);
 });
 
-test("the selection the map's overlay sends names features by the layer's id column, each pick replacing the one before", async () => {
+test("the selection a click on the map sends names features by the layer's id column, each pick replacing the one before", async () => {
   const canvas = mountCanvas();
   await canvas.playMap();
   await openAction("remove");
@@ -353,16 +357,22 @@ test("what the Map Editor node picks, or a rule matches, lights up on the map, b
 });
 
 test("on a map the node feeds but is not linked to, the edits show and a click selects nothing", async () => {
-  const canvas = mountCanvas({ settings: { ...KEYED, edits: [{ op: "remove", ids: [119] }] }, link: false });
-  await canvas.playMap();
-  expect(drawnIds()).toEqual([136, 200]);
-  expect(screen.getByTestId("interaction-unlinked")).toHaveTextContent("Not linked to a map");
-  // No tools on the map, so a click there is the map's own pick, which no
-  // interaction edge carries to the node.
-  expect(screen.queryByTestId("map-edit-overlay")).toBeNull();
-  pickOnMap([1]);
-  expect(canvas.selections()).toEqual([expect.objectContaining({ nodeId: MAP })]);
-  expect(canvas.interactionsOf(NODE)).toBeUndefined();
+  const putBack = layOutCanvases();
+  try {
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: { ...KEYED, edits: [{ op: "remove", ids: [119] }] }, link: false });
+    await canvas.playMap();
+    expect(drawnIds()).toEqual([136, 200]);
+    expect(screen.getByTestId("interaction-unlinked")).toHaveTextContent("Not linked to a map");
+    // No tools on the map, so a click there is the map's own pick, which no
+    // interaction edge carries to the node.
+    expect(document.querySelector("[data-edit-mode]")).toBeNull();
+    pickOnMap([1]);
+    expect(canvas.selections()).toEqual([expect.objectContaining({ nodeId: MAP })]);
+    expect(canvas.interactionsOf(NODE)).toBeUndefined();
+  } finally {
+    putBack();
+  }
 });
 
 test("a layer the node makes is drawn on top of the map once it has features", async () => {
@@ -692,9 +702,21 @@ const byPlace = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1];
 /** The map the stand-in grammar drew last. */
 const lastMap = () => grammarRuns[grammarRuns.length - 1].maps[0];
 
-/** What the overlay holds over the map but its tip and buttons: nothing, since the map draws the tools. */
-const drawnOverMap = () =>
-  Array.from(screen.getByTestId("map-edit-overlay").children).filter((child) => !child.hasAttribute("data-map-edit-ui"));
+/**
+ * The map's element a Map Editor node works on, where the node hears the
+ * pointer: its attributes say the mode, and the corners a drag moves.
+ */
+const editedMap = (): HTMLElement => {
+  const element = screen.getByTestId("map-node").querySelector<HTMLElement>("[data-edit-mode]");
+  if (!element) throw new Error("no Map Editor node works on the map");
+  return element;
+};
+
+/** What lies over the map: every element of its node but its canvas and those that hold the canvas. Nothing, since the map draws the tools. */
+const overTheMap = () => {
+  const canvas = document.getElementById(`autk-grammar-map-${MAP}`) as HTMLElement;
+  return Array.from(screen.getByTestId("map-node").querySelectorAll("*")).filter((element) => !element.contains(canvas));
+};
 
 /** The middles of buildings 136 and 200, in degrees. */
 const MIDDLE_136: [number, number] = [1.5, 0.5];
@@ -703,7 +725,7 @@ const MIDDLE_200: [number, number] = [2.5, 0.5];
 /**
  * A click on the map where it draws *lonLat*, with *shift* a shift-click: a
  * press and a release in place on the map's canvas, as a person makes one,
- * which the overlay a linked Map Editor node lends the map hears.
+ * which a linked Map Editor node hears.
  */
 function clickMap(lonLat: [number, number], shift = false) {
   const canvas = document.getElementById(`autk-grammar-map-${MAP}`) as HTMLCanvasElement;
@@ -816,10 +838,6 @@ const MIDDLE_ONE_PART: [number, number] = [0.5, 0.5];
 const MIDDLE_FIRST_PART: [number, number] = [1.25, 0.5];
 const MIDDLE_LAST: [number, number] = [2.5, 0.5];
 
-/** What the map lights is Autark's own highlight: nothing is drawn over the map for a pick. */
-const outlinesOverMap = () =>
-  document.querySelectorAll('[data-testid="map-edit-overlay"] svg path, [data-testid="map-edit-overlay"] svg circle').length;
-
 test("picks of a building in two parts and of others are lit by the map alone, and a plain click replaces the pick", async () => {
   const putBack = layOutCanvases();
   try {
@@ -834,20 +852,21 @@ test("picks of a building in two parts and of others are lit by the map alone, a
     clickMap(MIDDLE_FIRST_PART);
     await waitFor(() => expect(remove()).toHaveTextContent("Remove 1 area"));
     await waitFor(() => expect(litUp()).toEqual([1, 2]));
-    expect(outlinesOverMap()).toBe(0);
+    // With Autark's own highlight: nothing lies over the map for a pick.
+    expect(overTheMap()).toEqual([]);
 
     // A shift-click adds building 119, listed before it.
     clickMap(MIDDLE_ONE_PART, true);
     await waitFor(() => expect(remove()).toHaveTextContent("Remove 2 areas"));
     await waitFor(() => expect(litUp()).toEqual([0, 1, 2]));
-    expect(outlinesOverMap()).toBe(0);
+    expect(overTheMap()).toEqual([]);
 
     // A plain click on building 200 replaces the pick.
     clickMap(MIDDLE_LAST);
     await waitFor(() => expect(remove()).toHaveTextContent("Remove 1 area"));
     await waitFor(() => expect(litUp()).toEqual([3]));
     expect(canvas.interactionsOf(NODE)[0].details.autk_selection.data).toEqual([{ building_id: 200 }]);
-    expect(outlinesOverMap()).toBe(0);
+    expect(overTheMap()).toEqual([]);
   } finally {
     putBack();
   }
@@ -919,7 +938,7 @@ test("Add on a layer of areas draws the shape being drawn and its corners as lay
     await mountCanvas().playMap();
     const map = lastMap();
     await openAction("add");
-    await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", "draw"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
 
     // Three clicks: the map draws the line so far through them, and their corners.
     const clicked: [number, number][] = [[0.5, 1.5], [1.5, 1.5], [1.5, 2.5]];
@@ -927,7 +946,7 @@ test("Add on a layer of areas draws the shape being drawn and its corners as lay
     const corners = clicked.map((corner) => km(toMercator(corner)));
     await waitFor(() => expect(pointsOn(map).map(km).sort(byPlace)).toEqual([...corners].sort(byPlace)));
     expect(linesOn(map).map((line) => line.map(km))).toContainEqual(corners);
-    expect(drawnOverMap()).toEqual([]);
+    expect(overTheMap()).toEqual([]);
 
     // Escape gives the shape up: the map draws none of the tools.
     fireEvent.keyDown(document.body, { key: "Escape" });
@@ -947,8 +966,7 @@ test("Move points draws a building's corners, midpoints and shape as layers of t
     clickMap(MIDDLE_136);
     fireEvent.click(await screen.findByTestId("interaction-reshape"));
     const map = lastMap();
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "reshape"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "reshape"));
 
     // Building 136's corners and midpoints are points the map draws, in its
     // highlight, and its outline a line, while its own layer skips it: drawn
@@ -962,12 +980,12 @@ test("Move points draws a building's corners, midpoints and shape as layers of t
     // Where the layer draws it comes once the map has read back the rows it drew.
     await waitFor(() => expect(map.skipped.input_0).toEqual([1]));
     expect(map.updateRenderInfo).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ color: { r: 93, g: 173, b: 226 } }));
-    expect(drawnOverMap()).toEqual([]);
+    expect(overTheMap()).toEqual([]);
 
-    // The overlay lists the corners where the map shows them, in the map's own pixels.
-    expect(overlay()).toHaveAttribute("data-map-width", String(SIZE));
-    expect(overlay()).toHaveAttribute("data-map-height", String(SIZE));
-    const listed = JSON.parse(overlay().getAttribute("data-corners") ?? "[]");
+    // Its element lists the corners where the map shows them, in the map's own pixels.
+    expect(editedMap()).toHaveAttribute("data-map-width", String(SIZE));
+    expect(editedMap()).toHaveAttribute("data-map-height", String(SIZE));
+    const listed = JSON.parse(editedMap().getAttribute("data-corners") ?? "[]");
     expect(listed.map((c: any) => [c.ring, c.index])).toEqual([[0, 0], [0, 1], [0, 2], [0, 3]]);
     const [cx, cy] = toMercator([2, 1]);
     expect(listed[2].x).toBeCloseTo(cx / 1000, 0);
@@ -997,11 +1015,11 @@ test("Move points draws a building's corners, midpoints and shape as layers of t
     await waitFor(() => expect(pointsOn(next).map(km)).toContainEqual(moved[2]));
     await waitFor(() => expect(next.skipped.input_0).toEqual([1]));
 
-    // Done: the tools leave the map, and the building is drawn by its layer again.
-    fireEvent.click(screen.getByTestId("map-edit-done"));
+    // Pan: the tools leave the map, and the building is drawn by its layer again.
+    fireEvent.click(screen.getByTestId("interaction-pan"));
     await waitFor(() => expect(loadedLayers(next)).toEqual([]));
     expect(next.skipped.input_0).toEqual([]);
-    expect(overlay()).toHaveAttribute("data-corners", "[]");
+    expect(editedMap()).toHaveAttribute("data-corners", "[]");
   } finally {
     putBack();
   }
@@ -1072,8 +1090,7 @@ test("Move points on a building of two parts, each with its own osm_id, draws th
     clickMap(MIDDLE_PART_ONE);
     fireEvent.click(await screen.findByTestId("interaction-reshape"));
     const map = lastMap();
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "reshape"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "reshape"));
 
     // The corners and midpoints of both parts are points the map draws, and
     // each part's outline a line, while the building's layer skips both its
@@ -1084,11 +1101,11 @@ test("Move points on a building of two parts, each with its own osm_id, draws th
     expect(outlines()).toContainEqual(inKm(closedRing(PART_ONE)));
     expect(outlines()).toContainEqual(inKm(closedRing(PART_TWO)));
     await waitFor(() => expect(map.skipped.input_0).toEqual([1, 2]));
-    expect(drawnOverMap()).toEqual([]);
+    expect(overTheMap()).toEqual([]);
 
-    // The overlay lists each corner with its part, the building's rows in
+    // Its element lists each corner with its part, the building's rows in
     // the layer's order, and its ring and index in that part.
-    const listed = JSON.parse(overlay().getAttribute("data-corners") ?? "[]");
+    const listed = JSON.parse(editedMap().getAttribute("data-corners") ?? "[]");
     expect(listed.map((c: any) => [c.part, c.ring, c.index])).toEqual([
       [0, 0, 0], [0, 0, 1], [0, 0, 2], [0, 0, 3],
       [1, 0, 0], [1, 0, 1], [1, 0, 2], [1, 0, 3],
@@ -1138,7 +1155,7 @@ test("Move whole area on a building of two parts moves both by the same offset, 
     clickMap(MIDDLE_PART_ONE);
     fireEvent.click(await screen.findByTestId("interaction-move"));
     const map = lastMap();
-    await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", "move"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "move"));
 
     // A shift-drag from inside the first part, 20 pixels east and 15 north:
     // while it lasts, the map draws both parts moved.
@@ -1192,7 +1209,7 @@ test("Add a part on a building of two parts joins the part the building was pick
     // Building 136 picked by a click on its second part.
     clickMap(MIDDLE_PART_TWO);
     fireEvent.click(await screen.findByTestId("interaction-add-part"));
-    await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", "draw"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
 
     // A triangle drawn north of it, ended with Enter.
     const triangle: [number, number][] = [[1.65, 1.3], [1.95, 1.3], [1.8, 1.7]];
@@ -1211,6 +1228,12 @@ test("Add a part on a building of two parts joins the part the building was pick
     // The map draws the edit: the first part as it was.
     await waitFor(() => expect(grammarRuns).toHaveLength(drawn + 1));
     expect(drawnPartsOf(136)["136"]).toEqual({ type: "Polygon", coordinates: [closedRing(PART_ONE)] });
+
+    // The second part is two shapes now, the first still one: Move points' hint says how to take one away.
+    fireEvent.click(await screen.findByTestId("interaction-reshape"));
+    checkFor("the hint does not say that an alt-click takes a part away", () =>
+      expect(screen.getByText(/^Drag its points on the map\./)).toHaveTextContent("alt-click a point to delete it, or inside a part to remove that part."),
+    );
   } finally {
     putBack();
   }
@@ -1608,13 +1631,12 @@ test("a building whose parts no column tells apart keeps its shape: Move points,
     const canvas = mountCanvas();
     await canvas.playMap();
     await openAction("edit");
-    const overlay = () => screen.getByTestId("map-edit-overlay");
 
     // Building 119, of one part: Move points shows its corners.
     clickMap(MIDDLE_ONE_PART);
     fireEvent.click(await screen.findByTestId("interaction-reshape"));
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "reshape"));
-    expect(JSON.parse(overlay().getAttribute("data-corners") ?? "[]")).toHaveLength(4);
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "reshape"));
+    expect(JSON.parse(editedMap().getAttribute("data-corners") ?? "[]")).toHaveLength(4);
 
     // A click on building 136, whose two parts hold its building_id and no
     // osm_id of their own: it is picked, its shape tools are off, a tip says
@@ -1625,8 +1647,8 @@ test("a building whose parts no column tells apart keeps its shape: Move points,
     expect(tip).toHaveTextContent("osm_id");
     const tools = ["interaction-reshape", "interaction-move", "interaction-add-part"];
     for (const tool of tools) expect(screen.getByTestId(tool)).toBeDisabled();
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "select"));
-    expect(overlay()).toHaveAttribute("data-corners", "[]");
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "select"));
+    expect(editedMap()).toHaveAttribute("data-corners", "[]");
     await waitFor(() => expect(loadedLayers(lastMap())).toEqual([]));
 
     // Clicks on the tools, and a drag from one of its corners, write nothing.
@@ -1637,7 +1659,7 @@ test("a building whose parts no column tells apart keeps its shape: Move points,
     pointerOnMap("pointermove", to, true);
     pointerOnMap("pointerup", to, false);
     expect(canvas.settings()?.edits ?? []).toEqual([]);
-    expect(overlay()).toHaveAttribute("data-edit-mode", "select");
+    expect(editedMap()).toHaveAttribute("data-edit-mode", "select");
     expect(screen.getByTestId("interaction-parts-untold")).toBeInTheDocument();
   } finally {
     putBack();
@@ -1645,7 +1667,7 @@ test("a building whose parts no column tells apart keeps its shape: Move points,
 });
 
 /**
- * What the map's tip says when a drag would make an outline cross itself, and
+ * What the node says when a drag would make an outline cross itself, and
  * when an area drawn has an outline that does: autk-db refuses such a shape,
  * and with it the whole layer (#1112).
  */
@@ -1661,7 +1683,7 @@ function checkFor(bug: string, check: () => void): void {
   }
 }
 
-test("a building's corner dragged across its far side, which would make its outline cross itself, writes no edit, the map's tip says why, and the corner goes back", async () => {
+test("a building's corner dragged across its far side, which would make its outline cross itself, writes no edit, the node says why, and the corner goes back", async () => {
   const putBack = layOutCanvases();
   try {
     drawnMaps.make = projectingMap;
@@ -1671,15 +1693,14 @@ test("a building's corner dragged across its far side, which would make its outl
     clickMap(MIDDLE_136);
     fireEvent.click(await screen.findByTestId("interaction-reshape"));
     const map = lastMap();
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "reshape"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "reshape"));
 
     // Building 136's outline, which the map's tools draw, and its corners
     // where the map shows them.
     const outlines = () => linesOn(map).map((line) => line.map(km));
     const ring = inKm(closedRing([[1, 0], [2, 0], [2, 1], [1, 1]]));
     await waitFor(() => expect(outlines()).toContainEqual(ring));
-    const corners = overlay().getAttribute("data-corners");
+    const corners = editedMap().getAttribute("data-corners");
     const listed = JSON.parse(corners ?? "[]");
 
     // Its corner at (2, 1) dragged west across its far side, x = 1, to
@@ -1693,14 +1714,14 @@ test("a building's corner dragged across its far side, which would make its outl
     pointerOnMap("pointermove", to, true);
     await waitFor(() => expect(outlines()).toContainEqual(crossed));
 
-    // Let go: nothing is written, the tip says why, and the corner and the
+    // Let go: nothing is written, the node says why, and the corner and the
     // outline are back where they were.
     pointerOnMap("pointerup", to, false);
     checkFor("the self-crossing reshape was written as an edit", () => expect(canvas.settings()?.edits ?? []).toEqual([]));
-    checkFor("the map's tip does not say why the reshape was refused", () =>
-      expect(screen.getByTestId("map-edit-tip")).toHaveTextContent(CROSSED_DRAG),
+    checkFor("the node does not say why the reshape was refused", () =>
+      expect(screen.getByTestId("interaction-refusal")).toHaveTextContent(CROSSED_DRAG),
     );
-    checkFor("the dragged corner did not go back where it was", () => expect(overlay()).toHaveAttribute("data-corners", corners));
+    checkFor("the dragged corner did not go back where it was", () => expect(editedMap()).toHaveAttribute("data-corners", corners));
     await waitFor(() => checkFor("the map does not draw the building's outline as it was", () => expect(outlines()).toContainEqual(ring)));
     checkFor("the map still draws the crossed outline", () => expect(outlines()).not.toContainEqual(crossed));
   } finally {
@@ -1708,7 +1729,7 @@ test("a building's corner dragged across its far side, which would make its outl
   }
 });
 
-test("an area drawn as a bow tie, its outline crossing itself, is not taken to be added when finished: no properties are asked for, nothing is written, and the map's tip says why", async () => {
+test("an area drawn as a bow tie, its outline crossing itself, is not taken to be added when finished: no properties are asked for, nothing is written, and the node says why", async () => {
   const putBack = layOutCanvases();
   try {
     drawnMaps.make = projectingMap;
@@ -1716,8 +1737,7 @@ test("an area drawn as a bow tie, its outline crossing itself, is not taken to b
     await canvas.playMap();
     const map = lastMap();
     await openAction("add");
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "draw"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
 
     // Four corners whose first and third sides cross, at (1, 2): a bow tie.
     // The map draws the four.
@@ -1725,13 +1745,13 @@ test("an area drawn as a bow tie, its outline crossing itself, is not taken to b
     for (const corner of bowTie) clickMap(corner);
     await waitFor(() => expect(pointsOn(map).map(km).sort(byPlace)).toEqual(inKm(bowTie).sort(byPlace)));
 
-    // Finish: the area is refused. The node asks for none of its properties,
-    // and the map stays in its drawing mode.
-    fireEvent.click(screen.getByTestId("map-edit-finish"));
+    // Finish, in the node: the area is refused. The node asks for none of its
+    // properties, and the map stays in its drawing mode.
+    fireEvent.click(screen.getByTestId("interaction-finish"));
     checkFor("the self-crossing area was taken to be added", () => expect(screen.queryByTestId("interaction-property-form")).toBeNull());
-    checkFor("the self-crossing area waits on the map to be added", () => expect(overlay()).toHaveAttribute("data-edit-mode", "draw"));
-    checkFor("the map's tip does not say why the area was refused", () =>
-      expect(screen.getByTestId("map-edit-tip")).toHaveTextContent(CROSSED_AREA),
+    checkFor("the self-crossing area waits on the map to be added", () => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
+    checkFor("the node does not say why the area was refused", () =>
+      expect(screen.getByTestId("interaction-refusal")).toHaveTextContent(CROSSED_AREA),
     );
     checkFor("the self-crossing area was written as an edit", () => expect(canvas.settings()?.edits ?? []).toEqual([]));
   } finally {
@@ -1739,7 +1759,7 @@ test("an area drawn as a bow tie, its outline crossing itself, is not taken to b
   }
 });
 
-test("a building's midpoint dragged across its far side, which would make its outline cross itself, writes no edit, the map's tip says why, and the outline is as it was", async () => {
+test("a building's midpoint dragged across its far side, which would make its outline cross itself, writes no edit, the node says why, and the outline is as it was", async () => {
   const putBack = layOutCanvases();
   try {
     drawnMaps.make = projectingMap;
@@ -1749,12 +1769,11 @@ test("a building's midpoint dragged across its far side, which would make its ou
     clickMap(MIDDLE_136);
     fireEvent.click(await screen.findByTestId("interaction-reshape"));
     const map = lastMap();
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "reshape"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "reshape"));
     const outlines = () => linesOn(map).map((line) => line.map(km));
     const ring = inKm(closedRing([[1, 0], [2, 0], [2, 1], [1, 1]]));
     await waitFor(() => expect(outlines()).toContainEqual(ring));
-    const corners = overlay().getAttribute("data-corners");
+    const corners = editedMap().getAttribute("data-corners");
 
     // The midpoint of its east side, at (2, 0.5), dragged west across its far
     // side, x = 1, to (0.5, 0.5): the new corner's sides cross that side.
@@ -1766,10 +1785,10 @@ test("a building's midpoint dragged across its far side, which would make its ou
 
     pointerOnMap("pointerup", to, false);
     checkFor("the self-crossing reshape was written as an edit", () => expect(canvas.settings()?.edits ?? []).toEqual([]));
-    checkFor("the map's tip does not say why the reshape was refused", () =>
-      expect(screen.getByTestId("map-edit-tip")).toHaveTextContent(CROSSED_DRAG),
+    checkFor("the node does not say why the reshape was refused", () =>
+      expect(screen.getByTestId("interaction-refusal")).toHaveTextContent(CROSSED_DRAG),
     );
-    checkFor("the midpoint's new corner stayed", () => expect(overlay()).toHaveAttribute("data-corners", corners));
+    checkFor("the midpoint's new corner stayed", () => expect(editedMap()).toHaveAttribute("data-corners", corners));
     await waitFor(() => checkFor("the map does not draw the building's outline as it was", () => expect(outlines()).toContainEqual(ring)));
   } finally {
     putBack();
@@ -1788,7 +1807,7 @@ const BASE_CORNER = {
   ],
 };
 
-test("an alt-click on the top corner of a building whose other corners lie on one line, which would leave it no area, writes no edit, the map's tip says why, and the corner stays", async () => {
+test("an alt-click on the top corner of a building whose other corners lie on one line, which would leave it no area, writes no edit, the node says why, and the corner stays", async () => {
   const putBack = layOutCanvases();
   try {
     nodeInput.current = BASE_CORNER;
@@ -1798,24 +1817,23 @@ test("an alt-click on the top corner of a building whose other corners lie on on
     await openAction("edit");
     clickMap([1.5, 0.3]);
     fireEvent.click(await screen.findByTestId("interaction-reshape"));
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(JSON.parse(overlay().getAttribute("data-corners") ?? "[]")).toHaveLength(4));
-    const corners = overlay().getAttribute("data-corners");
+    await waitFor(() => expect(JSON.parse(editedMap().getAttribute("data-corners") ?? "[]")).toHaveLength(4));
+    const corners = editedMap().getAttribute("data-corners");
 
     const top = onScreen([1.5, 1]);
     pointerOnMap("pointerdown", top, true, false, true);
     pointerOnMap("pointerup", top, false, false, true);
     checkFor("the corner whose loss leaves no area was deleted in an edit", () => expect(canvas.settings()?.edits ?? []).toEqual([]));
-    checkFor("the map's tip does not say why the corner stayed", () =>
-      expect(screen.getByTestId("map-edit-tip")).toHaveTextContent("That would leave the outline with no area, so the corner stayed."),
+    checkFor("the node does not say why the corner stayed", () =>
+      expect(screen.getByTestId("interaction-refusal")).toHaveTextContent("That would leave the outline with no area, so the corner stayed."),
     );
-    checkFor("the corner was taken off the map", () => expect(overlay()).toHaveAttribute("data-corners", corners));
+    checkFor("the corner was taken off the map", () => expect(editedMap()).toHaveAttribute("data-corners", corners));
   } finally {
     putBack();
   }
 });
 
-test("Add a part drawn inside the part it joins, which would make two of its parts overlap, writes no edit, the map's tip says why, and the part can be drawn again", async () => {
+test("Add a part drawn inside the part it joins, which would make two of its parts overlap, writes no edit, the node says why, and the part can be drawn again", async () => {
   const putBack = layOutCanvases();
   try {
     nodeInput.current = OSM_PARTED;
@@ -1826,18 +1844,24 @@ test("Add a part drawn inside the part it joins, which would make two of its par
     // Building 136 picked by a click on its second part.
     clickMap(MIDDLE_PART_TWO);
     fireEvent.click(await screen.findByTestId("interaction-add-part"));
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "draw"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
 
     // A triangle inside that part, ended with Enter.
     for (const corner of [[1.7, 0.2], [1.9, 0.2], [1.8, 0.8]] as [number, number][]) clickMap(corner);
     fireEvent.keyDown(document.body, { key: "Enter" });
     checkFor("the overlapping part was written as an edit", () => expect(canvas.settings()?.edits ?? []).toEqual([]));
-    checkFor("the map's tip does not say why the part was refused", () =>
-      expect(screen.getByTestId("map-edit-tip")).toHaveTextContent("It overlaps another part, so the part was not added."),
+    checkFor("the node does not say why the part was refused", () =>
+      expect(screen.getByTestId("interaction-refusal")).toHaveTextContent("It overlaps another part, so the part was not added."),
     );
-    checkFor("the map stopped drawing the part", () => expect(overlay()).toHaveAttribute("data-edit-mode", "draw"));
+    checkFor("the map stopped drawing the part", () => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
     expect(screen.getByTestId("interaction-cancel-part")).toBeInTheDocument();
+
+    // Finish refuses it too, and keeps the focus: Delete there leaves the building it is drawn for.
+    fireEvent.click(finish());
+    checkFor("Finish wrote the overlapping part as an edit", () => expect(canvas.settings()?.edits ?? []).toEqual([]));
+    fireEvent.keyDown(finish(), { key: "Delete" });
+    checkFor("Delete removed the building a part is drawn for", () => expect(canvas.settings()?.edits ?? []).toEqual([]));
+    checkFor("the map stopped drawing the part after Delete", () => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
   } finally {
     putBack();
   }
@@ -1869,18 +1893,19 @@ test("a shape whose outline already crossed itself as its layer holds it still t
     // A click inside its west lobe picks it.
     clickMap([1.2, 0.5]);
     fireEvent.click(await screen.findByTestId("interaction-reshape"));
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(JSON.parse(overlay().getAttribute("data-corners") ?? "[]")).toHaveLength(4));
+    await waitFor(() => expect(JSON.parse(editedMap().getAttribute("data-corners") ?? "[]")).toHaveLength(4));
 
     // Its corner at (2, 1) dragged a little: the outline still crosses itself, as before.
-    const listed = JSON.parse(overlay().getAttribute("data-corners") ?? "[]");
+    const listed = JSON.parse(editedMap().getAttribute("data-corners") ?? "[]");
     const from: [number, number] = [Math.round(listed[1].x), Math.round(listed[1].y)];
     const to: [number, number] = [from[0] + 20, from[1] - 15];
     pointerOnMap("pointerdown", from, true);
     pointerOnMap("pointermove", to, true);
     pointerOnMap("pointerup", to, false);
     expect(canvas.settings()?.edits ?? []).toEqual([expect.objectContaining({ op: "geometry", ids: [136] })]);
-    expect(screen.getByTestId("map-edit-tip")).not.toHaveTextContent("That would");
+    // The node refuses nothing: Move points' hint is in its place.
+    expect(screen.queryByTestId("interaction-refusal")).toBeNull();
+    expect(screen.getByText(/^Drag its points on the map\./)).toBeInTheDocument();
   } finally {
     putBack();
   }
@@ -1905,14 +1930,14 @@ test("on a layer autk-db keeps in another order, a pick lights the building wher
   }
 });
 
-test("the overlay draws nothing over the map in any mode: picking, drawing, reshaping and moving", async () => {
+test("nothing lies over the map in any mode: picking, drawing, reshaping and moving", async () => {
   const putBack = layOutCanvases();
   try {
     drawnMaps.make = projectingMap;
     await mountCanvas().playMap();
     const inMode = async (mode: string) => {
-      await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", mode));
-      expect(drawnOverMap()).toEqual([]);
+      await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", mode));
+      expect(overTheMap()).toEqual([]);
     };
 
     // Remove: building 136 picked.
@@ -2134,6 +2159,9 @@ function clickAt(xy: [number, number], shift = false) {
   pointerOnMap("pointerup", xy, false, shift);
 }
 
+/** Click, among Remove's ways to pick: a click on the map picks one line. */
+const byClick = () => within(screen.getByRole("radiogroup", { name: "Pick by" })).getByRole("radio", { name: "Click" });
+
 test("on a network of lines, Remove's At a point shows the corner under the pointer and the lines that meet there, and a click picks them all for one removal", async () => {
   const putBack = layOutCanvases();
   try {
@@ -2143,9 +2171,8 @@ test("on a network of lines, Remove's At a point shows the corner under the poin
     await canvas.playMap();
     await openAction("remove");
     fireEvent.click(screen.getByTestId("interaction-remove-at-a-point"));
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "corner"));
-    expect(screen.getByTestId("map-edit-tip")).toHaveTextContent("Click a corner to pick every line that meets there. Shift-click adds another. Drag to pan.");
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "corner"));
+    expect(screen.getByText("Click a corner on the map to pick every line that meets there. Shift-click adds another.")).toBeInTheDocument();
     const map = lastMap();
 
     // The pointer 3 px east of the corner where lines 1, 2 and 3 meet: the
@@ -2155,7 +2182,7 @@ test("on a network of lines, Remove's At a point shows the corner under the poin
     await waitFor(() => expect(pointsOn(map).map(km)).toEqual([km(toMercator(MEETING))]));
     const meeting = [[WEST_END, MEETING], [MEETING, [2.5, 1]], [MEETING, NORTH_END]].map((line) => inKm(line));
     expect(linesOn(map).map((line) => line.map(km))).toEqual(meeting);
-    expect(drawnOverMap()).toEqual([]);
+    expect(overTheMap()).toEqual([]);
 
     // Away from every corner, nothing shows.
     pointerOnMap("pointermove", [cx + 40, cy - 40], false);
@@ -2174,7 +2201,7 @@ test("on a network of lines, Remove's At a point shows the corner under the poin
   }
 });
 
-test("on a network of lines, a shift-click At a point adds the lines of another corner, each once, and Done goes back to picking by a click with them still picked", async () => {
+test("on a network of lines, a shift-click At a point adds the lines of another corner, each once, and Click goes back to picking by a click with them still picked", async () => {
   const putBack = layOutCanvases();
   try {
     nodeInput.current = NETWORK;
@@ -2183,8 +2210,7 @@ test("on a network of lines, a shift-click At a point adds the lines of another 
     await canvas.playMap();
     await openAction("remove");
     fireEvent.click(screen.getByTestId("interaction-remove-at-a-point"));
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "corner"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "corner"));
     const remove = () => screen.getByTestId("interaction-remove-picked");
 
     // Line 3's north end, then with shift the corner where it meets 1 and 2,
@@ -2196,10 +2222,11 @@ test("on a network of lines, a shift-click At a point adds the lines of another 
     clickAt(onScreen([2.5, 2]), true);
     await waitFor(() => expect(remove()).toHaveTextContent("Remove 4 lines"));
 
-    // Done, beside the tip: a click picks one line again, and the four stay picked until it does.
-    fireEvent.click(screen.getByTestId("map-edit-done"));
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "select"));
-    expect(screen.queryByTestId("map-edit-done")).toBeNull();
+    // Click, in the node: a click picks one line again, and the four stay picked until it does.
+    expect(byClick()).not.toBeChecked();
+    fireEvent.click(byClick());
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "select"));
+    expect(byClick()).toBeChecked();
     expect(remove()).toHaveTextContent("Remove 4 lines");
     clickMap([1, 1]);
     await waitFor(() => expect(remove()).toHaveTextContent("Remove 1 line"));
@@ -2219,9 +2246,8 @@ test("on a network of lines, Remove's In a box draws the box a drag with Shift h
     await canvas.playMap();
     await openAction("remove");
     fireEvent.click(screen.getByTestId("interaction-remove-in-a-box"));
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "box"));
-    expect(screen.getByTestId("map-edit-tip")).toHaveTextContent("Hold Shift and drag a box. Every line with a corner in it is picked. Drag to pan.");
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "box"));
+    expect(screen.getByText("Hold Shift and drag a box on the map. Every line with a corner in it is picked.")).toBeInTheDocument();
     const remove = () => screen.getByTestId("interaction-remove-picked");
     const map = lastMap();
 
@@ -2242,7 +2268,7 @@ test("on a network of lines, Remove's In a box draws the box a drag with Shift h
     pointerOnMap("pointermove", to, true, true);
     const ring = [[270, 230], [290, 230], [290, 100], [270, 100], [270, 230]];
     await waitFor(() => expect(linesOn(map).map((line) => line.map(km))).toContainEqual(ring));
-    expect(drawnOverMap()).toEqual([]);
+    expect(overTheMap()).toEqual([]);
 
     // Let go: lines 2 and 4 are picked, line 4 whole though one of its
     // corners is outside the box, and the box leaves the map.
@@ -2273,8 +2299,7 @@ test("on a network of lines, the map lights the lines in a box while it is dragg
     await canvas.playMap();
     await openAction("remove");
     fireEvent.click(screen.getByTestId("interaction-remove-in-a-box"));
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "box"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "box"));
     const remove = () => screen.getByTestId("interaction-remove-picked");
     const map = lastMap();
     const [second, fourth] = [inKm([MEETING, [2.5, 1]]), inKm([[2.5, 2], [3, 2.5]])];
@@ -2300,9 +2325,9 @@ test("on a network of lines, the map lights the lines in a box while it is dragg
     await waitFor(() => expect(remove()).toHaveTextContent("Remove 2 lines"));
     await waitFor(() => expect(loadedLayers(map)).toEqual([]));
 
-    // Done: a click picks again, and the two stay picked.
-    fireEvent.click(screen.getByTestId("map-edit-done"));
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "select"));
+    // Click, in the node: a click picks again, and the two stay picked.
+    fireEvent.click(byClick());
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "select"));
     fireEvent.click(remove());
     expect(canvas.settings()?.edits).toEqual([{ op: "remove", ids: [2, 4] }]);
   } finally {
@@ -2318,12 +2343,14 @@ test("on a network of lines, a line drawn in Add ends on the corners within 10 p
     const canvas = mountCanvas({ settings: NETWORK_KEYED });
     await canvas.playMap();
     await openAction("add");
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "draw"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
+    // The node says how to draw one, that an end within 10 px of a corner
+    // joins it, on the switch, and how to give up.
+    const howToDraw = "Click on the map to add points along the line, then double-click or press Enter to finish.";
+    expect(screen.getByText(howToDraw)).toBeInTheDocument();
     expect(screen.getByTestId("interaction-snap")).toBeChecked();
-    expect(screen.getByTestId("map-edit-tip")).toHaveTextContent(
-      "Click the map to add points. An end within 10 px of a corner snaps to it. Double-click or press Enter to finish, or Esc to cancel.",
-    );
+    expect(screen.getByTestId("interaction-snap").closest("[data-tooltip]")).toHaveAttribute("data-tooltip", "An end within 10 px of a corner joins it");
+    expect(screen.getByText(/press Esc to give up\.$/)).toBeInTheDocument();
     const map = lastMap();
 
     // A click 3 px east of line 1's west end, then the pointer 3 px south of
@@ -2351,11 +2378,10 @@ test("on a network of lines, a line drawn in Add ends on the corners within 10 p
     // Snap off: the next line ends where it was clicked, 3 px off each corner.
     fireEvent.click(await screen.findByTestId("interaction-snap"));
     expect(screen.getByTestId("interaction-snap")).not.toBeChecked();
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-map-width", String(SIZE)));
-    // The tip says how to draw one, and no longer that an end snaps.
-    await waitFor(() =>
-      expect(screen.getByTestId("map-edit-tip")).toHaveTextContent(/^Click the map to add points\. Double-click or press Enter to finish, or Esc to cancel\.$/),
-    );
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-map-width", String(SIZE)));
+    // The node says how to draw one, and its switch no longer that an end snaps.
+    expect(screen.getByText(howToDraw)).toBeInTheDocument();
+    expect(screen.getByTestId("interaction-snap")).not.toBeChecked();
     clickAt([ax + 3, ay]);
     clickAt([bx, by + 3]);
     fireEvent.keyDown(document.body, { key: "Enter" });
@@ -2381,7 +2407,7 @@ test("on a network of lines, an end of a line drawn in Add snaps, or does not, a
     const canvas = mountCanvas({ settings: NETWORK_KEYED });
     await canvas.playMap();
     await openAction("add");
-    await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", "draw"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
     /** *map* zoomed to *ground*, once the tools draw a corner 6 px wide there. */
     const zoom = async (map: any, ground: Ground) => {
       map.zoomTo(ground);
@@ -2416,6 +2442,12 @@ test("on a network of lines, an end of a line drawn in Add snaps, or does not, a
     // pointer there snaps to it, and an end clicked 40 px east of it does not.
     const second = lastMap();
     second.zoomTo(CLOSE);
+    // The tools look at the camera once a frame. A person's zoom in and back
+    // out has frames between; with none here, the zoom out below would show
+    // them the camera they saw last, and their corners would keep this size.
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+    });
     pointerOnMap("pointermove", [157, 244], false);
     await waitFor(() => expect(pointsOn(second).map(km)).toEqual(inKm([WEST_END])));
     clickAt([197, 244]);
@@ -2447,9 +2479,10 @@ test("on a network of lines, Split shows the picked line, its ends and the point
     // Line 3 picked by a click halfway along it.
     clickMap([1.5, 1.5]);
     fireEvent.click(await screen.findByTestId("interaction-split"));
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "split"));
-    expect(screen.getByTestId("map-edit-tip")).toHaveTextContent("Click the line where it should split. Both parts keep its values.");
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "split"));
+    expect(
+      screen.getByText("Click the line on the map where it should split. Both parts keep its values; the part after the click gets the next segment_id."),
+    ).toBeInTheDocument();
     const map = lastMap();
 
     // The pointer 2 px east of line 3: the map draws the line, its two ends,
@@ -2459,7 +2492,7 @@ test("on a network of lines, Split shows the picked line, its ends and the point
     pointerOnMap("pointermove", [sx + 2, sy], false);
     await waitFor(() => expect(pointsOn(map).map(km).sort(byPlace)).toEqual([...inKm([MEETING, NORTH_END]), point].sort(byPlace)));
     expect(linesOn(map).map((line) => line.map(km))).toContainEqual(inKm([MEETING, NORTH_END]));
-    expect(drawnOverMap()).toEqual([]);
+    expect(overTheMap()).toEqual([]);
 
     // A click there: line 3 up to the point, and the rest as line 5, the
     // layer's next segment_id, with line 3's values, both labelled "Split 3".
@@ -2476,46 +2509,220 @@ test("on a network of lines, Split shows the picked line, its ends and the point
 
     // The second click of a double-click, 2 px below the first: line 3 ends
     // there now, so it splits nothing more, where it would cut off a line 2 px
-    // long, and the tip says why.
+    // long, and the node says why.
     clickAt([sx + 2, sy + 2]);
-    expect(screen.getByTestId("map-edit-tip")).toHaveTextContent("That is an end of the line, so it was not split.");
+    expect(screen.getByTestId("interaction-refusal")).toHaveTextContent("That is an end of the line, so it was not split.");
     expect(canvas.settings()?.edits).toHaveLength(2);
 
-    // Done: a click picks again.
-    fireEvent.click(screen.getByTestId("map-edit-done"));
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "select"));
+    // Pan: a click picks again.
+    fireEvent.click(screen.getByTestId("interaction-pan"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "select"));
   } finally {
     putBack();
   }
 });
 
-test("on a network of lines, Split's tip names the columns whose values the new line does not get, a list or an object, which an edit cannot hold", async () => {
+test("on a network of lines, Split's hint names the columns whose values the new line does not get, a list or an object, which an edit cannot hold", async () => {
   const putBack = layOutCanvases();
   try {
-    // Line 3 alone holds tags, a list, and source, an object.
+    // Line 3 alone holds tags, a list, and source, an object; line 4 holds five such columns.
     const [one, two, three, four] = NETWORK.features;
     const tagged = { ...three, properties: { ...three.properties, tags: ["school route"], source: { year: 2024 }, width_m: 1.5 } };
-    nodeInput.current = { ...NETWORK, features: [one, two, tagged, four] };
+    const lists = { tags: ["school route"], source: { year: 2024 }, photos: ["a.jpg"], surveys: [{ year: 2024 }], notes: { width: "narrow" } };
+    nodeInput.current = { ...NETWORK, features: [one, two, tagged, { ...four, properties: { ...four.properties, ...lists } }] };
     drawnMaps.make = projectingMap;
     const canvas = mountCanvas({ settings: NETWORK_KEYED });
     await canvas.playMap();
     await openAction("edit");
-    const tip = () => screen.getByTestId("map-edit-tip");
+    /** Split's hint, whole: the same words, with *left* after the next id. */
+    const hintSays = (left: string) =>
+      waitFor(() =>
+        expect(
+          screen.getByText(`Click the line on the map where it should split. Both parts keep its values; the part after the click gets the next segment_id${left}.`),
+        ).toBeInTheDocument(),
+      );
     // Line 2, which holds neither.
     clickMap([2, 1]);
     fireEvent.click(await screen.findByTestId("interaction-split"));
-    await waitFor(() => expect(tip()).toHaveTextContent("Click the line where it should split. Both parts keep its values."));
-    // A click on line 3 picks it instead, still in Split.
+    await hintSays("");
+    // A click on line 4 picks it instead, still in Split: three of its columns are named, and the others counted.
+    clickMap([2.75, 2.25]);
+    await hintSays(", but no tags, source, photos or 2 more columns: a list or an object is not copied");
+    // Then line 3.
     clickMap([1.5, 1.6]);
-    await waitFor(() =>
-      expect(tip()).toHaveTextContent(
-        "Click the line where it should split. Both parts keep its values, but the new line gets no tags or source: a list or an object is not copied.",
-      ),
-    );
+    await hintSays(", but no tags or source: a list or an object is not copied");
     clickMap([1.5, 1.6]);
     const edits = (canvas.settings()?.edits ?? []) as any[];
     expect(edits[1]).toMatchObject({ op: "add", id: 5, label: "Split 3" });
     expect(edits[1].values).toEqual({ f_type: "sidewalk", width_m: 1.5 });
+  } finally {
+    putBack();
+  }
+});
+
+/** The node's row for the shape being drawn on the map: what it counts, or null while nothing is drawn, and its Finish. */
+const pointsDrawn = () => screen.queryByTestId("interaction-drawn")?.textContent ?? null;
+const drawnRow = () => screen.getByTestId("interaction-drawn").parentElement as HTMLElement;
+const finish = () => screen.getByTestId("interaction-finish") as HTMLButtonElement;
+
+/** What the node says of a gesture refused, or null. */
+const refusal = () => screen.queryByTestId("interaction-refusal")?.textContent ?? null;
+
+/**
+ * A layer of lines and one of areas, with shapes to draw on it that touch
+ * none of its features, each of the fewest points it takes: one to add, a
+ * second part of it, and a part of the feature a click at *pick* picks.
+ */
+const TO_DRAW: [string, { layer: unknown; settings: EditFeaturesSettings; added: [number, number][]; second: [number, number][]; pick: [number, number]; joins: [number, number][]; several: string }][] = [
+  ["line", {
+    layer: NETWORK, settings: NETWORK_KEYED,
+    added: [[0.5, 2.5], [1, 3]], second: [[2, 3], [2.5, 3.2]],
+    pick: [2, 1], joins: [[3, 0.5], [3.3, 0.8]], several: "MultiLineString",
+  }],
+  ["area", {
+    layer: BUILDINGS, settings: KEYED,
+    added: [[0.5, 1.5], [1.5, 1.5], [1.5, 2.5]], second: [[2, 1.5], [3, 1.5], [3, 2.5]],
+    pick: MIDDLE_136, joins: [[0.5, 1.5], [1.5, 1.5], [1.5, 2.5]], several: "MultiPolygon",
+  }],
+];
+
+test.each(TO_DRAW)("while a new %s is drawn, the node counts its points from the first on, beside Finish, which ends it once it has enough: in Add, for one more part of it, and for a part of a picked one", async (one, { layer, settings, added, second, pick, joins, several }) => {
+  const putBack = layOutCanvases();
+  try {
+    nodeInput.current = layer;
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings });
+    await canvas.playMap();
+    /** Click each of *points*: the row counts them, and Finish is off before the last. */
+    const draw = async (points: [number, number][]) => {
+      await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
+      expect(pointsDrawn()).toBeNull();
+      const lent = mapSession(MAP);
+      points.forEach((point, k) => {
+        clickMap(point);
+        expect(pointsDrawn()).toBe(k === 0 ? `New ${one} · 1 point` : `New ${one} · ${k + 1} points`);
+        expect(finish().disabled).toBe(k + 1 < points.length);
+      });
+      // The node lends the map nothing anew at a point: its layer is not read again.
+      expect(mapSession(MAP)).toBe(lent);
+      expect(overTheMap()).toEqual([]);
+    };
+
+    // Add: before the hint, and on a layer of lines after Snap ends to corners.
+    await openAction("add");
+    await draw(added);
+    expect(drawnRow().nextElementSibling).toHaveTextContent(/^Its properties are asked for next\./);
+    expect(drawnRow().previousElementSibling?.contains(screen.queryByTestId("interaction-snap"))).toBe(one === "line");
+    fireEvent.click(finish());
+    expect(await screen.findByTestId("interaction-property-form")).toBeInTheDocument();
+    expect(pointsDrawn()).toBeNull();
+
+    // One more part: before Cancel this part.
+    fireEvent.click(screen.getByTestId("interaction-add-part"));
+    await draw(second);
+    expect(drawnRow().nextElementSibling).toContainElement(screen.getByTestId("interaction-cancel-part"));
+    fireEvent.click(finish());
+    expect(await screen.findByTestId("interaction-part-count")).toHaveTextContent("2 parts");
+    expect(pointsDrawn()).toBeNull();
+
+    // Edit's + Add a part: between its button and the hint.
+    fireEvent.click(screen.getByTestId("interaction-back"));
+    fireEvent.click(screen.getByTestId("interaction-action-edit"));
+    clickMap(pick);
+    fireEvent.click(await screen.findByTestId("interaction-add-part"));
+    await draw(joins);
+    expect(drawnRow().previousElementSibling).toContainElement(screen.getByTestId("interaction-cancel-part"));
+    expect(drawnRow().nextElementSibling).toHaveTextContent(/^Draw the new part on the map/);
+    fireEvent.click(finish());
+    expect(canvas.settings()?.edits).toEqual([expect.objectContaining({ op: "geometry", geometry: expect.objectContaining({ type: several }) })]);
+    expect(pointsDrawn()).toBeNull();
+  } finally {
+    putBack();
+  }
+});
+
+/** Four corners of an area whose first and third sides cross, in degrees. */
+const CROSSED: [number, number][] = [[0.5, 1.5], [1.5, 2.5], [1.5, 1.5], [0.5, 2.5]];
+
+test.each([
+  ["the next press on the map", () => pointerOnMap("pointerdown", onScreen([2.5, 2.5]), true), "New area · 4 points"],
+  ["Backspace, which takes back a point", () => fireEvent.keyDown(document.body, { key: "Backspace" }), "New area · 3 points"],
+  ["Esc, which gives the area up", () => fireEvent.keyDown(document.body, { key: "Escape" }), null],
+] as [string, () => void, string | null][])("the node says why a shape drawn was refused in place of its hint, until %s", async (_ending, end, points) => {
+  const putBack = layOutCanvases();
+  try {
+    drawnMaps.make = projectingMap;
+    await mountCanvas().playMap();
+    await openAction("add");
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
+    const hint = () => screen.queryByText("Its properties are asked for next. Drag to move the map, or press Esc to give up.");
+    for (const corner of CROSSED) clickMap(corner);
+    expect(hint()).toBeInTheDocument();
+
+    fireEvent.click(finish());
+    expect(refusal()).toBe(CROSSED_AREA);
+    expect(hint()).toBeNull();
+    expect(pointsDrawn()).toBe("New area · 4 points");
+    expect(overTheMap()).toEqual([]);
+
+    end();
+    expect(refusal()).toBeNull();
+    expect(hint()).toBeInTheDocument();
+    expect(pointsDrawn()).toBe(points);
+  } finally {
+    putBack();
+  }
+});
+
+test("the node says why a reshape was refused in place of Move points' hint, until another way of changing the shape is picked", async () => {
+  const putBack = layOutCanvases();
+  try {
+    drawnMaps.make = projectingMap;
+    await mountCanvas().playMap();
+    await openAction("edit");
+    clickMap(MIDDLE_136);
+    fireEvent.click(await screen.findByTestId("interaction-reshape"));
+    await waitFor(() => expect(JSON.parse(editedMap().getAttribute("data-corners") ?? "[]")).toHaveLength(4));
+    const hint = () => screen.queryByText(/^Drag its points on the map\./);
+    expect(hint()).toBeInTheDocument();
+
+    // Its corner at (2, 1) dragged across its far side.
+    pointerOnMap("pointerdown", onScreen([2, 1]), true);
+    pointerOnMap("pointermove", onScreen([0.5, 0.5]), true);
+    pointerOnMap("pointerup", onScreen([0.5, 0.5]), false);
+    expect(refusal()).toBe(CROSSED_DRAG);
+    expect(hint()).toBeNull();
+    expect(overTheMap()).toEqual([]);
+
+    fireEvent.click(screen.getByTestId("interaction-move"));
+    expect(refusal()).toBeNull();
+    expect(screen.getByText("Hold shift and drag the area on the map to move it. A drag without shift pans the map.")).toBeInTheDocument();
+  } finally {
+    putBack();
+  }
+});
+
+test("why one more part of a shape being added was refused shows under its form's lead, and the part keeps its points", async () => {
+  const putBack = layOutCanvases();
+  try {
+    drawnMaps.make = projectingMap;
+    await mountCanvas().playMap();
+    await openAction("add");
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
+    for (const corner of [[0.5, 1.5], [2.5, 1.5], [2.5, 3.2]] as [number, number][]) clickMap(corner);
+    fireEvent.click(finish());
+    fireEvent.click(await screen.findByTestId("interaction-add-part"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
+
+    // A triangle inside the first.
+    for (const corner of [[1.8, 1.7], [2.3, 1.7], [2.3, 2.2]] as [number, number][]) clickMap(corner);
+    fireEvent.click(finish());
+    expect(refusal()).toBe("It overlaps another part, so the part was not added.");
+    expect(screen.getByTestId("interaction-refusal").previousElementSibling).toHaveTextContent(/^Click on the map to add points along the next area/);
+    expect(pointsDrawn()).toBe("New area · 3 points");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(refusal()).toBeNull();
+    expect(pointsDrawn()).toBeNull();
   } finally {
     putBack();
   }
@@ -2535,8 +2742,7 @@ async function movePointsOf(geometry: { type: string; coordinates: unknown }, at
   await openAction("edit");
   clickMap(at);
   fireEvent.click(await screen.findByTestId("interaction-reshape"));
-  const overlay = () => screen.getByTestId("map-edit-overlay");
-  await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "reshape"));
+  await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "reshape"));
   let runs = grammarRuns.length;
   return {
     drag: (from: [number, number], to: [number, number]) => {
@@ -2548,7 +2754,7 @@ async function movePointsOf(geometry: { type: string; coordinates: unknown }, at
       runs += 1;
       await waitFor(() => expect(grammarRuns).toHaveLength(runs));
       await waitFor(() => expect(pointsOn(lastMap())).not.toEqual([]));
-      expect(JSON.parse(overlay().getAttribute("data-corners") ?? "[]")).toHaveLength(corners);
+      expect(JSON.parse(editedMap().getAttribute("data-corners") ?? "[]")).toHaveLength(corners);
       return (canvas.settings()?.edits?.at(-1) as any).geometry;
     },
   };
@@ -2649,7 +2855,7 @@ test("a point added to a layer in UTM is an edit in UTM coordinates, at the plac
     const canvas = mountCanvas({ settings: { layer: "input_0", key: "stop_id" } });
     await canvas.playMap();
     await openAction("add");
-    await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", "draw"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
 
     // 200 km east and 150 km north of the map's corner, which pyproj has at these UTM coordinates.
     clickAt([200, 250]);
@@ -2675,7 +2881,7 @@ test("on a network in UTM, At a point picks the lines that meet at the corner un
     await canvas.playMap();
     await openAction("remove");
     fireEvent.click(screen.getByTestId("interaction-remove-at-a-point"));
-    await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", "corner"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "corner"));
 
     // 3 px east of the corner, which the map then draws where it is, with the lines that meet there.
     pointerOnMap("pointermove", [170, 289], false);
@@ -2705,7 +2911,7 @@ test("on a network in UTM, Split writes the line's corners as the layer holds th
     // another, 2 px east of the point the map shows on it.
     clickAt([167, 230]);
     fireEvent.click(await screen.findByTestId("interaction-split"));
-    await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", "split"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "split"));
     pointerOnMap("pointermove", [169, 230], false);
     await waitFor(() => expect(pointsOn(lastMap()).map(km)).toContainEqual([167, 170]));
     clickAt([169, 230]);
@@ -2753,7 +2959,7 @@ test("Move points on an area in UTM writes the corner dragged where it was let g
   }
 });
 
-test("a click where the layer's system has no coordinates adds nothing, and the map's tip says why", async () => {
+test("a click where the layer's system has no coordinates adds nothing, and the node says why", async () => {
   const putBack = layOutCanvases();
   try {
     nodeInput.current = UTM_NETWORK;
@@ -2761,14 +2967,14 @@ test("a click where the layer's system has no coordinates adds nothing, and the 
     const canvas = mountCanvas({ settings: NETWORK_KEYED });
     await canvas.playMap();
     await openAction("add");
-    await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", "draw"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
 
     // The map moved to the equator at 93 E, a quarter of the world from the zone's meridian.
     const map = lastMap();
     const [x, y] = toMercator([93, 0]);
     map.zoomTo({ span: WIDE.span, left: x - WIDE.span / 2, bottom: y - WIDE.span / 2 });
     clickAt([SIZE / 2, SIZE / 2]);
-    expect(screen.getByTestId("map-edit-tip")).toHaveTextContent("The layer's coordinate system does not reach that place, so nothing was added.");
+    expect(screen.getByTestId("interaction-refusal")).toHaveTextContent("The layer's coordinate system does not reach that place, so nothing was added.");
     expect(loadedLayers(map)).toEqual([]);
     expect(canvas.settings()?.edits ?? []).toEqual([]);
   } finally {
@@ -2834,15 +3040,14 @@ test("on a network in State Plane feet the tools wait until the server says how 
 
     // Until the answer comes the map has no tools, as while it draws, and
     // nothing says that anything is wrong.
-    expect(screen.queryByTestId("map-edit-overlay")).toBeNull();
+    expect(document.querySelector("[data-edit-mode]")).toBeNull();
     clickAt([200, 200]);
     expect(remove()).toBeDisabled();
     expect(screen.queryByTestId("interaction-tools-problem")).toBeNull();
 
     // It comes: a click 3 px off the corner picks the three lines.
     await act(async () => answer());
-    const overlay = () => screen.getByTestId("map-edit-overlay");
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "corner"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "corner"));
     clickAt([203, 200]);
     await waitFor(() => expect(remove()).toHaveTextContent("Remove 3 lines"));
 
@@ -2850,7 +3055,7 @@ test("on a network in State Plane feet the tools wait until the server says how 
     // east and 600 m north of it on the map, which pyproj has at these feet.
     fireEvent.click(screen.getByTestId("interaction-back"));
     fireEvent.click(screen.getByTestId("interaction-action-add"));
-    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "draw"));
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
     clickAt([203, 200]);
     clickAt([260, 140]);
     fireEvent.keyDown(document.body, { key: "Enter" });
@@ -2888,7 +3093,7 @@ test("a layer in a system the server cannot place either gets no tools on the ma
     // In Remove, where a click would pick, and nowhere on the map.
     fireEvent.click(screen.getByTestId("interaction-action-remove"));
     expect(screen.getByTestId("interaction-tools-problem")).toHaveTextContent(why);
-    expect(screen.queryByTestId("map-edit-overlay")).toBeNull();
+    expect(document.querySelector("[data-edit-mode]")).toBeNull();
     clickAt([200, 200]);
     expect(screen.getByTestId("interaction-remove-picked")).toBeDisabled();
 
@@ -2898,6 +3103,108 @@ test("a layer in a system the server cannot place either gets no tools on the ma
     fireEvent.change(screen.getByTestId("interaction-rule-value-0"), { target: { value: "sidewalk" } });
     fireEvent.click(screen.getByTestId("interaction-remove-picked"));
     expect(canvas.settings()?.edits).toEqual([{ op: "remove", where: 'f_type == "sidewalk"' }]);
+  } finally {
+    server.leave();
+    putBack();
+  }
+});
+
+/** The map's document with its workspace set to *system*, which the map then draws every layer in. */
+const documentIn = (system: string) =>
+  JSON.stringify({ workspaces: [{ coordinateFormat: system, precisionGrid: 0.01 }], ...JSON.parse(MAP_SPEC) });
+
+/**
+ * Networks of three sidewalks on a map whose document sets another system than
+ * EPSG:3395, *map*, which draws the corner they meet at, *meeting*, at *at* in
+ * its own numbers. The layer is in the system *code*: *ends* are the lines'
+ * other ends, 3000 of the map's units west, east and north of that corner, and
+ * *clicked* the place 600 east and 600 north of it. The degrees are pyproj's.
+ */
+const ON_ITS_OWN: Record<string, { map: string; at: [number, number]; code: number; meeting: [number, number]; ends: [number, number][]; clicked: [number, number] }> = {
+  "a layer in the map's own system": {
+    map: "EPSG:3857", at: [-9754000, 5143500], code: 3857,
+    meeting: [-9754000, 5143500], ends: [[-9757000, 5143500], [-9751000, 5143500], [-9754000, 5146500]], clicked: [-9753400, 5144100],
+  },
+  "a layer in degrees": {
+    map: "EPSG:3857", at: [-9754000, 5143500], code: 4326,
+    meeting: [-87.62167281301812, 41.88320404003357],
+    ends: [[-87.6486222715417, 41.88320404003357], [-87.59472335449453, 41.88320404003357], [-87.62167281301812, 41.90326495794641]],
+    clicked: [-87.6162829213134, 41.8872167276681],
+  },
+  // Long Island in feet.
+  "a layer in the map's own system, one the page does not know": {
+    map: "EPSG:2263", at: [987000, 212000], code: 2263,
+    meeting: [987000, 212000], ends: [[984000, 212000], [990000, 212000], [987000, 215000]], clicked: [987600, 212600],
+  },
+};
+
+test.each(Object.keys(ON_ITS_OWN))("on a map whose document sets its system, the tools find a corner of %s where the map draws it and write a line where it is clicked, with nothing asked of the server", async (name) => {
+  const { map, at, code, meeting, ends: [west, east, north], clicked } = ON_ITS_OWN[name];
+  const putBack = layOutCanvases();
+  const server = standInForTheServer(async () => ({ status: 404, body: { error: "no such system" } }));
+  try {
+    nodeInput.current = inSystem(code, [sidewalk(1, [west, meeting]), sidewalk(2, [meeting, east]), sidewalk(3, [meeting, north])]);
+    // The corner in the middle of the map, 10 of its units to a pixel.
+    drawnMaps.make = () => {
+      const drawn = projectingMap();
+      drawn.zoomTo({ span: SIZE * 10, left: at[0] - SIZE * 5, bottom: at[1] - SIZE * 5 });
+      return drawn;
+    };
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await act(async () => {
+      await canvas.playMapWith(documentIn(map));
+    });
+    await openAction("remove");
+    fireEvent.click(screen.getByTestId("interaction-remove-at-a-point"));
+    await waitFor(() => expect(mapSession(MAP)?.active?.mode).toBe("corner"));
+
+    // 3 px east of the corner, which the map then draws where its layer has it: a click picks the three lines.
+    pointerOnMap("pointermove", [203, 200], false);
+    await waitFor(() => expect(pointsOn(lastMap())).toEqual([at.map((v) => expect.closeTo(v, 3))]));
+    clickAt([203, 200]);
+    await waitFor(() => expect(screen.getByTestId("interaction-remove-picked")).toHaveTextContent("Remove 3 lines"));
+
+    // A line from the corner, which its end snaps to, to a place 60 px east and 60 px north of it.
+    fireEvent.click(screen.getByTestId("interaction-back"));
+    fireEvent.click(screen.getByTestId("interaction-action-add"));
+    await waitFor(() => expect(mapSession(MAP)?.active?.mode).toBe("draw"));
+    clickAt([203, 200]);
+    clickAt([260, 140]);
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    fireEvent.click(within(await screen.findByTestId("interaction-field-f_type")).getByLabelText("sidewalk"));
+    fireEvent.click(screen.getByTestId("interaction-form-submit"));
+    expect(canvas.settings()?.edits).toEqual([
+      expect.objectContaining({
+        op: "add", id: 4, crs: `EPSG:${code}`,
+        geometry: { type: "LineString", coordinates: [meeting, clicked.map((v) => expect.closeTo(v, 6))] },
+      }),
+    ]);
+    expect(server.asked).toEqual([]);
+  } finally {
+    server.leave();
+    putBack();
+  }
+});
+
+test("on a map in a system the server cannot place, a layer in another gets no tools, and the workbench names the map's system and says what to do", async () => {
+  const putBack = layOutCanvases();
+  const server = standInForTheServer(async () => ({ status: 404, body: { error: "no such system" } }));
+  try {
+    nodeInput.current = NETWORK;
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await act(async () => {
+      await canvas.playMapWith(documentIn("EPSG:9998"));
+    });
+    fireEvent.click(await screen.findByTestId("interaction-layer-input_0"));
+    expect(await screen.findByTestId("interaction-tools-problem")).toHaveTextContent(
+      "The map's tools cannot work on this layer: Curio cannot place the map's coordinate system, EPSG:9998. Set coordinateFormat to EPSG:3395 in the map's document.",
+    );
+    expect(screen.getByTestId("interaction-action-add")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("interaction-action-remove"));
+    expect(mapSession(MAP)?.active ?? null).toBeNull();
+    // The layer's own system is known: only the map's is asked for.
+    expect(server.asked).toEqual(["EPSG:9998"]);
   } finally {
     server.leave();
     putBack();

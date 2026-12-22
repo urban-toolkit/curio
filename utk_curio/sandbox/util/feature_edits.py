@@ -28,7 +28,8 @@ that write, a ``column`` and a ``value``:
   the node's ``crs``), its ``values`` and its ``id``, written into the ``key``
   column; it names no features. In a table, its row is labelled as the others
   are (``_with_added_labels``): a value named after a level of the labels,
-  which the node shows as a column, is the row's label there;
+  which the node shows as a column, is the row's label there, unless it is a
+  whole number another row has;
 - ``geometry`` gives the features it names a new ``geometry``, a shape redrawn
   on the map, in its own ``crs`` as an add's is;
 - ``add_column`` adds ``column`` to every feature with ``value`` as its value,
@@ -38,7 +39,7 @@ In a table, what an ``add``, a ``set`` or an ``add_column`` writes into a
 column of dates, times, periods or durations is read as that column holds it,
 from what the node shows of one: its text, a duration's count of the column's
 unit, and ``"NaT"`` for a missing one. A text that reads as none is written as
-it is.
+it is, and a fraction of a duration's unit is cut, which a line says.
 
 An ``add`` or a ``geometry`` that would give a feature an area autk-db refuses,
 and with it the whole layer, is skipped and reported, and the run goes on: a
@@ -654,6 +655,26 @@ def _frame_problem(value, frame):
 _NAMES_A_YEAR = re.compile(r"^\d{4}|(?<![\d.:+])[12]\d{3}")
 
 
+def _names_a_year(text):
+    """Whether *text* names a year, one of two digits (``5/3/24``) included:
+    read on days of two years, it gives one year."""
+    import datetime
+
+    from dateutil import parser
+
+    if _NAMES_A_YEAR.search(text):
+        return True
+    try:
+        read = [parser.parse(text, default=datetime.datetime(year, 1, 1)).year for year in (2000, 2004)]
+    except (ValueError, ArithmeticError):
+        return False  # no date, or a number too long for dateutil
+    return read[0] == read[1]
+
+
+#: The units a column counts its durations in, by numpy's names.
+_DURATION_UNITS = {"s": "seconds", "ms": "milliseconds", "us": "microseconds", "ns": "nanoseconds"}
+
+
 def _time_type(column):
     """The dtype of *column* when it holds dates, times, periods or durations:
     ``object`` for a column of dates, as a stored one reads back. None for any
@@ -682,22 +703,25 @@ def _time_cell(value, dtype, label):
     """*value*, as an edit gives it, as a column of the type *dtype* holds it
     (``_time_type``), in a one-cell column at *label*: a date, a time or a
     period read from its text, in the column's time zone and unit, and a
-    duration from its count of the column's unit. None for a value that is
-    none of these."""
+    duration from its count of the column's unit, a fraction of it cut with a
+    line that says so. None for a value that is none of these."""
     import datetime
 
     import numpy as np
     import pandas as pd
 
-    if value is None or value == "" or value == "NaT":
+    if value is None or value == "" or (isinstance(value, str) and value.lower() in ("nat", "nan")):
         return pd.Series([None], index=[label], dtype=dtype)
     is_text = isinstance(value, str)
     try:
         if dtype.kind == "m":
             if is_text or isinstance(value, bool):
                 return None
-            cell = np.timedelta64(int(value), np.datetime_data(getattr(dtype, "numpy_dtype", dtype))[0])
-        elif not is_text or not _NAMES_A_YEAR.search(value):
+            unit = np.datetime_data(getattr(dtype, "numpy_dtype", dtype))[0]
+            cell = np.timedelta64(int(value), unit)
+            if value % 1:
+                print(f"{_NAME}: {value} is written as {int(value)} in a column of durations, which counts whole {_DURATION_UNITS[unit]}.")
+        elif not is_text or not _names_a_year(value):
             return None
         elif isinstance(dtype, pd.PeriodDtype):
             cell = pd.Period(value, freq=dtype.freq)
@@ -710,7 +734,11 @@ def _time_cell(value, dtype, label):
                 cell = cell.tz_localize(None)
             elif cell.tzinfo is None:
                 # Of a wall time the clocks go back over, the first; for one they skip, the first after it.
-                cell = cell.tz_localize(zone, ambiguous=True, nonexistent="shift_forward")
+                # Placed by a column: from 2100 on, a summer time pandas places alone joins one an hour off.
+                placed = pd.Series([cell], index=[label]).dt.tz_localize(zone, ambiguous=True, nonexistent="shift_forward")
+                if cell.year < 1678 and placed.dt.tz_localize(None).iloc[0] != cell:
+                    return None  # pandas before 3.1 moves a time this old in most zones
+                return placed.astype(dtype)
         return pd.Series([cell], index=[label]).astype(dtype)
     except (TypeError, ValueError, OverflowError):
         return None
@@ -927,7 +955,8 @@ def _with_added_labels(index, rows, layer_label, say):
     numbers, and its id as text in one labelled by texts, with a number after
     it when a row has that label. Any other label would say what no one said,
     so the row has none: among dates, or in each of several levels. A value
-    that is no label of the level's kind is left out, and a line says so."""
+    that is no label of the level's kind is left out, and a whole number
+    another row has gives way to the next; a line says either."""
     import pandas as pd
 
     if not rows:
@@ -947,7 +976,7 @@ def _with_added_labels(index, rows, layer_label, say):
         # What a label made for a row is not: a text the table has, or a number up to its largest.
         taken = None
         if index.nlevels == 1 and numbered:
-            taken = {held.max() if len(held) else len(level) - 1}
+            taken = {held.max()} if len(held) else set()
         elif index.nlevels == 1 and kind == "string":
             taken = set(held)
         cells = []
@@ -964,12 +993,19 @@ def _with_added_labels(index, rows, layer_label, say):
                         f"the add of {feature_id} leaves it out."
                     )
             if taken is not None:
-                if cell is None:
-                    label, count = math.floor(max(taken)) + 1 if numbered else str(feature_id), 1
+                # The rest of a line Split cuts brings the line's number, which the first part keeps.
+                repeated = numbered and cell is not None and (value in level or value in taken)
+                if cell is None or repeated:
+                    label, count = math.floor(max(taken, default=len(level) - 1)) + 1 if numbered else str(feature_id), 1
                     while label in taken:
                         count += 1
                         label = f"{feature_id}-{count}"
                     cell = pd.Series([label])
+                if repeated:
+                    print(
+                        f"{_NAME}: {layer_label} labels its rows by {name}, and a row has {value} already; "
+                        f"the add of {feature_id} takes {label}."
+                    )
                 taken.update(cell)
             cells.append(cell)
         labelled = [pd.Index(cell) for cell in cells if cell is not None]

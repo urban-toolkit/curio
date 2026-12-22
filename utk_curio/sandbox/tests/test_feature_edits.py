@@ -25,6 +25,7 @@ from tempfile import TemporaryDirectory
 import geopandas as gpd
 import pandas as pd
 import pytest
+from packaging.version import Version
 from shapely.geometry import LineString, Point, box, mapping, shape
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -886,10 +887,11 @@ class TestAnAddedRowKeepsTheTablesDates:
         assert table["inspected"].dtype == frame["inspected"].dtype
         assert table["inspected"].tolist() == [*frame["inspected"], pd.Timestamp(TIMES[0])]
 
-    @pytest.mark.parametrize("text", ["not yet", "10:30", "today", "now"])
+    @pytest.mark.parametrize("text", ["not yet", "10:30", "today", "now", "May 3", "10:" + "1" * 30])
     def test_a_text_that_names_no_day_joins_as_it_was_written(self, text):
         """pandas reads ``10:30``, ``today`` and ``now`` by the day of the run,
-        so each run would hand on another date."""
+        so each run would hand on another date, and ``May 3`` in the year 1.
+        The last is a number too long to read as a time."""
         frame = self._inspected(pd.to_datetime(TIMES))
         table = self._added(frame, {"inspected": text})
         assert table["inspected"].tolist() == [*frame["inspected"], text]
@@ -943,13 +945,114 @@ class TestAValueWrittenIntoDatesKeepsTheTablesDates:
         assert type(written) is type(held)
         assert pd.isna(missing)
 
-    @pytest.mark.parametrize("text", ["10:30", "today", "now"])
+    @pytest.mark.parametrize("text", ["10:30", "today", "now", "May 3"])
     def test_a_text_that_names_no_day_is_set_as_it_was_written(self, text):
-        """pandas reads each by the day of the run, so each run would hand on
-        another date."""
+        """pandas reads the first three by the day of the run, so each run would
+        hand on another date, and ``May 3`` in the year 1."""
         frame, table = self._written(pd.to_datetime([TIMES[0], None, TIMES[1]]), {"op": "set", "ids": [3], "value": text})
         assert table["inspected"].tolist()[2] == text
         assert table["inspected"].tolist()[0] == frame["inspected"].iloc[0]
+
+
+def _dates(kind, *texts):
+    """*texts*, None for a missing one, as a column of times, of times in the
+    zone *kind* names or of months."""
+    times = pd.to_datetime(list(texts))
+    if kind == "months":
+        return times.to_period("M")
+    return times if kind == "times" else times.tz_localize(kind)
+
+
+KINDS_OF_DATES = [pytest.param("times"), pytest.param("America/New_York", id="times in a zone"), pytest.param("months")]
+
+
+@pytest.mark.parametrize("op", ["set", "add_column", "add"])
+class TestEveryEditReadsATimeAlike:
+    """``set``, ``add_column`` and ``add`` read what they write into a column of
+    dates or durations the same way: a date is one however a person writes it,
+    and the column keeps its type."""
+
+    def _written(self, op, column, value):
+        """The column before and after the edit, and the place it wrote at."""
+        frame = gpd.GeoDataFrame(
+            {"segment_id": [1, 2, 3], "inspected": column}, geometry=[Point(0, 0), Point(1, 1), Point(2, 2)], crs=4326,
+        )
+        edit, place = {
+            "set": ({"ids": [3], "column": "inspected", "value": value}, 2),
+            "add_column": ({"column": "inspected", "value": value}, 1),
+            "add": ({"id": 4, "geometry": {"type": "Point", "coordinates": [3, 3]}, "values": {"inspected": value}}, 3),
+        }[op]
+        table = _edit(frame, [{"op": op, **edit}], key="segment_id")
+        return frame["inspected"], table["inspected"], place
+
+    @pytest.mark.parametrize("kind", KINDS_OF_DATES)
+    @pytest.mark.parametrize("text, held", [
+        pytest.param("5/3/24", "2024-05-03", id="a day"),
+        pytest.param("05/03/24", "2024-05-03", id="a day with its zeros"),
+        pytest.param("3 May 24", "2024-05-03", id="a month by its name"),
+        pytest.param("5/3/24 10:30", "2024-05-03T10:30:00", id="a day and a time"),
+    ])
+    def test_a_year_of_two_digits_is_a_year(self, op, text, held, kind):
+        before, after, place = self._written(op, _dates(kind, TIMES[0], None, TIMES[1]), text)
+        assert after.dtype == before.dtype
+        assert after.iloc[place] == _dates(kind, held)[0]
+
+    @pytest.mark.parametrize("kind", KINDS_OF_DATES)
+    def test_nan_is_a_missing_value(self, op, kind):
+        before, after, place = self._written(op, _dates(kind, TIMES[0], None, TIMES[1]), "nan")
+        assert after.dtype == before.dtype
+        assert pd.isna(after.iloc[place])
+
+    @pytest.mark.parametrize("zone, day", [
+        pytest.param("UTC", "1601-01-01", id="1601 in UTC"),
+        pytest.param("America/New_York", "2100-07-15", id="2100 in New York"),
+    ])
+    def test_a_day_long_past_or_far_ahead_is_the_day_written(self, op, zone, day):
+        before, after, place = self._written(op, _dates(zone, TIMES[0], None, TIMES[1]), day)
+        assert after.dtype == before.dtype
+        # As a clock there shows it: from 2100 on, a summer time pandas places alone joins a column an hour off.
+        assert after.dt.tz_localize(None).iloc[place] == pd.Timestamp(day)
+
+    def test_a_day_pandas_would_move_is_written_as_it_is(self, op, monkeypatch):
+        """pandas 3.0 places a time before 1678 hours off in New York's time: it
+        would store the evening of the day before. The test places one so
+        whatever the pandas it runs on."""
+        column = _dates("America/New_York", TIMES[0], None, TIMES[1])
+        times = type(pd.Series(column).dt)
+        localize = times.tz_localize
+
+        def four_hours_off(self, zone, *args, **kwargs):
+            placed = localize(self, zone, *args, **kwargs)
+            return placed if zone is None else placed - pd.Timedelta(hours=4)
+
+        monkeypatch.setattr(times, "tz_localize", four_hours_off)
+        before, after, place = self._written(op, column, "1601-01-01")
+        assert after.iloc[place] == "1601-01-01"
+        assert after.iloc[0] == before.iloc[0]
+
+    def test_a_day_long_past_in_a_zone_is_never_moved(self, op):
+        """New York's clocks were 4:56:02 behind UTC in 1601. pandas 3.1 places
+        the day so, and the column keeps its type. 3.0 would move it."""
+        before, after, place = self._written(op, _dates("America/New_York", TIMES[0], None, TIMES[1]), "1601-01-01")
+        if Version(pd.__version__) < Version("3.1"):
+            assert after.iloc[place] == "1601-01-01"
+        else:
+            assert after.dtype == before.dtype
+            assert after.iloc[place] == pd.Timestamp("1601-01-01T04:56:02Z")
+        assert after.iloc[0] == before.iloc[0]
+
+    @pytest.mark.parametrize("unit, value, held, said", [
+        pytest.param("s", 2.5, 2, ["Map Editor: 2.5 is written as 2 in a column of durations, which counts whole seconds."],
+                     id="a fraction of a second"),
+        pytest.param("ms", 2.5, 2, ["Map Editor: 2.5 is written as 2 in a column of durations, which counts whole milliseconds."],
+                     id="a fraction of a millisecond"),
+        pytest.param("s", 7.0, 7, [], id="whole seconds"),
+    ])
+    def test_a_fraction_of_a_durations_unit_is_cut_and_a_line_says_so(self, op, unit, value, held, said, capsys):
+        before, after, place = self._written(op, pd.to_timedelta(["1h", None, "90min"]).as_unit(unit), value)
+        assert after.dtype == before.dtype
+        assert after.iloc[place] == pd.Timedelta(held, unit=unit)
+        assert [line for line in capsys.readouterr().out.splitlines() if "durations" in line] == said
 
 
 class TestAnAddedRowIsLabelledAsTheTablesRowsAre:
@@ -991,6 +1094,10 @@ class TestAnAddedRowIsLabelledAsTheTablesRowsAre:
                      pd.Index([datetime.date(2024, 5, 1), datetime.date(2024, 5, 2), datetime.date(2024, 5, 3), None], name="day"),
                      id="dates, one line's sent"),
         pytest.param(pd.Index([4, 7], name="fid"), {}, {}, pd.Index([4, 7, 8, 9], name="fid"), id="numbers with a name"),
+        pytest.param(pd.Index([4, 7], name="fid"), {"fid": 12}, {}, pd.Index([4, 7, 12, 13], name="fid"),
+                     id="numbers with a name, one line's sent"),
+        pytest.param(pd.Index([4, 7], name="fid"), {"fid": 12}, {"fid": 12}, pd.Index([4, 7, 12, 13], name="fid"),
+                     id="numbers with a name, both lines sent one"),
         pytest.param(pd.Index([0.5, 1.5], name="km"), {"km": 2.5}, {}, pd.Index([0.5, 1.5, 2.5, None], name="km", dtype=float),
                      id="lengths, one line's sent"),
         pytest.param(pd.Index([True, False], name="open"), {"open": True}, {},
@@ -1009,6 +1116,26 @@ class TestAnAddedRowIsLabelledAsTheTablesRowsAre:
         assert sorted(stored.columns) == ["geometry", "kind", "segment_id"]
         assert stored["segment_id"].tolist() == [1, 2, 3, 4]
         assert stored["kind"].tolist() == ["path", "path", "path", "steps"]
+
+    def test_the_rest_of_a_split_line_takes_the_next_number_and_a_line_says_so(self, workspace, capsys):
+        """Split sends the rest of a line with the line's own values, its
+        number among them, which the first part keeps: a number names one row,
+        as a street does not. A number no row has is the new row's."""
+        from utk_curio.sandbox.util import parsers
+
+        table = self._edited(
+            pd.Index([4, 7], name="fid"),
+            {"op": "geometry", "ids": [1], "geometry": {"type": "LineString", "coordinates": [[0, 0], [0.5, 0]]}},
+            {"op": "add", "id": 3, "geometry": {"type": "LineString", "coordinates": [[0.5, 0], [1, 0]]},
+             "values": {"kind": "path", "fid": 4}},
+            self._line(4, {"fid": 12}),
+        )
+        said = [line for line in capsys.readouterr().out.splitlines() if "labels its rows" in line]
+        assert said == ["Map Editor: the input labels its rows by fid, and a row has 4 already; the add of 3 takes 8."]
+        stored = parsers.load_from_duckdb(parsers.save_to_duckdb(table))
+        pd.testing.assert_index_equal(stored.index, pd.Index([4, 7, 8, 12], name="fid"))
+        assert stored["segment_id"].tolist() == [1, 2, 3, 4]
+        assert sorted(stored.columns) == ["geometry", "kind", "segment_id"]
 
     def test_lines_with_one_label_or_none_are_told_apart_by_their_id(self, workspace):
         from utk_curio.sandbox.util import parsers

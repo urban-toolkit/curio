@@ -5,8 +5,8 @@
  * lines At a point or In a box would pick, with the corner or the box. They
  * are layers of the map itself, loaded through autk-map's own
  * `loadCollection` and drawn in its highlight at a fixed size on the screen,
- * so nothing is drawn over the map (`MapEditOverlay` hears the pointer and
- * holds the tip). Each draw of a map is a new map, which gets them again.
+ * so nothing is drawn over the map (`MapEditPointer`, which loads them, renders
+ * nothing). Each draw of a map is a new map, which gets them again.
  *
  * autk-map draws its buildings after every flat layer, over them, and the
  * tools are flat: a feature being reshaped or moved is skipped in its own
@@ -71,7 +71,7 @@ const STYLE: Record<string, { type: "polygons" | "polylines" | "points"; info: (
   [CORNERS]: { type: "points", info: (units) => ({ opacity: 1, pointSize: CORNER_PX * units }) },
 };
 
-/** A coordinate of the layer worked on, in the map's units, World Mercator metres: its x and y alone. */
+/** A coordinate of the layer worked on, in the map's units: its x and y alone. */
 function onMap(xy: XY, coordinates: LayerCoordinates): XY {
   const [x, y] = coordinates.toMap(xy);
   return [x, y];

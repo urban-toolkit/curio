@@ -1,12 +1,16 @@
 """Playwright E2E: several views in one Autark node, arranged by its `layout`
 and linked by its `links`.
 
-1. A map and a plot linked by `links`, over a table whose first row has no
-   geometry: a pick on the map's middle square selects the bar that holds it,
+1. A map and a plot linked by `links`, a link whose `action` highlights, over
+   a table whose first row has no geometry: a pick on the map's middle square
+   selects the bar that holds it,
    and a brush on the plot's first bar lights exactly that bar's rows on the
    map. The row with no place is one of them: Curio hands it to autk-db with an
    empty geometry, so the map holds it and draws nothing of it, and the west
-   square is all that shows. autk-map picks on a double click.
+   square is all that shows. autk-map picks on a double click. With `"hover"`
+   among the plot's `events`, the square of the bar under the pointer lights on
+   the map, and the bar of the square under it in the plot, until the pointer
+   leaves.
 2. Two maps of one table, side by side: the R key on the second reframes it
    alone, and a pick on the first is sent under the first map's key
    (`autk_selection@<id>`) to a node linked to the views' node.
@@ -42,6 +46,7 @@ Run::
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import math
@@ -61,6 +66,7 @@ from .utils import (
     bar_boxes,
     brush_area,
     dismiss_toasts,
+    empty_pane_point,
     frame_nodes,
     load_artifact_as_dict,
     node_locator,
@@ -77,6 +83,7 @@ from .utils import (
     wait_for_run_guard_released,
     watch_node_run,
 )
+from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS, _raster_cell_colours
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
@@ -122,8 +129,12 @@ LINKED = {
         "id": "values", "dataRef": "input_0", "mark": "bar", "axis": ["value", "@transform"],
         "transform": {"preset": "binning-1d", "options": {"bins": 3}}, "events": ["brushX"],
     },
-    "links": [{"source": "values", "target": "city"}],
+    "links": [{"source": "values", "target": "city", "action": "highlight"}],
 }
+#: The same, its plot and its layer also telling each other what the pointer is
+#: over, which each paints in HOVER_COLOR (autk-map's and autk-plot's).
+HOVERED = {**LINKED, "plot": {**LINKED["plot"], "events": ["brushX", "hover"]}}
+HOVER_COLOR = (244, 162, 97)
 #: Two maps of the squares, side by side; the first picks.
 TWO_MAPS = {
     "layout": {"type": "horizontal", "gap": 8},
@@ -134,6 +145,11 @@ TWO_MAPS = {
 # map's view (window.__curio_mapViews).
 _STATE_JS = "([id, view]) => (window.__curio_mapState ? window.__curio_mapState(id, view) : null)"
 _VIEWS_JS = "(id) => (window.__curio_mapViews ? window.__curio_mapViews(id) : null)"
+# Where the elements of *selector* are across the page, each by its center.
+_CENTERS_JS = """(selector) => [...document.querySelectorAll(selector)].map((element) => {
+    const box = element.getBoundingClientRect();
+    return (box.left + box.right) / 2;
+})"""
 # What *id* got over its interaction edges (node.data.interactions).
 _INTERACTIONS_JS = """(id) => {
     const node = window.__curio_reactFlow.getNodes().find((n) => n.id === id);
@@ -254,6 +270,48 @@ def test_a_plot_linked_by_links_lights_on_its_map_exactly_the_rows_it_brushes_an
     assert lit == ["no place", "west"], (
         f"a brush of the first bar lit {lit} on the linked map, not exactly its rows ['no place', 'west']"
     )
+
+
+def _hovered_squares(page) -> list | None:
+    """Which of the map's three squares, west to east, it draws in HOVER_COLOR,
+    or None while its canvas shows none of them."""
+    url = page.evaluate(_AUTK_MAP_PIXELS_IN_FRAME_JS, VIEWS)
+    colours, _ = _raster_cell_colours(base64.b64decode(url.split(",", 1)[1]), 1, 3)
+    return colours and [max(abs(got - hover) for got, hover in zip(colour, HOVER_COLOR)) <= 8 for colour in colours[0]]
+
+
+def _hovered_bars(page, plot: str, bars: list[dict]) -> list[bool]:
+    """Which of the plot's *bars* light the part of them the map's pointer is over."""
+    centers = page.evaluate(_CENTERS_JS, f"{plot} .autkHoverPart")
+    return [any(bar["left"] < x < bar["right"] for x in centers) for bar in bars]
+
+
+def test_a_plot_of_hover_events_and_its_map_light_what_the_pointer_is_over_in_the_other_until_it_leaves(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    _enter(page, app_frontend, current_server, _spec(HOVERED), "autk_hover")
+    assert_autark_map_drawn(page, VIEWS, timeout=60000)
+    assert_autark_plot_drawn(page, VIEWS, timeout=60000)
+    frame_nodes(page, [VIEWS])
+    plot = f"#autk-grammar-plot-{VIEWS}"
+    bars = bar_boxes(page, plot)
+    assert len(bars) == 3, f"the histogram drew {len(bars)} bars, not 3"
+    away = empty_pane_point(page, VIEWS)
+
+    # The second bar holds the middle square alone.
+    page.mouse.move((bars[1]["left"] + bars[1]["right"]) / 2, (bars[1]["top"] + bars[1]["bottom"]) / 2)
+    squares = _wait_for(lambda: _hovered_squares(page), [False, True, False])
+    assert squares == [False, True, False], f"the pointer on the second bar lit the squares {squares}, not the middle one"
+    page.mouse.move(*away)
+    squares = _wait_for(lambda: _hovered_squares(page), [False, False, False])
+    assert squares == [False, False, False], f"the squares {squares} stay lit once the pointer left the second bar"
+
+    page.mouse.move(*_center(page, f"autk-grammar-map-{VIEWS}"))
+    lit = _wait_for(lambda: _hovered_bars(page, plot, bars), [False, True, False])
+    assert lit == [False, True, False], f"the pointer on the middle square lit the bars {lit}, not the second"
+    page.mouse.move(*away)
+    lit = _wait_for(lambda: _hovered_bars(page, plot, bars), [False, False, False])
+    assert lit == [False, False, False], f"the bars {lit} stay lit once the pointer left the middle square"
 
 
 def test_two_maps_of_one_table_each_reframe_alone_and_a_pick_is_sent_under_the_map_s_key(

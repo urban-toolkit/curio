@@ -166,7 +166,7 @@ class TestAutkGrammar:
         assert dv.validate(AUTK, json.dumps(grammar)) == {"status": dv.STATUS_VALID}
 
     @pytest.mark.parametrize("grammar,named", [
-        ({"plot": {"dataRef": "input_0", "mark": "pie", "axis": ["a"]}}, "pie"),
+        ({"plot": {"dataRef": "input_0", "mark": "treemap", "axis": ["a"]}}, "treemap"),
         ({"plot": {"dataRef": "input_0", "mark": "bar", "axis": []}}, "plot.axis"),
         ({"compute": [{"dataRef": "input_0", "attributes": {},
                        "wgslFunction": "return 1.0;"}]}, "outputColumnName"),

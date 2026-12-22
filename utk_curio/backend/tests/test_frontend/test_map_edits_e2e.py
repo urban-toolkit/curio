@@ -38,8 +38,8 @@ of its buildings of several parts, each part with its own ``osm_id``, reshaped
 part by part: Move points shows every part's corners, a dragged corner changes
 its own part alone, and the building's other parts keep their shapes. And a
 corner of a compact building dragged across a far side of its outline, which
-would make the outline cross itself, is refused: no edit is written, the map's
-tip says why, and the map keeps drawing the buildings.
+would make the outline cross itself, is refused: no edit is written, the node
+says why, and the map keeps drawing the buildings.
 
 Interaction frames take both nodes of a gesture before and after it, and every
 Autark map gets a close-up. They run Autark maps, which need WebGPU: without an
@@ -84,6 +84,7 @@ from .utils import (
     _compare_images,
     assert_autark_map_drawn,
     assert_in_view,
+    assert_nothing_over_autark_map,
     autark_map_framing,
     canvas_painted_at_shown_zoom,
     changed_pixels,
@@ -227,10 +228,10 @@ PRESS_ROOM = 6
 #: How much of the map a building framed for its close-up spans, its box's
 #: longer side to the map's: about a third, so the building and its corners
 #: are plain in the frame, with room around it for a corner dragged past its
-#: far side, clear of the tip at the top left and the legend at the bottom
-#: right.
+#: far side, clear of the map's layer menu at the top left and its legend at
+#: the bottom right.
 FRAME_FILL = (0.3, 0.42)
-#: What the map's tip says when a corner dragged would make its outline cross
+#: What the node says when a corner dragged would make its outline cross
 #: itself: autk-db refuses such a shape, and with it the whole layer (#1112).
 CROSSED_DRAG = "That would make the outline cross itself, so the corner went back."
 
@@ -396,9 +397,12 @@ def _map(node_id: str) -> str:
     return f"#autk-grammar-map-{node_id}"
 
 
-def _overlay(page, map_id: str):
-    """What a Map Editor node draws over the map *map_id* while an action is open."""
-    return node_locator(page, map_id).get_by_test_id("map-edit-overlay")
+def _edited_map(page, map_id: str):
+    """The map *map_id* while a Map Editor node's action is open on it: the
+    element it is drawn in, marked with what a click there does
+    (``data-edit-mode``) and the corners Move points shows (``data-corners``).
+    None while no action is."""
+    return node_locator(page, map_id).locator("[data-edit-mode]")
 
 
 def _map_pixels(page, map_id: str):
@@ -514,10 +518,6 @@ def _rule(page, edit_id: str, test: str, value: str, column: str = "height") -> 
     row.get_by_label("Test", exact=True).select_option(test)
     row.get_by_test_id("interaction-rule-value-0").fill(value)
 
-
-#: What would be drawn over a map for a pick or a rule's matches: none, Autark
-#: lights them itself.
-OUTLINES = "svg path, svg circle"
 
 # What an Autark node's map shows, as autk-map and autk-db hold it: for each
 # table its document draws, whether its layer is the one that picks and the
@@ -827,7 +827,7 @@ def test_a_building_picked_on_the_linked_map_is_removed_at_once_and_committed_an
         expect(remove).to_be_enabled()
         _wait_for_selection(page, MAP_2, EDIT_2, {picked}, "the node's pick")
         _wait_for_lit(page, MAP_2, [picked] * PARTS[picked], f"a pick of building {picked}")
-        expect(_overlay(page, MAP_2).locator(OUTLINES)).to_have_count(0)
+        assert_nothing_over_autark_map(page, MAP_2)
         _, reached = wait_for_node_capture(
             page, EDIT_2, lambda capture: changed_pixels(target_before, capture) > INTERACTION_MIN_CHANGED_PIXELS,
             timeout_ms=INTERACTION_SHOWN_TIMEOUT_MS,
@@ -933,7 +933,7 @@ def test_a_rule_lights_its_matches_on_the_map_removes_them_and_a_switched_off_en
         expect(matching).to_have_text("Matches 2 areas of 3")
         _wait_for_selection(page, MAP_2, EDIT_2, {1}, "the rule height < 40")
         _wait_for_lit(page, MAP_2, [1] * PARTS[1], "the rule height < 40")
-        expect(_overlay(page, MAP_2).locator(OUTLINES)).to_have_count(0)
+        assert_nothing_over_autark_map(page, MAP_2)
         after, reached = wait_for_node_capture(
             page, MAP_2, lambda capture: changed_pixels(before, capture) > INTERACTION_MIN_CHANGED_PIXELS,
             timeout_ms=INTERACTION_SHOWN_TIMEOUT_MS,
@@ -1020,7 +1020,6 @@ def test_a_building_of_two_parts_is_lit_by_the_map_a_plain_click_replaces_it_and
     _open(page, EDIT_2, "remove")
     remove = edit.get_by_test_id("interaction-remove-picked")
     picked = edit.get_by_text("1 area picked.")
-    outlines = _overlay(page, MAP_2).locator(OUTLINES)
     wrong: list[str] = []
 
     def check(step: str, assertion) -> None:
@@ -1034,14 +1033,14 @@ def test_a_building_of_two_parts_is_lit_by_the_map_a_plain_click_replaces_it_and
     first = _picked_on_the_map(page, EDIT_2, MAP_2)
     assert first == 1, f"a click on the left half of the map picked building {first}"
     check("building 1 clicked", lambda: _wait_for_lit(page, MAP_2, [1] * PARTS[1], "building 1 clicked"))
-    check("building 1 clicked", lambda: expect(outlines).to_have_count(0))
+    check("building 1 clicked", lambda: assert_nothing_over_autark_map(page, MAP_2))
 
     # A plain click on building 2 replaces the pick.
     _click_a_building(page, EDIT_2, MAP_2, picked, spots=RIGHT_SPOTS)
     check("building 2 clicked", lambda: _wait_for_selection(page, EDIT_2, MAP_2, {2}, "building 2 clicked"))
     check("building 2 clicked", lambda: expect(remove).to_have_text("Remove 1 area"))
     check("building 2 clicked", lambda: _wait_for_lit(page, MAP_2, [2] * PARTS[2], "building 2 clicked"))
-    check("building 2 clicked", lambda: expect(outlines).to_have_count(0))
+    check("building 2 clicked", lambda: assert_nothing_over_autark_map(page, MAP_2))
 
     # The map played: drawn again, with nothing picked and nothing lit.
     frame_nodes(page, [MAP_2])
@@ -1053,7 +1052,7 @@ def test_a_building_of_two_parts_is_lit_by_the_map_a_plain_click_replaces_it_and
     _wait_for_redraw(page, MAP_2, "a play of the map")
     check("the map played", lambda: _wait_for_lit(page, MAP_2, [], "the map played"))
     check("the map played", lambda: expect(remove).to_be_disabled())
-    check("the map played", lambda: expect(outlines).to_have_count(0))
+    check("the map played", lambda: assert_nothing_over_autark_map(page, MAP_2))
     assert not wrong, "\n".join(wrong)
 
 
@@ -1303,7 +1302,7 @@ def test_a_map_fed_but_not_linked_shows_the_edits_and_a_click_there_selects_noth
     _wait_for_redraw(page, MAP_2, "the code's removal of building 2")
     gone = _changed(before, _map_pixels(page, MAP_2))
     assert gone >= REMOVED_MIN_SHARE, f"removing building 2 changed {gone:.2%} of the map it feeds: it still draws it"
-    assert _overlay(page, MAP_2).count() == 0, "an unlinked node's tools are on the map"
+    assert _edited_map(page, MAP_2).count() == 0, "an unlinked node's tools are on the map"
     save_node_closeup(page, STEM, MAP_2, test_name=f"{test_name}_closeup_{MAP_2}", sweep_toasts=True)
     save_node_closeup(page, STEM, EDIT_2, test_name=f"{test_name}_closeup_{EDIT_2}", sweep_toasts=True)
 
@@ -1471,8 +1470,8 @@ def test_the_chicago_loop_layers_take_a_point_a_reshaped_road_and_a_property_on_
     pan.click()
     expect(pan).to_have_attribute("aria-checked", "true")
     expect(reshape).to_have_attribute("aria-checked", "false")
-    expect(_overlay(page, map_id)).to_have_attribute("data-corners", "[]")
-    expect(_overlay(page, map_id).locator("svg")).to_have_count(0)
+    expect(_edited_map(page, map_id)).to_have_attribute("data-corners", "[]")
+    assert_nothing_over_autark_map(page, map_id)
     edit.get_by_test_id("interaction-solo").uncheck()
 
     # 3. A property on every park.
@@ -1734,12 +1733,12 @@ def test_a_chicago_building_corner_dragged_across_its_far_side_is_refused_and_th
     it the whole buildings layer (#1112). Let go, the drag is refused:
 
     1. the node's code gains no edit;
-    2. the map's tip says why, and the corner is back where it was;
+    2. the node says why, and the corner is back where it was;
     3. the map draws on, the buildings with it, and the browser log holds no
        layer that failed to load.
 
     What is wrong is kept, and the test fails with all of it before its
-    capture: a close-up of the map, its tip saying why."""
+    capture: a close-up of the map, the corner back."""
     test_name = "test_a_chicago_building_corner_dragged_across_its_far_side_is_refused_and_the_layer_keeps_drawing"
     log = _browser_log(page)
     path = Path(REPO_ROOT) / "docs" / "examples" / "dataflows" / "chicago-loop-layers.json"
@@ -1854,12 +1853,12 @@ def test_a_chicago_building_corner_dragged_across_its_far_side_is_refused_and_th
     if edits:
         wrong.append(f"the self-crossing reshape was written as an edit: {[_shown_edit(e) for e in edits]}")
 
-    # 2. The map's tip says why, and the corner is back where it was.
-    tip = _overlay(page, map_id).get_by_test_id("map-edit-tip")
+    # 2. The node says why, and the corner is back where it was.
+    why = edit.get_by_test_id("interaction-refusal")
     try:
-        expect(tip).to_contain_text(CROSSED_DRAG, timeout=5000)
+        expect(why).to_have_text(CROSSED_DRAG, timeout=5000)
     except AssertionError:
-        wrong.append(f"the map's tip does not say why the reshape was refused: it reads {tip.all_inner_texts()}")
+        wrong.append(f"the node does not say why the reshape was refused: it reads {why.all_inner_texts()}")
     back = page.evaluate(_HANDLE_AT_JS, handle)
     if not back or math.hypot(back["x"] - corner["x"], back["y"] - corner["y"]) > 1.5:
         wrong.append(
@@ -1882,7 +1881,7 @@ def test_a_chicago_building_corner_dragged_across_its_far_side_is_refused_and_th
     try:
         assert_autark_map_drawn(page, map_id)
     except AssertionError as error:
-        wrong.append(f"the map draws nothing after the drag: {error}")
+        wrong.append(f"after the drag: {error}")
     failed = _failed_loads(log[start:])
     if failed:
         wrong.append(f"autk-db refused a layer after the drag, so the map draws none of it: {failed[0]}")
@@ -1890,7 +1889,7 @@ def test_a_chicago_building_corner_dragged_across_its_far_side_is_refused_and_th
         dump_browser_log(CHICAGO_STEM, test_name, log)
     assert not wrong, "\n".join(wrong)
 
-    # The map, its tip saying why the corner went back.
+    # The map, the corner back where it was.
     save_node_closeup(page, CHICAGO_STEM, map_id, test_name=f"{test_name}_closeup_{map_id}", sweep_toasts=True)
 
 
@@ -2092,7 +2091,7 @@ def _drag_room(rows: list[dict]) -> float:
 
 def _to_drag(corners: list[dict]) -> list[dict]:
     """The corners a test drags: those of the parts after the first, when the
-    overlay names their parts, else every one."""
+    map names their parts, else every one."""
     parts = {corner["part"] for corner in corners}
     return [corner for corner in corners if len(parts) < 2 or corner["part"] != 0]
 
@@ -2206,7 +2205,7 @@ def _drops_crossing_shape(corner: dict, corners: list[dict]) -> list[tuple[float
 def _on_the_map(page, map_id: str, point, box: dict, margin: float = 30) -> bool:
     """Whether *point*, in page coordinates, lies *margin* pixels inside the
     canvas of the map *map_id*, laid out at *box*, with nothing over the map
-    there: neither its tip nor a button."""
+    there: neither its own layer menu nor its legend."""
     x, y = point
     inside = box["x"] + margin < x < box["x"] + box["width"] - margin and \
         box["y"] + margin < y < box["y"] + box["height"] - margin
@@ -2507,18 +2506,18 @@ _DRAWN_POINT_JS = """async ({ id, at, background }) => {
     return null;
 }"""
 
-# Each corner Move points shows, in page coordinates, as the map's overlay
-# lists them (data-corners, in the map's own pixels, which its box scales to
-# the page): its part (the row of the feature it is a corner of, null when
-# the overlay names none), its ring and index in that part, whether its
-# middle is well inside the map's canvas, room left for the drag (inside),
-# with the map on top there (onTop) and drawing it in its highlight (lit),
-# and all three (usable).
+# Each corner Move points shows, in page coordinates, as the element the map is
+# drawn in lists them (data-corners, in the map's own pixels, which its box
+# scales to the page): its part (the row of the feature it is a corner of, null
+# when it names none), its ring and index in that part, whether its middle is
+# well inside the map's canvas, room left for the drag (inside), with the map
+# on top there (onTop) and drawing it in its highlight (lit), and all three
+# (usable).
 _CORNERS_JS = """async ({ id, highlight }) => {
     const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
     const canvas = document.getElementById('autk-grammar-map-' + id);
-    const overlay = node && node.querySelector('[data-testid="map-edit-overlay"]');
-    if (!overlay || !canvas) return null;
+    const edited = node && node.querySelector('[data-edit-mode]');
+    if (!edited || !canvas) return null;
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     if (window.__curio_renderMapsForReading) await window.__curio_renderMapsForReading();
     const img = new Image();
@@ -2531,9 +2530,9 @@ _CORNERS_JS = """async ({ id, highlight }) => {
     ctx.drawImage(img, 0, 0);
     const px = ctx.getImageData(0, 0, img.width, img.height).data;
     const area = canvas.getBoundingClientRect();
-    const box = overlay.getBoundingClientRect();
-    const sx = box.width / Number(overlay.getAttribute('data-map-width'));
-    const sy = box.height / Number(overlay.getAttribute('data-map-height'));
+    const box = edited.getBoundingClientRect();
+    const sx = box.width / Number(edited.getAttribute('data-map-width'));
+    const sy = box.height / Number(edited.getAttribute('data-map-height'));
     const lit = (x, y) => {
         const cx = Math.floor((x - area.left) * img.width / area.width);
         const cy = Math.floor((y - area.top) * img.height / area.height);
@@ -2542,7 +2541,7 @@ _CORNERS_JS = """async ({ id, highlight }) => {
         return px[i + 3] >= 250 && Math.max(Math.abs(px[i] - highlight[0]), Math.abs(px[i + 1] - highlight[1]),
             Math.abs(px[i + 2] - highlight[2])) <= 16;
     };
-    return JSON.parse(overlay.getAttribute('data-corners') || '[]').map((corner) => {
+    return JSON.parse(edited.getAttribute('data-corners') || '[]').map((corner) => {
         const x = box.left + corner.x * sx, y = box.top + corner.y * sy;
         const inside = x > area.left + 30 && x < area.right - 30 && y > area.top + 30 && y < area.bottom - 30;
         const onTop = document.elementFromPoint(x, y) === canvas;
@@ -2558,15 +2557,15 @@ _CORNERS_JS = """async ({ id, highlight }) => {
 # part *part*, when it is given.
 _HANDLE_AT_JS = """({ id, ring, index, part }) => {
     const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
-    const overlay = node && node.querySelector('[data-testid="map-edit-overlay"]');
-    if (!overlay) return null;
-    const corner = JSON.parse(overlay.getAttribute('data-corners') || '[]')
+    const edited = node && node.querySelector('[data-edit-mode]');
+    if (!edited) return null;
+    const corner = JSON.parse(edited.getAttribute('data-corners') || '[]')
         .find((c) => c.ring === ring && c.index === index && (part === undefined || part === null || c.part === part));
     if (!corner) return null;
-    const box = overlay.getBoundingClientRect();
+    const box = edited.getBoundingClientRect();
     return {
-        x: box.left + corner.x * box.width / Number(overlay.getAttribute('data-map-width')),
-        y: box.top + corner.y * box.height / Number(overlay.getAttribute('data-map-height')),
+        x: box.left + corner.x * box.width / Number(edited.getAttribute('data-map-width')),
+        y: box.top + corner.y * box.height / Number(edited.getAttribute('data-map-height')),
     };
 }"""
 

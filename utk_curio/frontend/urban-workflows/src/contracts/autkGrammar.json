@@ -17,8 +17,16 @@
     { "in": "data[]", "key": "tableJoinName", "renamedTo": "joinDataRef" }
   ],
   "renamedKey": "This spec uses \"{key}\"{at}, which autk-grammar 5 renamed to \"{renamedTo}\".",
-  "notRunYet": [],
+  "notRunYet": [
+    { "in": "map[]", "key": "params", "what": "\"params\" (their controls show beside the map, in a part of the page an Autark node does not have)" },
+    { "in": "map[].flowData", "key": "tripSummary", "what": "\"tripSummary\" (its charts show beside the map, in a part of the page an Autark node does not have)" },
+    { "in": "map[]", "key": "flows", "what": "\"flows\" (their arrows lie over the map, not on it)" },
+    { "in": "map[].showUi", "key": "selection", "what": "\"selection\" (what a person draws with it lies over the map, not on it)" },
+    { "in": "links[]", "key": "action", "value": "filter", "what": "a link's \"action\": \"filter\" (an Autark node's link lights on the map what the plot selects, and hides nothing)" }
+  ],
   "notRunYetKey": "This spec uses {what}{at}, which Curio does not run yet.",
+  "plotToPlotLink": "a link from the plot \"{source}\" to the plot \"{target}\" (an Autark node links a plot to a map only)",
+  "flowDataOfPass": "\"flowData\" over the table \"{table}\" that compute pass {pass} writes",
   "osmElementsMixed": "\"osmElements\" on one view of the OpenStreetMap table \"{table}\" and not on another",
   "osmElementsInPlace": "\"osmElements\" on the OpenStreetMap table \"{table}\" while compute pass {pass} changes it in place without writeBack",
   "keyAt": " at {path}",
