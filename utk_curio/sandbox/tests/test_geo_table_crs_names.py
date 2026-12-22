@@ -140,6 +140,37 @@ def test_a_table_saved_into_the_shared_data_folder_keeps_the_same_name(workspace
     assert codec.stored_crs_name(kept) == name
 
 
+def test_a_hundred_tables_in_two_systems_are_stored_with_one_search_for_each(workspace, monkeypatch):
+    """PROJ can search its database for seconds for a system's code. Both
+    systems here call themselves "unknown", and no other check stores one."""
+    from pyproj import CRS
+
+    a_grid = "+proj=tmerc +lat_0=41.5 +lon_0=-87.7 +x_0=1000 +ellps=GRS80 +units=m"
+    utm = "+proj=utm +zone=15 +datum=NAD83 +units=m"
+    tables = [_stops(system) for system in (a_grid, utm) * 50]
+    searches = []
+
+    def counted(search):
+        real = getattr(CRS, search)
+
+        def asked(crs, *args, **kwargs):
+            searches.append(search)
+            return real(crs, *args, **kwargs)
+
+        return asked
+
+    for search in ("to_epsg", "to_authority"):
+        monkeypatch.setattr(CRS, search, counted(search))
+
+    art_id = parsers.save_to_duckdb(tables)
+
+    # The grid has no code, so it is looked for among every authority's too.
+    assert searches == ["to_epsg", "to_authority", "to_epsg"]
+    page = app.test_client().get("/get", query_string={"fileName": art_id}).get_json()
+    named = [table["data"]["crs"] for table in page["data"]]
+    assert named == [_geojson_crs("unknown"), _geojson_crs("EPSG:26915")] * 50
+
+
 #: What node code returns of two geo tables, ``roads`` and ``parks``, with no
 #: shapes in its geometry column or no such column, and the columns it holds.
 WITHOUT_SHAPES = {

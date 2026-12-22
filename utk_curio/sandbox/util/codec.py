@@ -21,6 +21,7 @@ import base64
 import contextlib
 import datetime
 import errno
+import functools
 import json
 import math
 import os
@@ -374,8 +375,6 @@ def crs_name(crs):
     its horizontal part, which says where its shapes lie. A shift to another
     datum that is all zeros (``+towgs84=0,0,0,0,0,0,0``) moves nothing and is
     left out; PROJ finds no code for a system with any other."""
-    from utk_curio.sandbox.util.input_layers import system_code
-
     if crs is None:
         return None
     if crs.is_compound:
@@ -386,6 +385,16 @@ def crs_name(crs):
         crs = crs.source_crs
     if crs.is_projected and len(crs.axis_info) == 3:
         crs = crs.to_2d()
+    return _searched_crs_name(crs)
+
+@functools.lru_cache(maxsize=100)
+def _searched_crs_name(crs):
+    """What :func:`crs_name` finds for *crs*. The last hundred names are kept,
+    each by its system's definition, as pyproj tells two systems apart: PROJ
+    can search its database for seconds for one, and a node can return a
+    hundred tables in one system."""
+    from utk_curio.sandbox.util.input_layers import system_code
+
     epsg = crs.to_epsg()
     found = ("EPSG", epsg) if epsg else crs.to_authority()
     code = "%s:%s" % found if found else None
