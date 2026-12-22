@@ -132,6 +132,77 @@ def _view_label(node_id: str, kind: str, view: int) -> str:
     return f"Autark node {node_id}" if not view else f"Autark node {node_id}'s {kind} {view}"
 
 
+# What lies over an Autark map's canvas that Autark did not make, each by its tag,
+# test id, class, text and box. What Autark draws into is the nearest element
+# around the canvas that React made (React keeps a key of its own on each element
+# it makes, `__reactFiber$...`). Inside it, an element React made is Curio's: a
+# portal into a map's pane puts one there. Outside it, so is any element of the
+# node that can be seen and meets the canvas by more than a pixel each way, in
+# what the boxes that cut it leave of it: an empty one too, and one that takes no
+# pointer event, which elementsFromPoint passes over. Left out are the elements
+# the canvas is in and the node's resize corner.
+_OVER_AUTK_MAP_JS = """(id) => {
+    const canvas = document.getElementById('autk-grammar-map-' + id);
+    const node = canvas && canvas.closest('.react-flow__node');
+    if (!node) return null;
+    const madeByReact = (el) => Object.keys(el).some((key) => key.startsWith('__reactFiber$'));
+    let drawnInto = canvas.parentElement;
+    while (drawnInto !== node && !madeByReact(drawnInto)) drawnInto = drawnInto.parentElement;
+    const shownBox = (el) => {
+        let { left, top, right, bottom } = el.getBoundingClientRect();
+        let { position } = getComputedStyle(el);
+        for (let box = el.parentElement; box !== node.parentElement; box = box.parentElement) {
+            const style = getComputedStyle(box);
+            // One placed out of the flow is cut only from the box it is placed in on.
+            const placedIn = style.transform !== 'none' || (position === 'absolute' && style.position !== 'static');
+            if ((position === 'absolute' || position === 'fixed') && !placedIn) continue;
+            position = style.position;
+            const cut = box.getBoundingClientRect();
+            if (style.overflowX !== 'visible') [left, right] = [Math.max(left, cut.left), Math.min(right, cut.right)];
+            if (style.overflowY !== 'visible') [top, bottom] = [Math.max(top, cut.top), Math.min(bottom, cut.bottom)];
+        }
+        return { left, top, right, bottom };
+    };
+    const map = shownBox(canvas);
+    const meetsMap = (box) => Math.min(box.right, map.right) - Math.max(box.left, map.left) > 1
+        && Math.min(box.bottom, map.bottom) - Math.max(box.top, map.top) > 1;
+    const over = [...node.querySelectorAll('*')].filter((el) => {
+        if (el.contains(canvas)) return false;
+        if (drawnInto.contains(el)) return madeByReact(el);
+        return !el.closest('.resizer') && meetsMap(el.getBoundingClientRect()) && meetsMap(shownBox(el))
+            && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    });
+    return over.map((el) => {
+        const box = el.getBoundingClientRect();
+        const [testId, name] = [el.getAttribute('data-testid'), el.getAttribute('class')];
+        const text = el.textContent.trim().replace(/\\s+/g, ' ').slice(0, 120);
+        return el.tagName.toLowerCase() + (testId ? ` [data-testid="${testId}"]` : '') + (name ? ` of class "${name}"` : '')
+            + (text ? `, which says "${text}",` : '')
+            + ` ${Math.round(box.width)} by ${Math.round(box.height)} at ${Math.round(box.left)}, ${Math.round(box.top)}`;
+    });
+}"""
+
+
+def assert_nothing_over_autark_map(page, node_id: str, *, view: int = 0) -> None:
+    """Assert nothing of Curio's lies over an Autark map: Autark alone handles it.
+
+    Read in the page: no element React made is inside what Autark draws into,
+    and no other element of the node that can be seen meets the map's canvas,
+    but the node's resize corner. The failure names each one found. A part of
+    the node that has just changed its size can meet the canvas for a frame,
+    so what is found is looked for again for 2 s. *view* is the map's place
+    among the node's maps.
+    """
+    who = _view_label(node_id, "map", view)
+    deadline = time.monotonic() + 2
+    while over := page.evaluate(_OVER_AUTK_MAP_JS, autark_view_element(node_id, view)):
+        if time.monotonic() >= deadline:
+            break
+        page.wait_for_timeout(100)
+    assert over is not None, f"{who} has no map canvas in a node of the page"
+    assert not over, f"{who}: {len(over)} found over its map that Autark did not make: " + "; ".join(over[:20])
+
+
 # An Autark map's canvas as it last drew, read after two animation frames. The
 # id is autkGrammarBehavior's ``'autk-grammar-map-' + nodeId``.
 _AUTK_MAP_PIXELS_JS = """async (id) => {
@@ -176,7 +247,8 @@ _AUTK_MAP_PLACEMENT_JS = """(id) => {
 def assert_autark_map_drawn(
     page, node_id: str, *, view: int = 0, timeout: float = 30000, attach_as: str = ""
 ) -> None:
-    """Assert an Autark map node's canvas holds a drawn, opaque map.
+    """Assert an Autark map node's canvas holds a drawn, opaque map, with nothing
+    of Curio's over it (``assert_nothing_over_autark_map``).
 
     Read in the page, not from a screenshot. A drawn map is mostly opaque and
     holds more than 8 colours; a cleared canvas is transparent, and a
@@ -225,6 +297,7 @@ def assert_autark_map_drawn(
         allure.attach(json.dumps({"opaqueShare": opaque, "opaqueColours": colours, "placement": placement}, indent=1),
                       name=f"{attach_as}: canvas placement", attachment_type=allure.attachment_type.JSON)
     assert png, f"{who} has no map canvas"
+    assert_nothing_over_autark_map(page, node_id, view=view)
     assert colours > 8 and opaque > 0.5, (
         f"{who}: the map canvas is {opaque:.0%} opaque with {colours} opaque "
         f"colours, so no map was drawn"

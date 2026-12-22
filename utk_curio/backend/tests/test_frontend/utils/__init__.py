@@ -281,6 +281,7 @@ from .node_drawings import (  # noqa: F401
     _AUTK_MAP_PIXELS_JS,
     autark_view_element,
     autark_panes,
+    assert_nothing_over_autark_map,
     assert_autark_map_drawn,
     assert_autark_plot_drawn,
     AUTK_MAP_MIN_FRAMED_SPAN,
