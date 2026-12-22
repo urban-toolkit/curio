@@ -313,12 +313,16 @@ def _prepare_frame_for_parquet(frame, geometry_col=None):
 
     return prepared, encoded_object_columns
 
-def _serialize_parquet_meta(frame_metadata=None, encoded_object_columns=None):
+def _serialize_parquet_meta(frame_metadata=None, encoded_object_columns=None, crs=None):
     payload = {}
     if frame_metadata:
         payload["frame_metadata"] = frame_metadata
-    if encoded_object_columns:
-        payload["encoded_object_columns"] = encoded_object_columns
+    if encoded_object_columns or crs:
+        # Beside a system's name even when empty: a payload with neither of
+        # these two keys is read as an older row's own metadata.
+        payload["encoded_object_columns"] = encoded_object_columns or []
+    if crs:
+        payload["crs"] = crs
     return json.dumps(payload) if payload else None
 
 def _parse_parquet_meta(meta_json):
@@ -337,6 +341,61 @@ def _parse_parquet_meta(meta_json):
 
     # Backward compatibility: older geodataframe rows stored only ``gdf.metadata``.
     return payload, []
+
+def stored_crs_name(meta_json):
+    """The name of its coordinate system a geo table was stored with
+    (:func:`crs_name`), from its row's *meta_json*, or None: it had none, or
+    the row is from before tables were stored with one."""
+    try:
+        payload = json.loads(meta_json or "null")
+    except ValueError:
+        return None
+    # An older row's own metadata has no such list, and a "crs" in it is the user's.
+    return payload.get("crs") if isinstance(payload, dict) and "encoded_object_columns" in payload else None
+
+#: What pyproj calls a system whose definition gives it no name.
+NO_CRS_NAME = "unknown"
+
+def short_crs_name(name):
+    """*name*, what a coordinate system calls itself, cut to the 120
+    characters a stored table keeps of it, which every answer of its rows
+    carries in a header; None for no text."""
+    return (name.strip()[:120] or None) if isinstance(name, str) else None
+
+def crs_name(frame):
+    """What names the coordinate system of the geo table *frame* wherever it
+    is stored: its EPSG code (``EPSG:26916``), whatever text it was given as,
+    else its code of another authority (``ESRI:102003``), else, for a
+    projected system no authority names, what it calls itself. None for a
+    table in no system, and for one in degrees with no code: the page reads
+    either by its numbers."""
+    from utk_curio.sandbox.util.input_layers import authority_code
+
+    crs = frame.crs
+    if crs is None:
+        return None
+    epsg = crs.to_epsg()
+    found = ("EPSG", epsg) if epsg else crs.to_authority()
+    code = "%s:%s" % found if found else None
+    if authority_code(code):
+        return code
+    if not crs.is_projected:
+        return None
+    name = short_crs_name(crs.name)
+    return NO_CRS_NAME if name is None or authority_code(name) else name
+
+def geojson_crs(frame):
+    """The GeoJSON ``crs`` of the geo table *frame* (:func:`crs_name`): a code
+    as its OGC urn, and a system no authority names by what it calls itself,
+    marked ``projected``, for which the page draws no map
+    (``utils/geoCrs.ts``). None when it has no name."""
+    from utk_curio.sandbox.util.input_layers import authority_code
+
+    name = crs_name(frame)
+    code = authority_code(name)
+    if code:
+        return {"type": "name", "properties": {"name": "urn:ogc:def:crs:%s::%s" % code}}
+    return {"type": "name", "properties": {"name": name, "projected": True}} if name else None
 
 #: The key of a frame's ``metadata`` that holds the label of the bundle part it
 #: was read from (``catalog_helpers._read_bundle``), which a zip of the frames

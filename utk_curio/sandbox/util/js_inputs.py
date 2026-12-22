@@ -61,7 +61,7 @@ def to_js_value(obj, names=None, folder=None):
     import geopandas as gpd
     import pandas as pd
 
-    from utk_curio.sandbox.util.codec import index_as_columns, periods_and_intervals_as_text
+    from utk_curio.sandbox.util.codec import geojson_crs, index_as_columns, periods_and_intervals_as_text
     from utk_curio.sandbox.util.parsers import temporal_columns_for_json
 
     if obj is None:
@@ -72,6 +72,11 @@ def to_js_value(obj, names=None, folder=None):
         return obj
     if isinstance(obj, gpd.GeoDataFrame):
         fc = json.loads(temporal_columns_for_json(periods_and_intervals_as_text(obj)).to_json())
+        # As the JSON route names it: to_json writes no system that only
+        # another authority than EPSG names, nor one with no code.
+        crs = geojson_crs(obj)
+        if crs is not None:
+            fc['crs'] = crs
         # A frame's layer name rides as the FeatureCollection's own `name`, so
         # a layer chip finds it (curio_layer in util/js_wrapper.mjs), and so do
         # the workspace its table is in and its layer type, as a layer record

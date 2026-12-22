@@ -1156,7 +1156,7 @@ def _persist(keep, descriptor, *, node_id, exec_uid=None, art_id=None):
             _take_from_child(target)
         meta = descriptor.get("meta") or {}
         value_json = codec._serialize_parquet_meta(
-            meta.get("frame_metadata"), meta.get("encoded_object_columns"),
+            meta.get("frame_metadata"), meta.get("encoded_object_columns"), codec.short_crs_name(meta.get("crs")),
         )
         keep.row(art_id, kind, node_id=node_id, value_str=rel_path, value_json=value_json)
         return art_id

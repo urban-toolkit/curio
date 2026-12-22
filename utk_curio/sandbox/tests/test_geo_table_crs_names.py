@@ -1,0 +1,151 @@
+"""What names a geo table's coordinate system, from the node that made it to the
+page, which draws the table on an Autark map by that name alone.
+
+The name is taken once, as the table is stored (``codec.crs_name``): its EPSG
+code, whatever text the node gave the system as, else its code of another
+authority, else, for a projected system no authority names, what the system
+calls itself. The Arrow route sends it in ``X-Curio-Crs``, and the JSON route
+and a JavaScript node's input as the FeatureCollection's ``crs``.
+"""
+from __future__ import annotations
+
+import json
+
+import geopandas as gpd
+import pytest
+
+from utk_curio.sandbox.app import app
+from utk_curio.sandbox.app.api import ARROW_IPC_MIME
+from utk_curio.sandbox.util import parsers
+
+from .test_isolation_staging import _run_and_persist
+
+# ``workspace`` and ``scratch`` are the suite's fixtures (conftest.py).
+
+#: Illinois State Plane, East, as a shapefile's .prj writes it.
+ESRI_WKT = (
+    'PROJCS["NAD_1983_StatePlane_Illinois_East_FIPS_1201_Feet",GEOGCS["GCS_North_American_1983",'
+    'DATUM["D_North_American_1983",SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM["Greenwich",0.0],'
+    'UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",984250.0],'
+    'PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",-88.33333333333333],'
+    'PARAMETER["Scale_Factor",0.999975],PARAMETER["Latitude_Of_Origin",36.66666666666666],'
+    'UNIT["Foot_US",0.3048006096012192]]'
+)
+
+#: Each system as node code gives it to ``to_crs``, with the name it is stored under.
+SYSTEMS = {
+    "degrees": ("EPSG:4326", "EPSG:4326"),
+    "degrees-by-ogcs-name": ("OGC:CRS84", "OGC:CRS84"),
+    "utm-by-its-code": ("EPSG:26916", "EPSG:26916"),
+    "utm-as-a-proj-text": ("+proj=utm +zone=16 +datum=WGS84 +units=m", "EPSG:32616"),
+    "utm-in-nad83-as-a-proj-text": ("+proj=utm +zone=16 +datum=NAD83 +units=m", "EPSG:26916"),
+    "state-plane-as-esris-wkt": (ESRI_WKT, "EPSG:3435"),
+    "us-albers-by-esris-code": ("ESRI:102003", "ESRI:102003"),
+    "a-weather-models-sphere": (
+        "+proj=lcc +lat_1=38.5 +lat_2=38.5 +lat_0=38.5 +lon_0=-97.5 +a=6371229 +b=6371229 +units=m", "unknown",
+    ),
+    "with-heights": ("EPSG:26916+5703", "NAD83 / UTM zone 16N + NAVD88 height"),
+    "a-sphere-in-degrees": ("+proj=longlat +a=6371229 +b=6371229", None),
+    "none": (None, None),
+}
+
+
+def _stops(system):
+    """A table of one stop, in *system*."""
+    stops = gpd.GeoDataFrame({"n": [1]}, geometry=gpd.points_from_xy([-87.6], [41.8]), crs="EPSG:4326")
+    return stops.to_crs(system) if system else stops.set_crs(None, allow_override=True)
+
+
+def _geojson_crs(name):
+    """The ``crs`` member a FeatureCollection names the system stored as *name* by."""
+    if name is None:
+        return None
+    authority, _, code = name.partition(":")
+    properties = {"name": f"urn:ogc:def:crs:{authority}::{code}"} if code else {"name": name, "projected": True}
+    return {"type": "name", "properties": properties}
+
+
+def _sent(art_id):
+    """What names the coordinate system of the stored table *art_id* in each
+    route's answer: the Arrow route's header, and the JSON route's ``crs``."""
+    client = app.test_client()
+    arrow = client.get("/get", query_string={"fileName": art_id}, headers={
+        "Accept": ARROW_IPC_MIME, "X-Curio-Accept-Geometry": "wkb",
+    })
+    page = client.get("/get", query_string={"fileName": art_id})
+    assert (arrow.status_code, page.status_code) == (200, 200), page.get_data(as_text=True)
+    return json.loads(arrow.headers.get("X-Curio-Crs", "null")), page.get_json()["data"].get("crs")
+
+
+@pytest.mark.parametrize("isolated", [False, True], ids=["in-place", "isolated"])
+@pytest.mark.parametrize("system, name", list(SYSTEMS.values()), ids=list(SYSTEMS))
+def test_a_table_is_stored_with_its_systems_name_and_both_routes_send_it(workspace, scratch, system, name, isolated):
+    if isolated:
+        art_id = _run_and_persist(
+            "    stops = gpd.GeoDataFrame({'n': [1]}, geometry=gpd.points_from_xy([-87.6], [41.8]), crs='EPSG:4326')\n"
+            f"    system = {system!r}\n"
+            "    return stops.to_crs(system) if system else stops.set_crs(None, allow_override=True)\n",
+            scratch,
+        )
+    else:
+        art_id = parsers.save_to_duckdb(_stops(system))
+
+    assert _sent(art_id) == (name, _geojson_crs(name))
+
+
+@pytest.mark.parametrize("system, name", list(SYSTEMS.values()), ids=list(SYSTEMS))
+def test_a_javascript_node_gets_the_same_name(system, name):
+    from utk_curio.sandbox.util.js_inputs import to_js_value
+
+    assert to_js_value(_stops(system)).get("crs") == _geojson_crs(name)
+
+
+@pytest.mark.parametrize("system, name", list(SYSTEMS.values()), ids=list(SYSTEMS))
+def test_a_table_saved_into_the_shared_data_folder_keeps_the_same_name(workspace, system, name):
+    from utk_curio.sandbox.util import codec
+
+    saved = parsers._shared_data_dir() / parsers.save_dataset_parquet(_stops(system), "geodataframe")
+
+    sidecar = saved.with_name(saved.name + codec.PARQUET_DECODE_SIDECAR_SUFFIX)
+    kept = sidecar.read_text(encoding="utf-8") if sidecar.is_file() else None
+    assert codec.stored_crs_name(kept) == name
+
+
+def test_a_crs_in_the_tables_own_metadata_names_nothing(workspace):
+    """A table's own metadata can hold a ``crs``: it stays the user's, beside
+    the name the table is stored with, and so does that of a table stored
+    before tables kept a name, whose row holds its metadata alone."""
+    from utk_curio.sandbox.util.db import get_connection
+
+    table = _stops("EPSG:26916")
+    table.__dict__["metadata"] = {"name": "stops", "crs": "EPSG:3857"}
+    art_id = parsers.save_to_duckdb(table)
+
+    assert _sent(art_id)[0] == "EPSG:26916"
+    assert parsers.load_from_duckdb(art_id).__dict__["metadata"] == {"name": "stops", "crs": "EPSG:3857"}
+
+    older = json.dumps({"name": "stops", "crs": "EPSG:3857"})
+    get_connection().execute("UPDATE artifacts SET value_json = ? WHERE id = ?", [older, art_id])
+
+    assert _sent(art_id) == (None, _geojson_crs("EPSG:26916"))
+    assert parsers.load_from_duckdb(art_id).__dict__["metadata"] == {"name": "stops", "crs": "EPSG:3857"}
+
+
+@pytest.mark.parametrize("said, kept", [
+    ("Loop" * 60, "Loop" * 30),
+    ("  EPSG:26916\n", "EPSG:26916"),
+    (["EPSG:26916"], None),
+    ("", None),
+], ids=["a-long-name", "spaces", "a-list", "no-text"])
+def test_the_name_a_runs_record_says_is_kept_as_short_text(workspace, scratch, said, kept):
+    """An isolated run says its table's name in its record, which the store
+    takes as text of at most 120 characters, and as nothing when it is no text."""
+    from utk_curio.sandbox.util import staging
+
+    _stops("EPSG:26916").to_parquet(scratch / "out.parquet")
+    art_id = staging.persist_output({
+        "kind": "geodataframe", "file": "out.parquet", "path": str(scratch / "out.parquet"),
+        "meta": {"encoded_object_columns": [], "crs": said},
+    })
+
+    assert _sent(art_id)[0] == kept
