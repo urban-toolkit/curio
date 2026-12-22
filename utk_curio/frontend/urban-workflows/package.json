@@ -43,6 +43,8 @@
     "bootstrap": "^5.3.8",
     "d3-zoom": "^3.0.0",
     "js-cookie": "^3.0.5",
+    "mdast-util-gfm-table": "^2.0.1",
+    "micromark-extension-gfm-table": "^2.1.2",
     "monaco-editor": "^0.55.1",
     "react": "^18.3.1",
     "react-bootstrap": "^2.10.10",
