@@ -842,7 +842,9 @@ Every tab shows the selection in that view as the view's own, over the rows the
 view holds in that tab, and the views linked to it light the same rows. A badge
 below the view says who made it, who asked, and how many of its values the view
 holds in your tab: "View Analyst, asked by Ana: 20 buildings, 15 here". The tab
-of the person who asked leaves the count out while the view holds them all.
+of the person who asked leaves the count out while the view holds them all. On a
+map's tiles, the badge counts tiles of the zoom the map selects at: 16 for
+`17/33632/48716` on a map that selects at zoom 19.
 
 - A click or a brush of your own replaces it in your tab alone, and the view's
   selection tags take your click, for everyone, as they take any click. The
