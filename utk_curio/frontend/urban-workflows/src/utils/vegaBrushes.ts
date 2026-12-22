@@ -131,9 +131,9 @@ export interface HeldBrushes {
   pixels: ReadonlySet<string>;
   /**
    * Gives *view*, built anew, the selections *state*, then puts each brush over
-   * its data, or takes it off, as its axis would. Not while they are given: a
-   * chart that fits its node can move its axes in that very run, and a brush
-   * they took off then would still be in the view's store.
+   * its data, or takes it off, as its axis would. Only then: the run that gives
+   * them can move the axes of a chart that fits its node, and vega lets no
+   * select change its store in that run, so a brush taken off would stay in it.
    */
   putBack: (view: any, state: { signals?: Record<string, unknown> }) => Promise<unknown>;
 }
