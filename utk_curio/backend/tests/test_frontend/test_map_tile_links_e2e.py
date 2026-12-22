@@ -34,7 +34,7 @@ import uuid
 from dataclasses import dataclass
 from email.message import Message
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 import pytest
@@ -328,3 +328,191 @@ def test_an_owner_an_editor_and_a_dashboards_visitor_each_draw_a_dataflows_raste
 
         editors_own = _play(backend, editor, dataflow, _writes(WATER))
         _draws(backend, _link(backend, _canvas(dataflow), editors_own, token=editor), WATER)
+
+
+def test_a_hosted_guest_draws_their_own_copys_raster_and_no_other_guest_gets_a_link_to_it(current_server):
+    """Two hosted guests each play a node of one example, which makes each a
+    copy of their own. A page of theirs names the example in its path and the
+    copy in its header, and its link is on the path of the copy, which here
+    belongs to another backend process than the example's: each guest draws
+    what their own play made.
+
+    The second guest names the first one's output, as their own canvas would,
+    with the first one's copy in the header, on the path of that copy, and on
+    the example's dashboard, and each time is told it is not there."""
+    backend = current_server
+    example = _example(backend, True, _spec())
+    guests = _guests_off_the_examples_process(backend, example, _processes(), 2)
+    copies = [named_dataflow(backend, guest, example) for guest in guests]
+    assert len({example, *copies}) == 3, f"the copies of {example}: {copies}"
+
+    made = []
+    for guest, copy, color in zip(guests, copies, (BRICK, LEAF)):
+        made.append(_play(backend, guest, example, _writes(color), names=copy))
+        link = _link(backend, _canvas(example), made[-1], token=guest, names=copy)
+        path = urlsplit(link["urlTemplate"]).path
+        assert path.startswith(f"/api/projects/{copy}/map-tiles/"), f"{path} is not of the copy {copy}"
+        _draws(backend, link, color)
+
+    firsts, seconds = copies
+    for route, names in (
+        (_canvas(example), seconds), (_canvas(example), firsts), (_canvas(firsts), firsts), (_dashboard(example), seconds),
+    ):
+        _refused(_asked_for(backend, route, made[0], token=guests[1], names=names), 404, "not-found")
+
+
+# ---------------------------------------------------------------------------
+# Who does not
+# ---------------------------------------------------------------------------
+
+def test_a_stranger_gets_no_link_to_an_output_nobody_saved(current_server):
+    """An account the owner did not invite names, on the dataflow's canvas,
+    what the owner's play made and nobody saved. It is not there for them,
+    while the owner draws it, and they draw it once it is saved. The
+    dashboard, no card of which reads the node, gives nobody a link to it,
+    saved or not."""
+    backend = current_server
+    _name, owner = _account(backend, "owner")
+    _name, stranger = _account(backend, "stranger")
+    dataflow = _dataflow(backend, owner, pinned=False)
+    made = _play(backend, owner, dataflow, _writes(BRICK))
+
+    _draws(backend, _link(backend, _canvas(dataflow), made, token=owner), BRICK)
+    _refused(_asked_for(backend, _canvas(dataflow), made, token=stranger), 404, "not-found")
+    _refused(_asked_for(backend, _dashboard(dataflow), made), 404, "not-found")
+
+    _save(backend, owner, dataflow, made)
+    _draws(backend, _link(backend, _canvas(dataflow), made, token=stranger), BRICK)
+    _refused(_asked_for(backend, _dashboard(dataflow), made), 404, "not-found")
+
+
+def test_a_link_opens_on_the_path_of_its_own_dataflow_alone_whichever_process_answers(current_server):
+    """A request that names a dataflow in its path alone, as a map's does,
+    goes to the backend process that owns it, and one whose header names the
+    other dataflow here goes to the other process. Both processes draw a tile
+    of each link, since one key signs the links of all. On the path of the
+    other dataflow each refuses the same tile."""
+    backend, processes = current_server, _processes()
+    _name, owner = _account(backend, "owner")
+    first, second = _two_dataflows(backend, owner)
+    links = {}
+    for dataflow, color in ((first, BRICK), (second, LEAF)):
+        made = _play(backend, owner, dataflow, _writes(color))
+        _save(backend, owner, dataflow, made)
+        links[dataflow] = _link(backend, _canvas(dataflow), made, token=owner), color
+
+    for dataflow, other in ((first, second), (second, first)):
+        assert _answered_by(backend, dataflow) == shard_of(dataflow, processes)
+        assert _answered_by(backend, dataflow, names=other) == shard_of(other, processes)
+        link, color = links[dataflow]
+        _draws(backend, link, color)
+        _draws(backend, link, color, names=other)
+
+        on_the_others_path = backend + _tile(link)[0].replace(dataflow, other)
+        _refused(_ask(on_the_others_path), 403, "link-refused")
+        _refused(_ask(on_the_others_path, names=dataflow), 403, "link-refused")
+
+
+def _own_collection(backend: str, token: str) -> str:
+    """The id of a raster collection that the one signed in as *token* adds
+    from the Discovery Catalog, and that no other account has."""
+    job = api_json(f"{backend}/api/discovery/sources/{ORTHOPHOTOS}/acquire", token, method="POST",
+                   payload={"filters": ONE_YEAR})["jobId"]
+    deadline = time.monotonic() + PATIENCE_S
+    while True:
+        said = api_json(f"{backend}/api/discovery/jobs/{job}", token)
+        if said["status"] == "completed":
+            return said["dataset"]["id"]
+        assert said["status"] not in ("failed", "refused", "cancelled"), f"the add ended: {said}"
+        assert time.monotonic() < deadline, f"the add is not done after {PATIENCE_S:g} s: {said}"
+        time.sleep(0.2)
+
+
+def test_someone_who_only_opens_a_dataflow_gets_no_link_to_files_its_owner_and_editors_read(current_server):
+    """A node returns the table of a raster collection of the owner's own,
+    whose output is saved and which no card of the dashboard reads. The owner
+    and an editor they invited draw its files. Another account that opens the
+    dataflow reads the table, and is refused its files; a visitor of the
+    dashboard is told no card reads it."""
+    backend = current_server
+    _name, owner = _account(backend, "owner")
+    editors_name, editor = _account(backend, "editor")
+    _name, reader = _account(backend, "reader")
+    dataflow = _dataflow(backend, owner, pinned=False)
+    collection = _own_collection(backend, owner)
+    api_json(f"{backend}/api/dataflows/{dataflow}/datasets/install", owner, method="POST",
+             payload={"datasetId": collection})
+    _invite(backend, owner, dataflow, editors_name)
+    table = _play(backend, owner, dataflow, f'return curio_load_collection("{collection}")')
+    _save(backend, owner, dataflow, table)
+
+    for token in (owner, editor):
+        link = _link(backend, _canvas(dataflow), table, token=token)
+        _draws(backend, link, ITS_COLOR, at=MIDDLE_OF_THE_FIRST, near=A_FEW_CELLS)
+
+    rows = _ask(f"{backend}/api/projects/{dataflow}/outputs/get-preview?{urlencode({'fileName': table['path']})}",
+                token=reader)
+    assert rows.status == 200, f"the table's rows answered {rows.status}: {rows.text()[:500]}"
+    _refused(_asked_for(backend, _canvas(dataflow), table, token=reader), 403, "collection-not-readable")
+    _refused(_asked_for(backend, _dashboard(dataflow), table), 404, "not-found")
+
+
+# ---------------------------------------------------------------------------
+# What the monitor lists
+# ---------------------------------------------------------------------------
+
+def _listed_without_its_token(backend: str, status: int, address: str) -> None:
+    """A page reports to the monitor that the tile at *address* answered
+    *status*, as it reports an error it leaves uncaught, and the monitor lists
+    the report, with the tile's path. No answer of the monitor's errors holds
+    a part of the token of *address*, once every backend process sent its
+    part. A report past the monitor's budget gets the same answer as one it
+    keeps, so a report it does not list is sent again."""
+    words = f"Map tile {uuid.uuid4().hex} answered {status}"
+    url = backend + address
+    report = {"message": f"{words}: {url}", "stack": f"Error: {words}\n    at draw ({url}:1:1)", "url": url}
+    token = parse_qs(urlsplit(address).query)["t"][0]
+    parts = [part for part in token.split(".") if part]
+    assert len(parts) == 3, "a token is what it says, when it was signed, and its signature"
+
+    deadline = time.monotonic() + PATIENCE_S
+    while True:
+        assert _ask(f"{backend}/api/monitor/errors/client", sent=report).status == 204
+        answer = _ask(f"{backend}/api/monitor/errors")
+        assert answer.status == 200, answer.text()[:500]
+        listed = answer.text()
+        assert not any(part in listed for part in parts), f"the monitor's errors hold a token, after a {status}"
+        said = answer.said()
+        ours = [entry for entry in said["errors"] if words in entry["summary"]]
+        if ours and not (said.get("backendProcesses") or {}).get("missing"):
+            break
+        assert time.monotonic() < deadline, (
+            f"after {PATIENCE_S:g} s the monitor lists {len(ours)} reports of ours, of {said.get('backendProcesses')}")
+        time.sleep(2)
+    for told in (ours[0]["summary"], ours[0]["detail"], ours[0]["context"]["url"]):
+        assert urlsplit(address).path in told, ours[0]
+
+
+def test_the_monitors_errors_hold_no_token_of_a_tile_that_was_refused_or_is_gone(current_server):
+    """Anyone reads the monitor's errors, and whoever holds a link's token
+    draws what it opens. A tile is refused on the path of another dataflow,
+    a 403, then is gone with its raster's file, a 404, and neither leaves its
+    token there, though a page reports each with the tile's address."""
+    backend = current_server
+    _name, owner = _account(backend, "owner")
+    dataflow, other = _two_dataflows(backend, owner)
+    made = _play(backend, owner, dataflow, _writes(BRICK))
+    link = _link(backend, _canvas(dataflow), made, token=owner)
+    _draws(backend, link, BRICK)
+
+    drawn = _tile(link)[0]
+    refused = drawn.replace(dataflow, other)
+    _refused(_ask(backend + refused), 403, "link-refused")
+    _listed_without_its_token(backend, 403, refused)
+
+    # A node of this stack runs in the sandbox's own process, so it can take
+    # the stored file of its input away, as a sweep of the store does.
+    _play(backend, owner, dataflow, "import os\n\nos.remove(input_0.name)\nreturn 1", node=REMOVES, reads=made)
+    _refused(_ask(backend + drawn), 404, "gone")
+    _refused(_ask(backend + drawn), 404, "not-found")
+    _listed_without_its_token(backend, 404, drawn)
