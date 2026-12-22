@@ -391,6 +391,32 @@ def get_output_raster(project_id: str):
 
 
 # ---------------------------------------------------------------------------
+# /api/projects/:id/map-tiles - an output on this canvas as map tiles
+# ---------------------------------------------------------------------------
+@projects_bp.route("/<project_id>/map-tiles", methods=["POST"])
+@require_auth
+def link_map_tiles(project_id: str):
+    """``{fileName, part}``: a link to the map tiles of a raster, or of a
+    table of a raster collection's files, on this dataflow's canvas
+    (``map_tiles.linked`` says what it answers)."""
+    from utk_curio.backend.app.projects import map_tiles
+
+    return map_tiles.linked(
+        lambda asked: map_tiles.on_a_canvas(g.user, project_id, asked, sign_in=get_current_token())
+    )
+
+
+@projects_bp.route("/<project_id>/map-tiles/<z>/<x>/<y>", methods=["GET"])
+def map_tile(project_id: str, z: str, x: str, y: str):
+    """One map tile of a link given on this dataflow's canvas or dashboard,
+    opened by the link's token alone, ``?t=``: a map sends no sign-in with a
+    tile (``map_tiles.tile``)."""
+    from utk_curio.backend.app.projects import map_tiles
+
+    return map_tiles.tile(project_id, z, x, y)
+
+
+# ---------------------------------------------------------------------------
 # GET /api/projects/:id/dashboard - everything a standalone dashboard carries
 # ---------------------------------------------------------------------------
 @projects_bp.route("/<project_id>/dashboard", methods=["GET"])

@@ -6,9 +6,10 @@ The sandbox sizes its pool of isolated children with this
 (``sandbox/isolation/runner.py``), and the backend reads the same number to
 keep a dashboard viewer's runs to part of that pool (``runs/viewer.py``). The
 sandbox's Node slots are :func:`js_parallelism` (``app/worker.py``), its read
-slots :func:`read_parallelism` (``sandbox/reads``), and the thread budget an
-account's processes share counts the three pools
-(``runner.IsolationConfig.from_environment``).
+slots :func:`read_parallelism` (``sandbox/reads``), the places beside them that
+large rasters are made ready for map tiles in :func:`map_tile_builds`
+(``runner.MapTilePlaces``), and the thread budget an account's processes share
+counts the four (``runner.IsolationConfig.from_environment``).
 """
 
 from __future__ import annotations
@@ -102,3 +103,12 @@ def read_parallelism(env=None) -> int:
     except (TypeError, ValueError):
         configured = 0
     return configured if configured > 0 else default_read_parallelism()
+
+
+def map_tile_builds(read_slots: int) -> tuple:
+    """``(accounts', visitors')``: how many large rasters a sandbox of
+    *read_slots* read slots makes ready for map tiles at once, each in a
+    process of its own beside those slots: one for accounts, two with eight
+    slots or more, and one that dashboards' visitors and hosted guests
+    share."""
+    return (2 if read_slots >= 8 else 1), 1

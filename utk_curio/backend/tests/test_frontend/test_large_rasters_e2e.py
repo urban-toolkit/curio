@@ -137,11 +137,13 @@ OVERSIZE_CODE = (
     "return rasterio.open(path)\n"
 )
 
-#: What an Autark map says of a raster past the cap.
+#: What an Autark map says of a raster past the cap, its input_0, of one band,
+#: which map tiles draw as an image.
 CAP_WORDS = (
     "is 4097 by 4096 cells, more than an Autark map loads at its own size "
     "(16777216 cells, 8192 on a side). Crop it in the node that makes it, "
-    "for example with a rasterio window read, and run that node again."
+    "for example with a rasterio window read, and run that node again, "
+    'or draw it as map tiles: "basemap": {"source": {"urlTemplate": "input_0", "attribution": ""}}.'
 )
 
 

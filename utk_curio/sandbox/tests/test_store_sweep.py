@@ -287,7 +287,7 @@ class TheStoreSweepTestCase(unittest.TestCase):
         response = self.client.post("/artifacts/sweep", json={"madeBefore": week_ago})
 
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.get_json(), {"forgotten": 1})
+        self.assertEqual(response.get_json(), {"forgotten": 1, "mapTiles": 0})
         self.assertEqual(self.ids(), {recent})
 
     def test_a_spill_folder_a_stopped_write_left_goes_whatever_its_age(self):
@@ -304,7 +304,8 @@ class TheStoreSweepTestCase(unittest.TestCase):
 
     def test_the_route_removes_a_spill_folder_a_stopped_write_left(self):
         """The route holds the store's connection as it sweeps
-        (``holds_duckdb``): that hold is the sweep's own, and the folder goes."""
+        (``db.connection_in_use``): that hold is the sweep's own, and the
+        folder goes."""
         left = self.spill_folder_left(f"{NOW_MS:013d}_0123abcd")
 
         response = self.client.post("/artifacts/sweep", json={"madeBefore": NOW_MS - 7 * DAY_MS})

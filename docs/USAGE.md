@@ -107,12 +107,13 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 | `--monitor-dir PATH` | `.curio/monitor/` | Where the monitor page keeps its histories, the Usage tab's figures and the open files of the last 90 days, across restarts, readable by the backend's own account alone. Name a folder outside `.curio` when your deploys delete it. See [DEPLOYMENT.md](DEPLOYMENT.md#the-monitor-page) |
 | `--backend-processes N` | 1 | How many backend processes serve, each keeping the dataflows it owns. Above 1 they serve behind nginx on the backend's host and port, which sends each request to the process that owns its dataflow; nginx must be on `PATH`, and `--dev` runs one. See [DEPLOYMENT.md](DEPLOYMENT.md#3-build-and-run) |
 | `--js-parallelism N` | half the host's cores, from 2 to 16 | How many JavaScript nodes the sandbox runs at once |
-| `--read-parallelism N` | the CPUs the sandbox can use, from 2 to 8 | With isolation on, how many reads the sandbox makes at once: stored rasters, geo tables and lists and dicts for the page and for JavaScript nodes' inputs, the outputs a dict of more than 1 MiB that spells `outputs` names, the table a JavaScript node's list or dict saves, a JavaScript node's result of more than 1 MiB that its code writes in a layout of its own, a dataset's extent, zip exports, Parquet files' and JSON and GeoJSON datasets' previews, Parquet files' GeoJSON or CSV exports, the first rows the agents read of a Parquet dataset, the count of a CSV, JSON or GeoJSON dataset's rows, the media URLs a saved output's rows hold, a copy's table with its paths pointed at the account it goes into, GeoPackage, OSM PBF and shapefile imports, a Discovery job's reads (a source's files combined into one table, JSON Lines files, GTFS feeds, a collection's metadata tables, OpenStreetMap layers, and remote GeoParquet files and the areas placed on them), thumbnails, and the details of a collection's files. Each read runs in a process of its own with a memory budget of 1024 MB, but the read of the outputs a node's input names, of a saved output's media URLs, of a copy's paths and a Discovery job's reads, which have the node run's (`--exec-memory-mb`). The reads of a collection's files and a Discovery job's, which adds make several at once, take every slot but one, at least one, so with two slots or more they leave one that they never take, for any other read, a view's among them |
+| `--read-parallelism N` | the CPUs the sandbox can use, from 2 to 8 | With isolation on, how many reads the sandbox makes at once: stored rasters, geo tables and lists and dicts for the page and for JavaScript nodes' inputs, the outputs a dict of more than 1 MiB that spells `outputs` names, the table a JavaScript node's list or dict saves, a JavaScript node's result of more than 1 MiB that its code writes in a layout of its own, a dataset's extent, zip exports, Parquet files' and JSON and GeoJSON datasets' previews, Parquet files' GeoJSON or CSV exports, the first rows the agents read of a Parquet dataset, the count of a CSV, JSON or GeoJSON dataset's rows, the media URLs a saved output's rows hold, a copy's table with its paths pointed at the account it goes into, GeoPackage, OSM PBF and shapefile imports, a Discovery job's reads (a source's files combined into one table, JSON Lines files, GTFS feeds, a collection's metadata tables, OpenStreetMap layers, and remote GeoParquet files and the areas placed on them), thumbnails, and the details of a collection's files. Each read runs in a process of its own with a memory budget of 1024 MB, but the read of the outputs a node's input names, of a saved output's media URLs, of a copy's paths and a Discovery job's reads, which have the node run's (`--exec-memory-mb`). The reads of a collection's files and a Discovery job's, which adds make several at once, take every slot but one, at least one, so with two slots or more they leave one that they never take, for any other read, a view's among them. The reads that draw map tiles share the places of those, at most half of the slots, each with a memory budget of 512 MB. The smaller copies of a large raster that map tiles are drawn from are made outside the slots, each within 1024 MB: one at a time for accounts, two with 8 slots or more, and one for dashboard visitors and hosted guests together |
+| `--map-tiles-max-gb GB` | `10` | How much disk the map tiles of large rasters and of collections' raster files may take together, for every account. Past it, those of the rasters shown longest ago go first, and are made again when a map asks for them. See [DEPLOYMENT.md](DEPLOYMENT.md#security-checklist) |
 | `--package-workers N` | half the host's cores, from 2 to 8 | How many package backend handlers run at once |
 | `--js-registry-url URL` | none | The npm registry a package build fetches JavaScript dependencies from: every request, and every redirect the registry answers with, stays at this URL or under it. Without one, a build that needs a JavaScript dependency is refused |
 | `--js-block-unpinned` / `--no-js-block-unpinned` | off | Whether a package build refuses a JavaScript dependency without a pinned version, rather than warning |
 | `--db-pool-size N` / `--db-pool-overflow N` / `--db-pool-timeout SECONDS` | 64 / 128 / 30 | The backend's database connections: how many it keeps open, how many more it may open while those are all in use, and how long a request waits for one |
-| `--proxy-hops N` | 0 | How many reverse proxies in front of the backend add the visitor's address to `X-Forwarded-For`. The limits per address (sign-in attempts, error reports, a dashboard's runs) then read it there. See [DEPLOYMENT.md](DEPLOYMENT.md#security-checklist) |
+| `--proxy-hops N` | 0 | How many reverse proxies in front of the backend add the visitor's address to `X-Forwarded-For`. The limits per address (sign-in attempts, error reports, a dashboard's runs, map tiles) then read it there. See [DEPLOYMENT.md](DEPLOYMENT.md#security-checklist) |
 | `--shared-guest-name NAME` / `--shared-guest-username NAME` | `Shared Guest` / `guest_shared` | The shared guest, the one account every guest sign-in uses. A new username gives guests a new, empty account |
 | `--guest-packages PACKAGES` | none | The catalog packages every guest has, by folder name with commas between them, such as `model.curio.sam3@1`. Each start adds them, with the packages they need, to the shared guest's account, installs their libraries with the examples', and takes off what an earlier start added that the list no longer names. A name that is not a package of the catalog stops the start. See [DEPLOYMENT.md](DEPLOYMENT.md#packages-every-guest-has) |
 | `--log-to-stdout` / `--no-log-to-stdout` | on | Whether the backend and sandbox write their logs to their output, which the launcher keeps in its own log, or to `utk_curio/logs/` |
@@ -1720,7 +1721,9 @@ interaction dot of its own, which links that view alone (see
   its own size, cell for cell, up to 4096 by 4096 cells and 8192 on a side. A
   larger one is not drawn and the node says so:
   crop it in the node that makes it, for example with a rasterio window read or
-  the `bounds` of `curio_load_data` (see the [Data Catalog](DATA-CATALOG.md)).
+  the `bounds` of `curio_load_data` (see the [Data Catalog](DATA-CATALOG.md)),
+  or, when it is an image, draw it as map tiles (see
+  [Large rasters as map tiles](#large-rasters-as-map-tiles)).
   It needs a CRS with an EPSG code and a north-up grid. A plot or a compute step
   does not read a raster, and a document whose compute pass names one, in the
   pass's own workspace, does not run: the node's error names the pass and the
@@ -2118,6 +2121,76 @@ layers, where they can be hidden.
 {"map": {"basemap": {"source": "osmLight", "opacity": 0.8}, "layerRefs": [{"dataRef": "input_0"}]}}
 ```
 
+### Large rasters as map tiles
+
+A `basemap` also draws a large image of the node's input, such as the
+orthophoto of a city, at its full resolution: Curio's server sends the map
+tiles of the part a view shows, as the view moves. Its `urlTemplate` names the
+input, `input_0` or its chip `[!! input_0 !!]`, where the address of a tile
+service stands otherwise:
+
+```json
+{"map": {
+  "basemap": {"source": {"urlTemplate": "input_0", "attribution": "Cook County"}, "title": "Orthophoto"},
+  "layerRefs": [{"dataRef": "input_1", "getFnv": "width"}]
+}}
+```
+
+The image lies under all the map's layers, and the map opens framed on both. To
+draw the image alone, write `"layerRefs": []`. The input is one of:
+
+- a raster a node returns, as a `rasterio` dataset;
+- a GeoTIFF of the Data Catalog, from its Data Loading node;
+- a raster collection of the Data Catalog, from its Data Loading node, or some
+  of its rows, such as one year's from a Python node:
+  `return input_0[input_0["year"] == 2022]`. The files its rows name, by their
+  `dataset_id` and `file_id`, draw side by side as one image.
+
+**Colors.** The image draws the raster's red, green and blue bands, by the
+colors its file names, else its first three. A raster of one or two bands draws
+its first, in grays. Values from 0 to 255 draw as they are; in a raster that
+holds others, the lowest draws black and the highest white. A cell with no
+value is clear. In a file of four 8-bit bands, the fourth is read as an alpha
+band unless the file says otherwise: of a photo whose fourth band is infrared,
+return the first three.
+
+**Credit.** The map shows the `attribution`. When it is `""`, the map shows the
+credit the raster's file holds, or the source its collection was added from,
+and *Imagery from this dataflow* when there is neither.
+
+**First draw.** Curio prepares a large raster the first time a map draws it,
+which takes seconds, or up to 5 minutes for the largest. Meanwhile the node
+shows that it is running, and a dashboard's tile says *Computing...*. After that
+the image opens at once, for everyone who draws the same file. A raster that
+reads its cells from other files, such as a VRT, is prepared once for each
+account.
+
+**Who sees it.** A raster shows to everyone who opens the dataflow or its
+dashboard. One that reads its cells from other files shows in the dataflow only
+to those who may open these files. A collection's images show to the dataflow's
+owner and the editors they invited, and, with the map pinned, to everyone who
+opens the dashboard or the dataflow. Anyone else sees the map's other layers,
+and a message that says who can see the images.
+
+**Limits.**
+
+- A map draws one image this way.
+- It is an image only: it has no color map, legend, hover or picking. Draw a
+  raster you color by value as a layer (see [Its input](#its-input)).
+- The bands drawn hold at most 6 GB uncompressed, such as 44,000 by 44,000
+  cells of three 8-bit bands. Crop a larger raster, or keep fewer rows of a
+  collection, in a node before the map.
+- A collection draws up to 10,000 files, each north up and on Curio's machine
+  (see [Collections](DATA-CATALOG.md#collections)). They share their CRS, cell
+  size, bands, number type and no-data value. Each draws from its own file
+  alone, so a mask kept in a file beside it, such as a `.msk`, is not read.
+- A raster an Autark node makes, such as a heatmap, draws as a layer.
+
+An image of up to 4096 by 4096 cells also draws as a layer in true color, with
+`rgbBands` (see [GeoTIFF rasters](#geotiff-rasters)). Use that layer for an
+image that goes between the map's other layers, or whose colors each mark a
+class and need a legend.
+
 ### Regions, trips and buildings
 
 A map's `regions` are named areas drawn on the map, each with a `name` no
@@ -2361,7 +2434,9 @@ rotated or sheared grid is refused.
 
 A map draws it as it draws any raster, by one band or in true color by three,
 cell for cell, up to 4096 by 4096 cells and 8192 on a side; for a larger one,
-the node says to give the source a lower `maxRasterCells`.
+the node says to give the source a lower `maxRasterCells`. To draw a larger
+image at its full resolution, bring its file in on the node's input, and draw
+that as map tiles (see [Large rasters as map tiles](#large-rasters-as-map-tiles)).
 
 A layer's `rgbBands`, in place of `getFnv`, names three bands by id or label,
 red, green and blue in that order, and the layer draws them as one true color
@@ -2761,16 +2836,18 @@ the page opens.
   even when the server is unreachable; a change to a control needs the server. The images
   and videos a Simple View tile shows come from the server, to a viewer with no account
   too: the page reads each through a link to that one file, and no other file of yours.
-  Only its owner edits its layout.
+  So do the [map tiles](#large-rasters-as-map-tiles) of a large raster, through a link to
+  that image alone. Only its owner edits its layout.
 
 Two dashboards cannot be served this way: one whose data is too large to travel with the
 page (25 MB), and one with a pinned Autark tile that loads its own data. Opening either
 shows why, naming the nodes to change, and draws nothing. For the second, move the tile's
 `data` section into its own node upstream so its output is saved.
 
-An Autark map tile draws in the viewer's browser, so it needs WebGPU there. A map over a
+A pinned Autark map draws in the viewer's browser, so it needs WebGPU there. A map over a
 raster draws too: the raster travels with the page, and its size counts toward the 25 MB.
-A code node's console output does not show on a dashboard.
+A raster the dashboard draws only as [map tiles](#large-rasters-as-map-tiles) stays on the
+server, outside that limit. A code node's console output does not show on a dashboard.
 
 ## Finding a dataflow
 

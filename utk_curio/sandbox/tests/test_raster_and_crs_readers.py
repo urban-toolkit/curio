@@ -139,7 +139,12 @@ CORE = (
 #: Each function that refers to a reader, by its module and its name in it,
 #: with the number of references it holds and what it does.
 ALLOWED = {
-    ("sandbox/reads/geo_open.py", "raster"): (1, "opens a raster file with rasterio"),
+    ("sandbox/reads/geo_open.py", "raster"): (
+        2, "opens a raster file with rasterio, once more with no smaller copies when its tags name a file for them",
+    ),
+    ("sandbox/reads/geo_open.py", "files_of"): (
+        1, "opens a raster once more as it is, for the list of the files GDAL reads it from",
+    ),
     ("sandbox/reads/geo_open.py", "copy_raster"): (
         1, "writes an open raster to a GeoTIFF with GDAL, checked whole as its write ends",
     ),
@@ -187,6 +192,12 @@ ALLOWED = {
     ),
     ("sandbox/reads/geo_open.py", "crs_label"): (
         1, "names the coordinate system a raster's header gave, as a person reads it",
+    ),
+    ("sandbox/reads/geo_open.py", "box_from_the_web_map"): (
+        1, "turns a box of map tiles into a raster's coordinate system",
+    ),
+    ("sandbox/reads/geo_open.py", "copy_with_levels"): (
+        1, "writes an open raster to a GeoTIFF with smaller copies of it with GDAL, checked whole as its write ends",
     ),
 }
 

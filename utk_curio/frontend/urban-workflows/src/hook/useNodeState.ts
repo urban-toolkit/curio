@@ -20,6 +20,12 @@ export interface NodeOutput {
    * the node stale.
    */
   runKey?: string;
+  /**
+   * On `exec`: the node draws nothing yet. It waits for what the server
+   * prepares, a map's tiles, which can take minutes. An input that lands
+   * meanwhile is drawn at once, in that draw's place (UniversalNode).
+   */
+  waits?: boolean;
 }
 
 export function useNodeState(data: any, nodeType: NodeTemplateId) {

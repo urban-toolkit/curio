@@ -2,8 +2,9 @@
 
 A dashboard served at ``/dashboard/<id>`` is meant to be a finished HTML
 document: it renders its tiles without calling the backend, the sandbox, or
-anything else. That is only possible if the rows the tiles draw travel with the
-page, so this module assembles them.
+anything else but the map tile services its maps name, Curio's own among them.
+That is only possible if the rows the tiles draw travel with the page, so this
+module assembles them.
 
 Two separate things go into the page and they come from different places:
 
@@ -27,7 +28,10 @@ Two separate things go into the page and they come from different places:
     is its GeoTIFF in base64 with the ``X-Curio-Raster`` description; a refused
     one is the status, description and message the editor's map would get. The
     page answers ``fetchRaster`` from these as it answers ``fetchData`` from
-    ``outputs``.
+    ``outputs``. A raster the page's maps draw only as map tiles is not here
+    (:func:`map_tiled_places`): each map asks the backend for the tiles it
+    shows, by the output's filename. Nor is one that no map of the page reads:
+    what any other tile shows of a raster is in its envelope.
 
 Only the outputs a tile actually needs are embedded. A dataflow saved under
 ``--save-node-outputs`` has an output for every node, and a dashboard has no
@@ -47,7 +51,9 @@ import json
 import logging
 from collections import deque
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Callable, Dict, Iterable, List, Optional, Sequence, Set
+from typing import TYPE_CHECKING, Callable, Collection, Dict, Iterable, List, Optional, Sequence, Set
+
+from utk_curio.backend.app.agents.domain.contracts import autk_map_tiles_only
 
 if TYPE_CHECKING:
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
@@ -207,28 +213,31 @@ def is_pinned(node: dict) -> bool:
     return bool(node.get("dashboardPinned"))
 
 
+def _autark_document(node: dict) -> Optional[dict]:
+    """The Autark document a saved *node* holds, its ``content``, or None when
+    that reads as none. A chip standing on its own holds its place
+    (``with_chip_placeholders``), as it does where the spec is classified."""
+    from utk_curio.backend.app.execution.code_references import with_chip_placeholders
+
+    text = node.get("content")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        parsed = json.loads(with_chip_placeholders(text))
+    except (ValueError, TypeError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def _autark_spec_has_data_sources(node: dict) -> bool:
     """True when an Autark tile would run its own data section to draw.
 
     A spec counts as render whenever it declares a map or a plot, whatever else
     it declares, so a render tile can still carry `data` sources. Those are
     compiled and executed when it draws, which on a published page means a call
-    to a server that is not supposed to be needed. A chip standing on its own
-    holds its place (``with_chip_placeholders``), as it does where the spec is
-    classified.
+    to a server that is not supposed to be needed.
     """
-    from utk_curio.backend.app.execution.code_references import with_chip_placeholders
-
-    text = node.get("content")
-    if not isinstance(text, str) or not text.strip():
-        return False
-    try:
-        parsed = json.loads(with_chip_placeholders(text))
-    except (ValueError, TypeError):
-        return False
-    if not isinstance(parsed, dict):
-        return False
-    sources = parsed.get("data")
+    sources = (_autark_document(node) or {}).get("data")
     return isinstance(sources, list) and len(sources) > 0
 
 
@@ -329,6 +338,118 @@ def producers_feeding(spec: dict, node_ids: Iterable[str],
     return sources
 
 
+#: The keys an Autark document names a table by: a layer's, a plot's or a
+#: pass's, the map a plot links to, and the layer a uniform is read from.
+_TABLE_KEYS = frozenset({"dataRef", "mapRef", "layer"})
+
+
+def _names_a_table_by_a_widget(document: dict) -> bool:
+    """Whether *document* names a table by a chip that is no input's, such as
+    a widget's, which a viewer can set to the name of any input. No chip's
+    value is an object that names a table, so one that stands for a whole
+    layer, map or plot names none."""
+    from utk_curio.backend.app.execution.code_references import REFERENCE_RE, parse_reference
+
+    left: list = [document]
+    while left:
+        value = left.pop()
+        if isinstance(value, list):
+            left.extend(value)
+        elif isinstance(value, dict):
+            left.extend(value.values())
+            names = [held for key, held in value.items() if key in _TABLE_KEYS and isinstance(held, str)]
+            if any(parse_reference(chip)["kind"] != "input" for name in names for chip in REFERENCE_RE.findall(name)):
+                return True
+    return False
+
+
+def _map_tiled_inputs(node: dict) -> Set[int]:
+    """The inputs a saved Autark *node* draws as map tiles and reads in no
+    other way, by number (``contracts.autk_map_tiles_only``): none when its
+    content is no document, or when a widget can name one of its tables."""
+    from utk_curio.backend.app.execution.code_references import parse_reference
+
+    document = _autark_document(node)
+    if document is None or _names_a_table_by_a_widget(document):
+        return set()
+    return {parse_reference(name)["slot"] for name in autk_map_tiles_only(document)}
+
+
+def map_tiled_places(spec: dict, packages: Optional["TemplateGrammars"] = None) -> Dict[str, Set[Optional[int]]]:
+    """The saved outputs the page's maps read, by the id of the node that made
+    each, with the places in it (as :func:`raster_places` gives them) whose
+    rasters those maps draw only as map tiles.
+
+    The maps are the pinned Autark nodes, and each Autark node an output goes
+    through on its way to a pinned one, which draws it before it hands it on.
+    No other node asks for a raster's cells, so an output that is not here
+    brings the page none of its rasters. A place is here when each map that
+    reads the output draws the raster there only as map tiles
+    (:func:`_map_tiled_inputs`): a map that also draws it as a layer loads it.
+    An interaction edge feeds a node nothing.
+
+    A document names what its node's circle k is fed ``input_<k>``
+    (``workflow_spec.input_slot``), and each part p of a tuple or a list wired
+    to the node's only circle ``input_<p>``. A raster whose name is not
+    certain counts as loaded: one behind a node of several inputs, one fed to
+    a node with an empty circle before a wired one or with two edges on one
+    circle, and a part of any other tuple or list. *packages* reads the
+    manifests (``TemplateGrammars.for_account()`` when None).
+    """
+    from utk_curio.backend.app.execution.run_plan import directed_edges
+    from utk_curio.backend.app.execution.workflow_spec import input_slot
+    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+
+    packages = packages or TemplateGrammars.for_account()
+    dataflow = (spec or {}).get("dataflow") or {}
+    by_id = {node["id"]: node for node in dataflow.get("nodes") or [] if node.get("id")}
+    incoming: Dict[str, List[dict]] = {}
+    for edge in directed_edges(dataflow.get("edges") or []):
+        source, target = edge.get("source"), edge.get("target")
+        if isinstance(source, str) and isinstance(target, str) and source in by_id:
+            incoming.setdefault(target, []).append(edge)
+
+    def producers(source: str) -> Dict[str, bool]:
+        """The nodes whose outputs an edge from *source* brings, each with
+        whether it comes through nodes of one input alone."""
+        found: Dict[str, bool] = {}
+        queue, seen = deque([(source, True)]), set()
+        while queue:
+            node_id, alone = queue.popleft()
+            if node_id in seen:
+                continue
+            seen.add(node_id)
+            if passes_through(by_id[node_id], packages):
+                edges = incoming.get(node_id, [])
+                queue.extend((edge["source"], alone and len(edges) == 1) for edge in edges)
+            else:
+                found[node_id] = alone
+        return found
+
+    places: Dict[str, Set[Optional[int]]] = {}
+    readers = deque(node_id for node_id, node in by_id.items() if is_pinned(node))
+    read: Set[str] = set()
+    while readers:
+        node_id = readers.popleft()
+        if node_id in read:
+            continue
+        read.add(node_id)
+        node = by_id[node_id]
+        edges = sorted(incoming.get(node_id, []), key=input_slot)
+        readers.extend(edge["source"] for edge in edges if passes_through(by_id[edge["source"]], packages))
+        if not _is_autark_node(node, packages):
+            continue
+        named = [input_slot(edge) for edge in edges] == list(range(len(edges)))
+        tiled = _map_tiled_inputs(node) if named else set()
+        for circle, edge in enumerate(edges):
+            for producer, alone in producers(edge["source"]).items():
+                drawn: Set[Optional[int]] = {None} if alone and circle in tiled else set()
+                if len(edges) == 1 and producer == edge["source"]:
+                    drawn |= tiled
+                places[producer] = places.get(producer, drawn) & drawn
+    return places
+
+
 def _refuse_tiles_that_fetch_their_own_data(
     spec: dict, packages: "TemplateGrammars", name: Optional[str] = None,
 ) -> None:
@@ -376,8 +497,12 @@ def _keyed_frames_as_outputs(value: object) -> Optional[dict]:
     return {"dataType": "outputs", "data": items}
 
 
-def raster_places(envelope: object, data_type: Optional[str]) -> List[Optional[int]]:
-    """The rasters an Autark map asks ``/raster`` for in one saved output.
+def raster_places(
+    envelope: object, data_type: Optional[str], tiled: Collection[Optional[int]] = (),
+) -> List[Optional[int]]:
+    """The rasters an Autark map asks ``/raster`` for in one saved output, but
+    those at the places *tiled*, which the page's maps draw only as map tiles
+    (:func:`map_tiled_places`).
 
     An output saved as a raster is asked for whole (``None``), whatever its
     envelope holds, as ``readGrammarInput`` does. Otherwise its envelope is
@@ -385,10 +510,12 @@ def raster_places(envelope: object, data_type: Optional[str]) -> List[Optional[i
     envelopes are peeled, a dict of frames or rasters reads as a tuple of them, a raster
     by path is the output itself, and one in a tuple or a list is the part at
     its place. A raster that travels as its collection is in the envelope
-    already.
+    already. A map may read a dict's rasters by their keys too, so each of
+    them is asked for, *tiled* or not.
     """
+    whole: List[Optional[int]] = [] if None in tiled else [None]
     if data_type == "raster":
-        return [None]
+        return whole
     value = envelope
     while (
         _is_envelope(value)
@@ -396,18 +523,20 @@ def raster_places(envelope: object, data_type: Optional[str]) -> List[Optional[i
         and value["dataType"] not in _FRAME_KINDS
     ):
         value = value["data"]
-    value = _keyed_frames_as_outputs(value) or value
+    keyed = _keyed_frames_as_outputs(value)
+    value = keyed or value
     if _is_raster_by_path(value):
-        return [None]
+        return whole
+    parts: List[Optional[int]] = []
     if _is_envelope(value) and value["dataType"] == "outputs" and isinstance(value["data"], list):
-        return [
+        parts = [
             index
             for index, item in enumerate(value["data"])
             if _is_raster_by_path(item) and not (isinstance(item.get("path"), str) and item["path"])
         ]
-    if isinstance(value, list):
-        return [index for index, item in enumerate(value) if _is_raster_by_path(item)]
-    return []
+    elif isinstance(value, list):
+        parts = [index for index, item in enumerate(value) if _is_raster_by_path(item)]
+    return parts if keyed else [part for part in parts if part not in tiled]
 
 
 def _raster_record(filename: str, part: Optional[int], answer: dict) -> dict:
@@ -491,9 +620,10 @@ def build_dashboard_payload(
     whether it reads over HTTP or off the disk.
 
     *fetch_raster* is handed a filename and a ``part`` (``None`` for the whole
-    output) for each raster an Autark map asks ``/raster`` for in an output a
-    tile reads as its input (:func:`raster_places`), and returns what
-    ``/raster`` answered:
+    output) for each raster an Autark map of the page asks ``/raster`` for in
+    an output it reads as its input (:func:`raster_places`), but those the
+    page's maps draw only as map tiles (:func:`map_tiled_places`), and returns
+    what ``/raster`` answered:
     ``{"status": 200, "meta", "geotiff": bytes}``, or ``{"status", "meta",
     "message"}`` for a refusal. Its GeoTIFF counts toward *limit_bytes* with
     the output's rows.
@@ -511,9 +641,10 @@ def build_dashboard_payload(
     packages = packages or TemplateGrammars.for_account()
     _refuse_tiles_that_fetch_their_own_data(spec, packages, name=name)
 
-    # The outputs the tiles read as their inputs, which a map on the page may
-    # ask /raster for.
+    # The outputs the tiles read as their inputs, and those of them a map on
+    # the page reads, whose rasters it may ask /raster for.
     needed = dashboard_source_node_ids(spec, packages)
+    read_by_maps = map_tiled_places(spec, packages)
     unreadable: List[str] = []
 
     def cannot_read(node_id: str, filename: str, reason: str) -> None:
@@ -554,7 +685,8 @@ def build_dashboard_payload(
             continue
         outputs[filename] = envelope
         size = _json_bytes(envelope)
-        for part in raster_places(envelope, data_type) if fetch_raster else []:
+        asks = fetch_raster is not None and node_id in read_by_maps
+        for part in raster_places(envelope, data_type, read_by_maps[node_id]) if asks else []:
             try:
                 answer = fetch_raster(filename, part)
             except Exception as exc:

@@ -12,8 +12,9 @@ processes of a start that runs several (``shared_budgets.State``), where each
 address is kept as a digest, so no file holds visitors' addresses.
 
 The monitor's client error reports (``monitor/routes.py``), which only the home
-process takes, and a dashboard viewer's runs (``runs/viewer.py``), whose
-dashboards several processes own, each hold one.
+process takes, a dashboard viewer's runs (``runs/viewer.py``), whose
+dashboards several processes own, and the map tiles (``projects/map_tiles.py``)
+of the dataflows a process owns, each hold one.
 """
 
 from __future__ import annotations

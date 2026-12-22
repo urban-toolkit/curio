@@ -1227,7 +1227,7 @@ the document has nothing for Autark to run; it must be {shape}
 
 ## document.autk-map-no-layers
 
-"{where}.{layers}" is empty, and a map with no layers renders nothing
+"{where}.{layers}" is empty, and a map with no layers and no basemap renders nothing
 
 ## document.autk-shape-fallback
 

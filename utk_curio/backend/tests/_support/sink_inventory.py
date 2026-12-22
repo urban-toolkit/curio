@@ -231,8 +231,6 @@ REASONS = {
         "a fixed word",
     ('discovery/application/media.py', '_render', 'os.fdopen(fd, "wb")'):
         "a thumbnail's JPEG bytes",
-    ('discovery/application/media.py', '_link_secret', 'os.fdopen(fd, "wb")'):
-        "random bytes, this deployment's own link key",
     ('discovery/application/model_acquire.py', 'ModelAcquire._fetch', 'part.open("wb")'):
         "bytes of a model's file through CredentialedTransport.download, a choke",
     ('discovery/application/scan.py', 'ListingCache._run', 'state.error = f"{exc}"[:300] or type(exc).__name__'):
@@ -419,4 +417,6 @@ REASONS = {
         "takes a budget's lock file; writes no text",
     ('common/shared_budgets.py', 'Places._held', 'exclusive_lock(folder / "places.lock", namespace="budget-places", key=self.name)'):
         "takes a budget's lock file; writes no text",
+    ('common/signed_links.py', 'link_secret', 'os.fdopen(fd, "wb")'):
+        "random bytes, this deployment's own link key",
 }

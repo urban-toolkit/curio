@@ -1085,3 +1085,46 @@ KINDS.update({
     "discovery.parquet_footer": discovery_parquet_footer,
     "discovery.parquet_rows": discovery_parquet_rows,
 })
+
+
+def map_tiles_open(values, options, folder):
+    """What a node's output, *values*' one, is to a map drawn from map tiles:
+    a raster's description, or the files the rows of a raster collection name
+    (``reads/map_tiles.py``'s ``open_output``)."""
+    from utk_curio.sandbox.reads import map_tiles
+
+    return map_tiles.open_output(values, options, folder)
+
+
+def map_tiles_files(values, options, folder):
+    """The description of a raster collection's files side by side, from its
+    index (``map_tiles.open_files``)."""
+    from utk_curio.sandbox.reads import map_tiles
+
+    return map_tiles.open_files(values, options, folder)
+
+
+def map_tiles_overviews(values, options, folder):
+    """The smaller copies a large source's tiles of a low zoom are drawn
+    from, written as a TIFF (``map_tiles.build_overviews``)."""
+    from utk_curio.sandbox.reads import map_tiles
+
+    return map_tiles.build_overviews(values, options, folder)
+
+
+def map_tiles_block(values, options, folder):
+    """A block of map tiles, each written as a WebP
+    (``map_tiles.read_block``)."""
+    from utk_curio.sandbox.reads import map_tiles
+
+    return map_tiles.read_block(values, options, folder)
+
+
+# The reads map tiles are made with. A block and the overviews have a budget
+# and a time limit of their own (``runner.READ_BUDGETS``).
+KINDS.update({
+    "map_tiles.open": map_tiles_open,
+    "map_tiles.files": map_tiles_files,
+    "map_tiles.overviews": map_tiles_overviews,
+    "map_tiles.block": map_tiles_block,
+})
