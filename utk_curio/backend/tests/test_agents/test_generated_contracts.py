@@ -460,7 +460,7 @@ class TestThePromptFacts:
                 assert ("or more" in layers) == (rule.layers.most is None)
             if rule.row:
                 row = terms.pop(0)
-                assert row.startswith("one row with ")
+                assert row.startswith("a layer of one row with ")
                 assert re.findall(r'"([^"]+)": "([^"]+)"', row) == list(rule.row)
             assert [term.split()[-1] for term in terms] == [role for role, _ in rule.columns]
             for term, (role, count) in zip(terms, rule.columns):

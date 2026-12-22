@@ -1363,12 +1363,12 @@ class StarterRule:
     #: What the starter holds, in one line.
     description: str
     #: How many columns of each role the rule needs; for an Autark rule, in
-    #: every layer of the input.
+    #: every layer of the input, or in the one ``row`` is of.
     columns: tuple[tuple[str, CountRange], ...] = ()
     #: For an Autark rule, how many layers with geometry the input has.
     layers: CountRange | None = None
-    #: For an Autark rule that asks for a layer of one row, what that row
-    #: holds: each column it names, with its value.
+    #: For an Autark rule that asks for a layer of one row among the input's,
+    #: what that row holds: each column it names, with its value.
     row: tuple[tuple[str, str], ...] = ()
 
 
@@ -2137,8 +2137,10 @@ def _layer_phrase(count: CountRange) -> str:
 
 
 def _row_phrase(row: tuple[tuple[str, str], ...]) -> str:
-    """The one row an Autark starter rule needs, by what its columns hold."""
-    return "one row with " + _join([f"{json.dumps(column)}: {json.dumps(value)}" for column, value in row], "and")
+    """The layer of one row an Autark starter rule needs among the input's, by
+    what that row's columns hold."""
+    pairs = [f"{json.dumps(column)}: {json.dumps(value)}" for column, value in row]
+    return f"a layer of one row with {_join(pairs, 'and')}"
 
 
 def render_starter_ladder(rules: tuple[StarterRule, ...]) -> str:

@@ -56,17 +56,21 @@ export interface AutkStarterRule {
  * place in the ladder, the layers, row and columns it needs and the family it
  * writes) is in `autkStarterLadder` of contracts/visDefaults.json, which the
  * agents' shared preamble states too; a test holds these ids to the ladder's,
- * one builder per rule. A rule that colors its layer by a column writes the
- * column's type and color map of `starterColoring` in contracts/autkGrammar.json,
- * whatever the input, which the backend reads too (the agents' worked examples
- * leave those lines out of an evaluation's answer).
+ * one builder per rule. A builder gets the layers that meet its rule, then the
+ * input's others, which only a rule that asks for a row leaves any of. A rule
+ * that colors its layer by a column writes the column's type and color map of
+ * `starterColoring` in contracts/autkGrammar.json, whatever the input, which
+ * the backend reads too (the agents' worked examples leave those lines out of
+ * an evaluation's answer).
  */
 export const AUTK_STARTER_BUILDERS: Readonly<
-  Record<string, (layers: StarterLayer[]) => Record<string, unknown>>
+  Record<string, (layers: StarterLayer[], others: StarterLayer[]) => Record<string, unknown>>
 > = {
-  "map-tiles": ([layer]) => ({
-    basemap: { source: { urlTemplate: layer.input, attribution: "" } },
+  // The first photo, under the layers that are none, as the rest of the ladder draws them.
+  "map-tiles": ([photo], others) => ({
+    basemap: { source: { urlTemplate: photo.input, attribution: "" } },
     layerRefs: [],
+    ...(chooseAutkStarter(others)?.map as object | undefined),
   }),
   layers: (layers) => ({ layerRefs: layers.map((layer) => ({ dataRef: layer.name })) }),
   "geometry+quantitative": ([layer]) => ({
@@ -103,18 +107,25 @@ function meetsRow(layer: StarterLayer, needs: Readonly<Row> | undefined): boolea
 /**
  * The ladder: first match wins, in the file's order. A rule holds when the
  * input has as many layers as it needs and every layer has the columns it
- * needs and, when it asks for a row, is one row that holds it. The prose
- * counterpart is the table in `docs/USAGE.md`; adding or reordering a rule
- * trips `autkDefaultSpec.test.ts`.
+ * needs, or, when it asks for a row, one of the layers has those columns and is
+ * one row that holds it. The prose counterpart is the table in
+ * `docs/USAGE.md`; adding or reordering a rule trips `autkDefaultSpec.test.ts`.
  */
 export const AUTK_STARTER_RULES: AutkStarterRule[] = visDefaults.autkStarterLadder.map(
-  (rule): AutkStarterRule => ({
-    id: rule.id,
-    when: (layers) =>
-      inRange(layers.length, rule.layers) &&
-      layers.every((layer) => meetsRoles(layer.columns, rule.columns) && meetsRow(layer, rule.row)),
-    build: (layers) => ({ [rule.produces]: AUTK_STARTER_BUILDERS[rule.id](layers) }),
-  }),
+  (rule): AutkStarterRule => {
+    const meets = (layer: StarterLayer) => meetsRoles(layer.columns, rule.columns) && meetsRow(layer, rule.row);
+    return {
+      id: rule.id,
+      when: (layers) =>
+        inRange(layers.length, rule.layers) && (rule.row === undefined ? layers.every(meets) : layers.some(meets)),
+      build: (layers) => ({
+        [rule.produces]: AUTK_STARTER_BUILDERS[rule.id](
+          layers.filter(meets),
+          layers.filter((layer) => !meets(layer)),
+        ),
+      }),
+    };
+  },
 );
 
 /** The document for these layers, or `null` when there is nothing to draw. */

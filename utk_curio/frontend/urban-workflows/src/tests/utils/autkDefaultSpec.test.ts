@@ -161,15 +161,39 @@ describe("the starter of a photo its service gives as map tiles", () => {
     expect(doc(autkStarterText({ frames: [table] }))).toEqual(mapOf("input_0"));
   });
 
-  test("is a layer each when the input has other layers, the photo's box among them", () => {
-    const roads = frame({ name: "roads", fromBundle: true, index: 1, circle: 1 });
-    expect(doc(autkStarterText({ frames: [photo({ fromBundle: true }), roads] })))
-      .toEqual({ map: { layerRefs: [{ dataRef: "input_0" }, { dataRef: "roads" }] } });
+  /** *over*, brought by the input at *place*. */
+  const at = (place: number, over: Partial<GrammarFrame> = {}) => ({ fromBundle: true, index: place, circle: place, ...over });
+  const roads = (place: number) => frame(at(place, { name: "roads" }));
+  const zones = (place: number) => ({ ...geo({ pop: 3 }, { pop: "int64", geometry: "geometry" }), ...at(place, { name: "zones" }) });
+  /** The map of the photo *input* brings, under *layerRefs*. */
+  const under = (layerRefs: unknown[], input = "input_0") => ({ map: { ...mapOf(input).map, layerRefs } });
+
+  test("lies under the input's other layers, which are drawn as they are with no photo", () => {
+    const byPop = { dataRef: "zones", title: "pop", getFnv: "pop", getFnvType: "quantitative", colorMapInterpolator: "interpolateViridis" };
+    const cases: [GrammarFrame[], unknown[]][] = [
+      [[roads(1)], [{ dataRef: "roads" }]],
+      [[zones(1)], [byPop]],
+      [[roads(1), zones(2)], [{ dataRef: "roads" }, { dataRef: "zones" }]],
+    ];
+    for (const [others, layerRefs] of cases) {
+      expect(doc(autkStarterText({ frames: others }))).toEqual({ map: { layerRefs } });
+      expect(doc(autkStarterText({ frames: [photo(at(0)), ...others] }))).toEqual(under(layerRefs));
+    }
+    expect(doc(autkStarterText({ frames: [zones(0), photo(at(1))] }))).toEqual(under([byPop], "input_1"));
+  });
+
+  test("is the first photo alone of several, and no other's box is drawn over it", () => {
+    expect(doc(autkStarterText({ frames: [photo(at(0)), photo(at(1))] }))).toEqual(mapOf("input_0"));
+    expect(doc(autkStarterText({ frames: [roads(0), photo(at(1)), photo(at(2))] })))
+      .toEqual(under([{ dataRef: "roads" }], "input_1"));
   });
 
   test("is a layer when no input's name says the photo, one of the named layers of one input", () => {
+    const aerial = photo({ name: "aerial", fromBundle: true });
     const empty = frame({ name: "roads", payload: rows(), fromBundle: true, index: 1 });
-    expect(doc(autkStarterText({ frames: [photo({ name: "aerial", fromBundle: true }), empty] })))
+    expect(doc(autkStarterText({ frames: [aerial, empty] })))
       .toEqual({ map: { layerRefs: [expect.objectContaining({ dataRef: "aerial", getFnv: "zoom" })] } });
+    expect(doc(autkStarterText({ frames: [aerial, frame({ name: "roads", fromBundle: true, index: 1 })] })))
+      .toEqual({ map: { layerRefs: [{ dataRef: "aerial" }, { dataRef: "roads" }] } });
   });
 });

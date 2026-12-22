@@ -1337,9 +1337,9 @@ each with its own ladder (`vegaDefaultSpec.ts`, `autkDefaultSpec.ts`) over the
 column roles in `starterSpec.ts`. The Autark ladder's first rule reads a row
 too: a table of one row whose `ext` is `tiles` (`TILES_EXT` in
 `sandbox/util/collections.py`) is a photo its service gives as map tiles, and
-its document draws that photo, not the box the row's geometry holds. Neither
-ladder fills a node that opens with a starter its package ships
-(`opensWithPackageStarter`,
+its document draws that photo, not the box the row's geometry holds, under the
+input's other layers, which the rest of the ladder draws. Neither ladder fills
+a node that opens with a starter its package ships (`opensWithPackageStarter`,
 [`registry/packageStarter.ts`](../utk_curio/frontend/urban-workflows/src/registry/packageStarter.ts)),
 so a package template whose input arrives before the starters feed still opens
 with its starter and widgets. A starter a ladder chose is not the node's code

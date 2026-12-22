@@ -75,12 +75,13 @@ const grouped = (counts: Counts) =>
 /** What the one row of a layer holds, by its column. */
 type Values = Readonly<Record<string, unknown>>;
 
-const layersOf = (count: number, counts: Counts, row?: Values): StarterLayer[] =>
+/** *count* layers of those columns, each of one row that holds *row*, or only the one at *only*. */
+const layersOf = (count: number, counts: Counts, row?: Values, only?: number): StarterLayer[] =>
   Array.from({ length: count }, (_, i) => ({
     name: `table_${i}`,
     input: `input_${i}`,
     columns: grouped(counts),
-    ...(row ? { row } : {}),
+    ...(row && (only ?? i) === i ? { row } : {}),
   }));
 
 const holdsRow = (needs: Values | undefined, row: Values | undefined) =>
@@ -160,21 +161,25 @@ describe("the Autark ladder", () => {
   test("the first rule of the file whose layers, row and columns are present writes the document", () => {
     for (const count of [0, 1, 2, 3]) {
       for (const row of EVERY_ROW) {
-        for (const counts of EVERY_COUNTS) {
-          const layers = layersOf(count, counts, row);
-          const expected = AUTK_STARTER_LADDER.find(
-            (rule) =>
-              holds(rule.layers, count) &&
-              layers.every(() => meets(rule.columns, counts) && holdsRow(rule.row, row))
-          );
-          const doc = chooseAutkStarter(layers);
-          if (!expected) {
-            expect(doc).toBeNull();
-            continue;
+        // Every layer holds the row, and then the last of them alone: one is all a rule asks for.
+        for (const only of [undefined, count - 1]) {
+          for (const counts of EVERY_COUNTS) {
+            const layers = layersOf(count, counts, row, only);
+            const expected = AUTK_STARTER_LADDER.find(
+              (rule) =>
+                holds(rule.layers, count) &&
+                meets(rule.columns, counts) &&
+                layers.some((layer) => holdsRow(rule.row, layer.row))
+            );
+            const doc = chooseAutkStarter(layers);
+            if (!expected) {
+              expect(doc).toBeNull();
+              continue;
+            }
+            const rule = AUTK_STARTER_RULES.find((r) => r.id === expected.id);
+            expect(doc).toEqual(rule?.build(layers));
+            expect(Object.keys(doc ?? {})).toEqual([expected.produces]);
           }
-          const rule = AUTK_STARTER_RULES.find((r) => r.id === expected.id);
-          expect(doc).toEqual(rule?.build(layers));
-          expect(Object.keys(doc ?? {})).toEqual([expected.produces]);
         }
       }
     }
