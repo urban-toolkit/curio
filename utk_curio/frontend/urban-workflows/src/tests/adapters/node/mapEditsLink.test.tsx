@@ -31,9 +31,17 @@
  * chosen goes to every part; its parts menu chooses one part instead, whose
  * values the form shows and whose own value Apply sets. A building whose
  * parts no column tells apart gets the form for all of them only.
+ *
+ * On a network of lines, the map shows what a click would do and does it:
+ * Remove's At a point picks every line that meets at a corner, In a box every
+ * line with a corner in a box dragged with Shift held, lit while it is
+ * dragged and none out of view, and Done goes back to picking by a click; a
+ * line drawn in Add ends on the corners near its ends while Snap ends to
+ * corners is on, each told as it is clicked, whatever the zoom after; and
+ * Split splits the picked line where it is clicked, but near its ends.
  */
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { NodeBehaviorData, UseNodeStateReturn } from "../../../registry/types";
 
 // The flow, as a canvas that keeps what its nodes write and routes their selections.
@@ -528,10 +536,17 @@ function layOutCanvases(): () => void {
   };
 }
 
+/** The square of the ground a map's canvas shows, in World Mercator metres: its side, and its bottom left corner. */
+type Ground = { span: number; left: number; bottom: number };
+
+/** What a map shows as it is drawn: a kilometre to a pixel. */
+const WIDE: Ground = { span: SIZE * 1000, left: 0, bottom: 0 };
+
 /**
  * A map as autk-map draws it, on the canvas its run made, looking straight
  * down on World Mercator metres: its origin at the canvas's bottom left
- * corner, a kilometre to a pixel. Destroyed, it keeps its camera, and its
+ * corner, a kilometre to a pixel, until `zoomTo` shows another square of the
+ * ground, as the wheel does. Destroyed, it keeps its camera, and its
  * renderer the canvas's size as it was laid out, while its layer manager
  * lets its layers and its origin go, and reading the origin then throws, as
  * autk-map 5's map does.
@@ -546,7 +561,8 @@ function layOutCanvases(): () => void {
  * `fitBounds` (_support/autkMapFit).
  */
 function projectingMap() {
-  const span = SIZE * 1000;
+  const { span } = WIDE;
+  const ground: Ground = { ...WIDE };
   let layers: any[] = [{ position: new Float32Array([0, 0, 100, 50]), _dimension: 2 }];
   let origin: number[] | undefined = [0, 0];
   let destroyed = false;
@@ -574,10 +590,17 @@ function projectingMap() {
     getFovyRadians: () => Math.PI / 4,
     getFar: () => 1e7,
     resize: jest.fn(),
-    // Clip space, column by column: the span across, from -1 to 1, both ways.
-    getViewProjectionMatrix: () => [2 / span, 0, 0, 0, 0, 2 / span, 0, 0, 0, 0, 1, 0, -1, -1, 0, 1],
+    // Clip space, column by column: the ground shown across, from -1 to 1, both ways.
+    getViewProjectionMatrix: () => [
+      2 / ground.span, 0, 0, 0,
+      0, 2 / ground.span, 0, 0,
+      0, 0, 1, 0,
+      -1 - (2 * ground.left) / ground.span, -1 - (2 * ground.bottom) / ground.span, 0, 1,
+    ],
     // From the eye to the ground under a point of the canvas, at x and y from 0 to 1 from its bottom left.
-    getWorldRayDirection: (x: number, y: number) => [x * span - camera.eye[0], y * span - camera.eye[1], -camera.eye[2]],
+    getWorldRayDirection: (x: number, y: number) => [
+      ground.left + x * ground.span - camera.eye[0], ground.bottom + y * ground.span - camera.eye[1], -camera.eye[2],
+    ],
   };
   camera.resetCamera = jest.fn((up: number[], lookAt: number[], eye: number[]) => {
     camera.up = [...up];
@@ -586,6 +609,10 @@ function projectingMap() {
   });
   return withFitBounds({
     camera,
+    /** Show *next* of the ground from now on. */
+    zoomTo: (next: Ground) => {
+      Object.assign(ground, next);
+    },
     canvas: document.getElementById(`autk-grammar-map-${MAP}`),
     renderer: { pixelWidth: SIZE, pixelHeight: SIZE, cssWidth: SIZE, cssHeight: SIZE },
     layerManager: {
@@ -682,12 +709,14 @@ function clickMap(lonLat: [number, number], shift = false) {
 /**
  * One step of a drag on the map: a press, a move or a release on the map's
  * canvas at *xy*, in the map's own pixels, the main button held while *held*,
- * shift with *shift* and alt with *alt*.
+ * shift with *shift* and alt with *alt*. Past the map's edge, it is on the
+ * page around the map.
  */
 function pointerOnMap(type: "pointerdown" | "pointermove" | "pointerup", [x, y]: [number, number], held: boolean, shift = false, alt = false) {
   const canvas = document.getElementById(`autk-grammar-map-${MAP}`) as HTMLCanvasElement;
+  const under = x < 0 || y < 0 || x > SIZE || y > SIZE ? document.body : canvas;
   act(() => {
-    canvas.dispatchEvent(
+    under.dispatchEvent(
       new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: held ? 1 : 0, shiftKey: shift, altKey: alt, clientX: x, clientY: y }),
     );
   });
@@ -2064,5 +2093,421 @@ test("guard: the draw of an edit that replaced the draw of an earlier one keeps 
     expect(drawnIds()).toEqual([119]);
   } finally {
     release();
+  }
+});
+
+/**
+ * A network of sidewalks, each line named by its segment_id: 1, 2 and 3 meet
+ * at the corner MEETING, and 4 lies apart, north east of them. In degrees.
+ */
+const MEETING: [number, number] = [1.5, 1];
+const WEST_END: [number, number] = [0.5, 1];
+const NORTH_END: [number, number] = [1.5, 2];
+const sidewalk = (id: number, coordinates: [number, number][]) => ({
+  type: "Feature",
+  geometry: { type: "LineString", coordinates },
+  properties: { segment_id: id, f_type: "sidewalk" },
+});
+const NETWORK = {
+  type: "FeatureCollection",
+  features: [
+    sidewalk(1, [WEST_END, MEETING]),
+    sidewalk(2, [MEETING, [2.5, 1]]),
+    sidewalk(3, [MEETING, NORTH_END]),
+    sidewalk(4, [[2.5, 2], [3, 2.5]]),
+  ],
+};
+const NETWORK_KEYED: EditFeaturesSettings = { layer: "input_0", key: "segment_id" };
+
+/** A click on the map at *xy*, in its own pixels, shift-click with *shift*. */
+function clickAt(xy: [number, number], shift = false) {
+  pointerOnMap("pointerdown", xy, true, shift);
+  pointerOnMap("pointerup", xy, false, shift);
+}
+
+test("on a network of lines, Remove's At a point shows the corner under the pointer and the lines that meet there, and a click picks them all for one removal", async () => {
+  const putBack = layOutCanvases();
+  try {
+    nodeInput.current = NETWORK;
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    await openAction("remove");
+    fireEvent.click(screen.getByTestId("interaction-remove-at-a-point"));
+    const overlay = () => screen.getByTestId("map-edit-overlay");
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "corner"));
+    expect(screen.getByTestId("map-edit-tip")).toHaveTextContent("Click a corner to pick every line that meets there. Shift-click adds another. Drag to pan.");
+    const map = lastMap();
+
+    // The pointer 3 px east of the corner where lines 1, 2 and 3 meet: the
+    // map draws the corner, and the three lines lit.
+    const [cx, cy] = onScreen(MEETING);
+    pointerOnMap("pointermove", [cx + 3, cy], false);
+    await waitFor(() => expect(pointsOn(map).map(km)).toEqual([km(toMercator(MEETING))]));
+    const meeting = [[WEST_END, MEETING], [MEETING, [2.5, 1]], [MEETING, NORTH_END]].map((line) => inKm(line));
+    expect(linesOn(map).map((line) => line.map(km))).toEqual(meeting);
+    expect(drawnOverMap()).toEqual([]);
+
+    // Away from every corner, nothing shows.
+    pointerOnMap("pointermove", [cx + 40, cy - 40], false);
+    await waitFor(() => expect(loadedLayers(map)).toEqual([]));
+
+    // A click 3 px off the corner picks the three lines: one removal.
+    clickAt([cx + 3, cy]);
+    await waitFor(() => expect(screen.getByTestId("interaction-remove-picked")).toHaveTextContent("Remove 3 lines"));
+    expect(screen.getByTestId("interaction-active-layer")).toHaveTextContent("3 lines picked.");
+    const [selection] = canvas.interactionsOf(NODE);
+    expect(selection.details.autk_selection.data).toEqual([{ segment_id: 1 }, { segment_id: 2 }, { segment_id: 3 }]);
+    fireEvent.click(screen.getByTestId("interaction-remove-picked"));
+    expect(canvas.settings()?.edits).toEqual([{ op: "remove", ids: [1, 2, 3] }]);
+  } finally {
+    putBack();
+  }
+});
+
+test("on a network of lines, a shift-click At a point adds the lines of another corner, each once, and Done goes back to picking by a click with them still picked", async () => {
+  const putBack = layOutCanvases();
+  try {
+    nodeInput.current = NETWORK;
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    await openAction("remove");
+    fireEvent.click(screen.getByTestId("interaction-remove-at-a-point"));
+    const overlay = () => screen.getByTestId("map-edit-overlay");
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "corner"));
+    const remove = () => screen.getByTestId("interaction-remove-picked");
+
+    // Line 3's north end, then with shift the corner where it meets 1 and 2,
+    // then line 4's west end: line 3 is picked once.
+    clickAt(onScreen(NORTH_END));
+    await waitFor(() => expect(remove()).toHaveTextContent("Remove 1 line"));
+    clickAt(onScreen(MEETING), true);
+    await waitFor(() => expect(remove()).toHaveTextContent("Remove 3 lines"));
+    clickAt(onScreen([2.5, 2]), true);
+    await waitFor(() => expect(remove()).toHaveTextContent("Remove 4 lines"));
+
+    // Done, beside the tip: a click picks one line again, and the four stay picked until it does.
+    fireEvent.click(screen.getByTestId("map-edit-done"));
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "select"));
+    expect(screen.queryByTestId("map-edit-done")).toBeNull();
+    expect(remove()).toHaveTextContent("Remove 4 lines");
+    clickMap([1, 1]);
+    await waitFor(() => expect(remove()).toHaveTextContent("Remove 1 line"));
+    fireEvent.click(remove());
+    expect(canvas.settings()?.edits).toEqual([{ op: "remove", ids: [1] }]);
+  } finally {
+    putBack();
+  }
+});
+
+test("on a network of lines, Remove's In a box draws the box a drag with Shift held makes, and picks every line with a corner in it, whole; a plain drag picks nothing", async () => {
+  const putBack = layOutCanvases();
+  try {
+    nodeInput.current = NETWORK;
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    await openAction("remove");
+    fireEvent.click(screen.getByTestId("interaction-remove-in-a-box"));
+    const overlay = () => screen.getByTestId("map-edit-overlay");
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "box"));
+    expect(screen.getByTestId("map-edit-tip")).toHaveTextContent("Hold Shift and drag a box. Every line with a corner in it is picked. Drag to pan.");
+    const remove = () => screen.getByTestId("interaction-remove-picked");
+    const map = lastMap();
+
+    // A box from x 270 to 290 and y 170 to 300 holds line 2's east end and
+    // line 4's west end, and no corner of lines 1 and 3.
+    const from: [number, number] = [270, 170];
+    const to: [number, number] = [290, 300];
+
+    // Without Shift, the drag is the map's: no box, and nothing picked.
+    pointerOnMap("pointerdown", from, true);
+    pointerOnMap("pointermove", to, true);
+    pointerOnMap("pointerup", to, false);
+    expect(loadedLayers(map)).toEqual([]);
+    expect(remove()).toBeDisabled();
+
+    // With Shift held, the map draws the box while the drag lasts.
+    pointerOnMap("pointerdown", from, true, true);
+    pointerOnMap("pointermove", to, true, true);
+    const ring = [[270, 230], [290, 230], [290, 100], [270, 100], [270, 230]];
+    await waitFor(() => expect(linesOn(map).map((line) => line.map(km))).toContainEqual(ring));
+    expect(drawnOverMap()).toEqual([]);
+
+    // Let go: lines 2 and 4 are picked, line 4 whole though one of its
+    // corners is outside the box, and the box leaves the map.
+    pointerOnMap("pointerup", to, false, true);
+    await waitFor(() => expect(remove()).toHaveTextContent("Remove 2 lines"));
+    expect(screen.getByTestId("interaction-active-layer")).toHaveTextContent("2 lines in the box.");
+    await waitFor(() => expect(loadedLayers(map)).toEqual([]));
+    fireEvent.click(remove());
+    expect(canvas.settings()?.edits).toEqual([{ op: "remove", ids: [2, 4] }]);
+  } finally {
+    putBack();
+  }
+});
+
+/** The lines *map* lights in its tools' own layer: those a pick would take now, each its points in kilometres. */
+const linesLit = (map: any): number[][][] =>
+  loadedLayers(map)
+    .filter((layer) => layer.layerInfo.id === "Map Editor: lines")
+    .flatMap((layer) => layer.features.map((feature: any) => feature.geometry.coordinates.map(km)));
+
+test("on a network of lines, the map lights the lines in a box while it is dragged, and a box dragged past the map's edge stops there, so no line out of view is picked", async () => {
+  const putBack = layOutCanvases();
+  try {
+    // Line 5 lies past the map's east edge, level with line 2: 412 to 445 px from its west one.
+    nodeInput.current = { ...NETWORK, features: [...NETWORK.features, sidewalk(5, [[3.7, 1], [4, 1]])] };
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    await openAction("remove");
+    fireEvent.click(screen.getByTestId("interaction-remove-in-a-box"));
+    const overlay = () => screen.getByTestId("map-edit-overlay");
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "box"));
+    const remove = () => screen.getByTestId("interaction-remove-picked");
+    const map = lastMap();
+    const [second, fourth] = [inKm([MEETING, [2.5, 1]]), inKm([[2.5, 2], [3, 2.5]])];
+
+    // Down to y 200 the box holds line 4's west end alone; down to 300, line
+    // 2's east end too; back up, line 4's alone again. Each is lit whole, and
+    // none is picked yet.
+    pointerOnMap("pointerdown", [270, 170], true, true);
+    pointerOnMap("pointermove", [290, 200], true, true);
+    await waitFor(() => expect(linesLit(map)).toEqual([fourth]));
+    pointerOnMap("pointermove", [290, 300], true, true);
+    await waitFor(() => expect(linesLit(map)).toEqual([second, fourth]));
+    pointerOnMap("pointermove", [290, 200], true, true);
+    await waitFor(() => expect(linesLit(map)).toEqual([fourth]));
+    expect(remove()).toBeDisabled();
+
+    // On past the map's edge, 70 px east of it, over line 5: the box ends at the edge.
+    pointerOnMap("pointermove", [470, 300], true, true);
+    const ring = [[270, 230], [400, 230], [400, 100], [270, 100], [270, 230]];
+    await waitFor(() => expect(linesOn(map).map((line) => line.map(km))).toContainEqual(ring));
+    expect(linesLit(map)).toEqual([second, fourth]);
+    pointerOnMap("pointerup", [470, 300], false, true);
+    await waitFor(() => expect(remove()).toHaveTextContent("Remove 2 lines"));
+    await waitFor(() => expect(loadedLayers(map)).toEqual([]));
+
+    // Done: a click picks again, and the two stay picked.
+    fireEvent.click(screen.getByTestId("map-edit-done"));
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "select"));
+    fireEvent.click(remove());
+    expect(canvas.settings()?.edits).toEqual([{ op: "remove", ids: [2, 4] }]);
+  } finally {
+    putBack();
+  }
+});
+
+test("on a network of lines, a line drawn in Add ends on the corners within 10 px of its ends while Snap ends to corners is on, as the map shows while it is drawn, and where it was clicked once Snap is off", async () => {
+  const putBack = layOutCanvases();
+  try {
+    nodeInput.current = NETWORK;
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    await openAction("add");
+    const overlay = () => screen.getByTestId("map-edit-overlay");
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "draw"));
+    expect(screen.getByTestId("interaction-snap")).toBeChecked();
+    expect(screen.getByTestId("map-edit-tip")).toHaveTextContent(
+      "Click the map to add points. An end within 10 px of a corner snaps to it. Double-click or press Enter to finish, or Esc to cancel.",
+    );
+    const map = lastMap();
+
+    // A click 3 px east of line 1's west end, then the pointer 3 px south of
+    // line 3's north end: the line drawn so far runs between the two corners.
+    const [ax, ay] = onScreen(WEST_END);
+    const [bx, by] = onScreen(NORTH_END);
+    clickAt([ax + 3, ay]);
+    pointerOnMap("pointermove", [bx, by + 3], false);
+    const snapped = inKm([WEST_END, NORTH_END]);
+    await waitFor(() => expect(linesOn(map).map((line) => line.map(km))).toContainEqual(snapped));
+    expect(pointsOn(map).map(km).sort(byPlace)).toEqual([...snapped].sort(byPlace));
+
+    // A click there and Enter: the line added, a sidewalk as every line of
+    // the layer is, ends on the two corners, exactly.
+    clickAt([bx, by + 3]);
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    const drawn = grammarRuns.length;
+    fireEvent.click(within(await screen.findByTestId("interaction-field-f_type")).getByLabelText("sidewalk"));
+    fireEvent.click(screen.getByTestId("interaction-form-submit"));
+    expect(canvas.settings()?.edits).toEqual([
+      expect.objectContaining({ op: "add", id: 5, geometry: { type: "LineString", coordinates: [WEST_END, NORTH_END] }, values: { f_type: "sidewalk" } }),
+    ]);
+    await waitFor(() => expect(grammarRuns).toHaveLength(drawn + 1));
+
+    // Snap off: the next line ends where it was clicked, 3 px off each corner.
+    fireEvent.click(await screen.findByTestId("interaction-snap"));
+    expect(screen.getByTestId("interaction-snap")).not.toBeChecked();
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-map-width", String(SIZE)));
+    // The tip says how to draw one, and no longer that an end snaps.
+    await waitFor(() =>
+      expect(screen.getByTestId("map-edit-tip")).toHaveTextContent(/^Click the map to add points\. Double-click or press Enter to finish, or Esc to cancel\.$/),
+    );
+    clickAt([ax + 3, ay]);
+    clickAt([bx, by + 3]);
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    fireEvent.click(within(await screen.findByTestId("interaction-field-f_type")).getByLabelText("sidewalk"));
+    fireEvent.click(screen.getByTestId("interaction-form-submit"));
+    const edits = (canvas.settings()?.edits ?? []) as any[];
+    expect(edits).toHaveLength(2);
+    expect(edits[1]).toMatchObject({ op: "add", id: 6 });
+    expect(inKm(edits[1].geometry.coordinates)).toEqual([[ax + 3, SIZE - ay], [bx, SIZE - by - 3]]);
+  } finally {
+    putBack();
+  }
+});
+
+/** The 40 km of ground around WEST_END, ten times closer than WIDE: 100 m to a pixel. */
+const CLOSE: Ground = { span: 40000, left: 40000, bottom: 95000 };
+
+test("on a network of lines, an end of a line drawn in Add snaps, or does not, as it is clicked, and a zoom before the line is finished moves neither", async () => {
+  const putBack = layOutCanvases();
+  try {
+    nodeInput.current = NETWORK;
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    await openAction("add");
+    await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", "draw"));
+    /** *map* zoomed to *ground*, once the tools draw a corner 6 px wide there. */
+    const zoom = async (map: any, ground: Ground) => {
+      map.zoomTo(ground);
+      const corner = expect.objectContaining({ pointSize: expect.closeTo((6 * ground.span) / SIZE, 3) });
+      await waitFor(() => expect(map.updateRenderInfo).toHaveBeenLastCalledWith("Map Editor: corners", corner));
+    };
+    /** The line drawn so far finished with Enter and added, a sidewalk: its points, in degrees. */
+    const addLine = async (): Promise<number[][]> => {
+      const draws = grammarRuns.length;
+      fireEvent.keyDown(document.body, { key: "Enter" });
+      fireEvent.click(within(await screen.findByTestId("interaction-field-f_type")).getByLabelText("sidewalk"));
+      fireEvent.click(screen.getByTestId("interaction-form-submit"));
+      await waitFor(() => expect(grammarRuns).toHaveLength(draws + 1));
+      return ((canvas.settings()?.edits ?? []) as any[]).at(-1).geometry.coordinates;
+    };
+
+    // The first end clicked 7 px off line 1's west end, which it snaps to,
+    // then the map zoomed in, where that click would be 73 px off: the end
+    // stays on the corner, on the map and in the line added.
+    const first = lastMap();
+    const [ax, ay] = onScreen(WEST_END);
+    clickAt([ax + 7, ay]);
+    await waitFor(() => expect(pointsOn(first).map(km)).toEqual(inKm([WEST_END])));
+    await zoom(first, CLOSE);
+    expect(pointsOn(first).map(km)).toEqual(inKm([WEST_END]));
+    clickAt([300, 60]);
+    const joined = await addLine();
+    expect(joined[0]).toEqual(WEST_END);
+    expect(inKm([joined[1]])).toEqual([[70, 129]]);
+
+    // The next map zoomed in, where it shows that corner at (157, 244): the
+    // pointer there snaps to it, and an end clicked 40 px east of it does not.
+    const second = lastMap();
+    second.zoomTo(CLOSE);
+    pointerOnMap("pointermove", [157, 244], false);
+    await waitFor(() => expect(pointsOn(second).map(km)).toEqual(inKm([WEST_END])));
+    clickAt([197, 244]);
+    pointerOnMap("pointermove", [197, 244], false);
+    await waitFor(() => expect(pointsOn(second).map(km)).toEqual([[60, 111]]));
+    // Zoomed out, that click is 4 px off the corner: the end stays where it
+    // was clicked, and the line's other end snaps as it is clicked.
+    await zoom(second, WIDE);
+    const [bx, by] = onScreen(NORTH_END);
+    clickAt([bx, by + 3]);
+    pointerOnMap("pointermove", [bx, by - 60], false);
+    await waitFor(() => expect(pointsOn(second).map(km).sort(byPlace)).toEqual([[60, 111], ...inKm([NORTH_END])]));
+    const clear = await addLine();
+    expect(inKm([clear[0]])).toEqual([[60, 111]]);
+    expect(clear[1]).toEqual(NORTH_END);
+  } finally {
+    putBack();
+  }
+});
+
+test("on a network of lines, Split shows the picked line, its ends and the point a click splits it at under the pointer, and a click there writes the line up to that point and the rest as a new line", async () => {
+  const putBack = layOutCanvases();
+  try {
+    nodeInput.current = NETWORK;
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    await openAction("edit");
+    // Line 3 picked by a click halfway along it.
+    clickMap([1.5, 1.5]);
+    fireEvent.click(await screen.findByTestId("interaction-split"));
+    const overlay = () => screen.getByTestId("map-edit-overlay");
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "split"));
+    expect(screen.getByTestId("map-edit-tip")).toHaveTextContent("Click the line where it should split. Both parts keep its values.");
+    const map = lastMap();
+
+    // The pointer 2 px east of line 3: the map draws the line, its two ends,
+    // and the point on it level with the pointer.
+    const [sx, sy] = onScreen([1.5, 1.6]);
+    const point = [km(toMercator(MEETING))[0], SIZE - sy];
+    pointerOnMap("pointermove", [sx + 2, sy], false);
+    await waitFor(() => expect(pointsOn(map).map(km).sort(byPlace)).toEqual([...inKm([MEETING, NORTH_END]), point].sort(byPlace)));
+    expect(linesOn(map).map((line) => line.map(km))).toContainEqual(inKm([MEETING, NORTH_END]));
+    expect(drawnOverMap()).toEqual([]);
+
+    // A click there: line 3 up to the point, and the rest as line 5, the
+    // layer's next segment_id, with line 3's values, both labelled "Split 3".
+    clickAt([sx + 2, sy]);
+    const edits = (canvas.settings()?.edits ?? []) as any[];
+    expect(edits).toMatchObject([
+      { op: "geometry", ids: [3], label: "Split 3" },
+      { op: "add", id: 5, values: { f_type: "sidewalk" }, label: "Split 3" },
+    ]);
+    expect(inKm(edits[0].geometry.coordinates)).toEqual([inKm([MEETING])[0], point]);
+    expect(inKm(edits[1].geometry.coordinates)).toEqual([point, inKm([NORTH_END])[0]]);
+    expect(edits[1].geometry.coordinates[0]).toEqual(edits[0].geometry.coordinates[1]);
+    await waitFor(() => expect(screen.getByTestId("interaction-counts")).toHaveTextContent("0 removed, 0 changed, 1 redrawn, 1 added"));
+
+    // The second click of a double-click, 2 px below the first: line 3 ends
+    // there now, so it splits nothing more, where it would cut off a line 2 px
+    // long, and the tip says why.
+    clickAt([sx + 2, sy + 2]);
+    expect(screen.getByTestId("map-edit-tip")).toHaveTextContent("That is an end of the line, so it was not split.");
+    expect(canvas.settings()?.edits).toHaveLength(2);
+
+    // Done: a click picks again.
+    fireEvent.click(screen.getByTestId("map-edit-done"));
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "select"));
+  } finally {
+    putBack();
+  }
+});
+
+test("on a network of lines, Split's tip names the columns whose values the new line does not get, a list or an object, which an edit cannot hold", async () => {
+  const putBack = layOutCanvases();
+  try {
+    // Line 3 alone holds tags, a list, and source, an object.
+    const [one, two, three, four] = NETWORK.features;
+    const tagged = { ...three, properties: { ...three.properties, tags: ["school route"], source: { year: 2024 }, width_m: 1.5 } };
+    nodeInput.current = { ...NETWORK, features: [one, two, tagged, four] };
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    await openAction("edit");
+    const tip = () => screen.getByTestId("map-edit-tip");
+    // Line 2, which holds neither.
+    clickMap([2, 1]);
+    fireEvent.click(await screen.findByTestId("interaction-split"));
+    await waitFor(() => expect(tip()).toHaveTextContent("Click the line where it should split. Both parts keep its values."));
+    // A click on line 3 picks it instead, still in Split.
+    clickMap([1.5, 1.6]);
+    await waitFor(() =>
+      expect(tip()).toHaveTextContent(
+        "Click the line where it should split. Both parts keep its values, but the new line gets no tags or source: a list or an object is not copied.",
+      ),
+    );
+    clickMap([1.5, 1.6]);
+    const edits = (canvas.settings()?.edits ?? []) as any[];
+    expect(edits[1]).toMatchObject({ op: "add", id: 5, label: "Split 3" });
+    expect(edits[1].values).toEqual({ f_type: "sidewalk", width_m: 1.5 });
+  } finally {
+    putBack();
   }
 });

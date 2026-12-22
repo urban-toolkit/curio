@@ -18,6 +18,24 @@
  *   part of a feature of several to remove it, alt-click a corner to
  *   delete it; move: drag the picked feature to move it whole.
  *
+ * On a layer of lines (`networkTools`), a line drawn ends on the corners
+ * within 10 px of its two ends while Snap ends to corners is on. Whether an
+ * end snaps, and to which corner, is told as its point is placed, by the map
+ * as it is then: a pan or a zoom after it changes neither. And:
+ *
+ * - split: a click on the picked line splits it at the point on it nearest
+ *   the click, which the map shows under the pointer; within 10 px of an end
+ *   of the line, it is that end, and nothing is split;
+ * - corner (At a point): a click on a corner picks every line that meets
+ *   there (shift-click adds them), the corner and its lines shown under the
+ *   pointer;
+ * - box (In a box): a drag with Shift held draws a box, no farther than the
+ *   map's edge, and picks every line with a corner in it, which the map
+ *   lights while the box is dragged; a drag without Shift pans the map.
+ *
+ * Done, beside the tip, ends a way of changing the shape, At a point and In a
+ * box.
+ *
  * A feature of several rows, as an OSM building of several parts is, shows
  * the corners of every part. A drag changes the part it is on alone, and a
  * move moves every part, each keeping its shape: the edits name each part
@@ -33,20 +51,35 @@
  * features a rule matches), which comes back on the interaction edge, the map
  * lights with Autark's own highlight, and the drawing tools are layers of the
  * map itself (`mapEditLayers`): the shape being drawn and its corners, a shape
- * waiting to be added, and the picked feature while it is reshaped or moved,
- * with its corners and midpoints, which a press takes where the map shows
- * them. The map draws the layers, with the edits made, again after each one.
+ * waiting to be added, the lines a pick would take, and the picked feature
+ * while it is reshaped or moved, with its corners and midpoints, which a press
+ * takes where the map shows them. The map draws the layers, with the edits
+ * made, again after each one.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFlowContext } from "../../providers/FlowProvider";
 import type { SelectionId } from "../../utils/references/selectionTags";
 import { withArticle, type Geometry } from "../../utils/editFeatures/editFeatures";
-import { kindOf, type EditedFeature } from "../../utils/editFeatures/layerModel";
-import { editMap, editMapLayerId, editMapPositions, useMapEdit } from "../../utils/editFeatures/mapEditBus";
+import { carriedValues, kindOf, type EditedFeature } from "../../utils/editFeatures/layerModel";
+import { editMap, editMapLayerId, editMapPositions, mapSession, useMapEdit } from "../../utils/editFeatures/mapEditBus";
 import { editSelection, selectedIdsIn, toggledIds, type SentSelection } from "../../utils/editFeatures/mapEditSelection";
 import { partsOf, withoutPart } from "../../utils/editFeatures/geometryParts";
 import { handlesOf, toRings, type Handle } from "../../utils/editFeatures/geometryRings";
 import { showMapEditTools, type MapEditTools } from "../../utils/editFeatures/mapEditLayers";
+import {
+  CORNER_REACH_PX,
+  cornerKey,
+  cornerNear,
+  cornersOf,
+  linesAtCorner,
+  linesInBox,
+  piecesOf,
+  pointAt,
+  snapEnds,
+  splitPlace,
+  type LinePlace,
+  type PlacedPoint,
+} from "../../utils/editFeatures/networkTools";
 import {
   cameraKey,
   cameraView,
@@ -61,6 +94,8 @@ import {
   showView,
   tiltedAgain,
   type CameraView,
+  type DrawnSize,
+  type Projection,
   type XY,
 } from "../../utils/editFeatures/mapEditGeometry";
 import { isTypingTarget } from "../canvasKeyBindings";
@@ -73,13 +108,94 @@ import styles from "./MapEditOverlay.module.css";
 type Gesture =
   | { kind: "click"; start: XY; moved: boolean; shift: boolean }
   | { kind: "corner" | "mid"; row: number; ring: number; index: number; shape?: Geometry }
-  | { kind: "move"; origins: [number, Geometry][]; at: XY };
+  | { kind: "move"; origins: [number, Geometry][]; at: XY }
+  | { kind: "box"; start: XY; end: XY };
 
 /** A handle of one row of the picked feature: the row's place among the features, and its part, the row's place among the feature's rows. */
 type PartHandle = Handle & { row: number; part: number };
 
 /** A screen position to a tenth of a pixel. */
 const tenth = (v: number) => Math.round(v * 10) / 10;
+
+/** The least a box dragged with Shift held spans each way, in screen pixels, to pick anything. */
+const BOX_MIN_PX = 3;
+
+/** Whether the box between the screen points *a* and *b* spans enough each way to pick anything. */
+const isBox = (a: XY, b: XY): boolean => Math.abs(b[0] - a[0]) >= BOX_MIN_PX && Math.abs(b[1] - a[1]) >= BOX_MIN_PX;
+
+/** The point of the map nearest the screen point *s*, which a drag can take past its edge: a box holds only what the map shows. */
+const inView = ([x, y]: XY, p: Projection): XY => [Math.max(0, Math.min(p.width, x)), Math.max(0, Math.min(p.height, y))];
+
+/** The box between the screen points *a* and *b*, as a shape of the layer worked on. */
+const boxShapeOf = ([x0, y0]: XY, [x1, y1]: XY, p: Projection): Geometry => ({
+  type: "Polygon",
+  coordinates: [[p.toData(x0, y0), p.toData(x1, y0), p.toData(x1, y1), p.toData(x0, y1), p.toData(x0, y0)]],
+});
+
+/** The lines of *features* with a corner in that box: those lit while it is dragged, and those picked when it is let go. */
+const linesInBoxOf = (features: readonly EditedFeature[], a: XY, b: XY, p: Projection): SelectionId[] =>
+  linesInBox(features, p.toData(a[0], a[1]), p.toData(b[0], b[1]), p);
+
+/** The features no tool names, always this list. */
+const NONE: SelectionId[] = [];
+
+/** The shapes of the features *ids* names, a feature of several rows' each, in the layer's order. */
+function shapesNamed(features: readonly EditedFeature[], ids: readonly SelectionId[]): Geometry[] {
+  if (ids.length === 0) return [];
+  const named = new Set(ids.map(String));
+  return features.flatMap((f) => (f.geometry && f.id !== null && named.has(String(f.id)) ? [f.geometry] : []));
+}
+
+/** How many columns the tip of Split names of those the new line does not get. */
+const LEFT_NAMED = 3;
+
+/**
+ * What the tip of Split says of the columns *left*, whose values are lists or
+ * objects, which an edit cannot hold: that the new line gets none of them.
+ */
+function leftWords(left: readonly string[], noun: string): string {
+  if (left.length === 0) return "";
+  const named = left.length > LEFT_NAMED + 1 ? [...left.slice(0, LEFT_NAMED), `${left.length - LEFT_NAMED} more columns`] : left;
+  const words = named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} or ${named[named.length - 1]}`;
+  return `, but the new ${noun} gets no ${words}: a list or an object is not copied`;
+}
+
+/**
+ * Where a click at screen point *s* splits the picked line: the row it is
+ * on, of *rows* (the picked feature's, by their places among *features*), the
+ * place on it, and the point there, when *s* is within reach of the line as
+ * the map draws it; else null.
+ */
+function splitPlaceAt(
+  features: readonly EditedFeature[],
+  rows: readonly number[],
+  s: XY,
+  p: Projection,
+  size: DrawnSize,
+): { row: number; place: LinePlace; at: XY } | null {
+  const here = p.toData(s[0], s[1]);
+  let best: { row: number; place: LinePlace; at: XY; distance: number } | null = null;
+  for (const row of rows) {
+    const geometry = features[row]?.geometry;
+    const place = splitPlace(geometry, here, CORNER_REACH_PX, p);
+    const at = place ? pointAt(geometry, place) : null;
+    if (!place || !at) continue;
+    const reach = Math.max(CORNER_REACH_PX, p.pixels(at, size.lineHalfWidth));
+    if (place.distance <= reach && (!best || place.distance < best.distance)) best = { row, place, at, distance: place.distance };
+  }
+  return best;
+}
+
+// The e2e tests place the pointer on a point of the layer worked on through
+// it (test_frontend/test_map_network_tools_e2e.py): where the map *mapId*
+// shows *xy*, in the map's own pixels, while a Map Editor node edits on it.
+if (typeof window !== "undefined") {
+  (window as any).__curio_mapEditScreen = (mapId: string, xy: XY): XY | null => {
+    const active = mapSession(mapId)?.active;
+    const p = active ? projectionOf(editMap(mapId), active.geographic) : null;
+    return p ? p.toScreen(xy) : null;
+  };
+}
 
 export default function MapEditOverlay({
   mapId,
@@ -96,13 +212,16 @@ export default function MapEditOverlay({
   const mapData = (flow?.nodes ?? []).find((n: any) => n.id === mapId)?.data;
   const box = useRef<HTMLDivElement>(null);
   const [, setTick] = useState(0);
-  const [draft, setDraft] = useState<XY[]>([]);
+  // The points of the shape being drawn, each with the corner it snapped to where it was placed.
+  const [draft, setDraft] = useState<PlacedPoint[]>([]);
   const [hover, setHover] = useState<XY | null>(null);
   // Why the last gesture was refused, which the tip says until the next press
   // on the map, Backspace or Escape while drawing, or a change of mode.
   const [refusal, setRefusal] = useState<string | null>(null);
   // The shapes a drag gives rows of the picked feature, by each row's place among the features.
   const [dragShapes, setDragShapes] = useState<Record<number, Geometry> | null>(null);
+  // In a box: the box a drag with Shift held draws, its two corners on the screen.
+  const [boxDrag, setBoxDrag] = useState<[XY, XY] | null>(null);
   const gesture = useRef<Gesture | null>(null);
   // The row the last click that picked landed on: the part a new part joins.
   const pickedRow = useRef<EditedFeature | null>(null);
@@ -139,6 +258,8 @@ export default function MapEditOverlay({
   useEffect(() => {
     setDraft([]);
     setRefusal(null);
+    setBoxDrag(null);
+    setHover(null);
   }, [mode, kind, active?.table]);
 
   const projection = active && map ? projectionOf(map, active.geographic) : null;
@@ -204,15 +325,65 @@ export default function MapEditOverlay({
     [shown, pickedRows, changingKey],
   );
 
+  // How big the map draws the layer's points and lines, for what a click reaches.
+  const size = drawnSize(map, active?.table ? editMapLayerId(mapId, active.table) : undefined);
+
+  // A layer of lines: the corners a drawn end snaps to, while Snap ends to
+  // corners is on, and At a point picks at.
+  const snapOn = mode === "draw" && kind === "lines" && !!active?.snap;
+  const lineCorners = useMemo(
+    () => (kind === "lines" && (snapOn || mode === "corner") ? cornersOf(features) : []),
+    [kind, snapOn, mode, features],
+  );
+  const near = (xy: XY | null | undefined): XY | null =>
+    xy && projection ? cornerNear(lineCorners, xy, CORNER_REACH_PX, projection) : null;
+  // The shape being drawn as Finish would add it now, a line's ends on the
+  // corners they snapped to, and the pointer on the corner a click there
+  // would end on.
+  const placed = snapEnds(draft);
+  const hoverSnap = snapOn ? near(hover) : null;
+  // Split: the picked line, its ends, the point a click splits it at now, and
+  // the columns the new line would not get.
+  const pointer = hover && projection ? projection.toScreen(hover) : null;
+  const splitShapes = mode === "split" ? pickedRows.flatMap((row) => (shown[row]?.geometry ? [shown[row].geometry as Geometry] : [])) : [];
+  const splitHere = mode === "split" && pointer && projection ? splitPlaceAt(shown, pickedRows, pointer, projection, size) : null;
+  const splitCorners: XY[] = [
+    ...splitShapes.flatMap((shape) => piecesOf(shape).flatMap((piece) => (piece.length > 0 ? [piece[0], piece[piece.length - 1]] : []))),
+    ...(splitHere ? [splitHere.at] : []),
+  ];
+  const splitLeaves = mode === "split" ? [...new Set(pickedRows.flatMap((row) => carriedValues(features[row]?.properties, active?.key).left))] : [];
+  // At a point: the corner under the pointer and the lines that meet there,
+  // looked up again only when the pointer is on another corner.
+  const cornerHere = mode === "corner" ? near(hover) : null;
+  const cornerAt = cornerHere ? cornerKey(cornerHere) : null;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const meeting = useMemo(() => (cornerHere ? linesAtCorner(features, cornerHere) : NONE), [features, cornerAt]);
+  // In a box: the box being dragged, filled and outlined, and the lines with a corner in it.
+  const boxHere = mode === "box" && boxDrag && isBox(boxDrag[0], boxDrag[1]) ? boxDrag : null;
+  const boxShape = boxHere && projection ? boxShapeOf(boxHere[0], boxHere[1], projection) : null;
+  const boxed = boxHere && projection ? linesInBoxOf(features, boxHere[0], boxHere[1], projection) : NONE;
+  // The lines a pick there would take, the same list while they are the same lines.
+  const litIds = mode === "box" ? boxed : meeting;
+  const litKey = JSON.stringify(litIds);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const lit = useMemo(() => shapesNamed(features, litIds), [features, litKey]);
+
   // The tools, drawn by the map as layers of its own: a shape waiting to be
-  // added, the feature being reshaped or moved with its handles, and the
-  // shape being drawn, its corners and the pointer.
+  // added, the feature being reshaped or moved with its handles, the shape
+  // being drawn, its corners and the pointer, and on a layer of lines the
+  // line to split, the corner under the pointer or the box, with its lines.
   const tools: MapEditTools | null =
     active && projection
       ? {
-          shapes: [...(active.draft ? [active.draft] : []), ...changed],
-          path: mode === "draw" && draft.length > 0 ? [...draft, ...(hover ? [hover] : [])] : [],
-          corners: [...(mode === "draw" ? draft : []), ...(handles?.corners.map((c) => c.at) ?? [])],
+          lit,
+          shapes: [...(active.draft ? [active.draft] : []), ...changed, ...splitShapes, ...(boxShape ? [boxShape] : [])],
+          path: mode === "draw" && draft.length > 0 ? [...placed, ...(hover ? [hoverSnap ?? hover] : [])] : [],
+          corners: [
+            ...(mode === "draw" ? [...placed, ...(hoverSnap ? [hoverSnap] : [])] : []),
+            ...(handles?.corners.map((c) => c.at) ?? []),
+            ...splitCorners,
+            ...(cornerHere ? [cornerHere] : []),
+          ],
           midpoints: handles?.midpoints.map((c) => c.at) ?? [],
           hidden: changing !== null && hiddenPositions.length > 0 ? { layer: editMapLayerId(mapId, active.table), positions: hiddenPositions } : null,
         }
@@ -234,6 +405,14 @@ export default function MapEditOverlay({
     if (!active?.key || active.draft || active.rule) return;
     const ids = id === null ? (additive ? selected : []) : additive ? toggledIds(selected, id) : [id];
     sendSelection(editSelection(ids, active.key, active.table));
+  };
+  /** A pick of the lines *ids*, At a point's or In a box's: those alone, or with shift added to what the node selects now. */
+  const pickLines = (ids: SelectionId[], additive: boolean) => {
+    if (!active?.key || active.draft || active.rule) return;
+    if (additive) {
+      const had = new Set(selected.map(String));
+      sendSelection(editSelection([...selected, ...ids.filter((id) => !had.has(String(id)))], active.key, active.table));
+    } else sendSelection(editSelection(ids, active.key, active.table));
   };
 
   // Every layer is worked on in 2D, from straight above with the buildings
@@ -268,19 +447,24 @@ export default function MapEditOverlay({
   const finishDraft = useCallback(() => {
     if (!session) return;
     let refused: string | null;
-    if (kind === "lines" && draft.length >= 2) refused = session.onDrawn({ type: "LineString", coordinates: draft }, pickedRow.current);
-    else if (kind === "areas" && draft.length >= 3) refused = session.onDrawn({ type: "Polygon", coordinates: [[...draft, draft[0]]] }, pickedRow.current);
-    else return;
+    if (kind === "lines" && draft.length >= 2) {
+      // Its two ends on the corners they snapped to as they were placed.
+      const line = snapEnds(draft);
+      refused = line.length >= 2
+        ? session.onDrawn({ type: "LineString", coordinates: line }, pickedRow.current)
+        : `Both ends of that ${active?.noun ?? "line"} snap to one corner, so it was not added.`;
+    } else if (kind === "areas" && draft.length >= 3) {
+      const ring = draft.map((point) => point.at);
+      refused = session.onDrawn({ type: "Polygon", coordinates: [[...ring, ring[0]]] }, pickedRow.current);
+    } else return;
     setRefusal(refused ?? null);
     // A shape refused keeps its corners, to take one back with Backspace or give up with Esc.
     if (!refused) setDraft([]);
-  }, [session, kind, draft]);
+  }, [session, kind, draft, active?.noun]);
 
   // The latest of everything the listeners read, so they are added once.
-  // How big the map draws the layer's points and lines, for what a click reaches.
-  const size = drawnSize(map, active?.table ? editMapLayerId(mapId, active.table) : undefined);
-  const live = useRef({ session, active, projection, features, shown, pickedRows, handles, mode, kind, draft, finishDraft, dragShapes, size, pick });
-  live.current = { session, active, projection, features, shown, pickedRows, handles, mode, kind, draft, finishDraft, dragShapes, size, pick };
+  const live = useRef({ session, active, projection, features, shown, pickedRows, handles, mode, kind, draft, finishDraft, dragShapes, size, pick, pickLines, snapOn, lineCorners });
+  live.current = { session, active, projection, features, shown, pickedRows, handles, mode, kind, draft, finishDraft, dragShapes, size, pick, pickLines, snapOn, lineCorners };
 
   useEffect(() => {
     const host = box.current?.parentElement;
@@ -349,6 +533,13 @@ export default function MapEditOverlay({
         host.style.cursor = "grabbing";
         return;
       }
+      // In a box, a drag with Shift held draws the box; a plain drag pans the map.
+      if (m === "box" && event.shiftKey) {
+        stop(event);
+        gesture.current = { kind: "box", start: s, end: s };
+        host.style.cursor = "crosshair";
+        return;
+      }
       // A press the map may turn into a pan: a click only if it stays put.
       gesture.current = { kind: "click", start: s, moved: false, shift: event.shiftKey };
     };
@@ -356,14 +547,18 @@ export default function MapEditOverlay({
       const { projection: p, handles: k, mode: m, features: rows, shown: all, pickedRows: picked } = live.current;
       if (!p) return;
       const s = local(event);
-      if (m === "draw") setHover(p.toData(s[0], s[1]));
+      // Drawing, and on a layer of lines splitting or picking at a point, the
+      // map shows what a click there would do.
+      if (m === "draw" || m === "split" || m === "corner") setHover(p.toData(s[0], s[1]));
       const g = gesture.current;
       if (!g) {
         // A corner shows it can be dragged and a midpoint that it adds one;
         // moving it whole, the picked feature that it can be grabbed with shift held.
         const handle = k ? handleAt(k, s, p) : null;
         const grab = m === "move" && event.shiftKey && hitAt(picked.map((row) => all[row]), s, p, live.current.size) !== null;
-        host.style.cursor = handle ? (handle.kind === "corner" ? "grab" : "copy") : grab ? "grab" : "";
+        // Splitting and picking at a point aim, and so does In a box with Shift held.
+        const aim = m === "split" || m === "corner" || (m === "box" && event.shiftKey);
+        host.style.cursor = handle ? (handle.kind === "corner" ? "grab" : "copy") : grab ? "grab" : aim ? "crosshair" : "";
         return;
       }
       // Shift-drag would tilt and turn Autark's camera, which the view from
@@ -377,6 +572,11 @@ export default function MapEditOverlay({
       // a move with the button held even when it never saw the press, and
       // panning under the pointer would leave the feature where it was.
       stop(event);
+      if (g.kind === "box") {
+        g.end = inView(s, p);
+        setBoxDrag([g.start, g.end]);
+        return;
+      }
       const at = p.toData(s[0], s[1]);
       if (g.kind === "move") {
         // Every part by the same offset, each keeping its shape.
@@ -400,8 +600,18 @@ export default function MapEditOverlay({
       const g = gesture.current;
       gesture.current = null;
       if (g?.kind === "move") host.style.cursor = "grab";
+      if (g?.kind === "box") {
+        setBoxDrag(null);
+        host.style.cursor = event.shiftKey ? "crosshair" : "";
+      }
       const { projection: p, session: s, mode: m, kind: k, features: rows, shown: all, dragShapes: dragged, size: z } = live.current;
       if (!g || !p || !s) return;
+      // A box dragged with Shift held picks every line with a corner in it, in place of the pick before.
+      if (g.kind === "box") {
+        const end = inView(local(event), p);
+        if (isBox(g.start, end)) live.current.pickLines(linesInBoxOf(rows, g.start, end, p), false);
+        return;
+      }
       // A click on a midpoint adds its corner there, to that part; no drag is needed.
       if (g.kind === "mid") {
         const geometry = rows[g.row]?.geometry;
@@ -427,13 +637,37 @@ export default function MapEditOverlay({
       const at = p.toData(g.start[0], g.start[1]);
       if (m === "draw") {
         if (k === "points") setRefusal(s.onDrawn({ type: "Point", coordinates: at }, pickedRow.current) ?? null);
-        else setDraft((current) => [...current, at]);
+        else {
+          // The corner it snaps to is told here, by the map as it is now: a
+          // zoom before the line is finished changes no end already placed.
+          const corner = live.current.snapOn ? cornerNear(live.current.lineCorners, at, CORNER_REACH_PX, p) : null;
+          setDraft((current) => [...current, { at, corner }]);
+        }
         return;
+      }
+      // In a box, a click picks nothing: the box is dragged with Shift held.
+      if (m === "box") return;
+      // At a point, a click on a corner picks every line that meets there,
+      // and a shift-click adds them; a click on no corner clears the pick.
+      if (m === "corner") {
+        const corner = cornerNear(live.current.lineCorners, at, CORNER_REACH_PX, p);
+        if (corner) live.current.pickLines(linesAtCorner(rows, corner), g.shift);
+        else if (!g.shift) live.current.pickLines([], false);
+        return;
+      }
+      // Split, a click on the picked line splits it there, or says why not.
+      if (m === "split") {
+        const where = splitPlaceAt(all, live.current.pickedRows, g.start, p, z);
+        if (where) {
+          setRefusal(s.onSplit?.(rows[where.row], where.place) ?? null);
+          return;
+        }
       }
       // A click picks the feature under it, by the row it lands on.
       const found = hitAt(all, g.start, p, z);
       pickedRow.current = found ? rows[all.indexOf(found)] ?? null : null;
-      if (m === "reshape" || m === "move") {
+      // Changing a shape, a click on another feature picks that one instead.
+      if (m === "reshape" || m === "move" || m === "split") {
         if (found) live.current.pick(found.id, false);
         return;
       }
@@ -464,12 +698,19 @@ export default function MapEditOverlay({
       } else handled = false;
       if (handled) stop(event);
     };
+    // In a box, Shift pressed shows a box can be drawn, before the pointer moves.
+    const onShift = (event: KeyboardEvent) => {
+      if (event.key !== "Shift" || live.current.mode !== "box" || gesture.current) return;
+      host.style.cursor = event.type === "keydown" ? "crosshair" : "";
+    };
     window.addEventListener("pointerdown", onDown, true);
     host.addEventListener("dblclick", onDouble, true);
     host.addEventListener("click", onClick, true);
     window.addEventListener("pointermove", onMove, true);
     window.addEventListener("pointerup", onUp, true);
     window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keydown", onShift, true);
+    window.addEventListener("keyup", onShift, true);
     return () => {
       window.removeEventListener("pointerdown", onDown, true);
       host.removeEventListener("dblclick", onDouble, true);
@@ -477,6 +718,8 @@ export default function MapEditOverlay({
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerup", onUp, true);
       window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keydown", onShift, true);
+      window.removeEventListener("keyup", onShift, true);
       host.style.cursor = "";
     };
   }, [!!active]);
@@ -503,16 +746,24 @@ export default function MapEditOverlay({
     (refusal ?? (mode === "draw"
       ? kind === "points"
         ? `Click the map to place a ${noun}. Drag to pan.`
-        : "Click the map to add points. Double-click or press Enter to finish, or Esc to cancel."
+        : active.snap
+          ? `Click the map to add points. An end within ${CORNER_REACH_PX} px of a corner snaps to it. Double-click or press Enter to finish, or Esc to cancel.`
+          : "Click the map to add points. Double-click or press Enter to finish, or Esc to cancel."
       : mode === "reshape"
         ? kind === "points"
           ? `Drag the ${noun} to move it.`
           : `Drag a corner to move it. Click or drag a midpoint to add one, and alt-click a corner to delete it.${pieces ? " Alt-click inside a part to remove it." : ""}`
         : mode === "move"
           ? `Shift-drag the ${noun} to move it. Drag to pan.`
-          : `Click ${withArticle(noun)} to pick it, and shift-click to add one. Drag to pan.`));
-  // Changing a shape, Done goes back to panning.
-  const shaping = mode === "reshape" || mode === "move";
+          : mode === "split"
+            ? `Click the ${noun} where it should split. Both parts keep its values${leftWords(splitLeaves, noun)}.`
+            : mode === "corner"
+              ? `Click a corner to pick every ${noun} that meets there. Shift-click adds another. Drag to pan.`
+              : mode === "box"
+                ? `Hold Shift and drag a box. Every ${noun} with a corner in it is picked. Drag to pan.`
+                : `Click ${withArticle(noun)} to pick it, and shift-click to add one. Drag to pan.`));
+  // Done ends the mode: changing a shape goes back to Pan, At a point and In a box to Click.
+  const doneEnds = mode === "reshape" || mode === "move" || mode === "split" || mode === "corner" || mode === "box";
 
   return (
     <div
@@ -529,7 +780,7 @@ export default function MapEditOverlay({
         <span data-testid="map-edit-tip" className={styles.tip}>
           {tip}
         </span>
-        {shaping && session?.onShapeDone ? (
+        {doneEnds && session?.onShapeDone ? (
           <button type="button" data-testid="map-edit-done" className={`nodrag nopan ${styles.button}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => session.onShapeDone?.()}>
             Done
           </button>

@@ -35,6 +35,13 @@ _BOX_JS = r"""(selector) => {
     return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
 }"""
 
+# Each element's box, null for one that is not laid out.
+_BOXES_JS = r"""(first, rest) => [first, ...rest].map((el) => {
+    if (!el.getClientRects().length) return null;
+    const r = el.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+})"""
+
 # A point on the canvas where the pointer rests on nothing that shows a
 # tooltip, away from the element *avoid* finds: the bare pane when some is in
 # view, else a part of a card that holds no control and no editor.
@@ -328,6 +335,16 @@ def element_box(page, selector: str) -> dict:
     box = page.evaluate(_BOX_JS, selector)
     assert box, f"nothing on the page matches {selector}"
     return box
+
+
+def boxes_at_once(*locators) -> list[dict]:
+    """Each locator's box, all read in one call, so a scroll between two reads,
+    such as a chat's as it follows its newest message, never sets them apart."""
+    first, *rest = [locator.element_handle() for locator in locators]
+    boxes = first.evaluate(_BOXES_JS, rest)
+    for locator, box in zip(locators, boxes):
+        assert box, f"{locator} is not laid out"
+    return boxes
 
 
 def box_middle(box: dict) -> tuple[float, float]:

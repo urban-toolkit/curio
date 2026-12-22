@@ -1340,7 +1340,10 @@ class TestResearcher:
         # 2026-12-12: rule 4 tells the Builder to keep a node other scenarios
         # read or feed outside every box, since a plan's check refuses only
         # the nodes another scenario lists (step 10.13).
-        "49409b8677d1007ce65f40c4ee838028e94404807bf5a090fac916001939c5b9"
+        # 2026-12-21: a Simple View lights the rows a view linked to it
+        # selects, so it links directly as a chart does, and a pool goes
+        # between views no longer to show a selection in one (#1329 case 1).
+        "ea8f68e1cd20d45905796dd6373b7015674da9c60b04b7e588d04e13d777c95b"
     )
 
     def test_manifest_surface(self):

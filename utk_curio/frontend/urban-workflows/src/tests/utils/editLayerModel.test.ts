@@ -1,10 +1,12 @@
 /**
  * What the Map Editor node reads off a layer (#662, `layerModel.ts`): the
  * geometry its features have, the properties a new feature is asked for, the
- * id it takes, the forms' values, and the features as the log leaves them,
- * shapes included; and the corners the edit map handles (`toRings`).
+ * values one made of part of another keeps, the id it takes, the forms'
+ * values, and the features as the log leaves them, shapes included; and the
+ * corners the edit map handles (`toRings`).
  */
 import {
+  carriedValues,
   editedFeatures,
   formProblems,
   formValues,
@@ -61,11 +63,39 @@ describe("the properties a new feature is asked for", () => {
     expect(propertiesFor(buildings, "building_id").map((def) => def.name)).toEqual(["height"]);
   });
 
+  test("leave out the column a stored table keeps its row labels in, which a filtered table brings", () => {
+    const filtered = {
+      features: [
+        { properties: { segment_id: 1, width_m: 1.5, __index_level_0__: 0 } },
+        { properties: { segment_id: 2, width_m: 2, __index_level_0__: 4 } },
+      ],
+    };
+    expect(inferProperties(filtered, "segment_id").map((def) => def.name)).toEqual(["width_m"]);
+  });
+
   test("a form says what is missing or of the wrong kind, and reads its texts as values", () => {
     const props = inferProperties(roads, "osm_id");
     expect(formProblems(props, { highway: "", lanes: "two" })).toEqual(["highway is required", "lanes takes a number"]);
     expect(formProblems(props, { highway: "residential", lanes: "2" })).toEqual([]);
     expect(formValues(props, { highway: "residential", lanes: "2", oneway: "" })).toEqual({ highway: "residential", lanes: 2 });
+  });
+});
+
+describe("the values a feature made of part of another keeps", () => {
+  test("are each one the other holds, but its id, those it leaves empty and those a view, Autark or a stored table adds", () => {
+    const own = { highway: "footway", width: 1.8, lit: false, steps: 0, surface: "" };
+    const added = { interacted: 1, linked: true, __row_index__: 3, __input__: 0, _vgsid_: 4, __autk_layer: "roads", __index_level_0__: 7 };
+    expect(carriedValues({ osm_id: 12, ...own, kerb: null, tactile_paving: undefined, ...added }, "osm_id")).toEqual({ values: own, left: [] });
+    expect(carriedValues(undefined, "osm_id")).toEqual({ values: {}, left: [] });
+  });
+
+  test("leave out a list or an object, which an edit cannot hold, and name it", () => {
+    const { values, left } = carriedValues({ segment_id: 1, tags: ["a", "b"], f_type: "sidewalk", source: { year: 2024 } }, "segment_id");
+    expect(values).toEqual({ f_type: "sidewalk" });
+    expect(left).toEqual(["tags", "source"]);
+    // What is left out is what the log would drop of the edit.
+    const add = { op: "add", id: 2, geometry: line([[0, 0], [1, 1]]) };
+    expect(normalizeEdit({ ...add, values: { ...values, tags: ["a", "b"], source: { year: 2024 } } })).toEqual({ ...add, values });
   });
 });
 
@@ -78,6 +108,23 @@ describe("the id an added feature takes", () => {
     expect(nextId(named, adds, "name")).toBe("new-3");
     // An add on another layer is not this one's.
     expect(nextId(named, [{ ...adds[0], layer: "other" }], "name")).toBe("new-2");
+  });
+
+  test("follows those of the log's adds on its layer, whether they name it, as an agent's do, or name none, which is the node's own layer", () => {
+    const add = (id: number, layer?: string): FeatureEdit => ({ op: "add", id, geometry: line([[0, 0], [1, 1]]), ...(layer ? { layer } : {}) });
+    // On the node's own layer, roads.
+    expect(nextId(roads, [add(5, "roads")], "osm_id", "roads", "roads")).toBe(6);
+    expect(nextId(roads, [add(5, "roads"), add(6), add(40, "paths")], "osm_id", "roads", "roads")).toBe(7);
+    // On another of its layers, whose adds name it.
+    expect(nextId(roads, [add(5, "roads"), add(6), add(40, "paths")], "osm_id", "paths", "roads")).toBe(41);
+    // With no layer of its own yet, the node's edits each name theirs.
+    expect(nextId(roads, [add(5, "roads")], "osm_id", "roads", null)).toBe(6);
+  });
+
+  test("is found on a layer of any size", () => {
+    // More ids than one call takes as its arguments.
+    const features = Array.from({ length: 200000 }, (_, i) => ({ properties: { segment_id: i + 1 } }));
+    expect(nextId({ features }, [], "segment_id")).toBe(200001);
   });
 });
 

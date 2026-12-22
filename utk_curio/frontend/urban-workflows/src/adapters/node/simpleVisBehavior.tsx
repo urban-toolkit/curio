@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useEdges } from 'reactflow';
 import { NodeBehaviorHook } from '../../registry/types';
 import { NodeEmptyState } from '../../components/nodes/NodeEmptyState';
@@ -34,7 +34,7 @@ import {
   withDeclaredWidgetValues,
 } from '../../utils/nodeSettingsWriters';
 import nodeSettings from '../../contracts/nodeSettings.json';
-import type { SelectDetail } from '../../utils/selectionMatch';
+import { matchSelections, objectRows, type IncomingSelection, type SelectDetail } from '../../utils/selectionMatch';
 import {
   CARD_SELECT,
   PLAYER_SELECT,
@@ -157,6 +157,52 @@ function outcomeOf(input: any, reads: InputRead[]): any {
   return { dataType: 'outputs', data: reads.map((read) => read.read) };
 }
 
+/** What a view holds of the selections it receives before one reaches it. */
+const NONE_RECEIVED: IncomingSelection[] = [];
+
+/**
+ * The selections a view receives from the views linked to it
+ * (`data.interactions`), which its body reads as they change. The body itself
+ * stays as it was: NodeEditor opens a node's output whenever its body changes,
+ * and a selection made in another view leaves the node on the tab it shows.
+ */
+interface Received {
+  get: () => IncomingSelection[];
+  subscribe: (listener: () => void) => () => void;
+}
+
+/** The selections *received* holds, read again whenever they change. */
+function useReceived(received: Received): IncomingSelection[] {
+  return useSyncExternalStore(received.subscribe, received.get);
+}
+
+/**
+ * A table's tab (adapters/node/components/TabBodies) that lights the rows the
+ * selections the view receives pick, as a chart linked to another lights them.
+ */
+function LitTabTable({ received, ...table }: { received: Received } & React.ComponentProps<typeof TabTable>) {
+  const selections = useReceived(received);
+  return <TabTable {...table} selections={selections} />;
+}
+
+/**
+ * Each row's flag, '1' to light its card: a selection the view receives
+ * picks it, matched as a chart matches one (utils/selectionMatch), or a Data
+ * Pool flagged it (*flags*).
+ */
+function litFlags(selections: IncomingSelection[], rows: any[], flags: string[]): string[] {
+  if (selections.length === 0) return flags;
+  const picked = new Set(matchSelections(selections, objectRows(rows)));
+  return flags.map((flag, index) => (flag === '1' || picked.has(index) ? '1' : '0'));
+}
+
+/** The cards of a tab, each lit as `litFlags` says. */
+function LitCards({ received, rows, interacted, ...cards }: { received: Received } & React.ComponentProps<typeof ImageCardGrid>) {
+  const selections = useReceived(received);
+  const lit = useMemo(() => litFlags(selections, rows, interacted), [selections, rows, interacted]);
+  return <ImageCardGrid {...cards} rows={rows} interacted={lit} />;
+}
+
 export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
   // Which of the empty states this is depends on whether anything is wired in,
   // which only the graph knows.
@@ -216,6 +262,27 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
   // asks the view waits for (`untilHandedOn`, below).
   const readingRef = useRef<Promise<void> | null>(null);
 
+  // The selections the view receives, which its body lights (`Received`): it
+  // hands them on to no view, writes them on none of its rows, and tells the
+  // flow nothing of them.
+  const receivedRef = useRef<IncomingSelection[]>(Array.isArray(data.interactions) ? data.interactions : NONE_RECEIVED);
+  const receiversRef = useRef(new Set<() => void>());
+  const received = useMemo<Received>(() => ({
+    get: () => receivedRef.current,
+    subscribe: (listener) => {
+      receiversRef.current.add(listener);
+      return () => {
+        receiversRef.current.delete(listener);
+      };
+    },
+  }), []);
+  useEffect(() => {
+    const next = Array.isArray(data.interactions) ? data.interactions : NONE_RECEIVED;
+    if (next === receivedRef.current) return;
+    receivedRef.current = next;
+    receiversRef.current.forEach((listener) => listener());
+  }, [data.interactions]);
+
   /** Shows *next*, the tab open at its place still open when *next* has one
    *  there, as a Data Pool's is, else its first. */
   const show = useCallback((next: InputView) => {
@@ -256,10 +323,14 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
         try {
           reads = await readInputTabs(inputsOf(input), READ);
         } catch (err) {
+          if (latestInputRef.current !== input) return;
           // A read the server refused in words says them; any other, these.
           showToast(refusalIn(err) ?? 'Error fetching data. Please try again.', 'error');
           return;
         }
+        // A read that ends after a newer input arrived shows nothing, hands
+        // nothing on and sets no outcome: the newer input's rows stay.
+        if (latestInputRef.current !== input) return;
         if (reads.some((read) => read.failed)) {
           showToast('Error fetching data. Please try again.', 'error');
           return;
@@ -475,7 +546,8 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
             </label>
           )}
           <div style={{ flex: 1, minHeight: 0 }}>
-            <ImageCardGrid
+            <LitCards
+              received={received}
               nodeId={data.nodeId}
               rows={rows}
               imageColumns={shownImageColumns}
@@ -490,10 +562,12 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
     }
     if (kind === 'table' && rows.length > 0) {
       // The table a Data Pool shows a tab in (adapters/node/components/TabBodies):
-      // the server's preview of the frame its input names, else its rows.
+      // the server's preview of the frame its input names, else its rows, the
+      // rows a linked view picks among them lit.
       return inTabs(
         <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, minWidth: 0 }}>
-          <TabTable
+          <LitTabTable
+            received={received}
             key={openTab}
             outputTable={rows}
             dtypes={dtypes}
@@ -569,7 +643,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
       />,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, openTab, kind, rows, dtypes, imageColumns, shownImageColumns, choice, interacted, textContent, previewed, data.nodeId, data.input, connected, upstreamErrored, upstreamRunning, upstreamStopped, downloadsSaid, reading, onDashboard, clickRow, played, pickColumn, selectTab]);
+  }, [view, openTab, kind, rows, dtypes, imageColumns, shownImageColumns, choice, interacted, textContent, previewed, data.nodeId, data.input, connected, upstreamErrored, upstreamRunning, upstreamStopped, downloadsSaid, reading, onDashboard, clickRow, played, pickColumn, selectTab, received]);
 
   return {
     contentComponent,

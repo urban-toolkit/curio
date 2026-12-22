@@ -7,7 +7,6 @@ import { NodeType, EdgeType } from "../../constants";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { TrillGenerator } from "../../TrillGenerator";
 import { inputSlotOf, slotHandleId, wiredInputSlots } from "../../utils/inputSlots";
-import { INTERACTION_EDGE_CARRIES_NOTHING, interactionEdgeCarries } from "../../registry/interactionRoles";
 import { isInteractionEdge, isInteractionHandle } from "../../contracts/interactionEdges";
 import type { useToastContext } from "../ToastProvider";
 import type { IOutput } from "./flowTypes";
@@ -169,20 +168,6 @@ export function useConnect({
 
                 if (!allowConnection) {
                     showToast("Input and output types of these boxes are not compatible", "warning");
-                }
-
-                // An interaction edge neither end of which shows a selection it
-                // receives, such as one between two Simple Views, carries
-                // nothing. A saved one still opens, as saved edges do.
-                if (
-                    allowConnection &&
-                    !skipValidation &&
-                    isInOutHandle(connection.sourceHandle) &&
-                    isInOutHandle(connection.targetHandle) &&
-                    !interactionEdgeCarries(outNodeType, inNodeType)
-                ) {
-                    showToast(INTERACTION_EDGE_CARRIES_NOTHING, "warning");
-                    allowConnection = false;
                 }
 
                 let resolvedConnection: Connection = connection;

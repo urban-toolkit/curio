@@ -1,7 +1,7 @@
 /* The thin scrollbar of Curio's panels and code editors: the Data Catalog's
    columns and previews, every widget panel (a node's Widgets tab, a dashboard
-   tile's controls), and every node's code or spec editor. Defined here once. A panel
-   takes it as the first line of its rule:
+   tile's controls), a table in an agent's reply, and every node's code or spec
+   editor. Defined here once. A panel takes it as the first line of its rule:
    `composes: thinScrollbar from "<path to src>/styles/scrollbars.module.css";`
 
    Chrome, Edge and Safari draw it from the ::-webkit-scrollbar rules: a 6 px

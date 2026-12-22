@@ -30,7 +30,21 @@ export interface TabularPreviewTableProps {
   loadingMessage?: string;
   emptyMessage?: string;
   className?: string;
+  /**
+   * The places, among *rows*, of the rows a selection lights: tinted, as a
+   * Simple View lights the rows a linked view picks. Without it no row is,
+   * and every row is drawn as it always was.
+   */
+  litRows?: ReadonlySet<number>;
 }
+
+/** How many of its rows the table draws, unless told otherwise (`maxRows`). */
+export const PREVIEW_MAX_ROWS = 100;
+
+/** The tint of a lit row, the pale of the red a selected card's border is. */
+export const LIT_ROW_COLOR = "#FDECEC";
+
+const LIT_ROW_STYLE = { backgroundColor: LIT_ROW_COLOR };
 
 function formatCell(value: unknown): string {
   if (value === undefined || value === null) {
@@ -43,13 +57,14 @@ export const TabularPreviewTable: React.FC<TabularPreviewTableProps> = ({
   rows,
   dtypes,
   rowKeyPrefix = "preview",
-  maxRows = 100,
+  maxRows = PREVIEW_MAX_ROWS,
   totalRows,
   excludeColumns = [],
   loading = false,
   loadingMessage = "Loading preview...",
   emptyMessage = "No rows to preview",
   className,
+  litRows,
 }) => {
   const displayRows = rows.slice(0, maxRows);
   const columns = visiblePreviewColumns(displayRows, excludeColumns);
@@ -104,26 +119,32 @@ export const TabularPreviewTable: React.FC<TabularPreviewTableProps> = ({
                 </TableCell>
               </TableRow>
             ) : (
-              displayRows.map((row, rowIndex) => (
-                <TableRow
-                  key={`${rowKeyPrefix}_row_${rowIndex}`}
-                  sx={{ "&:last-child td, &:last-child th": { border: 0 } }}
-                >
-                  {columns.map((column, columnIndex) => {
-                    // A duration reads in words, the count it stores in its tooltip.
-                    const duration = durationCell(row[column], dtypes?.[column]);
-                    return (
-                      <TableCell
-                        key={`${rowKeyPrefix}_cell_${rowIndex}_${columnIndex}`}
-                        align="right"
-                        data-tooltip={duration?.tooltip}
-                      >
-                        {duration ? duration.text : formatCell(row[column])}
-                      </TableCell>
-                    );
-                  })}
-                </TableRow>
-              ))
+              displayRows.map((row, rowIndex) => {
+                // A lit row is tinted and says so; any other is drawn as it always was.
+                const lit = litRows?.has(rowIndex) === true;
+                return (
+                  <TableRow
+                    key={`${rowKeyPrefix}_row_${rowIndex}`}
+                    sx={{ "&:last-child td, &:last-child th": { border: 0 } }}
+                    style={lit ? LIT_ROW_STYLE : undefined}
+                    data-curio-lit={lit ? "true" : undefined}
+                  >
+                    {columns.map((column, columnIndex) => {
+                      // A duration reads in words, the count it stores in its tooltip.
+                      const duration = durationCell(row[column], dtypes?.[column]);
+                      return (
+                        <TableCell
+                          key={`${rowKeyPrefix}_cell_${rowIndex}_${columnIndex}`}
+                          align="right"
+                          data-tooltip={duration?.tooltip}
+                        >
+                          {duration ? duration.text : formatCell(row[column])}
+                        </TableCell>
+                      );
+                    })}
+                  </TableRow>
+                );
+              })
             )}
           </TableBody>
         </Table>

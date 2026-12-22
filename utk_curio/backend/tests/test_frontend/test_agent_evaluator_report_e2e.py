@@ -36,6 +36,7 @@ from .test_agent_view_pictures_e2e import IMAGE_JS, PictureRequests, _node, data
 from .utils import (
     api_json,
     assert_vega_canvas_rendered,
+    boxes_at_once,
     captured_agent_prompts,
     node_locator,
     read_node_error_text,
@@ -287,8 +288,8 @@ def test_the_evaluator_reports_a_failed_check_beside_the_charts_picture(evaluati
     expect(report).to_have_count(2, timeout=30000)
     the_failed_check(report.nth(1))
     expect(again).to_have_count(1)
-    newest, chip = report.nth(1).bounding_box(), again.bounding_box()
-    assert newest and chip and chip["y"] > newest["y"], (
+    newest, chip = boxes_at_once(report.nth(1), again)
+    assert chip["top"] > newest["top"], (
         f"Run the checks again is at {chip}, not under the newest report at {newest}"
     )
 

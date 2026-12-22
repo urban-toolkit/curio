@@ -8,7 +8,8 @@
  * for a number, a yes/no column for yes or no, a text column with a few
  * values that repeat offers them as choices, and a column no feature leaves
  * empty is required. The id column is never asked for: the node writes it.
- * Nor is a column a view or Autark adds to the features.
+ * Nor is a column a view or Autark adds to the features, or the one a stored
+ * table keeps its row labels in.
  */
 import type { SelectionId } from "../references/selectionTags";
 import { applyFeatureEdits, type EditStatus } from "./applyEdits";
@@ -62,6 +63,18 @@ const MAX_CHOICES = 15;
 const SKIP = new Set(["interacted", "linked", "__row_index__", "__input__", "_vgsid_"]);
 /** Columns Autark adds, never asked for: `__autk_layer` names the OSM layer a feature came from. */
 const AUTARK_COLUMNS = new Set(["__autk_layer"]);
+/**
+ * The column pyarrow keeps a table's row labels in when they have no name of
+ * their own, as a filtered table's do: never asked for, nor written into an
+ * added row, which would store a second column of that name, and a file no
+ * reader opens.
+ */
+const ROW_LABELS = /^__index_level_\d+__$/;
+
+/** Whether *column* is a property of the layer's features: not their id column *key*, nor one a view, Autark or a stored table adds. */
+function isProperty(column: string, key: string | undefined): boolean {
+  return column !== key && !SKIP.has(column) && !AUTARK_COLUMNS.has(column) && !ROW_LABELS.test(column);
+}
 
 /** The properties a new feature of *fc* is asked for, read from the values it holds. */
 export function inferProperties(fc: { features?: any[] } | null | undefined, key: string | undefined): PropertyDef[] {
@@ -72,7 +85,7 @@ export function inferProperties(fc: { features?: any[] } | null | undefined, key
   }
   const out: PropertyDef[] = [];
   for (const column of columns) {
-    if (column === key || SKIP.has(column) || AUTARK_COLUMNS.has(column)) continue;
+    if (!isProperty(column, key)) continue;
     const values = features.map((f) => f?.properties?.[column]);
     const present = values.filter((v) => v !== null && v !== undefined && v !== "");
     const required = features.length > 0 && present.length === features.length;
@@ -108,20 +121,43 @@ export function propertiesFor(
 }
 
 /**
- * The id the next added feature takes: one more than the largest number the
+ * The values a feature made out of part of another keeps of the other's
+ * *properties*, as an edit holds them: each of its properties, but its id
+ * (*key*) and those it leaves empty. An edit holds text, numbers and yes or
+ * no: *left* names the properties it cannot hold, whose value is a list or an
+ * object.
+ */
+export function carriedValues(
+  properties: Record<string, unknown> | null | undefined,
+  key: string | undefined,
+): { values: Record<string, EditValue>; left: string[] } {
+  const values: Record<string, EditValue> = {};
+  const left: string[] = [];
+  for (const [column, value] of Object.entries(properties ?? {})) {
+    if (!isProperty(column, key) || value === null || value === undefined) continue;
+    if (typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) values[column] = value;
+    else if (typeof value === "object") left.push(column);
+  }
+  return { values, left };
+}
+
+/**
+ * The id the next feature added to the layer *layerName* takes (null: the
+ * node's own layer, *nodeLayer*): one more than the largest number the
  * layer's id column holds, when it holds numbers; else `new-1`, `new-2`, ...,
- * the first no feature and no add of the log has.
+ * the first no feature and no add of the log on that layer has (`editsLayer`).
  */
 export function nextId(
   fc: { features?: any[] } | null | undefined,
   edits: readonly FeatureEdit[],
   key: string,
-  layerName?: string,
+  layerName: string | null = null,
+  nodeLayer: string | null = null,
 ): SelectionId {
   const taken: SelectionId[] = (fc?.features ?? []).map((f) => f?.properties?.[key]).filter((v) => v !== null && v !== undefined);
-  for (const edit of edits) if (edit.op === "add" && edit.id !== undefined && (edit.layer ?? undefined) === layerName) taken.push(edit.id);
+  for (const edit of edits) if (edit.op === "add" && edit.id !== undefined && editsLayer(edit, layerName, nodeLayer)) taken.push(edit.id);
   const numbers = taken.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-  if (numbers.length > 0 && numbers.length === taken.length) return Math.max(...numbers) + 1;
+  if (numbers.length > 0 && numbers.length === taken.length) return numbers.reduce((most, v) => Math.max(most, v), -Infinity) + 1;
   const used = new Set(taken.map(String));
   for (let n = 1; ; n += 1) {
     const id = `new-${n}`;

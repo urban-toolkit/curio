@@ -2,8 +2,9 @@
  * The bodies of a node's tabs (utils/poolTabs), one for the Data Pool and
  * Simple View: a table's rows, and a raster, which says what it is.
  */
-import React, { useState, useEffect } from "react";
-import { TabularPreviewTable } from '../../../components/tables/TabularPreviewTable';
+import React, { useState, useEffect, useMemo } from "react";
+import { PREVIEW_MAX_ROWS, TabularPreviewTable } from '../../../components/tables/TabularPreviewTable';
+import { matchSelections, objectRows, type IncomingSelection } from '../../../utils/selectionMatch';
 import { NodeEmptyState } from '../../../components/nodes/NodeEmptyState';
 import { fetchPreviewData } from '../../../services/api';
 import { sandboxArtifactId } from '../../../utils/flowOutputRef';
@@ -31,12 +32,19 @@ export const TabTable = ({
   dtypes,
   data,
   selectionShown,
+  selections,
 }: {
   outputTable: any;
   /** Each column's dtype, which the envelope of *outputTable*'s tab names (`schema`). */
   dtypes?: Record<string, string>;
   data: any;
   selectionShown: boolean;
+  /**
+   * The selections a Simple View receives from the views linked to it: the
+   * rows they pick among those the table shows are lit. Only a Simple View
+   * hands them; a Data Pool shows the flags its selections set instead.
+   */
+  selections?: readonly IncomingSelection[];
 }) => {
   const [preview, setPreview] = useState<Preview>({ of: null, rows: [] });
   // The artifact the server previews for the tab's input: none when the tab
@@ -88,6 +96,16 @@ export const TabTable = ({
   const displayTable = showingPreview ? preview.rows : outputTable;
   const displayTotal = showingPreview ? preview.total : outputTable?.length;
   const displayDtypes = showingPreview ? preview.dtypes : dtypes;
+  // The rows shown that the selections received pick, matched as a chart
+  // linked straight to a view matches them (hook/useVega): by the values of a
+  // select over fields, a brush's bounds, or a click's row positions. Only the
+  // rows the table draws are matched: its first, up to its cap.
+  const litRows = useMemo(
+    () => (selections && selections.length > 0 && Array.isArray(displayTable)
+      ? new Set(matchSelections([...selections], objectRows(displayTable.slice(0, PREVIEW_MAX_ROWS))))
+      : undefined),
+    [selections, displayTable],
+  );
 
   return (
       <div
@@ -108,6 +126,7 @@ export const TabTable = ({
               rowKeyPrefix={data.nodeId}
               loading={waitingForPreview}
               excludeColumns={[]}
+              litRows={litRows}
           />
       </div>
   );

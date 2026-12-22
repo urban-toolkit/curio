@@ -26,7 +26,10 @@ that write, a ``column`` and a ``value``:
 - ``add`` adds a feature drawn on the map: its ``geometry`` (GeoJSON, in the
   coordinates of the layer it was drawn on, which its own ``crs`` names, else
   the node's ``crs``), its ``values`` and its ``id``, written into the ``key``
-  column; it names no features;
+  column; it names no features. In a table, a value for a column of dates,
+  times, periods or durations is read as that column holds it, from what the
+  node shows of one: its text, a duration's count of the column's unit, and
+  ``"NaT"`` for a missing one;
 - ``geometry`` gives the features it names a new ``geometry``, a shape redrawn
   on the map, in its own ``crs`` as an add's is;
 - ``add_column`` adds ``column`` to every feature with ``value`` as its value,
@@ -630,6 +633,86 @@ def _frame_problem(value, frame):
     return area_check.area_problem(shape, area_check.layer_format(_crs_layer(getattr(frame, "crs", None)), shape))
 
 
+#: A text that names a year, as the node shows every date (``2024-05-01``).
+#: pandas reads one that names none, such as ``10:30`` or ``today``, by the day
+#: of the run, so each run would hand on another value.
+_NAMES_A_YEAR = re.compile(r"^\d{4}|(?<![\d.:+])[12]\d{3}")
+
+
+def _time_columns(frame):
+    """The columns of *frame* that hold dates, times, periods or durations, by
+    their label: each one's dtype, ``object`` for a column of dates, as a
+    stored one reads back."""
+    import pandas as pd
+
+    return {
+        label: dtype
+        for position, (label, dtype) in enumerate(zip(frame.columns, frame.dtypes))
+        if dtype.kind in "mM" or isinstance(dtype, pd.PeriodDtype)
+        or (dtype == object and pd.api.types.infer_dtype(frame.iloc[:, position], skipna=True) == "date")
+    }
+
+
+def _time_cell(value, dtype, label):
+    """*value*, an added row's, as a column of the type *dtype* holds it
+    (``_time_columns``), in a one-cell column at *label*: a date, a time or a
+    period read from its text, in the column's time zone and unit, and a
+    duration from its count of the column's unit. None for a value that is
+    none of these."""
+    import datetime
+
+    import numpy as np
+    import pandas as pd
+
+    if value is None or value == "" or value == "NaT":
+        return pd.Series([None], index=[label], dtype=dtype)
+    is_text = isinstance(value, str)
+    try:
+        if dtype.kind == "m":
+            if is_text or isinstance(value, bool):
+                return None
+            cell = np.timedelta64(int(value), np.datetime_data(getattr(dtype, "numpy_dtype", dtype))[0])
+        elif not is_text or not _NAMES_A_YEAR.search(value):
+            return None
+        elif isinstance(dtype, pd.PeriodDtype):
+            cell = pd.Period(value, freq=dtype.freq)
+        else:
+            cell = pd.Timestamp(value)
+            zone = getattr(getattr(dtype, "pyarrow_dtype", dtype), "tz", None)
+            if dtype == object or dtype.type is datetime.date:
+                cell = cell.date()
+            elif zone is None:
+                cell = cell.tz_localize(None)
+            elif cell.tzinfo is None:
+                # Of a wall time the clocks go back over, the first; for one they skip, the first after it.
+                cell = cell.tz_localize(zone, ambiguous=True, nonexistent="shift_forward")
+        return pd.Series([cell], index=[label]).astype(dtype)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _added_row(row, label, frame, geometry, times):
+    """*row*, a value for each column, as a table of one row at *label* to join
+    to the rows of *frame*, whose geometry column is *geometry*. A value for
+    one of its columns of dates or times (*times*, ``_time_columns``) goes as
+    the column holds it, a missing one included, and the column keeps its
+    type: with one text in it, every other date would be stored as text. A
+    value that does not read as one joins as it is."""
+    if geometry:
+        import geopandas as gpd
+
+        made = gpd.GeoDataFrame([row], index=[label], geometry=geometry, crs=frame.crs)
+    else:
+        import pandas as pd
+
+        made = pd.DataFrame([row], index=[label])
+    for column, dtype in times.items():
+        cell = _time_cell(row.get(column), dtype, label)
+        if cell is not None:
+            made[column] = cell
+    return made
+
+
 def _edit_frame(layer: _Layer, edits, key, crs=None):
     """The layer's table with *edits* applied, and what changed."""
     import pandas as pd
@@ -653,17 +736,11 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
     restored = pd.Series(False, index=frame.index)
     added = pd.Series(False, index=frame.index)
     counts_extra = {ADD: 0, GEOMETRY: 0, ADD_COLUMN: 0}
+    times = _time_columns(frame) if any(edit["op"] == ADD for edit in edits) else {}
 
     def grow(label):
         nonlocal base
-        empty = {column: None for column in base.columns}
-        if geometry:
-            import geopandas as gpd
-
-            filler = gpd.GeoDataFrame([empty], index=[label], geometry=geometry, crs=frame.crs)
-        else:
-            filler = pd.DataFrame([empty], index=[label])
-        base = pd.concat([base, filler])
+        base = pd.concat([base, _added_row({column: None for column in base.columns}, label, frame, geometry, times)])
         for name in ("kept", "changed", "removed", "restored", "added"):
             series = locals_series[name]
             locals_series[name] = pd.concat([series, pd.Series([name in ("kept", "added")], index=[label])])
@@ -686,13 +763,8 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
             row.update({k: v for k, v in (edit.get("values") or {}).items()})
             row[key] = edit["id"]
             if geometry:
-                import geopandas as gpd
-
                 row[geometry] = _shape(edit["geometry"], frame, _drawn_in(edit, crs))
-                addition = gpd.GeoDataFrame([row], index=[label], geometry=geometry, crs=frame.crs)
-            else:
-                addition = pd.DataFrame([row], index=[label])
-            out = pd.concat([out, addition])
+            out = pd.concat([out, _added_row(row, label, frame, geometry, times)])
             grow(label)
             ids = pd.concat([ids, pd.Series([feature_id], index=[label])])
             known.add(feature_id)
