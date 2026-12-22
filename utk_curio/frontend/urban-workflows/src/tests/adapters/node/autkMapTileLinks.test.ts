@@ -309,7 +309,7 @@ describe("what a run of a document has of its map tiles", () => {
         const { links, unread, problem } = said(await forRun({ map: [map("input_0"), map("input_1")] }));
         expect(links).toEqual(["input_0"]);
         expect(Object.keys(unread)).toEqual(["input_1"]);
-        expect(unread.input_1).toMatch(/^The imagery of input_1 is in files that only/);
+        expect(unread.input_1).toMatch(/^The imagery of input_1 comes from a dataset you cannot read in this dataflow\. Once /);
         expect(problem).toBeNull();
     });
 
