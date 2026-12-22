@@ -107,7 +107,17 @@ describe("the Selections part of a node's Widgets tab", () => {
     view.rerender(<WidgetsEditor {...props} views={[CHART]} nodeIds={new Set([CHART.id])} selections={tags} />);
     expect(view.container.querySelector('[data-selection-state="heights"]')?.textContent).toBe(
       `The selection holds ${SELECTION_ID_CAP + 1} ids, more than the ${SELECTION_ID_CAP} a selection tag takes. `
-        + "Select fewer rows in its view.",
+        + "Select fewer in its view.",
+    );
+  });
+
+  test("a map's tiles over the cap are told in the same words", () => {
+    const tiles: SelectionTag = { name: "tiles", node: CHART.id, column: "tile_id", count: 16384 };
+    const view = render(
+      <WidgetsEditor {...props} views={[CHART]} nodeIds={new Set([CHART.id])} selections={[tiles]} />,
+    );
+    expect(view.container.querySelector('[data-selection-state="tiles"]')?.textContent).toBe(
+      "The selection holds 16384 ids, more than the 10000 a selection tag takes. Select fewer in its view.",
     );
   });
 
