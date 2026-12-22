@@ -1,18 +1,5 @@
-"""Where the backend listens, as a process the launcher started reaches it, and
-whether a host is this computer's own."""
-import ipaddress
+"""Where the backend listens, as a process the launcher started reaches it."""
 import os
-
-
-def is_loopback(host: str) -> bool:
-    """Whether *host* is this computer's own: ``localhost``, or a loopback
-    address without brackets."""
-    if host.lower() == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 def backend_base_url():

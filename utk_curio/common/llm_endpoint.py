@@ -35,13 +35,12 @@ backend alone.
 from __future__ import annotations
 
 import configparser
+import ipaddress
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Mapping
 from urllib.parse import urlsplit
-
-from utk_curio.common.backend_address import is_loopback
 
 #: The path of the endpoint file, as the launcher hands it to the backend.
 ENDPOINT_FILE_VARIABLE = "CURIO_DEFAULT_LLM_ENDPOINT_FILE"
@@ -226,6 +225,15 @@ def offered_models(endpoints: Iterable[Endpoint]) -> str:
     return "; ".join(f"{endpoint.name}: {', '.join(endpoint.models)}" for endpoint in endpoints) or "none"
 
 
+def _is_loopback(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def _endpoint_values(base_url: str) -> list[str]:
     """The ways an error can spell *base_url*: the URL itself, with and
     without its trailing slash, its host and port, and its host. A loopback
@@ -236,7 +244,7 @@ def _endpoint_values(base_url: str) -> list[str]:
         return []
     parsed = urlsplit(text if "//" in text else f"//{text}")
     host = parsed.hostname or ""
-    found = {text, text.rstrip("/"), parsed.netloc, "" if is_loopback(host) else host}
+    found = {text, text.rstrip("/"), parsed.netloc, "" if _is_loopback(host) else host}
     return sorted((value for value in found if value), key=len, reverse=True)
 
 

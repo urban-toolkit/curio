@@ -37,12 +37,6 @@ export function isUnauthorized(error: unknown): boolean {
   return (error as { status?: number } | null)?.status === 401;
 }
 
-/** Whether the server refused a request (403), with its reason as the error's
- * message. */
-export function isForbidden(error: unknown): boolean {
-  return (error as { status?: number } | null)?.status === 403;
-}
-
 /**
  * Whether a failed request may pass when it is sent again: it got no answer
  * (it could not connect, or the browser dropped it, as Chromium drops every

@@ -7,14 +7,12 @@ import {
   authApi,
   clearToken,
   getToken,
-  isForbidden,
   isUnauthorized,
   mayPassAgain,
   setToken,
   UserData,
 } from "../utils/authApi";
 import { askAgain } from "../utils/askAgain";
-import { reportHandledError } from "../utils/clientErrorReporter";
 import { refreshPackageRegistry } from "../registry/packageRegistryBootstrap";
 import { UserContext } from "./userContext";
 import { Loading } from "../components/login/Loading";
@@ -54,7 +52,6 @@ const UserProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<UserData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [enableUserAuth, setEnableUserAuth] = useState<boolean>(true);
-  const [signInRefusal, setSignInRefusal] = useState<string | null>(null);
   const [skipProjectPage, setSkipProjectPage] = useState<boolean>(false);
   const [allowGuest, setAllowGuest] = useState<boolean>(false);
   const [sharedGuestUsername, setSharedGuestUsername] =
@@ -153,18 +150,8 @@ const UserProvider = ({ children }: { children: React.ReactNode }) => {
             setUser(null);
           }
 
-          try {
-            const res = await authApi.signinAutoGuest();
-            if (!cancelled) handleAuth(res);
-          } catch (e) {
-            if (cancelled) return;
-            // The page says why (RequireAuth), in the server's words where it
-            // answered. The monitor's error log gets a failure, and not the
-            // refusal of a page the server does not sign in (own_page.py).
-            const { message, stack } = e as Error;
-            setSignInRefusal(message);
-            if (!isForbidden(e)) reportHandledError(`Curio did not sign this page in: ${message}`, stack);
-          }
+          const res = await authApi.signinAutoGuest();
+          if (!cancelled) handleAuth(res);
           return;
         }
 
@@ -294,7 +281,6 @@ const UserProvider = ({ children }: { children: React.ReactNode }) => {
         loading,
         isAuthenticated: !!user,
         enableUserAuth,
-        signInRefusal,
         skipProjectPage,
         allowGuest,
         sharedGuestUsername,

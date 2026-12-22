@@ -511,9 +511,7 @@ def main():
         help=(
             "Comma-separated origins whose pages may open a Socket.IO connection "
             "to the backend, or * for any (sets COLLAB_CORS_ORIGINS, default *). "
-            "Use * only on a trusted network. Without --deploy, the pages at "
-            "the origins listed here also sign in with no password (* lists "
-            "none). List every address you open Curio at."
+            "Use * only on a trusted network."
         ),
     )
     parser.add_argument(
@@ -595,7 +593,6 @@ def main():
         backend_port=args.backend_port,
         sandbox_host=args.sandbox_host,
         sandbox_port=args.sandbox_port,
-        frontend_host=args.frontend_host,
         no_project=args.no_project,
         deploy=args.deploy,
         with_examples=args.with_examples,
