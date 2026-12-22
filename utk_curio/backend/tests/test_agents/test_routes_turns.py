@@ -3191,26 +3191,65 @@ class TestDatasetFinderTools:
         assert again.status_code == 409
         assert self._the_chat(client, token, alice_project, att_id, proposal_id) == (turns, status)
 
+    def _applied_while_its_job_runs(self, client, token, project_id, monkeypatch, which):
+        """A Dataset Finder's proposal of *which*, whose job outlasts the wait
+        of its Apply: its attachment, its id, the name of the resource, and
+        what tells Curio that the job ended, called with the job's row."""
+        from utk_curio.backend.app.agents.application.proposals import acquire
+        from utk_curio.backend.app.discovery.service import DiscoveryService
+
+        told: dict = {}
+        monkeypatch.setattr(acquire, "_DISCOVERY_APPLY_WAIT_S", 0)
+        monkeypatch.setattr(DiscoveryService, "when_job_ends", lambda self, job_id, ended: told.update({job_id: ended}))
+        att_id, proposal, name = self._a_discovery_proposal(
+            client, token, project_id, monkeypatch, which, started={"jobId": "job-1", "status": "queued"},
+        )
+        resp = self._apply(client, token, project_id, att_id, proposal["proposalId"])
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        body = resp.get_json()
+        assert (body["status"], body["datasetId"], body["jobId"]) == ("applied", None, "job-1")
+        return att_id, proposal["proposalId"], name, told["job-1"]
+
     @pytest.mark.parametrize("which", DISCOVERED)
     def test_a_discovery_proposal_whose_job_outlasts_its_apply_is_settled_and_said_to_be_on_its_way(
         self, client, user_and_token, tmp_curio, alice_project, monkeypatch, which
     ):
-        from utk_curio.backend.app.agents.application.proposals import acquire
-
-        monkeypatch.setattr(acquire, "_DISCOVERY_APPLY_WAIT_S", 0)
+        """And it stays so once the job brought its dataset."""
         _, token = user_and_token
-        att_id, proposal, name = self._a_discovery_proposal(
-            client, token, alice_project, monkeypatch, which, started={"jobId": "job-1", "status": "queued"},
+        att_id, proposal_id, name, ends = self._applied_while_its_job_runs(
+            client, token, alice_project, monkeypatch, which,
         )
-        proposal_id = proposal["proposalId"]
-        resp = self._apply(client, token, alice_project, att_id, proposal_id)
-        assert resp.status_code == 200, resp.get_data(as_text=True)
-        body = resp.get_json()
-        assert (body["status"], body["datasetId"], body["jobId"]) == ("applied", None, "job-1")
         turns, status = self._the_chat(client, token, alice_project, att_id, proposal_id)
         assert status == ("applied", "applied")
         *_source, way = self.DISCOVERED[which]
         assert turns[-1]["text"] == f"Applied: {name} is {way} your Data Catalog."
+        ends({"status": "completed", "dataset": {"id": "discovered.it"}})
+        assert self._the_chat(client, token, alice_project, att_id, proposal_id) == (turns, status)
+
+    @pytest.mark.parametrize("which, row, said", [
+        ("an endpoint", {"status": "failed", "error": "its service is down"},
+         "The endpoint {name} could not be added: its service is down."),
+        ("a download", {"status": "failed", "error": "the portal sent no file"},
+         "The download of {name} failed: the portal sent no file."),
+        ("a download", {"status": "refused", "error": "the file is over the limit"},
+         "The download of {name} failed: the file is over the limit."),
+        ("a download", {"status": "cancelled", "error": None},
+         "The download of {name} failed: the download was cancelled."),
+    ], ids=["endpoint-failed", "download-failed", "download-refused", "download-cancelled"])
+    def test_a_discovery_proposal_whose_job_ends_with_nothing_after_its_apply_is_stale_and_its_chat_says_why(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch, which, row, said
+    ):
+        """Its card would go on reading Applied, and its chat that the dataset
+        was on its way, with nothing in the Data Catalog."""
+        _, token = user_and_token
+        att_id, proposal_id, name, ends = self._applied_while_its_job_runs(
+            client, token, alice_project, monkeypatch, which,
+        )
+        before, _status = self._the_chat(client, token, alice_project, att_id, proposal_id)
+        ends(row)
+        turns, status = self._the_chat(client, token, alice_project, att_id, proposal_id)
+        assert status == ("stale", "stale")
+        assert [turn["text"] for turn in turns[len(before):]] == [said.format(name=name)]
 
     @pytest.mark.parametrize("ended", ["failed", "refused", "cancelled"])
     def test_a_discovery_proposal_whose_job_ends_with_nothing_is_stale_and_never_said_to_be_applied(

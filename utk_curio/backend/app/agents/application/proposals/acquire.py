@@ -720,7 +720,8 @@ def _apply_discovery_acquire(
     responsive portal - answers with the dataset. A slow one hands back the
     job id and says so, which is honest either way and is one code path rather
     than two. The proposal is applied either way (:func:`_proposal_applied`),
-    but for a job that ends with nothing, which marks it ``stale`` with why.
+    but for a job that ends with nothing, which marks it ``stale`` with why,
+    within the wait or after it (:func:`_follow_the_applied`).
     """
     from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 
@@ -755,10 +756,49 @@ def _apply_discovery_acquire(
                     "that endpoint could not be added" if content.is_endpoint(proposal) else "that download did not finish"
                 ),
             )
-    return _proposal_applied(
-        user_key, project_id, attachment_id, proposal_id, proposal, session_id,
-        dataset_id=(outcome.get("dataset") or {}).get("id"), job_id=job_id,
+    dataset_id = (outcome.get("dataset") or {}).get("id")
+    applied = _proposal_applied(
+        user_key, project_id, attachment_id, proposal_id, proposal, session_id, dataset_id=dataset_id, job_id=job_id,
     )
+    if job_id and not dataset_id:
+        _follow_the_applied(service, user_key, project_id, attachment_id, proposal_id, proposal, job_id)
+    return applied
+
+
+def _follow_the_applied(
+    service, user_key: str, project_id: str, attachment_id: str, proposal_id: str, proposal: dict, job_id: str,
+) -> None:
+    """Settle the proposal *proposal_id*, applied while its job *job_id* still
+    ran, if the job ends with nothing, as one whose job ended so within the
+    Apply's wait is settled: it is ``stale``, and a turn of its chat says why.
+    The Discovery Catalog tells when the job ends
+    (``DiscoveryService.when_job_ends``), at once when it ended already, so
+    this is called once the proposal is written as applied. A job that brings
+    its dataset changes nothing here: the chat said it was on its way."""
+
+    def _ended(row: dict) -> None:
+        if row.get("status") not in _ENDS_WITH_NO_FILE:
+            return
+        with projects_storage.spec_write_lock(user_key, project_id):
+            fresh = dataflow_docs.live(user_key, project_id)
+            record = attachments.get_attachment(fresh, attachment_id) if fresh is not None else None
+            if record is None:
+                return  # the agent left the dataflow, and its chat with it
+            kept = attachments.find_proposal(fresh, attachment_id, proposal_id)
+            if kept is not None:
+                kept["status"] = "stale"
+                dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
+            session_id = record.get("sessionId")
+        if not isinstance(session_id, str):
+            return
+        sessions.update_proposal_status(user_key, project_id, session_id, proposal_id, "stale")
+        said = agents_dataset_resolution.sentence(agents_dataset_resolution.download_failed_said(
+            proposal.get("datasetName") or proposal.get("resourceId"), _why_it_ended(row, proposal),
+            endpoint=content.is_endpoint(proposal),
+        ))
+        sessions.append_turns(user_key, project_id, session_id, attachment_id, [sessions.make_turn("agent", said)])
+
+    service.when_job_ends(job_id, _ended)
 
 
 def _proposal_applied(
