@@ -312,6 +312,40 @@ def test_a_deleted_collection_draws_for_nobody(client, alice, flow, imagery, tab
     assert _refused_link(client.get(tiles.tile_url(template)))
 
 
+def test_a_lookup_that_fails_loses_nobody_their_collection(client, alice, bob, flow, table, sandbox, monkeypatch):
+    """A map asks no more for a tile it was refused, and again for one that
+    failed. So while the database is busy a tile fails, and the next one
+    draws; and nobody who asks for a link hears that the files are not
+    theirs."""
+    from sqlalchemy.exc import OperationalError
+
+    from utk_curio.backend.app.datasets.service import DatasetCatalogService
+
+    def busy(*_args, **_kwargs):
+        raise OperationalError("SELECT 1", {}, Exception("database is locked"))
+
+    _owner, token = alice
+    _editor, editors = bob
+    clock = tiles.Clock(monkeypatch)
+    tiles.invite(client, token, flow, "bob")
+    links = {each: tiles.link(client, _canvas(flow), table, token=each)["urlTemplate"] for each in (token, editors)}
+    assert [_drawn(client, template) for template in links.values()] == [tiles.picture("scenes")] * 2
+    clock.now += 30
+    opened, drawn = len(sandbox.openings), len(sandbox.tiles)
+
+    with monkeypatch.context() as while_busy:
+        for lookup in ("get_dataset", "listed_from_the_owners_store"):
+            while_busy.setattr(DatasetCatalogService, lookup, busy)
+        for signed_in, template in links.items():
+            failed = client.get(tiles.tile_url(template))
+            assert (failed.status_code, failed.headers.getlist("Cache-Control")) == (500, ["no-store"])
+            assert tiles.ask(client, _canvas(flow), table, token=signed_in).status_code == 500
+    assert [opening.collections for opening in sandbox.openings[opened:]] == [None, None]
+    assert len(sandbox.tiles) == drawn
+
+    assert [_drawn(client, template) for template in links.values()] == [tiles.picture("scenes")] * 2
+
+
 def test_a_link_draws_a_collection_from_the_store_it_was_opened_from(client, alice, flow, imagery, table, sandbox):
     """An id may name another account's collection than the one the source
     was opened from: its tiles are not that one's."""

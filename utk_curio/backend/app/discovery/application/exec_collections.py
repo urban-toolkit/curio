@@ -13,6 +13,7 @@ from utk_curio.backend.app.datasets.domain.code_refs import (
     MAX_DATASET_IDS,
     collection_ids_in_code,
 )
+from utk_curio.backend.app.discovery.domain.errors import ResourceNotFound, SourceNotFound
 
 
 def resolve_exec_collections(
@@ -159,29 +160,38 @@ class FoundCollection:
         return self.service.collection_store(self.item)
 
 
-def found_collections(ids, user_key: str, *, user=None, dataflow_id: str | None = None):
+def found_collections(ids, user_key: str, *, user=None, dataflow_id: str | None = None, strict: bool = False):
     """A :class:`FoundCollection` for each of *ids* that is a collection the
     account reads, one after another: its own, and those a dataflow
     *dataflow_id* it owns or was invited to edit lists. An id that is none of
-    them is left out. One lookup per id, through the Data Catalog, which asks
-    the database."""
+    them, or whose source is not there, is left out. So is one whose lookup
+    fails, as on a busy database, which the node that loads it reports as one
+    that is missing; with *strict* that error is raised, for a caller that
+    takes an id left out for one the account may not read. One lookup per id,
+    through the Data Catalog, which asks the database."""
     from utk_curio.backend.app.discovery.service import DiscoveryService
 
     service = DiscoveryService(user_key, user=user, dataflow_id=dataflow_id)
     for dataset_id in ids:
         try:
             item, manifest = service.collection(dataset_id)
+        except (ResourceNotFound, SourceNotFound):
+            continue
         except Exception:  # noqa: BLE001 - one missing collection is its node's error
+            if strict:
+                raise
             continue
         yield FoundCollection(dataset_id, item, manifest, service)
 
 
 def resolve_collections(
     ids: list[str], user_key: str, *, user=None, dataflow_id: str | None = None, found: dict | None = None,
+    strict: bool = False,
 ) -> dict:
     """``{datasetId: {root, objects, kind}}`` for each of *ids* that is a
     collection, as :func:`resolve_exec_collections` gives it to a run under
-    *user_key*. An id that is no collection the account reads is left out
+    *user_key*. An id that is no collection the account reads is left out,
+    and *strict* raises the error of a lookup that fails
     (:func:`found_collections`). *found*, when given, is filled with each
     :class:`FoundCollection`, by id.
 
@@ -194,7 +204,7 @@ def resolve_collections(
     from utk_curio.backend.app.discovery.infrastructure import storage
 
     out = {}
-    for collection in found_collections(ids, user_key, user=user, dataflow_id=dataflow_id):
+    for collection in found_collections(ids, user_key, user=user, dataflow_id=dataflow_id, strict=strict):
         manifest = collection.manifest
         entry = {"kind": (collection.item.get("collection") or {}).get("kind")}
         mount = None if manifest.provider.type == "folder" else bucket_mount_sources.ensure(manifest)

@@ -50,6 +50,18 @@ def example(client, guest, monkeypatch):
 
 
 @pytest.fixture()
+def of_the_example(client, guest, example, tmp_path, monkeypatch):
+    """A raster collection of the account's that the example lists, which no
+    guest added."""
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    item = tiles.raster_collection(guest, tmp_path, monkeypatch)
+    tiles.add_to_dataflow(client, VISITOR_A, example, item)
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    assert not visitor_copies.added_by(item["id"])
+    return item
+
+
+@pytest.fixture()
 def of_guest_a(guest, example, tmp_path, monkeypatch):
     """A raster collection guest A added."""
     with visitor_copies.serving(VISITOR_A):
@@ -161,6 +173,28 @@ def test_a_guest_draws_what_the_example_ships(client, guest, example, sandbox):
         assert sandbox.openings[-1].savedPath == path
         assert _path_of(template) == _canvas(_own(token, example))
         assert client.get(tiles.tile_url(template)).data == tiles.picture("shipped")
+
+
+def test_a_collection_the_example_ships_draws_for_every_guest(
+    client, guest, example, of_the_example, sandbox, monkeypatch,
+):
+    """On their canvas and on its dashboard, where a page with no sign-in
+    draws it too, before a guest has a copy of the example and after."""
+    clock = tiles.Clock(monkeypatch)
+    saved = tiles.save(sandbox, guest, example, tiles.Output("shipped", collections=(of_the_example["id"],)))
+    pages = ((_canvas(example), VISITOR_A), (_canvas(example), VISITOR_B), (_dashboard(example), VISITOR_A),
+             (_dashboard(example), None))
+
+    links = [tiles.link(client, route, saved, token=token)["urlTemplate"] for route, token in pages]
+    _copy_made(guest, VISITOR_A, example)
+    links += [tiles.link(client, route, saved, token=token)["urlTemplate"] for route, token in pages]
+
+    named = [list(opening.collections) for opening in sandbox.openings if opening.collections is not None]
+    assert named == [[of_the_example["id"]]] * len(links)
+    for _time in range(2):
+        for template in links:
+            assert client.get(tiles.tile_url(template)).data == tiles.picture("shipped"), _path_of(template)
+        clock.now += 30
 
 
 def test_a_guests_own_new_dataflow_draws_for_them_alone(client, guest, example, sandbox):

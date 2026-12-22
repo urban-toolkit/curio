@@ -30,7 +30,7 @@ import hmac
 import threading
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from flask import Response, after_this_request, jsonify, request, url_for
@@ -196,7 +196,9 @@ class Reader:
     dataflow it owns or was invited to edit. For a hosted guest, *guest* names
     the visitor (``visitor_copies.visitor_of``), since every guest has one
     account: what another guest added is not found. A link's tiles ask with
-    the same three, so they find what its page found."""
+    the same three, so they find what its page found. A lookup that fails, as
+    on a busy database, raises: it does not say who reads a collection, and a
+    map asks no more for a tile it was refused."""
 
     account_id: Optional[int]
     through: Optional[str] = None
@@ -210,7 +212,7 @@ class Reader:
         with visitor_copies.serving_visitor(self.guest or _NO_GUEST):
             user, user_key = self._account()
             collections = exec_collections.resolve_collections(
-                ids, user_key, user=user, dataflow_id=self.through, found=found,
+                ids, user_key, user=user, dataflow_id=self.through, found=found, strict=True,
             )
             indexes = resolve_dataset_ids(list(collections), self.through, user)
             stores = {dataset_id: collection.store for dataset_id, collection in found.items()}
@@ -228,7 +230,7 @@ class Reader:
                 return {}
             return {
                 collection.id: collection.store for collection in
-                exec_collections.found_collections(ids, user_key, user=user, dataflow_id=self.through)
+                exec_collections.found_collections(ids, user_key, user=user, dataflow_id=self.through, strict=True)
             }
 
     def _account(self) -> tuple:
@@ -571,7 +573,8 @@ def _still_reads(grant: Grant) -> bool:
     the dataflow it names, or the hosted guest's copy, is still there; for a
     dashboard, a card still reads the node; and for the files of raster
     collections, the account they are read as still reads each collection,
-    from the store it was opened from."""
+    from the store it was opened from. A lookup that fails raises, and
+    refuses nobody."""
     there = grant.dataflow
     if grant.example is not None and not visitor_copies.is_copy(there):
         there = grant.example
@@ -611,45 +614,58 @@ def _a_card_reads(node_id: str, dataflow_id: str) -> bool:
     return node_id in dashboard_source_node_ids(spec or {}, TemplateGrammars.for_account(owner))
 
 
+@dataclass
+class _Check:
+    """One check of a link: when it *began*, whether it *ended*, and its
+    *answer*, None until then and for one that raised."""
+
+    began: float
+    ended: threading.Event = field(default_factory=threading.Event)
+    answer: Optional[bool] = None
+
+
 class Checks:
     """What each link's check answered, remembered in this process for
     :data:`CHECKED_FOR_SECONDS` from when it began, for the
     :data:`MAX_REMEMBERED_CHECKS` links checked last. A map asks for many
     tiles at once, so one request checks while the others wait for its
-    answer."""
+    answer. A check that raises is not remembered: its request fails with its
+    error, those that waited for it are told to try again, and the next one
+    checks anew."""
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._answers: OrderedDict = OrderedDict()
-        self._turns = [threading.Lock() for _ in range(64)]
-
-    def forget(self) -> None:
-        with self._lock:
-            self._answers.clear()
+        self._made: OrderedDict = OrderedDict()
 
     def answer(self, about: tuple, check: Callable[[], bool]) -> bool:
         """What *check* answers about *about*, or answered less than
-        :data:`CHECKED_FOR_SECONDS` ago."""
-        remembered = self._remembered(about)
-        if remembered is not None:
-            return remembered
-        with self._turns[hash(about) % len(self._turns)]:
-            remembered = self._remembered(about)
-            if remembered is not None:
-                return remembered
-            began = _clock()
-            answer = bool(check())
-            with self._lock:
-                self._answers[about] = (began, answer)
-                self._answers.move_to_end(about)
-                while len(self._answers) > MAX_REMEMBERED_CHECKS:
-                    self._answers.popitem(last=False)
-            return answer
-
-    def _remembered(self, about: tuple) -> Optional[bool]:
+        :data:`CHECKED_FOR_SECONDS` ago. Raises what *check* raises, or
+        :class:`Refused` (503) for one that another request made."""
         with self._lock:
-            began, answer = self._answers.get(about, (None, None))
-        return answer if began is not None and _clock() - began < CHECKED_FOR_SECONDS else None
+            made = self._made.get(about)
+            by_another = made is not None and _clock() - made.began < CHECKED_FOR_SECONDS
+            if not by_another:
+                made = self._made[about] = _Check(_clock())
+                self._made.move_to_end(about)
+                while len(self._made) > MAX_REMEMBERED_CHECKS:
+                    self._made.popitem(last=False)
+        if by_another:
+            made.ended.wait()
+            if made.answer is None:
+                raise _not_now()
+            return made.answer
+        try:
+            made.answer = bool(check())
+            return made.answer
+        finally:
+            if made.answer is None:
+                self._forget(about, made)
+            made.ended.set()
+
+    def _forget(self, about: tuple, made: _Check) -> None:
+        with self._lock:
+            if self._made.get(about) is made:
+                del self._made[about]
 
 
 def _clock() -> float:

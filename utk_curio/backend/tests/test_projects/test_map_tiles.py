@@ -16,6 +16,7 @@ import json
 import re
 import threading
 import time
+from collections import Counter
 
 import pytest
 import requests
@@ -483,6 +484,39 @@ def test_a_maps_tiles_wait_for_one_check():
 
     assert answers == [True] * 4
     assert len(asked) == 1
+
+
+def test_a_check_that_fails_is_not_remembered(monkeypatch):
+    """Nor made again by each tile that waited for it, one after another: they
+    are told to try again, and the next tile checks anew."""
+    checks, asked, read, told = map_tiles.Checks(), [], [], []
+    monkeypatch.setattr(map_tiles, "_clock", lambda: read.append(1) or 1000.0)
+
+    def check() -> bool:
+        asked.append(1)
+        # Each tile that asks reads the clock once: this fails with all four here.
+        end = time.monotonic() + 10
+        while len(read) < 4 and time.monotonic() < end:
+            time.sleep(0.005)
+        raise RuntimeError("the database is busy")
+
+    def tile() -> None:
+        try:
+            told.append(checks.answer(("a link",), check))
+        except map_tiles.Refused as refused:
+            told.append((refused.status, refused.code))
+        except RuntimeError as error:
+            told.append(str(error))
+
+    together = [threading.Thread(target=tile) for _ in range(4)]
+    for thread in together:
+        thread.start()
+    for thread in together:
+        thread.join(timeout=20)
+
+    assert Counter(told) == Counter({(503, "unavailable"): 3, "the database is busy": 1})
+    assert len(asked) == 1
+    assert checks.answer(("a link",), lambda: True) is True
 
 
 def test_the_checks_remembered_stay_few(monkeypatch):
