@@ -41,6 +41,7 @@
   "rasterSources": ["heatmap", "geotiff"],
   "defaultWorkspace": "autk",
   "rasterPass": "a compute pass over the raster \"{table}\"",
+  "mapTilesInputMissing": "The basemap{at} names {input}, an input this node does not have. It has {inputs}.",
   "starterColoring": {
     "geometry+quantitative": { "getFnvType": "quantitative", "colorMapInterpolator": "interpolateViridis" },
     "geometry+nominal": { "getFnvType": "categorical", "colorMapInterpolator": "schemeTableau10" }

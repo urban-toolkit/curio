@@ -1,5 +1,5 @@
 {
-  "description": "What a grammar node calls its inputs, which Autark documents' views autk-grammar refuses, and which write a key a node does not run, as the node and the backend decide it. inputTableNames: the name a node's input on each circle is read by. views: a document, and the sentence it is told (one of autkGrammar.json's viewRules, filled), or null for a document whose views the grammar draws. keys: a document, and the sentence it is told (autkGrammar.json's renamedKey or notRunYetKey, filled), or null for a document that writes no such key. Read by src/tests/contracts/autkGrammarCases.test.ts (inputTableName and autkViewProblem in contracts/autkGrammar.ts) and src/tests/contracts/autkGrammarKeys.test.ts (autkKeyProblem), and by backend/tests/test_agents/test_autk_grammar_cases.py (contracts.input_table_name and autk_view_problem, which the agents' document check uses) and test_autk_grammar_keys.py (autk_key_problem, which it uses too).",
+  "description": "What a grammar node calls its inputs, which Autark documents' views autk-grammar refuses, which write a key a node does not run, and which draw an input as map tiles, as the node and the backend decide it. inputTableNames: the name a node's input on each circle is read by. views: a document, and the sentence it is told (one of autkGrammar.json's viewRules, filled), or null for a document whose views the grammar draws. keys: a document, and the sentence it is told (autkGrammar.json's renamedKey or notRunYetKey, filled), or null for a document that writes no such key. mapTiles: a document; draws, each map of it that draws an input as map tiles, where the map is written and that input; only, the inputs it draws so and names nowhere else; and the sentence it is told on a node with the inputs named in inputs, null for inputs that are not known (autkGrammar.json's mapTilesInputMissing, filled), or null for a document whose map tiles are all inputs of its node. Read by src/tests/contracts/autkGrammarCases.test.ts (inputTableName and autkViewProblem in contracts/autkGrammar.ts), src/tests/contracts/autkGrammarKeys.test.ts (autkKeyProblem) and src/tests/contracts/autkGrammarMapTiles.test.ts (autkMapTiles, autkMapTilesOnly and autkMapTilesProblem), and by backend/tests/test_agents/test_autk_grammar_cases.py (contracts.input_table_name and autk_view_problem, which the agents' document check uses), test_autk_grammar_keys.py (autk_key_problem, which it uses too) and test_autk_grammar_map_tiles.py (autk_map_tiles, autk_map_tiles_only and autk_map_tiles_problem).",
   "inputTableNames": [
     { "position": 0, "name": "input_0" },
     { "position": 1, "name": "input_1" },
@@ -490,6 +490,208 @@
     {
       "name": "a layer's buildingsZeroHeight written null is not written",
       "spec": { "map": { "layerRefs": [{ "dataRef": "input_0", "buildingsZeroHeight": null }] } },
+      "says": null
+    }
+  ],
+  "mapTiles": [
+    {
+      "name": "a basemap that names an input draws it as map tiles, under a layer of another input",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "Cook County" }, "title": "Orthophoto" }, "layerRefs": [{ "dataRef": "input_1", "getFnv": "width" }] } },
+      "draws": [{ "path": "map", "input": "input_0" }],
+      "only": ["input_0"],
+      "inputs": ["input_0", "input_1"],
+      "says": null
+    },
+    {
+      "name": "a map of map tiles alone",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" } }, "layerRefs": [] } },
+      "draws": [{ "path": "map", "input": "input_0" }],
+      "only": ["input_0"],
+      "inputs": ["input_0"],
+      "says": null
+    },
+    {
+      "name": "an input a layer draws too is not one only the basemap names",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" } }, "layerRefs": [{ "dataRef": "input_0" }] } },
+      "draws": [{ "path": "map", "input": "input_0" }],
+      "only": [],
+      "inputs": ["input_0"],
+      "says": null
+    },
+    {
+      "name": "an input a plot draws too is not one only the basemap names",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" } }, "layerRefs": [] }, "plot": { "dataRef": "input_0", "mark": "bar", "axis": ["year"] } },
+      "draws": [{ "path": "map", "input": "input_0" }],
+      "only": [],
+      "inputs": ["input_0"],
+      "says": null
+    },
+    {
+      "name": "an input a compute pass reads too is not one only the basemap names",
+      "spec": { "compute": [{ "dataRef": "input_0", "attributes": { "h": "height" }, "wgslFunction": "return h;", "outputColumnName": "h2" }], "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" } }, "layerRefs": [] } },
+      "draws": [{ "path": "map", "input": "input_0" }],
+      "only": [],
+      "inputs": ["input_0"],
+      "says": null
+    },
+    {
+      "name": "any text of a plot that names the input counts, its title among them",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" } }, "layerRefs": [] }, "plot": { "dataRef": "input_1", "mark": "bar", "axis": ["year"], "title": "Years of input_0" } },
+      "draws": [{ "path": "map", "input": "input_0" }],
+      "only": [],
+      "inputs": ["input_0", "input_1"],
+      "says": null
+    },
+    {
+      "name": "a basemap reads no table, so its title and its credit may say the input's name",
+      "spec": { "map": [{ "id": "a", "basemap": { "source": { "urlTemplate": "input_0", "attribution": "input_0, Cook County" }, "title": "The photo of input_0" }, "layerRefs": [] }, { "id": "b", "basemap": { "source": { "urlTemplate": "https://tiles.example.org/{z}/{x}/{y}.png", "attribution": "Example" }, "title": "Streets beside input_0" }, "layerRefs": [] }] },
+      "draws": [{ "path": "map[0]", "input": "input_0" }],
+      "only": ["input_0"],
+      "inputs": ["input_0"],
+      "says": null
+    },
+    {
+      "name": "another table the input brings counts",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" } }, "layerRefs": [{ "dataRef": "input_0_1" }] } },
+      "draws": [{ "path": "map", "input": "input_0" }],
+      "only": [],
+      "inputs": ["input_0", "input_1"],
+      "says": null
+    },
+    {
+      "name": "an input whose name only starts alike is another input",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_1", "attribution": "" } }, "layerRefs": [{ "dataRef": "input_10" }] } },
+      "draws": [{ "path": "map", "input": "input_1" }],
+      "only": ["input_1"],
+      "inputs": null,
+      "says": null
+    },
+    {
+      "name": "the input's chip names it before the chips are resolved",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "[!! input_0 !!]", "attribution": "" } }, "layerRefs": [{ "dataRef": "[!! input_1 !!]" }] } },
+      "draws": [{ "path": "map", "input": "input_0" }],
+      "only": ["input_0"],
+      "inputs": ["input_0", "input_1"],
+      "says": null
+    },
+    {
+      "name": "a chip written with no spaces names it too, and a layer's chip counts",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "[!!input_0!!]", "attribution": "" } }, "layerRefs": [{ "dataRef": "[!! input_0 !!]" }] } },
+      "draws": [{ "path": "map", "input": "input_0" }],
+      "only": [],
+      "inputs": ["input_0"],
+      "says": null
+    },
+    {
+      "name": "a chip of a layer or of a column names no input",
+      "spec": { "map": [{ "basemap": { "source": { "urlTemplate": "[!! input_0:photo !!]", "attribution": "" } }, "layerRefs": [] }, { "basemap": { "source": { "urlTemplate": "[!! input_0.path !!]", "attribution": "" } }, "layerRefs": [] }] },
+      "draws": [],
+      "only": [],
+      "inputs": ["input_1"],
+      "says": null
+    },
+    {
+      "name": "a tile service's address names no input",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "https://tiles.example.org/{z}/{x}/{y}.png", "attribution": "Example" } }, "layerRefs": [{ "dataRef": "input_0" }] } },
+      "draws": [],
+      "only": [],
+      "inputs": ["input_1"],
+      "says": null
+    },
+    {
+      "name": "an address from the root names no input",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "/tiles/{z}/{x}/{y}.png", "attribution": "Example" } }, "layerRefs": [] } },
+      "draws": [],
+      "only": [],
+      "inputs": ["input_0"],
+      "says": null
+    },
+    {
+      "name": "an address that holds an input's name names no input",
+      "spec": { "map": [{ "basemap": { "source": { "urlTemplate": "input_0/{z}/{x}/{y}", "attribution": "Example" } }, "layerRefs": [] }, { "basemap": { "source": { "urlTemplate": " input_0", "attribution": "Example" } }, "layerRefs": [] }, { "basemap": { "source": { "urlTemplate": "input_0\n", "attribution": "Example" } }, "layerRefs": [] }] },
+      "draws": [],
+      "only": [],
+      "inputs": ["input_1"],
+      "says": null
+    },
+    {
+      "name": "input_01 is the name of no input",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_01", "attribution": "" } }, "layerRefs": [] } },
+      "draws": [],
+      "only": [],
+      "inputs": ["input_0"],
+      "says": null
+    },
+    {
+      "name": "a map with no basemap, or one with no source, draws no map tiles",
+      "spec": { "map": [{ "layerRefs": [{ "dataRef": "input_0" }] }, { "basemap": null, "layerRefs": [] }, { "basemap": { "source": null }, "layerRefs": [] }, { "basemap": { "source": { "urlTemplate": 0 } }, "layerRefs": [] }, null] },
+      "draws": [],
+      "only": [],
+      "inputs": ["input_1"],
+      "says": null
+    },
+    {
+      "name": "a document that draws no map draws no map tiles",
+      "spec": { "plot": { "dataRef": "input_0", "mark": "bar", "axis": ["year"] } },
+      "draws": [],
+      "only": [],
+      "inputs": ["input_1"],
+      "says": null
+    },
+    {
+      "name": "what is no document draws no map tiles",
+      "spec": [{ "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" } }, "layerRefs": [] } }],
+      "draws": [],
+      "only": [],
+      "inputs": ["input_1"],
+      "says": null
+    },
+    {
+      "name": "two maps of one input draw it twice, and it is one input",
+      "spec": { "map": [{ "id": "a", "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" } }, "layerRefs": [] }, { "id": "b", "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" } }, "layerRefs": [] }] },
+      "draws": [{ "path": "map[0]", "input": "input_0" }, { "path": "map[1]", "input": "input_0" }],
+      "only": ["input_0"],
+      "inputs": ["input_0"],
+      "says": null
+    },
+    {
+      "name": "two maps each of an input of its own, one of which a layer of the other map draws",
+      "spec": { "map": [{ "id": "a", "basemap": { "source": { "urlTemplate": "input_1", "attribution": "" } }, "layerRefs": [] }, { "id": "b", "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" } }, "layerRefs": [{ "dataRef": "input_1" }] }] },
+      "draws": [{ "path": "map[0]", "input": "input_1" }, { "path": "map[1]", "input": "input_0" }],
+      "only": ["input_0"],
+      "inputs": ["input_0", "input_1"],
+      "says": null
+    },
+    {
+      "name": "a basemap that names an input the node lacks is told which it has",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_2", "attribution": "" } }, "layerRefs": [{ "dataRef": "input_1" }] } },
+      "draws": [{ "path": "map", "input": "input_2" }],
+      "only": ["input_2"],
+      "inputs": ["input_0", "input_1"],
+      "says": "The basemap at map names input_2, an input this node does not have. It has input_0, input_1."
+    },
+    {
+      "name": "the second of two maps is the one that names an input the node lacks, by its chip",
+      "spec": { "map": [{ "id": "a", "basemap": { "source": { "urlTemplate": "[!! input_0 !!]", "attribution": "" } }, "layerRefs": [] }, { "id": "b", "basemap": { "source": { "urlTemplate": "[!! input_3 !!]", "attribution": "" } }, "layerRefs": [] }] },
+      "draws": [{ "path": "map[0]", "input": "input_0" }, { "path": "map[1]", "input": "input_3" }],
+      "only": ["input_0", "input_3"],
+      "inputs": ["input_0"],
+      "says": "The basemap at map[1] names input_3, an input this node does not have. It has input_0."
+    },
+    {
+      "name": "nothing is said of an input a node with no input yet lacks",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" } }, "layerRefs": [] } },
+      "draws": [{ "path": "map", "input": "input_0" }],
+      "only": ["input_0"],
+      "inputs": [],
+      "says": null
+    },
+    {
+      "name": "nothing is said while the node's inputs are not known",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "input_7", "attribution": "" } }, "layerRefs": [] } },
+      "draws": [{ "path": "map", "input": "input_7" }],
+      "only": ["input_7"],
+      "inputs": null,
       "says": null
     }
   ]
