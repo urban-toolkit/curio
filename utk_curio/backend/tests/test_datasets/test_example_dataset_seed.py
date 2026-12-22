@@ -13,10 +13,13 @@ Run::
 """
 from __future__ import annotations
 
+import io
 import json
+import logging
 
 import pytest
 
+from utk_curio.backend.app.datasets import seed
 from utk_curio.backend.app.datasets.domain.manifest import SUPPORTED_FORMATS
 from utk_curio.backend.app.datasets.infrastructure.storage import (
     catalog_root,
@@ -27,6 +30,7 @@ from utk_curio.backend.app.datasets.seed import (
     example_dep_dataset_dirs,
     seed_example_datasets,
 )
+from utk_curio.backend.tests.test_datasets.computed_test_helpers import create_project
 
 USER_KEY = "guest"
 
@@ -284,9 +288,6 @@ def test_opening_a_project_provisions_the_datasets_it_declares(
     import json as _json
 
     from utk_curio.backend.app.projects.services import _user_dir_key
-    from utk_curio.backend.tests.test_datasets.computed_test_helpers import (
-        create_project,
-    )
 
     user, token = user_and_token
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
@@ -337,3 +338,31 @@ def test_opening_a_project_provisions_the_datasets_it_declares(
         f"{other} is not referenced by this project but was copied anyway; the "
         f"hook must stay scoped to the opened dataflow"
     )
+
+
+@pytest.mark.usefixtures("app")
+def test_opening_a_project_warns_of_no_dataset_its_owner_brought(client, user_and_token, caplog):
+    """A file its owner imported is in their store and not in the Data
+    Catalog, so the open has nothing to copy of it. It is left alone: the log
+    does not say that a dataset the palette shows will not appear there."""
+    _user, token = user_and_token
+    headers = {"Authorization": f"Bearer {token}"}
+    project_id = create_project(client, token, name="Opens with a file of its owner's")
+    imported = client.post(
+        "/api/datasets/import", headers=headers, content_type="multipart/form-data",
+        data={"file": (io.BytesIO(b"a,b\n1,2\n"), "cities.csv")},
+    )
+    assert imported.status_code == 201, imported.get_data(as_text=True)
+    added = client.post(
+        f"/api/dataflows/{project_id}/datasets/install", headers=headers,
+        json={"datasetId": imported.get_json()["id"]},
+    )
+    assert added.status_code == 200, added.get_data(as_text=True)
+
+    with caplog.at_level(logging.WARNING, logger=seed.__name__):
+        opened = client.get(f"/api/projects/{project_id}", headers=headers)
+    assert opened.status_code == 200, opened.get_data(as_text=True)
+
+    (listed,) = seed.dataflow_dataset_dirs(opened.get_json()["spec"])
+    assert listed.startswith(imported.get_json()["id"]) and not (catalog_root() / listed).exists(), listed
+    assert [record.getMessage() for record in caplog.records if record.name == seed.__name__] == []
