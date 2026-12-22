@@ -1,5 +1,6 @@
-"""A map's ``basemap`` as the agents' document check reads it
-(``domain/document_validation.py``).
+"""A map's ``basemap`` as Curio's agents write it: what the document check says
+of one (``domain/document_validation.py``), and what the ``autark`` skill and
+the reply schema tell an agent of it.
 
 A basemap draws, so a map may have one and no layer. One that names an input
 draws that input as map tiles: a name the node does not have is refused in the
@@ -7,11 +8,13 @@ node's words, where the caller knows the names of the node's inputs, as Solve
 does from the graph and from what the node's upstream returned
 (``input_contract.input_names``). One that names a tile service needs something
 to place its tiles, and a map with nothing that does is refused in the words
-the grammar's run says.
+the grammar's run says. The grammar's schema knows no input as a basemap, so an
+agent reads the node's own words on one (``contracts.AUTK_NODE_WORDS``).
 """
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -21,6 +24,8 @@ from utk_curio.backend.app.agents.domain import document_validation as dv
 AUTK = "curio.builtin/autk-grammar"
 PYTHON = "curio.builtin/python-computation"
 VALID = {"status": dv.STATUS_VALID}
+#: The first input as an agent writes it.
+CHIP = "[!! input_0 !!]"
 
 #: A tile service's basemap, and the place on Earth a camera looks at.
 STREETS = {"source": {"urlTemplate": "https://tiles.example.org/{z}/{x}/{y}.png", "attribution": "Example"}}
@@ -72,6 +77,8 @@ def test_a_map_with_no_layer_and_no_basemap_draws_nothing(view, where):
         "status": dv.STATUS_INVALID,
         "detail": f'"{where}.layerRefs" is empty, and a map with no layers and no basemap renders nothing',
     }
+    # It has no tiles to place.
+    assert contracts.autk_origin_refusal({"map": view}) is None
 
 
 NO_PLACE = "Map {map}: a basemap needs a layer, raster terrain or a camera center and zoom."
@@ -88,8 +95,34 @@ TERRAIN_NO_PLACE = "Map {map}: terrain tiles need a layer or a camera center and
 def test_a_tile_services_basemap_that_nothing_places_is_refused_in_the_grammars_words(view, said):
     assert checked(view) == {"status": dv.STATUS_INVALID, "detail": said.format(map=0)}
     # A map is named by its place among the document's.
-    document = {"map": [map_of(STREETS, layers=("input_0",)), view]}
-    assert contracts.autk_grammar_refusal(document) == said.format(map=1)
+    views = [map_of(STREETS, layers=("input_0",)), view]
+    assert checked(views) == {"status": dv.STATUS_INVALID, "detail": said.format(map=1)}
+
+
+@pytest.mark.parametrize("basemap, where, form", [
+    (CHIP, "map.basemap", tiles_of(CHIP)),
+    ({"source": CHIP}, "map.basemap.source", tiles_of(CHIP)["source"]),
+], ids=["as the basemap", "as its source"])
+def test_an_input_written_in_the_wrong_place_is_told_the_form(basemap, where, form):
+    """A map with nothing to place a basemap is told how to write one first."""
+    for layers in ((), ("input_1",)):
+        verdict = checked(map_of(basemap, layers=layers))
+        assert verdict["status"] == dv.STATUS_INVALID
+        assert verdict["detail"].startswith(f"{where}: {CHIP!r} is not "), verdict
+        assert json.dumps(form) in verdict["detail"]
+
+
+def test_a_basemaps_source_is_told_what_is_wrong_with_it_as_the_kind_it_is():
+    """A source is a preset's name or an object. An object that lacks a field
+    is told of the field, not that it is no preset."""
+    def said(source: object) -> str:
+        return checked(map_of({"source": source}, layers=("input_1",)))["detail"]
+
+    assert said({"urlTemplate": CHIP}).startswith('map.basemap.source: missing "attribution" (')
+    lacking = said({"dataRef": CHIP})
+    assert lacking.startswith('map.basemap.source: missing "urlTemplate" (') and '"attribution" (' in lacking
+    assert said("satellite").startswith("map.basemap.source: 'satellite' is not one of ['esriWorldImagery', ")
+    assert said(5) == 'map.basemap.source: expected "string" or "object", not number'
 
 
 def test_a_basemap_that_names_an_input_the_node_lacks_is_refused_in_the_nodes_words():
@@ -141,6 +174,64 @@ def test_an_agents_reply_keeps_a_basemap_that_names_an_input(flavor):
         assert dropped == []
         jsonschema.Draft202012Validator(reply.schema).validate(encoded)
         assert json.loads(reply.decode(json.dumps(encoded))) == {"map": view}
+
+
+@pytest.mark.parametrize("flavor", ["closed", "strict"])
+def test_an_agents_reply_schema_says_an_input_is_a_basemaps_source(flavor):
+    """The grammar's own words ask every ``urlTemplate`` for a tile's place in
+    braces, which an input's name does not hold, so each part of a basemap
+    says what a node takes there."""
+    from utk_curio.backend.app.agents.application import reply_schemas as rs
+
+    parts = rs.autk_reply_schema(rs.FLAVOR_CLOSED if flavor == "closed" else rs.FLAVOR_STRICT).schema["$defs"]
+
+    def said(name: str, key: str) -> str:
+        """What the key *key* of the definition *name* is told to be."""
+        field = parts[name]["properties"][key]
+        return field.get("description") or next(kind["description"] for kind in field["anyOf"] if "description" in kind)
+
+    for words in (said("MapSpec", "basemap"), parts["BasemapSpec"]["description"],
+                  parts["BasemapPreset"]["description"], said("BasemapSource", "urlTemplate")):
+        assert CHIP in words, words
+    source = said("BasemapSpec", "source")
+    assert 'an input of the node, which "urlTemplate" names' in source
+    assert all(f'"{preset}"' in source for preset in parts["BasemapPreset"]["enum"])
+
+
+def basemap_line() -> str:
+    """The line of the ``autark`` skill, as a run holds it, on a map's basemap."""
+    from utk_curio.backend.tests._support.prompt_files import prompt_text
+
+    [line] = [line for line in prompt_text("autark/SKILL.md").splitlines() if line.startswith('  - "basemap": ')]
+    return line
+
+
+def test_the_autark_skill_shows_a_map_that_draws_an_input_as_map_tiles():
+    line = basemap_line()
+    example = json.loads(line[line.index("{"):line.index("}}") + 2])
+    view = map_of(example)
+    assert contracts.autk_map_tiles({"map": view}) == [{"path": "map", "input": "input_0"}]
+    assert example == tiles_of(CHIP) and checked(view, ["input_0"]) == VALID
+    assert '"layerRefs" may be []' in line
+    # Its other basemap is one of the grammar's, placed as the line says.
+    [preset] = re.findall(r'"source": "(\w+)"', line)
+    assert 'a "camera" with "center" and "zoom"' in line
+    assert checked(map_of({"source": preset}, camera={"center": CHICAGO, "zoom": 12})) == VALID
+
+
+def test_the_autark_skill_says_which_rasters_stay_layers():
+    """guard: the largest image a layer draws is the one a map loads
+    (``RASTER_MAX_CELLS``, which test_dashboard_payload.py holds to the
+    page's)."""
+    from utk_curio.backend.app.projects.dashboard_payload import RASTER_MAX_CELLS
+    from utk_curio.backend.tests._support.prompt_files import prompt_text
+
+    line = basemap_line()
+    [(width, height)] = re.findall(r"an image of up to (\d+) x (\d+) cells \(\"rgbBands\"\)", line)
+    assert int(width) * int(height) == RASTER_MAX_CELLS
+    assert "a raster to color by value" in line and "no hover, pick or color map" in line
+    # The skill's words on a raster input name the way a larger one is drawn.
+    assert 'A large image input goes in the map\'s "basemap".' in prompt_text("autark/SKILL.md")
 
 
 def test_a_vega_lite_document_is_checked_the_same_with_its_nodes_inputs_named():

@@ -662,25 +662,26 @@ def _legend_refusal(view: object, index: int) -> str | None:
     return None
 
 
-def _origin_refusal(view: object, index: int) -> str | None:
-    """What autk-grammar's map adapter refuses of the ``basemap`` of *view*,
-    map *index* of its document, when nothing says where its tiles lie, in
-    its words, else None. A layer places them, or a raster terrain, or the
+def autk_origin_refusal(document: object) -> str | None:
+    """What autk-grammar's map adapter refuses of the first map of *document*
+    whose ``basemap`` nothing places, in its words (``AUTK_GRAMMAR_REFUSES``),
+    else None. A layer says where the tiles lie, or a raster terrain, or the
     map's ``camera`` with both its ``center`` and its ``zoom``; a map whose
     ``terrain`` is tiles too is told of those first. A map that draws an
     input as map tiles needs none of the three: the input's bounds place it."""
-    if not isinstance(view, dict) or view.get("layerRefs") != [] or not view.get("basemap"):
-        return None
-    if autk_map_tiles_input(view) is not None:
-        return None
-    camera = view.get("camera")
-    if isinstance(camera, dict) and camera.get("center") is not None and "zoom" in camera:
-        return None
-    terrain = view.get("terrain")
-    if not isinstance(terrain, dict):
-        return _fill(AUTK_GRAMMAR_REFUSES["basemapWithoutOrigin"], map=str(index))
-    if "tileSource" in terrain:
-        return _fill(AUTK_GRAMMAR_REFUSES["terrainTilesWithoutOrigin"], map=str(index))
+    for index, view in enumerate(_listed(document.get("map")) if isinstance(document, dict) else []):
+        if not isinstance(view, dict) or view.get("layerRefs") != [] or not view.get("basemap"):
+            continue
+        if autk_map_tiles_input(view) is not None:
+            continue
+        camera = view.get("camera")
+        if isinstance(camera, dict) and camera.get("center") is not None and "zoom" in camera:
+            continue
+        terrain = view.get("terrain")
+        if not isinstance(terrain, dict):
+            return _fill(AUTK_GRAMMAR_REFUSES["basemapWithoutOrigin"], map=str(index))
+        if "tileSource" in terrain:
+            return _fill(AUTK_GRAMMAR_REFUSES["terrainTilesWithoutOrigin"], map=str(index))
     return None
 
 
@@ -695,9 +696,9 @@ def autk_grammar_refusal(document: object) -> str | None:
     a ``groupBy`` entry without ``aggregateFn``, which no aggregate combines
     (autk-grammar 5.5.1), and which 5.7.0's schema refuses too, in other
     words. The sources in the order of ``data``. Last what its map adapter
-    refuses of a map's ``legend`` (autk-grammar 5.7.2, ``_legend_refusal``)
-    and of a ``basemap`` that nothing places (``_origin_refusal``), which its
-    schema only describes, the maps in the order of ``map``."""
+    refuses of a map's ``legend`` (autk-grammar 5.7.2, ``_legend_refusal``),
+    which its schema only describes, the maps in the order of ``map``. What
+    it refuses of a map that nothing places is ``autk_origin_refusal``."""
     if not isinstance(document, dict):
         return None
     sources = _listed(document.get("data"))
@@ -727,7 +728,7 @@ def autk_grammar_refusal(document: object) -> str | None:
                 return _fill(AUTK_GRAMMAR_REFUSES["heatmapWithoutAggregate"],
                              table=str(source.get("outputTableName")), column=str(entry.get("column")))
     for index, view in enumerate(_listed(document.get("map"))):
-        refusal = _legend_refusal(view, index) or _origin_refusal(view, index)
+        refusal = _legend_refusal(view, index)
         if refusal:
             return refusal
     return None
@@ -862,6 +863,9 @@ AUTK_NODE_WORDS: dict[tuple[str, str], str] = {
     ("LinkSpec", "action"): "links-action", ("LinkSpec", "target"): "links-target",
     ("MapSpec", "regions"): "regions", ("NamedRegionSpec", "name"): "region-name",
     ("MapSpec", "flowData"): "flow-data", ("MapUiSpec", ""): "map-ui",
+    ("MapSpec", "basemap"): "basemap", ("BasemapSpec", ""): "basemap",
+    ("BasemapSpec", "source"): "basemap-source", ("BasemapPreset", ""): "basemap-preset",
+    ("BasemapSource", "urlTemplate"): "basemap-url",
 }
 
 
@@ -1258,7 +1262,7 @@ def _view_lines(schema: dict) -> list[str]:
 
 #: The keys of a map, and of each of its layers, whose schema's words the
 #: ``autark`` skill gives below the map's line, one line each.
-AUTK_MAP_KEYS = ("style", "highlightColor", "invalidValueColor", "showUi", "terrain")
+AUTK_MAP_KEYS = ("style", "highlightColor", "invalidValueColor", "showUi", "terrain", "basemap")
 AUTK_LAYER_KEYS = (
     "layerType", "widthBy", "widthScale", "legend", "skippedComps", "pickedComps", "buildingsZeroHeight", "rgbBands",
 )

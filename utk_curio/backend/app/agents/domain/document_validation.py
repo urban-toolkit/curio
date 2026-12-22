@@ -380,16 +380,16 @@ def validate_autk_grammar(
     refuses (a source after compute that reads what a pass did not keep in
     autk-db, an ``after`` other than ``'compute'``, a heatmap entry with no
     aggregate, a map's ``legend`` on two layers or on a layer of a map whose
-    ``showUi`` hides the legend, a map's ``basemap`` that nothing places) is
-    refused next, in the words the node's run says
-    (``contracts.autk_grammar_refusal``), before the schema: the grammar runs
-    no schema check, its 5.7.0 schema refuses the ``after`` and the heatmap
-    entry in other words, and its schema only describes the rules of the
-    legend and of a basemap's place. And the document must load, compute or
-    draw something, and a map must list a layer or have a basemap
-    (``_draws_nothing``). A document the schema refuses is told what is wrong
-    by the schema of what a node runs (``contracts.autk_schema_curio_runs``),
-    which offers no key a node refuses.
+    ``showUi`` hides the legend) is refused next, in the words the node's run
+    says (``contracts.autk_grammar_refusal``), before the schema: the grammar
+    runs no schema check, its 5.7.0 schema refuses the ``after`` and the
+    heatmap entry in other words, and its schema only describes the legend's
+    rules. A document the schema refuses is told what is wrong by the schema
+    of what a node runs (``contracts.autk_schema_curio_runs``), which offers
+    no key a node refuses. And one it takes must load, compute or draw
+    something, and each map must list a layer or have a basemap
+    (``_draws_nothing``), which something must place, else it is refused in
+    the words the node's run says (``contracts.autk_origin_refusal``).
     """
     from utk_curio.backend.app.agents.domain import contracts
 
@@ -434,9 +434,9 @@ def validate_autk_grammar(
         # only the grammar's own, which holds that key.
         messages = said(contracts.autk_schema_curio_runs(schema)) or messages
         return {"status": STATUS_INVALID, "detail": _detail("; ".join(messages[:_MAX_SCHEMA_ERRORS]))}
-    empty = _draws_nothing(payload, schema)
-    if empty:
-        return {"status": STATUS_INVALID, "detail": _detail(empty)}
+    undrawn = _draws_nothing(payload, schema) or contracts.autk_origin_refusal(payload)
+    if undrawn:
+        return {"status": STATUS_INVALID, "detail": _detail(undrawn)}
     return {"status": STATUS_VALID}
 
 
@@ -458,12 +458,12 @@ def _messages(error, jsonschema) -> list[str]:
     branches: dict = {}
     types: list = []
     for key, subs in _branches(error).items():
-        for sub in subs:
-            if sub.validator == "type" and not sub.relative_path:
-                # That branch is for another kind of value.
-                types += [sub.validator_value] if isinstance(sub.validator_value, str) else sub.validator_value
-            else:
-                branches.setdefault(key, []).append(sub)
+        # A branch of another JSON type is for another kind of value, whatever else it says of this one.
+        typed = [sub for sub in subs if sub.validator == "type" and not sub.relative_path]
+        for sub in typed:
+            types += [sub.validator_value] if isinstance(sub.validator_value, str) else sub.validator_value
+        if not typed:
+            branches[key] = subs
     if not branches:
         given = _JSON_TYPES.get(type(error.instance), "value")
         return [agent_text.message(
