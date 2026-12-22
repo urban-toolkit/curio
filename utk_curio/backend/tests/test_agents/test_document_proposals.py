@@ -171,7 +171,7 @@ class TestACreatedNode:
         body = grounding_routes._run(client, token, charts, att, "map the population density")
         refused, landed = _results(calls, "node.create")
         assert "document refused" in refused, refused
-        assert "a map with no layers renders nothing" in refused
+        assert "a map with no layers and no basemap renders nothing" in refused
         assert landed.startswith("[tool result] node.create: applied"), landed
         [card] = _changes(body)
         assert card["preview"] == MAP_OF_INPUT_0

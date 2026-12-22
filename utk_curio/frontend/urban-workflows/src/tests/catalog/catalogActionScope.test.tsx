@@ -1307,6 +1307,7 @@ describe("user-facing catalog copy uses sentences, not dashes", () => {
     "pages/skills/SkillCatalogBrowseDrawer.tsx",
     "components/skills/catalog/SkillDetailModal.tsx",
     "components/skills/catalog/SkillImportModal.tsx",
+    "components/skills/catalog/SkillPictureCard.tsx",
     "components/agents/catalog/AgentSkillsSection.tsx",
   ];
 

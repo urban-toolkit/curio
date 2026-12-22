@@ -29,6 +29,9 @@ GUARDED = (
                                   "dataType": ""}}),
     ("post", "/stop", {"json": {"key": "0" * 32}}),
     ("get", "/get", {"query_string": {"fileName": "does-not-exist"}}),
+    # Map tiles are read for whoever the backend says asks for them.
+    ("post", "/map-tiles/open", {"json": {"fileName": "does-not-exist"}}),
+    ("get", "/map-tiles/tile", {"query_string": {"z": 0, "x": 0, "y": 0}}),
     # Reports free capacity and carries raw failure text. Only the backend
     # calls it, and the backend already holds the token.
     ("get", "/monitor", {}),

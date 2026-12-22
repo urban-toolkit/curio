@@ -26,7 +26,7 @@
  * No autk import here: this stays testable under jest.
  */
 import type { FeatureCollection } from "geojson";
-import { inputTableName } from "../contracts/autkGrammar";
+import { autkMapTiles, inputTableName } from "../contracts/autkGrammar";
 import {
   autkTableKey,
   autkWorkspaceOf,
@@ -489,12 +489,13 @@ export function sectionInputRefs(spec: any): string[] {
 
 /**
  * Whether the document needs the node's input: when it names a table it does
- * not make (`autkNeedsInput`), or when its data section reads tables of the
- * input (`sectionInputRefs`). Until one arrives, the node says what feeds it,
- * as any node that reads its input does.
+ * not make (`autkNeedsInput`), when its data section reads tables of the
+ * input (`sectionInputRefs`), or when a map draws an input as map tiles
+ * (contracts/autkGrammar `autkMapTiles`). Until one arrives, the node says what
+ * feeds it, as any node that reads its input does.
  */
 export function autkReadsInput(spec: any): boolean {
-  return autkNeedsInput(spec) || sectionInputRefs(spec).length > 0;
+  return autkNeedsInput(spec) || sectionInputRefs(spec).length > 0 || autkMapTiles(spec).length > 0;
 }
 
 /** The table a frame becomes: its own name, else `input_<k>`, after its place
@@ -938,13 +939,16 @@ export function readAutkInput(input: any, opts: { preview?: boolean } = {}): Pro
  * the data holds them, which the Map Editor's edits apply to, as its run
  * applies them. A frame with no geometry whose table a map's `flowData` reads
  * its trips from keeps its rows (`trips`), and is no problem of the input
- * unless something else of the document reads it. A table the document places,
- * in a system Autark cannot place it by, is refused in words (`systemOfLayer`).
+ * unless something else of the document reads it. The frames of `leaveOut`,
+ * those a map draws as map tiles (utils/mapTiledInputs `mapTiledFrames`), are
+ * no tables: the others keep the names they have beside them. A table the
+ * document places, in a system Autark cannot place it by, is refused in words
+ * (`systemOfLayer`).
  */
 export function autkSourcesFrom(
   read: GrammarInput,
   spec: any,
-  opts: { alias?: boolean; asHeld?: boolean } = {},
+  opts: { alias?: boolean; asHeld?: boolean; leaveOut?: ReadonlySet<GrammarFrame> } = {},
 ): PreparedAutkInput {
   if (read.emptyReason) {
     return {
@@ -1022,6 +1026,7 @@ export function autkSourcesFrom(
       }
     }
     if (!taken) broughtBy.set(keyOf(name), frame.circle);
+    if (opts.leaveOut?.has(frame)) continue;
     const table = frameTable(frame, name, opts.asHeld !== true, keysOf(frame, name).some((key) => placed.has(key)));
     became.set(frame, { table, taken });
     if (taken) continue;

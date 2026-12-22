@@ -20,8 +20,9 @@ by (:func:`authority_crs_on_the_map`), and the transform between two of
 Curio's own (:func:`autark_workspace_to_wgs84`) read no file, and are built
 in any process.
 
-Curio's own code writes a raster through :func:`copy_raster` and
-:func:`new_geotiff` alone (:func:`raster` opens one to read only): each
+Curio's own code writes a raster through :func:`copy_raster`,
+:func:`copy_with_levels` and :func:`new_geotiff` alone (:func:`raster` opens
+one to read only): each
 writes a GeoTIFF into a file of its own making and checks it whole as the
 write ends (:func:`whole_geotiff`), since GDAL writes the last part of a
 GeoTIFF as it closes the file and raises nothing when that write fails. A
@@ -110,13 +111,38 @@ def require(kind: str) -> None:
 def raster(path, **options):
     """The raster at *path*, opened with rasterio to read: a mode other than
     ``"r"`` is refused, since a raster is written by :func:`copy_raster` or
-    :func:`new_geotiff` alone."""
+    :func:`new_geotiff` alone. One whose tags name the file its smaller
+    copies are in (GDAL's domain ``OVERVIEWS``) is opened with none of them,
+    so it is its own cells at any size it is read at."""
     if options.get("mode", "r") != "r":
         raise ValueError("geo_open.raster opens a raster to read; copy_raster or new_geotiff writes one")
     require("raster")
     import rasterio
 
-    return rasterio.open(path, **options)
+    dataset = rasterio.open(path, **options)
+    if not dataset.tags(ns="OVERVIEWS"):
+        return dataset
+    dataset.close()
+    return rasterio.open(path, **{**options, "overview_level": "NONE"})
+
+
+def files_of(dataset) -> list:
+    """The files the open raster *dataset* is read from, as GDAL lists them:
+    its own first, then those a VRT reads and those that lie beside it. Of
+    one opened with none of its smaller copies (:func:`raster`) GDAL lists
+    its own file alone, so that one is opened once more as it is, for the
+    list and for none of its cells."""
+    files = dataset.files
+    if len(files) > 1 or not dataset.tags(ns="OVERVIEWS"):
+        return files
+    require("raster")
+    import rasterio
+    from rasterio.errors import RasterioIOError
+
+    with contextlib.suppress(RasterioIOError):
+        with rasterio.open(dataset.name) as as_it_is:
+            files = as_it_is.files
+    return files
 
 
 def copy_raster(dataset, path, *, made=None, numbers=None, **options) -> None:
@@ -748,6 +774,98 @@ def raster_box_in_wgs84(dataset):
     from rasterio.warp import transform_bounds
 
     return transform_bounds(dataset.crs, "EPSG:4326", *dataset.bounds)
+
+
+def on_the_web_map(dataset, box, width, height, **options):
+    """The open raster *dataset* as *width* by *height* pixels of *box*,
+    ``(west, south, east, north)`` in EPSG:3857, warped as it is read, each
+    pixel a bilinear mean of the cells it covers (rasterio's
+    ``WarpedVRT``, *options* its own)."""
+    require("raster")
+    from affine import Affine
+    from rasterio.enums import Resampling
+    from rasterio.vrt import WarpedVRT
+
+    west, south, east, north = box
+    across = Affine((east - west) / width, 0.0, west, 0.0, (south - north) / height, north)
+    return WarpedVRT(
+        dataset, crs="EPSG:3857", transform=across, width=width, height=height,
+        resampling=Resampling.bilinear, **options,
+    )
+
+
+def from_the_web_map(crs, xs, ys):
+    """The points *xs* and *ys*, in EPSG:3857, in the coordinate system
+    *crs* names, a raster's own (``EPSG:<code>``, or its WKT): two lists,
+    with an infinity for a point it has no place for."""
+    require("crs")
+    from rasterio.warp import transform
+
+    return transform("EPSG:3857", crs, xs, ys)
+
+
+def box_from_the_web_map(crs, box):
+    """*box*, ``(west, south, east, north)`` in EPSG:3857, in the coordinate
+    system *crs* names, a raster's own: the box of its edges there."""
+    require("crs")
+    from rasterio.warp import transform_bounds
+
+    return transform_bounds("EPSG:3857", crs, *box)
+
+
+#: The most files GDAL keeps for the VRTs of a process: the largest value it
+#: takes for ``GDAL_MAX_DATASET_POOL_SIZE``, which is 100 when it is not set.
+_MOST_KEPT = 1000
+
+
+def forget_kept_files() -> None:
+    """Have GDAL close the files it keeps for the VRTs of this process, and
+    forget those it could not open.
+
+    It keeps both in one pool, from one VRT to another, and may give a later
+    read cells that are not the file's, with no error:
+
+    - none, of a file it could not open, though the file would open by then
+      (``test_a_file_a_nodes_code_could_not_open_is_drawn_once_it_opens``);
+    - whatever was in memory, in place of a tile of a JPEG 2000 file that did
+      not decode, from the second time the open file is asked for it
+      (``test_a_tile_that_does_not_decode_is_refused_each_time_it_is_asked_for``).
+
+    A full pool drops the file used longest ago for each new one, so this reads
+    a VRT of as many others as a pool may hold, each a raster of one cell given
+    as text in place of a file's name. A file another thread is reading stays,
+    and any other is opened again when it is read.
+
+    It raises no error: that of the read that failed before it tells more."""
+    from xml.sax.saxutils import escape
+
+    other = '<VRTDataset rasterXSize="1" rasterYSize="{}"><VRTRasterBand dataType="Byte" band="1"/></VRTDataset>'
+    rect = 'Rect xOff="{}" yOff="0" xSize="1" ySize="1"/>'
+    with contextlib.suppress(Exception):
+        others = "".join(
+            f"<SimpleSource><SourceFilename>{escape(other.format(place + 1))}</SourceFilename>"
+            f"<SourceBand>1</SourceBand><Src{rect.format(0)}<Dst{rect.format(place)}</SimpleSource>"
+            for place in range(_MOST_KEPT)
+        )
+        band = f'<VRTRasterBand dataType="Byte" band="1">{others}</VRTRasterBand>'
+        with raster(f'<VRTDataset rasterXSize="{_MOST_KEPT}" rasterYSize="1">{band}</VRTDataset>') as dataset:
+            dataset.read()
+
+
+def copy_with_levels(dataset, path, levels, **options) -> None:
+    """Write the open raster *dataset* to *path* as a GeoTIFF with *levels*
+    smaller copies of it (GDAL's overviews), each half the one before, each
+    cell the mean of those with data under it, checked whole as the write ends
+    (:func:`_written_whole`). GDAL's creation options are as *options* name
+    them. Other threads run on while GDAL writes, as they do not while it adds
+    overviews to a file (rasterio's ``build_overviews``)."""
+    require("raster")
+    import rasterio.shutil
+
+    _written_whole(path, lambda: rasterio.shutil.copy(
+        dataset, path, driver="COG", OVERVIEWS="IGNORE_EXISTING", OVERVIEW_COUNT=levels, OVERVIEW_RESAMPLING="AVERAGE",
+        **options,
+    ), made=None, numbers=None)
 
 
 def crs_label(text):

@@ -1,5 +1,5 @@
 import {
-  drawnFeatureAt, layerIdFor, mapStateOf, pickingTableOf, restoreMapLayers, showForEdits, snapshotBeforeSolo,
+  drawnFeatureAt, layerIdFor, mapDrawingOf, mapStateOf, pickingTableOf, restoreMapLayers, showForEdits, snapshotBeforeSolo,
   snapshotMapLayers, soloMapLayer,
 } from "../../../adapters/node/autkMapState";
 import { INPUT_ROW } from "../../../utils/autkInput";
@@ -393,6 +393,54 @@ describe("a layer's legend, across a draw that keeps what was set on the layers"
     const after = legendMap(["Income", "Schools", "Parks"], "Income");
     restoreMapLayers(after.map, state);
     expect(after.map.ui.activeLayer.layerInfo.id).toBe("Schools");
+  });
+});
+
+/**
+ * A map with the map tiles *title* under one layer, as autk-map 5 keeps them:
+ * *stats* are the tiles' (`getTileStats`), which only their layer has.
+ */
+function tiledMap(title: string, info: Record<string, unknown>, stats: Record<string, unknown>) {
+  const layers = [
+    { layerInfo: { id: title, typeLayer: "tiles" }, layerRenderInfo: { isSkip: false, opacity: 1, ...info } as Record<string, unknown> },
+    { layerInfo: { id: "Sidewalks", typeLayer: "polylines" }, layerRenderInfo: { isSkip: false, opacity: 1 } as Record<string, unknown> },
+  ];
+  const map = {
+    layerManager: { layers },
+    getTileStats: (id: string) => (id === title ? stats : null),
+    updateRenderInfo: (id: string, changed: Record<string, unknown>) => {
+      Object.assign(layers.find((layer) => layer.layerInfo.id === id)!.layerRenderInfo, changed);
+    },
+    // autk-map leaves a tile layer's colors alone, with no error.
+    updateColorMap: () => undefined,
+    requestRender: () => undefined,
+  };
+  return { map, grammar: { maps: [map] } };
+}
+
+describe("the map tiles under a map's layers (`basemap`)", () => {
+  test("their title, whether they show, their opacity, and whether each tile the view needs came or was refused", () => {
+    const loading = { selectedTiles: 6, readyTiles: 2, fallbackTiles: 1, missingTiles: 3, idle: false };
+    expect(mapDrawingOf(tiledMap("Photo", { opacity: 0.6 }, loading).grammar)!.tiles).toEqual({
+      title: "Photo", shown: true, opacity: 0.6, selected: 6, ready: 2, missing: 3, settled: false,
+    });
+    const settled = { ...loading, readyTiles: 5, fallbackTiles: 0, missingTiles: 1, idle: true };
+    expect(mapDrawingOf(tiledMap("Photo", { isSkip: true }, settled).grammar)!.tiles).toMatchObject({ shown: false, missing: 1, settled: true });
+    // A map asks for no tile before it draws its first frame.
+    const unseen = { selectedTiles: 0, readyTiles: 0, missingTiles: 0, idle: true };
+    expect(mapDrawingOf(tiledMap("Photo", {}, unseen).grammar)!.tiles).toMatchObject({ selected: 0, settled: false });
+    expect(mapDrawingOf(legendMap(["Income"], "Income").grammar)!.tiles).toBeNull();
+  });
+
+  test("stay as the person set them across a draw that keeps what was set on the layers", () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const state = snapshotMapLayers(tiledMap("Photo", { isSkip: true, opacity: 0.4, colormap: { config: {} } }, {}).grammar);
+    const after = tiledMap("Photo", {}, {});
+    restoreMapLayers(after.map, state);
+    expect(after.map.layerManager.layers[0].layerRenderInfo).toMatchObject({ isSkip: true, opacity: 0.4 });
+    expect(after.map.layerManager.layers[1].layerRenderInfo).toMatchObject({ isSkip: false, opacity: 1 });
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
 

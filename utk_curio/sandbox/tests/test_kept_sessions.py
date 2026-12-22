@@ -7,8 +7,9 @@ session:
 
 - ``/artifact-sessions/describe`` names each artifact the session made and
   counts the bytes they hold, the files the store wrote them to included;
-- ``/artifact-sessions/forget`` deletes their rows and those files, and
-  nothing of any other session;
+- ``/artifact-sessions/forget`` deletes their rows and those files, the one
+  the store keeps an isolated run's raster in among them, and nothing of any
+  other session;
 - both refuse a session that is not a kept run's, so no call reaches a
   sign-in's artifacts;
 - a kept step reads what other kept steps made, which the backend hands it
@@ -25,7 +26,7 @@ import pandas as pd
 
 from utk_curio.sandbox.app import app
 from utk_curio.sandbox.util import parsers
-from utk_curio.sandbox.util.db import init_db, release_connection
+from utk_curio.sandbox.util.db import get_connection, init_db, release_connection
 
 
 def new_session_id():
@@ -99,6 +100,43 @@ class KeptSessionsTestCase(unittest.TestCase):
         with self.assertRaises(KeyError):
             parsers.load_from_duckdb(frame)
         self.assertEqual(parsers.load_from_duckdb(kept, session_id=kept_session)["b"].tolist(), [1])
+
+    def _raster_kept(self, session):
+        """The file of a raster an isolated run of *session* returned, kept as
+        that run's parent keeps it, by the name its row gives it."""
+        from utk_curio.sandbox.util import staging
+
+        made = Path(self._tmp.name) / "made.tif"
+        made.write_bytes(b"II*\x00")
+        art_id = staging.persist_output({"kind": "raster", "path": str(made)}, session_id=session)
+        [(name,)] = get_connection().execute("SELECT value_str FROM artifacts WHERE id = ?", [art_id]).fetchall()
+        self.assertEqual(Path(name).name, f"{art_id}.tif")
+        return Path(name)
+
+    def _raster_named(self, path, session):
+        """A raster a run of *session* in this process returned, whose row
+        names the file it was opened from, *path*."""
+        get_connection().execute(
+            "INSERT INTO artifacts (id, node_id, kind, session_id, value_str) VALUES (?, 'n', 'raster', ?, ?)",
+            [parsers._make_id(), session, str(path)],
+        )
+
+    def test_forget_deletes_the_file_the_store_keeps_a_raster_in(self):
+        """An isolated run's raster is moved into the store, so its file goes
+        with its row, unless another session's row names that file. A raster a
+        run in this process returned is a file of its code's: it stays."""
+        session, other = new_session_id(), new_session_id()
+        going, handed_on, kept = (self._raster_kept(made_by) for made_by in (session, session, other))
+        self._raster_named(handed_on, other)
+        of_a_node = Path(self._tmp.name) / "docs-raster.tif"
+        of_a_node.write_bytes(b"II*\x00")
+        self._raster_named(of_a_node, session)
+
+        response = self.client.post("/artifact-sessions/forget", json={"sessionIds": [session]})
+
+        self.assertEqual(response.get_json(), {"forgotten": 3})
+        self.assertFalse(going.exists())
+        self.assertEqual([path for path in (handed_on, kept, of_a_node) if not path.is_file()], [])
 
     def test_a_kept_step_reads_what_another_kept_step_made(self):
         """Each step of a kept run has a session of its own, and reads its

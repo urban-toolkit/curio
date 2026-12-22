@@ -739,6 +739,15 @@ describe("mapPicture", () => {
         await expect(mapPicture(undefined)).resolves.toEqual({ declined: "not-drawn" });
     });
 
+    test("a map its node let go, as it draws again, has drawn nothing, though its canvas holds its last frame", async () => {
+        const started = await readyMap([]);
+        standIns(started.canvas, []);
+        started.map.destroy();
+        const picture = mapPicture(started.map);
+        await frames.run();
+        await expect(picture).resolves.toEqual({ declined: "not-drawn" });
+    });
+
     test("a map whose read in the frame that renders it is blank is read again in a later frame, which gives the picture", async () => {
         const log: string[] = [];
         const started = await readyMap(log);

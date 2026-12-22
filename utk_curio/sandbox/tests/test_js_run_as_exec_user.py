@@ -429,9 +429,12 @@ def test_the_shared_thread_budget_counts_the_node_slots(monkeypatch):
     """Each isolated child's ``RLIMIT_NPROC`` counts every thread of its
     account's system account, and Node runs as that account under the same
     limit, so Node's threads count against it too, as do those of each
-    read's child. The budget an account's runs share is 256 for each
-    isolated slot, for each Node slot and for each read slot: each child
-    keeps its 256, and no thread count changes."""
+    read's child, in a read slot or in a place where a large raster is made
+    ready for map tiles: beside four read slots there are two, one for
+    accounts and one for visitors. The budget an account's runs share is 256
+    for each isolated slot, for each Node slot, for each read slot and for
+    each of those places: each child keeps its 256, and no thread count
+    changes."""
     from utk_curio.sandbox.isolation import runner, supervisor
 
     monkeypatch.delenv("CURIO_EXEC_NPROC", raising=False)
@@ -440,9 +443,9 @@ def test_the_shared_thread_budget_counts_the_node_slots(monkeypatch):
     monkeypatch.setenv("CURIO_READ_PARALLELISM", "4")
     config = runner.IsolationConfig.from_environment()
     assert config.parallelism == 3
-    assert config.limits["nproc"] == supervisor.DEFAULT_LIMITS["nproc"] * (3 + 5 + 4), (
-        f"the shared thread budget is {config.limits['nproc']}: 256 for each of the 3 isolated slots, "
-        f"without the 5 Node slots or the 4 read slots whose threads count against it"
+    assert config.limits["nproc"] == supervisor.DEFAULT_LIMITS["nproc"] * (3 + 5 + 4 + 2), (
+        f"the shared thread budget is {config.limits['nproc']}, not 256 for each of the 3 isolated slots, "
+        f"the 5 Node slots, the 4 read slots and the 2 places for map tiles, whose threads all count against it"
     )
 
 

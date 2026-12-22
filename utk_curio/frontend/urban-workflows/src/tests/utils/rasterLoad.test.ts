@@ -5,8 +5,9 @@
  * reads one it is not told about as EPSG:4326. Past what a map holds, the node
  * says how to make the raster smaller where it is made: crop it in the node
  * that makes it, or give the geotiff source that loads it a lower
- * maxRasterCells.
+ * maxRasterCells. An input that is an image can also be drawn as map tiles.
  */
+import { autkMapTilesInput } from "../../contracts/autkGrammar";
 import {
   RASTER_MAX_CELLS,
   RASTER_MAX_SIDE,
@@ -111,6 +112,36 @@ describe("a raster too large to load is told how to make it smaller where it is 
       `input_0 is 9000 by 1 cells, ${LIMITS} `
       + "Crop it in the node that makes it, for example with a rasterio window read, and run that node again.",
     );
+  });
+
+  describe("an input map tiles draw as an image, of 1, 3 or 4 bands, is told that form too", () => {
+    const CROPPED = `input_1 is 9000 by 1 cells, ${LIMITS} `
+      + "Crop it in the node that makes it, for example with a rasterio window read, and run that node again";
+    const TILED = `${CROPPED}, or draw it as map tiles: "basemap": {"source": {"urlTemplate": "input_1", "attribution": ""}}.`;
+
+    test("by its band count, as the sandbox tells it", () => {
+      for (const bands of [1, 3, 4]) {
+        expect(oversizeSentence("input_1", 9000, 1, "node", bands)).toBe(TILED);
+        expect(planForMeta("input_1", { ...META, width: 9000, height: 1, count: bands })).toEqual({ refused: TILED });
+      }
+      for (const bands of [2, 5, 12]) {
+        expect(oversizeSentence("input_1", 9000, 1, "node", bands)).toBe(`${CROPPED}.`);
+        expect(planForMeta("input_1", { ...META, width: 9000, height: 1, count: bands })).toEqual({ refused: `${CROPPED}.` });
+      }
+    });
+
+    test("the form it names is the one a map draws the input by", () => {
+      const written = TILED.slice(TILED.indexOf('"basemap"'), -1);
+      expect(autkMapTilesInput(JSON.parse(`{${written}}`))).toBe("input_1");
+    });
+
+    test("not one read by a name that is no input's, nor one no node made", () => {
+      for (const name of ["flood_depth", "input_0_1"]) {
+        expect(oversizeSentence(name, 9000, 1, "node", 3)).toBe(`${CROPPED}.`.replace("input_1", name));
+      }
+      expect(oversizeSentence("input_1", 9000, 1, "geotiff", 3)).toBe(`input_1 is 9000 by 1 cells, ${LIMITS} `
+        + "Give its geotiff source a lower maxRasterCells, which shrinks it as it loads, and run the node again.");
+    });
   });
 
   test("one a geotiff source loads: a lower maxRasterCells, which autk-db shrinks it to as it loads", () => {

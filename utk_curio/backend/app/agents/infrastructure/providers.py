@@ -244,6 +244,7 @@ import contextvars
 import itertools
 import json
 import queue
+import re
 import socket
 import threading
 import time
@@ -451,14 +452,20 @@ class ProviderConfig:
     on_deployment: bool = False
 
 
+#: A picture's bytes as a request holds them, which a server that repeats the
+#: request puts in its error: base64, in either of its alphabets, that starts
+#: as a PNG's (``iVBOR...``) or a JPEG's (``/9j/...``) does.
+_PICTURE_AS_TEXT = re.compile(r"(?:iVBORw0KGgo|[/_]9j[/_])[A-Za-z0-9+/_-]*=*")
+
+
 def redacted_text(text: object, config: ProviderConfig | None) -> str:
-    """Provider error text without the call's own key, and without any of
-    this Curio's own endpoints: their keys, their URLs, their hosts and ports,
-    or their hosts. For any message that is persisted, streamed, logged or
-    returned."""
+    """Provider error text without the call's own key, without any of this
+    Curio's own endpoints (their keys, their URLs, their hosts and ports, or
+    their hosts), and without the bytes of a picture (:data:`_PICTURE_AS_TEXT`).
+    For any message that is persisted, streamed, logged or returned."""
     from utk_curio.backend import config as settings
     from utk_curio.common.llm_endpoint import redact_endpoints
-    from utk_curio.common.redaction import redact
+    from utk_curio.common.redaction import REDACTED_TEMPLATE, redact
 
     endpoints = tuple(settings.DEFAULT_LLM_ENDPOINTS or ())
     message = str(text)
@@ -466,6 +473,7 @@ def redacted_text(text: object, config: ProviderConfig | None) -> str:
     for number, endpoint in enumerate(endpoints, start=1):
         keys[f"llm-deployment-key-{number}"] = endpoint.api_key
     message = redact(message, {name: value for name, value in keys.items() if value}) or message
+    message = _PICTURE_AS_TEXT.sub(REDACTED_TEMPLATE.format(name="picture"), message)
     return redact_endpoints(message, (endpoint.base_url for endpoint in endpoints))
 
 
@@ -574,8 +582,9 @@ class Signature:
 @dataclass(frozen=True)
 class Picture:
     """A picture a message shows the model: a PNG's bytes, as a tab of the
-    asker's drew them (``view.picture``), or a JPEG's, as the server drew
-    them (``node.output.picture``), of *media_type*. A message holds its pictures as its
+    asker's drew them (``view.picture``), a JPEG's, as the server drew
+    them (``node.output.picture``), or either's, as a skill holds them
+    (``skill.read``), of *media_type*. A message holds its pictures as its
     ``pictures``, and each provider places them as it takes one
     (:func:`_anthropic_messages`, :func:`_gemini_contents`,
     :func:`_openai_messages`). No text the model reads, so the scrubber of a

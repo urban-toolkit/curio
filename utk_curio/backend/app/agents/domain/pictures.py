@@ -10,7 +10,8 @@ no server draws a chart or a map. The tab scales it to at most
 :data:`MAX_SIDE` pixels on a side, reading only its signature and its header
 (:func:`png_size`). The tab and the server read the bounds and the reasons a
 tab gives for drawing none (:data:`DECLINES`) from one file
-(``src/contracts/agentPictures.json``).
+(``src/contracts/agentPictures.json``). A picture a skill holds keeps within
+the same bounds (``application/skill_pictures.py``).
 """
 
 from __future__ import annotations
@@ -49,6 +50,8 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 #: How many bytes of a PNG hold its signature and its header's size: the
 #: signature, the IHDR chunk's length and type, then its width and height.
 PNG_HEAD_BYTES = 24
+#: The type and the check of the chunk every PNG ends with.
+PNG_END = b"IEND\xaeB`\x82"
 #: A PNG's media type.
 MEDIA_TYPE = "image/png"
 
@@ -65,6 +68,12 @@ def png_size(head: bytes) -> tuple[int, int] | None:
         return None
     width, height = struct.unpack(">II", head[16:24])
     return width, height
+
+
+def png_is_whole(png: bytes) -> bool:
+    """Whether a PNG goes on to its last chunk (:data:`PNG_END`), which one
+    cut short does not hold. Nothing is decoded."""
+    return PNG_END in png
 
 
 def view_key(node_id: str, view: str | None) -> str:
@@ -101,6 +110,14 @@ def output_key(node_id: str, part: int, row: int | None, column: str | None, ind
     row, the column and the item of a list; a time of a video is not part of
     it, so a later frame of a row's video replaces an earlier one."""
     return json.dumps(["output", node_id, part, row, column, index], ensure_ascii=False)
+
+
+# ── a picture a skill holds (``skill.read``) ────────────────────────────────
+
+def skill_key(name: str, path: str) -> str:
+    """The picture at *path* of the skill *name*, as a turn keeps one picture
+    of each: never a view's nor an output's file."""
+    return json.dumps(["skill", name, path], ensure_ascii=False)
 
 
 #: The number a picture trial's picture shows, which a model that sees

@@ -7246,6 +7246,9 @@
       },
       {
         "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_e2e.py::test_a_basemap_draws_its_tiles_under_the_layers_and_credits_them"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_map_tiles_e2e.py::test_a_python_nodes_raster_draws_as_map_tiles_whose_address_nothing_keeps"
       }
     ],
     "map[].basemap.title": [
