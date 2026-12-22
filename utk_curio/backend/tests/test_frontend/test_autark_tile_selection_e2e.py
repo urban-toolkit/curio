@@ -153,12 +153,14 @@ def _reader(code: str = READER_CODE, *, tagged: bool = True, **more) -> dict:
 
 
 def _picture_dataflow(name: str, mapped: dict | None = None, reader: dict | None = None, *, more: tuple = (),
-                      fed: tuple = (), **settings) -> dict:
+                      fed: tuple = (), kept: bool = False, **settings) -> dict:
     """The dataflow *name*: the picture, the map it feeds and the node that
     reads the map's tag, with *more* nodes, each *fed* as :func:`_spec` takes
-    them, and *settings* of the dataflow."""
-    spec = _spec(name, [_node(PICTURE, PYTHON, 0, PICTURE_CODE), mapped or _map_of_the_picture(), reader or _reader(),
-                        *more], [(PICTURE, MAP, "in"), *fed])
+    them, and *settings* of the dataflow. A picture that is *kept* is saved with
+    the dataflow, whose map then draws as it is opened."""
+    picture = _node(PICTURE, PYTHON, 0, PICTURE_CODE, **({"saveOutputDataset": True} if kept else {}))
+    spec = _spec(name, [picture, mapped or _map_of_the_picture(), reader or _reader(), *more],
+                 [(PICTURE, MAP, "in"), *fed])
     spec["dataflow"].update(settings)
     return spec
 

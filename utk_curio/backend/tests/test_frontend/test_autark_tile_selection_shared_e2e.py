@@ -212,7 +212,7 @@ def shared(app_frontend: "FrontendPage", current_server: str, browser):
 def _anas_page(shared: Dataflow, name: str):
     """The page of Ana, who is signed in and owns the new dataflow *name* of the
     picture. The picture is saved, and no page shows the dataflow yet."""
-    spec = {"dataflow": _picture_dataflow(name)["dataflow"]}
+    spec = {"dataflow": _picture_dataflow(name, kept=True)["dataflow"]}
     page = shared.person(shared.owner, OWNER_NAME, spec=spec)
     _save_the_picture(shared.backend, shared.tokens[shared.owner], shared.project_id)
     return page
@@ -266,7 +266,7 @@ def test_someone_who_only_watches_sees_the_tiles_a_tag_holds_and_their_own_pick_
     on the map of their own page, and the dataflow is saved with the tag it had."""
     backend, base = current_server, app_frontend.base_url
     _name, owners = _account(backend, "tile_sharer")
-    spec = _picture_dataflow("Map tiles that someone watches", reader=_reader_of(FOUR))
+    spec = _picture_dataflow("Map tiles that someone watches", reader=_reader_of(FOUR), kept=True)
     dataflow = _new_dataflow(backend, owners, spec)
     _save_the_picture(backend, owners, dataflow)
     before = _saved_tag(backend, owners, dataflow)
@@ -372,7 +372,8 @@ def test_a_run_on_the_server_that_no_page_follows_reads_the_tiles_a_person_selec
     with closing(browser.new_context(**WINDOW)) as owners:
         page = owners.new_page()
         token = _sign_in(page, base, backend, "tile_leaver")
-        dataflow = _new_dataflow(backend, token, _picture_dataflow("Map tiles that a run on the server reads"))
+        dataflow = _new_dataflow(backend, token,
+                                 _picture_dataflow("Map tiles that a run on the server reads", kept=True))
         _save_the_picture(backend, token, dataflow)
         _open_drawn(page, base, dataflow, "owner", whose="the owner's")
         _double_click(page, TILES[5], zoom=18)
@@ -398,7 +399,8 @@ def test_a_dashboards_visitor_sees_the_tiles_a_tag_holds_and_their_own_pick_chan
     _name, token = _account(backend, "tile_exhibitor")
     pinned = _map_of_the_picture(dashboardPinned=True, dashboardX=0, dashboardY=0, dashboardWidth=1000,
                                  dashboardHeight=1000)
-    dataflow = _new_dataflow(backend, token, _picture_dataflow("Map tiles on a dashboard", pinned, _reader_of(FOUR)))
+    spec = _picture_dataflow("Map tiles on a dashboard", pinned, _reader_of(FOUR), kept=True)
+    dataflow = _new_dataflow(backend, token, spec)
     _save_the_picture(backend, token, dataflow)
     before = _saved_tag(backend, token, dataflow)
     assert before["ids"] == _ids(FOUR), f"the dataflow starts with the tag {before}"
