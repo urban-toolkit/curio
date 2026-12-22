@@ -10,7 +10,7 @@ holds, what makes it ready, and what goes when.
   source asked for longest ago go first; its record stays, so its levels are
   made again.
 - The sweep takes a source whose files went, one nobody asked for in seven
-  days, and what a stopped server left half made.
+  days, one kept in another format, and what a stopped server left half made.
 
 No raster is read here: the levels and the tiles are bytes of the tests' own.
 What this change adds is imported by each test, so a checkout without it fails
@@ -351,6 +351,23 @@ def test_the_sweep_takes_a_source_whose_files_are_gone(store):
 
     assert asked == {gone: "a", there: "b"}
     assert os.listdir(store.folder) == [there]
+
+
+def test_a_source_kept_in_another_format_is_not_there_and_is_swept(store, monkeypatch):
+    """However lately it was asked for, and with no look at its files: this
+    server does not read its record. The same raster is kept anew beside it."""
+    from utk_curio.sandbox.util import map_tile_source
+
+    before = _kept(store, "a", asked_ago=0)
+    monkeypatch.setattr(map_tile_source, "FORMAT", map_tile_source.FORMAT + 1)
+    after = _kept(store, "a", asked_ago=0)
+    looked_at = []
+
+    assert after != before and store.record(before) is None
+    assert store.sweep(lambda key, record: looked_at.append(key)) == 1
+
+    assert looked_at == [after] and os.listdir(store.folder) == [after]
+    assert store.record(after) == {"needsLevels": True, "name": "a"}
 
 
 def test_a_source_whose_files_cannot_be_looked_at_now_waits_for_the_next_sweep(store, capfd):

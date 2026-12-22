@@ -28,8 +28,9 @@ from xml.sax.saxutils import escape
 from utk_curio.common import map_tiles
 from utk_curio.sandbox.util.rasters import RasterRefused
 
-#: The format of a description. A folder's name is made with it
-#: (``map_tile_store.py``), so a source described in another is read anew.
+#: The format of a source's description and of the record kept beside it. A
+#: folder's name is made with it, and a record of another reads as none
+#: (``map_tile_store.py``), so a source kept in another is opened anew.
 FORMAT = 1
 
 #: The number type a source's VRT gives its bands, by the type its files hold

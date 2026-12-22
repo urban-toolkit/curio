@@ -11,7 +11,8 @@ nothing of the store it lies in (``isolation/hardening.py``).
 A source's folder holds:
 
 - ``record.json``: what it was opened from, the account that opens its files,
-  and what its opening answers. It never changes;
+  and what its opening answers, in the format that ``map_tile_source.FORMAT``
+  numbers. It never changes;
 - ``source.json``: its description, which the reads are handed;
 - ``overviews.tif``: the levels made for it, when it needs some: without them
   it is not ready (:meth:`MapTileStore.is_ready`);
@@ -108,11 +109,15 @@ class MapTileStore:
         return self.folder / key / name
 
     def record(self, key):
-        """The record of the source *key*, or None when there is none: for a
-        text that is no key too, of which no path is made."""
+        """The record of the source *key*, or None when there is none, or one
+        kept in another format than ``map_tile_source.FORMAT``: for a text that
+        is no key too, of which no path is made."""
         if not isinstance(key, str) or not _KEY.match(key):
             return None
-        return _json_in(self.at(key, RECORD))
+        kept = _json_in(self.at(key, RECORD))
+        if kept is None or kept.pop("format", None) != sources.FORMAT:
+            return None
+        return kept
 
     def source(self, key):
         """The description of the source *key*, or None when there is none."""
@@ -130,7 +135,7 @@ class MapTileStore:
         broken = None
         try:
             _write(made / SOURCE, source)
-            _write(made / RECORD, record)
+            _write(made / RECORD, {**record, "format": sources.FORMAT})
             (made / USED).touch()
             with self._lock:
                 kept = self.record(key)
