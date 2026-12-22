@@ -12,7 +12,7 @@ import pytest
 from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.discovery.application import tile_rules as rules
 from utk_curio.backend.app.discovery.application.tile_rules import (
-    ASKED, DAY, DISK, DOWN, ENDED, FAILED, LATE, LEFT, MANY, MISSING, NONE, SILENT, Answer, Why,
+    ASKED, DAY, DISK, DOWN, ENDED, LEFT, MISSING, NONE, SILENT, Answer, Why,
 )
 from utk_curio.common.tile_grid import Tile
 
@@ -71,9 +71,6 @@ class Desk:
         self.rules.ask(run, tiles[:rules.WAITING_OF_A_RUN], self.now)
         return run
 
-    def show(self, a_photo, asker, tile):
-        return self.rules.show(a_photo, asker, tile, self.now)
-
     def send(self):
         """Send all that may be sent now: the tiles, in that order."""
         tiles = []
@@ -91,14 +88,19 @@ class Desk:
         self.rules.back(want, answer, self.now)
 
     def fail(self, answer=BUSY, *, takes=0):
-        """What a page is told whose picture's request ends with *answer*, so
-        many seconds after it was sent."""
+        """Have a run's one request end with *answer*, so many seconds after it
+        was sent, and say why the run is over then, None when it is not. It is
+        ended after that. It waited out a service that was down before, so it
+        does not wait for one that now is."""
         tile = Tile(18, next(self._ids), 9)
-        ask = self.show(photo(), person("m"), tile)
-        assert self.send() == [tile], ask.answer
+        run = self.run(photo(), person("m"), [tile])
+        run.waited_out = "another pause"
+        assert self.send() == [tile]
         self.now += takes
         self.back(tile, answer)
-        return ask.answer
+        over = run.over
+        self.rules.end(run, self.now)
+        return over
 
     def one_after_another(self, count):
         """The next so many tiles, each sent once the one before it came."""
@@ -109,9 +111,9 @@ class Desk:
             self.back(tile)
         return tiles
 
-    def whole_day(self, a_photo, asker, use=rules.RUNS):
+    def whole_day(self, a_photo, asker):
         """How many tiles are left of a person's day."""
-        return self.rules._day(a_photo, asker, use, self.now).whole(self.now)
+        return self.rules._day(a_photo, asker, self.now).whole(self.now)
 
     def work(self, until, *loads, takes=0.6, answer=lambda tile: TILE):
         """Let the time pass until then, each request answered after *takes*
@@ -156,39 +158,36 @@ class Load:
 
 
 class TestAtOnce:
-    def test_runs_hold_all_places_but_one(self):
+    @pytest.mark.parametrize("at_once", [1, 4])
+    def test_runs_hold_all_the_places_and_never_more(self, at_once):
         desk = Desk()
-        desk.run(photo(at_once=4), person("a"), row(16))
-        assert desk.send() == row(3)
-        desk.show(photo(at_once=4), person("b"), Tile(18, 0, 9))
-        assert desk.send() == [Tile(18, 0, 9)]
-
-    def test_a_run_holds_the_one_place_of_a_service_that_takes_one_request(self):
-        desk = Desk()
-        desk.run(photo(at_once=1), person("a"), row(16))
-        assert desk.send() == row(1)
+        desk.run(photo(at_once=at_once), person("a"), row(16))
+        assert desk.send() == row(at_once)
+        desk.run(photo(at_once=at_once), person("b"), row(16, y=1))
+        assert desk.send() == []
+        desk.back(Tile(18, 0, 0))
+        assert desk.send() == row(1, y=1)
 
     def test_two_sources_of_one_service_share_its_places_each_by_its_own_number(self):
         wide, narrow = photo("wide", at_once=8), photo("narrow", at_once=4)
         desk = Desk()
         desk.run(narrow, person("a"), row(16))
-        assert len(desk.send()) == 3
+        assert desk.send() == row(4)
         desk.run(wide, person("b"), row(16, y=1))
-        assert len(desk.send()) == 4  # runs hold 7 of the wide one's 8
+        assert desk.send() == row(4, y=1)
         desk.back(Tile(18, 0, 0))
-        assert desk.send() == [Tile(18, 4, 1)]  # 6 are out, more than the narrow one's 4
+        assert desk.send() == [Tile(18, 4, 1)]  # 7 are out, more than the narrow one's 4
 
     def test_another_service_has_its_own_places(self):
         desk = Desk()
         desk.run(photo(), person("a"), row(16))
         desk.run(photo("elsewhere", host="tiles.example.org"), person("a"), row(16))
-        assert len(desk.send()) == 6
+        assert len(desk.send()) == 8
 
     def test_visitors_never_hold_more_than_two_places(self):
         desk = Desk()
         for number in range(4):
-            desk.run(photo(at_once=8), visitor(number), row(4, y=number))
-            desk.show(photo(at_once=8), visitor(number), Tile(18, number, 9))
+            desk.run(photo(at_once=8), visitor(number), row(5, y=number))
         for _ in range(19):
             desk.send()
             assert len(desk.out) == 2
@@ -200,7 +199,7 @@ class TestAtOnce:
         desk.run(photo(), visitor("1"), row(4))
         assert len(desk.send()) == 2
         desk.run(photo(), person("a"), row(4, y=1))
-        assert desk.send() == row(1, y=1)
+        assert desk.send() == row(2, y=1)
 
 
 class TestAMinute:
@@ -217,12 +216,10 @@ class TestAMinute:
     def test_two_sources_of_one_service_share_its_minute_each_by_its_own_number(self):
         few, many = photo("few", per_minute=2), photo("many", per_minute=3)
         desk = Desk()
-        for x in range(4):
-            desk.show(few, person("a"), Tile(18, x, 0))
-        assert len(desk.send()) == 2
-        for x in range(4):
-            desk.show(many, person("b"), Tile(18, x, 1))
-        assert desk.send() == [Tile(18, 0, 1)]
+        desk.run(few, person("a"), row(4))
+        assert desk.send() == row(2)
+        desk.run(many, person("b"), row(4, y=1))
+        assert desk.send() == row(1, y=1)
         desk.now = 59.5
         for tile in [want.tile for want in desk.out]:
             desk.back(tile)
@@ -240,36 +237,6 @@ class TestAMinute:
 
 
 class TestTurns:
-    def test_a_picture_goes_first_and_after_three_the_fourth_turn_is_a_runs(self):
-        desk = Desk()
-        desk.run(photo(at_once=1), person("a"), row(16))
-        for x in range(9):
-            desk.show(photo(at_once=1), person("b"), Tile(18, x, 9))
-        order = [tile.y for tile in desk.one_after_another(12)]
-        assert order == [9, 9, 9, 0] * 3
-
-    def test_pictures_with_no_run_that_waits_use_up_no_turn_of_theirs(self):
-        desk = Desk()
-        for x in range(10):
-            desk.show(photo(at_once=1), person("b"), Tile(18, x, 9))
-        desk.one_after_another(5)
-        desk.run(photo(at_once=1), person("a"), row(16))
-        order = [tile.y for tile in desk.one_after_another(4)]
-        assert order == [9, 9, 9, 0]
-
-    def test_runs_that_keep_coming_leave_pictures_a_place(self):
-        desk = Desk()
-        for y, name in enumerate("abcd"):
-            desk.run(photo(), person(name), row(16, y=y))
-        for turn in range(12):
-            desk.send()
-            assert len(desk.out) == 3
-            asked = Tile(18, turn, 9)
-            desk.show(photo(), person("m"), asked)
-            assert desk.send() == [asked]
-            desk.back(asked)
-            desk.back(desk.out[0].tile)
-
     def test_the_person_served_longest_ago_goes_next_and_one_never_served_first(self):
         desk = Desk()
         desk.run(photo(at_once=1), person("a"), row(16))
@@ -277,16 +244,6 @@ class TestTurns:
         assert [tile.y for tile in desk.one_after_another(3)] == [0, 1, 0]
         desk.run(photo(at_once=1), person("c"), row(16, y=2))
         assert [tile.y for tile in desk.one_after_another(5)] == [2, 1, 0, 2, 1]
-
-    def test_pictures_take_turns_by_person_too(self):
-        desk = Desk()
-        for x in range(3):
-            desk.show(photo(at_once=1), person("a"), Tile(18, x, 0))
-        for x in range(3):
-            desk.show(photo(at_once=1), person("b"), Tile(18, x, 1))
-        order = desk.one_after_another(6)
-        assert [tile.y for tile in order] == [0, 1, 0, 1, 0, 1]
-        assert [tile.x for tile in order] == [0, 0, 1, 1, 2, 2]
 
     def test_a_persons_runs_take_turns_tile_by_tile_each_in_its_own_order(self):
         desk = Desk()
@@ -320,7 +277,7 @@ class TestTurns:
         loads = [Load(desk, slow, person(name), row(1, y=y)) for y, name in enumerate("abcd")]
         desk.work(200, *loads)
         assert loads[3].took > 180
-        assert loads[3].came == [(Tile(18, 0, 3), HELD)]
+        assert loads[3].came == [(Tile(18, 0, 3), TILE)]
 
 
 class TestOnceEach:
@@ -328,50 +285,47 @@ class TestOnceEach:
         tile = Tile(18, 0, 0)
         desk = Desk()
         runs = [desk.run(photo(), person(name), [tile]) for name in "ab"]
-        pictures = [desk.show(photo(), person("c"), tile)]
         assert desk.send() == [tile]
-        runs.append(desk.run(photo(), person("d"), [tile]))
-        pictures.append(desk.show(photo(), person("d"), tile))
+        runs.append(desk.run(photo(), person("c"), [tile]))
         assert desk.send() == []
         desk.back(tile)
-        assert [run.came for run in runs] == [[(tile, HELD)]] * 3
-        assert [ask.answer for ask in pictures] == [HELD, HELD]
+        assert [run.came for run in runs] == [[(tile, TILE)]] * 3
         assert len(desk.sent) == 1
 
-    def test_one_that_waits_in_a_runs_list_goes_ahead_when_a_page_asks_for_it(self):
+    def test_one_that_waits_in_a_runs_list_goes_ahead_on_the_turn_of_another_that_asks_for_it(self):
         tiles = row(16)
         desk = Desk()
         run = desk.run(photo(at_once=1), person("a"), tiles)
         assert desk.send() == tiles[:1]
-        desk.show(photo(at_once=1), person("b"), tiles[9])
+        desk.run(photo(at_once=1), person("b"), [tiles[9]])
         desk.back(tiles[0])
         assert desk.one_after_another(2) == [tiles[9], tiles[1]]
         assert [tile for tile, _ in run.came] == [tiles[0], tiles[9], tiles[1]]
 
-    def test_one_whose_askers_have_all_left_is_dropped_unless_it_was_sent(self):
-        shown, waiting = Tile(18, 0, 9), Tile(18, 1, 9)
+    def test_one_is_dropped_once_all_who_asked_have_left_unless_it_was_sent(self):
+        sent, wanted_by_both, wanted_by_one = row(3)
         desk = Desk()
-        run = desk.run(photo(at_once=1), person("a"), row(3))
-        asks = [desk.show(photo(at_once=1), person("b"), tile) for tile in (shown, waiting)]
-        assert desk.send() == [shown]
-        desk.rules.end(run, desk.now)
-        for ask in asks:
-            desk.rules.leave(ask, desk.now)
-        desk.back(shown)
+        first = desk.run(photo(at_once=1), person("a"), [sent, wanted_by_both, wanted_by_one])
+        second = desk.run(photo(at_once=1), person("b"), [wanted_by_both])
+        assert desk.send() == [sent]
+        desk.rules.end(first, desk.now)
+        desk.back(sent)
+        assert desk.send() == [wanted_by_both]
+        desk.rules.end(second, desk.now)
+        desk.back(wanted_by_both)
         assert desk.send() == []
         assert not desk.rules._host(photo()).wants
 
     def test_the_store_is_looked_at_once_more_before_a_tile_is_sent(self):
-        tile = Tile(18, 0, 0)
+        tile, few = Tile(18, 0, 0), photo(per_day=10)
         desk = Desk()
-        run = desk.run(photo(per_day=10), person("a"), [tile])
-        ask = desk.show(photo(per_day=10), person("b"), tile)
+        runs = [desk.run(few, person(name), [tile]) for name in "ab"]
         desk.rules.found(desk.rules.next(desk.now), HELD, desk.now)
-        assert run.came == [(tile, HELD)] and ask.answer == HELD
+        assert [run.came for run in runs] == [[(tile, TILE)]] * 2
         assert desk.send() == []
-        desk.rules.end(run, desk.now)
-        assert desk.whole_day(photo(per_day=10), person("a")) == 10
-        assert desk.whole_day(photo(per_day=10), person("b"), rules.PICTURES) == 10
+        for run in runs:
+            desk.rules.end(run, desk.now)
+        assert [desk.whole_day(few, person(name)) for name in "ab"] == [10, 10]
 
     def test_one_whose_askers_leave_while_the_store_is_looked_at_is_not_sent(self):
         desk = Desk()
@@ -381,39 +335,17 @@ class TestOnceEach:
         assert desk.rules.sent(want, desk.now) is False
         assert desk.rules._host(photo()).out == 0 and not desk.rules._host(photo()).wants
 
-
-class TestAPicturesWait:
-    def test_at_most_32_pictures_of_one_person_wait_and_256_in_all(self):
-        slow = photo(at_once=1)
+    def test_one_whose_run_ends_while_the_store_is_looked_at_goes_on_anothers_turn(self):
+        (tile,), few = row(1), photo(per_day=10)
         desk = Desk()
-        desk.show(slow, person("first"), Tile(18, 0, 0))
-        assert len(desk.send()) == 1  # sent, it waits no more
-        asks = [desk.show(slow, person("a"), tile) for tile in row(33, y=1)]
-        assert [ask.answer for ask in asks] == [None] * 32 + [Why(MANY)]
-        for y in range(2, 9):
-            asks = [desk.show(slow, person(y), tile) for tile in row(32, y=y)]
-            assert not any(ask.answer for ask in asks)
-        assert desk.show(slow, person("last"), Tile(18, 0, 99)).answer == Why(MANY)
-        desk.back(Tile(18, 0, 0))
-        assert desk.send() == [Tile(18, 0, 1)]
-        assert desk.show(slow, person("last"), Tile(18, 0, 99)).answer is None
-
-    def test_a_runs_tiles_do_not_count_toward_them(self):
-        desk = Desk()
-        for y in range(20):
-            desk.run(photo(at_once=1), person("a"), row(16, y=y))
-        assert desk.show(photo(at_once=1), person("a"), Tile(18, 0, 99)).answer is None
-
-    def test_a_page_that_leaves_is_told_late_and_its_tile_is_finished(self):
-        tile = Tile(18, 0, 0)
-        desk = Desk()
-        ask = desk.show(photo(), person("a"), tile)
-        desk.send()
-        desk.now = 13
-        desk.rules.leave(ask, desk.now)
-        assert ask.answer == Why(LATE)
-        desk.back(tile)
-        assert ask.answer == Why(LATE)
+        run = desk.run(few, person("a"), [tile])
+        want = desk.rules.next(desk.now)
+        other = desk.run(few, person("b"), [tile])
+        desk.rules.end(run, desk.now)
+        assert desk.rules.sent(want, desk.now) is False
+        assert desk.send() == [tile]
+        desk.rules.end(other, desk.now)
+        assert [desk.whole_day(few, person(name)) for name in "ab"] == [10, 9]
 
 
 class TestTheDay:
@@ -449,7 +381,7 @@ class TestTheDay:
 
     def test_a_run_pays_once_for_each_tile_sent_on_its_turn_and_for_no_other(self):
         twice, gone, brought, unsent = row(4)
-        few = photo(at_once=3, per_day=100)
+        few = photo(at_once=2, per_day=100)
         desk = Desk()
         other = desk.run(few, person("b"), [brought])
         desk.send()
@@ -467,76 +399,79 @@ class TestTheDay:
         desk.rules.end(other, desk.now)
         assert desk.whole_day(few, person("b")) == 99
 
-    def test_a_picture_takes_one_and_gives_it_back_when_no_request_was_sent_for_it(self):
-        few = photo(at_once=1, per_day=2)
-        sent, waits, third = row(3)
+    def test_a_tile_several_ask_for_is_paid_for_once_whenever_the_others_asked(self):
+        (tile,), few = row(1), photo(per_day=10)
         desk = Desk()
-        desk.show(few, person("a"), sent)
-        ask = desk.show(few, person("a"), waits)
-        assert desk.send() == [sent]
-        assert desk.show(few, person("a"), third).answer == Why(DAY, minutes=720, needed=1, left=0, per_day=2)
-        desk.rules.leave(ask, desk.now)
-        assert desk.show(few, person("a"), third).answer is None
-
-    def test_a_page_pays_nothing_for_a_tile_anothers_request_brings(self):
-        few = photo(per_day=10)
-        by_a_run, by_a_page = row(2)
-        desk = Desk()
-        desk.run(few, person("a"), [by_a_run])
+        runs = [desk.run(few, person(name), [tile]) for name in "ab"]
         want = desk.rules.next(desk.now)
-        desk.show(few, person("b"), by_a_run)  # while the store is looked at
+        runs.append(desk.run(few, person("c"), [tile]))  # while the store is looked at
         assert desk.rules.sent(want, desk.now)
-        for name in "cb":
-            desk.show(few, person(name), by_a_page)
-        assert desk.send() == [by_a_page]
-        desk.show(few, person("d"), by_a_page)
-        left = [desk.whole_day(few, person(name), rules.PICTURES) for name in "bcd"]
-        assert left == [10, 9, 10]
+        runs.append(desk.run(few, person("d"), [tile]))  # while the request is out
+        desk.rules.back(want, TILE, desk.now)
+        for run in runs:
+            assert run.came == [(tile, TILE)]
+            desk.rules.end(run, desk.now)
+        assert [desk.whole_day(few, person(name)) for name in "abcd"] == [9, 10, 10, 10]
 
-    def test_the_day_is_counted_by_service_person_and_use(self):
+    def test_the_day_is_counted_by_service_number_and_person(self):
         few = photo(per_day=2)
         desk = Desk()
         desk.begin(few, person("a"), row(2))
         assert desk.begin(few, person("a"), row(1, y=1)).code == DAY
         assert desk.begin(photo("another", per_day=2), person("a"), row(1, y=1)).code == DAY
-        assert desk.show(few, person("a"), Tile(18, 0, 2)).answer is None
-        assert not isinstance(desk.begin(few, person("b"), row(1, y=1)), Why)
-        assert not isinstance(desk.begin(photo(host="tiles.example.org", per_day=2), person("a"), row(1)), Why)
+        for a_photo, asker in (
+            (few, person("b")), (photo(per_day=3), person("a")),
+            (photo(host="tiles.example.org", per_day=2), person("a")),
+        ):
+            assert not isinstance(desk.begin(a_photo, asker, row(1, y=1)), Why)
+
+    def test_only_days_that_are_whole_again_are_let_go(self, monkeypatch):
+        monkeypatch.setattr(rules, "DAYS_KEPT", 2)
+        few = photo(per_day=10)
+        desk = Desk()
+        desk.begin(few, person("a"), row(6))
+        for name in "bcde":
+            assert desk.whole_day(few, person(name)) == 10
+        assert desk.whole_day(few, person("a")) == 4
+        assert len(desk.rules._days) == 2
 
 
 class TestA404:
     def test_it_is_an_answer_remembered_for_an_hour(self):
         tile = Tile(18, 0, 0)
         desk = Desk()
-        run = desk.run(photo(), person("a"), [tile])
-        ask = desk.show(photo(), person("b"), tile)
+        runs = [desk.run(photo(), person(name), [tile]) for name in "ab"]
         desk.send()
         desk.back(tile, NOT_FOUND)
-        assert run.came == [(tile, NONE)] and ask.answer == NONE
+        assert [run.came for run in runs] == [[(tile, NOT_FOUND)]] * 2
         desk.now = 3_599
-        assert desk.show(photo(), person("b"), tile).answer == NONE
         assert desk.rules.without_a_picture(photo(), row(2), desk.now) == [tile]
+        assert desk.run(photo(), person("a"), [tile]).came == [(tile, NOT_FOUND)]
         assert desk.send() == []
         desk.now = 3_600
         assert desk.rules.without_a_picture(photo(), row(2), desk.now) == []
-        assert desk.show(photo(), person("b"), tile).answer is None
+        desk.run(photo(), person("a"), [tile])
         assert desk.send() == [tile]
 
     def test_a_run_that_asks_later_is_told_with_no_request(self):
-        tile = Tile(18, 0, 0)
+        tile, few = Tile(18, 0, 0), photo(per_day=10)
         desk = Desk()
-        later = desk.begin(photo(per_day=10), person("a"), [tile])
-        desk.show(photo(per_day=10), person("b"), tile)
+        later = desk.begin(few, person("a"), [tile])
+        desk.run(few, person("b"), [tile])
         desk.send()
         desk.back(tile, NOT_FOUND)
         desk.rules.ask(later, [tile], desk.now)
-        assert later.came == [(tile, NONE)] and desk.send() == []
+        assert later.came == [(tile, NOT_FOUND)] and desk.send() == []
+        desk.rules.end(later, desk.now)
+        assert desk.whole_day(few, person("a")) == 10
 
-    def test_the_ones_known_longest_are_forgotten_first(self):
-        known = rules._Remembered(60, most=2)
-        for tile in row(3):
-            known.put(tile, True, 0)
-        assert [known.get(tile, 1) for tile in row(3)] == [None, True, True]
+    def test_the_ones_known_longest_are_forgotten_first(self, monkeypatch):
+        monkeypatch.setattr(rules, "NONES_KEPT", 2)
+        desk = Desk()
+        desk.run(photo(), person("a"), row(3))
+        for tile in desk.send():
+            desk.back(tile, NOT_FOUND)
+        assert desk.rules.without_a_picture(photo(), row(3), desk.now) == row(3)[1:]
 
 
 class TestTriedAgain:
@@ -553,7 +488,7 @@ class TestTriedAgain:
             desk.now += 0.5
         assert desk.send() == [tile]
         desk.back(tile, answer)
-        assert run.came == [(tile, Why(FAILED, words=answer.words))]
+        assert run.came == [(tile, answer)]
         assert run.over is None and not run.waiting
 
     def test_a_429_is_tried_again_after_the_pause_it_asks_for(self):
@@ -568,7 +503,7 @@ class TestTriedAgain:
             desk.now += 0.5
         assert desk.send() == [tile]
         desk.back(tile)
-        assert run.came == [(tile, HELD)]
+        assert run.came == [(tile, TILE)]
 
     @pytest.mark.parametrize("answer", [FORBIDDEN, refused(408), refused(302), refused(None, "it sent text/xml")])
     def test_anything_else_is_missing_at_once(self, answer):
@@ -577,50 +512,33 @@ class TestTriedAgain:
         run = desk.run(photo(), person("a"), row(2))
         desk.send()
         desk.back(tile, answer)
-        assert run.came == [(tile, Why(FAILED, words=answer.words))] and run.over is None
+        assert run.came == [(tile, answer)] and run.over is None
         desk.now = 100
         assert desk.send() == []
 
-    @pytest.mark.parametrize("between, seen", [(TILE, HELD), (NOT_FOUND, NONE)])
-    def test_five_missing_in_a_row_end_a_run_and_a_tile_or_a_404_starts_anew(self, between, seen):
-        desk = Desk()
-        run = desk.run(photo(at_once=2), person("a"), row(16))
-        for answer in [FORBIDDEN] * 4 + [between] + [FORBIDDEN] * 4:
-            (tile,) = desk.send()
-            desk.back(tile, answer)
-        assert run.over is None and run.came[4] == (Tile(18, 4, 0), seen)
-        (tile,) = desk.send()
-        desk.back(tile, FORBIDDEN)
-        assert run.over == Why(MISSING, words="403 Forbidden")
-        assert desk.send() == []
-
-
-class TestAPicturesFailure:
-    def test_a_tile_that_failed_says_so_for_30_s_without_a_request(self):
-        tile = Tile(18, 0, 0)
-        desk = Desk()
-        ask = desk.show(photo(), person("a"), tile)
-        desk.send()
-        desk.back(tile, BROKEN)
-        assert ask.answer == Why(FAILED, words="500 Internal Server Error")
-        desk.now = 29.5
-        assert desk.show(photo(), person("b"), tile).answer == ask.answer
-        assert desk.send() == []
-        desk.now = 30
-        assert desk.show(photo(), person("b"), tile).answer is None
-        assert desk.send() == [tile]
-
-    def test_a_runs_own_tries_do_not_look_at_it(self):
+    def test_a_tile_one_run_misses_is_asked_for_again_by_the_next(self):
         tile = Tile(18, 0, 0)
         desk = Desk()
         desk.run(photo(), person("a"), [tile])
         desk.send()
-        desk.back(tile, BROKEN)
-        desk.now = 5
-        assert desk.show(photo(), person("b"), tile).answer == Why(FAILED, words="500 Internal Server Error")
+        desk.back(tile, FORBIDDEN)
+        run = desk.run(photo(), person("b"), [tile])
         assert desk.send() == [tile]
-        # Now that it is sent for again, a page waits for it
-        assert desk.show(photo(), person("b"), tile).answer is None
+        desk.back(tile)
+        assert run.came == [(tile, TILE)]
+
+    @pytest.mark.parametrize("between", [TILE, NOT_FOUND])
+    def test_five_missing_in_a_row_end_a_run_and_a_tile_or_a_404_starts_anew(self, between):
+        desk = Desk()
+        run = desk.run(photo(at_once=1), person("a"), row(16))
+        for answer in [FORBIDDEN] * 4 + [between] + [FORBIDDEN] * 4:
+            (tile,) = desk.send()
+            desk.back(tile, answer)
+        assert run.over is None and run.came[4] == (Tile(18, 4, 0), between)
+        (tile,) = desk.send()
+        desk.back(tile, FORBIDDEN)
+        assert run.over == Why(MISSING, words="403 Forbidden")
+        assert desk.send() == []
 
 
 #: The time of day a ``Retry-After`` is read at.
@@ -648,33 +566,34 @@ class TestAPause:
         desk = Desk()
         desk.run(photo(), person("a"), row(16))
         desk.run(photo("another", host="tiles.example.org"), person("a"), row(1, y=7))
-        desk.send()
+        assert len(desk.send()) == 5
         desk.back(Tile(18, 0, 0), answer)
         desk.back(Tile(18, 1, 0))
-        assert desk.show(photo(), person("b"), Tile(18, 0, 9)).answer.code == ASKED
+        assert desk.send() == []
         desk.now = seconds - 0.5
         assert desk.send() == []
+        desk.back(Tile(18, 0, 7))
+        desk.run(photo("another", host="tiles.example.org"), person("b"), row(1, y=8))
+        assert desk.send() == row(1, y=8), "another service was not asked"
         desk.now = seconds
         assert len(desk.send()) == 2
-        assert all(tile.y == 0 for _, tile, _ in desk.sent[4:])
 
     def test_a_refusal_that_names_none_starts_none(self):
         desk = Desk()
         desk.run(photo(), person("a"), row(16))
         desk.send()
         desk.back(Tile(18, 0, 0), FORBIDDEN)
-        assert desk.send() == [Tile(18, 3, 0)]
+        assert desk.send() == [Tile(18, 4, 0)]
 
     def test_one_that_ends_sooner_does_not_shorten_the_one_that_is_on(self):
         desk = Desk()
-        for x in range(3):
-            desk.show(photo(), person("a"), Tile(18, x, 0))
+        desk.run(photo(), person("a"), row(3))
         desk.send()
         desk.back(Tile(18, 0, 0), refused(429, "wait", wait_s=600))
         desk.back(Tile(18, 1, 0), refused(429, "wait a little", wait_s=10))
-        assert desk.show(photo(), person("a"), Tile(18, 9, 0)).answer == Why(ASKED, words="wait", minutes=10)
+        assert desk.begin(photo(), person("a"), row(1, y=9)) == Why(ASKED, words="wait", minutes=10)
         desk.back(Tile(18, 2, 0), refused(429, "wait longer", wait_s=900))
-        assert desk.show(photo(), person("a"), Tile(18, 9, 0)).answer == Why(ASKED, words="wait longer", minutes=15)
+        assert desk.begin(photo(), person("a"), row(1, y=9)) == Why(ASKED, words="wait longer", minutes=15)
 
     def test_one_that_starts_between_a_place_and_its_request_stops_the_request(self):
         desk = Desk()
@@ -686,16 +605,7 @@ class TestAPause:
         assert desk.rules._host(photo()).out == 0
         assert second.tile in run.waiting
         desk.now = 60
-        assert desk.send() == row(3)
-
-    def test_a_page_that_waits_when_it_starts_is_answered_at_once(self):
-        desk = Desk()
-        desk.show(photo(at_once=1), person("a"), Tile(18, 0, 0))
-        waits = desk.show(photo(at_once=1), person("b"), Tile(18, 1, 0))
-        desk.send()
-        desk.back(Tile(18, 0, 0), refused(429, "429 Too Many Requests", wait_s=90))
-        assert waits.answer == Why(ASKED, words="429 Too Many Requests", minutes=2)
-        assert desk.whole_day(photo(), person("b"), rules.PICTURES) == 20_000
+        assert desk.send() == row(4)
 
     def test_a_429_that_says_60_s_is_waited_out_by_a_run_that_then_finishes(self):
         answers = {Tile(18, 40, 0): [refused(429, wait_s=60)]}
@@ -710,26 +620,26 @@ class TestAPause:
 
 class TestDown:
     def test_five_quick_failures_are_not_down_and_the_same_over_30_s_are(self):
+        words = "503 Service Unavailable"
         desk = Desk()
         desk.now = 1_000
         for _ in range(8):
-            assert desk.fail().code == FAILED
+            assert desk.fail() is None
         desk.now = 1_029
-        assert desk.fail(takes=0.5).code == FAILED
-        assert desk.fail(takes=0.5) == Why(DOWN, words="503 Service Unavailable", minutes=2)
-        for desk.now, minutes in ((1_030, 2), (1_091, 1), (1_149.5, 1)):
-            assert desk.show(photo(), person("a"), Tile(18, 0, 0)).answer == Why(
-                DOWN, words="503 Service Unavailable", minutes=minutes)
+        assert desk.fail(takes=0.5) is None
+        assert desk.fail(takes=0.5) == Why(DOWN, words=words, minutes=2)
+        assert desk.now == 1_030
+        desk.run(photo(), person("a"), row(1))
+        for desk.now in (1_030, 1_149.5):
             assert desk.send() == []
         desk.now = 1_150
-        desk.show(photo(), person("a"), Tile(18, 0, 0))
         assert desk.send() == row(1)
 
     @pytest.mark.parametrize("answer", [NO_ANSWER, refused(502), refused(503), refused(504)])
     def test_no_answer_and_a_502_503_or_504_count(self, answer):
         desk = Desk()
         for _ in range(4):
-            assert desk.fail(answer, takes=10).code == FAILED
+            assert desk.fail(answer, takes=10) is None
         assert desk.fail(answer).code == DOWN
 
     @pytest.mark.parametrize("answer", [TILE, NOT_FOUND, BROKEN, FORBIDDEN, refused(None, "it sent text/xml")])
@@ -739,7 +649,7 @@ class TestDown:
             desk.fail(takes=10)
         desk.fail(answer)
         for _ in range(4):
-            assert desk.fail(takes=10).code == FAILED
+            assert desk.fail(takes=10) is None
         assert desk.fail().code == DOWN
 
     @pytest.mark.parametrize("first", [None, refused(429, wait_s=60)])
@@ -752,14 +662,14 @@ class TestDown:
         assert desk.fail().code == DOWN
         desk.now += 120
         desk.fail(TILE)
-        assert desk.fail().code == FAILED
+        assert desk.fail() is None
 
     @pytest.mark.parametrize("answer", [BUSY, TILE])
     def test_what_comes_back_during_a_pause_neither_prolongs_nor_undoes_it(self, answer):
         desk = Desk()
-        for x in range(2):
-            desk.show(photo(), person("a"), Tile(18, x, 0))
-        desk.send()
+        run = desk.run(photo(), person("a"), row(2))
+        assert desk.send() == row(2)
+        desk.rules.end(run, desk.now)
         for _ in range(3):
             desk.fail(takes=10)
         desk.back(Tile(18, 0, 0), BUSY)
@@ -771,75 +681,149 @@ class TestDown:
 
     def test_a_failure_of_a_request_sent_before_the_pause_is_not_that_one(self):
         desk = Desk()
-        for x in range(2):
-            desk.show(photo(), person("a"), Tile(18, x, 0))
+        desk.run(photo(), person("a"), row(2))
         desk.send()
         desk.back(Tile(18, 0, 0), refused(429, wait_s=10))
         desk.now = 14
         desk.back(Tile(18, 1, 0), NO_ANSWER)
-        assert desk.show(photo(), person("a"), Tile(18, 5, 0)).answer is None
+        assert desk.send() == [Tile(18, 0, 0)]
 
-    def test_a_run_ends_with_the_minutes_and_what_the_service_said(self):
+    def test_failures_that_come_back_during_a_pause_do_not_start_another(self):
         desk = Desk()
-        load = Load(desk, photo(), person("a"), row(200))
-        desk.work(60, load, takes=0.1, answer=lambda tile: BUSY)
-        assert load.run.over == Why(DOWN, words="503 Service Unavailable", minutes=2)
-        assert 30 <= load.took < 40
+        run = desk.run(photo(at_once=16), person("a"), row(16))
+        assert desk.send() == row(16)
+        desk.now = 30
+        for tile in row(16)[:5]:
+            desk.back(tile, NO_ANSWER)
+        desk.now = 40
+        for tile in row(16)[5:]:
+            desk.back(tile, NO_ANSWER)
+        desk.now = 149.5
+        assert desk.send() == []
+        desk.now = 150
+        assert desk.send() == row(16) and run.over is None
+
+
+class TestARunAndAServiceThatIsDown:
+    """One pause of 2 minutes is waited out in a run's life."""
+
+    @pytest.mark.parametrize("count", [2, 200])
+    @pytest.mark.parametrize("answer, takes", [(NO_ANSWER, 15), (BUSY, 0.1)])
+    def test_a_run_lives_through_100_s_of_no_service_and_gets_all_its_tiles(self, answer, takes, count):
+        desk = Desk()
+        load = Load(desk, photo(), person("a"), row(count))
+        desk.work(100, load, takes=takes, answer=lambda tile: answer)
+        assert load.came == [] and load.run.over is None
+        desk.work(400, load)
+        assert load.run.over == Why(ENDED)
+        assert len(load.came) == count and dict(load.came) == dict.fromkeys(row(count), TILE)
+
+    @pytest.mark.parametrize("count", [2, 200])
+    @pytest.mark.parametrize("answer, takes", [(NO_ANSWER, 15), (BUSY, 0.1)])
+    def test_a_run_ends_at_the_second_pause_with_the_minutes_and_what_the_service_said(self, answer, takes, count):
+        desk = Desk()
+        load = Load(desk, photo(), person("a"), row(count))
+        desk.work(600, load, takes=takes, answer=lambda tile: answer)
+        assert load.run.over == Why(DOWN, words=answer.words, minutes=2)
+        assert load.came == [] and 150 < load.took < 220
+
+    def test_it_is_one_in_a_runs_life_whether_the_run_or_the_pause_began_first(self):
+        down = Why(DOWN, words="503 Service Unavailable", minutes=2)
+        desk = Desk()
+        before = desk.begin(photo(), person("a"), row(100))
+        for _ in range(4):
+            desk.fail(takes=10)
+        assert desk.fail() == down  # at 40 s, until 160 s
+        desk.now = 159
+        during = desk.begin(photo(), person("b"), row(100, y=1))
+        desk.now = 160
+        after = desk.begin(photo(), person("c"), row(100, y=2))
+        desk.fail(TILE)
+        for _ in range(4):
+            desk.fail(takes=10)
+        assert [run.over for run in (before, during, after)] == [None] * 3
+        assert desk.fail() == down
+        assert [run.over for run in (before, during, after)] == [down, down, None]
+
+    def test_a_failure_that_finds_it_down_is_none_of_a_tiles_three_tries(self):
+        first, second = row(2)
+        desk = Desk()
+        run = desk.run(photo(), person("a"), [first, second])
+        for desk.now in (0, 5):
+            assert desk.send() == [first, second]
+            desk.back(first, BUSY)
+            desk.back(second, BUSY)
+        desk.now = 35
+        assert desk.send() == [first, second]
+        desk.back(first, BUSY)  # the fifth in a row
+        desk.back(second, BROKEN)  # any other answer is about the tile
+        assert run.came == [(second, BROKEN)]
+        desk.now = 155
+        assert desk.send() == [first]
+        desk.back(first)
+        assert run.came == [(second, BROKEN), (first, TILE)] and run.over is None
 
 
 class TestInAPause:
     def paused(self, seconds):
         """A service that asked to wait so long, at 0 s."""
         desk = Desk()
-        desk.show(photo(), person("m"), Tile(18, 0, 9))
-        desk.send()
-        desk.back(Tile(18, 0, 9), refused(429, "429 Too Many Requests", wait_s=seconds))
+        desk.fail(refused(429, "429 Too Many Requests", wait_s=seconds))
         return desk
 
-    def test_a_page_is_told_at_once_which_it_is_and_the_minutes_left(self):
-        desk = self.paused(900)
-        for desk.now, minutes in ((0, 15), (59, 15), (61, 14), (899, 1)):
-            assert desk.show(photo(), person("a"), Tile(18, 1, 9)).answer == Why(
-                ASKED, words="429 Too Many Requests", minutes=minutes)
-
-    def test_a_run_waits_when_less_than_two_minutes_are_left(self):
-        desk = self.paused(200)
-        desk.now = 81
-        run = desk.run(photo(), person("a"), row(16))
-        assert desk.send() == []
-        desk.now = 200
-        assert len(desk.send()) == 3 and run.over is None
-
-    def test_a_run_does_not_start_when_two_minutes_or_more_are(self):
+    def test_a_run_waits_when_no_more_than_two_minutes_are_left(self):
         desk = self.paused(200)
         desk.now = 80
-        assert desk.begin(photo(per_day=100), person("a"), row(16)) == Why(
-            ASKED, words="429 Too Many Requests", minutes=2)
-        assert desk.whole_day(photo(per_day=100), person("a")) == 100
+        run = desk.run(photo(), person("a"), row(16))
+        for desk.now in (80, 199.5):
+            assert desk.send() == []
+        desk.now = 200
+        assert desk.send() == row(4) and run.over is None
 
-    @pytest.mark.parametrize("seconds, over", [
-        (119, None),
-        (120, Why(ASKED, words="its own words", minutes=2)),
-        (601, Why(ASKED, words="its own words", minutes=11)),
-    ])
-    def test_a_run_that_was_going_ends_when_the_pause_is_a_long_one(self, seconds, over):
+    def test_a_run_does_not_start_when_more_are_and_is_told_the_minutes(self):
+        few = photo(per_day=100)
+        desk = self.paused(900)
+        for desk.now, minutes in ((0, 15), (59, 15), (61, 14), (779, 3)):
+            assert desk.begin(few, person("a"), row(16)) == Why(
+                ASKED, words="429 Too Many Requests", minutes=minutes)
+        assert desk.whole_day(few, person("a")) == 100
+
+    def test_a_run_waits_out_two_minutes_as_often_as_the_service_asks(self):
+        desk = Desk()
+        run = desk.run(photo(at_once=1), person("a"), row(16))
+        for desk.now in (0, 120, 240, 360):
+            (tile,) = desk.send()
+            desk.back(tile, refused(429, wait_s=120))
+            assert desk.send() == [] and run.over is None
+
+    @pytest.mark.parametrize("seconds, minutes", [(121, 3), (601, 11)])
+    def test_a_run_that_was_going_ends_when_it_asks_for_more(self, seconds, minutes):
         desk = Desk()
         run = desk.run(photo(), person("a"), row(100))
         desk.send()
         desk.back(Tile(18, 0, 0), refused(429, wait_s=seconds))
-        assert run.over == over
+        assert run.over == Why(ASKED, words="its own words", minutes=minutes)
+
+    def test_a_run_whose_last_tile_went_missing_needs_no_request_and_does_not_end(self):
+        desk = Desk()
+        run = desk.run(photo(), person("a"), row(1))
+        for desk.now, answer in ((0, BROKEN), (5, BROKEN), (35, refused(429, wait_s=600))):
+            assert desk.send() == row(1) and run.came == []
+            desk.back(Tile(18, 0, 0), answer)
+        assert run.came == [(Tile(18, 0, 0), answer)] and run.over is None
 
     def test_a_run_whose_last_tiles_are_all_on_their_way_does_not_end_unless_one_fails(self):
+        over = Why(ASKED, words="its own words", minutes=10)
         desk = Desk()
-        runs = [desk.run(photo(at_once=8), person(name), row(1, y=y)) for y, name in enumerate("ab")]
-        desk.show(photo(at_once=8), person("m"), Tile(18, 0, 9))
+        runs = [desk.run(photo(), person(name), row(1, y=y)) for y, name in enumerate("abc")]
         desk.send()
-        desk.back(Tile(18, 0, 9), refused(429, wait_s=600))
+        desk.back(Tile(18, 0, 2), refused(429, wait_s=600))
+        assert [run.over for run in runs] == [None, None, over]
         desk.back(Tile(18, 0, 0))
-        assert runs[0].came == [(Tile(18, 0, 0), HELD)] and runs[0].over is None
+        assert runs[0].came == [(Tile(18, 0, 0), TILE)] and runs[0].over is None
         assert runs[1].over is None
         desk.back(Tile(18, 0, 1), BROKEN)
-        assert runs[1].over == Why(ASKED, words="its own words", minutes=10)
+        assert runs[1].over == over
 
 
 class TestTwoMinutesOut:
@@ -876,7 +860,7 @@ class TestTwoMinutesOut:
 
     def test_a_tile_that_was_sent_for_another_counts_from_when_the_run_asked(self):
         desk = Desk()
-        desk.show(photo(), person("m"), Tile(18, 0, 0))
+        desk.run(photo(), person("m"), row(1))
         desk.send()
         desk.now = 10
         run = desk.run(photo(), person("a"), row(1))
@@ -909,7 +893,7 @@ class TestTheEndOfARun:
         few = photo(per_day=100)
         desk = Desk()
         run = desk.run(few, person("a"), row(50))
-        assert len(desk.send()) == 3
+        assert len(desk.send()) == 4
         desk.now = 40
         desk.rules.heard_from(run, desk.now)
         desk.now = 99.5
@@ -918,31 +902,29 @@ class TestTheEndOfARun:
         desk.now = 100
         desk.rules.tick(desk.now)
         assert run.over == Why(LEFT)
-        assert desk.whole_day(few, person("a")) == 97
+        assert desk.whole_day(few, person("a")) == 96
 
-    def test_a_tile_that_cannot_be_written_ends_it_with_the_systems_words(self):
+    def test_a_tile_that_cannot_be_written_ends_all_who_asked_with_the_systems_words(self):
         full = Answer(rules.NOT_KEPT, words="No space left on device")
         desk = Desk()
-        run = desk.run(photo(), person("a"), row(50))
+        runs = [desk.run(photo(), person(name), row(50)) for name in "ab"]
         desk.send()
-        ask = desk.show(photo(), person("b"), Tile(18, 0, 0))
         desk.back(Tile(18, 0, 0), full)
-        assert run.over == Why(DISK, words="No space left on device")
-        assert ask.answer == Why(DISK, words="No space left on device")
+        assert [run.over for run in runs] == [Why(DISK, words="No space left on device")] * 2
         assert desk.send() == []
 
     def test_what_waited_is_dropped_and_what_is_on_its_way_is_finished(self):
         desk = Desk()
         run = desk.run(photo(), person("a"), row(16))
-        assert desk.send() == row(3)
+        assert desk.send() == row(4)
         desk.rules.end(run, desk.now)
         assert run.over == Why(ENDED)
         assert desk.send() == []
-        ask = desk.show(photo(), person("b"), Tile(18, 2, 0))
+        another = desk.run(photo(), person("b"), [Tile(18, 2, 0)])
         assert desk.send() == []  # it is on its way
-        for tile in row(3):
+        for tile in row(4):
             desk.back(tile)
-        assert ask.answer == HELD and run.came == []
+        assert another.came == [(Tile(18, 2, 0), TILE)] and run.came == []
 
     def test_a_late_call_learns_why_and_an_unknown_run_is_none(self):
         desk = Desk()
@@ -1011,8 +993,9 @@ class TestWhenToLookAgain:
         many, few = photo("many", at_once=8, per_minute=600), photo("few", at_once=8, per_minute=2)
         desk = Desk()
         for desk.now in (0, 1, 2):
-            desk.show(many, person("a"), Tile(18, desk.now, 0))
+            run = desk.run(many, person("a"), [Tile(18, desk.now, 0)])
             desk.send()
-        desk.show(few, person("b"), Tile(18, 0, 1))
+            desk.rules.end(run, desk.now)
+        desk.run(few, person("b"), row(1, y=1))
         assert desk.send() == []
         assert desk.rules.look_again(desk.now) == 61  # when one of the three is left

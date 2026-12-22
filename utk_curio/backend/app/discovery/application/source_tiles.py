@@ -1,6 +1,6 @@
-"""The map tiles of a photo its service gives as tiles, for whoever needs them:
-a node's run, which loads many (:func:`begin`, :func:`ask`, :func:`end`), and a
-page, which shows the picture of one (:func:`picture`).
+"""The map tiles of a photo its service gives as tiles, for a node's run, which
+loads many: it begins (:func:`begin`), asks for a few at a time (:func:`ask`) and
+ends (:func:`end`).
 
 Any process of the backend makes these calls. Only the home process asks the
 services and writes the store, so that all of this Curio's asking is one queue
@@ -8,6 +8,7 @@ services and writes the store, so that all of this Curio's asking is one queue
 POST to ``/internal/source-tiles/<call>`` on 127.0.0.1, signed with the start's
 secret, as a dataflow's owner is called (``collaboration/owner_calls.py``). The
 route lies outside ``/api``, which is all the site's proxy sends the backend.
+Any process reads a tile that is here (``tile_store.read``) with no call.
 
 A call names a photo by its source and resource (:class:`PhotoId`) and tiles by
 their ids, never an address: home reads the source's manifest, and refuses a
@@ -33,7 +34,7 @@ from utk_curio.backend.app.common.egress_policy import url_host
 from utk_curio.backend.app.discovery import providers
 from utk_curio.backend.app.discovery.application import tile_home
 from utk_curio.backend.app.discovery.application.catalog import DiscoveryCatalog
-from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came, Shown
+from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
 from utk_curio.backend.app.discovery.application.tile_rules import Service
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.request_form import TileSpec, request_digest
@@ -49,7 +50,7 @@ PREFIX = "/internal/source-tiles"
 
 #: How long another process waits for home's answer to each call: a little more
 #: than home takes for it, so that a home that answers is heard.
-ANSWERED_WITHIN_S = {"begin": 30, "ask": tile_home.ASK_S + 5, "end": 10, "picture": tile_home.PICTURE_S + 1}
+ANSWERED_WITHIN_S = {"begin": 30, "ask": tile_home.ASK_S + 5, "end": 10}
 
 #: How often the tiles nobody holds are swept, and how long after the start for
 #: the first time.
@@ -108,20 +109,6 @@ def end(run: str) -> None:
     _at_home("end", run=run)
 
 
-def picture(photo: PhotoId, asker: Asker, tile: Tile) -> Shown:
-    """The picture of one tile, for a page, answered within
-    ``tile_home.PICTURE_S`` seconds: the tile is here, the service has no
-    picture there, or it is not to be had now, and why. A tile that is here
-    takes no call to home."""
-    digest = _photo(photo, [tile]).digest
-    held = tile_store.held(digest, [tile]).get(tile)
-    if held is not None:
-        return Shown(digest, held=held)
-    return Shown.from_json(_at_home(
-        "picture", source=photo.source, resource=photo.resource, asker=asker.to_json(), tile=tile.tile_id,
-    ))
-
-
 def _at_home(call: str, **asked) -> dict:
     """What home answers *call*, wherever it was made."""
     if backend_processes.is_home():
@@ -149,12 +136,8 @@ def _answer(call: str, asked: dict) -> dict:
         _home.end(asked["run"])
         return {}
     asker = Asker.from_json(asked["asker"])
-    named = PhotoId(asked["source"], asked["resource"])
-    if call == "picture":
-        tile = tile_of_id(asked["tile"])
-        return _home.picture(_photo(named, [tile]), asker, tile).to_json()
     tiles = [tile_of_id(tile_id) for tile_id in asked["tiles"]]
-    return _home.begin(_photo(named, tiles), asker, tiles).to_json()
+    return _home.begin(_photo(PhotoId(asked["source"], asked["resource"]), tiles), asker, tiles).to_json()
 
 
 def _photo(named: PhotoId, tiles: list[Tile]) -> tile_home.Photo:
@@ -251,6 +234,6 @@ def forget() -> None:
 
 
 __all__ = [
-    "ANSWERED_WITHIN_S", "Begun", "Came", "CallRefused", "PhotoId", "Shown", "ask", "begin", "end", "forget", "picture",
-    "source_tiles_bp", "start_sweep", "sweep",
+    "ANSWERED_WITHIN_S", "Begun", "Came", "CallRefused", "PhotoId", "ask", "begin", "end", "forget", "source_tiles_bp",
+    "start_sweep", "sweep",
 ]

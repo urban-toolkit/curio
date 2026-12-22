@@ -521,8 +521,9 @@ def test_a_reset_leaves_no_map_tile_and_nothing_known_of_any(app, start, tile_se
 
     from utk_curio.backend.app.common.asker import Asker
     from utk_curio.backend.app.discovery.application import source_tiles, tile_home
-    from utk_curio.backend.app.discovery.application.tile_rules import NONE, REFUSED, Answer
+    from utk_curio.backend.app.discovery.application.tile_rules import ASKED, NONE, REFUSED, Answer
     from utk_curio.backend.app.discovery.infrastructure import tile_store
+    from utk_curio.backend.tests._support.tile_service import load
     from utk_curio.common.tile_grid import Tile
 
     monkeypatch.setattr(tile_home, "ASK_S", 60)
@@ -530,10 +531,11 @@ def test_a_reset_leaves_no_map_tile_and_nothing_known_of_any(app, start, tile_se
     photo, busy = _photo("a.example.org"), _photo("b.example.org")
     kept, gone, one, two = (Tile(18, x, 0) for x in range(4))
     tile_service.answers = {gone: Answer(NONE), one: Answer(REFUSED, status=429, words="Slow down", wait_s=600)}
-    before = home.picture(photo, asker, kept), home.picture(photo, asker, gone), home.picture(busy, asker, one)
+    before = load(home, home.begin(photo, asker, [kept, gone])), load(home, home.begin(busy, asker, [one]))
+    known = home.begin(photo, asker, [gone, one]), home.begin(busy, asker, [two])
     tile_service.answers = {}
     tile_service.may_answer.clear()
-    run = home.begin(photo, asker, [one, two]).run
+    run = home.begin(photo, Asker("account:2", False), [one, two]).run
     with ThreadPoolExecutor() as callers:
         waits = callers.submit(
             lambda: app.test_client().post("/internal/source-tiles/ask", headers={TOKEN_HEADER: SECRET},
@@ -547,16 +549,17 @@ def test_a_reset_leaves_no_map_tile_and_nothing_known_of_any(app, start, tile_se
     left = [path for path in tile_store.root().rglob("*") if path.is_file()]
     tile_service.may_answer.set()
     again = home.begin(photo, asker, [kept, gone])
-    not_paused = home.picture(busy, asker, one)
+    not_paused = home.begin(busy, asker, [two])
 
-    assert before[0].held and before[1].none and before[2].why.code == "asked", before
+    assert list(before[0].here) == [kept] and before[0].none == (gone,) and before[1].over.code == ASKED, before
+    assert known[0].none == (gone,) and known[0].refused.code == "day" and known[1].refused.code == ASKED, known
     assert reset.status_code == 200, reset.get_data(as_text=True)
     assert "POST /internal/source-tiles/ask" in reset.get_json()["waited_for"], reset.get_json()
     assert reset.get_json()["still_running"] == [], reset.get_json()
     assert answered.get_json()["result"]["over"] == {"code": "ended"}, answered.get_data(as_text=True)
     assert "source-tiles" in reset.get_json()["stores_cleared"] and left == [], left
     assert again.new == (kept, gone) and again.refused is None, f"a tile, a 404 or a day was remembered: {again}"
-    assert not_paused.held, f"the pause was remembered: {not_paused}"
+    assert not_paused.refused is None, f"the pause was remembered: {not_paused}"
 
 
 # ---------------------------------------------------------------------------
@@ -567,19 +570,19 @@ def test_a_reset_another_process_sends_forgets_what_is_known_of_map_tiles_here(a
     from utk_curio.backend.app.common.asker import Asker
     from utk_curio.backend.app.discovery.application import source_tiles
     from utk_curio.backend.app.discovery.application.tile_rules import NONE, Answer
+    from utk_curio.backend.tests._support.tile_service import load
     from utk_curio.common.tile_grid import Tile
 
-    client, tile = app.test_client(), Tile(18, 0, 0)
-    asked = _photo("a.example.org"), Asker("account:1", False), tile
+    client, home, tile = app.test_client(), source_tiles._home, Tile(18, 0, 0)
+    asked = _photo("a.example.org"), Asker("account:1", False), [tile]
     tile_service.answers = {tile: Answer(NONE)}
-    known = [source_tiles._home.picture(*asked) for _ in range(2)]
-    times_before = len(tile_service.asked)
+    came, known = load(home, home.begin(*asked)), home.begin(*asked)
     closed, opened = _sent_here(client, "reset.close", {}), _sent_here(client, "reset.open", {"restore": True})
-    source_tiles._home.picture(*asked)
+    again = home.begin(*asked)
 
     assert (closed.status_code, opened.status_code) == (200, 200), closed.get_data(as_text=True)
-    assert all(shown.none for shown in known) and times_before == 1, known
-    assert len(tile_service.asked) == 2, "the 404 was remembered"
+    assert came.none == known.none == (tile,) and known.new == (), (came, known)
+    assert again.new == (tile,), f"the 404 was remembered: {again}"
 
 
 def test_a_change_another_process_sends_is_made_here_and_sent_nowhere(app, as_the_other):

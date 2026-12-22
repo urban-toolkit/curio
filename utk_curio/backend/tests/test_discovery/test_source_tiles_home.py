@@ -18,10 +18,10 @@ from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.common import egress_policy
 from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.discovery.application import source_tiles, tile_home, tile_rules
-from utk_curio.backend.app.discovery.application.tile_answers import Came, Shown
+from utk_curio.backend.app.discovery.application.tile_answers import Came
 from utk_curio.backend.app.discovery.application.tile_home import Fetched, Photo
 from utk_curio.backend.app.discovery.application.tile_rules import (
-    DISK, ENDED, FAILED, LATE, LEFT, NONE, REFUSED, UNANSWERED, Answer, Service, Why,
+    ASKED, DISK, ENDED, LEFT, NONE, REFUSED, UNANSWERED, Answer, Service, Why,
 )
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, DownloadTooLarge
 from utk_curio.backend.app.discovery.infrastructure import tile_store, transport
@@ -80,9 +80,9 @@ def until(happened) -> None:
 
 
 def askers_of(home, tile: Tile) -> int:
-    """How many runs and pages wait for a tile."""
+    """How many runs wait for a tile."""
     want = home._rules._host(photo()).wants.get((DIGEST, tile))
-    return len(want.runs) + len(want.pictures) if want else 0
+    return len(want.runs) if want else 0
 
 
 class TestARun:
@@ -121,7 +121,6 @@ class TestARun:
         assert not list(tile_store.root().rglob("*")), "a 404 left something on the disk"
         begun = home.begin(photo(), TWO, row(1))
         assert begun.none == tuple(row(1)) and begun.run is None
-        assert home.picture(photo(), TWO, Tile(18, 0, 0)) == Shown(DIGEST, none=True)
         assert len(service.asked) == 1
 
     def test_a_missing_tile_comes_with_what_was_answered(self, home, service):
@@ -133,21 +132,21 @@ class TestARun:
         begun = home.begin(photo(per_day=3), ONE, row(5))
         assert begun.run is None and begun.new == tuple(row(5))
         assert begun.refused == Why("day", needed=5, left=3, per_day=3)
-        service.answers[Tile(18, 0, 9)] = Answer(REFUSED, status=429, words="429 Too Many Requests", wait_s=600)
-        home.picture(photo(), TWO, Tile(18, 0, 9))
-        assert home.begin(photo(), ONE, row(5)).refused == Why("asked", words="429 Too Many Requests", minutes=10)
-        assert service.asked == [Tile(18, 0, 9)]
+        busy = Tile(18, 0, 9)
+        service.answers[busy] = Answer(REFUSED, status=429, words="429 Too Many Requests", wait_s=600)
+        asked = Why(ASKED, words="429 Too Many Requests", minutes=10)
+        assert load(home, home.begin(photo(), TWO, [busy])).over == asked
+        assert home.begin(photo(), ONE, row(5)).refused == asked
+        assert service.asked == [busy]
 
     def test_a_tile_that_cannot_be_written_ends_it_with_the_systems_words(self, home, service, monkeypatch):
         def full(*_):
             raise TileNotKept("No space left on device")
 
         monkeypatch.setattr(tile_store, "keep", full)
-        why = Why(DISK, words="No space left on device")
         came = load(home, home.begin(photo(), ONE, row(40)))
-        assert came.over == why and not came.here
-        assert len(service.asked) <= 3, "it asked for more"
-        assert home.picture(photo(), TWO, Tile(18, 0, 5)).why == why
+        assert came.over == Why(DISK, words="No space left on device") and not came.here
+        assert len(service.asked) <= 4, "it asked for more"
 
     def test_it_tries_again_by_itself_and_goes_on(self, home, service, monkeypatch):
         monkeypatch.setattr(tile_rules, "AGAIN_AFTER_S", (0.05, 0.05))
@@ -182,7 +181,7 @@ class TestTheThreads:
         tile_store.keep(DIGEST, Tile(18, 0, 0), b"a picture", "jpg")
         home.begin(photo(), ONE, row(1))
         assert (home._worker, home._senders) == (None, 0)
-        assert home.picture(photo(), ONE, Tile(18, 1, 0)).held == HELD
+        assert load(home, home.begin(photo(), ONE, row(2))) == Came({Tile(18, 1, 0): HELD})
         assert home._senders == 1
         ours = [thread for thread in threading.enumerate() if thread.name.startswith("map tiles")]
         assert home._worker in ours and all(thread.daemon for thread in ours)
@@ -192,27 +191,33 @@ class TestTheThreads:
         begun = home.begin(photo(), ONE, row(6))
         with ThreadPoolExecutor() as callers:
             loading = callers.submit(load, home, begun)
-            until(lambda: len(service.asked) == 3)
-            shown = [callers.submit(home.picture, photo(), TWO, tile) for tile in row(2, y=1)]
-            until(lambda: len(service.asked) == 4 and all(askers_of(home, tile) for tile in row(2, y=1)))
+            until(lambda: len(service.asked) == 4)
             time.sleep(0.05)
             assert len(service.asked) == 4, "a fifth request went out"
             service.may_answer.set()
-            assert len(loading.result(30).here) == 6 and all(each.result(30).held for each in shown)
+            assert loading.result(30) == Came(dict.fromkeys(row(6), HELD))
 
-    def test_a_place_that_a_request_leaves_goes_to_the_next_at_once(self, home, service):
+    def two_runs(self, home, monkeypatch) -> list[str]:
+        """Two runs of one tile each, of a service that takes one request at
+        once, whose calls wait for as long as it takes."""
+        monkeypatch.setattr(tile_home, "ASK_S", 60)
+        return [home.begin(photo(at_once=1), asker, [tile]).run for asker, tile in zip((ONE, TWO), row(2))]
+
+    def test_a_place_that_a_request_leaves_goes_to_the_next_at_once(self, home, service, monkeypatch):
         first, second = row(2)
+        runs = self.two_runs(home, monkeypatch)
         service.may_answer.clear()
         with ThreadPoolExecutor() as callers:
-            shown = [callers.submit(home.picture, photo(at_once=1), ONE, first)]
+            asks = [callers.submit(home.ask, runs[0], [first])]
             until(lambda: service.asked)
-            shown.append(callers.submit(home.picture, photo(at_once=1), TWO, second))
+            asks.append(callers.submit(home.ask, runs[1], [second]))
             until(lambda: askers_of(home, second))
             service.may_answer.set()
-            assert [each.result(30).held for each in shown] == [HELD, HELD]
+            assert [each.result(30) for each in asks] == [Came({first: HELD}), Came({second: HELD})]
 
     def test_so_does_the_place_of_a_tile_that_is_here_after_all(self, home, service, monkeypatch):
         first, second = row(2)
+        runs = self.two_runs(home, monkeypatch)
         tile_store.keep(DIGEST, first, PICTURE.data, PICTURE.ext)
         looks, may_look, held = threading.Event(), threading.Event(), tile_store.held
 
@@ -223,12 +228,12 @@ class TestTheThreads:
 
         monkeypatch.setattr(tile_store, "held", slow)
         with ThreadPoolExecutor() as callers:
-            shown = [callers.submit(home.picture, photo(at_once=1), ONE, first)]
+            asks = [callers.submit(home.ask, runs[0], [first])]
             assert looks.wait(30)
-            shown.append(callers.submit(home.picture, photo(at_once=1), TWO, second))
+            asks.append(callers.submit(home.ask, runs[1], [second]))
             until(lambda: askers_of(home, second))
             may_look.set()
-            assert [each.result(30).held for each in shown] == [HELD, HELD]
+            assert [each.result(30) for each in asks] == [Came({first: HELD}), Came({second: HELD})]
         assert service.asked == [second]
 
     @pytest.mark.parametrize("mistake, ends", [
@@ -238,37 +243,43 @@ class TestTheThreads:
         """And a mistake ends no thread, which goes on to the next tile."""
         ended = []
         monkeypatch.setattr(threading, "excepthook", lambda thread: ended.append(thread.exc_value))
+        monkeypatch.setattr(tile_rules, "AGAIN_AFTER_S", ())
         service.answers.update(dict.fromkeys(row(3), mistake))
-        for tile in row(3):
-            assert home.picture(photo(at_once=1), ONE, tile).why == Why(FAILED, words="no answer")
-        assert home.picture(photo(at_once=1), ONE, Tile(18, 9, 9)).held == HELD
+        came = load(home, home.begin(photo(at_once=1), ONE, row(4)))
+        assert came == Came({Tile(18, 3, 0): HELD}, missing=dict.fromkeys(row(3), "no answer"))
         until(lambda: len(ended) >= ends)
         assert ended == [mistake] * ends
 
     def fails_once(self, home, monkeypatch, mistake) -> None:
-        """Have the worker's next look end with *mistake*."""
+        """Have the worker's first look at a tile that is asked for end with
+        *mistake*."""
         mistakes, hand_out = [mistake], home._hand_out
 
         def looks():
-            if mistakes:
+            if mistakes and home._rules._host(photo()).wants:
                 raise mistakes.pop()
             return hand_out()
 
         monkeypatch.setattr(home, "_hand_out", looks)
 
-    def test_the_worker_goes_on_after_a_mistake(self, home, service, monkeypatch):
+    def test_the_worker_goes_on_by_itself_after_a_mistake(self, home, service, monkeypatch):
+        monkeypatch.setattr(tile_home, "ASK_S", 60)
         monkeypatch.setattr(tile_home, "WORKS_AGAIN_S", 0.05)
         self.fails_once(home, monkeypatch, RuntimeError("a mistake of ours"))
-        assert home.picture(photo(), ONE, Tile(18, 0, 0)).held == HELD
+        begun = home.begin(photo(), ONE, row(1))
+        with ThreadPoolExecutor() as callers:
+            assert callers.submit(home.ask, begun.run, row(1)).result(30) == Came({Tile(18, 0, 0): HELD})
 
     def test_a_worker_that_died_is_replaced_at_the_next_ask(self, home, service, monkeypatch):
         monkeypatch.setattr(threading, "excepthook", lambda _: None)
+        monkeypatch.setattr(tile_home, "ASK_S", 0.05)
         self.fails_once(home, monkeypatch, Blocked("no network here"))
-        with monkeypatch.context() as soon:
-            soon.setattr(tile_home, "PICTURE_S", 0.05)
-            assert home.picture(photo(), ONE, Tile(18, 0, 0)).why == Why(LATE)
+        begun = home.begin(photo(), ONE, row(1))
+        assert home.ask(begun.run, row(1)) == Came()
         until(lambda: not home._worker.is_alive())
-        assert home.picture(photo(), ONE, Tile(18, 1, 0)).held == HELD
+        monkeypatch.setattr(tile_home, "ASK_S", 60)
+        with ThreadPoolExecutor() as callers:
+            assert callers.submit(home.ask, begun.run, []).result(30) == Came({Tile(18, 0, 0): HELD})
 
 
 class TestTheCallsWait:
@@ -299,31 +310,26 @@ class TestTheCallsWait:
             service.may_answer.set()
             assert callers.submit(home.ask, begun.run, []).result(30) == Came({slow: HELD})
 
-    def test_a_pages_call_is_answered_late_and_the_tile_is_kept_when_it_comes(self, home, service, monkeypatch):
-        monkeypatch.setattr(tile_home, "PICTURE_S", 0.05)
+    def test_a_tile_that_is_on_its_way_is_kept_though_its_run_ended(self, home, service, monkeypatch):
+        monkeypatch.setattr(tile_home, "ASK_S", 0.05)
         service.may_answer.clear()
-        assert home.picture(photo(), ONE, Tile(18, 0, 0)) == Shown(DIGEST, why=Why(LATE))
+        begun = home.begin(photo(), ONE, row(1))
+        assert home.ask(begun.run, row(1)) == Came()
+        until(lambda: service.asked)
+        home.end(begun.run)
         service.may_answer.set()
         until(lambda: tile_store.held(DIGEST, row(1)))
         assert service.asked == row(1)
 
-    def test_a_tile_that_failed_says_so_to_a_page(self, home, service):
-        service.answers[Tile(18, 0, 0)] = Answer(UNANSWERED, words="no answer in 15 seconds")
-        for _ in range(2):
-            assert home.picture(photo(), ONE, Tile(18, 0, 0)).why == Why(FAILED, words="no answer in 15 seconds")
-        assert len(service.asked) == 1
-
     def test_a_tile_several_ask_for_at_once_sends_one_request(self, home, service):
         tile = Tile(18, 0, 0)
         service.may_answer.clear()
-        begun = [home.begin(photo(), asker, [tile]) for asker in (ONE, TWO)]
+        begun = [home.begin(photo(), asker, [tile]) for asker in (ONE, ONE, TWO)]
         with ThreadPoolExecutor() as callers:
             runs = [callers.submit(load, home, each) for each in begun]
-            pages = [callers.submit(home.picture, photo(), asker, tile) for asker in (ONE, TWO)]
-            until(lambda: askers_of(home, tile) == 4)
+            until(lambda: askers_of(home, tile) == 3)
             service.may_answer.set()
-            assert [run.result(30) for run in runs] == [Came({tile: HELD})] * 2
-            assert [page.result(30) for page in pages] == [Shown(DIGEST, held=HELD)] * 2
+            assert [run.result(30) for run in runs] == [Came({tile: HELD})] * 3
         assert service.asked == [tile]
 
     def test_no_lock_is_held_while_a_request_is_out_a_tile_is_written_or_a_caller_waits(
@@ -351,46 +357,39 @@ class TestTheCallsWait:
         assert seen == {("a request", True), ("a write", True), ("a look", True)}
 
         service.may_answer.clear()
+        begun = home.begin(photo(), ONE, row(1, y=6))
         with ThreadPoolExecutor() as callers:
-            run = home.begin(photo(), ONE, row(1, y=6)).run
-            waits = [
-                callers.submit(home.picture, photo(), ONE, Tile(18, 0, 5)),
-                callers.submit(home.ask, run, row(1, y=6)),
-            ]
-            until(lambda: len(service.asked) == 4)
+            waits = callers.submit(load, home, begun)
+            until(lambda: len(service.asked) == 3)
             assert is_free(), "a caller that waits holds the lock"
             service.may_answer.set()
-            assert waits[0].result(30) == Shown(DIGEST, held=HELD)
-            assert waits[1].result(30) == Came(dict.fromkeys(row(1, y=6), HELD))
+            assert waits.result(30) == Came(dict.fromkeys(row(1, y=6), HELD))
 
 
 class TestForgetting:
     def test_it_answers_all_who_wait_and_remembers_nothing(self, home, service, monkeypatch):
         monkeypatch.setattr(tile_home, "ASK_S", 60)
-        monkeypatch.setattr(tile_home, "PICTURE_S", 60)
-        gone, waits = Tile(18, 0, 0), Tile(18, 1, 0)
+        gone, waits = row(2)
         few = photo(per_day=2)
         service.answers[gone] = Answer(NONE)
-        assert home.picture(few, ONE, gone).none
+        assert load(home, home.begin(few, ONE, [gone])) == Came(none=(gone,))
         service.may_answer.clear()
-        begun = home.begin(few, ONE, [waits, Tile(18, 2, 0)])
+        begun = [home.begin(few, asker, [waits]).run for asker in (ONE, TWO)]
         with ThreadPoolExecutor() as callers:
-            run = callers.submit(home.ask, begun.run, [waits])
-            shown = callers.submit(home.picture, few, TWO, Tile(18, 0, 5))
-            until(lambda: len(service.asked) == 3)
+            asks = [callers.submit(home.ask, run, [waits]) for run in begun]
+            until(lambda: askers_of(home, waits) == 2 and len(service.asked) == 2)
             home.forget()
-            assert run.result(30).over == Why(ENDED)
-            assert shown.result(30).why == Why(LATE)
-        assert home.ask(begun.run, []).over == Why(LEFT)
+            assert [each.result(30) for each in asks] == [Came(over=Why(ENDED))] * 2
+        assert home.ask(begun[0], []) == Came(over=Why(LEFT))
         again = home.begin(few, ONE, [waits, gone])
         assert again.new == (waits, gone) and again.refused is None, "the 404 or the day was remembered"
 
     def test_it_forgets_a_pause(self, home, service):
         service.answers[Tile(18, 0, 0)] = Answer(REFUSED, status=429, words="429 Too Many Requests", wait_s=600)
-        assert home.picture(photo(), ONE, Tile(18, 0, 0)).why.code == "asked"
-        assert home.picture(photo(), ONE, Tile(18, 1, 0)).why.code == "asked"
+        assert load(home, home.begin(photo(), ONE, row(1))).over.code == ASKED
+        assert home.begin(photo(), ONE, row(1, y=1)).refused.code == ASKED
         home.forget()
-        assert home.picture(photo(), ONE, Tile(18, 1, 0)).held == HELD
+        assert load(home, home.begin(photo(), ONE, row(1, y=1))) == Came({Tile(18, 0, 1): HELD})
 
     def test_what_a_request_still_out_brings_is_not_kept(self, home, service):
         service.may_answer.clear()

@@ -42,7 +42,7 @@ class TokenBucket:
         self.tokens = max(0.0, self.tokens - count)
         return True
 
-    def give_back(self, now: float, count: int = 1) -> None:
+    def give_back(self, now: float, count: int) -> None:
         """Put back *count* tokens spent on what was not done after all, never
         more than the bucket holds."""
         self.tokens = min(self.capacity, self.refill(now) + count)

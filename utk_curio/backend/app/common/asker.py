@@ -2,9 +2,9 @@
 shares: the person whose turn and whose day it takes, and whether they are a
 visitor.
 
-A run on the server, a dashboard's step and a page's picture may each be made
-for someone the store's key does not name, so whoever starts the work says who
-it is for, once, and the answer goes with it from process to process.
+A run on the server and a dashboard's step may each be made for someone the
+store's key does not name, so whoever starts the work says who it is for, once,
+and the answer goes with it from process to process.
 """
 
 from __future__ import annotations

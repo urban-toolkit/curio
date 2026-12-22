@@ -23,9 +23,9 @@ from utk_curio.backend.app.collaboration.owner_calls import TOKEN_HEADER, OwnerC
 from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.discovery.application import source_tiles, tile_home
 from utk_curio.backend.app.discovery.application.source_tiles import PhotoId
-from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came, Shown
+from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
 from utk_curio.backend.app.discovery.application.tile_rules import (
-    DAY, FAILED, LEFT, NONE, REFUSED, Answer, Service, Why,
+    ASKED, DAY, ENDED, LEFT, NONE, REFUSED, Answer, Service, Why,
 )
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 from utk_curio.backend.app.discovery.infrastructure import tile_store
@@ -147,18 +147,8 @@ class TestFromAnywhere:
         assert again == Begun(begun.digest, run=again.run, here=here, none=(tiles[3],), new=(tiles[5],))
         assert source_tiles.begin(PHOTO, ONE, tiles[:5]).run is None
         assert len(service.asked) == 20
-        assert source_tiles.ask(begun.run) == Came(over=Why("ended"))
+        assert source_tiles.ask(begun.run) == Came(over=Why(ENDED))
         assert source_tiles.ask("another") == Came(over=Why(LEFT))
-
-    def test_a_page_gets_a_picture_none_or_why_not(self, anywhere, example, service):
-        here, gone, failed = row(3)
-        service.answers = {gone: Answer(NONE), failed: Answer(REFUSED, words="No such layer")}
-        shown = source_tiles.picture(PHOTO, VISITOR, here)
-        assert shown == Shown(shown.digest, held=HELD)
-        assert tile_store.read(shown.digest, here) == (PICTURE.data, PICTURE.ext)
-        assert source_tiles.picture(PHOTO, VISITOR, gone) == Shown(shown.digest, none=True)
-        assert source_tiles.picture(PHOTO, VISITOR, failed) == Shown(
-            shown.digest, why=Why(FAILED, words="No such layer"))
 
     def test_the_day_is_refused_with_its_numbers(self, anywhere, example, service):
         example(limits={"tilesPerDay": 10})
@@ -171,10 +161,9 @@ class TestFromAnywhere:
     def test_a_pause_is_told_in_minutes_with_the_services_words(self, anywhere, example, service):
         words = "503 Service Unavailable"
         service.answers = {row(1)[0]: Answer(REFUSED, status=503, words=words, wait_s=600)}
-        why = Why("asked", words=words, minutes=10)
-        assert source_tiles.picture(PHOTO, ONE, row(1)[0]).why == why
-        assert source_tiles.picture(PHOTO, ONE, row(1, y=1)[0]).why == why
-        assert source_tiles.begin(PHOTO, ONE, row(3)).refused == why
+        why = Why(ASKED, words=words, minutes=10)
+        assert load(source_tiles, source_tiles.begin(PHOTO, ONE, row(1))) == Came(over=why)
+        assert source_tiles.begin(PHOTO, VISITOR, row(3)).refused == why
         assert len(service.asked) == 1
 
     @pytest.mark.parametrize("photo, tile, words", [
@@ -186,13 +175,9 @@ class TestFromAnywhere:
         (PHOTO, tile_at(-87.63, 41.88, 9), "City photo 2025 has no tile 9/"),
     ])
     def test_a_photo_or_a_tile_there_is_none_of_is_a_404(self, anywhere, example, service, photo, tile, words):
-        tile = tile or row(1)[0]
-        for call in (
-            lambda: source_tiles.picture(photo, ONE, tile), lambda: source_tiles.begin(photo, ONE, [*row(2), tile]),
-        ):
-            with pytest.raises(DiscoveryError) as refused:
-                call()
-            assert refused.value.status == 404 and words in str(refused.value)
+        with pytest.raises(DiscoveryError) as refused:
+            source_tiles.begin(photo, ONE, [*row(2), tile or row(1)[0]])
+        assert refused.value.status == 404 and words in str(refused.value)
         assert service.asked == []
 
     @pytest.mark.parametrize("source, resource", [
@@ -200,7 +185,7 @@ class TestFromAnywhere:
     ])
     def test_a_source_of_another_form_has_no_photo(self, anywhere, shipped_root, service, source, resource):
         with pytest.raises(DiscoveryError, match=f"has no photo '{resource}' that comes as map tiles") as refused:
-            source_tiles.picture(PhotoId(source, resource), ONE, row(1)[0])
+            source_tiles.begin(PhotoId(source, resource), ONE, row(1))
         assert refused.value.status == 404
 
     def test_more_tiles_than_one_run_may_ask_for_are_refused(self, anywhere, example, service):
@@ -246,33 +231,33 @@ class TestFromAnotherProcess:
 
         def in_home():
             home_elsewhere.here.is_home = True
-            return source_tiles.picture(PHOTO, ONE, tile)
+            return load(source_tiles, source_tiles.begin(PHOTO, ONE, [tile]))
+
+        def from_here():
+            return load(source_tiles, source_tiles.begin(PHOTO, VISITOR, [tile]))
 
         with ThreadPoolExecutor() as callers:
-            shown = [callers.submit(in_home), callers.submit(source_tiles.picture, PHOTO, VISITOR, tile)]
+            loads = [callers.submit(in_home), callers.submit(from_here)]
             deadline = time.monotonic() + 30
-            while not (service.asked and home_elsewhere.calls):
+            while not (service.asked and "/internal/source-tiles/ask" in home_elsewhere.calls):
                 assert time.monotonic() < deadline, "a call did not reach home"
                 time.sleep(0.002)
             service.may_answer.set()
-            assert [each.result(30).held for each in shown] == [HELD, HELD]
+            assert [each.result(30) for each in loads] == [Came({tile: HELD})] * 2
         assert service.asked == [tile]
 
     def test_only_home_is_asked_each_call_at_its_own_address(self, home_elsewhere, example, service):
         load(source_tiles, source_tiles.begin(PHOTO, ONE, row(1)))
-        source_tiles.picture(PHOTO, ONE, row(2)[1])
-        assert home_elsewhere.calls == [
-            f"/internal/source-tiles/{call}" for call in ("begin", "ask", "end", "picture")
-        ]
+        assert home_elsewhere.calls == [f"/internal/source-tiles/{call}" for call in ("begin", "ask", "end")]
 
-    def test_a_tile_that_is_here_takes_no_call_and_is_used(self, home_elsewhere, example, service):
-        digest = source_tiles.begin(PHOTO, ONE, row(1)).digest
-        tile_store.keep(digest, row(1)[0], PICTURE.data, PICTURE.ext)
+    def test_a_tile_that_is_here_is_read_with_no_call_and_is_used(self, home_elsewhere, example, service):
+        begun = source_tiles.begin(PHOTO, ONE, row(1))
+        load(source_tiles, begun)
         (path,) = tile_store.root().rglob("*.jpg")
         os.utime(path, (0, 0))
         home_elsewhere.calls.clear()
-        assert source_tiles.picture(PHOTO, ONE, row(1)[0]) == Shown(digest, held=HELD)
-        assert home_elsewhere.calls == [] and service.asked == []
+        assert tile_store.read(begun.digest, row(1)[0]) == (PICTURE.data, PICTURE.ext)
+        assert home_elsewhere.calls == [] and service.asked == row(1)
         assert path.stat().st_mtime > time.time() - 60
 
     def test_a_home_that_is_not_there_is_one_clear_error(self, home_elsewhere, example, monkeypatch):
@@ -284,12 +269,12 @@ class TestFromAnotherProcess:
     def test_a_home_that_does_not_answer_is_waited_for_no_longer_than_it_may_take(
         self, home_elsewhere, example, service, monkeypatch,
     ):
-        assert (tile_home.ASK_S, tile_home.PICTURE_S) == (5, 13)
-        assert 5 < source_tiles.ANSWERED_WITHIN_S["ask"] < 15 and 13 < source_tiles.ANSWERED_WITHIN_S["picture"] < 15
+        assert tile_home.ASK_S == 5 and 5 < source_tiles.ANSWERED_WITHIN_S["ask"] < 15
         service.may_answer.clear()
-        monkeypatch.setitem(source_tiles.ANSWERED_WITHIN_S, "picture", 0.2)
+        run = source_tiles.begin(PHOTO, ONE, row(1)).run
+        monkeypatch.setitem(source_tiles.ANSWERED_WITHIN_S, "ask", 0.2)
         with pytest.raises(OwnerCallFailed, match="timed out") as failed:
-            source_tiles.picture(PHOTO, ONE, row(1)[0])
+            source_tiles.ask(run, row(1))
         assert failed.value.status == 503
 
 
@@ -329,8 +314,8 @@ class TestTheRoute:
         ("ask", None, 400),
         ("ask", {"run": "another"}, 400),
         ("ask", {"run": "another", "tiles": ["18/67281"]}, 400),
-        ("picture", {"source": PHOTO.source, "resource": "photo", "tile": "18/67281/97443"}, 400),
-        ("picture", {"source": PHOTO.source, "resource": "photo", "tile": "18/67281/97443", "asker": {}}, 400),
+        ("begin", {"source": PHOTO.source, "resource": "photo", "tiles": ["18/67281/97443"]}, 400),
+        ("begin", {"source": PHOTO.source, "resource": "photo", "tiles": ["18/67281/97443"], "asker": {}}, 400),
         ("begin", {"source": PHOTO.source, "asker": ONE.to_json(), "tiles": []}, 400),
     ])
     def test_a_call_it_cannot_read_is_refused(self, app, example, call, asked, status):
@@ -354,7 +339,6 @@ class TestARecordedPhoto:
             sent = bytearray()
             FixtureDiscoveryTransport(fixture_corpus).download(photo.address(tile), sent.extend, max_bytes=262_144)
             assert tile_store.read(begun.digest, tile) == (bytes(sent), held.ext) and held.size == len(sent)
-        assert source_tiles.picture(COOK_COUNTY, VISITOR, self.TILES[0]).held == came.here[self.TILES[0]]
 
 
 class TestTheSweepsTimer:

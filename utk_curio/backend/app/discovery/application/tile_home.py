@@ -25,7 +25,7 @@ from typing import Callable, Sequence
 from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.common.egress_policy import EgressRefused
 from utk_curio.backend.app.discovery.application.places import USER_AGENT
-from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came, Shown
+from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
 from utk_curio.backend.app.discovery.application.tile_rules import (
     KEPT, LEFT, NONE, NOT_KEPT, REFUSED, UNANSWERED, Answer, Rules, Service, Want, Why, asked_to_wait,
 )
@@ -44,9 +44,6 @@ REQUEST_S = 15
 
 #: How long a run's call waits for a tile to come.
 ASK_S = 5
-
-#: How long a page's call waits for a picture.
-PICTURE_S = 13
 
 #: How long :meth:`Home.forget` waits for a tile that is being written.
 WRITTEN_S = 10
@@ -183,9 +180,9 @@ class Home:
             news.wait_for(lambda: run.came or run.over or not run.waiting, ASK_S)
             came = rules.heard_from(run, time.monotonic())
             return Came(
-                here={tile: held for tile, held in came if isinstance(held, tile_store.Held)},
-                none=tuple(tile for tile, answer in came if answer == NONE),
-                missing={tile: why.words for tile, why in came if isinstance(why, Why)},
+                here={tile: answer.held for tile, answer in came if answer.how == KEPT},
+                none=tuple(tile for tile, answer in came if answer.how == NONE),
+                missing={tile: answer.words for tile, answer in came if answer.is_missing},
                 over=run.over,
             )
 
@@ -196,31 +193,15 @@ class Home:
             if run is not None:
                 self._rules.end(run, time.monotonic())
 
-    def picture(self, photo: Photo, asker: Asker, tile: Tile) -> Shown:
-        """The picture of one tile, for a page, waited for up to
-        :data:`PICTURE_S`."""
-        with self._lock:
-            rules = self._rules
-            news = threading.Condition(self._lock)
-            ask = rules.show(photo, asker, tile, time.monotonic(), news.notify_all)
-            if ask.answer is None:
-                self._look_again()
-                news.wait_for(lambda: ask.answer is not None, PICTURE_S)
-                rules.leave(ask, time.monotonic())
-        if isinstance(ask.answer, tile_store.Held):
-            return Shown(photo.digest, held=ask.answer)
-        return Shown(photo.digest, none=True) if ask.answer == NONE else Shown(photo.digest, why=ask.answer)
-
     def names(self, digest: str, file_id: str) -> bool:
         """Whether an open run is about a tile (``tile_store.sweep``)."""
         with self._lock:
             return self._rules.names(digest, tile_of_file(file_id))
 
     def forget(self) -> None:
-        """End every run, answer every page that waits for a picture, and
-        remember nothing: no day, no pause, no 404. What a request that is still
-        out brings is not kept, and none is being written once this returns. For
-        a test rig's reset, and for tests."""
+        """End every run and remember nothing: no day, no pause, no 404. What a
+        request that is still out brings is not kept, and none is being written
+        once this returns. For a test rig's reset, and for tests."""
         with self._lock:
             self._rules.close(time.monotonic())
             self._rules = Rules()
@@ -322,4 +303,4 @@ class Home:
                 self._written.notify_all()
 
 
-__all__ = ["ASK_S", "Fetched", "Home", "PICTURE_S", "Photo", "REQUEST_S", "fetch"]
+__all__ = ["ASK_S", "Fetched", "Home", "Photo", "REQUEST_S", "fetch"]

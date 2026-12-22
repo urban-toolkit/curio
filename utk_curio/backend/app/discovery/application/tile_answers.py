@@ -74,27 +74,6 @@ class Came:
         )
 
 
-@dataclass(frozen=True)
-class Shown:
-    """The picture of one tile, for a page, one of three: the tile is here
-    (*held*, its bytes read with ``tile_store.read(digest, tile)``), the service
-    has no picture there (*none*), or it is not to be had now, and *why*."""
-
-    digest: str
-    held: Held | None = None
-    none: bool = False
-    why: Why | None = None
-
-    def to_json(self) -> dict:
-        held = None if self.held is None else [self.held.ext, self.held.size]
-        return {"digest": self.digest, "held": held, "none": self.none, "why": _why_to_json(self.why)}
-
-    @classmethod
-    def from_json(cls, doc: Mapping) -> "Shown":
-        held = None if doc["held"] is None else Held(*doc["held"])
-        return cls(digest=doc["digest"], held=held, none=doc["none"], why=_why_from_json(doc["why"]))
-
-
 def _ids(tiles: Iterable[Tile]) -> list[str]:
     return [tile.tile_id for tile in tiles]
 
@@ -120,4 +99,4 @@ def _why_from_json(doc: Mapping | None) -> Why | None:
     return None if doc is None else Why(**doc)
 
 
-__all__ = ["Begun", "Came", "Shown"]
+__all__ = ["Begun", "Came"]
