@@ -523,6 +523,18 @@ def output_check(values, options, folder):
     return None, [(CHECK_FILE, "application/json")]
 
 
+def map_network(values, options, folder):
+    """The one ask *options* holds of the layers a map draws from the node's
+    input *values* holds, as ``networks.answered`` answers it: written as
+    JSON, ``network.json``."""
+    from utk_curio.sandbox.reads import NETWORK_FILE, networks, written_now
+
+    text = json.dumps(networks.answered(values[0], options, folder), ensure_ascii=False, allow_nan=False)
+    with written_now(), open(os.path.join(folder, NETWORK_FILE), "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return None, [(NETWORK_FILE, "application/json")]
+
+
 def _value_as_json(value):
     """A value of a Parquet file's first rows that JSON does not hold, as
     their JSON writes it: pandas' own missing value as null, else its text,
@@ -678,6 +690,7 @@ KINDS = {
     "parquet.first_rows": parquet_first_rows,
     "output.match": output_match,
     "output.check": output_check,
+    "map.network": map_network,
     "geo.geojson": geo_geojson,
     "import.gpkg": import_gpkg,
     "import.osm_pbf": import_osm_pbf,

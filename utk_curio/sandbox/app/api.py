@@ -1442,6 +1442,67 @@ def output_match():
     return _streamed(result, answer, mimetype=app.json.mimetype)
 
 
+@app.route('/network', methods=['POST'])
+@require_sandbox_token
+@holds_duckdb
+def map_network():
+    """What the lines a map draws from a node's stored input answer, as JSON
+    (``reads/networks.py``): where they do not join, for ``network.check``, or
+    the key values of those a selection names, for ``view.select``. The body
+    names the input as ``/exec``'s does (``file_path``, ``dataType``,
+    ``input_slots`` and ``saved_paths``), and its ``network`` holds the Map
+    Editor's settings, the layers of the map's document and the one ask.
+
+    The read ``map.network`` answers it (``sandbox/reads``), as
+    ``output.match`` answers ``/output-match``, and runs no node code. A
+    refusal is answered with its status, code and words.
+    """
+    import traceback as _tb
+
+    from utk_curio.sandbox import reads
+
+    body = request.get_json(silent=True)
+    asked = body.get('network') if isinstance(body, dict) else None
+    if not isinstance(asked, dict) or not body.get('file_path'):
+        abort(400, "file_path and network are required")
+    data_type = str(body.get('dataType') or '')
+    file_path = _node_input(body['file_path'], data_type)
+    named = str(file_path)
+    try:
+        result = _read(
+            "map.network",
+            [reads.node_input(
+                file_path, data_type, session_id=_read_session(), saved_paths=shape_saved_paths(body.get('saved_paths')),
+            )],
+            {**asked, "slots": parse_slots(body.get('input_slots')), "dataType": data_type},
+            _read_isolation(),
+        )
+    except reads.ReadRefused as refused:
+        return jsonify({
+            'error': refused.code,
+            'message': str(refused),
+            'meta': refused.meta,
+            'fileName': named,
+        }), refused.status
+    except KeyError:
+        return jsonify({
+            'error': 'not-found',
+            'message': f'no stored output {named}',
+            'fileName': named,
+        }), 404
+    except reads.ReadStopped as stopped:
+        return _read_stopped(stopped, '/network', named)
+    except Exception as e:
+        print(f"[sandbox /network] failed  fileName={named}\n"
+              f"{_tb.format_exc()}", file=sys.__stderr__, flush=True)
+        return jsonify({
+            'error': type(e).__name__,
+            'message': str(e),
+            'fileName': named,
+        }), 500
+    return _streamed(result, reads.NETWORK_FILE, mimetype=app.json.mimetype)
+
+
 @app.route('/output-file', methods=['GET'])
 @require_sandbox_token
 @holds_duckdb
