@@ -119,7 +119,6 @@ class mockTablesDb {
 
 import {
   compileDataSpecToAutkDbJs,
-  coordinateFormatOf,
   inputTablesFrom,
   sectionInputTables,
   sectionTableProblem,
@@ -128,6 +127,7 @@ import { loadSpecLayers, toPoolOutput } from "../../../adapters/node/autkLayerMa
 import { autkSourcesFrom, readAutkInput, tableKeyOf } from "../../../utils/autkInput";
 import { detectCoordinateFormat } from "../../../utils/geoCrs";
 import CASES from "../../../adapters/node/autkSectionInputs.cases.json";
+import SYSTEMS from "../../../utils/geoCrs.cases.json";
 
 /** The grammar data entry's own `enterWorkspace` and `tableKey`, which the sandbox's code imports. */
 const { enterWorkspace, tableKey } = jest.requireActual("@urban-toolkit/autk-grammar/data");
@@ -427,7 +427,33 @@ describe("the sandbox's loader gives an input table the coordinate format the no
     ["no rows", { type: "FeatureCollection", features: [] }],
   ];
 
-  test.each(COLLECTIONS)("%s", (_name, collection) => {
-    expect(coordinateFormatOf(collection)).toBe(detectCoordinateFormat(collection));
+  /** What the sandbox's code loads *collection* with, when the node's input brings it as the layer `roads`: the
+   * coordinate format of its source, and why the load fails. */
+  const loaded = async (collection: any) => {
+    mockCreateDataAdapter.mockClear();
+    const problem = await sandboxLoad([heatmapOf("roads")], { input_0: { ...collection, name: "roads" } })
+      .then(() => null, (error: Error) => error.message);
+    const given = mockCreateDataAdapter.mock.results[0]?.value.resolveSource.mock.calls ?? [];
+    return { format: given.map((call: any[]) => call[1]).find((source: any) => source.type === "geojson")?.coordinateFormat ?? null, problem };
+  };
+
+  test.each(COLLECTIONS)("%s", async (_name, collection) => {
+    expect((await loaded(collection)).format).toBe(detectCoordinateFormat(collection));
+  });
+
+  test("the shared cases, with a system no map can place refused as the page refuses it, before anything loads", async () => {
+    const read: any[] = [];
+    for (const { says, properties, shapes } of SYSTEMS.collections as any[]) {
+      mockCalls.length = 0;
+      const outcome = await loaded({
+        type: "FeatureCollection",
+        ...(properties ? { crs: { type: "name", properties } } : {}),
+        features: shapes.map((geometry: any) => ({ type: "Feature", geometry, properties: {} })),
+      });
+      read.push({ says, ...outcome, asked: mockCalls.length > 0 });
+    }
+    expect(read).toEqual(SYSTEMS.collections.map(({ says, format, problem }) => (
+      { says, format: problem === null ? format : null, problem, asked: problem === null }
+    )));
   });
 });

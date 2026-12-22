@@ -362,40 +362,40 @@ def short_crs_name(name):
     carries in a header; None for no text."""
     return (name.strip()[:120] or None) if isinstance(name, str) else None
 
-def crs_name(frame):
-    """What names the coordinate system of the geo table *frame* wherever it
-    is stored: its EPSG code (``EPSG:26916``), whatever text it was given as,
-    else its code of another authority (``ESRI:102003``), else, for a
-    projected system no authority names, what it calls itself. None for a
-    table in no system, and for one in degrees with no code: the page reads
+def crs_name(crs):
+    """What names *crs*, a frame's own coordinate system, wherever a table in
+    it is stored: its EPSG code (``EPSG:26916``), whatever text it was given
+    as, else its code of another authority (``ESRI:102003``), else, for a
+    projected system no authority names, what it calls itself. None for no
+    system, and for one in degrees with no code: the page reads a table in
     either by its numbers."""
-    from utk_curio.sandbox.util.input_layers import authority_code
+    from utk_curio.sandbox.util.input_layers import system_code
 
-    crs = frame.crs
     if crs is None:
         return None
     epsg = crs.to_epsg()
     found = ("EPSG", epsg) if epsg else crs.to_authority()
     code = "%s:%s" % found if found else None
-    if authority_code(code):
+    if system_code(code):
         return code
     if not crs.is_projected:
         return None
     name = short_crs_name(crs.name)
-    return NO_CRS_NAME if name is None or authority_code(name) else name
+    return NO_CRS_NAME if name is None or system_code(name) else name
 
-def geojson_crs(frame):
-    """The GeoJSON ``crs`` of the geo table *frame* (:func:`crs_name`): a code
+def geojson_crs(crs):
+    """*crs* as the GeoJSON ``crs`` of a table in it (:func:`crs_name`): a code
     as its OGC urn, and a system no authority names by what it calls itself,
     marked ``projected``, for which the page draws no map
     (``utils/geoCrs.ts``). None when it has no name."""
-    from utk_curio.sandbox.util.input_layers import authority_code
+    from utk_curio.sandbox.util.input_layers import system_code
 
-    name = crs_name(frame)
-    code = authority_code(name)
-    if code:
-        return {"type": "name", "properties": {"name": "urn:ogc:def:crs:%s::%s" % code}}
-    return {"type": "name", "properties": {"name": name, "projected": True}} if name else None
+    name = crs_name(crs)
+    if name is None:
+        return None
+    if system_code(name) is None:
+        return {"type": "name", "properties": {"name": name, "projected": True}}
+    return {"type": "name", "properties": {"name": "urn:ogc:def:crs:" + name.replace(":", "::")}}
 
 #: The key of a frame's ``metadata`` that holds the label of the bundle part it
 #: was read from (``catalog_helpers._read_bundle``), which a zip of the frames

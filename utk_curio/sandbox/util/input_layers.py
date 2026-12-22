@@ -134,6 +134,23 @@ def authority_code(name):
     return None
 
 
+#: Longitude and latitude by OGC's names, which Autark places as EPSG:4326.
+_OGC_DEGREES = re.compile(r"(?:(?:OGC|CRS):(?:CRS)?|CRS)84", re.IGNORECASE | re.ASCII)
+
+
+def system_code(name):
+    """The ``AUTHORITY:CODE`` Autark places a layer by whose coordinate system
+    is named *name* (:func:`authority_code`): the first of a compound code's
+    two, and EPSG:4326 for longitude and latitude by OGC's names. None for any
+    other text. ``systemCode`` in ``utils/geoCrs.ts`` is its twin; both read
+    ``utils/geoCrs.cases.json``."""
+    found = authority_code(name)
+    code = f"{found[0].upper()}:{found[1].split('+')[0]}" if found else name
+    if isinstance(code, str) and _OGC_DEGREES.fullmatch(code.strip()):
+        return "EPSG:4326"
+    return code if found else None
+
+
 def _crs_named_by(fc):
     """The authority code a FeatureCollection names its CRS by
     (``crs.properties.name``, as Autark writes ``urn:ogc:def:crs:EPSG::3395``;

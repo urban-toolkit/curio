@@ -615,7 +615,7 @@ def _shape(geometry, frame, crs):
 
 def _crs_layer(crs):
     """A layer with no features in *crs*: a shape of it is read in that CRS, or
-    by its own coordinates when *crs* names no EPSG code (``area_check``)."""
+    by its own coordinates when no authority names *crs* (``area_check``)."""
     named = _geojson_crs(crs)
     return {"type": "FeatureCollection", "features": [], **({"crs": named} if named is not None else {})}
 
@@ -1031,7 +1031,7 @@ def _summary(layer: _Layer, key, counts) -> str:
 
 def _geojson_crs(crs):
     """*crs* (``EPSG:4326``, 4326, a pyproj CRS or a GeoJSON ``crs``) as the
-    GeoJSON ``crs`` a layer names, or None when it names none."""
+    GeoJSON ``crs`` a layer names, or None when no authority names it."""
     if crs is None or crs == "":
         return None
     if isinstance(crs, dict):
@@ -1039,12 +1039,10 @@ def _geojson_crs(crs):
     from utk_curio.sandbox.reads import geo_open
 
     try:
-        code = geo_open.epsg_code(crs)
+        named = geo_open.geojson_crs(crs)
     except Exception:
         return None
-    if code is None:
-        return None
-    return {"type": "name", "properties": {"name": f"urn:ogc:def:crs:EPSG::{code}"}}
+    return named if named and not named["properties"].get("projected") else None
 
 
 def _drawn_crs(layers, crs):

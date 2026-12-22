@@ -726,7 +726,7 @@ def serialize_output(value, scratch_dir, *, slot="out", spill_folder=None, numbe
             value, geometry_col=codec.active_geometry_name(value)
         )
         codec._write_geo_parquet(prepared, os.path.join(scratch_dir, name), numbers=numbers)
-        meta = {"encoded_object_columns": encoded, "crs": codec.crs_name(value)}
+        meta = {"encoded_object_columns": encoded, "crs": codec.crs_name(value.crs)}
         # The frame's own metadata, never a column of that name, its numpy
         # numbers JSON's (codec.kept_geo_table_metadata).
         frame_metadata = codec.kept_geo_table_metadata(value)

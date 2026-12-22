@@ -578,7 +578,7 @@ def parseOutput(output, stored_levels=None):
         # (deprecated since 0.9, following RFC 7946). Re-inject it so that
         # JavaScript consumers (e.g. the autk-grammar behavior) can determine
         # the coordinate reference system without guessing from coordinate values.
-        crs = geojson_crs(output)
+        crs = geojson_crs(output.crs)
         if crs is not None:
             geojson_dict['crs'] = crs
         # Which column holds the geometry, under its own pandas name. Without
@@ -1064,7 +1064,7 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             meta_json = _serialize_parquet_meta(
                 frame_metadata=kept_geo_table_metadata(value),
                 encoded_object_columns=encoded_object_columns,
-                crs=crs_name(value),
+                crs=crs_name(value.crs),
             )
             keep.row(art_id, 'geodataframe', node_id=node_id, value_str=rel_path, value_json=meta_json)
 
@@ -2269,7 +2269,7 @@ def save_dataset_parquet(output, kind):
             meta_json = _serialize_parquet_meta(
                 frame_metadata=kept_geo_table_metadata(output),
                 encoded_object_columns=encoded_object_columns,
-                crs=crs_name(output),
+                crs=crs_name(output.crs),
             )
         else:
             prepared, encoded_object_columns = _prepare_frame_for_parquet(output)

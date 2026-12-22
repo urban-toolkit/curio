@@ -74,7 +74,7 @@ def to_js_value(obj, names=None, folder=None):
         fc = json.loads(temporal_columns_for_json(periods_and_intervals_as_text(obj)).to_json())
         # As the JSON route names it: to_json writes no system that only
         # another authority than EPSG names, nor one with no code.
-        crs = geojson_crs(obj)
+        crs = geojson_crs(obj.crs)
         if crs is not None:
             fc['crs'] = crs
         # A frame's layer name rides as the FeatureCollection's own `name`, so
