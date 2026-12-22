@@ -206,6 +206,9 @@ ALLOWED = {
     ("sandbox/app/worker.py", "_stage_package_modules"): (
         1, "has a folder for a run's package modules made by the module, and names it for the run",
     ),
+    ("sandbox/app/worker.py", "_stage_tiles"): (
+        1, "has a folder for a run's map tiles made by the module, and names it for the run",
+    ),
     ("sandbox/isolation/account_folders.py", "hand_over_at_start"): (
         1, "names exec-scratch, beside the shared data folder, through the module, for the start's hand-over of "
            "each account's folders, which the module opens",

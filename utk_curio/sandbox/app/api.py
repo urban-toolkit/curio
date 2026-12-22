@@ -12,6 +12,7 @@ import os
 from utk_curio.sandbox.app.worker import _worker_init, execute_code, execute_js_code, chdir_locked
 from utk_curio.sandbox.util import package_modules as package_modules_util
 from utk_curio.sandbox.util.catalog_helpers import dataset_refs
+from utk_curio.sandbox.util.collections import tile_refs
 from utk_curio.sandbox.util.input_names import parse_slots
 from utk_curio.sandbox.util.secrets import shape_secrets
 from utk_curio.sandbox.util.db import connection_in_use
@@ -1584,6 +1585,14 @@ def exec():
         if isinstance(value, dict)
     }
     media_dir = request.json.get('media_dir') or None
+    # {datasetId: {"store", "calls"}}: the map tiles of the code's
+    # curio_load_tiles calls, which the backend read there and downloaded. Files
+    # are linked by what this names, so another shape is refused, not re-shaped.
+    tiles = request.json.get('tiles')
+    try:
+        tiles = tile_refs(tiles)
+    except ValueError as wrong:
+        abort(400, str(wrong))
     # {modelId: folder} for the code's curio_load_model("<id>") calls, resolved by
     # the backend from the account's Model Catalog, like dataset_paths.
     models = request.json.get('models') or {}
@@ -1646,6 +1655,7 @@ def exec():
                 **({"library_keys": library_keys} if library_keys else {}),
                 **({"model_weights": model_weights} if model_weights else {}),
                 **({"visitor": True} if visitor else {}),
+                **({"tiles": tiles} if tiles else {}),
             )
         return execute_code(
             code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
@@ -1654,6 +1664,7 @@ def exec():
             models=models, dataset_formats=dataset_formats, package_modules=package_modules,
             input_slots=input_slots, saved_paths=saved_paths, imports_session=imports_session,
             **({"model_weights": model_weights} if model_weights else {}),
+            **({"tiles": tiles} if tiles else {}),
         )
 
     return _reply_when_run('/exec', node_type, run, key=stop_key)

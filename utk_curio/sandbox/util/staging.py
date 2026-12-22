@@ -25,14 +25,19 @@ reach it: ``stage_input`` refuses an artifact belonging to another session, the
 same rule ``load_from_duckdb`` enforces.
 """
 
+import contextlib
+import errno
 import json
 import os
 import re
 import shutil
 from pathlib import Path
 
+from utk_curio.common import tile_files, tile_grid
+from utk_curio.sandbox.isolation import exec_folders
 from utk_curio.sandbox.util.db import get_read_connection
 from utk_curio.sandbox.util import codec, output_files, parsers
+from utk_curio.sandbox.util.collections import tile_refs
 from utk_curio.sandbox.util.parsers import (
     session_may_read,
     _held_json,
@@ -980,6 +985,83 @@ def stage_package_modules(package_modules, run_dir):
     return {"root": PACKAGE_MODULES_DIR, "names": staged} if staged else None
 
 
+#: Where a run's map tiles are linked, inside the run's own folder.
+TILES_DIR = "tiles"
+
+#: What a run says when a tile it reads is no longer where the backend found it.
+TILE_GONE = "A map tile this node reads is no longer on Curio's server. Run this node again to download it again."
+
+
+class TilesNotStaged(StagingError):
+    """A run's map tiles could not be linked for it. Its words are the node's
+    output, and name no path."""
+
+
+def tiles_not_staged(error):
+    """The :class:`TilesNotStaged` of an ``OSError`` that is no missing tile,
+    with the system's own words, such as ``No space left on device``."""
+    said = os.strerror(error.errno) if error.errno else type(error).__name__
+    return TilesNotStaged(f"Curio could not give this node the map tiles it reads ({said}). Run this node again.")
+
+
+def stage_source_tiles(tiles, run_dir):
+    """Link the map tiles a run reads into ``<run_dir>/tiles/``, each photo's in
+    a folder of its own.
+
+    *tiles* is what the run's request holds (``collections.tile_refs``, asked
+    again before anything is linked). It names a photo by a digest and a tile by
+    its id, never by a path: a run's links come from where the backend keeps
+    those tiles (``common/tile_files.py``) and from nowhere else. Each is the
+    store's own file, or a copy where the two folders cannot share one. The
+    folders made here are this process's own, which the run's account reads and
+    does not write.
+
+    Returns, by each photo's dataset, its ``folder`` relative to *run_dir*, None
+    when none of its tiles has a picture, and its ``calls`` as they came. Raises
+    :class:`TilesNotStaged` when a tile is not there (:data:`TILE_GONE`) or
+    cannot be linked.
+    """
+    staged = {}
+    for index, (dataset_id, photo) in enumerate(tile_refs(tiles).items()):
+        files = {}
+        for listed in photo["calls"].values():
+            for tile_id, ext in listed:
+                if ext is not None:
+                    tile = tile_grid.tile_of_id(tile_id)
+                    files.setdefault(tile_files.shard(tile), set()).add(tile_files.file_name(tile, ext))
+        folder = f"{TILES_DIR}/{index}" if files else None
+        if folder:
+            try:
+                _link_tiles(photo["store"], files, run_dir, folder)
+            except (FileNotFoundError, exec_folders.LinkRefused, exec_folders.NotARegularFile):
+                # Not there, or no file and no folder of the store's own.
+                raise TilesNotStaged(TILE_GONE) from None
+            except OSError as error:
+                raise tiles_not_staged(error) from None
+        staged[dataset_id] = {"folder": folder, "calls": photo["calls"]}
+    return staged
+
+
+def _link_tiles(store, files, run_dir, into):
+    """Link *files*, the names of a photo's tiles by the folder each is in
+    (``tile_files.shard``), from the store's folder *store* into *into*, below
+    *run_dir*. A file with nothing in it is no tile, as in the backend's own
+    look at its store."""
+    with contextlib.ExitStack() as opened:
+        run = opened.enter_context(exec_folders.open_base(run_dir))
+        # A copy has the store's mode too, whatever the creation mask.
+        run.modes = (0o755, exec_folders.FIXED_MODE)
+        target = opened.enter_context(run.reach(into.split("/"), create=True))
+        kept = opened.enter_context(exec_folders.open_base(tile_files.store_root()))
+        for folder, names in files.items():
+            with kept.reach([store, folder]) as source:
+                for name in names:
+                    status = source.stat_entry(name)
+                    if status is None or not status.st_size:
+                        raise FileNotFoundError(errno.ENOENT, "no such tile", name)
+                    target.link_in(source, name, name)
+
+
 def persist_output(descriptor, *, node_id=None, session_id=None, exec_uid=None, art_id=None):
     """Write a validated child output descriptor into the artifact store.
 
@@ -1035,10 +1117,6 @@ def _take_from_child(path, *, copy_shared=False):
     :data:`STORED_FILE_MODE`, which *path* then names, the file it was staged
     from left as it was (:func:`_copy_in_place`).
     """
-    import errno
-
-    from utk_curio.sandbox.isolation import exec_folders
-
     if os.geteuid() != 0:
         return
     try:

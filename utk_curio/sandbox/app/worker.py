@@ -481,6 +481,31 @@ def _stage_package_modules(package_modules):
     return run_dir, (os.path.join(run_dir, staged["root"]), tuple(staged["names"]))
 
 
+def _stage_tiles(tiles):
+    """The map tiles the node's code reads, linked into a folder of this run's
+    own as the isolated path links them into the child's scratch.
+
+    Returns ``(run_dir, staged)``: *run_dir* is removed when the run ends, and
+    *staged* is what ``install_catalog_helpers`` takes. ``(None, {})`` for a run
+    that reads none. Raises ``staging.TilesNotStaged``, and leaves no folder,
+    when the tiles cannot be linked: the node then fails in its words."""
+    if not tiles:
+        return None, {}
+    from utk_curio.sandbox.isolation.supervisor import cleanup_scratch, make_scratch_dir
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+    from utk_curio.sandbox.util.staging import stage_source_tiles, tiles_not_staged
+
+    try:
+        run_dir = make_scratch_dir(str(_shared_data_dir()))
+    except OSError as error:
+        raise tiles_not_staged(error) from None
+    try:
+        return run_dir, stage_source_tiles(tiles, run_dir)
+    except BaseException:
+        cleanup_scratch(run_dir)
+        raise
+
+
 def _node_duckdb_base():
     """``exec-scratch``, the folder that holds the runs' scratch folders,
     made by ``exec_folders`` when it is not there: while a run runs, each
@@ -526,7 +551,7 @@ def _put_back_the_environment(environment):
 def execute_code(code, file_path, node_type, data_type, launch_dir=None, session_id=None, save_dataset=True,
                  dataset_paths=None, secrets=None, collections=None, media_dir=None, models=None,
                  dataset_formats=None, package_modules=None, input_slots=None, saved_paths=None,
-                 imports_session=None, model_weights=None):
+                 imports_session=None, model_weights=None, tiles=None):
     """
     Execute user code in-process using pre-loaded library globals.
 
@@ -572,6 +597,10 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     model_weights: {modelId: folder} for the models whose weights their
                 operator fetched under --model-weights-dir, read where they are.
 
+    tiles:      the map tiles of the code's curio_load_tiles calls, each among
+                those this Curio keeps (``collections.tile_refs``), linked into
+                a folder of this run's own until it ends.
+
     package_modules: {"root", "names"}, or a list of them: the modules the
                 node's package ships beside its templates, and those of the
                 packages it depends on, importable by name for this run only
@@ -596,6 +625,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     from utk_curio.sandbox.util import input_names, output_files
     from utk_curio.sandbox.util.codec import RasterNotWhole, TableNotWritten, detect_kind
     from utk_curio.sandbox.util.parsers import _make_id, load_artifact, save_to_duckdb
+    from utk_curio.sandbox.util.staging import TilesNotStaged
     from utk_curio.sandbox.util.user_code import compile_user_code
 
     # _exec_lock serializes sys.stdout mutation, os.chdir and os.environ.
@@ -616,6 +646,8 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
         t_load = t_code = t_save = t0
         # #468: the package's own modules, importable until the run ends.
         modules_dir, modules = _stage_package_modules(package_modules)
+        # The folder of the map tiles the code reads, until the run ends.
+        tiles_dir = None
         # The id the output is stored as, and the folder of the files the run
         # returns, named after it (util/output_files.py): made when the code
         # first writes there, removed when the run stores no output.
@@ -648,6 +680,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
 
                 from utk_curio.sandbox.util.catalog_helpers import install_catalog_helpers
 
+                tiles_dir, staged_tiles = _stage_tiles(tiles)
                 install_catalog_helpers(
                     ns,
                     data_path=_make_curio_data_path(dataset_paths),
@@ -657,6 +690,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                     models=models,
                     model_weights=model_weights,
                     output_dir=str(output_files.run_output_dir(art_id)),
+                    tiles=staged_tiles,
+                    tiles_base=tiles_dir,
+                    code=code,
                 )
                 # Code that still reads `arg` or `input`, or holds a chip spelled
                 # [!! input 0 !!], is told what to write instead, rather than
@@ -740,11 +776,11 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 result = {'path': result_path, 'dataType': out_kind}
                 t_save = time.perf_counter()
 
-        except (NotALiteral, InputNotLoaded) as refused:
-            # A bundled input whose text is not a literal, or an input whose
-            # read raised a KeyError or was refused in words: the node fails
-            # with the message alone, as on the isolated path, before its code
-            # runs.
+        except (NotALiteral, InputNotLoaded, TilesNotStaged) as refused:
+            # A bundled input whose text is not a literal, an input whose read
+            # raised a KeyError or was refused in words, or a map tile that is
+            # not there: the node fails with the message alone, as on the
+            # isolated path, before its code runs.
             captured_stderr.write(str(refused))
         except (TableNotWritten, RasterNotWhole) as unwritten:
             # The store could not keep the output now (parsers.ArtifactKeep,
@@ -759,8 +795,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
         finally:
             _put_back_the_environment(original_environment)
             os.chdir(original_dir)
-            if modules_dir:
-                cleanup_scratch(modules_dir)
+            for run_dir in (modules_dir, tiles_dir):
+                if run_dir:
+                    cleanup_scratch(run_dir)
             if not result['path']:
                 output_files.forget_run_output(art_id)
             # The connection stays open. It used to be dropped here so the

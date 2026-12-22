@@ -9,6 +9,7 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 import utk_curio
@@ -16,6 +17,7 @@ from utk_curio.backend.app.execution import tile_calls
 from utk_curio.backend.app.execution.tile_calls import Call, Dataset, Input, calls_in
 from utk_curio.common import tile_files
 from utk_curio.common.tile_grid import call_key
+from utk_curio.sandbox.util.collections import make_collection_helpers
 
 PICKED = '["19/134528/194864", "19/134529/194864"]'
 IDS = ("19/134528/194864", "19/134529/194864")
@@ -304,6 +306,61 @@ def test_code_that_does_not_call_the_function_has_no_call(code):
 ])
 def test_code_that_does_not_parse_has_no_call(code):
     assert calls_in(code) == ()
+
+
+# ---- What the code then finds ----
+
+
+def run_after_its_calls_are_read(code: str) -> dict:
+    """*code* run with the function a node has, holding for the calls
+    :func:`calls_in` reads one tile each, ``16/<call>/0``: the names it leaves."""
+    tiles = {
+        "a.photo": {"folder": None, "calls": {
+            call.key: [[f"16/{n}/0", None]] for n, call in enumerate(calls_in(code)) if call.key
+        }},
+    }
+    names = {
+        "input_0": pd.DataFrame([{"ext": "tiles", "dataset_id": "a.photo"}]),
+        "curio_load_tiles": make_collection_helpers(None, {}, None, tiles=tiles)["curio_load_tiles"],
+    }
+    exec(code, names)
+    return names
+
+
+@pytest.mark.parametrize("code", [
+    "rows = curio_load_tiles(input_0)",
+    "rows = curio_load_tiles(input_0, None, None, None, None)",
+    f"rows = curio_load_tiles(input_0, {PICKED})",
+    f"rows = curio_load_tiles(input_0, tiles={IDS}, zoom=19)",
+    f"rows = curio_load_tiles(input_0, tiles={PICKED}, zoom=19.0, most=16 * int(48))",
+    f"picked = {PICKED}\nwindows = int('48')\n"
+    "rows = curio_load_tiles(photo=input_0, tiles=picked, zoom=int(19.5), most=16 * windows)",
+    f"box = {BOX}\nrows = curio_load_tiles(input_0, bounds=box)",
+    f"rows = curio_load_tiles(input_0, None, {list(BOX)}, 19)",
+    "rows = curio_load_tiles(input_0, bounds=[-88, 41.87, 1e1, 2 * 21], zoom=19.5, most=--3)",
+    "rows = curio_load_tiles(input_0, tiles=[7, -7.5, 1e3], most=0)",
+    "same = input_0\nrows = curio_load_tiles(same, tiles='19/134528/194864', zoom='19')",
+])
+def test_the_function_finds_each_call_by_what_was_read_of_it(code):
+    assert run_after_its_calls_are_read(code)["rows"]["tile_id"].tolist() == ["16/0/0"]
+
+
+def test_each_call_of_a_photo_finds_its_own_tiles():
+    names = run_after_its_calls_are_read("a = curio_load_tiles(input_0, zoom=1)\nb = curio_load_tiles(input_0, zoom=3)\n")
+
+    assert (names["a"]["tile_id"].tolist(), names["b"]["tile_id"].tolist()) == (["16/0/0"], ["16/1/0"])
+
+
+@pytest.mark.parametrize("code", [
+    f"picked = {PICKED}\npicked.append('19/134530/194864')\nrows = curio_load_tiles(input_0, tiles=picked, zoom=19)",
+    f"picked = {PICKED}\npicked[0] = '19/134530/194864'\nrows = curio_load_tiles(input_0, tiles=picked, zoom=19)",
+    f"picked = {PICKED}\ndel picked[0]\nrows = curio_load_tiles(input_0, tiles=picked, zoom=19)",
+], ids=["one more", "another", "one fewer"])
+def test_a_list_changed_after_the_line_it_was_read_from_is_refused_as_the_node_runs(code):
+    assert only_call(code).tiles == IDS
+
+    with pytest.raises(ValueError, match="^tiles must be a list in the code"):
+        run_after_its_calls_are_read(code)
 
 
 # ---- What a read costs ----
