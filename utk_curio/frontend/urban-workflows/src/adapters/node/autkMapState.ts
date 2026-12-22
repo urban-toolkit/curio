@@ -485,6 +485,8 @@ export type DrawnTiles = {
     /** False once the person hid them in the map's layer menu. */
     shown: boolean;
     opacity: number;
+    /** The zoom of the tiles the map's view needs, or null while it needs none. */
+    zoom: number | null;
     /** The tiles the map's view needs, how many of them draw their own image, and how many draw none, not even a coarser one. */
     selected: number;
     ready: number;
@@ -505,6 +507,7 @@ export function drawnTilesOf(map: any): DrawnTiles | null {
         title,
         shown: layer.layerRenderInfo?.isSkip !== true,
         opacity: Number(layer.layerRenderInfo?.opacity ?? 1),
+        zoom: stats?.zoom ?? null,
         selected,
         ready: Number(stats?.readyTiles ?? 0),
         missing: Number(stats?.missingTiles ?? 0),
