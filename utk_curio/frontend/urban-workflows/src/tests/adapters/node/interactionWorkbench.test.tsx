@@ -7,9 +7,9 @@
  * layer other than the one the node starts on, which stays picked across the
  * node's first edit (#1111); and the tools for a network of lines: Snap ends
  * to corners in Add, on by default, At a point and In a box in Remove's Pick
- * by, which the map's Done takes back to Click, and Split, a shape mode of a
- * line picked in Edit, with the edits it writes: the rest of the line keeps
- * its values, under an id that follows an agent's adds too.
+ * by, whose pick Click keeps, and Split, a shape mode of a line picked in
+ * Edit, with the edits it writes: the rest of the line keeps its values, under
+ * an id that follows an agent's adds too.
  */
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -359,7 +359,7 @@ test("Split, a shape mode of a line picked in Edit, writes the line redrawn up t
   expect(form).toHaveTextContent("Click the line on the map where it should split. Both parts keep its values; the part after the click gets the next osm_id.");
 
   // The map's click lands on line 7: at its end it does not split, and the
-  // map's tip says why; nothing is written.
+  // words that say why come back; nothing is written.
   const session = mapSession("map")!;
   const line = session.active!.features.find((feature) => feature.id === 7)!;
   let refused: string | null | undefined;
@@ -456,19 +456,19 @@ test("the rest of a line split keeps every value the line holds, those no line b
 test.each([
   ["At a point", "interaction-remove-at-a-point", "corner"],
   ["In a box", "interaction-remove-in-a-box", "box"],
-])("the map's Done takes Remove's %s back to Click, with the lines it picked still picked", async (_name, control, mode) => {
+])("Click takes Remove's %s back to picking by a click, with the lines it picked still picked", async (_name, control, mode) => {
   const { settings, pickOnMap } = mountLive();
   fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_roads"));
   fireEvent.click(screen.getByTestId("interaction-action-remove"));
   fireEvent.click(screen.getByTestId(control));
   await waitFor(() => expect(mapSession("map")?.active?.mode).toBe(mode));
   pickOnMap(editSelection([7, 8], "osm_id", "table_osm_roads"));
-  act(() => {
-    mapSession("map")!.onShapeDone?.();
-  });
+  const byClick = within(screen.getByRole("radiogroup", { name: "Pick by" })).getByRole("radio", { name: "Click" });
+  expect(byClick).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(byClick);
   await waitFor(() => expect(mapSession("map")?.active?.mode).toBe("select"));
   expect(screen.getByTestId(control)).toHaveAttribute("aria-checked", "false");
-  expect(within(screen.getByRole("radiogroup", { name: "Pick by" })).getByRole("radio", { name: "Click" })).toHaveAttribute("aria-checked", "true");
+  expect(byClick).toHaveAttribute("aria-checked", "true");
   fireEvent.click(screen.getByTestId("interaction-remove-picked"));
   expect(settings()?.edits).toEqual([{ op: "remove", ids: [7, 8] }]);
 });

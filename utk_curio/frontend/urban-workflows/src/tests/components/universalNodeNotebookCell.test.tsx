@@ -9,7 +9,8 @@
  * so they follow the cell as it grows. Each input dot carries the number its
  * `[!! input_k !!]` chips use and names what feeds it, the cardinality markers
  * at the box's edges are gone, and the outcome strip sits in the cell's flow.
- * On the canvas nothing of this applies.
+ * On the canvas nothing of this applies, but that an Autark node's strip is in
+ * the node's flow there too, under its body: Curio lays nothing over a map.
  * Harness as in universalNodeSkipped.test.tsx.
  */
 import React from "react";
@@ -57,7 +58,7 @@ jest.mock("../../components/agents/attach/NodeAgentBadges", () => ({ NodeAgentBa
 jest.mock("../../components/nodes/NodeOutcomeStrip", () => ({
   NodeOutcomeStrip: (props: any) => {
     mockStripProps.push(props);
-    return null;
+    return <div data-testid="strip" />;
   },
 }));
 jest.mock("../../registry/nodeRegistry", () => {
@@ -92,7 +93,8 @@ jest.mock("../../registry/nodeRegistry", () => {
       useNodeBehavior: () => ({ contentComponent: React.createElement("div", { "data-testid": "body" }) }),
     },
   };
-  const pick = () => (mockEditorless.on ? editorless : descriptor);
+  const autark = { ...descriptor, id: "curio.builtin/autk-grammar", behavior: "autk-grammar" };
+  const pick = (nodeType: string) => (nodeType === autark.id ? autark : mockEditorless.on ? editorless : descriptor);
   return {
     getNodeDescriptor: pick,
     tryGetNodeDescriptor: pick,
@@ -141,16 +143,21 @@ import { notebookCellMinHeight } from "../../utils/notebookLayout";
 const CELL_WIDTH = 1065;
 
 const data = { nodeId: "n1", nodeType: "curio.builtin/vis-vega", input: "", code: "{}" };
+/** The same node of the Autark type. */
+const autarkData = { ...data, nodeType: "curio.builtin/autk-grammar" };
 
-async function mount(on: boolean) {
+/** The node of *nodeData* in the notebook view (*on*), or on the canvas. */
+const shown = (on: boolean, nodeData = data) => (
+  <NotebookViewContext.Provider value={{ on, laneX: new Map(), cellWidth: CELL_WIDTH, reveal: () => on }}>
+    <UniversalNode data={nodeData} isConnectable />
+  </NotebookViewContext.Provider>
+);
+
+async function mount(on: boolean, nodeData = data) {
   mockContainerProps.length = 0;
   mockStripProps.length = 0;
   await act(async () => {
-    render(
-      <NotebookViewContext.Provider value={{ on, laneX: new Map(), cellWidth: CELL_WIDTH, reveal: () => on }}>
-        <UniversalNode data={data} isConnectable />
-      </NotebookViewContext.Provider>,
-    );
+    render(shown(on, nodeData));
   });
 }
 
@@ -245,5 +252,45 @@ describe("the same node on the canvas", () => {
     } finally {
       mockEditorless.on = false;
     }
+  });
+
+  test("leaves its outcome strip beside its body, to place itself over the body's bottom, as before", async () => {
+    await mount(false);
+    const strip = screen.getByTestId("strip");
+    expect(lastStrip().underBody).toBe(false);
+    expect(strip.previousElementSibling).toBe(screen.getByTestId("editor"));
+    // In the node's own box, as its markers are: no box is made for the two.
+    expect(strip.parentElement).toBe(screen.getByTestId("input-marker").parentElement);
+  });
+});
+
+describe("an Autark node's outcome strip", () => {
+  test("is in the node's flow on the canvas, under the body, which is shorter by it", async () => {
+    await mount(false, autarkData);
+    const strip = screen.getByTestId("strip");
+    expect(lastStrip().underBody).toBe(true);
+    expect(lastStrip().inCell).toBe(false);
+    const column = strip.parentElement as HTMLElement;
+    expect(column.lastElementChild).toBe(strip);
+    expect(column.style.display).toBe("flex");
+    expect(column.style.flexDirection).toBe("column");
+    expect(column.style.height).toBe("100%");
+    const body = strip.previousElementSibling as HTMLElement;
+    expect(body).toContainElement(screen.getByTestId("editor"));
+    expect(body.style.flexGrow).toBe("1");
+    expect(parseFloat(body.style.minHeight)).toBe(0);
+  });
+
+  test("is in a notebook cell's flow as any node's, and the switch of view keeps the body mounted", async () => {
+    const { rerender } = render(shown(false, autarkData));
+    const editor = screen.getByTestId("editor");
+    await act(async () => rerender(shown(true, autarkData)));
+    expect(lastStrip().inCell).toBe(true);
+    expect(lastStrip().underBody).toBe(false);
+    expect(screen.getByTestId("editor")).toBe(editor);
+    // The cell is as tall as its content: the two boxes lay nothing out there.
+    const strip = screen.getByTestId("strip");
+    expect((strip.parentElement as HTMLElement).style.display).toBe("contents");
+    expect((strip.previousElementSibling as HTMLElement).style.display).toBe("contents");
   });
 });

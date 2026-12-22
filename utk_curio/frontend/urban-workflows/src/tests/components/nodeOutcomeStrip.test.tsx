@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import React from "react";
 import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
 
@@ -8,6 +10,7 @@ import {
   liveOutcome,
   recordOutcome,
 } from "../../components/nodes/NodeOutcomeStrip";
+import { declaredValue } from "../_support/cssRules";
 
 /**
  * dev/138, the owner's report: *"the error message seems to be through the
@@ -99,6 +102,24 @@ describe("NodeOutcomeStrip", () => {
         output={{ code: "error", content: VEGA_ERROR }} />,
     );
     expect(screen.getByTestId("node-outcome-vega-1").className).not.toContain("inCell");
+  });
+
+  it("sits in an Autark node's flow, under its map, and over the bottom of any other node", () => {
+    (global as any).fetch = jest.fn().mockResolvedValue({ ok: false });
+    const { rerender } = render(
+      <NodeOutcomeStrip nodeId="map-1" projectId="p-1"
+        output={{ code: "error", content: "The map did not draw." }} underBody />,
+    );
+    expect(screen.getByTestId("node-outcome-map-1").className).toContain("underBody");
+    rerender(
+      <NodeOutcomeStrip nodeId="map-1" projectId="p-1"
+        output={{ code: "error", content: "The map did not draw." }} />,
+    );
+    expect(screen.getByTestId("node-outcome-map-1").className).not.toContain("underBody");
+    // Where each one is, which the class alone does not say.
+    const css = fs.readFileSync(path.resolve(__dirname, "../../components/nodes/NodeOutcomeStrip.module.css"), "utf8");
+    expect(declaredValue(css, ".strip", "position")).toBe("absolute");
+    expect(declaredValue(css, ".underBody", "position")).toBe("static");
   });
 
   it("hydrates from the journal when this tab has no live outcome (a reload)", async () => {
