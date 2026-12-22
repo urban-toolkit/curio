@@ -90,6 +90,8 @@ USERS = {
      "model.run was removed: open the model in"): "a node's error on Play, when its code calls model.run",
     ("utk_curio/sandbox/util/catalog_helpers.py", "<module>",
      "curio_segment was removed: a segmentatio"): "a node's error on Play, when its code calls curio_segment",
+    ("utk_curio/sandbox/util/collections.py", "<module>",
+     "photo must be an input of the node, or c"): "a node's error on Play, when its code calls curio_load_tiles",
     ("utk_curio/sandbox/util/input_names.py", "<module>",
      "This node's code reads `{name}`, which C"): "a node's error on Play",
     ("utk_curio/sandbox/util/input_names.py", "<module>",

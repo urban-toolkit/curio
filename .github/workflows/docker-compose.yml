@@ -2004,6 +2004,13 @@ jobs:
             # (hardening.open_node_packages).
             mkdir -p .curio/nodejs/node_modules
             cp package.json package-lock.json .curio/nodejs/
+            # A map tile the server has downloaded, kept as it keeps one
+            # (tile_store.py): its own file, in the folder the boot's hardening
+            # closes. The boundary suite reads it through the link a run gets.
+            tiles=.curio/source-tiles/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/25
+            mkdir -p "$tiles"
+            echo "the picture of a map tile" > "$tiles/1000041b00005f25.jpg"
+            docker run --rm --pull=never -v "$PWD:/w" curio-ci-exec-user-curio sh -c 'chown -R 0:0 /w/.curio/source-tiles && chmod -R u=rwX,go=rX /w/.curio/source-tiles'
 
       - name: 🐍 Set up Python
         uses: actions/setup-python@v6
