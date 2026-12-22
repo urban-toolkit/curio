@@ -866,14 +866,15 @@ whose code is its only state: one call of `curio_edit_features`
   (`REFUSED_AREA_LINE`).
 - `edit_features` matches features by their id column, never by position, edits
   an Autark node's GeoJSON layers in place and a table as a table, and hands on
-  every other feature, property and layer as it came. A date or a time given to a
-  feature added to a table is read as its column holds it (`_time_cell`), so the
-  column keeps its type. Its row gets a label of the kind the table's rows have
-  (`_with_added_labels`), since a geo table whose labels mix kinds stops the node
-  at its save: the feature's value for a level that has a name, which the page
-  shows as a column, or, without one, the next whole number, or the feature's id as
-  text among texts. Among dates, or in several levels, a row given no label has
-  none. An Autark compute node's
+  every other feature, property and layer as it came. A date or a time an `add`, a
+  `set` or an `add_column` writes into a table is read as its column holds it
+  (`_time_cell`), so the column keeps its type; a text that reads as none is
+  written as it is. The row of an added feature gets a label of the kind the
+  table's rows have (`_with_added_labels`), since a geo table whose labels mix
+  kinds stops the node at its save: the feature's value for a level that has a
+  name, which the page shows as a column, or, without one, the next whole number,
+  or the feature's id as text among texts. Among dates, or in several levels, a row
+  given no label has none. An Autark compute node's
   layers reach it as GeoDataFrames that keep `layerName` and `layerType` in
   their `metadata`, in process and in the isolated child alike
   ([`util/stored_inputs.py`](../utk_curio/sandbox/util/stored_inputs.py)): one

@@ -895,6 +895,63 @@ class TestAnAddedRowKeepsTheTablesDates:
         assert table["inspected"].tolist() == [*frame["inspected"], text]
 
 
+class TestAValueWrittenIntoDatesKeepsTheTablesDates:
+    """``add_column`` fills the gaps of a column the table has, and ``set``
+    writes into it. Each reads its value as an added row's is read, so the
+    column keeps its type, and its other dates stay dates once stored."""
+
+    def _written(self, column, edit):
+        frame = gpd.GeoDataFrame(
+            {"segment_id": [1, 2, 3], "inspected": column}, geometry=[Point(0, 0), Point(1, 1), Point(2, 2)], crs=4326,
+        )
+        return frame, _edit(frame, [{"column": "inspected", **edit}], key="segment_id")
+
+    @pytest.mark.parametrize("column, value, held", [
+        pytest.param(pd.to_datetime([TIMES[0], None, TIMES[1]]), "2024-05-03T09:15:00", pd.Timestamp("2024-05-03T09:15:00"), id="times"),
+        pytest.param(pd.to_datetime([TIMES[0], None, TIMES[1]]).tz_localize("America/New_York"), "2024-05-03T09:15:00-04:00",
+                     pd.Timestamp("2024-05-03T09:15:00", tz="America/New_York"), id="times in a zone"),
+        pytest.param(pd.to_datetime([TIMES[0], None, TIMES[1]]).as_unit("ms"), "2024-05-03",
+                     pd.Timestamp("2024-05-03"), id="times in milliseconds"),
+        pytest.param([datetime.date(2024, 5, 1), None, datetime.date(2024, 5, 2)], "2024-05-03", datetime.date(2024, 5, 3), id="dates"),
+        pytest.param(pd.PeriodIndex(["2024-05", None, "2024-06"], freq="M"), "2024-07", pd.Period("2024-07", freq="M"), id="months"),
+        pytest.param(pd.to_timedelta(["1h", None, "90min"]).as_unit("s"), 7200, pd.Timedelta("2h"), id="durations"),
+    ])
+    def test_the_gaps_filled_leave_the_column_its_type(self, column, value, held):
+        frame, table = self._written(column, {"op": "add_column", "value": value})
+        assert table["inspected"].dtype == frame["inspected"].dtype
+        first, filled, last = table["inspected"]
+        assert [first, filled, last] == [frame["inspected"].iloc[0], held, frame["inspected"].iloc[2]]
+        assert type(filled) is type(held)
+
+    @pytest.mark.parametrize("value", [None, "", "NaT"], ids=["None", "no text", "NaT"])
+    def test_a_missing_value_fills_nothing_and_the_column_keeps_its_type(self, value):
+        frame, table = self._written(pd.to_datetime([TIMES[0], None, TIMES[1]]), {"op": "add_column", "value": value})
+        assert table["inspected"].dtype == frame["inspected"].dtype
+        assert table["inspected"].isna().tolist() == [False, True, False]
+
+    @pytest.mark.parametrize("column, value, held", [
+        pytest.param([datetime.date(2024, 5, 1), None, datetime.date(2024, 5, 2)], "2024-05-03", datetime.date(2024, 5, 3), id="a date"),
+        pytest.param(pd.to_datetime([TIMES[0], None, TIMES[1]]), "2024-05-03T09:15:00-04:00",
+                     pd.Timestamp("2024-05-03T09:15:00"), id="a time with a zone, in a column of none"),
+        pytest.param(pd.to_timedelta(["1h", None, "90min"]).as_unit("s"), 7200, pd.Timedelta("2h"), id="a duration"),
+    ])
+    def test_a_value_set_leaves_the_column_its_type(self, column, value, held):
+        frame, table = self._written(column, {"op": "set", "ids": [3], "value": value})
+        assert table["inspected"].dtype == frame["inspected"].dtype
+        first, missing, written = table["inspected"]
+        assert [first, written] == [frame["inspected"].iloc[0], held]
+        assert type(written) is type(held)
+        assert pd.isna(missing)
+
+    @pytest.mark.parametrize("text", ["10:30", "today", "now"])
+    def test_a_text_that_names_no_day_is_set_as_it_was_written(self, text):
+        """pandas reads each by the day of the run, so each run would hand on
+        another date."""
+        frame, table = self._written(pd.to_datetime([TIMES[0], None, TIMES[1]]), {"op": "set", "ids": [3], "value": text})
+        assert table["inspected"].tolist()[2] == text
+        assert table["inspected"].tolist()[0] == frame["inspected"].iloc[0]
+
+
 class TestAnAddedRowIsLabelledAsTheTablesRowsAre:
     """A table keeps its row labels through the node. Those of a table
     ``dissolve(by="street")`` made are texts: a number among them, as an added
@@ -1054,6 +1111,26 @@ class ExecAppliesTheEditsTestCase(unittest.TestCase):
         self.assertEqual(out["segment_id"].tolist(), [101, 102, 103])
         # What a node below asks of a column of dates; text has no year.
         self.assertEqual(out["inspected"].dt.year.tolist(), [2024, 2023, 2024])
+
+    def test_a_tables_dates_filled_and_set_are_stored_as_dates(self):
+        sidewalks = gpd.GeoDataFrame(
+            {
+                "segment_id": [101, 102, 103],
+                "inspected": pd.to_datetime(["2024-05-01", None, "2023-08-15"]),
+                "repaired": [datetime.date(2024, 5, 1), datetime.date(2023, 8, 15), None],
+            },
+            geometry=[LineString([(0, 0), (10, 0)]), LineString([(10, 0), (10, 5)]), LineString([(10, 5), (0, 5)])],
+            crs=3395,
+        )
+        _, out = self._run(sidewalks, code=(
+            "return curio_edit_features(input_0, [\n"
+            '    {"op": "add_column", "column": "inspected", "value": "2022-01-31"},\n'
+            '    {"op": "set", "ids": [102], "column": "repaired", "value": "2022-02-01"},\n'
+            '], key="segment_id")\n'
+        ))
+        # What a node below asks of a column of dates; text has no year.
+        self.assertEqual(out["inspected"].dt.year.tolist(), [2024, 2022, 2023])
+        self.assertEqual(out["repaired"].tolist(), [datetime.date(2024, 5, 1), datetime.date(2022, 2, 1), None])
 
     def test_a_table_dissolved_by_street_stores_a_split_line_on_its_street(self):
         # The street is the table's row labels, which the browser holds as a

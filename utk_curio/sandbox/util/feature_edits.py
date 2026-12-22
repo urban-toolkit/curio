@@ -26,16 +26,19 @@ that write, a ``column`` and a ``value``:
 - ``add`` adds a feature drawn on the map: its ``geometry`` (GeoJSON, in the
   coordinates of the layer it was drawn on, which its own ``crs`` names, else
   the node's ``crs``), its ``values`` and its ``id``, written into the ``key``
-  column; it names no features. In a table, a value for a column of dates,
-  times, periods or durations is read as that column holds it, from what the
-  node shows of one: its text, a duration's count of the column's unit, and
-  ``"NaT"`` for a missing one. Its row is labelled as the table's rows are
-  (``_with_added_labels``): a value named after a level of the labels, which
-  the node shows as a column, is the row's label there;
+  column; it names no features. In a table, its row is labelled as the others
+  are (``_with_added_labels``): a value named after a level of the labels,
+  which the node shows as a column, is the row's label there;
 - ``geometry`` gives the features it names a new ``geometry``, a shape redrawn
   on the map, in its own ``crs`` as an add's is;
 - ``add_column`` adds ``column`` to every feature with ``value`` as its value,
   leaving a feature that already holds one as it is; it names no features.
+
+In a table, what an ``add``, a ``set`` or an ``add_column`` writes into a
+column of dates, times, periods or durations is read as that column holds it,
+from what the node shows of one: its text, a duration's count of the column's
+unit, and ``"NaT"`` for a missing one. A text that reads as none is written as
+it is.
 
 An ``add`` or a ``geometry`` that would give a feature an area autk-db refuses,
 and with it the whole layer, is skipped and reported, and the run goes on: a
@@ -666,7 +669,7 @@ def _time_columns(frame):
 
 
 def _time_cell(value, dtype, label):
-    """*value*, an added row's, as a column of the type *dtype* holds it
+    """*value*, as an edit gives it, as a column of the type *dtype* holds it
     (``_time_type``), in a one-cell column at *label*: a date, a time or a
     period read from its text, in the column's time zone and unit, and a
     duration from its count of the column's unit. None for a value that is
@@ -701,6 +704,21 @@ def _time_cell(value, dtype, label):
         return pd.Series([cell], index=[label]).astype(dtype)
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _with_value(column, rows, value):
+    """*column* with *value* in each row the mask *rows* names. In a column of
+    dates or times the value goes as the column holds it (``_time_cell``), and
+    the column keeps its type. A text that does not read as one is written as
+    it is: pandas would read ``10:30`` or ``today`` by the day of the run."""
+    dtype = _time_type(column) if rows.any() else None
+    if dtype is not None:
+        cell = _time_cell(value, dtype, 0)
+        if cell is not None:
+            value = cell.iloc[0]
+        elif isinstance(value, str) and dtype.kind != "m":
+            column = column.astype(object)
+    return column.where(~rows, value)
 
 
 def _added_row(row, label, frame, geometry, times):
@@ -796,8 +814,11 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
                 out[column] = pd.Series([edit.get("value")] * len(out), index=out.index, dtype=object)
                 counts_extra[ADD_COLUMN] += int(kept.sum())
             else:
-                empty = out[column].isna() & kept
-                out[column] = out[column].astype(object).where(~empty, edit.get("value"))
+                held = out[column]
+                empty = held.isna() & kept
+                if _time_type(held) is None:
+                    held = held.astype(object)
+                out[column] = _with_value(held, empty, edit.get("value"))
                 counts_extra[ADD_COLUMN] += int(empty.sum())
             continue
         if "_where" in edit:
@@ -843,7 +864,7 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
             target = mask & kept
             if column not in out.columns:
                 out[column] = pd.Series([None] * len(out), index=out.index, dtype=object)
-            out[column] = out[column].where(~target, edit.get("value"))
+            out[column] = _with_value(out[column], target, edit.get("value"))
             changed |= target
         elif op in (SCALE, OFFSET, EXPR):
             target = (mask & kept).to_numpy()
