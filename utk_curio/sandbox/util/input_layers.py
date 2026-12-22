@@ -105,15 +105,16 @@ _AUTHORITY = r"(?P<authority>[a-z][a-z0-9_]*)"
 _CODE = r"[a-z0-9_]+"
 
 #: The forms a coordinate system's authority code is written in:
-#: ``AUTH:CODE`` (``EPSG:4326``, ``OGC:CRS84``) and a compound one,
-#: ``AUTH:CODE+CODE`` or ``AUTH:CODE+AUTH:CODE`` (``EPSG:4326+5703``); its
-#: OGC urn, ``urn:ogc:def:crs:AUTH:[version]:CODE``
-#: (``urn:ogc:def:crs:EPSG::3395``), also written ``urn:x-ogc:``; and its OGC
-#: URI, ``http://www.opengis.net/def/crs/AUTH/VERSION/CODE``.
+#: ``AUTH:CODE`` (``EPSG:4326``, ``OGC:CRS84``), also written with two colons,
+#: ``AUTH::CODE``, and a compound one, ``AUTH:CODE+CODE`` or
+#: ``AUTH:CODE+AUTH:CODE`` (``EPSG:4326+5703``); its OGC urn,
+#: ``urn:ogc:def:crs:AUTH:[version]:CODE`` (``urn:ogc:def:crs:EPSG::3395``),
+#: also written ``urn:x-ogc:``; and its OGC URI,
+#: ``http://www.opengis.net/def/crs/AUTH/VERSION/CODE``.
 _AUTHORITY_CODES = tuple(
     re.compile(form, re.IGNORECASE | re.ASCII)
     for form in (
-        rf"{_AUTHORITY}:(?P<code>{_CODE}(?:\+(?:[a-z][a-z0-9_]*:)?{_CODE})?)",
+        rf"{_AUTHORITY}::?(?P<code>{_CODE}(?:\+(?:[a-z][a-z0-9_]*:)?{_CODE})?)",
         rf"urn:(?:x-)?ogc:def:crs:{_AUTHORITY}:(?:[0-9.]*:)?(?P<code>{_CODE})",
         rf"https?://www\.opengis\.net/def/crs/{_AUTHORITY}/[0-9.]+/(?P<code>{_CODE})",
     )

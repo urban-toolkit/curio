@@ -496,17 +496,18 @@ export function inputTablesFrom(inputs: any, wanted: SectionInputTable[]): any[]
 }
 
 // The strict `AUTHORITY:CODE` the coordinate system *name* names, or null for
-// any other text: `ESRI:102003`, an OGC urn with a version or none
-// (`urn:ogc:def:crs:EPSG:9.9.1:2263`), an OGC URI, and the first of a compound
-// code's two. Longitude and latitude by OGC's names are EPSG:4326. autk-db is
-// given no other text. Its twin is `input_layers.system_code` in the sandbox;
-// both read `utils/geoCrs.cases.json`. The page reads a name through
-// utils/geoCrs, and the sandbox's code embeds this function, `firstCoordinate`
-// and `layerSystem` (compileDataSpecToAutkDbJs), so each reads nothing but what
-// it is given and avoids what loadableFeatures avoids.
+// any other text: `ESRI:102003`, the same with two colons (`EPSG::26916`), an
+// OGC urn with a version or none (`urn:ogc:def:crs:EPSG:9.9.1:2263`), an OGC
+// URI, and the first of a compound code's two. Longitude and latitude by OGC's
+// names are EPSG:4326. autk-db is given no other text. Its twin is
+// `input_layers.system_code` in the sandbox; both read
+// `utils/geoCrs.cases.json`. The page reads a name through utils/geoCrs, and the
+// sandbox's code embeds this function, `firstCoordinate` and `layerSystem`
+// (compileDataSpecToAutkDbJs), so each reads nothing but what it is given and
+// avoids what loadableFeatures avoids.
 export function systemCode(name: unknown): string | null {
     const text = typeof name === 'string' ? name.trim() : '';
-    const found = /^([a-z]\w*):(\w+)(?:\+(?:[a-z]\w*:)?\w+)?$/i.exec(text)
+    const found = /^([a-z]\w*)::?(\w+)(?:\+(?:[a-z]\w*:)?\w+)?$/i.exec(text)
         || /^urn:(?:x-)?ogc:def:crs:([a-z]\w*):(?:[\d.]*:)?(\w+)$/i.exec(text)
         || /^https?:\/\/www\.opengis\.net\/def\/crs\/([a-z]\w*)\/[\d.]+\/(\w+)$/i.exec(text);
     const code = found ? found[1].toUpperCase() + ':' + found[2] : text;
