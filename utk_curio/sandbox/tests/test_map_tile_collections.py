@@ -264,6 +264,34 @@ def test_a_file_that_is_not_here_is_refused_with_how_many(tmp_path, scenes):
         "2 of its 3 files are not on this machine yet, green.tif among them; cache the collection's files first"))
 
 
+def test_a_photo_kept_as_map_tiles_is_refused_as_what_it_is(tmp_path, scenes):
+    """Its one row says it is a raster and names no file, so no file of it can
+    be cached: by itself, and beside the files of another collection."""
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import box
+
+    from utk_curio.sandbox.reads import collection_index
+    from utk_curio.sandbox.util.collections import TILES_EXT
+
+    folder, files = scenes
+    table, index, entry = _collection(folder, files)
+    tile = {"file_id": f"{7:016x}", "kind": "raster"}
+    photo = gpd.GeoDataFrame(
+        [{**tile, "relpath": "aerial", "name": "Aerial photo", "ext": TILES_EXT, "zoom": 19, "bytes": 0}],
+        geometry=[box(-88, 41, -87, 42)], crs="EPSG:4326",
+    )
+    row = tmp_path / "photo.parquet"
+    collection_index.write_index(photo, [column for column in photo.columns if column != "geometry"], row)
+    held = {"scenes": (index, entry), "photo": (row, {"kind": "rasters"})}
+    named = pd.DataFrame([{**tile, "dataset_id": "photo"}])
+
+    for rows in (named, pd.concat([table[list(named.columns)], named])):
+        assert _refusal(lambda rows=rows: _opened_files(rows, held, tmp_path)) == (422, "not-a-raster", (
+            "it is a photo that comes as map tiles, which a map does not draw; "
+            "a node's code reads them with curio_load_tiles"))
+
+
 @pytest.mark.parametrize("other, words", [
     ({"crs": "EPSG:26916"}, "crs: EPSG:3857, EPSG:26916"), ({"cell": 2.0}, "res: 9.554629, 19.109257"),
     ({"bands": 1}, "bands: 3, 1"), ({"dtype": "uint16"}, "dtype: uint8, uint16"), ({"nodata": 9}, "nodata: 0.0, 9.0"),
