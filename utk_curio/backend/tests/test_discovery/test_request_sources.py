@@ -42,7 +42,7 @@ from utk_curio.backend.app.discovery.service import DiscoveryService
 from utk_curio.backend.tests._support import tile_sources as S
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT, write_source
 from utk_curio.backend.tests.test_discovery.test_acquire import CHICAGO, acquire, catalog_items, wait_for
-from utk_curio.common.tile_grid import tile_of_id
+from utk_curio.common.tile_grid import tile_at, tile_of_id
 
 SOURCE = "source.cookcounty.aerial-imagery-2025@1"
 #: A tile in downtown Chicago, whose box was worked out by hand, in exact
@@ -178,6 +178,12 @@ def address_of(manifest, tile_id: str) -> str:
     return provider_of(manifest).tile_address(photo, tile_of_id(tile_id))
 
 
+def map_address_of(manifest) -> str:
+    """The address a map gets for *manifest*'s one photo."""
+    [photo] = manifest.resources
+    return provider_of(manifest).map_address(photo)
+
+
 def picture(width: int = 256, height: int | None = None, *, form: str = "JPEG") -> bytes:
     """A picture of that many pixels, all of one color."""
     from PIL import Image
@@ -239,16 +245,92 @@ class TestTheAddressOfATile:
         assert "&LAYERS=Orto%202025%2F%C3%A7%26x%3D1%2B2%25&STYLES=&" in address_of(manifest, TILE)
 
 
+class TestTheAddressOfAMap:
+    """A map is given one address, whose placeholders it fills itself for each
+    tile. Filled as Autark fills them (``tile_sources.autark_asks``), it asks
+    the service for the very tile a node's download asks for."""
+
+    @pytest.mark.parametrize("source", PHOTOS)
+    def test_every_photo_of_the_catalog_is_asked_for_the_tile_a_node_asks_for(self, source):
+        self._asks_for_the_same_tiles(shipped(source))
+
+    @pytest.mark.parametrize("name", list(S.TAKEN))
+    def test_so_is_any_service_a_manifest_can_describe(self, tmp_path, name):
+        self._asks_for_the_same_tiles(read(tmp_path, S.TAKEN[name]))
+
+    @staticmethod
+    def _asks_for_the_same_tiles(manifest) -> None:
+        """For the tiles under the corners and the middle of each photo of
+        *manifest*, at its coarsest and its finest zoom, the one halfway and
+        the one nodes read it at."""
+        provider = provider_of(manifest)
+        for photo in manifest.resources:
+            asked, tile = provider.map_address(photo), photo.request.tile
+            west, south, east, north = tile.bounds
+            places = [(west, south), (west, north), (east, south), (east, north), ((west + east) / 2, (south + north) / 2)]
+            zooms = {tile.min_zoom, (tile.min_zoom + tile.max_zoom) // 2, tile.zoom, tile.max_zoom}
+            for one in {tile_at(*place, zoom) for place in places for zoom in zooms}:
+                by_a_map, by_a_node = S.autark_asks(asked, one.tile_id), provider.tile_address(photo, one)
+                assert S.asks_alike(by_a_map, by_a_node), f"{one.tile_id}: {by_a_map} is not {by_a_node}"
+
+    @pytest.mark.parametrize("name", ["a WMS", "a ready tile service", "rows counted from the south"])
+    def test_a_neighbors_address_is_told_from_it(self, tmp_path, name):
+        """The comparison the two tests above make can fail."""
+        manifest = read(tmp_path, S.TAKEN[name])
+        asked = map_address_of(manifest)
+        assert S.asks_alike(S.autark_asks(asked, TILE), address_of(manifest, TILE))
+        for neighbor in ("19/134529/194864", "19/134528/194865", "18/67264/97432"):
+            assert not S.asks_alike(S.autark_asks(asked, neighbor), address_of(manifest, TILE))
+
+    def test_cook_countys_is_this_one(self):
+        assert map_address_of(cook()) == (
+            "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage"
+            "?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image"
+        )
+
+    @pytest.mark.parametrize("name, asked", [
+        ("a ready tile service", "/tile/{z}/{y}/{x}"),
+        ("rows counted from the south", "/{z}/{x}/{reverseY}"),
+        ("a name with an extension", "/{z}/{x}/{y}.png"),
+        ("a tile's numbers in the query", "/tiles?z={z}&col={x}&row={y}"),
+        ("a tile's numbers in the path and the query", "/{z}/{x}?row={reverseY}"),
+        ("a box in the path", "/export/{bbox-epsg-3857}"),
+    ])
+    def test_a_map_finds_its_own_placeholders_where_a_tiles_numbers_go(self, tmp_path, name, asked):
+        assert map_address_of(read(tmp_path, S.TAKEN[name])) == f"https://maps.example.org/geoserver{asked}"
+
+    @pytest.mark.parametrize("name, asked", [
+        ("a WMS", "&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image%2Fpng"),
+        ("a box with more after it", "&BBOX={bbox-epsg-3857}%2CEPSG%3A3857&"),
+        ("a box inside a longer text", "&BBOX=box%28{bbox-epsg-3857}%29%20%26%20more%2C%20100%25&"),
+        ("a box and the tile's numbers", "&TILE={z}%2F{x}%2F{y}"),
+        ("text an address must encode", "&LAYERS=Orto%202025%2F%C3%A7%26x%3D1%2B2%25%23%3F&STYLES={z}%20of%20256&"),
+        ("text an address must encode", "&dim%3Atime=2025-06"),
+        ("tiles of 512 pixels", "&WIDTH=512&HEIGHT=512&"),
+    ])
+    def test_all_other_text_of_a_value_is_encoded_and_a_size_is_its_number(self, tmp_path, name, asked):
+        """Text beside a placeholder too. The placeholder is not: a map would
+        not find it."""
+        assert asked in map_address_of(read(tmp_path, S.TAKEN[name]))
+
+
 class TestTheAddressStaysOnTheBase:
     """A path that leaves the base is refused as the manifest loads
     (``tile_sources.REFUSED`` holds those), and again as an address is made."""
 
     def test_a_path_that_leaves_the_base_is_refused_before_a_tile_is_asked_for(self):
-        manifest = cook()
-        photo = manifest.resource("photo")
-        away = dataclasses.replace(photo, request=dataclasses.replace(photo.request, path="../../Other/ImageServer/x"))
         with pytest.raises(ResourceNotFound, match="a URL outside its own site"):
-            provider_of(manifest).tile_address(away, tile_of_id(TILE))
+            provider_of(cook()).tile_address(self._away(), tile_of_id(TILE))
+
+    def test_no_map_is_given_an_address_off_the_base(self):
+        with pytest.raises(ResourceNotFound, match="a URL outside its own site"):
+            provider_of(cook()).map_address(self._away())
+
+    @staticmethod
+    def _away():
+        """Cook County's photo, asked for at a path that leaves its service."""
+        photo = cook().resource("photo")
+        return dataclasses.replace(photo, request=dataclasses.replace(photo.request, path="../../Other/ImageServer/x"))
 
 
 class TestTheDigestOfARequest:

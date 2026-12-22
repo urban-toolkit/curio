@@ -18,6 +18,10 @@ So a service that cuts any box out of its photo and one that has ready tiles
 are two requests of one form, and neither needs code. The manifest's check, as
 it loads, refuses a request that does not say which tile it asks for.
 
+A request is asked at two addresses, made by one rule: one tile's
+(:func:`tile_address`), and the one a map asks for any tile at
+(:func:`map_address`), whose placeholders the map fills itself.
+
 ``returns`` is ``tiles``, and ``tile`` (:class:`TileSpec`) says how large a tile
 is, at which zooms the service gives them and where the photo lies.
 """
@@ -30,7 +34,7 @@ import re
 import reprlib
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
 from utk_curio.common.tile_grid import MAX_ZOOM, Tile, tile_at
 
@@ -73,6 +77,13 @@ VALUE_RE = re.compile(rf"^(?:[^{{}}]|{_PLACEHOLDER})*$")
 
 #: One placeholder of a path or a value those have passed.
 PLACEHOLDER_RE = re.compile(r"\{tile\.([a-z]+)\}")
+
+#: The placeholders of a map, by those of a request they stand for: what
+#: Autark, which draws Curio's maps, fills in itself for each tile it asks for.
+MAP_PLACEHOLDERS = {
+    BOX: "{bbox-epsg-3857}",
+    "{tile.z}": "{z}", "{tile.x}": "{x}", "{tile.y}": "{y}", "{tile.tmsy}": "{reverseY}",
+}
 
 MAX_QUERY = 32
 MAX_VALUE_CHARS = 2000
@@ -301,13 +312,36 @@ def tile_address(base_url: str, request: RequestSpec, tile: Tile) -> str:
         "size": str(request.tile.size),
         "z": str(tile.z), "x": str(tile.x), "y": str(tile.y), "tmsy": str(tile.tmsy),
     }
+    return _address(base_url, request, {f"{{tile.{name}}}": number for name, number in numbers.items()})
 
-    def filled(text: str) -> str:
-        return PLACEHOLDER_RE.sub(lambda found: numbers[found.group(1)], text)
+
+def map_address(base_url: str, request: RequestSpec) -> str:
+    """The one address a map asks for any tile at: :func:`tile_address`'s, with
+    the map's own placeholders (:data:`MAP_PLACEHOLDERS`) where that one has a
+    tile's numbers."""
+    return _address(base_url, request, {**MAP_PLACEHOLDERS, "{tile.size}": str(request.tile.size)})
+
+
+def _address(base_url: str, request: RequestSpec, filling: dict[str, str]) -> str:
+    """The address of *request* with each of its placeholders replaced by its
+    *filling*, as that is written: a map finds no placeholder whose braces are
+    encoded. All the other text of a query's value is percent-encoded, whatever
+    placeholder it stands beside."""
+
+    def filled(text: str, encoded=str) -> str:
+        text = encoded(text)
+        for placeholder, written in filling.items():
+            text = text.replace(encoded(placeholder), written)
+        return text
 
     address = f"{base_url}/{filled(request.path)}" if request.path else base_url
-    query = [(name, filled(value)) for name, value in request.query]
-    return f"{address}?{urlencode(query, safe='', quote_via=quote)}" if query else address
+    query = "&".join(f"{_encoded(name)}={filled(value, _encoded)}" for name, value in request.query)
+    return f"{address}?{query}" if query else address
+
+
+def _encoded(text: str) -> str:
+    """*text* as an address's query holds it."""
+    return quote(text, safe="")
 
 
 def request_digest(base_url: str, request: RequestSpec) -> str:
@@ -342,7 +376,8 @@ def _shown(value: Any) -> str:
 
 
 __all__ = [
-    "BOX", "MAX_LATITUDE", "MAX_QUERY", "MAX_VALUE_CHARS", "PATH_RE", "PICTURE_ZOOM", "QUERY_NAME_RE", "RETURNS",
-    "SIDES", "TILE_NAMES", "TILE_SIZES", "VALUE_RE", "RequestFormError", "RequestSpec", "TileSpec", "as_dict",
-    "parse_request", "picture_tile", "request_digest", "tile_address", "whole_number",
+    "BOX", "MAP_PLACEHOLDERS", "MAX_LATITUDE", "MAX_QUERY", "MAX_VALUE_CHARS", "PATH_RE", "PICTURE_ZOOM",
+    "QUERY_NAME_RE", "RETURNS", "SIDES", "TILE_NAMES", "TILE_SIZES", "VALUE_RE", "RequestFormError", "RequestSpec",
+    "TileSpec", "as_dict", "map_address", "parse_request", "picture_tile", "request_digest", "tile_address",
+    "whole_number",
 ]

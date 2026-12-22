@@ -2,8 +2,9 @@
 
 A ``request`` source's resource holds the request that asks for one tile
 (``domain/request_form.py``). This module says what such a source offers, the
-address a tile is asked for at, held to the source's base as every provider's
-addresses are (``assert_on_base``), and what of an answer is taken for a tile
+address a tile is asked for at and the one a map asks for any tile at, both
+held to the source's base as every provider's addresses are
+(``assert_on_base``), and what of an answer is taken for a tile
 (:func:`check_tile`). It sends nothing itself: adding the photo to the Data
 Catalog asks its service for nothing.
 
@@ -77,9 +78,18 @@ class RequestService(BaseProvider):
     def tile_address(self, spec: ResourceSpec, tile: Tile) -> str:
         """The address *tile* of the photo *spec* is asked for at, refused when
         it is not under the source's own base."""
-        if spec.request is None:  # pragma: no cover - the manifest's check
-            raise DiscoveryError(f"{spec.name} describes no request")
-        return self.assert_on_base(request_form.tile_address(self.base, spec.request, tile))
+        return self.assert_on_base(request_form.tile_address(self.base, _request_of(spec), tile))
+
+    def map_address(self, spec: ResourceSpec) -> str:
+        """The one address a map asks for any tile of the photo *spec* at, with
+        the map's own placeholders in it, refused as :meth:`tile_address`'s is."""
+        return self.assert_on_base(request_form.map_address(self.base, _request_of(spec)))
+
+
+def _request_of(spec: ResourceSpec) -> request_form.RequestSpec:
+    if spec.request is None:  # pragma: no cover - the manifest's check
+        raise DiscoveryError(f"{spec.name} describes no request")
+    return spec.request
 
 
 class NoTile(ProviderError):
