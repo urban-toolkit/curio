@@ -4,8 +4,9 @@ What a delegated run is told to reply with, in its inputs. `build-request` and `
 each one JSON object, which the delegate receives as its `buildRequestContract` and
 `notesReplyContract`; `dataset-candidates` is the rule a delegated Dataset Finder answers to,
 which the runtime gives it with the dataset candidates block of `protocol.md`. A Dataset Finder
-granted discovery.search is also handed the rows that search finds, and told of them by
-`dataset-candidates-from-portals`, with the block's own words on a row's coordinate.
+granted discovery.search is also handed the rows that search finds and what the Discovery
+Catalog's services offer, and told of them by `dataset-candidates-from-portals`, with the block's
+own words on a row's coordinate.
 
 ## build-request
 
@@ -119,4 +120,4 @@ You are running as a delegate without tools. The `catalog` input IS the project'
 
 ## dataset-candidates-from-portals
 
-The `discovery` input IS the Discovery Catalog searched for this need (discovery.search was run for you): an external row for a dataset or an endpoint in it is no guess, and carries its sourceId and resourceId exactly as given. A row with `returns` is an endpoint: offer it only when its `bounds` (west, south, east, north, in degrees) hold the place the node needs.
+The `discovery` input IS the Discovery Catalog searched for this need (discovery.search was run for you): its `resources` are what the search found, and its `services` what the catalog's services offer, whatever the search found. An external row for a dataset or an endpoint in it is no guess, and carries its sourceId and resourceId exactly as given. A row with `returns` is an endpoint: offer it only when it is what the node loads and its `bounds` (west, south, east, north, in degrees) hold the place the node needs.

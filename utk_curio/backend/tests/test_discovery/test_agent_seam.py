@@ -29,11 +29,13 @@ from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application.proposals import acquire
 from utk_curio.backend.app.agents.application.proposals.acquire import _mint_row_acquirable
 from utk_curio.backend.app.agents.application.tool_rounds import _egress_cost
+from utk_curio.backend.app.agents.application.turns import delegates
 from utk_curio.backend.app.agents.application.turns.grounding import _verify_candidate_parts
 from utk_curio.backend.app.agents.application.turns.roster import _LazyRoster
 from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
 from utk_curio.backend.app.discovery.infrastructure import transport
+from utk_curio.backend.app.discovery.service import DiscoveryService
 from utk_curio.backend.tests.test_discovery.conftest import SHIPPED_ROOT, workers_finish_first, write_source
 
 CHICAGO = "source.cityofchicago.data-portal@1"
@@ -499,8 +501,6 @@ class TestStorageSourcesAreNotOffered:
         assert rows == [] and legs == [{"sourceId": self.EXAMPLE, "status": "unsupported"}]
 
     def test_a_fan_out_neither_contacts_nor_charges_for_them(self, app, shipped_root, monkeypatch):
-        from utk_curio.backend.app.discovery.service import DiscoveryService
-
         seen = {}
 
         def search_all(self, **kwargs):
@@ -647,6 +647,32 @@ class TestAnEndpointIsOffered:
             assert (source_id, said) in [(row["sourceId"], {key: row.get(key) for key in said}) for row in rows]
             assert unavailable, "a portal answered"
         assert asked, "no portal was asked"
+
+    def test_a_finder_that_calls_no_tool_is_told_of_it_whatever_its_one_search_finds(self, app, shipped_root, asked):
+        """A Solve's Dataset Finder is handed one search for its node's whole
+        goal, and no endpoint says every word of a goal."""
+        handed = delegates._delegated_discovery_rows({"mission": "Compare the roofs of two neighborhoods, by year"})
+        assert handed["resources"] == []
+        # Each service of the roster, and nothing that the roster leaves out.
+        assert handed["services"] == [
+            {"sourceId": row["sourceId"], "resources": row["resources"]} for row in _roster() if "resources" in row
+        ]
+        told = {(service["sourceId"], resource["resourceId"]): resource
+                for service in handed["services"] for resource in service["resources"]}
+        for source_id, resource_id in ENDPOINTS:
+            assert told[source_id, resource_id] == _said_of(source_id, resource_id)
+
+    def test_a_roster_that_cannot_be_read_takes_nothing_from_what_the_search_found(
+        self, app, shipped_root, asked, monkeypatch
+    ):
+        def fails(self, **_kwargs):
+            raise OSError("the catalog's folder could not be read")
+
+        monkeypatch.setattr(DiscoveryService, "list_catalog", fails)
+        source_id, resource_id = ENDPOINTS[0]
+        handed = delegates._delegated_discovery_rows({"mission": _said_of(source_id, resource_id)["name"]})
+        assert resource_id in [row["resourceId"] for row in handed["resources"]]
+        assert "services" not in handed
 
     def test_its_row_on_a_card_says_what_its_manifest_says_and_not_what_the_model_wrote(
         self, app, shipped_root, asked

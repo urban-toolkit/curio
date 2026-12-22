@@ -1799,8 +1799,14 @@ def _offered_resources(source: dict) -> list[dict]:
     find and propose to add, as its manifest says
     (``DiscoverySourceManifest.offered_to_agents``): a service's whose add
     requires no answer of a person. The others are added from their source's
-    page in the Discovery Catalog, where a row is narrowed and an area set."""
-    return [resource for resource in source.get("resources") or [] if resource.get("offeredToAgents")]
+    page in the Discovery Catalog, where a row is narrowed and an area set.
+    Each as an agent reads it: its id, its name and, of an endpoint, what its
+    request answers with and where it lies (``content.ENDPOINT_FIELDS``)."""
+    return [
+        {"resourceId": resource.get("resourceId"), "name": resource.get("name"),
+         **agents_content.endpoint_fields(resource)}
+        for resource in source.get("resources") or [] if resource.get("offeredToAgents")
+    ]
 
 
 def _discovery_source_rows() -> list[dict]:
@@ -1812,13 +1818,22 @@ def _discovery_source_rows() -> list[dict]:
     for source in sources:
         offered = _offered_resources(source)
         if offered:
-            resources = [
-                {"resourceId": resource.get("resourceId"), "name": resource.get("name"),
-                 **agents_content.endpoint_fields(resource)}
-                for resource in offered
-            ]
-            rows.append({**_discovery_source_row(source), **_cut("resources", resources, _DISCOVERY_MAX_ROWS)})
+            rows.append({**_discovery_source_row(source), **_cut("resources", offered, _DISCOVERY_MAX_ROWS)})
     return rows
+
+
+def _discovery_offers(*, user=None) -> list[dict]:
+    """What each service of the roster offers (:func:`_offered_resources`), by
+    the id the roster keys it by, read as *user* when given (a job's thread),
+    else as the request's account: for a run that calls no tool, whose one
+    search holds all that it needs. What a source declares is found only when
+    it says every word of a search. Disk only."""
+    service = _discovery_service_as(user if user is not None else _request_user())
+    offers = [(source.get("dirName"), _offered_resources(source)) for source in _listed_sources(service)]
+    return [
+        {"sourceId": source_id, **_cut("resources", offered, _DISCOVERY_MAX_ROWS)}
+        for source_id, offered in offers if offered
+    ]
 
 
 def _discovery_source_row(source: dict) -> dict:
@@ -1913,17 +1928,22 @@ def _discovery_search_rows(params: dict, *, user=None, store_reads=None) -> tupl
     ]
 
 
+def _listed_sources(service) -> list[dict]:
+    """The sources *service*'s roster lists; none when it cannot be read, so
+    what a search found goes out all the same."""
+    try:
+        return service.list_catalog().get("sources") or []
+    except Exception:  # noqa: BLE001 - a search's rows go out without what the roster adds to them
+        return []
+
+
 def _roster_ids(service) -> dict:
     """Each source's id with its major (``dirName``), the one the roster keys
     it by, by its manifest's id; empty when the roster cannot be read, so a
     search's rows keep the ids it gave them."""
-    try:
-        sources = service.list_catalog().get("sources") or []
-    except Exception:  # noqa: BLE001 - the rows go out as the search named them
-        return {}
     return {
         source.get("sourceId"): source.get("dirName")
-        for source in sources if source.get("sourceId") and source.get("dirName")
+        for source in _listed_sources(service) if source.get("sourceId") and source.get("dirName")
     }
 
 

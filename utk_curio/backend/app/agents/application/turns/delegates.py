@@ -379,6 +379,11 @@ def _delegated_discovery_rows(inputs: dict, *, asker=None, lookups=None) -> dict
     ``SolveBatch.dataset_lookups``) around that read alone, never around the
     portals' fan-out: two loaders of one wave search at once.
 
+    What the catalog's services offer goes with the rows, whatever the search
+    found (``services``, ``tools._discovery_offers``): what a source declares
+    is found only when it says every word of a search, and it says few goals
+    word for word.
+
     The search is the portals' own fan-out, outside the run's web budget,
     which the card's probes and describes keep whole. A search that fails is
     a note the child is told to report, never a failed discovery."""
@@ -397,6 +402,9 @@ def _delegated_discovery_rows(inputs: dict, *, asker=None, lookups=None) -> dict
     }
     if unavailable:
         payload["unavailableSources"] = unavailable
+    offers = tools._discovery_offers(user=asker)
+    if offers:
+        payload.update(tools._cut("services", offers, tools._DISCOVERY_MAX_ROWS))
     return payload
 
 
