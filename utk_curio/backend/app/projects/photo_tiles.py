@@ -71,8 +71,9 @@ def listed_photos(owner, ids: list) -> Optional[dict]:
     from utk_curio.backend.app.collaboration import dataflow_docs
     from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
 
-    spec = dataflow_docs.read(owner.key, owner.through)
-    if not set(ids) <= listed_by_the_owner(owner.key, owner.through, spec=spec):
+    owner_key = owner.key
+    spec = dataflow_docs.read(owner_key, owner.through)
+    if not set(ids) <= listed_by_the_owner(owner_key, owner.through, spec=spec):
         return None
     photos = {dataset_id: each for dataset_id, each in owner.found(ids).items() if photo_of(each) is not None}
     return photos if set(photos) == set(ids) else None

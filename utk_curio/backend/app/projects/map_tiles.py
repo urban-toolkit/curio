@@ -213,6 +213,13 @@ class Reader:
     through: Optional[str] = None
     guest: Optional[str] = None
 
+    @classmethod
+    def owner_of(cls, dataflow_id: str) -> "Reader":
+        """The owner of the dataflow *dataflow_id*, reading through it."""
+        from utk_curio.backend.app.projects.models import Project
+
+        return cls(db.session.get(Project, dataflow_id).user_id, dataflow_id)
+
     def files(self, ids: list) -> Files:
         """The collections *ids* as this reader reads them. A photo of map
         tiles that its source has no more is missing. Raises :class:`Refused`
@@ -343,9 +350,8 @@ def on_a_canvas(user, project_id: str, asked: Asked, *, sign_in: Optional[str]) 
     reader = Reader(user.id, project_id if edits else None, guest)
     account = output_reads.reader_account(user, project_id)
     owns_it = project is None or project.user_id == user.id
-    owner = None if owns_it else Reader(project.user_id, project_id)
     try:
-        return _an_accounts(opening, reader, page, account=account, owner=owner)
+        return _an_accounts(opening, reader, page, account=account, whole=not owns_it)
     except NotTheirs:
         output = _shown_to_everyone(project_id, asked)
     return _a_cards(output, asked, page, visitor=guest is not None)
@@ -372,7 +378,7 @@ def on_an_unsaved_canvas(user, asked: Asked, *, sign_in: Optional[str]) -> Optio
 
     guest = visitor_copies.visitor_of(sign_in) if visitor_copies.copies_for(user) else None
     opening = Opening(asked, kept.read_session(user.id, asked.file_name, sign_in), visitor=guest is not None)
-    return _an_accounts(opening, Reader(user.id, None, guest), Page(), account=read_account_for(user), owner=None)
+    return _an_accounts(opening, Reader(user.id, None, guest), Page(), account=read_account_for(user), whole=False)
 
 
 def on_a_dashboard(project_id: str, asked: Asked, *, token: Optional[str]) -> Optional[dict]:
@@ -389,23 +395,22 @@ def on_a_dashboard(project_id: str, asked: Asked, *, token: Optional[str]) -> Op
 
 
 def _an_accounts(
-    opening: Opening, reader: Reader, page: Page, *, account: Optional[str], owner: Optional[Reader],
+    opening: Opening, reader: Reader, page: Page, *, account: Optional[str], whole: bool,
 ) -> Optional[dict]:
     """The link to *opening* on *page* for the account *account*, the files of
-    a raster collection read as *reader* reads them. On a dataflow someone
-    else owns, *owner* is the reader of that account's, and one collection
-    *reader* does not read refuses them all, before a file of any is opened
-    (:class:`NotTheirs`); but a photo that comes as map tiles, which has no
-    file to open, is read as *owner* reads it (``photo_tiles.listed_photos``).
-    With no *owner*, the sandbox says which is missing, as a node that loads
-    it does."""
+    a raster collection read as *reader* reads them. With *whole*, one
+    collection the reader does not read refuses them all, before a file of any
+    is opened (:class:`NotTheirs`); else the sandbox says which is missing, as
+    a node that loads it does. A photo that comes as map tiles has no file to
+    open, so with *whole* it is read as the dataflow's owner reads it
+    (``photo_tiles.listed_photos``)."""
     said = _opened(opening, account=account)
     if said["state"] != "collections":
         return _link(said, page, visitor=opening.visitor)
     files = reader.files(said["collections"])
     found = files.found
-    if owner is not None and files.missing:
-        photos = photo_tiles.listed_photos(owner, files.missing)
+    if whole and files.missing:
+        photos = photo_tiles.listed_photos(Reader.owner_of(page.dataflow), files.missing)
         if photos is None:
             raise NotTheirs()
         found = {**found, **photos}
