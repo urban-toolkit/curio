@@ -7159,6 +7159,19 @@
         "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_e2e.py::test_a_basemap_draws_its_tiles_under_the_layers_and_credits_them"
       }
     ],
+    "map[].basemap.isPick": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map whose basemap's tiles people select, of autk-grammar 5.7.5]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map whose basemap's tiles people select, of autk-grammar 5.7.5]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkTilePicksNode.test.tsx::a pick of map tiles::tells their ids, row by row from the north, and no table"
+      }
+    ],
     "map[].basemap.opacity": [
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
@@ -7167,6 +7180,32 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].basemap.pickZoom": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map whose basemap's tiles people select, of autk-grammar 5.7.5]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map whose basemap's tiles people select, of autk-grammar 5.7.5]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkTilePicksNode.test.tsx::a pick of map tiles::names tiles of the zoom the map selects at: %s"
+      }
+    ],
+    "map[].basemap.pickedComps": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map whose basemap's tiles people select, of autk-grammar 5.7.5]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map whose basemap's tiles people select, of autk-grammar 5.7.5]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkTilePicksNode.test.tsx::the tiles a map lights::are those its document picks until a person selects, and those it tells nobody"
       }
     ],
     "map[].basemap.source": [
