@@ -73,7 +73,7 @@ PACKAGE = Path(__file__).resolve().parents[2]
 
 #: The sandbox's routes that read for the account a request names.
 READ_ROUTES = frozenset(
-    {"/get", "/raster", "/raster-picture", "/output-match", "/read"}
+    {"/get", "/raster", "/raster-picture", "/output-match", "/network", "/read"}
 )
 
 #: The backend's clients of the sandbox, by name.

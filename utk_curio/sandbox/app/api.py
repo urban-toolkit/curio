@@ -58,6 +58,7 @@ from utk_curio.sandbox.util.parsers import (
     load_tabular_preview_from_duckdb,
     open_tabular_arrow_from_duckdb,
     parseOutput,
+    saved_output_kind,
     shape_saved_paths,
     stored_table_levels,
 )
@@ -1450,8 +1451,9 @@ def map_network():
     (``reads/networks.py``): where they do not join, for ``network.check``, or
     the key values of those a selection names, for ``view.select``. The body
     names the input as ``/exec``'s does (``file_path``, ``dataType``,
-    ``input_slots`` and ``saved_paths``), and its ``network`` holds the Map
-    Editor's settings, the layers of the map's document and the one ask.
+    ``input_slots`` and ``saved_paths``, a saved file read as the kind its
+    first bytes say), and its ``network`` holds the Map Editor's settings, the
+    layers of the map's document and the one ask.
 
     The read ``map.network`` answers it (``sandbox/reads``), as
     ``output.match`` answers ``/output-match``, and runs no node code. A
@@ -1467,13 +1469,17 @@ def map_network():
         abort(400, "file_path and network are required")
     data_type = str(body.get('dataType') or '')
     file_path = _node_input(body['file_path'], data_type)
-    named = str(file_path)
+    named = file_path if isinstance(file_path, str) else ', '.join(
+        str(ref['path']) for ref in file_path if isinstance(ref, dict) and ref.get('path')
+    )
+    saved_paths = {
+        name: {**saved, 'dataType': saved_output_kind(saved['path'])} if saved.get('path') else saved
+        for name, saved in shape_saved_paths(body.get('saved_paths')).items()
+    }
     try:
         result = _read(
             "map.network",
-            [reads.node_input(
-                file_path, data_type, session_id=_read_session(), saved_paths=shape_saved_paths(body.get('saved_paths')),
-            )],
+            [reads.node_input(file_path, data_type, session_id=_read_session(), saved_paths=saved_paths)],
             {**asked, "slots": parse_slots(body.get('input_slots')), "dataType": data_type},
             _read_isolation(),
         )
