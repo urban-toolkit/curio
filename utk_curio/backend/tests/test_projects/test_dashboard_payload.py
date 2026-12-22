@@ -998,6 +998,22 @@ class TestARasterDrawnAsMapTiles:
 
         assert asked == [("photo", None)]
 
+    def test_a_raster_stays_out_when_a_widget_sets_how_a_layer_looks(self):
+        # A slider's chip, which stands on its own where the number goes.
+        document = (
+            '{"map": {"basemap": {"source": {"urlTemplate": "input_0", "attribution": ""}}, '
+            '"layerRefs": [{"dataRef": "input_1", "opacity": [!! dim !!]}]}}'
+        )
+
+        _, asked = page_of(
+            [python("photo"), python("heights"),
+             node("map", "curio.builtin/autk-grammar", code=document, dashboardPinned=True)],
+            [edge("photo", "map", 0), edge("heights", "map", 1)],
+            {"photo": RASTER_ENVELOPE, "heights": RASTER_ENVELOPE},
+        )
+
+        assert asked == [("heights", None)]
+
     def test_a_raster_travels_when_the_cards_document_does_not_read(self):
         broken = node("map", "curio.builtin/autk-grammar", code='{"map": ', dashboardPinned=True)
 

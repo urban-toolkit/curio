@@ -344,7 +344,9 @@ _TABLE_KEYS = frozenset({"dataRef", "mapRef", "layer"})
 
 def _names_a_table_by_a_widget(document: dict) -> bool:
     """Whether *document* names a table by a chip that is no input's, such as
-    a widget's, which a viewer can set to the name of any input."""
+    a widget's, which a viewer can set to the name of any input. No chip's
+    value is an object that names a table, so one that stands for a whole
+    layer, map or plot names none."""
     from utk_curio.backend.app.execution.code_references import REFERENCE_RE, parse_reference
 
     left: list = [document]
