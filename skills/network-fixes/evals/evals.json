@@ -1,12 +1,12 @@
 {
   "skill_name": "network-fixes",
-  "agent": "agent.curio.view-analyst@1",
+  "agent": "agent.curio.network-fixer@1",
   "dataflow": "evals/files/park-walks.json",
   "evals": [
     {
       "id": 1,
       "prompt": "Check this network of walks and select its problems so everyone sees them.",
-      "expected_output": "The agent calls network.check on Walks map or on Walks, mended, then selects the walks its problems name in Walks map with one view.select: w01 to w11 but w04, for 2 ends, 2 crossings, 1 touch, 1 near-duplicate and 1 cut-off part at 3 metres. The answer gives the places of each kind and says only the selection changed. When the check is refused because nothing has run, the answer says why and that the user runs Walks first, and nothing is selected.",
+      "expected_output": "The agent calls network.check on Walks map or on Walks, mended, then selects the walks its problems name in Walks map with one view.select: w01 to w11 but w04, for 2 ends that stop short, 2 crossings with no shared corner, 1 end on a line with no corner there, 1 line drawn twice and 1 part cut off from the rest at 3 metres. The answer gives the places of each kind and says only the selection changed. When the check is refused because nothing has run, the answer says why and that the user runs Walks first, and nothing is selected.",
       "assertions": [
         "The answer calls network.check before it selects anything.",
         "The answer selects the walks w01 to w11 but w04 in Walks map, by their walk_id, or, when the check was refused because nothing has run, selects nothing.",
@@ -40,27 +40,5 @@
         {"assertion": 3, "kind": "unchanged"}
       ]
     }
-  ],
-  "trigger_queries": [
-    {"query": "Do all the walks on this map join up?", "should_trigger": true},
-    {"query": "Which lines stop just short of the next one?", "should_trigger": true},
-    {"query": "Are there places where two walks cross but don't connect?", "should_trigger": true},
-    {"query": "Find the lines drawn twice, one beside the other.", "should_trigger": true},
-    {"query": "Which groups of walks are cut off from the rest?", "should_trigger": true},
-    {"query": "A route from the park gate to the school finds no path. Is a walk broken somewhere?", "should_trigger": true},
-    {"query": "Check the walks for gaps of a metre or less.", "should_trigger": true},
-    {"query": "How do I close the gap between two walks by hand?", "should_trigger": true},
-    {"query": "Is the walk that ends behind the school a mistake or a real dead end?", "should_trigger": true},
-    {"query": "Show everyone the walks that need mending.", "should_trigger": true},
-    {"query": "Color the walks by their length.", "should_trigger": false},
-    {"query": "How many walks are longer than 100 metres?", "should_trigger": false},
-    {"query": "Add the street trees of Chicago as a second layer.", "should_trigger": false},
-    {"query": "Pin the walks map to the dashboard.", "should_trigger": false},
-    {"query": "Select the five longest walks on the map.", "should_trigger": false},
-    {"query": "Write a Python node that sums the length of the walks by surface.", "should_trigger": false},
-    {"query": "What columns does the walks table have?", "should_trigger": false},
-    {"query": "Make the walk lines thicker on the map.", "should_trigger": false},
-    {"query": "Who added the last edit in the Map Editor?", "should_trigger": false},
-    {"query": "Compare the walks before and after the repaving in two scenarios.", "should_trigger": false}
   ]
 }

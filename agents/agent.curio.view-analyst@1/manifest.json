@@ -3,7 +3,7 @@
   "name": "View Analyst",
   "category": "view",
   "version": "1.0.0",
-  "purpose": "Look at what the dataflow made: read outputs, see charts and maps, select in them for everyone, check the network of lines a map draws, and read, change and try the dashboard.",
+  "purpose": "Look at what the dataflow made: read outputs, see charts and maps, select in them for everyone, and read, change and try the dashboard.",
   "catalog": {
     "listed": true,
     "order": 8
@@ -19,8 +19,7 @@
     "vega-lite-maps",
     "autark",
     "vega-lite-views",
-    "autark-views",
-    "network-fixes"
+    "autark-views"
   ],
   "roles": [
     "analysis"
@@ -84,9 +83,6 @@
     },
     {
       "id": "view.select"
-    },
-    {
-      "id": "network.check"
     },
     {
       "id": "dashboard.read"

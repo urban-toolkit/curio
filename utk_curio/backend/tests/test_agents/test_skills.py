@@ -342,9 +342,9 @@ def test_every_skill_curio_ships_carries_curios_frontmatter():
     the categories of the agents it is for (``curio-categories``), and the
     words of a person's message that hand it (``curio-asks``: words
     or phrases in lowercase, a comma between each, each once), as strings.
-    ``images``, ``network-fixes`` and ``scenarios`` alone name words: photo,
-    photos, image, images, frame, frames, video and videos; network, networks,
-    topology, dangling and snap; scenario, scenarios, what if and what-if."""
+    ``images`` and ``scenarios`` alone name words: photo, photos, image,
+    images, frame, frames, video and videos; scenario, scenarios, what if
+    and what-if."""
     skills = _skills()
     shipped = skills.shipped_skills()
     assert [skill.name for skill in shipped] == sorted(path.parent.name for path in SKILLS.glob("*/SKILL.md"))
@@ -372,6 +372,5 @@ def test_every_skill_curio_ships_carries_curios_frontmatter():
             asks[skill.name] = words
     assert asks == {
         "images": ["photo", "photos", "image", "images", "frame", "frames", "video", "videos"],
-        "network-fixes": ["network", "networks", "topology", "dangling", "snap"],
         "scenarios": ["scenario", "scenarios", "what if", "what-if"],
     }
