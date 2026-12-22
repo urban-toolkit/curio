@@ -355,10 +355,10 @@ class TestWhatALeftOutResultCarriedIsHadAgain:
         canvas the chart's skills, and is left out. The model reads one of
         them, which comes whole, then asks of the chart again, whose result
         hands the others again. The turn records each once."""
-        made = client.post("/api/projects", headers=headers, json={"name": "chart", "outputs": [], "spec": {"dataflow": {
-            "nodes": [{"id": "n1", "type": CA, "goal": "", "content": "return 1", "x": 0, "y": 0},
-                      {"id": "chart", "type": CHART, "goal": "", "content": "{}", "x": 200, "y": 0}],
-            "edges": [], "packages": []}}})
+        nodes = [{"id": "n1", "type": CA, "goal": "", "content": "return 1", "x": 0, "y": 0},
+                 {"id": "chart", "type": CHART, "goal": "", "content": "{}", "x": 200, "y": 0}]
+        made = client.post("/api/projects", headers=headers, json={
+            "name": "chart", "outputs": [], "spec": {"dataflow": {"nodes": nodes, "edges": [], "packages": []}}})
         assert made.status_code == 201, made.get_data(as_text=True)
         project = made.get_json()["id"]
         att = _attach(client, headers, project, VA)
