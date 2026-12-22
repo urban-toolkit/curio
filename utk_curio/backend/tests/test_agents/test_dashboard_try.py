@@ -14,6 +14,7 @@ the in-memory engine's one connection does not allow.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import threading
 import time
@@ -22,6 +23,7 @@ from types import SimpleNamespace
 import pytest
 
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.tests._support.run_stops import every_stop_told
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 
 CODE = "curio.builtin/python-computation"
@@ -510,3 +512,171 @@ def test_one_persons_eleventh_try_in_a_minute_is_refused_while_another_guests_is
     assert firsts == ["ok"] * viewer.RUNS_PER_ADDRESS_PER_MINUTE
     assert eleventh == ("refused", agent_text.message("dashboard-try.too-many", tries=viewer.RUNS_PER_ADDRESS_PER_MINUTE))
     assert other[0] == "ok", other
+
+
+# ---------------------------------------------------------------------------
+# A try that ends before its run does
+# ---------------------------------------------------------------------------
+
+class _EndedTry:
+    """alice's try of her dashboard, which ends while its step is on its way:
+    each try's own stop (:attr:`trials`), each call that tells the sandbox of
+    a stop (:attr:`stops`), after which the sandbox holds no node any more,
+    and what the monitor counted, from nothing."""
+
+    def __init__(self, app, alices, sandbox, monkeypatch, folder):
+        from utk_curio.backend.app.execution import sandbox_client
+        from utk_curio.backend.app.monitor import history
+        from utk_curio.backend.app.runs import viewer
+
+        self.app, self.alices, self.sandbox = app, alices, sandbox
+        self.trials, self.run_ids, self.stops = [], [], []
+        start = viewer.start_viewer_run
+
+        def starting(*args, trial, **kwargs):
+            self.trials.append(trial)
+            started = start(*args, trial=trial, **kwargs)
+            self.run_ids.append(started["runId"])
+            return started
+
+        def told(method, path, **kwargs):
+            self.stops.append((method, path, kwargs.get("json")))
+            sandbox.gate.set()
+            return _Reply({"stopped": 1})
+
+        monkeypatch.setattr(viewer, "start_viewer_run", starting)
+        monkeypatch.setattr(sandbox_client, "sandbox_request", told)
+        monkeypatch.setattr(history, "_folder", lambda: folder)
+
+    def answer(self, ends) -> tuple[str, str]:
+        """What the try answers in a turn that ends once ``ends()`` says so."""
+        from utk_curio.backend.app.agents.infrastructure import providers
+
+        alices = self.alices
+        with providers.bounded(ends):
+            return _ask(self.app, alices.key, alices.id, alices.alice, alices.token, {"values": MONTH})
+
+    def counted(self) -> dict:
+        """What the monitor holds once the try's run has ended: the nodes'
+        runs and their errors, and the Usage tab's rows, a run of a dashboard
+        among them."""
+        from utk_curio.backend.app.monitor import counters, errors, usage
+        from utk_curio.backend.app.runs import viewer
+
+        for run_id in self.run_ids:
+            viewer.REGISTRY.get_job(run_id).thread.join(timeout=30)
+        every_stop_told()
+        usage.HISTORY.flush()
+        return {
+            "nodes": counters.snapshot()["total"],
+            "errors": [entry["summary"] for entry in errors.snapshot()["errors"] if entry["source"] == "node"],
+            "usage": [(row["key"], row["count"], row["failed"]) for row in usage.HISTORY.rows()
+                      if row["key"] != "request"],
+        }
+
+
+#: A try that ended counts as one run of its dashboard, not failed, and as no
+#: run of a node.
+ONE_RUN = {"nodes": 0, "errors": [], "usage": [("run", 1, 0)]}
+
+
+@pytest.fixture()
+def ended_try(app, alices, sandbox, monkeypatch, tmp_curio):
+    from utk_curio.backend.app.monitor import counters, errors, usage
+
+    every_stop_told()
+    ended = _EndedTry(app, alices, sandbox, monkeypatch, tmp_curio / "monitor")
+    for record in (counters, errors, usage):
+        record.reset()
+    yield ended
+    for record in (counters, errors, usage):
+        record.reset()
+
+
+@pytest.mark.parametrize("ended_by, answer", [
+    ("its turn", "stopped"), ("its turn", "whole"), ("its turn", "none"), ("its longest wait", "stopped"),
+])
+def test_a_try_that_ends_ends_its_step_in_the_sandbox_and_nothing_records_the_step(
+    ended_try, sandbox, monkeypatch, ended_by, answer,
+):
+    """Its turn's Stop or clock, or the longest a try waits, comes while Grid
+    runs in the sandbox. The sandbox is told once, by the key Grid's request
+    carried. Whatever it answers then, that Grid's run was stopped, all Grid
+    made, or nothing, no tile reads it, what Grid made is forgotten, and Grid
+    counts neither as run nor as failed."""
+    from utk_curio.backend.app.agents.application import dashboard_tries
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox import run_place
+
+    began = threading.Event()
+
+    def run(method, path, **kwargs):
+        began.set()
+        reply = sandbox.run(method, path, **kwargs)
+        if answer == "none":
+            raise SandboxTransportError({"error": "sandbox_timeout", "message": "The sandbox did not respond."}, 504)
+        return _Reply(run_place.stopped_reply()) if answer == "stopped" else reply
+
+    monkeypatch.setattr(node_exec, "sandbox_request", run)
+    sandbox.hold.add("grid")
+    ends = began.is_set
+    if ended_by == "its longest wait":
+        # Once Grid runs, more than the longest wait passes between two looks
+        # at the clock.
+        looks = itertools.count(1)
+        monkeypatch.setattr(dashboard_tries, "time", SimpleNamespace(
+            monotonic=lambda: next(looks) * (dashboard_tries.MAX_WAIT_S + 1) if began.is_set() else 0,
+        ))
+        ends = threading.Event().is_set
+
+    assert ended_try.answer(ends) == ("error", agent_text.message("dashboard-try.out-of-time"))
+    assert ended_try.counted() == ONE_RUN
+    [(name, body)] = sandbox.runs
+    assert name == "grid"
+    assert ended_try.stops == [("post", "/stop", {"key": body["stop_key"]})]
+    assert sandbox.reads == []
+    assert sandbox.forgotten == [body["session_id"]]
+    assert _kept_rows() == 0
+
+
+@pytest.mark.parametrize("on_its_way", ["waits for a place", "downloads a file it reads"])
+def test_a_try_that_ends_before_its_step_goes_sends_no_step(ended_try, sandbox, monkeypatch, on_its_way):
+    """Grid waits for a place among the dashboards' steps, or its data is
+    still on its way, when the try ends. Grid's code never reaches the
+    sandbox, which is told nothing, and a file that could not be downloaded
+    by then is no failure of Grid's."""
+    from utk_curio.backend.app.datasets.infrastructure import left_out_files
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.app.runs import viewer
+
+    reached = threading.Event()
+
+    def until_the_try_ends():
+        reached.set()
+        assert ended_try.trials[0].stop.wait(timeout=30), "the try never ended"
+
+    class _Places:
+        """The places of the dashboards' steps, none free until the try ends."""
+
+        def __enter__(self):
+            until_the_try_ends()
+
+        def __exit__(self, *raised):
+            return None
+
+    def resolve(code, dataflow_id, account, formats=None):
+        if formats is not None:  # the run's own read of its data, not its key's
+            until_the_try_ends()
+            left_out_files.unavailable("datasets/stop.probe@1/data/probe.csv", "probe.csv could not be downloaded")
+        return {}
+
+    if on_its_way == "waits for a place":
+        monkeypatch.setattr(viewer, "_SLOTS", _Places())
+    else:
+        monkeypatch.setattr(node_exec, "resolve_dataset_paths", resolve)
+
+    assert ended_try.answer(reached.is_set) == ("error", agent_text.message("dashboard-try.out-of-time"))
+    assert ended_try.counted() == ONE_RUN
+    assert sandbox.runs == [] and ended_try.stops == []
+    assert _kept_rows() == 0

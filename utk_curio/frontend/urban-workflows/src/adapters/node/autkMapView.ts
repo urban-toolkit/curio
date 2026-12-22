@@ -37,10 +37,17 @@
  * run keeps for the map) or else the middle of the view, as far from it as the
  * eye is high, so it only ever turns a view that looks straight down: the
  * framed one, or autk-map's own for a map with nothing to frame. A camera's
+ * `fitBounds` is Curio's framing there: the grammar's run fits the map with
+ * autk-map's plain `fitBounds`, on the ground of the first layer it loaded
+ * alone, and Curio frames it again on every layer, with the buildings to
+ * their tops (`withoutFitBounds`). A camera's
  * `motion` is a tour, which the grammar's run starts from its own view, before
  * Curio frames the map, and which would set the camera at every frame: once
  * Curio framed and turned a map, it plays the tour again with the grammar's
- * `playCameraMotion`, from the turned view, which stops the run's.
+ * `playCameraMotion`, from the turned view, which stops the run's. A camera's
+ * `route` is a drive along a path that the grammar's run plays from views of
+ * its own, setting the camera at every frame until it ends: it plays on over
+ * Curio's framing, as the run started it.
  *
  * A map in terrain mode (`terrain`) keeps the view its terrain fits, turned by
  * its camera, as the grammar's run left it, with the run's own tour: Curio
@@ -57,9 +64,10 @@
  * instead: `mapViews` takes each map's camera before the redraw, and
  * `keepMapViews` puts it back on the new maps, flat or in terrain mode, and
  * stops the tour the run started on the new map. A map whose entry now writes
- * another camera than the one it was drawn with, its center or its tour
- * included, shows that camera's view and plays its tour. Given the panes of
- * the documents the two draws ran, each view goes back to the map of its key
+ * another camera than the one it was drawn with, its center, its tour or its
+ * route included, shows that camera's view and plays its tour, and the drive
+ * the run started along its route plays on. Given the panes of the documents
+ * the two draws ran, each view goes back to the map of its key
  * (`autkViews.mapKey`: a map's `id`, else its index), so a map with an id
  * keeps its view wherever the document now lists it; without them, by the
  * maps' order.
@@ -123,9 +131,17 @@ function tourKey(map: any): string | undefined {
     return JSON.stringify(motion.map((step: any) => [step?.type ?? null, step?.amount ?? null, step?.seconds ?? null, step?.pan ?? null]));
 }
 
-/** Whether *view* was taken under the camera *map*'s entry writes now: its zoom, pitch and bearing, its center and its tour. */
+/** The drive *map*'s camera writes (`route`), as a key the same however its fields are ordered; none when it writes none. */
+function routeKey(map: any): string | undefined {
+    const route = (map?.[SPEC_CAMERA] as SpecCamera | undefined)?.camera?.route;
+    if (!route || typeof route !== 'object') return undefined;
+    const { path, bbox, driveSeconds, turnSeconds, riseSeconds, eyeHeight, lookAhead } = route;
+    return JSON.stringify([path, bbox, driveSeconds, turnSeconds, riseSeconds, eyeHeight, lookAhead]);
+}
+
+/** Whether *view* was taken under the camera *map*'s entry writes now: its zoom, pitch and bearing, its center, its tour and its route. */
 const sameCamera = (view: MapView, map: any): boolean =>
-    view.camera === cameraKey(map) && view.center === centerKey(map) && view.tour === tourKey(map);
+    view.camera === cameraKey(map) && view.center === centerKey(map) && view.tour === tourKey(map) && view.route === routeKey(map);
 
 /**
  * What tells the person that something failed on a map once its run has
@@ -195,8 +211,51 @@ function stopRunTour(grammar: unknown, index: number): void {
 function turnBySpecCamera(map: any): boolean {
     const turn = map?.[SPEC_CAMERA] as SpecCamera | undefined;
     if (!turn) return false;
-    turn.applyCamera(map, turn.camera);
+    turn.applyCamera(map, withoutFitBounds(turn.camera));
+    keepZoomScale(map, turn.camera);
     return true;
+}
+
+/**
+ * What gave a camera's `zoom` its distance when Curio last turned a map by
+ * it, as autk-grammar's `applyCamera` reads it: the height of the map's
+ * canvas in CSS pixels, the camera's vertical field of view in radians, and
+ * the CRS of the map's workspace, whose world's width a zoom level shows in
+ * 2^zoom tiles of 256 pixels. The e2e framing check reads it with the map's
+ * view (`mapViews`) to know how far the zoom put the eye.
+ */
+export type ZoomScale = { height: number; fovy: number; crs: string };
+
+/** Set on a map Curio turned by a camera with a `zoom`: that zoom's `ZoomScale`. */
+const ZOOM_SCALE = Symbol.for('curio.autk.zoomScale');
+
+/**
+ * Keep on *map* the scale its camera's `zoom` was just turned at; none when
+ * the camera writes no zoom, or the canvas has no height, where `applyCamera`
+ * skips the zoom and keeps the eye's distance.
+ */
+function keepZoomScale(map: any, camera: CameraSpec): void {
+    const height = map.canvas?.clientHeight;
+    const fovy = typeof map.camera?.getFovyRadians === 'function' ? map.camera.getFovyRadians() : NaN;
+    if (typeof camera.zoom === 'number' && height > 0 && Number.isFinite(fovy)) {
+        const scale: ZoomScale = { height, fovy, crs: String(map.workspaceCrs ?? '') };
+        map[ZOOM_SCALE] = scale;
+    } else {
+        delete map[ZOOM_SCALE];
+    }
+}
+
+/**
+ * *camera* without its `fitBounds`, which asks the grammar's `applyCamera` to
+ * fit the map with autk-map's plain `fitBounds`, on the ground of the first
+ * layer it loaded alone: the view Curio turns stands in for that fit, framed
+ * on every layer with the buildings to their tops (`frameMap`), or autk-map's
+ * own for a map with nothing to frame.
+ */
+function withoutFitBounds(camera: CameraSpec): CameraSpec {
+    if (!('fitBounds' in camera)) return camera;
+    const { fitBounds: _fit, ...turn } = camera;
+    return turn;
 }
 
 /**
@@ -430,14 +489,15 @@ export function frameMaps(grammar: any, report?: MapProblem): void {
 /**
  * Where a map's camera stands, the origin of the world it stands in, the
  * camera its entry wrote when it was drawn, when it wrote one (`cameraKey`:
- * its zoom, pitch and bearing; `centerKey` and `tourKey`: its center and its
- * tour, when it wrote them), the view Curio framed it at before that camera
- * turned it, when it did, and the map's key in the document it was drawn
- * from, when that was given.
+ * its zoom, pitch and bearing; `centerKey`, `tourKey` and `routeKey`: its
+ * center, its tour and its route, when it wrote them), the view Curio framed
+ * it at before that camera turned it, when it did, the scale that camera's
+ * zoom was turned at, when it writes a zoom (`ZoomScale`), and the map's key
+ * in the document it was drawn from, when that was given.
  */
 export type MapView = {
     eye: number[]; lookAt: number[]; up: number[]; origin: number[] | null; camera?: string;
-    center?: string; tour?: string; framed?: FramedView; key?: string | number;
+    center?: string; tour?: string; route?: string; framed?: FramedView; zoomScale?: ZoomScale; key?: string | number;
 };
 
 /**
@@ -479,8 +539,12 @@ export function mapViews(grammar: any, panes?: ViewPanes | null): Array<MapView 
             if (center !== undefined) view.center = center;
             const tour = tourKey(map);
             if (tour !== undefined) view.tour = tour;
+            const route = routeKey(map);
+            if (route !== undefined) view.route = route;
             const framed = map[FRAMED_VIEW] as FramedView | undefined;
             if (framed) view.framed = { eye: [...framed.eye], lookAt: [...framed.lookAt], up: [...framed.up] };
+            const scale = map[ZOOM_SCALE] as ZoomScale | undefined;
+            if (scale) view.zoomScale = { ...scale };
             if (panes) view.key = mapKey(panes, index);
             return view;
         } catch {
@@ -509,6 +573,7 @@ function putBackView(map: any, view: MapView): boolean {
         const framed: FramedView = { eye: moved(view.framed.eye), lookAt: moved(view.framed.lookAt), up: [...view.framed.up] };
         map[FRAMED_VIEW] = framed;
     }
+    if (view.zoomScale) map[ZOOM_SCALE] = { ...view.zoomScale };
     drawGivenCamera(map);
     map[VIEWED] = true;
     return true;

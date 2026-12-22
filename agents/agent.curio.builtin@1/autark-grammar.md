@@ -11,13 +11,18 @@ the schema's own choices between them. A section `source-<type>` ends the
 line of the data source of that `type`, each `{name}` in it the schema's
 words on one of that source's fields.
 
+A section that `AUTK_NODE_WORDS` (`contracts.py`) names takes the place of the
+schema's words on a key a node runs otherwise than they say, or not all of,
+wherever an agent reads them: in the skill, in the reply schema and in what the
+document check says. It holds no `{name}`.
+
 ## intro
 
 {label} nodes ({template}) are controlled through grammar: their content is one JSON document that follows the Autark grammar's JSON Schema ({schema_id}). Keys the schema does not name are allowed. A document names at least one of {families}.
 
 ## inputs
 
-In the document, the node's inputs are the layers named "{first}", "{second}", ... in the order of its input circles; the layers an upstream {label} node produces keep their table names, such as "table_osm_buildings". The document writes no "data" entry for its inputs. An input of several layers is named one layer at a time, by a layer chip such as "{{inputs.chip:0:table_osm_buildings}}": its input chip is refused. A raster input is drawn on a map by one band, "getFnv": "band_1", "band_2" and so on, and so are a "geotiff" the document's "data" loads and a "heatmap" it builds, whose bands are also named by their aggregate and table ("count.noise" counts the rows of the table "noise"). A "geotiff" names its file by its path from the folder Curio was started from, as "pbfFileUrl" does, or by a URL. With isolated node execution, a path reads only the example data Curio ships; name any other file by its URL. A "heatmap" bins, and a "join" reads, a table the document's own "data" loads before it, or a table of the node's input, named as above ("{first}", or a layer's own name), which the node loads into the entry's workspace and does not hand on again unless a "join" wrote its columns onto it; a heatmap's "near.distance" is in the map's planar units (EPSG:3395), about three quarters of a meter on the ground at Chicago, and each "groupBy" entry is a band that counts the rows near a cell ("count", or "weighted" by 1 / (distance + 1)) or aggregates their "column" ("sum", "avg", "min", "max"): every entry names its "aggregateFn", and a heatmap without "groupBy" has one band that counts the rows ("count.noise"); "normalize": true rescales a band from 0 to 1 across the grid's cells and ends its name in "_norm" ("count.noise_norm"), and bands of one aggregate over different columns add their column ("avg.noise.db"). An "update" and a "drop" read a table of the node's input as a "join" does, and the node hands on a table an "update" changed; a "sql" query reads the tables the document's own "data" loads before it. No compute pass reads a raster: compute over a raster's cells in a Python node. "selectFields" reads a table from the node's input and names columns some feature of it holds, or the run fails.
+In the document, the node's inputs are the layers named "{first}", "{second}", ... in the order of its input circles; the layers an upstream {label} node produces keep their table names, such as "table_osm_buildings". The document writes no "data" entry for its inputs. An input of several layers is named one layer at a time, by a layer chip such as "{{inputs.chip:0:table_osm_buildings}}": its input chip is refused. A raster input is drawn on a map by one band, "getFnv": "band_1", "band_2" and so on, or in true color by three ("rgbBands"), and so are a "geotiff" the document's "data" loads and a "heatmap" it builds, whose bands are also named by their aggregate and table ("count.noise" counts the rows of the table "noise"). A "geotiff" names its file by its path from the folder Curio was started from, as "pbfFileUrl" does, or by a URL. With isolated node execution, a path reads only the example data Curio ships; name any other file by its URL. A "heatmap" bins, and a "join" reads, a table the document's own "data" loads before it, or a table of the node's input, named as above ("{first}", or a layer's own name), which the node loads into the entry's workspace and does not hand on again unless a "join" wrote its columns onto it; a heatmap's "near.distance" is in the map's planar units (EPSG:3395), about three quarters of a meter on the ground at Chicago, and each "groupBy" entry is a band that counts the rows near a cell ("count", or "weighted" by 1 / (distance + 1)) or aggregates their "column" ("sum", "avg", "min", "max"): every entry names its "aggregateFn", and a heatmap without "groupBy" has one band that counts the rows ("count.noise"); "normalize": true rescales a band from 0 to 1 across the grid's cells and ends its name in "_norm" ("count.noise_norm"), and bands of one aggregate over different columns add their column ("avg.noise.db"). An "update" and a "drop" read a table of the node's input as a "join" does, and the node hands on a table an "update" changed; a "sql" query reads the tables the document's own "data" loads before it. No compute pass reads a raster: compute over a raster's cells in a Python node. "selectFields" reads a table from the node's input and names columns some feature of it holds, or the run fails.
 
 ## data
 
@@ -69,11 +74,15 @@ Every pass also takes "writeBack": {write_back}
 
 ## views
 
-A node draws every map and plot of its document, each in a pane of its own: the maps in the order of "map", then the plots in the order of "plot", arranged by "layout" and stacked without it. An "id" names a map or a plot and is unique among them: a link in "links" names a plot by its "id" (else its "dataRef") and a map by its "id", and two plots of one table each need an "id". In a node of several views, each view with an "id" has an interaction dot of its own, which a plan's interaction edge names with "fromView" or "toView".
+A node draws every map and plot of its document, each in a pane of its own: the maps in the order of "map", then the plots in the order of "plot", arranged by "layout" and stacked without it. An "id" names a map or a plot and is unique among them: a link in "links" names a plot by its "id" (else its "dataRef") and a map by its "id", and two plots of one table each need an "id". In a node of several views, each view with an "id" has an interaction dot of its own, which a plan's interaction edge names with "fromView" or "toView". A link joins a plot to a map: a node does not run yet a link from one plot to another, or one whose "action" is "filter".
 
 ## map
 
 "map": {description} Requires {map_fields}, and each entry of "{layers}" requires {layer_fields}. "colorMapInterpolator" is one of {interpolators}. A layer that shows a legend names it with "title": {layer_title}
+
+## camera-fit-bounds
+
+Frame the map on all its layers, as it opens without this, before "pitch" and "bearing" turn it. A camera with it takes no "center", "zoom" or "route", and its map no "terrain".
 
 ## layer-keys
 
@@ -85,8 +94,36 @@ Each entry of "{layers}" also takes:
 
 ## plot-keys
 
-Every mark takes these: "color" names the column its marks are colored by. Numbers take "colorMapInterpolator", a sequential or diverging "interpolate" scheme of the map's list, from the lowest value to the highest, or over "colorMapRange" ([low, high]), or between percentiles with "normalization" ({"mode": "percentile", "lowerPercentile": 5, "upperPercentile": 95}). Categories take "categoricalColorMapInterpolator", a "scheme" of that list, in the order of "colorMapDomain" when it is given. "tickFormats" holds the d3-format specifiers of the x and y tick labels, such as [",d", ".1f"]; "axisLabels" titles the axes in the order of "axis"; "selection" lists the rows drawn selected, by their positions among the rows the plot draws, from 0. "markColor" and "highlightColor", as "#rrggbb", color the marks no value colors and the selected ones. autk-plot keeps one of each for the whole page, for every plot of every node, and each node's run sets them, back to autk-plot's own when its plots set none: give every plot of a dataflow the same "markColor" and "highlightColor", or none.
+Every mark takes these: "color" names the column its marks are colored by. Numbers take "colorMapInterpolator", a sequential or diverging "interpolate" scheme of the map's list, from the lowest value to the highest, or over "colorMapRange" ([low, high]), or between percentiles with "normalization" ({"mode": "percentile", "lowerPercentile": 5, "upperPercentile": 95}). Categories take "categoricalColorMapInterpolator", a "scheme" of that list, in the order of "colorMapDomain" when it is given. "tickFormats" holds the d3-format specifiers of the x and y tick labels, such as [",d", ".1f"]; "axisLabels" titles the axes in the order of "axis", and a "density" plot of groups needs it, its values' title first; "selection" lists the rows drawn selected, by their positions among the rows the plot draws, from 0. "markColor" and "highlightColor", as "#rrggbb", color the marks no value colors and the selected ones. autk-plot keeps one of each for the whole page, for every plot of every node, and each node's run sets them, back to autk-plot's own when its plots set none: give every plot of a dataflow the same "markColor" and "highlightColor", or none.
 
 ## elements
 
 A map layer's or a plot's "osmElements": {elements} It reads a table the document's own "osm" source loads; a table of the node's input is drawn row by row. The views of one node that read the same table all write "osmElements": true, or none does.
+
+## links
+
+Links a plot to a layer of a map: a selection in the plot highlights the same rows on the layer, and a pick on the layer selects them in the plot.
+
+## links-action
+
+"highlight", the default.
+
+## links-target
+
+The "id" of the map.
+
+## regions
+
+Named regions drawn on the map. With "flowData", a trip matches when either of its ends lies in a region, on its boundary included. A run refuses them in a CRS autk-core does not support.
+
+## region-name
+
+Name of the region, unique among the names of the map's "regions".
+
+## flow-data
+
+Trips of a table, drawn as points at the origins and destinations of the trips the map's "regions" match, in two layers of the map, "flow-origins" and "flow-destinations", which no other layer may take. Without regions it draws no points. A run refuses it in a CRS autk-core does not support.
+
+## map-ui
+
+The floating controls autk-map shows on a map, set apart: the menu and the legend, each shown unless it is set to false. The "made with autark" credit stays. A run refuses another key, and a value that is not true or false.

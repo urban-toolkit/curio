@@ -26,9 +26,11 @@ on a thread of its own that holds a place among its asker's agent jobs
 until the try ends and is forgotten (:class:`TryRun`). The turn waits for
 it, and the turn's Stop or its clock ends that wait at once: the steps not
 yet started never start, nothing more of what the try made is read, and the
-turn is told nothing was kept, while a step that runs in the sandbox ends
-on its own, as a run on the server's Cancel lets it end, its place held
-until then. A step only a browser runs is named, not run.
+turn is told nothing was kept, while the sandbox ends the steps it runs,
+with every process their code started (``execution/run_stop.py``). The
+place is held until those steps have ended, which a Python step already
+running in a sandbox started without isolation does by itself. A step only
+a browser runs is named, not run.
 The outputs of the named nodes are read and described as
 ``upstream_schema.summarize`` describes an input, holding none of the
 asker's saved keys, and the checks the call gives a named node run on the
@@ -200,13 +202,15 @@ class _Trial:
     answers, the person they run as, by id, and whether it was stopped."""
 
     def __init__(self, asker_id, project_id: str, plan, keys: dict):
+        from utk_curio.backend.app.execution.run_stop import RunStop
         from utk_curio.common.kept_sessions import new_session_id
 
         self.asker_id = asker_id
         self.project_id = project_id
         self.plan = plan
         self.session = new_session_id()
-        self.cancelled = threading.Event()
+        # Set, no step starts and the sandbox ends the ones it runs.
+        self.cancelled = RunStop()
         self._lock = threading.Lock()
         self.media: list = []
         # Every saved key of the asker's, then each key a step is handed: an
@@ -243,7 +247,7 @@ class _Trial:
             # no output and installs nothing, as a dashboard viewer's step.
             node_id=None, input=call.input, dataflow_id=self.project_id, node_name=step.label,
             save_output_dataset=False, input_slots=call.slots, kept_media=kept_media,
-            timeout_s=runner.exec_timeout_s(),
+            timeout_s=runner.exec_timeout_s(), stop=self.cancelled,
         )
         run_node = node_exec.execute_js_node if call.engine == "javascript" else node_exec.execute_python_node
         reply, _status = run_node(self.asker(), self.session, node_run)
@@ -287,9 +291,10 @@ class _Trial:
 def _driven(trial: _Trial, stopping) -> tuple[dict, dict, set]:
     """Drive *trial*'s plan, its steps on the engine's threads, each in an app
     context of this thread's app and for the visitor this thread serves; a
-    Stop of the turn cancels the steps not yet started. Every step's last
-    event, by node id; the outputs each node hands on, those its values do
-    not reach among them; and the nodes whose outputs the try made."""
+    Stop of the turn cancels the steps not yet started and ends those that
+    run. Every step's last event, by node id; the outputs each node hands on,
+    those its values do not reach among them; and the nodes whose outputs the
+    try made."""
     from utk_curio.backend.app.execution.run_engine import node_input, passed_on, run_events
 
     def wrap(fn):
@@ -329,9 +334,8 @@ class TryRun:
     try's steps end (:func:`_driven`), *answer* has read what they made and
     *forget* has forgotten it, whether or not a turn still waits for it: a
     turn whose Stop or clock ends its wait (:meth:`wait`) is answered at
-    once, its try starts no step and reads nothing more
-    (``trial.cancelled``), and a step that runs ends on its own in the
-    sandbox, as a run on the server's Cancel lets one end. The person the
+    once, its try starts no step and reads nothing more, and the sandbox ends
+    the steps it runs (``trial.cancelled``, a ``RunStop``). The person the
     place is counted for is *person*, the attachment *attachment_id*."""
 
     def __init__(self, trial: _Trial, person: str, attachment_id: str, answer: Callable, forget: Callable):
@@ -424,8 +428,9 @@ class TryRun:
     def wait(self, stopping: Callable[[], bool]) -> bool:
         """Wait for the try to end: True once it did, False as soon as
         *stopping* says the turn stops first. Then the try starts no step
-        and reads nothing more (``trial.cancelled``), and a step that runs
-        ends on its own, its place held until then."""
+        and reads nothing more, and the sandbox is told to end the steps it
+        runs (``trial.cancelled``), which nothing here waits for: the try
+        holds its place until they have ended."""
         while not self.done.wait(LOOK_S):
             if not stopping():
                 continue
@@ -1090,7 +1095,7 @@ def _tried(user_key: str, project_id: str, loop_ctx: dict, named: list, values: 
         return (*_not_run(busy), None)
     if not running.wait(stopping):
         # The turn stopped while the try ran: nothing it made is read or
-        # kept, and a step that runs ends on its own, holding its place.
+        # kept, and the sandbox ends the steps it runs (TryRun.wait).
         return (*_not_run(agent_text.message("dataflow-try.stopped-while-running")), None)
     return "ok", running.outcome(), spec
 

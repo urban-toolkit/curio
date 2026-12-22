@@ -172,6 +172,17 @@ _AUTK_MAP_PLACEMENT_JS = """(id) => {
     };
 }"""
 
+# What is drawn in SVG over an Autark map: each svg beside its canvas that holds
+# an element, by its class and what it holds. autk-map lays its own there, empty
+# over a map of regions; the icons of its buttons are deeper in the page.
+_AUTK_MAP_SVG_OVER_JS = """(id) => {
+    const canvas = document.getElementById('autk-grammar-map-' + id);
+    if (!canvas) return [];
+    return [...canvas.parentElement.children]
+        .filter((el) => el.tagName.toLowerCase() === 'svg' && el.childElementCount > 0)
+        .map((svg) => ({ svg: svg.getAttribute('class') || 'of no class', holds: svg.innerHTML.slice(0, 300) }));
+}"""
+
 
 def assert_autark_map_drawn(
     page, node_id: str, *, view: int = 0, timeout: float = 30000, attach_as: str = ""
@@ -184,7 +195,8 @@ def assert_autark_map_drawn(
     gets the canvas pixels, the canvas as an element, viewport and full-page
     screenshot, and how the canvas is placed, so a map that drew but does not
     show can be told apart from one that did not draw. *view* is the map's
-    place among the node's maps.
+    place among the node's maps. Nothing may be drawn in SVG over the map: an
+    svg beside its canvas that holds an element fails, named with what it holds.
     """
     import base64
 
@@ -228,6 +240,11 @@ def assert_autark_map_drawn(
     assert colours > 8 and opaque > 0.5, (
         f"{who}: the map canvas is {opaque:.0%} opaque with {colours} opaque "
         f"colours, so no map was drawn"
+    )
+    over = page.evaluate(_AUTK_MAP_SVG_OVER_JS, element)
+    assert not over, (
+        f"{who}: drawn in SVG over its map, not by the map itself: "
+        + "; ".join(f"the svg {drawn['svg']} holds {drawn['holds']}" for drawn in over)
     )
 
 
@@ -331,7 +348,17 @@ def autark_map_framing(page, node_id: str, *, view: int = 0, min_span: float = A
     if problem:
         return f"{problem}, at the view it was framed at before its camera turned it"
     return _turn_problem(node_id, framed, (page.evaluate(_AUTK_MAP_VIEWS_JS, node_id) or [])[view:view + 1],
-                         first=view)
+                         first=view, canvas_height=autark_canvas_height(page, node_id, view))
+
+
+def autark_canvas_height(page, node_id: str, view: int = 0) -> int | None:
+    """How many CSS pixels high the page lays out the canvas of an Autark
+    node's map number *view*, which a camera's ``zoom`` is turned at; None when
+    the node has no such canvas."""
+    return page.evaluate(
+        "(id) => document.getElementById('autk-grammar-map-' + id)?.clientHeight ?? null",
+        autark_view_element(node_id, view),
+    )
 
 
 def _view_angles(view: dict) -> tuple[float, float, float]:
@@ -354,11 +381,36 @@ def true_up(pitch: float, bearing: float) -> list[float]:
     return [math.cos(p) * math.sin(b), math.cos(p) * math.cos(b), math.sin(p)]
 
 
-def _turn_problem(node_id: str, framed: list, turned: list, *, first: int = 0) -> str | None:
+#: The width of the world a web map shows at zoom 0 in one tile of 256 pixels,
+#: in the units of a workspace's CRS: 2 pi times the earth's radius of
+#: 6,378,137 m in the Mercator CRSs, 360 degrees in longitude and latitude.
+ZOOM_WORLD_WIDTHS = {"EPSG:3395": 2 * math.pi * 6378137, "EPSG:3857": 2 * math.pi * 6378137, "EPSG:4326": 360.0}
+
+
+def zoom_distance(zoom: float, scale: dict) -> float | None:
+    """How far autk-grammar's ``applyCamera`` puts the eye from the point it
+    looks at for a camera's *zoom*: the world's width a web map shows at that
+    zoom in 2^zoom tiles of 256 pixels, over those pixels, times the pixels of
+    the canvas's height that the view's field of view spans. *scale* is what
+    the zoom was turned at, as a map's view hands it on (``zoomScale``): the
+    canvas's height in CSS pixels, the camera's vertical field of view in
+    radians and the workspace's CRS. None in a CRS of no ``ZOOM_WORLD_WIDTHS``,
+    where the grammar scales the world by the CRS's own scale at the point."""
+    world = ZOOM_WORLD_WIDTHS.get(scale["crs"])
+    if world is None:
+        return None
+    return world / (256 * 2 ** zoom) * scale["height"] / (2 * math.tan(scale["fovy"] / 2))
+
+
+def _turn_problem(node_id: str, framed: list, turned: list, *, first: int = 0,
+                  canvas_height: int | None = None) -> str | None:
     """Why a map its camera turns does not stand where the camera puts its
     framed view (*framed*, each map's view before the turn; *turned*, after),
     or None when each does. *first* is the place of the first of them among
-    the node's maps."""
+    the node's maps. A zoom puts the eye as far as ``zoom_distance`` says at
+    the scale it was turned at, which the view hands on (``zoomScale``), and
+    whose height is the one the page lays the map's canvas out at
+    (*canvas_height*, ``autark_canvas_height``)."""
     problems = []
     for index, (before, after) in enumerate(zip(framed, turned), start=first):
         if not before or not after or not after.get("camera"):
@@ -366,7 +418,19 @@ def _turn_problem(node_id: str, framed: list, turned: list, *, first: int = 0) -
         zoom, pitch, bearing = json.loads(after["camera"])
         pitch, bearing = pitch or 0, (bearing or 0) % 360
         high = before["eye"][2] - before["lookAt"][2]
-        far = 10000 / 2 ** (zoom - 10) if zoom is not None else high
+        scale = after.get("zoomScale")
+        if zoom is not None and not scale:
+            problems.append(f"map {index}'s view hands on no scale its zoom {zoom} was turned at (zoomScale)")
+            continue
+        if zoom is not None and scale["height"] != canvas_height:
+            problems.append(f"map {index}'s zoom {zoom} was turned at a canvas {scale['height']} pixels high, which "
+                            f"the page lays out {canvas_height} high")
+            continue
+        far = zoom_distance(zoom, scale) if zoom is not None else high
+        if far is None:
+            problems.append(f"map {index}'s workspace is in {scale['crs']}, where this check does not know how far "
+                            f"zoom {zoom} puts the eye")
+            continue
         distance, at_pitch, at_bearing = _view_angles(after)
         apart = lambda a, b: max(abs(x - y) for x, y in zip(a, b))  # noqa: E731
         if apart(after["lookAt"], before["lookAt"]) > TURNED_SAME_VIEW * far:

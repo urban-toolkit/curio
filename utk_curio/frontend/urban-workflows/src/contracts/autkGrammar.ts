@@ -38,10 +38,12 @@ const layerIdOf = (layer: unknown): string | undefined => fieldOf(layer, "title"
  * one. A plot without an id is known by its `dataRef`, so no two plots are
  * known by one name. Each link names a plot (its `id`, else its `dataRef`), a
  * map by its `id`, and a layer of that map: its `layer`, a layer's `title`,
- * else its `dataRef`, or without it a layer that draws the plot's table. The
- * grammar checks its ids as its run starts and its links once it drew, so a
- * node checks both before it loads anything. Links join views: a document
- * that draws none is told it runs nothing, not of its links.
+ * else its `dataRef`, or without it a layer that draws the plot's table. A
+ * link whose target names a plot and no map links two plots, which the grammar
+ * draws and a node does not run yet (autkPlotLinkProblem). The grammar checks
+ * its ids as its run starts and its links once it drew, so a node checks both
+ * before it loads anything. Links join views: a document that draws none is
+ * told it runs nothing, not of its links.
  */
 export function autkViewProblem(spec: unknown): string | null {
   if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return null;
@@ -76,6 +78,7 @@ export function autkViewProblem(spec: unknown): string | null {
     const plot = plots.find((p) => plotNameOf(p) === source);
     if (plot === undefined) return fill(rules.linkSource, { source });
     const map = maps.find((m) => fieldOf(m, "id") === target);
+    if (map === undefined && plots.some((p) => plotNameOf(p) === target)) continue;
     if (map === undefined) return fill(rules.linkTarget, { target });
     const layer = fieldOf(link, "layer");
     const table = fieldOf(plot, "dataRef");
@@ -291,11 +294,63 @@ export function autkOsmElementsProblem(spec: unknown): string | null {
 }
 
 /**
+ * What a document is told when one of its links joins two plots, else null:
+ * the first link whose target names a plot (its `id`, else its `dataRef`) and
+ * no map (by its `id`), with where it is written, as a key a node does not run
+ * yet is told (autkGrammar.json's `plotToPlotLink`). autk-grammar 5.7.4 draws
+ * such a link, and a node links a plot to a map only.
+ */
+export function autkPlotLinkProblem(spec: unknown): string | null {
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return null;
+  const document = spec as Record<string, unknown>;
+  const maps = listOf(document.map);
+  const plots = listOf(document.plot);
+  for (const { path, object: link } of objectsAt(document, "links[]")) {
+    const target = fieldOf(link, "target");
+    if (target === undefined || maps.some((m) => fieldOf(m, "id") === target)) continue;
+    if (plots.some((p) => plotNameOf(p) === target)) {
+      const source = String(fieldOf(link, "source"));
+      return autkNotRunYet(fill(autkGrammar.plotToPlotLink, { source, target }), path);
+    }
+  }
+  return null;
+}
+
+/**
+ * What a document is told when a map's `flowData` reads its trips from a table
+ * a compute pass writes under a name of its own, else null: the first such
+ * map, with where it is written, as a key a node does not run yet is told
+ * (autkGrammar.json's `flowDataOfPass`). autk-grammar reads the columns a
+ * `flowData` names from autk-db, which holds a pass's table only with the
+ * pass's `writeBack`, and then with its columns in one. Both are of one
+ * workspace, the map's and the pass's. A pass that changes a table in place
+ * leaves the columns the table was loaded with, which a `flowData` reads.
+ */
+export function autkFlowDataProblem(spec: unknown): string | null {
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return null;
+  const document = spec as Record<string, unknown>;
+  const passes = listOf(document.compute);
+  for (const { path, object: map } of objectsAt(document, "map[]")) {
+    const table = fieldOf((map as Record<string, unknown> | null)?.flowData, "dataRef");
+    if (!table) continue;
+    const pass = passes.findIndex((entry) => {
+      const { viewpoints } = (entry ?? {}) as Record<string, unknown>;
+      const over = fieldOf(entry, "dataRef") ?? fieldOf(viewpoints, "dataRef");
+      return fieldOf(entry, "outputTableName") === table && over !== table && workspaceOf(entry) === workspaceOf(map);
+    });
+    if (pass >= 0) return autkNotRunYet(fill(autkGrammar.flowDataOfPass, { table, pass: String(pass) }), path);
+  }
+  return null;
+}
+
+/**
  * What a document that writes a key a node does not run is told, else null.
  * A key autk-grammar 5 renamed comes first, named with its new name; then a
  * key of autk-grammar 5 a node does not run yet. The first of autkGrammar.json's
  * keys the document writes is the one it is told of, with where it is written.
- * Then an OpenStreetMap table of its own read both as elements and row by row
+ * Then a link from one plot to another (autkPlotLinkProblem), then a map's
+ * trips read from a table a compute pass writes (autkFlowDataProblem), then an
+ * OpenStreetMap table of its own read both as elements and row by row
  * (autkOsmElementsProblem). Last, a compute pass over a raster the document's
  * own data writes, which a node does not run either (autkRasterPassProblem).
  */
@@ -311,5 +366,8 @@ export function autkKeyProblem(spec: unknown): string | null {
     const path = written(document, rule);
     if (path !== null) return autkNotRunYet(rule.what, path);
   }
-  return autkOsmElementsProblem(document) ?? autkRasterPassProblem(document, ownRasters(document));
+  return autkPlotLinkProblem(document)
+    ?? autkFlowDataProblem(document)
+    ?? autkOsmElementsProblem(document)
+    ?? autkRasterPassProblem(document, ownRasters(document));
 }

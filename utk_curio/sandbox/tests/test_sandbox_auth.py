@@ -27,6 +27,7 @@ GUARDED = (
     ("post", "/execJs", {"json": {"code": "return 1;", "file_path": "",
                                   "nodeType": "curio.builtin/python-computation",
                                   "dataType": ""}}),
+    ("post", "/stop", {"json": {"key": "0" * 32}}),
     ("get", "/get", {"query_string": {"fileName": "does-not-exist"}}),
     # Map tiles are read for whoever the backend says asks for them.
     ("post", "/map-tiles/open", {"json": {"fileName": "does-not-exist"}}),

@@ -75,7 +75,7 @@ export const drawAsks: { of: null | ((database: any) => Promise<unknown>) } = { 
  * What autk-db exports of each table the node hands a run, from the features
  * handed, as `grammar.data` holds it: a test that sets it makes autk-db leave
  * rows out or keep them in an order of its own. None unless a test sets it.
- * As autk-grammar 5.7.3's, `grammar.data` lists the tables of the default
+ * As autk-grammar 5.7.4's, `grammar.data` lists the tables of the default
  * workspace alone, each read from the run's database each time it is read,
  * unless a pass wrote it; the database the run went on exports a table of any
  * workspace, in the workspace it works in, and none once it has ended
@@ -295,7 +295,7 @@ export const AutkGrammar = jest.fn().mockImplementation((targets: Record<string,
         const read = written.get(keyOf(workspace, pass?.dataRef)) ?? (source ? exported(source) : undefined);
         if (read) written.set(keyOf(workspace, pass.outputTableName ?? pass.dataRef), read);
       }
-      // `data` as autk-grammar 5.7.3 makes it as its run ends: each table of
+      // `data` as autk-grammar 5.7.4 makes it as its run ends: each table of
       // the database's default workspace, read from the database each time it
       // is read, unless a pass wrote it, and each table a pass wrote, as the
       // pass left it.
