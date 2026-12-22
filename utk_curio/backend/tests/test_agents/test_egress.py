@@ -2426,6 +2426,24 @@ class TestDownload:
                 resolver=lambda h: ["93.184.216.34"],
             )
 
+    def test_one_held_to_its_host_is_refused_a_redirect_elsewhere_before_it_is_followed(self):
+        seen = []
+
+        def _request(method, url, **kwargs):
+            seen.append(url)
+            return 303, {}, "https://cdn.example/f", _NoBody()
+
+        with pytest.raises(egress.EgressRedirectRefused, match="another host") as refused:
+            egress.download(
+                "https://start.example/f",
+                sink=lambda c: None,
+                max_bytes=1024,
+                request_fn=_request,
+                resolver=lambda h: ["93.184.216.34"],
+                own_host=True,
+            )
+        assert (seen, refused.value.status) == (["https://start.example/f"], 303)
+
     def test_the_budget_is_charged_per_hop(self):
         def _request(method, url, **kwargs):
             if url.endswith("start"):

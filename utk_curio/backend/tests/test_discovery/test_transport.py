@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import types
 import zipfile
 from pathlib import Path
 from urllib.parse import quote, quote_plus, unquote
@@ -16,9 +17,10 @@ from urllib.parse import quote, quote_plus, unquote
 import pytest
 
 from utk_curio.backend.app.agents.infrastructure import egress
+from utk_curio.backend.app.discovery.application import source_checks
 from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge
 from utk_curio.backend.app.discovery.infrastructure import transport as T
-from utk_curio.backend.tests._support.peers import connected_to
+from utk_curio.backend.tests._support.peers import as_urllib3_reads, connected_to
 from utk_curio.backend.tests._support.short_keys import SHORT, WHOLE, WITHIN, forms, pieces_word
 from utk_curio.common import redaction
 
@@ -1185,3 +1187,141 @@ class TestACancelledDownload:
         with pytest.raises(_cancels()):
             acquire_._fetch(provider, plan, tmp_path, progress=None, stage=None, cancelled=cancelled)
         assert len(checks) == 2
+
+
+class TestADownloadHeldToItsHostAndItsTime:
+    """What a map tile's request asks beyond an ordinary download: no redirect
+    to another host, so many seconds in all, and when a refusal says to ask
+    again."""
+
+    URL = "https://maps.example.org/tiles/19/1/2"
+
+    @pytest.mark.parametrize("location", [
+        "https://cdn.example.net/2.jpg", "//cdn.example.net/2.jpg", "https://a.maps.example.org/2.jpg",
+        "https://maps.example.org.example.net/2.jpg", "https://cdn.example.net\\@maps.example.org/2.jpg",
+    ])
+    def test_a_redirect_to_another_host_is_not_followed(self, wire, location):
+        """It is the portal's answer, raised with its status: nothing is asked
+        of the other host."""
+        fake = wire({self.URL: (302, {"Location": location, "Retry-After": "60"}, b"")})
+        got = []
+        with pytest.raises(T.DiscoveryTransportError) as refused:
+            T.HttpDiscoveryTransport().download(self.URL, got.append, max_bytes=100, own_host=True)
+        assert (refused.value.portal_status, refused.value.unanswered) == (302, False)
+        assert [url for url, _headers in fake.sent] == [self.URL] and got == []
+
+    @pytest.mark.parametrize("location, asked", [
+        ("2.jpg", "https://maps.example.org/tiles/19/1/2.jpg"),
+        ("https://MAPS.example.org/kept/2.jpg", "https://MAPS.example.org/kept/2.jpg"),
+        ("http://maps.example.org:8080/2.jpg", "http://maps.example.org:8080/2.jpg"),
+    ])
+    def test_a_redirect_on_its_own_host_is_followed(self, wire, location, asked):
+        fake = wire({self.URL: (302, {"Location": location}, b""), asked: (200, {}, b"a picture")})
+        got = []
+        T.HttpDiscoveryTransport().download(self.URL, got.append, max_bytes=100, own_host=True)
+        assert [url for url, _headers in fake.sent] == [self.URL, asked] and got == [b"a picture"]
+
+    def test_a_download_not_held_to_its_host_goes_where_the_portal_sends_it(self, wire):
+        elsewhere = "https://cdn.example.net/2.jpg"
+        wire({self.URL: (302, {"Location": elsewhere}, b""), elsewhere: (200, {}, b"a picture")})
+        got = []
+        T.HttpDiscoveryTransport().download(self.URL, got.append, max_bytes=100)
+        assert got == [b"a picture"]
+
+    def test_redirects_without_end_are_the_portals_answer_too(self, wire):
+        fake = wire({self.URL: (307, {"Location": self.URL}, b"")})
+        live = T.HttpDiscoveryTransport()
+        with pytest.raises(T.DiscoveryTransportError) as refused:
+            live.download(self.URL, [].append, max_bytes=100, own_host=True)
+        assert (refused.value.portal_status, refused.value.unanswered) == (307, False)
+        assert len(fake.sent) == egress.MAX_REDIRECTS + 1
+        with pytest.raises(egress.EgressRefused, match="redirects"):
+            live.download(self.URL, [].append, max_bytes=100)
+
+    def test_a_recorded_answer_from_another_host_is_refused_the_same_way(self, corpus):
+        index = json.loads((corpus / "index.json").read_text(encoding="utf-8"))
+        for name, final in (("moved", "https://cdn.example.net/x"), ("here", "https://portal.example/kept/x")):
+            index[f"https://portal.example/{name}"] = {"file": "p/data.csv", "status": 200, "finalUrl": final}
+        (corpus / "index.json").write_text(json.dumps(index), encoding="utf-8")
+        t = T.FixtureDiscoveryTransport(corpus)
+        got = []
+        with pytest.raises(T.DiscoveryTransportError) as refused:
+            t.download("https://portal.example/moved", got.append, max_bytes=100, own_host=True)
+        assert (refused.value.portal_status, refused.value.unanswered, got) == (302, False, [])
+        t.download("https://portal.example/here", got.append, max_bytes=100, own_host=True)
+        t.download("https://portal.example/moved", got.append, max_bytes=100)
+        assert got == [b"a,b\n1,2\n"] * 2
+
+    @pytest.mark.parametrize("headers, said", [
+        ({"Retry-After": "60"}, "60"),
+        ({"retry-after": "Tue, 22 Dec 2026 18:00:00 GMT"}, "Tue, 22 Dec 2026 18:00:00 GMT"),
+        ({"Content-Type": "text/html"}, None),
+    ])
+    @pytest.mark.parametrize("status", [429, 503, 403])
+    def test_a_refusal_says_when_to_ask_again_as_the_portal_wrote_it(self, wire, tmp_path, status, headers, said):
+        wire({self.URL: (status, headers, b"busy")})
+        (tmp_path / "index.json").write_text(
+            json.dumps({self.URL: {"status": status, "headers": headers}}), encoding="utf-8",
+        )
+        for transport in (T.HttpDiscoveryTransport(), T.FixtureDiscoveryTransport(tmp_path)):
+            for ask in (
+                lambda: transport.download(self.URL, [].append, max_bytes=100),
+                lambda: transport.get_page(self.URL),
+            ):
+                with pytest.raises(T.DiscoveryTransportError) as refused:
+                    ask()
+                assert (refused.value.portal_status, refused.value.retry_after) == (status, said)
+
+    def test_a_body_that_comes_a_byte_a_second_ends_at_the_time_it_was_given(self, wire, monkeypatch):
+        now = [1000.0]
+        monkeypatch.setattr(egress, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
+        slow = _FakeResponse(200, {"Content-Length": "5000"}, b"")
+
+        def a_byte(amount=None, decode_content=None):
+            now[0] += 1
+            return b"x"
+
+        slow.raw.read = a_byte
+        monkeypatch.setattr(egress, "_session_request", lambda method, url, **kwargs: slow)
+        with pytest.raises(T.DiscoveryTransportError) as late:
+            T.HttpDiscoveryTransport().download(self.URL, [].append, max_bytes=5000, deadline_s=15)
+        assert (late.value.unanswered, late.value.timed_out, late.value.portal_status) == (True, True, None)
+        assert now[0] == 1015.0
+
+    @pytest.mark.parametrize("framing, body", [
+        (b"Content-Length: 100", b"x" * 40),
+        (b"Transfer-Encoding: chunked", b"64\r\n" + b"x" * 40),
+    ], ids=["shorter than its length", "in the middle of a chunk"])
+    def test_an_answer_cut_short_is_no_answer(self, wire, monkeypatch, framing, body):
+        """As http.client and urllib3 themselves read one: egress hands on
+        their refusal, so no caller takes the part for the whole."""
+        start = b"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\n"
+        cut, whole = (
+            start + framing + b"\r\n\r\n" + body,
+            start + b"Content-Length: 40\r\n\r\n" + b"x" * 40,
+        )
+        live = T.HttpDiscoveryTransport()
+        monkeypatch.setattr(egress, "_session_request", lambda method, url, **kwargs: as_urllib3_reads(cut))
+        with pytest.raises(T.DiscoveryTransportError) as short:
+            live.download(self.URL, [].append, max_bytes=1000)
+        assert (short.value.unanswered, short.value.portal_status) == (True, None)
+        monkeypatch.setattr(egress, "_session_request", lambda method, url, **kwargs: as_urllib3_reads(whole))
+        assert live.download(self.URL, [].append, max_bytes=1000).bytes_written == 40
+
+    @pytest.mark.parametrize("around", [
+        lambda inner: T.CredentialedTransport(inner, None, origins=("https://maps.example.org",)),
+        source_checks.MonitorTransport,
+    ], ids=["a source's credential", "the monitor's"])
+    def test_a_transport_around_another_hands_both_on_and_names_neither_unasked(self, around):
+        asked = []
+
+        class _Inner:
+            def download(self, url, sink, **kwargs):
+                asked.append(kwargs)
+                return ""
+
+        around(_Inner()).download(self.URL, [].append, max_bytes=9)
+        around(_Inner()).download(self.URL, [].append, max_bytes=9, deadline_s=15, own_host=True)
+        plain, held = asked
+        assert not {"deadline_s", "own_host"} & set(plain)
+        assert (held["deadline_s"], held["own_host"]) == (15, True)
