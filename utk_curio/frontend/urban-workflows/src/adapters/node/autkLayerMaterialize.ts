@@ -13,7 +13,7 @@ import { fetchData } from '../../services/api';
 import { askedOfPage, keepPageResult } from '../../services/runs/dashboardRunSteps';
 import { NodeType } from '../../constants';
 import type { JavaScriptInterpreter } from '../../JavaScriptInterpreter';
-import { detectCoordinateFormat } from '../../utils/geoCrs';
+import { coordinateFormatOf } from '../../utils/geoCrs';
 import { withExtensionRetry } from './duckdbExtensionRetry';
 import { closeAutkDb, newAutkDb, whileItsWorkerLives } from './autkDbClose';
 import { autkKeyProblem } from '../../contracts/autkGrammar';
@@ -335,7 +335,7 @@ export async function loadSpecLayers(
                 type: 'geojson',
                 outputTableName: table.name,
                 geojsonObject: found.geojsonObject,
-                coordinateFormat: found.coordinateFormat ?? detectCoordinateFormat(found.geojsonObject),
+                coordinateFormat: coordinateFormatOf(found.geojsonObject, table.name),
                 ...(found.layerType ? { layerType: found.layerType } : {}),
                 ...(table.workspace ? { workspace: table.workspace } : {}),
             },

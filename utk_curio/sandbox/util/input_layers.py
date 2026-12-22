@@ -105,15 +105,16 @@ _AUTHORITY = r"(?P<authority>[a-z][a-z0-9_]*)"
 _CODE = r"[a-z0-9_]+"
 
 #: The forms a coordinate system's authority code is written in:
-#: ``AUTH:CODE`` (``EPSG:4326``, ``OGC:CRS84``) and a compound one,
-#: ``AUTH:CODE+CODE`` or ``AUTH:CODE+AUTH:CODE`` (``EPSG:4326+5703``); its
-#: OGC urn, ``urn:ogc:def:crs:AUTH:[version]:CODE``
-#: (``urn:ogc:def:crs:EPSG::3395``), also written ``urn:x-ogc:``; and its OGC
-#: URI, ``http://www.opengis.net/def/crs/AUTH/VERSION/CODE``.
+#: ``AUTH:CODE`` (``EPSG:4326``, ``OGC:CRS84``), also written with two colons,
+#: ``AUTH::CODE``, and a compound one, ``AUTH:CODE+CODE`` or
+#: ``AUTH:CODE+AUTH:CODE`` (``EPSG:4326+5703``); its OGC urn,
+#: ``urn:ogc:def:crs:AUTH:[version]:CODE`` (``urn:ogc:def:crs:EPSG::3395``),
+#: also written ``urn:x-ogc:``; and its OGC URI,
+#: ``http://www.opengis.net/def/crs/AUTH/VERSION/CODE``.
 _AUTHORITY_CODES = tuple(
     re.compile(form, re.IGNORECASE | re.ASCII)
     for form in (
-        rf"{_AUTHORITY}:(?P<code>{_CODE}(?:\+(?:[a-z][a-z0-9_]*:)?{_CODE})?)",
+        rf"{_AUTHORITY}::?(?P<code>{_CODE}(?:\+(?:[a-z][a-z0-9_]*:)?{_CODE})?)",
         rf"urn:(?:x-)?ogc:def:crs:{_AUTHORITY}:(?:[0-9.]*:)?(?P<code>{_CODE})",
         rf"https?://www\.opengis\.net/def/crs/{_AUTHORITY}/[0-9.]+/(?P<code>{_CODE})",
     )
@@ -134,6 +135,23 @@ def authority_code(name):
     return None
 
 
+#: Longitude and latitude by OGC's names, which Autark places as EPSG:4326.
+_OGC_DEGREES = re.compile(r"(?:(?:OGC|CRS):(?:CRS)?|CRS)84", re.IGNORECASE | re.ASCII)
+
+
+def system_code(name):
+    """The ``AUTHORITY:CODE`` Autark places a layer by whose coordinate system
+    is named *name* (:func:`authority_code`): the first of a compound code's
+    two, and EPSG:4326 for longitude and latitude by OGC's names. None for any
+    other text. ``systemCode`` in ``utils/geoCrs.ts`` is its twin; both read
+    ``utils/geoCrs.cases.json``."""
+    found = authority_code(name)
+    code = f"{found[0].upper()}:{found[1].split('+')[0]}" if found else name
+    if isinstance(code, str) and _OGC_DEGREES.fullmatch(code.strip()):
+        return "EPSG:4326"
+    return code if found else None
+
+
 def _crs_named_by(fc):
     """The authority code a FeatureCollection names its CRS by
     (``crs.properties.name``, as Autark writes ``urn:ogc:def:crs:EPSG::3395``;
@@ -145,13 +163,12 @@ def _crs_named_by(fc):
 
 
 def _frame_of_record(record):
-    import geopandas as gpd
-
     from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util.codec import frame_of_features
 
     fc = record["geojson"]
     features = fc.get("features") if isinstance(fc.get("features"), list) else []
-    frame = gpd.GeoDataFrame.from_features(features)
+    frame = frame_of_features(features)
     declared = _crs_named_by(fc)
     if declared and "geometry" in frame.columns:
         # An unknown CRS name leaves the rows without one.

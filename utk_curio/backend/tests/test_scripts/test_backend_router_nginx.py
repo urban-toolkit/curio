@@ -73,14 +73,17 @@ COLUMN_HEADERS = ("X-Curio-Schema", "X-Curio-Encoded-Object-Columns", "X-Curio-I
 def _a_tables_arrow_headers() -> dict[str, str]:
     """The headers the backend answers a table's Arrow rows with when each of
     the four lines of its columns takes the most the sandbox sends
-    (``reads.most_in_a_header``): those it passes on from the sandbox
-    (``api/routes._relay_sandbox_reply``) and those it adds to every answer
-    (``CORS_HEADERS``)."""
+    (``reads.most_in_a_header``) and the name of its coordinate system is the
+    longest one kept (``codec.short_crs_name``), two escapes a character:
+    those it passes on from the sandbox (``api/routes._relay_sandbox_reply``)
+    and those it adds to every answer (``CORS_HEADERS``)."""
     from utk_curio.backend.app import CORS_HEADERS
     from utk_curio.sandbox.reads import most_in_a_header
+    from utk_curio.sandbox.util.codec import short_crs_name
 
-    headers = {"X-Curio-Kind": "dataframe", "X-Curio-Filename": "a-node_output", "X-Curio-Rows": "1",
-               "X-Curio-Preview": "true", "X-Curio-Preview-Rows": "1", "X-Curio-Total-Rows": "2", **CORS_HEADERS}
+    headers = {"X-Curio-Kind": "geodataframe", "X-Curio-Filename": "a-node_output", "X-Curio-Rows": "1",
+               "X-Curio-Preview": "true", "X-Curio-Preview-Rows": "1", "X-Curio-Total-Rows": "2",
+               "X-Curio-Crs": json.dumps(short_crs_name("\U0001f5fa" * 500)), **CORS_HEADERS}
     for name in COLUMN_HEADERS:
         headers[name] = "n" * most_in_a_header(name)
     return headers

@@ -21,8 +21,11 @@ are not checked.
 """
 from __future__ import annotations
 
+import itertools
 import math
 import re
+
+from utk_curio.sandbox.util.input_layers import system_code
 
 #: Why an area would be refused: a ring whose sides cross or touch, a ring
 #: with no area, a hole that crosses or leaves its outline, two parts that
@@ -38,12 +41,11 @@ GRID_METERS = 0.01
 GRID_DEGREES = 1e-7
 
 #: Longitude and latitude bounds, outside which coordinates are not degrees,
-#: and how many shapes of a layer its coordinate format is read from
-#: (``utils/geoCrs.ts``).
+#: and how many shapes of a layer its coordinate format is read from, empty
+#: ones left out (``utils/geoCrs.ts``).
 _LON_MAX = 180
 _LAT_MAX = 90
 _SAMPLE = 5
-_EPSG = re.compile(r"EPSG:{1,2}(\d+)", re.IGNORECASE)
 _DEGREES = re.compile(r"(^|:)4326$")
 _KNOWN = re.compile(r"(^|:)(4326|3395)$")
 
@@ -113,46 +115,31 @@ def layer_format(fc, geometry):
 
 def detect_coordinate_format(fc):
     """autk-db's ``coordinateFormat`` for the FeatureCollection *fc*, as the map
-    reads a layer (``detectCoordinateFormat`` in ``utils/geoCrs.ts``): the EPSG
-    code its ``crs`` names, else EPSG:3395 when a coordinate of its first
-    shapes lies outside longitude and latitude, else EPSG:4326."""
+    reads a layer (``detectCoordinateFormat`` in ``utils/geoCrs.ts``): the code
+    its ``crs`` names (``input_layers.system_code``), else EPSG:3395 when one
+    of its first shapes lies outside longitude and latitude, else EPSG:4326."""
     fc = fc if isinstance(fc, dict) else {}
     crs = fc.get("crs")
     properties = crs.get("properties") if isinstance(crs, dict) else None
-    name = properties.get("name") if isinstance(properties, dict) else None
-    match = _EPSG.search(name) if isinstance(name, str) else None
-    if match:
-        return f"EPSG:{int(match.group(1))}"
+    code = system_code(properties.get("name")) if isinstance(properties, dict) else None
+    if code:
+        return code
     features = fc.get("features") if isinstance(fc.get("features"), list) else []
-    geometries = [f.get("geometry") for f in features[:_SAMPLE] if isinstance(f, dict) and f.get("geometry")]
-    for geometry in geometries:
-        coordinate = _first_coordinate(geometry)
-        if coordinate is None or len(coordinate) < 2:
-            continue
-        x, y = coordinate[0], coordinate[1]
-        if _finite(x) and _finite(y) and (abs(x) > _LON_MAX or abs(y) > _LAT_MAX):
-            return "EPSG:3395"
-    return "EPSG:4326"
+    firsts = filter(None, (_first_coordinate(f.get("geometry")) for f in features if isinstance(f, dict)))
+    outside = any(abs(x) > _LON_MAX or abs(y) > _LAT_MAX for x, y in itertools.islice(firsts, _SAMPLE))
+    return "EPSG:3395" if outside else "EPSG:4326"
 
 
 def _first_coordinate(value):
-    """The first position inside a geometry or a nesting of coordinates,
-    looking into a GeometryCollection's geometries too (``firstCoordinate``)."""
-    if isinstance(value, dict):
-        if isinstance(value.get("geometries"), list):
-            for geometry in value["geometries"]:
-                found = _first_coordinate(geometry)
-                if found:
-                    return found
-            return None
-        if "coordinates" in value:
-            return _first_coordinate(value["coordinates"])
+    """The first position inside a geometry or a nesting of coordinates, x and
+    y, looking into a GeometryCollection's geometries too, or None: an empty
+    shape has none (``firstCoordinate``)."""
+    inside = value.get("geometries") or value.get("coordinates") if isinstance(value, dict) else value
+    if not isinstance(inside, (list, tuple)):
         return None
-    if not isinstance(value, (list, tuple)) or len(value) == 0:
-        return None
-    if _number(value[0]):
-        return value
-    return _first_coordinate(value[0])
+    if len(inside) > 1 and _finite(inside[0]) and _finite(inside[1]):
+        return inside[0], inside[1]
+    return next(filter(None, map(_first_coordinate, inside)), None)
 
 
 def _is_area(geometry) -> bool:

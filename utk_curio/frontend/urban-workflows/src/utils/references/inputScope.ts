@@ -17,6 +17,7 @@
  */
 import type { CodeLanguage, IndexLevels, InputScope, LayerScope } from "./codeReferences";
 import { isReferenceableColumn, isReferenceableLayer } from "./codeReferences";
+import { systemCode } from "../geoCrs";
 import { inputSlotOf, isDataEdge, wiredInputSlots } from "../inputSlots";
 import { readGrammarInput, type GrammarFrame, type GrammarInput } from "../grammarInput";
 import { rasterOf, type PreviewRaster } from "../raster/rasterDescription";
@@ -511,9 +512,7 @@ function keptCell(cell: unknown): unknown {
 /** A coordinate system as people write it: `urn:ogc:def:crs:EPSG::3395` is EPSG:3395. */
 function crsOf(name: string | null): string | null {
     if (!name) return null;
-    const epsg = /EPSG:{1,2}(\d+)/i.exec(name);
-    if (epsg) return `EPSG:${epsg[1]}`;
-    return /CRS84$/i.test(name) ? "OGC:CRS84" : name;
+    return /CRS84$/i.test(name) ? "OGC:CRS84" : systemCode(name) ?? name;
 }
 
 /** *cells* as one column over the rows read. */

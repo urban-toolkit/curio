@@ -358,6 +358,62 @@ describe("autkSourcesFrom", () => {
     );
   });
 
+  describe("a table in a system with no code, which Autark cannot place", () => {
+    const nameless = () => ({
+      ...fc([point(447000, 4636000)]),
+      crs: { type: "name", properties: { name: "unknown", projected: true } },
+    });
+    const said = (table: string) =>
+      `${table} is in a CRS with no name or code, so Autark cannot place it. `
+      + "Reproject it with to_crs(4326) in the node that makes it.";
+    const HEATMAP = { type: "heatmap", outputTableName: "density", joinDataRef: "input_0", near: { distance: 400 }, grid: { rows: 1, columns: 2 } };
+    const PASS = { dataRef: "input_0", wgslFunction: "return 1.0;", outputColumnName: "one", outputTableName: "ones" };
+
+    test.each<[string, any]>([
+      ["a map draws", MAP_ON("input_0")],
+      ["a pass of a map reads", { compute: [PASS], ...MAP_ON("ones") }],
+      ["a heatmap of the data section bins", { data: [HEATMAP] }],
+    ])("one %s is refused, in words", (_reads, spec) => {
+      const prepared = autkSourcesFrom(read(frame({ payload: nameless() })), spec);
+      expect(prepared).toMatchObject({
+        sources: [], unusable: ["input_0"], emptyReason: "input-type-rejected",
+        detail: said("input_0"), inputProblem: said("input_0"),
+      });
+    });
+
+    test("a named layer the document reads by its input's name is refused by its own", () => {
+      const prepared = autkSourcesFrom(read(frame({ name: "roads", payload: nameless() })), MAP_ON("input_0"));
+      expect(prepared.sources).toEqual([]);
+      expect(prepared.unusable).toEqual(["roads", "input_0"]);
+      expect(prepared.inputProblem).toBe(said("roads"));
+    });
+
+    test("the layers beside it are kept", () => {
+      const prepared = autkSourcesFrom(
+        read(
+          frame({ name: "roads", payload: nameless(), fromBundle: true, index: 0 }),
+          frame({ name: "parks", fromBundle: true, index: 1 }),
+        ),
+        MAP_ON("roads", "parks"),
+      );
+      expect(prepared.sources.map((s) => s.outputTableName)).toEqual(["parks"]);
+      expect(prepared.unusable).toEqual(["roads"]);
+      expect(prepared.emptyReason).toBeUndefined();
+      expect(prepared.inputProblem).toBe(said("roads"));
+    });
+
+    test.each<[string, any]>([
+      ["a plot reads", { plot: { dataRef: "input_0", mark: "bar", axis: ["value", "@transform"] } }],
+      ["a compute step reads", { compute: [PASS] }],
+      ["the document leaves alone", MAP_ON("parks")],
+      ["the Map Editor lists", {}],
+    ])("guard: one %s is kept, as nothing there places it", (_reads, spec) => {
+      const prepared = autkSourcesFrom(read(frame({ payload: nameless() })), spec, { alias: false, asHeld: true });
+      expect(prepared.sources.map((s) => s.outputTableName)).toEqual(["input_0"]);
+      expect(prepared.inputProblem).toBeUndefined();
+    });
+  });
+
   test("a refused input is the table `input_0`, unusable, with the refusal as its reason", () => {
     const prepared = autkSourcesFrom(
       { frames: [], emptyReason: "input-type-rejected", detail: "raster is not a valid input type for the Autark node." },
