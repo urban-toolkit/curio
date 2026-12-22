@@ -1435,10 +1435,13 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
                         data=json.dumps(body),
                         headers={"Content-Type": "application/json"},
                     )
-                except BaseException as failure:
-                    if not (isinstance(failure, Exception) and _stopped(run)):
+                except Exception:
+                    if not _stopped(run):
                         _forget_run_folder(run, user_key, media_dir)
                         raise
+                except BaseException:
+                    _forget_run_folder(run, user_key, media_dir)
+                    raise
     if _stopped(run):
         # Whatever the sandbox answered, or failed to: a run that ended by
         # itself as the stop came is stopped too.
