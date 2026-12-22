@@ -2127,7 +2127,7 @@ the spec of {node} does not read as JSON, so its views are not known and nothing
 
 ## view-select.too-many-tiles
 
-{count} tiles of zoom {zoom} would be selected in {view}, and a selection holds at most {most}, so nothing changed: give the ids of a smaller area
+{view} would select {count} tiles of zoom {zoom}, more than the {most} a selection holds, so nothing changed: give the ids of a smaller area
 
 ## view-select.no-data
 
