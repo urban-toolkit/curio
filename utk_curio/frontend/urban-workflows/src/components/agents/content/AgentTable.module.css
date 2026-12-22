@@ -51,3 +51,9 @@
   font-weight: 600;
   color: var(--curio-text-secondary);
 }
+
+/* The 190px hold a column, not what lies in it: a wider picture shrinks to its
+   cell, or it would cover the cells beside it. */
+.table img {
+  max-width: 100%;
+}
