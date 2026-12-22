@@ -21,7 +21,8 @@ and the ids the second node returns once it is run. Here are:
 
 Whom else a selection reaches, a linked chart, another person, an agent, a run on
 the server and a dashboard, is in ``test_autark_tile_selection_shared_e2e.py``,
-which uses this module's picture and its checks. The maps need WebGPU, so these
+which uses this module's picture and its checks. The tiles of an aerial photo are
+selected in ``test_photo_tiles_select_e2e.py``. The maps need WebGPU, so these
 run on a GPU runner (``runner_split.py``).
 """
 
@@ -213,14 +214,14 @@ def _standing(page, node: str = MAP, size: tuple[int, int] | None = None) -> Map
     return MapView.standing(views[0], *(size or page.evaluate(_CANVAS_JS, node)["laidOut"]))
 
 
-def _turn_the_wheel(page, node: str, seen: int, zoom: int) -> None:
+def _turn_the_wheel(page, node: str, seen: int, zoom: int, *, by: int | None = None) -> None:
     """Turn the wheel over the middle of *node*'s map, which draws its tiles of
-    zoom *seen*, a zoom closer to *zoom*."""
+    zoom *seen*, a zoom closer to *zoom*, or *by* that many pixels."""
     canvas = page.locator(f"#autk-grammar-map-{node}").bounding_box()
     assert canvas, f"the map of {node} is not on the page"
     page.mouse.move(canvas["x"] + canvas["width"] / 2, canvas["y"] + canvas["height"] / 2)
     # A turn of 500 pixels doubles how high the camera is, and one of -250 halves it.
-    page.mouse.wheel(0, 500 if seen > zoom else -250)
+    page.mouse.wheel(0, by or (500 if seen > zoom else -250))
     _drawing(page, node, lambda now: now["tiles"]["zoom"] != seen,
              f"the wheel turned over the map toward zoom {zoom}, and it still draws its tiles of zoom {seen}")
 
@@ -298,29 +299,35 @@ def _middle(canvas: np.ndarray, view: MapView, tile: Tile) -> np.ndarray:
     return pixels.reshape(-1, 3).mean(axis=0)
 
 
-def _wrong_colors(canvas: np.ndarray, view: MapView, ids: list[str], highlight: dict) -> list[str]:
-    """Which of the 16 tiles do not have the color they should on *canvas*, a
-    map's that shows *view*. A tile that is not selected has its own color. One
+def _wrongly_lit(tiles: list[Tile], seen: np.ndarray, own: np.ndarray, ids: list[str], highlight: dict, *,
+                 near: float = NEAR) -> list[str]:
+    """Which of *tiles* do not have the color they should on a map: *seen* is
+    the color of each there. A tile that is not selected has its *own* color. One
     of *ids*, those selected, has the color *highlight* laid over its own. How
     much of it is laid over a tile is measured on the tiles selected: it is the
     same for all of them, and enough to tell any tile selected from one that is
-    not."""
-    seen = np.array([_middle(canvas, view, tile) for tile in TILES])
-    selected = np.array([tile.tile_id in ids for tile in TILES])
-    own = np.array(COLORS, float)
+    not. A color is right when each channel of it is within *near*."""
+    selected = np.array([tile.tile_id in ids for tile in tiles])
     over = np.array([highlight[channel] for channel in "rgb"], float) - own
     laid = 0.0
     if selected.any():
         laid = float(np.median(((seen - own) * over).sum(axis=1)[selected] / (over ** 2).sum(axis=1)[selected]))
-        if np.abs(laid * over).max(axis=1).min() <= 2 * NEAR:
+        if np.abs(laid * over).max(axis=1).min() <= 2 * near:
             return [f"the tiles selected have {laid:.0%} of the color {highlight} laid over their own, too little to "
                     "tell them from the others"]
     should = own + laid * over * selected[:, None]
     return [
         f"the tile {tile.tile_id} is {tuple(one.round().astype(int).tolist())}, not "
         f"{tuple(other.round().astype(int).tolist())}, its color when it is {'' if lit else 'not '}selected"
-        for tile, one, other, lit in zip(TILES, seen, should, selected) if np.abs(one - other).max() > NEAR
+        for tile, one, other, lit in zip(tiles, seen, should, selected) if np.abs(one - other).max() > near
     ]
+
+
+def _wrong_colors(canvas: np.ndarray, view: MapView, ids: list[str], highlight: dict) -> list[str]:
+    """Which of the picture's 16 tiles do not have the color they should on
+    *canvas*, a map's that shows *view*, when *ids* are selected."""
+    seen = np.array([_middle(canvas, view, tile) for tile in TILES])
+    return _wrongly_lit(TILES, seen, np.array(COLORS, float), ids, highlight)
 
 
 def _are_lit(page, tiles: list[Tile], when: str, *, node: str = MAP) -> None:
