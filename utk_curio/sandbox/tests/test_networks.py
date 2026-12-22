@@ -375,8 +375,9 @@ def test_nothing_a_run_says_of_its_edits_is_printed(tmp_path, capfd):
 
     from utk_curio.sandbox.util import feature_edits
 
-    table = _table(took=pd.to_timedelta([10, 20, 30, 40], unit="s")).set_index(pd.Index([4, 5, 6, 7], name="row"))
-    drawn = {"op": "add", "geometry": _shape(_line((100, 0), (100, 100))), "crs": "EPSG:4326"}
+    # Labels that are no plain range of numbers, which the node shows as no column.
+    table = _table(took=pd.to_timedelta([10, 20, 30, 40], unit="s")).set_index(pd.Index([4, 5, 6, 9], name="row"))
+    drawn ={"op": "add", "geometry": _shape(_line((100, 0), (100, 100))), "crs": "EPSG:4326"}
     edits = [
         {"op": "set", "ids": ["s1"], "column": "took", "value": 2.5},
         {**drawn, "id": "new-1", "values": {"row": 6, "took": 3.5}}, {**drawn, "id": "new-2", "values": {"row": "text"}},
@@ -384,7 +385,7 @@ def test_nothing_a_run_says_of_its_edits_is_printed(tmp_path, capfd):
     ]
     feature_edits.edit_features(table.copy(), edits, key="segment_id")
     said = capfd.readouterr().out
-    assert "nowhere" in said and "new-2" in said
+    assert [word in said for word in ("nowhere", "new-1", "new-2")] == [True] * 3, said
 
     answer = _checked(tmp_path, table, editor=_editor(*edits))
     assert (answer["lines"], answer["edits"], answer["editsUnmatched"]) == (6, 4, 1)
