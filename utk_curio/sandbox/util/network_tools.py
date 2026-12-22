@@ -1,6 +1,6 @@
 """The Map Editor's tools for a network of lines, in Python: the twin of
-``utils/editFeatures/networkTools.ts``, with the id an added line takes
-(``nextId`` in ``layerModel.ts``).
+``utils/editFeatures/networkTools.ts``, with the id and the values an added
+line takes (``nextId`` and ``carriedValues`` in ``layerModel.ts``).
 
 A fix of a network (``network_fix.py``) works out its edits with these, so an
 agent writes what a person's mouse writes: an end on a corner's own point,
@@ -14,10 +14,17 @@ page's own argument for where its map shows them is the pointer's alone.
 from __future__ import annotations
 
 import math
+import re
 from typing import NamedTuple, Optional
 
 from utk_curio.sandbox.util import js_values
 from utk_curio.sandbox.util.area_check import _js_round
+from utk_curio.sandbox.util.feature_edits import _VIEW_COLUMNS
+
+#: The largest whole number the Map Editor's code holds.
+LARGEST_NUMBER = 2 ** 53 - 1
+#: The columns Autark and a stored table add (``isProperty`` in ``layerModel.ts``).
+_ADDED_COLUMN = re.compile(r"__autk_layer|__index_level_[0-9]+__")
 
 
 class Place(NamedTuple):
@@ -138,13 +145,14 @@ def split_line(geometry, place, at=None) -> Optional[tuple]:
         before, after = points[:i + 2], points[i + 1:]
     else:
         before, after = [*points[:i + 1], at], [at, *points[i + 1:]]
-    if not _has_length(before) or not _has_length(after):
+    if not has_length(before) or not has_length(after):
         return None
     several = geometry["type"] == "MultiLineString"
     return tuple({"type": geometry["type"], "coordinates": [part] if several else part} for part in (before, after))
 
 
-def _has_length(points) -> bool:
+def has_length(points) -> bool:
+    """Whether a line through *points* has a length: they are not one corner."""
     return any(corner_key(point) != corner_key(points[0]) for point in points)
 
 
@@ -161,6 +169,24 @@ def split_edits(line, place, new_id) -> Optional[list]:
         {"op": "geometry", "ids": [line["id"]], "geometry": parts[0], "label": label},
         {"op": "add", "id": new_id, "geometry": parts[1], **values, "label": label},
     ]
+
+
+def carried_values(properties, key) -> tuple:
+    """``(values, left)``: the *properties* of a line that a part of it, added
+    as a line, keeps (``carriedValues`` in ``layerModel.ts``): each but its id
+    in the column *key*, those a view, Autark or a stored table adds, and the
+    empty ones. *left* names those an edit cannot hold: a list, an object, or
+    a number too large for the node's code, which the page's rule keeps."""
+    values, left = {}, []
+    for column, value in (properties or {}).items():
+        if value is None or column == key or column in _VIEW_COLUMNS or _ADDED_COLUMN.fullmatch(column) or (
+                isinstance(value, float) and not math.isfinite(value)):
+            continue
+        if isinstance(value, (list, dict)) or (isinstance(value, (int, float)) and abs(value) > LARGEST_NUMBER):
+            left.append(column)
+        else:
+            values[column] = value
+    return values, left
 
 
 def next_id(ids, edits, layer=None, own_layer=None):

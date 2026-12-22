@@ -1453,12 +1453,13 @@ def output_match():
 @holds_duckdb
 def map_network():
     """What the lines a map draws from a node's stored input answer, as JSON
-    (``reads/networks.py``): where they do not join, for ``network.check``, or
-    the key values of those a selection names, for ``view.select``. The body
-    names the input as ``/exec``'s does (``file_path``, ``dataType``,
-    ``input_slots`` and ``saved_paths``, a saved file read as the kind its
-    first bytes say), and its ``network`` holds the Map Editor's settings, the
-    layers of the map's document and the one ask.
+    (``reads/networks.py``): where they do not join, for ``network.check``, the
+    edits that mend them, for ``network.fix``, or the key values of those a
+    selection names, for ``view.select``. The body names the input as
+    ``/exec``'s does (``file_path``, ``dataType``, ``input_slots`` and
+    ``saved_paths``, a saved file read as the kind its first bytes say), and
+    its ``network`` holds the Map Editor's settings, the layers of the map's
+    document and the one ask.
 
     The read ``map.network`` answers it (``sandbox/reads``), as
     ``output.match`` answers ``/output-match``, and runs no node code. A

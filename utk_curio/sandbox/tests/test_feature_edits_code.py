@@ -8,7 +8,8 @@ The reader is a port of the node's own, ``readEditFeaturesCode`` in
 the node writes, other code it reads, each as the same settings, circles and
 comment lines, and the code it refuses with the same problem, word for word.
 The writer is a port of ``editFeaturesCode`` and writes each case's code byte
-for byte.
+for byte, and ``settings_with`` puts edits among a node's settings as
+``writeOn`` in ``EditFeaturesBody.tsx`` does.
 
 Every test imports the reader or the writer itself, so a checkout without it
 fails test by test rather than at collection.
@@ -109,6 +110,52 @@ def test_settings_the_reader_would_not_read_back_as_they_are_are_refused(edit, c
     with pytest.raises(ValueError) as refused:
         edit_features_code({"key": "osm_id", "edits": [edit]}, 1, comments)
     assert problem in str(refused.value)
+
+
+#: An edit a node holds, the two a fix makes on its layer "roads", and those as
+#: the node's map writes them: on the node's own layer, and on another.
+HELD = {"op": "remove", "ids": [7], "label": "By hand"}
+MADE = [
+    {"op": "geometry", "ids": [1], "geometry": {"type": "LineString", "coordinates": [[0, 0], [1, 1]]}},
+    {"op": "remove", "ids": [2]},
+]
+WRITTEN = [{**MADE[0], "crs": "EPSG:4326"}, MADE[1]]
+NAMED = [{**edit, "layer": "roads"} for edit in WRITTEN]
+ROADS = {"name": "roads", "geometry": "LineString"}
+
+
+@pytest.mark.parametrize("before, made, after", [
+    pytest.param(None, False, {"key": "osm", "layer": "roads", "crs": "EPSG:4326", "edits": WRITTEN}, id="a-new-node"),
+    pytest.param(
+        {"key": "osm", "layer": "roads", "crs": "EPSG:32616", "edits": [HELD]}, False,
+        {"key": "osm", "layer": "roads", "crs": "EPSG:32616", "edits": [HELD, *WRITTEN]}, id="the-nodes-own-layer"),
+    pytest.param(
+        {"key": "id", "layer": "walks", "keys": {"paths": "fid"}, "edits": [HELD]}, False,
+        {"key": "id", "layer": "walks", "keys": {"paths": "fid", "roads": "osm"}, "crs": "EPSG:4326", "edits": [HELD, *NAMED]},
+        id="another-layer"),
+    pytest.param(
+        {"key": "id", "layer": "walks", "newLayers": [ROADS], "edits": [HELD]}, True,
+        {"key": "id", "layer": "walks", "newLayers": [ROADS], "crs": "EPSG:4326", "edits": [HELD, *NAMED]},
+        id="a-layer-the-node-made"),
+    pytest.param(
+        {"key": "id", "keys": {"roads": "old"}, "edits": [{**HELD, "layer": "walks"}]}, False,
+        {"key": "osm", "layer": "roads", "keys": {"walks": "id"}, "crs": "EPSG:4326", "edits": [{**HELD, "layer": "walks"}, *WRITTEN]},
+        id="a-node-whose-other-edits-go-by-its-column"),
+])
+def test_edits_go_into_a_node_as_its_map_writes_them(before, made, after):
+    """After those it holds, each shape in its layer's coordinate system, each
+    naming its layer when that is not the node's own. The column that tells a
+    layer's features apart is the node's own or the layer's, and no edit the
+    node holds comes to name its features by another."""
+    from utk_curio.sandbox.util.feature_edits_code import (
+        edit_features_code, normalize_edit_features, read_edit_features_code, settings_with)
+
+    held = json.dumps(before)
+    settings = normalize_edit_features(settings_with(before, MADE, "roads", "osm", "EPSG:4326", made))
+
+    assert settings == after
+    assert json.dumps(before) == held
+    assert read_edit_features_code(edit_features_code(settings))["settings"] == settings
 
 
 def test_a_new_nodes_code_is_the_code_the_node_writes_for_itself():

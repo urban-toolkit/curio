@@ -749,6 +749,35 @@ def edit_features_code(settings, circles: int = 1, comments=None) -> str:
     return code
 
 
+def settings_with(settings, edits, layer: str, key: str, crs=None, made: bool = False) -> dict:
+    """The node's *settings* with *edits* after its own, as its map writes
+    those made on the layer *layer*, whose features *key* tells apart and
+    whose shapes are in the coordinate system *crs* (``writeOn`` in
+    ``EditFeaturesBody.tsx``): each shape says so, and an edit names its layer
+    when that is not the node's own, or is one the node *made*. A node with no
+    layer of its own takes this one. When that changes the node's column, the
+    edits of other layers that went by the old one still do."""
+    out = dict(settings or {})
+    keys, own = dict(out.get("keys") or {}), not made and out.get("layer") in (None, "", layer)
+    if own:
+        if out.get("key") not in (None, "", key):
+            others = {None, "", layer, *(new["name"] for new in out.get("newLayers") or [])}
+            went_by = {edit["layer"]: out["key"] for edit in out.get("edits") or [] if edit.get("layer") not in others}
+            keys = {**went_by, **keys}
+        keys.pop(layer, None)
+        out.update(layer=layer, key=key)
+    elif not made:
+        keys[layer] = key
+    out["keys"] = keys
+    if crs and not out.get("crs") and any(edit.get("geometry") for edit in edits):
+        out["crs"] = crs
+    out["edits"] = [*(out.get("edits") or []), *(
+        {**edit, **({"crs": crs} if crs and edit.get("geometry") else {}), **({} if own else {"layer": layer})}
+        for edit in edits
+    )]
+    return out
+
+
 def new_node_code(circles: int = 1) -> str:
     """The code the node writes for itself when it is dropped, fed by
     *circles* inputs (``editFeaturesCode(undefined, circles)``): its comment

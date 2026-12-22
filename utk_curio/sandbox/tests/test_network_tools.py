@@ -3,7 +3,8 @@
 browser runs too: ``networkTools.cases.json``, which Jest runs through
 ``utils/editFeatures/networkTools.ts`` and ``layerModel.ts``. An agent's fix of
 a network writes its edits with these, so they are a mouse's: Split's two
-edits, the corner an end snaps to, and the id an added line takes.
+edits, the corner an end snaps to, the id an added line takes and the values
+the part of a line that is cut keeps.
 
 A number holds to 1e-9, as the cases file says. Every test imports the module
 itself, so a checkout without it fails test by test rather than at collection.
@@ -49,7 +50,7 @@ def _to_1e_9(value):
 
 
 def test_every_group_of_the_cases_is_run_here_or_is_the_pages_alone():
-    assert set(_groups()) == {"split", "snap", "nextId"} | THE_PAGES_ALONE
+    assert set(_groups()) == {"split", "snap", "nextId", "carriedValues"} | THE_PAGES_ALONE
 
 
 @pytest.mark.parametrize("case", _group("split"), ids=lambda case: case["name"])
@@ -80,6 +81,29 @@ def test_the_id_an_added_line_takes(case):
 
     # A whole number is one, as the code writes it, whatever held the largest.
     assert (found, type(found)) == (case["id"], type(case["id"]))
+
+
+@pytest.mark.parametrize("case", _group("carriedValues"), ids=lambda case: case["name"])
+def test_the_values_a_part_of_a_line_keeps(case):
+    from utk_curio.sandbox.util import network_tools
+
+    assert network_tools.carried_values(case["properties"], case["key"]) == (case["values"], case["left"])
+
+
+def test_a_number_the_nodes_code_cannot_hold_is_named():
+    """Past 2**53 - 1 the page reads a whole number as another one, and the
+    code's reader refuses it."""
+    from utk_curio.sandbox.util import feature_edits_code, network_tools
+
+    most = network_tools.LARGEST_NUMBER
+    row = {"id": 1, "osm": most + 1, "way": -most - 1, "wide": 1e16, "last": most, "far": float("inf"), "gap": float("nan")}
+
+    assert network_tools.carried_values(row, "id") == ({"last": most}, ["osm", "way", "wide"])
+    line = {"type": "LineString", "coordinates": [[0, 0], [1, 1]]}
+    for value in (most + 1, -most - 1, 1e16):
+        with pytest.raises(ValueError):
+            feature_edits_code.edit_features_code({"key": "id", "edits": [
+                {"op": "add", "id": 2, "geometry": line, "values": {"osm": value}}]})
 
 
 @pytest.mark.parametrize("heights", [(), (5.0, 7.0)], ids=["flat", "with-heights"])

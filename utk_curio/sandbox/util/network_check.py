@@ -31,6 +31,8 @@ rounded to 1e-8.
 """
 from __future__ import annotations
 
+import functools
+
 import numpy as np
 
 #: How near a line a point is that lies on it, in metres: Tile2Net rounds the
@@ -113,9 +115,10 @@ class Network:
     """The lines of one layer, *own*: an array of ``LineString`` and
     ``MultiLineString`` shapes in the coordinate system *crs*, each with a
     length and finite coordinates, with their shapes in metres, their corners
-    and their ends. Raises :class:`Misplaced`."""
+    and their ends. *zone* is the UTM zone they are measured in, their area's
+    when it is None. Raises :class:`Misplaced`."""
 
-    def __init__(self, own, crs):
+    def __init__(self, own, crs, zone=None):
         import geopandas as gpd
         import shapely
 
@@ -125,7 +128,7 @@ class Network:
         series = gpd.GeoSeries(self.own, crs=crs)
         self._crs = series.crs
         try:
-            self._utm = series.estimate_utm_crs()
+            self._utm = zone or series.estimate_utm_crs()
         except RuntimeError as exc:
             raise Misplaced from exc
         self.metres = geo_open.in_crs(series, self._utm).to_numpy().copy()
@@ -137,7 +140,8 @@ class Network:
         self.corner = corner.reshape(-1)
         self.xy = shapely.get_coordinates(self.metres)
         self.lonlat = shapely.get_coordinates(geo_open.in_crs(series, "EPSG:4326").to_numpy())
-        if not (np.isfinite(self.xy).all() and np.isfinite(self.lonlat).all()) or np.ptp(self.xy, axis=0).max() < 1:
+        if not (np.isfinite(self.xy).all() and np.isfinite(self.lonlat).all()) or (
+                zone is None and np.ptp(self.xy, axis=0).max() < 1):
             raise Misplaced
 
         parts, line = shapely.get_parts(self.own, return_index=True)
@@ -170,6 +174,18 @@ class Network:
 
     def __len__(self) -> int:
         return len(self.own)
+
+    def with_lines(self, own) -> "Network":
+        """The network of the lines *own*, in this one's coordinate system and
+        measured in its zone, however few they are."""
+        return Network(own, self._crs, self._utm)
+
+    @functools.cached_property
+    def tree(self):
+        """Its lines in metres, to look up those near a place."""
+        import shapely
+
+        return shapely.STRtree(self.metres)
 
     def corners_of(self, line: int) -> slice:
         """Where the corners of *line* are."""
@@ -225,15 +241,16 @@ class Network:
 
 
 def problems(network: Network, tolerance: float) -> dict:
-    """``{"problems", "openEnds", "lines"}``: the problems of *network* at
-    *tolerance* metres, in the order they are numbered; how many ends are near
-    no line but the one they come from, those at the edge of its bounds left
-    out; and how many lines the problems name, but for the line a part is
-    nearest to. A problem names its lines by their place: ``line``, ``to`` and
+    """``{"problems", "openEnds", "lines", "groups"}``: the problems of
+    *network* at *tolerance* metres, in the order they are numbered; how many
+    ends are near no line but the one they come from, those at the edge of its
+    bounds left out; how many lines the problems name, but for the line a part
+    is nearest to; and the group each line is in, by number, as the parts are
+    told. A problem names its lines by their place: ``line``, ``to`` and
     ``lines``. Raises :class:`TooDense`."""
     import shapely
 
-    tree = shapely.STRtree(network.metres)
+    tree = network.tree
     twins, goes = _duplicates(network, tree, tolerance)
     groups = _Groups(len(network))
     order = np.argsort(network.corner, kind="stable")
@@ -262,7 +279,8 @@ def problems(network: Network, tolerance: float) -> dict:
     places = network.on_the_globe([problem.pop("xy") for problem in found])
     for problem, (lon, lat) in zip(found, places.tolist()):
         problem["at"] = [round(lon, 6), round(lat, 6)]
-    return {"problems": found, "openEnds": open_ends, "lines": len(named)}
+    return {"problems": found, "openEnds": open_ends, "lines": len(named),
+            "groups": [groups.of(line) for line in range(len(network))]}
 
 
 # ── one line drawn twice ─────────────────────────────────────────────────────
@@ -450,13 +468,26 @@ def _touches(network: Network, end: list, line: list, bare: list) -> list:
 # ── crossings ────────────────────────────────────────────────────────────────
 
 def _crossings(network: Network, going, groups: _Groups) -> list:
-    """The ``crossing`` problems, found in the layer's own coordinates, in
-    which a side two lines share is one side. Joins the lines that cross."""
+    """The ``crossing`` problems. Joins the lines that cross."""
     import shapely
 
     a, b = _pairs(shapely.STRtree(network.own), network.own, "intersects")
     kept = (a < b) & ~going[a] & ~going[b]
-    a, b = a[kept], b[kept]
+    found = []
+    for one, other, xy, _own in crossings_of(network, a[kept], b[kept]):
+        groups.join(one, other)
+        found.append({"kind": "crossing", "line": one, "to": other, "xy": xy})
+    found.sort(key=lambda problem: (problem["line"], problem["to"], *problem["xy"]))
+    return found
+
+
+def crossings_of(network: Network, a, b) -> list:
+    """``(line of a, line of b, xy, own)`` for each place a line of *a* and the
+    one beside it in *b* cross inside both and share no corner: the place in
+    metres, and in the layer's own coordinates, in which it is found, for a
+    side two lines share is one side in them."""
+    import shapely
+
     met, of = shapely.get_parts(shapely.intersection(network.own[a], network.own[b]), return_index=True)
     met, inner = shapely.get_parts(met, return_index=True)
     some = ~shapely.is_empty(met)
@@ -465,7 +496,8 @@ def _crossings(network: Network, going, groups: _Groups) -> list:
     stretch = shapely.get_type_id(met) == 1
     first, last = met.copy(), met.copy()
     first[stretch], last[stretch] = shapely.get_point(met[stretch], 0), shapely.get_point(met[stretch], -1)
-    first, last = (network.in_metres(shapely.get_coordinates(points)) for points in (first, last))
+    own = [shapely.get_coordinates(points) for points in (first, last)]
+    first, last = (network.in_metres(points) for points in own)
 
     found = []
     for at, pair in enumerate(of.tolist()):
@@ -475,11 +507,9 @@ def _crossings(network: Network, going, groups: _Groups) -> list:
             continue
         # A place at an end of either is an end that lies on a line.
         ends = network.xy[network.ends[[*network.ends_of(one), *network.ends_of(other)]]]
-        inside = [xy for xy in spots if not (_apart(ends, xy) <= ON_A_LINE).any()]
+        inside = [n for n, xy in enumerate(spots) if not (_apart(ends, xy) <= ON_A_LINE).any()]
         if inside:
-            groups.join(one, other)
-            found.append({"kind": "crossing", "line": one, "to": other, "xy": inside[0]})
-    found.sort(key=lambda problem: (problem["line"], problem["to"], *problem["xy"]))
+            found.append((one, other, spots[inside[0]], own[inside[0]][at]))
     return found
 
 

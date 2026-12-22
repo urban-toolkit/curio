@@ -1,0 +1,597 @@
+"""Mending a network of lines: what each fix of a call changes, for ``fix`` in
+``reads/networks.py``, worked out on the lines as the fixes before it leave
+them.
+
+A fix names lines, never a place. Where two lines meet is found in metres, as
+the check finds it (``network_check.py``), and written in the layer's own
+coordinates by the rules of the Map Editor's mouse tools
+(``network_tools.py``), so the two lines a fix joins hold one corner to the
+last digit, and every corner it does not touch keeps its digits.
+
+- ``snap``: each open end of ``line`` within the tolerance moves onto ``to``:
+  onto its nearest corner within the tolerance, as the mouse snaps an end, else
+  onto the place nearest it, which becomes a corner. An end that lies on ``to``
+  already stays, and ``to`` gets a corner at the end's own point; so it does at
+  every end on it when the fix names ``to`` alone.
+- ``split``: both lines are cut wherever they cross, through one point.
+- ``join``: the end of ``line`` nearest ``to`` gets one more corner, on ``to``.
+- ``remove``: a line drawn twice with ``to`` goes, and the ends that met it move
+  onto ``to``, but for one at which a third line passes; or, shorter than
+  ``shorterThan``, the whole part cut off from the rest that ``line`` is in, or
+  ``line`` alone when it is a dead end.
+
+Where a line is cut or gets a corner, the height there is its own. An end that
+moves onto another line takes that one's height, or keeps its own when the
+other has none.
+
+A fix that does not fit changes nothing and says why (:class:`Misfit`), and the
+next is worked out without it.
+"""
+from __future__ import annotations
+
+import math
+from typing import NamedTuple
+
+import numpy as np
+
+from utk_curio.sandbox.util import js_values, network_check, network_tools
+from utk_curio.sandbox.util.feature_edits import _id_key
+from utk_curio.sandbox.util.network_check import ON_A_LINE
+from utk_curio.sandbox.util.network_tools import corner_key
+
+#: How far a ``join`` reaches: so many times the tolerance, at most so many
+#: metres.
+JOIN_TIMES = 5
+JOIN_MOST = 25.0
+#: The longest part or dead end a ``remove`` takes, in metres: the long side of
+#: a Chicago block.
+REMOVE_MOST = 200.0
+
+
+class Misfit(Exception):
+    """Why a fix does not fit the network: *why*, a code, and what it names."""
+
+    def __init__(self, why, **meta):
+        super().__init__(why)
+        self.told = {"why": why, **meta}
+
+
+class _Done(Exception):
+    """A fix before this one in the call did it already."""
+
+
+class Line(NamedTuple):
+    """A line as the fixes so far leave it: its *id*, its *shape* in the
+    layer's own coordinates, and the place in the layer of the line it is, or
+    is a part of (*of*)."""
+
+    id: object
+    shape: object
+    of: int
+
+
+class _End(NamedTuple):
+    """An end of a line: the *line*, by its place, and its *piece*; whether it
+    is the piece's *last* point or its first; and where it is, in metres (*xy*)
+    and in the layer's own coordinates (*own*)."""
+
+    line: int
+    piece: int
+    last: bool
+    xy: list
+    own: list
+
+
+# ── what lies where ──────────────────────────────────────────────────────────
+
+def _apart(network, xy, line) -> float:
+    """How far the place *xy* is from the line *line*, in metres."""
+    import shapely
+
+    return float(shapely.distance(shapely.Point(xy), network.metres[line]))
+
+
+def _touching(network, lines) -> list:
+    """The other lines of *network* that one of *lines* lies on."""
+    pairs = network.tree.query(network.metres[lines], predicate="dwithin", distance=ON_A_LINE)
+    return sorted({*pairs[1].tolist()} - {*lines})
+
+
+def _ends(network, line) -> list:
+    """The ends of the line *line* of *network*."""
+    import shapely
+
+    first, own = int(network.start[line]), shapely.get_coordinates(network.own[line])
+    counts = shapely.get_num_coordinates(shapely.get_parts(network.own[line]))
+    starts, ends = first + np.cumsum(counts) - counts, []
+    for corner in network.ends[[*network.ends_of(line)]].tolist():
+        piece = int(np.searchsorted(starts, corner, side="right")) - 1
+        ends.append(_End(
+            line, piece, bool(corner != starts[piece]), network.xy[corner].tolist(), own[corner - first].tolist()))
+    return ends
+
+
+def _share_a_corner(network, a, b) -> bool:
+    """Whether the lines *a* and *b* hold one point as a corner."""
+    corners = network.corner[network.corners_of(a)]
+    return bool(network.holds(np.full(len(corners), b), corners).any())
+
+
+def _drawn_twice(network, a, b, tolerance) -> bool:
+    """Whether the lines *a* and *b* are one drawn twice, as the check finds."""
+    short, long = sorted((a, b), key=lambda line: (round(float(network.lengths[line]), 3), -line))
+    return network_check._runs_beside(network, short, long, network_check.beside_within(tolerance)) is not None
+
+
+def _bare_ends_on(network, line, tolerance) -> list:
+    """The ends of other lines that lie on the line *line* where it holds no
+    corner at their very points, as the check finds a ``touch``: none of a line
+    drawn twice with it."""
+    found = []
+    for other in _touching(network, [line]):
+        ends = [end for end in _ends(network, other) if _apart(network, end.xy, line) <= ON_A_LINE
+                and not network.share_a_corner_at(line, other, end.xy)]
+        if ends and not _drawn_twice(network, line, other, tolerance):
+            found += ends
+    return found
+
+
+# ── a line a fix changes ─────────────────────────────────────────────────────
+
+class _Draft:
+    """A line while a fix changes it: its *pieces*, each corner its own
+    coordinates and where it is in metres. *change* says what was done to it:
+    ``corner``, it got a corner, or ``end``, an end of it went elsewhere;
+    *cuts* holds the corners it is cut at, by ``corner_key``."""
+
+    def __init__(self, shape, xy):
+        import shapely
+
+        heights = bool(shapely.has_z(shape)) and bool(np.isfinite(shapely.get_coordinates(shape, include_z=True)).all())
+        places = iter(xy)
+        self.pieces = [
+            [(own, next(places)) for own in shapely.get_coordinates(piece, include_z=heights).tolist()]
+            for piece in shapely.get_parts(shape)
+        ]
+        self.kind = shape.geom_type
+        self.change = None
+        self.cuts: set = set()
+
+    def place(self, xy):
+        """``(place, own, at)``: the place on the line nearest *xy*
+        (``nearest_place``), in its own coordinates and in metres."""
+        own, metres = (
+            {"type": "MultiLineString", "coordinates": [[corner[side] for corner in piece] for piece in self.pieces]}
+            for side in (0, 1)
+        )
+        place = network_tools.nearest_place(metres, xy)
+        return place, network_tools.point_at(own, place), network_tools.point_at(metres, place)
+
+    def corner_near(self, xy, reach):
+        """``(own, at)`` of the corner nearest *xy* within *reach*, the one the
+        mouse would snap to, or None."""
+        corners = [(*at, (own, at)) for piece in self.pieces for own, at in piece]
+        near = network_tools.corner_near(corners, xy, reach)
+        return near and near[2]
+
+    def nearest(self, xy):
+        """``(own, at)`` of the place on the line nearest *xy*, or of the
+        corner that place lies on."""
+        _place, own, at = self.place(xy)
+        return self.corner_near(at, ON_A_LINE) or (own, at)
+
+    def hold(self, own, at) -> tuple:
+        """Give the line a corner at *own*, *at* in metres, a place that lies
+        on it, unless it has one there: ``(own, at)`` of the corner, whose
+        height is the line's own."""
+        for held in (corner for piece in self.pieces for corner in piece):
+            if corner_key(held[0]) == corner_key(own):
+                return held
+        place, here, _at = self.place(at)
+        piece = self.pieces[place.piece]
+        before = place.segment + 1
+        if corner_key(piece[0][0]) != corner_key(piece[-1][0]):
+            # Beside an end of the line, the corner is its new end.
+            if place.segment == 0 and place.t == 0:
+                before = 0
+            elif place.segment == len(piece) - 2 and place.t == 1:
+                before = len(piece)
+        piece.insert(before, ([*own[:2], *here[2:]], at))
+        self.change = self.change or "corner"
+        return piece[before]
+
+    def cut(self, own, at) -> None:
+        """Cut the line at the corner *own*, which it gets when it has none."""
+        self.hold(own, at)
+        self.cuts.add(corner_key(own))
+
+    def end_at(self, end, own, at, keep=False) -> None:
+        """Move the end *end* to *own*, *at* in metres, a point of another
+        line, whose height it takes on a line with heights, or keeps its own
+        when that one has none. With *keep* the point it leaves stays a corner."""
+        piece, last = self.pieces[end.piece], end.last
+        held = piece[-1 if last else 0][0]
+        moved = ([*own[:2], *(own[2:3] or held[2:3])[:len(held) - 2]], at)
+        if keep:
+            piece.insert(len(piece) if last else 0, moved)
+        else:
+            piece[-1 if last else 0] = moved
+            if len(piece) > 2 and corner_key(piece[-2 if last else 1][0]) == corner_key(own):
+                del piece[-2 if last else 1]
+        self.change = "end"
+
+    def parts(self) -> list:
+        """The line's shape as GeoJSON; of a line of one piece that is cut, its
+        parts' in their order, both through the corner between them. A cut that
+        would leave a part with no length is none."""
+        pieces = [[own for own, _at in piece] for piece in self.pieces]
+        if len(pieces) > 1:
+            return [{"type": self.kind, "coordinates": pieces}]
+        points, parts = pieces[0], [pieces[0][:1]]
+        for at, point in enumerate(points[1:], start=1):
+            parts[-1].append(point)
+            if corner_key(point) in self.cuts and all(map(network_tools.has_length, (parts[-1], points[at:]))):
+                parts.append([point])
+        return [{"type": self.kind, "coordinates": part if self.kind == "LineString" else [part]} for part in parts]
+
+
+# ── the fixes ────────────────────────────────────────────────────────────────
+
+class Mending:
+    """The lines of a layer while the fixes of a call mend them, one after the
+    other (:meth:`take`): the *network* they are and its *groups*
+    (``network_check.problems``), the *ids* and the *shapes* of its lines, how
+    many rows of the layer hold each id (*held*, by ``_id_key``), the
+    *tolerance* in metres, and *new_ids*, an iterator of the ids lines take
+    that a fix adds."""
+
+    def __init__(self, network, groups, ids, shapes, held, tolerance, new_ids):
+        self.first = self.network = network
+        self.lines = [Line(line_id, shape, of) for of, (line_id, shape) in enumerate(zip(ids, shapes))]
+        self.tolerance = tolerance
+        #: What each fix changed, in the call's order; the fixes that one
+        #: before them did already; and why each of the others does not fit.
+        self.fixes: list = []
+        self.left_out: list = []
+        self.misfits: list = []
+        #: The place in the layer of the line each added line is a part of, by
+        #: the added line's id; and how many lines the fixes remove, and their
+        #: length in metres.
+        self.part_of: dict = {}
+        self.gone, self.gone_metres = 0, 0.0
+        self._groups, self._ids, self._held, self._new_ids = groups, ids, held, new_ids
+        self._places: dict = {}
+        for of, line_id in enumerate(ids):
+            for name in (_id_key(line_id), ("text", js_values.string(line_id))):
+                self._places.setdefault(name, []).append(of)
+        self._pairs: set = set()
+        self._gone_by: dict = {}
+        self._begin()
+
+    def _begin(self) -> None:
+        """What one fix does: the lines it changes (*drafts*) and removes
+        (*gone*), those it ends a line on or cuts one at (*on*), all by their
+        places, and how far it moves an end (*moved*, in metres)."""
+        self._drafts: dict = {}
+        self._gone: list = []
+        self._on: list = []
+        self._moved = 0.0
+
+    def take(self, number, asked) -> None:
+        """Work out the fix *asked*, the call's *number*-th: ``fix`` and what
+        it names, ``line``, ``to`` and ``shorterThan``. It changes the lines,
+        is left out, or does not fit."""
+        told = {"n": number, **asked}
+        self._begin()
+        try:
+            found = {name: self._find(asked, name) for name in ("line", "to") if name in asked}
+            told.update({name: self._ids[self.lines[at[0]].of] for name, at in found.items()})
+            one, other = found.get("line"), found.get("to")
+            pair = frozenset(self.lines[at[0]].of for at in found.values())
+            if len(pair) < len(found):
+                raise Misfit("same-line")
+            if asked["fix"] == "snap":
+                kind = self._snap(one, other) if one else self._corners(other)
+            elif asked["fix"] == "split":
+                kind = self._split(one, other)
+            elif asked["fix"] == "join":
+                kind = self._join(one, other)
+            else:
+                kind = self._remove_twin(one, other) if other else self._remove_loose(one, asked["shorterThan"])
+            self._settle(told, kind)
+            self._pairs.add(pair)
+        except _Done:
+            self.left_out.append(told)
+        except Misfit as misfit:
+            self.misfits.append({**told, **misfit.told})
+
+    def _find(self, asked, name) -> list:
+        """The line *asked* names as its *name*, by its id, or by its id's text
+        when none has that very id: the places of the parts it is in now, one
+        while no fix cut it."""
+        wanted = asked[name]
+        places = self._places.get(_id_key(wanted)) or self._places.get(("text", js_values.string(wanted)))
+        if not places:
+            raise Misfit("no-line", id=wanted)
+        count = max(len(places), self._held[_id_key(self._ids[places[0]])])
+        if count > 1:
+            raise Misfit("shared-id", id=wanted, count=count)
+        now = [at for at, line in enumerate(self.lines) if line.of == places[0]]
+        if not now and name == "line" and asked["fix"] == "remove":
+            raise _Done
+        if not now:
+            raise Misfit("gone", id=wanted, by=self._gone_by[places[0]])
+        return now
+
+    def _draft(self, at) -> _Draft:
+        if at not in self._drafts:
+            self._drafts[at] = _Draft(self.lines[at].shape, self.network.xy[self.network.corners_of(at)].tolist())
+        return self._drafts[at]
+
+    def _ends_of(self, found, cut=False) -> list:
+        """The ends of the line *found*, but for those a fix cut it at, where
+        two of its parts meet; with *cut* those alone."""
+        return [
+            end for at in found for end in _ends(self.network, at)
+            if cut == any(self.network.share_a_corner_at(at, part, end.xy) for part in found if part != at)
+        ]
+
+    def _nearest(self, xy, found) -> tuple:
+        """``(place, metres)``: the part of the line *found* nearest *xy*."""
+        return min(((at, _apart(self.network, xy, at)) for at in found), key=lambda near: near[1])
+
+    def _lying_on(self, end) -> list:
+        """The other lines the end *end* lies on."""
+        import shapely
+
+        on = self.network.tree.query(shapely.Point(end.xy), predicate="dwithin", distance=ON_A_LINE)
+        return [at for at in on.tolist() if at != end.line]
+
+    def _is_open(self, end) -> bool:
+        """Whether *end* lies on no other line but one drawn twice with its own."""
+        return all(_drawn_twice(self.network, end.line, at, self.tolerance) for at in self._lying_on(end))
+
+    def _ends_at(self, end) -> list:
+        """The ends of other lines that lie on *end*."""
+        ends = [its for at in self._lying_on(end) for its in _ends(self.network, at)]
+        return [its for its in ends if math.dist(its.xy, end.xy) <= ON_A_LINE]
+
+    def _can_move(self, end, but=()) -> bool:
+        """Whether every other line *end* lies on ends there too, and so moves
+        with it, one drawn twice with its own and those in *but* left out."""
+        ending = {its.line for its in self._ends_at(end)}
+        return all(at in ending or at in but or _drawn_twice(self.network, end.line, at, self.tolerance)
+                   for at in self._lying_on(end))
+
+    def _comes_from(self, end, on) -> bool:
+        """Whether the line of *end* meets the line *on* within the tolerance
+        of that end, as the check tells, and does not only go past it there."""
+        import shapely
+
+        near = shapely.buffer(shapely.Point(end.xy), self.tolerance)
+        around = shapely.intersection(self.network.metres[end.line], near)
+        return float(shapely.distance(around, self.network.metres[on])) <= ON_A_LINE and not any(
+            math.dist(place[2], end.xy) <= self.tolerance for place in network_check.crossings_of(self.network, [end.line], [on]))
+
+    def _meet(self, one, other) -> bool:
+        """Whether the lines *one* and *other* lie on each other anywhere."""
+        return any(other_one in _touching(self.network, [at]) for at in one for other_one in other)
+
+    def _nothing_to_do(self, one, other, why):
+        """Raise why a fix of the lines *one* and *other* changes nothing: it is
+        left out when a fix before it was of the two or joined them; else the
+        two were joined already, or it is *why*."""
+        lines = [self.lines[found[0]].of for found in (one, other)]
+        joined = any(_share_a_corner(self.network, a, b) for a in one for b in other)
+        if frozenset(lines) in self._pairs or (joined and not _share_a_corner(self.first, *lines)):
+            raise _Done
+        raise Misfit("already") if joined else why
+
+    def _corner_at(self, end, on) -> None:
+        """Give the line *on* a corner at *end*, which lies on it, unless the
+        two share one there."""
+        if not self.network.share_a_corner_at(on, end.line, end.xy):
+            self._draft(on).hold(end.own, end.xy)
+            self._on.append(on)
+
+    def _land(self, end, on) -> None:
+        """Move *end*, with the ends that lie on it, onto the line *on*: onto
+        its nearest corner within the tolerance, else onto the place nearest
+        it, but none whose piece has its other end there: a line keeps a length."""
+        its = self._draft(on)
+        corner = its.corner_near(end.xy, self.tolerance) or its.nearest(end.xy)
+        for moving in (end, *self._ends_at(end)):
+            mine = self._draft(moving.line)
+            if moving.line == on or corner_key(corner[0]) == corner_key(mine.pieces[moving.piece][0 if moving.last else -1][0]):
+                continue
+            corner = its.hold(*corner)
+            # A line that ends on the side that moves stays on it, at a corner.
+            for held in _bare_ends_on(self.network, moving.line, self.tolerance):
+                place = mine.place(held.xy)[0]
+                side = len(mine.pieces[moving.piece]) - 2 if moving.last else 0
+                if (place.piece, place.segment) == (moving.piece, side) and math.dist(held.xy, moving.xy) > ON_A_LINE:
+                    mine.hold(held.own, held.xy)
+            mine.end_at(moving, *corner)
+            self._moved = max(self._moved, math.dist(moving.xy, corner[1]))
+            self._on.append(on)
+
+    def _snap(self, one, other) -> str:
+        moves, gaps = [], []
+        for end in self._ends_of(one):
+            on, apart = self._nearest(end.xy, other)
+            if apart <= ON_A_LINE:
+                self._corner_at(end, on)
+            elif self._can_move(end):
+                gaps.append(apart)
+                if apart <= self.tolerance and not self._comes_from(end, on):
+                    moves.append((apart, end, on))
+        # An end other lines end at goes only when no open one does. Of two
+        # that would land on one place, the nearer one moves.
+        moves = [move for move in moves if self._is_open(move[1])] or moves
+        for _metres, end, on in sorted(moves, key=lambda move: move[0]):
+            self._land(end, on)
+        if not any(draft.change for draft in self._drafts.values()):
+            self._nothing_to_do(one, other, Misfit("meets") if self._meet(one, other) else (
+                _too_far(min(gaps), self.tolerance) if gaps else Misfit("no-open-end")))
+        return "snap-end" if self._moved else "corner"
+
+    def _corners(self, other) -> str:
+        for at in other:
+            for end in _bare_ends_on(self.network, at, self.tolerance):
+                self._draft(at).hold(end.own, end.xy)
+        if not self._drafts:
+            raise _Done if _bare_ends_on(self.first, self.lines[other[0]].of, self.tolerance) else Misfit("no-end-on-it")
+        return "corner"
+
+    def _split(self, one, other) -> str:
+        network = self.network
+        for a in one:
+            for b in other:
+                for _a, _b, xy, own in network_check.crossings_of(network, [a], [b]):
+                    mine, its = self._draft(a), self._draft(b)
+                    # A corner of either within 5 cm is the point both are cut at.
+                    corner = mine.corner_near(xy, ON_A_LINE) or its.corner_near(xy, ON_A_LINE) or (own.tolist(), xy.tolist())
+                    mine.cut(*corner)
+                    its.cut(*corner)
+        # Where a fix before cut the one on the other, the other is cut too.
+        for parts, others in ((one, other), (other, one)):
+            for end in self._ends_of(parts, cut=True):
+                for at in others:
+                    if _apart(network, end.xy, at) <= ON_A_LINE and not network.share_a_corner_at(at, end.line, end.xy):
+                        self._draft(at).cut(end.own, end.xy)
+                        self._on.append(end.line)
+        for at, draft in self._drafts.items():
+            if len(draft.pieces) > 1:
+                raise Misfit("several-pieces", id=self.lines[at].id, pieces=len(draft.pieces))
+        if not self._drafts:
+            if network_check.crossings_of(self.first, *([self.lines[found[0]].of] for found in (one, other))):
+                raise _Done
+            self._nothing_to_do(one, other, Misfit("do-not-cross"))
+        return "split"
+
+    def _join(self, one, other) -> str:
+        ends = [(end, *self._nearest(end.xy, other)) for end in self._ends_of(one)]
+        if not ends:
+            raise Misfit("no-open-end")
+        end, on, apart = min(ends, key=lambda near: near[2])
+        if apart <= ON_A_LINE:
+            self._corner_at(end, on)
+            if not self._drafts:
+                self._nothing_to_do(one, other, Misfit("already"))
+            return "corner"
+        if self._meet(one, other):
+            self._nothing_to_do(one, other, Misfit("meets"))
+        reach = min(JOIN_TIMES * self.tolerance, JOIN_MOST)
+        if apart > reach:
+            raise _too_far(apart, reach)
+        corner = self._draft(on).hold(*self._draft(on).nearest(end.xy))
+        self._draft(end.line).end_at(end, *corner, keep=True)
+        self._moved = apart
+        self._on.append(on)
+        return "join"
+
+    def _remove_twin(self, one, other) -> str:
+        within = network_check.beside_within(self.tolerance)
+        if network_check._runs_beside(self.first, *(self.lines[found[0]].of for found in (one, other)), within) is None:
+            raise Misfit("not-a-duplicate", within=within)
+        for at in _touching(self.network, one):
+            for end in _ends(self.network, at) if at not in other else ():
+                if self._nearest(end.xy, one)[1] > ON_A_LINE:
+                    continue
+                on, apart = self._nearest(end.xy, other)
+                if apart <= ON_A_LINE:
+                    self._corner_at(end, on)
+                elif self._can_move(end, but=one):
+                    self._land(end, on)
+        self._gone = one
+        return "near-duplicate"
+
+    def _remove_loose(self, one, shorter_than) -> str:
+        if self._groups is None:
+            self._groups = network_check.problems(self.network, self.tolerance)["groups"]
+        groups, lengths, ways = np.asarray(self._groups), self.network.lengths, []
+        if groups[one[0]] != np.argmax(np.bincount(groups, weights=lengths)):
+            ways.append(("cut-off-part", np.flatnonzero(groups == groups[one[0]]).tolist()))
+        loose = [at for at in one if self._is_dead_end(at)]
+        if loose:
+            ways.append(("dead-end", [min(loose, key=lambda at: lengths[at])]))
+        if not ways:
+            raise Misfit("not-loose")
+        for kind, going in ways:
+            if lengths[going].sum() < shorter_than:
+                self._gone = going
+                return kind
+        kind, going = ways[0]
+        raise Misfit("too-long", kind=kind, metres=_up(lengths[going].sum()), lines=len(going))
+
+    def _is_dead_end(self, at) -> bool:
+        """Whether the line *at* has an open end, and meets the others at one
+        place alone."""
+        import shapely
+
+        others = shapely.union_all(self.network.metres[_touching(self.network, [at])])
+        met = shapely.intersection(self.network.metres[at], shapely.buffer(others, ON_A_LINE))
+        one_place = not shapely.is_empty(met) and shapely.get_num_geometries(met) == 1
+        return bool(one_place) and any(map(self._is_open, _ends(self.network, at)))
+
+    def _settle(self, told, kind) -> None:
+        """Make what the fix *told*, of the kind *kind*, worked out the
+        network's, and keep what it changed. It does not fit when a line it
+        changes shares its id."""
+        from shapely.geometry import shape
+
+        parts = {at: draft.parts() for at, draft in self._drafts.items() if at not in self._gone}
+        parts = {at: shapes for at, shapes in parts.items() if len(shapes) > 1 or self._drafts[at].change}
+        for at in (*self._gone, *parts):
+            self._can_write(self.lines[at].id)
+        edits, added, now = [], [], {at: [] for at in self._gone}
+        for at, shapes in parts.items():
+            line = self.lines[at]
+            edits.append({"op": "geometry", "ids": [line.id], "geometry": shapes[0]})
+            now[at] = [line._replace(shape=shape(shapes[0]))]
+            for part in shapes[1:]:
+                new = next(self._new_ids)
+                self._can_write(new)
+                edits.append({"op": "add", "id": new, "geometry": part})
+                added.append({"id": new, "of": line.id})
+                now[at].append(Line(new, shape(part), line.of))
+                self.part_of[new] = line.of
+        if self._gone:
+            edits.append({"op": "remove", "ids": [self.lines[at].id for at in self._gone]})
+        redrew = [at for at, shapes in parts.items() if len(shapes) > 1 or self._drafts[at].change == "end"]
+        metres = float(self.network.lengths[self._gone].sum()) if self._gone else self._moved
+        self.fixes.append({
+            **told, "kind": kind, "edits": edits, **({"metres": max(0.1, round(metres, 1))} if metres else {}),
+            "on": [self.lines[at].id for at in dict.fromkeys(self._on)],
+            "redrew": [self.lines[at].id for at in redrew],
+            "cornered": [self.lines[at].id for at in parts if at not in redrew],
+            "added": added, "removed": [self.lines[at].id for at in self._gone],
+        })
+        for at in self._gone:
+            self._gone_by.setdefault(self.lines[at].of, told["n"])
+            self.gone += 1
+            self.gone_metres += float(self.network.lengths[at])
+        # Lines that go join no others, so what was cut off still is; any other
+        # change may join two parts.
+        self._groups = None if parts or self._groups is None else [
+            group for at, group in enumerate(self._groups) if at not in now]
+        self.lines = [line for at, before in enumerate(self.lines) for line in now.get(at, (before,))]
+        self.network = self.first.with_lines([line.shape for line in self.lines])
+
+    def _can_write(self, line_id) -> None:
+        """An edit reaches every row of its id, and the node's code holds no
+        whole number past ``network_tools.LARGEST_NUMBER``."""
+        count = self._held[_id_key(line_id)]
+        if count > 1:
+            raise Misfit("shared-id", id=line_id, count=count)
+        if isinstance(line_id, int) and abs(line_id) > network_tools.LARGEST_NUMBER:
+            raise Misfit("id-too-large", id=line_id)
+
+
+def _up(metres) -> float:
+    """*metres* to 0.1, rounded up: a length too great never reads as one that is not."""
+    return math.ceil(round(float(metres), 6) * 10) / 10
+
+
+def _too_far(apart, reach) -> Misfit:
+    return Misfit("too-far", metres=_up(apart), reach=reach)

@@ -1,5 +1,5 @@
 {
-  "description": "The Map Editor node's tools for a network of lines (networkTools.ts), with the edits each writes, and the id a line it adds takes (nextId in layerModel.ts). The sandbox's twin of Split, Snap ends to corners and that id (utk_curio/sandbox/util/network_tools.py), with which an agent's fix of a network writes its edits, runs split, snap and nextId in utk_curio/sandbox/tests/test_network_tools.py; corner and box are the page's alone. Coordinates are the layer's own: x and y, then a height where the layer has them. The reach and the box are measured on x and y, in the same plane: on the map, in screen pixels. split: the line clicked, the point clicked, the reach within which a click is at the line's end (0 when left out) and the next id, and the two edits Split writes, or null where it splits nothing. snap: the lines, the points drawn and the reach, and the line's points once its ends are snapped; the add is written with the properties asked for next. corner: the lines, the point clicked and the reach, the corner it reaches, the lines that meet there and the removal of them. box: the lines and the box's two corners, the lines with a corner in it and the removal of them. nextId: the ids the layer's features hold in the node's input (null for none), the node's whole list of edits, the layer the line is added to and the node's own layer (null for none), and the id the line takes.",
+  "description": "The Map Editor node's tools for a network of lines (networkTools.ts), with the edits each writes, and the id a line it adds takes and the values it keeps (nextId and carriedValues in layerModel.ts). The sandbox's twin of Split, Snap ends to corners, that id and those values (utk_curio/sandbox/util/network_tools.py), with which an agent's fix of a network writes its edits, runs split, snap, nextId and carriedValues in utk_curio/sandbox/tests/test_network_tools.py; corner and box are the page's alone. Coordinates are the layer's own: x and y, then a height where the layer has them. The reach and the box are measured on x and y, in the same plane: on the map, in screen pixels. split: the line clicked, the point clicked, the reach within which a click is at the line's end (0 when left out) and the next id, and the two edits Split writes, or null where it splits nothing. snap: the lines, the points drawn and the reach, and the line's points once its ends are snapped; the add is written with the properties asked for next. corner: the lines, the point clicked and the reach, the corner it reaches, the lines that meet there and the removal of them. box: the lines and the box's two corners, the lines with a corner in it and the removal of them. nextId: the ids the layer's features hold in the node's input (null for none), the node's whole list of edits, the layer the line is added to and the node's own layer (null for none), and the id the line takes. carriedValues: the properties of the line that is cut and its layer's id column, the values the rest of it takes, and the columns of those an edit cannot hold.",
   "numbers": "How numbers compare. The numbers a case writes hold to 1e-9: a split point is worked out along its segment. Two points are one corner when their x are equal and their y are equal, each rounded to 1e-8 with a half rounded up, floor(v * 1e8 + 0.5), below zero too; their heights do not count. A distance and a box are not rounded: a distance equal to the reach is within it, and a point on the box's side is in the box. An id is the same whatever kind of number holds it: 101 and 101.0 are both written 101.",
   "split": [
     {
@@ -580,5 +580,39 @@
       "own": "walks",
       "id": 10
     }
+  ],
+  "carriedValues": [
+    {
+      "name": "each value the line holds but its id, an empty text, a zero and a no among them",
+      "properties": { "segment_id": 12, "f_type": "sidewalk", "length_m": 24.1, "steps": 0, "lit": false, "surface": "", "surveyed": "2024-05-01" },
+      "key": "segment_id",
+      "values": { "f_type": "sidewalk", "length_m": 24.1, "steps": 0, "lit": false, "surface": "", "surveyed": "2024-05-01" },
+      "left": []
+    },
+    {
+      "name": "none it leaves empty, and none a view, Autark or a stored table adds",
+      "properties": {
+        "segment_id": 12, "kerb": null, "interacted": 1, "linked": true, "__row_index__": 3, "__input__": 0, "_vgsid_": 4,
+        "__autk_layer": "roads", "__index_level_0__": 7, "__index_level_0__x": "its own", "f_type": "sidewalk"
+      },
+      "key": "segment_id",
+      "values": { "__index_level_0__x": "its own", "f_type": "sidewalk" },
+      "left": []
+    },
+    {
+      "name": "a list and an object, which an edit cannot hold, are named",
+      "properties": { "segment_id": 1, "tags": ["a", "b"], "f_type": "sidewalk", "source": { "year": 2024 } },
+      "key": "segment_id",
+      "values": { "f_type": "sidewalk" },
+      "left": ["tags", "source"]
+    },
+    {
+      "name": "a line whose id is in another column keeps segment_id as a value",
+      "properties": { "id": 1, "segment_id": "a1" },
+      "key": "id",
+      "values": { "segment_id": "a1" },
+      "left": []
+    },
+    { "name": "a line with no properties has none", "properties": null, "key": "segment_id", "values": {}, "left": [] }
   ]
 }

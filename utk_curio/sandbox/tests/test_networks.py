@@ -1,5 +1,6 @@
-"""Where the lines a map draws do not join: the read ``map.network``, through
-its route ``/network``, which ``network.check`` and ``view.select`` ask.
+"""Where the lines a map draws do not join, and the edits that join them: the
+read ``map.network``, through its route ``/network``, which ``network.check``,
+``network.fix`` and ``view.select`` ask.
 
 - **The geometry** (``util/network_check.py``) on small made networks in metres
   around a place in Chicago, turned so that no line runs along an axis: each
@@ -9,8 +10,11 @@ its route ``/network``, which ``network.check`` and ``view.select`` ask.
   the names a tab gives them, the Map Editor's edits applied as its node
   applies them, the column that tells the lines apart, the pages of an answer
   and each refusal; and the features a selection names.
-- **Its bounds**: the largest network a check takes, with 400 edits, in a
-  process of its own.
+- **The fixes** (``util/network_fix.py``): the edits each writes, put into the
+  node's code as its caller puts them, run by the node's own function and
+  checked again; the reasons one does not fit, and what a call may not do.
+- **Its bounds**: the largest network a check and 50 fixes take, with 400
+  edits, in a process of its own.
 """
 from __future__ import annotations
 
@@ -95,7 +99,8 @@ def _unsound():
 
 @pytest.mark.parametrize("crs", SYSTEMS)
 def test_a_sound_network_has_no_problem(crs):
-    assert _found(_sound(), crs) == {"problems": [], "openEnds": 0, "lines": 0}
+    """And is one part, told by its first line."""
+    assert _found(_sound(), crs) == {"problems": [], "openEnds": 0, "lines": 0, "groups": [0] * 7}
 
 
 @pytest.mark.parametrize("crs", SYSTEMS)
@@ -721,10 +726,477 @@ def test_a_match_of_a_layer_this_input_does_not_bring_is_refused(tmp_path):
 @pytest.mark.parametrize("network", [
     {}, {"check": {}, "match": {"field": "segment_id", "values": ["s1"]}}, {"check": {"tolerance": 0.4}},
     {"check": {"tolerance": 11}}, {"check": {"tolerance": "3"}}, {"check": {"kind": "gap"}}, {"check": {"from": 0}},
-    {"check": {"from": True}},
+    {"check": {"from": True}}, {"check": {}, "fix": {"by": "Network Fixer", "fixes": [{"fix": "snap", "to": "s2"}]}},
 ])
 def test_an_ask_that_is_not_one_check_or_match_is_refused(tmp_path, network):
     assert _refused(tmp_path, _table(), network)[:2] == (400, "bad-read")
+
+
+# ── the fixes ────────────────────────────────────────────────────────────────
+
+BY = "Network Fixer"
+#: What an agent asks of ``_unsound()``, one fix or more for each kind.
+MENDS = [
+    {"fix": "remove", "line": "s6", "to": "s2"}, {"fix": "snap", "line": "s1", "to": "s2"},
+    {"fix": "snap", "line": "s10", "to": "s11"}, {"fix": "split", "line": "s0", "to": "s5"},
+    {"fix": "split", "line": "s2", "to": "s5"}, {"fix": "snap", "to": "s0"},
+    {"fix": "remove", "line": "s7", "shorterThan": 80},
+]
+STREET = [(0, 0), (50, 0), (100, 0)]
+
+
+def _snap(line, to):
+    return {"fix": "snap", "line": line, "to": to}
+
+
+def _split(line, to):
+    return {"fix": "split", "line": line, "to": to}
+
+
+def _join(line, to):
+    return {"fix": "join", "line": line, "to": to}
+
+
+def _remove(line, to=None, shorter_than=None):
+    return {"fix": "remove", "line": line, **({"to": to} if to is not None else {"shorterThan": shorter_than})}
+
+
+def _lines(*lines, crs=UTM, **columns):
+    """Made streets as a table, in the metres they are made in."""
+    return _table([_line(*points) for points in lines], crs=crs, **columns)
+
+
+def _fix_ask(fixes, **ask):
+    return {"fix": {"by": BY, "fixes": list(fixes), **ask}}
+
+
+def _unfit(folder, table, *fixes, **how):
+    """The fixes of a call that do not fit, as its refusal names them."""
+    status, code, meta = _refused(folder, table, _fix_ask(fixes), editor=_editor(), **how)
+    assert (status, code, list(meta)) == (422, "misfit", ["fixes"])
+    return meta["fixes"]
+
+
+def _mended(folder, value, *fixes, editor=None, ask=None, **how):
+    """``(answer, settings, out)`` of a call's *fixes*: what the read answers,
+    the settings its caller writes into the node's code, read back from it,
+    and what the node's own function hands on with them, in which a check
+    finds what the answer says the fixes leave."""
+    from utk_curio.sandbox.util import feature_edits, feature_edits_code
+
+    editor = editor or _editor()
+    answer = json.loads(json.dumps(_ask(folder, value, _fix_ask(fixes, **(ask or {})), editor=editor, **how), allow_nan=False))
+    edits = [{**edit, "label": f"{BY}, {made['kind']}"} for made, its in zip(answer["fixes"], answer["edits"]) for edit in its]
+    settings = feature_edits_code.normalize_edit_features(
+        feature_edits_code.settings_with(editor["settings"], edits, **answer["editor"]))
+    code = feature_edits_code.edit_features_code(settings, editor["circles"])
+    assert feature_edits_code.read_edit_features_code(code)["settings"] == settings
+
+    out = feature_edits.edit_features(
+        value, settings["edits"], key=settings.get("key"), layer=settings.get("layer"), keys=settings.get("keys"),
+        new_layers=settings.get("newLayers"), crs=settings.get("crs"), by_input=editor["circles"] > 1)
+    again = _checked(folder, value, editor={**editor, "settings": settings}, **how, ask={
+        "layer": answer["layer"], "key": answer["key"], "tolerance": answer["tolerance"]})
+    assert ({name: again[name] for name in answer["after"]}, again["editsUnmatched"]) == (answer["after"], 0)
+    return answer, settings, out
+
+
+def _corners(table, line):
+    """Every corner of *line* in *table*, each with all its digits."""
+    import shapely
+
+    shape = table.geometry[table["segment_id"] == line].iloc[0]
+    return [tuple(point) for point in shapely.get_coordinates(shape, include_z=bool(shape.has_z)).tolist()]
+
+
+def _parts(table):
+    """How many parts the lines of *table* make, joined as a router joins
+    them: only where two hold one point, to its last digit."""
+    import shapely
+
+    found = []
+    for shape in table.geometry:
+        mine = {tuple(point) for point in shapely.get_coordinates(shape).tolist()}
+        joined = [part for part in found if part & mine]
+        found = [part for part in found if not part & mine] + [mine.union(*joined)]
+    return len(found)
+
+
+@pytest.mark.parametrize("crs", [*SYSTEMS, "ESRI:102003", "EPSG:32616+5703", "OGC:CRS84"])
+def test_the_fixes_of_each_kind_leave_one_network_joined_at_shared_points(tmp_path, crs):
+    """In one call, in each system the map draws a table in. Each corner that
+    is new is held by two lines or more, and no other corner's digits change."""
+    from collections import Counter
+
+    table = _table(_unsound(), crs=crs)
+    answer, _settings, out = _mended(tmp_path, table, *MENDS)
+
+    assert answer["before"] == {
+        "lines": 12, "linesInProblems": 11, "openEnds": 5,
+        "counts": {"end": 2, "crossing": 2, "touch": 1, "duplicate": 1, "part": 1},
+    }
+    assert answer["after"] == {
+        "lines": 13, "linesInProblems": 0, "openEnds": 3,
+        "counts": {"end": 0, "crossing": 0, "touch": 0, "duplicate": 0, "part": 0},
+    }
+    assert _parts(table) > 1 and _parts(out) == 1
+    held = {point for line in table["segment_id"] for point in _corners(table, line)}
+    shared = Counter(point for line in out["segment_id"] for point in {*_corners(out, line)})
+    assert sorted(count for point, count in shared.items() if point not in held) == [2, 4, 4]
+    for line in ("s3", "s4", "s9", "s11"):
+        assert _corners(out, line) == _corners(table, line)
+
+
+def test_an_answer_says_what_each_fix_changed_by_ids_and_metres(tmp_path):
+    """The edits alone hold shapes and a line's values: what the agent and the
+    chat's card are told holds none, nor does the log."""
+    answer, _settings, _out = _mended(tmp_path, _table(_unsound()), *MENDS)
+
+    none = {"on": [], "redrew": [], "cornered": [], "added": [], "removed": []}
+    assert answer["fixes"] == [
+        {**none, "n": 1, **MENDS[0], "kind": "near-duplicate", "metres": 80.0, "removed": ["s6"]},
+        {**none, "n": 2, **MENDS[1], "kind": "snap-end", "metres": 1.8, "on": ["s2"], "redrew": ["s1"], "cornered": ["s2"]},
+        {**none, "n": 3, **MENDS[2], "kind": "snap-end", "metres": 2.0, "on": ["s11"], "redrew": ["s10"]},
+        {**none, "n": 4, **MENDS[3], "kind": "split", "redrew": ["s0", "s5"],
+         "added": [{"id": "new-11", "of": "s0"}, {"id": "new-12", "of": "s5"}]},
+        {**none, "n": 5, **MENDS[4], "kind": "split", "redrew": ["s2", "new-12"],
+         "added": [{"id": "new-13", "of": "s2"}, {"id": "new-14", "of": "new-12"}]},
+        {**none, "n": 6, **MENDS[5], "kind": "corner", "cornered": ["s0"]},
+        {**none, "n": 7, **MENDS[6], "kind": "cut-off-part", "metres": 70.0, "removed": ["s7", "s8"]},
+    ]
+    assert [[edit["op"] for edit in edits] for edits in answer["edits"]] == [
+        ["remove"], ["geometry", "geometry"], ["geometry"], ["geometry", "add"] * 2, ["geometry", "add"] * 2, ["geometry"], ["remove"]]
+    assert {name: value for name, value in answer.items() if name not in ("fixes", "edits", "before", "after")} == {
+        "layer": "input_0", "key": "segment_id", "tolerance": 3, "leftOut": [], "columnsLeft": [],
+        "editor": {"layer": "input_0", "key": "segment_id", "crs": "EPSG:4326", "made": False},
+    }
+    told = json.dumps({**answer, "edits": None})
+    assert "private" not in told and "coordinates" not in told and "private" in json.dumps(answer["edits"])
+
+
+def test_a_fix_prints_nothing(tmp_path, capfd):
+    """A read's log holds no id."""
+    _ask(tmp_path, _table(_unsound()), _fix_ask(MENDS), editor=_editor({"op": "remove", "ids": ["nowhere"]}))
+
+    said = capfd.readouterr()
+    assert said.out == "" and "nowhere" not in said.err
+
+
+@pytest.mark.parametrize("street, path", [(True, False), (False, True), (True, True)], ids=["the-other", "the-line", "both"])
+@pytest.mark.parametrize("asked, start", [(_snap, 2), (_join, 9), (_split, -20)])
+def test_lines_with_heights_and_without_join_at_one_point(tmp_path, asked, start, street, path):
+    """To the last digit of its x and y. A line keeps its heights, or has none
+    still, as one with both stops every run. An end that moves takes the other
+    line's height there, or keeps its own when that one has none; a line that
+    is cut keeps its own there."""
+    from shapely.geometry import LineString
+
+    def line(heights, a, b, first, last):
+        return LineString([(*_at(*a), *([first] if heights else [])), (*_at(*b), *([last] if heights else []))])
+
+    table = _table([line(street, (0, 0), (100, 0), 180, 184), line(path, (25, start), (25, 40), 190, 193)], crs=UTM)
+    _answer, _settings, out = _mended(tmp_path, table, asked("s1", "s0"))
+
+    assert [bool(shape.has_z) for shape in out.geometry[:2]] == [street, path]
+    its, own = ({point[:2]: point[2:] for point in _corners(out, name)} for name in ("s0", "s1"))
+    (shared,) = {*its} & {*own}
+    assert its[shared] == ((pytest.approx(181),) if street else ())
+    if not path:
+        assert own[shared] == ()
+    elif asked is _split:
+        assert own[shared] == (pytest.approx(191),)
+    else:
+        assert own[shared] == (its[shared] if street else (190,))
+
+
+@pytest.mark.parametrize("asked", [{"fix": "snap", "to": "s0"}, _snap("s1", "s0"), _join("s1", "s0")], ids=["alone", "snap", "join"])
+def test_an_end_that_lies_on_a_line_keeps_its_place(tmp_path, asked):
+    """One 3 cm off, as Tile2Net's lines are, which a check counts as joined:
+    the other line gets a corner at the end's own point."""
+    table = _lines([(0, 0), (100, 0)], [(25, 0.03), (25, 40)])
+    answer, settings, out = _mended(tmp_path, table, asked)
+
+    assert (answer["fixes"][0]["kind"], answer["fixes"][0]["cornered"], len(settings["edits"])) == ("corner", ["s0"], 1)
+    assert _corners(out, "s1") == _corners(table, "s1")
+    assert _corners(out, "s0")[1] == _corners(table, "s1")[0]
+
+
+def test_an_end_lands_on_a_corner_in_reach_else_on_the_place_nearest_it(tmp_path):
+    """A corner gets no other beside it, and two ends of one line never land on
+    one place: the nearer one does, and the line keeps its length."""
+    street = [(0, 0), (50, 0), (100, 0)]
+    corner, _settings, out = _mended(tmp_path, _lines(street, [(51, 2), (51, 40)]), _snap("s1", "s0"))
+    assert (corner["fixes"][0]["cornered"], _corners(out, "s1")[0]) == ([], _corners(out, "s0")[1])
+
+    side, _settings, out = _mended(tmp_path, _lines(street, [(25, 2), (25, 40)]), _snap("s1", "s0"))
+    assert (side["fixes"][0]["cornered"], _corners(out, "s1")[0]) == (["s0"], _corners(out, "s0")[1])
+    assert _corners(out, "s1")[0] == pytest.approx(_at(25, 0))
+
+    table = _lines(street, [(48.5, 1), (51, 2)])
+    _answer, _settings, out = _mended(tmp_path, table, _snap("s1", "s0"))
+    assert _corners(out, "s1") == [_corners(table, "s0")[1], _corners(table, "s1")[1]]
+
+
+def test_the_lines_that_end_where_an_end_does_move_with_it(tmp_path):
+    """So no fix pulls two lines apart: at a junction short of a line, on the
+    side that moves, and on a near-duplicate that goes."""
+    junction, _settings, out = _mended(
+        tmp_path, _lines([(0, 0), (100, 0)], [(25, 2), (25, 40)], [(25, 2), (60, 30)]), _snap("s1", "s0"))
+    assert junction["fixes"][0]["redrew"] == ["s1", "s2"]
+    assert _corners(out, "s0")[1] == _corners(out, "s1")[0] == _corners(out, "s2")[0]
+
+    table = _lines([(0, 0), (100, 0)], [(25, 2), (25, 40)], [(25, 20), (60, 20)])
+    _answer, _settings, out = _mended(tmp_path, table, _snap("s1", "s0"))
+    assert _corners(out, "s2") == _corners(table, "s2") and _parts(out) == 1
+
+    twice = _lines([(0, 0), (100, 0)], [(0, 1), (99, 1)], [(99, 1), (99, 40)], [(30, 1), (30, 40)], [(60, 1), (60, -20)])
+    answer, _settings, out = _mended(tmp_path, twice, _remove("s1", "s0"))
+    assert (answer["fixes"][0]["redrew"], answer["fixes"][0]["removed"]) == (["s2", "s3", "s4"], ["s1"])
+    assert _parts(out) == 1 and set(answer["after"]["counts"].values()) == {0}
+
+
+def test_an_end_that_went_past_a_line_comes_back_onto_it(tmp_path):
+    """By less than the tolerance, which a check tells as a crossing: a split
+    would leave a stub."""
+    answer, _settings, out = _mended(tmp_path, _lines([(0, 0), (100, 0)], [(25, -2), (25, 40)]), _snap("s1", "s0"))
+
+    assert (answer["before"]["counts"]["crossing"], answer["after"]["counts"]["crossing"]) == (1, 0)
+    assert _corners(out, "s1")[0] == _corners(out, "s0")[1]
+
+
+def test_each_fix_is_made_on_the_lines_as_the_one_before_leaves_them(tmp_path):
+    """A line cut before is found by its part nearest the place, what a fix
+    before did is left out, and a line one removed is named with it."""
+    table = _lines([(0, 0), (100, 0)], [(60, -20), (60, 40)], [(90, 2), (90, 40)], [(5, 0.8), (55, 0.8)])
+    gone = _remove("s3", "s0")
+    answer, _settings, _out = _mended(tmp_path, table, _split("s1", "s0"), _snap("s2", "s0"), _split("s0", "s1"), gone, gone)
+
+    assert [(made["n"], made["on"]) for made in answer["fixes"]] == [(1, []), (2, ["new-12"]), (4, [])]
+    assert answer["fixes"][0]["added"] == [{"id": "new-11", "of": "s1"}, {"id": "new-12", "of": "s0"}]
+    assert answer["leftOut"] == [{"n": 3, **_split("s0", "s1")}, {"n": 5, **gone}]
+    assert _unfit(tmp_path, table, gone, _snap("s2", "s3")) == [{"n": 2, **_snap("s2", "s3"), "why": "gone", "id": "s3", "by": 1}]
+
+
+def test_a_fix_writes_what_the_maps_own_tools_write(tmp_path):
+    """Split's two edits for each line and Remove's one, but for their labels
+    and the new ids, and an end where a drawn line's would snap to a corner."""
+    from utk_curio.sandbox.util import network_tools
+
+    table = _lines(STREET, [(50, -30), (50, 40)], [(98, 1), (98, 40)], [(300, 0), (310, 0)], crs="EPSG:4326", f_type=["sidewalk"] * 4)
+    lines = {
+        feature["properties"]["segment_id"]: {
+            "id": feature["properties"]["segment_id"], "geometry": feature["geometry"],
+            "values": {"note": "private", "f_type": "sidewalk"},
+        } for feature in _features(table)["features"]
+    }
+    answer, _settings, _out = _mended(
+        tmp_path, table, _split("s1", "s0"), _snap("s2", "s0"), _remove("s3", shorter_than=20))
+    split, snap, removal = answer["edits"]
+
+    corner = lines["s0"]["geometry"]["coordinates"][1]
+    mouse = network_tools.split_edits(lines["s0"], network_tools.nearest_place(lines["s0"]["geometry"], corner), "new-12")
+    assert split[2:] == [{name: value for name, value in edit.items() if name != "label"} for edit in mouse]
+    before, after = network_tools.split_line(
+        lines["s1"]["geometry"], network_tools.nearest_place(lines["s1"]["geometry"], corner), corner)
+    assert split[:2] == [
+        {"op": "geometry", "ids": ["s1"], "geometry": before},
+        {"op": "add", "id": "new-11", "geometry": after, "values": lines["s1"]["values"]},
+    ]
+    end, *rest = lines["s2"]["geometry"]["coordinates"]
+    last = lines["s0"]["geometry"]["coordinates"][-1]
+    drawn = network_tools.snap_ends([(end, last), *((point, None) for point in rest)])
+    assert snap == [{"op": "geometry", "ids": ["s2"], "geometry": {"type": "LineString", "coordinates": drawn}}]
+    assert removal == [{"op": "remove", "ids": ["s3"]}]
+
+
+def test_the_part_of_a_line_that_is_cut_keeps_its_values(tmp_path):
+    """A date as a date, its column still one, and the length of the whole
+    line; a column of lists, which an edit cannot hold, is named and left."""
+    import pandas as pd
+
+    dates = pd.to_datetime(["2024-05-01", "2024-05-02"])
+    table = _lines([(0, 0), (100, 0)], [(25, -20), (25, 40)], surveyed=dates, width=[1.5, 2.5], tags=[["a"], ["b", "c"]], length_m=[100.0, 60.0])
+    answer, _settings, out = _mended(tmp_path, table, _split("s1", "s0"))
+
+    assert answer["columnsLeft"] == ["tags"]
+    assert out["surveyed"].dtype == table["surveyed"].dtype
+    rows = out.set_index("segment_id")
+    for new, of in (("new-11", "s1"), ("new-12", "s0")):
+        assert all(rows.loc[new, column] == rows.loc[of, column] for column in ("note", "surveyed", "width", "length_m"))
+        assert rows.loc[new, "tags"] is None
+
+
+@pytest.mark.parametrize("ids, there, new", [
+    pytest.param([3, 7], [], [18, 19], id="numbers"),
+    pytest.param([3, 7], [20], [31, 32], id="numbers-with-an-add"),
+    pytest.param(["a", "new-12"], [], ["new-11", "new-13"], id="texts"),
+    pytest.param(["a", "b"], ["new-1", "new-4"], ["new-13", "new-14"], id="texts-with-adds"),
+])
+def test_a_new_line_leaves_ten_ids_for_a_split_on_its_way(tmp_path, ids, there, new):
+    """The mouse gives the first of them, counted on the code before. An add
+    on the list keeps its id, switched off or named after its layer too."""
+    table = _lines([(0, 0), (100, 0)], [(25, -20), (25, 40)], ids=ids)
+    shape = _shape(_line((0, 0), (0, 40)), UTM)
+    adds = [{"op": "add", "id": line, "geometry": shape, "enabled": False, **({"layer": "input_0"} if k else {})} for k, line in enumerate(there)]
+
+    answer, settings, _out = _mended(tmp_path, table, _split(ids[1], ids[0]), editor=_editor(*adds, layer="input_0"))
+    assert [added["id"] for added in answer["fixes"][0]["added"]] == new
+    assert settings["edits"][:len(adds)] == adds
+
+
+#: A street, what meets it in a way no fix mends, and a part of two lines.
+BROKEN = [
+    STREET, [(25, 2), (25, 40)], [(25, 0), (25, -40)], [(50, 0), (50, -40)], [(70, -5), (70, 40)], [(80, 9), (80, 40)],
+    [(10, 40), (10, 60)], [(0, 1), (49, 1)], [(30, 100), (90, 100)], [(90, 100), (90, 160)],
+]
+
+
+@pytest.mark.parametrize("asked, why", [
+    pytest.param(_snap("s99", "s0"), {"why": "no-line", "id": "s99"}, id="no-line"),
+    pytest.param(_snap("s0", "s0"), {"why": "same-line"}, id="same-line"),
+    pytest.param(_snap("s3", "s0"), {"why": "already"}, id="a-snap-of-lines-joined"),
+    pytest.param(_join("s3", "s0"), {"why": "already"}, id="a-join-of-lines-joined"),
+    pytest.param(_split("s3", "s0"), {"why": "already"}, id="a-split-of-lines-joined"),
+    pytest.param(_snap("s4", "s0"), {"why": "meets"}, id="a-snap-of-lines-that-cross"),
+    pytest.param(_join("s4", "s0"), {"why": "meets"}, id="a-join-of-lines-that-cross"),
+    pytest.param(_snap("s5", "s0"), {"why": "too-far", "metres": 9.0, "reach": 3}, id="a-snap-too-far"),
+    pytest.param(_join("s6", "s0"), {"why": "too-far", "metres": 40.0, "reach": 15}, id="a-join-too-far"),
+    pytest.param({"fix": "snap", "to": "s5"}, {"why": "no-end-on-it"}, id="no-end-on-it"),
+    pytest.param(_split("s1", "s0"), {"why": "do-not-cross"}, id="a-split-of-lines-that-do-not-cross"),
+    pytest.param(_remove("s3", "s0"), {"why": "not-a-duplicate", "within": 1.5}, id="no-duplicate"),
+    pytest.param(_remove("s0", "s7"), {"why": "not-a-duplicate", "within": 1.5}, id="the-longer-of-two"),
+    pytest.param(_remove("s0", shorter_than=200), {"why": "not-loose"}, id="the-longest-part"),
+    pytest.param(_remove("s8", shorter_than=50), {"why": "too-long", "kind": "cut-off-part", "metres": 120.0, "lines": 2}, id="a-part-too-long"),
+    pytest.param(_remove("s2", shorter_than=30), {"why": "too-long", "kind": "dead-end", "metres": 40.0, "lines": 1}, id="a-dead-end-too-long"),
+])
+def test_a_fix_that_does_not_fit_says_why(tmp_path, asked, why):
+    assert _unfit(tmp_path, _lines(*BROKEN), asked) == [{"n": 1, **asked, **why}]
+
+
+def test_one_fix_that_does_not_fit_refuses_the_call_with_every_reason(tmp_path):
+    """The one that fits is not named, nor made."""
+    found = _unfit(tmp_path, _lines(*BROKEN), _snap("s3", "s0"), _snap("s1", "s0"), _snap("s99", "s0"))
+
+    assert [(misfit["n"], misfit["why"]) for misfit in found] == [(1, "already"), (3, "no-line")]
+
+
+def test_a_line_that_shares_its_id_is_not_touched(tmp_path):
+    """An edit names a line by its id alone, so it would redraw both. A number
+    past what the node's code holds is no id it can name."""
+    chain = [[(k * 10, 0), ((k + 1) * 10, 0)] for k in range(40)]
+    table = _lines(*chain, [(5, 2), (5, 40)], ids=["twice", "twice", *(f"a{k}" for k in range(39))])
+    assert _unfit(tmp_path, table, _snap("a38", "twice")) == [
+        {"n": 1, **_snap("a38", "twice"), "why": "shared-id", "id": "twice", "count": 2}]
+
+    huge = _lines([(0, 0), (100, 0)], [(25, 2), (25, 40)], ids=[2 ** 60, 1])
+    assert _unfit(tmp_path, huge, _snap(1, 2 ** 60)) == [{"n": 1, **_snap(1, 2 ** 60), "why": "id-too-large", "id": 2 ** 60}]
+
+
+def test_a_line_of_several_pieces_is_not_cut(tmp_path):
+    """As the mouse cuts none. Its ends are snapped as any line's."""
+    table = _table([_line((0, 0), (100, 0)), _pieces([(25, 2), (25, 40)], [(60, -30), (60, 40)])], crs=UTM)
+
+    assert _unfit(tmp_path, table, _split("s0", "s1")) == [
+        {"n": 1, **_split("s0", "s1"), "why": "several-pieces", "id": "s1", "pieces": 2}]
+    _answer, _settings, out = _mended(tmp_path, table, _snap("s1", "s0"))
+    assert out.geometry.geom_type.tolist() == ["LineString", "MultiLineString"]
+    assert _corners(out, "s1")[0] == _corners(out, "s0")[1] and _corners(out, "s1")[1:] == _corners(table, "s1")[1:]
+
+
+def test_no_call_leaves_more_parts_than_there_were(tmp_path):
+    """Of two lines drawn alike the agent removes the one a third line meets,
+    which does not reach the other."""
+    table = _lines([(0, 0), (60, 0)], [(0, 0.8), (60, 0.8)], [(25, -30), (30, 0.4), (35, -30)], [(0, 0), (0, -40)], [(60, 0.8), (60, 300)])
+
+    assert _refused(tmp_path, table, _fix_ask([_remove("s0", "s1")]), editor=_editor()) == (
+        422, "cuts-off", {"lines": ["s2"], "count": 1})
+    answer, _settings, _out = _mended(tmp_path, table, _remove("s1", "s0"))
+    assert answer["after"]["counts"]["part"] == 0
+
+
+def test_an_agent_removes_a_tenth_of_a_network_or_three_lines_over_all_its_calls(tmp_path):
+    """Its own removals are those its name labels, on the node's list still and
+    switched on; a person's do not count. A tenth of a long network is more
+    lines."""
+    stubs = [[(x, 0), (x, 9)] for x in (10, 20, 30, 40, 60)]
+    table, fixes = _lines(STREET, *stubs), [_remove(f"s{k}", shorter_than=10) for k in range(1, 6)]
+    too_much = (422, "removes-too-much", {"percent": 25, "most": 10, "lines": 4, "mostLines": 3})
+    assert _refused(tmp_path, table, _fix_ask(fixes[:4]), editor=_editor()) == too_much
+
+    _answer, settings, _out = _mended(tmp_path, table, *fixes[:2])
+    mine, two = {"settings": settings, "circles": 1}, fixes[2:4]
+    assert _refused(tmp_path, table, _fix_ask(two), editor=mine) == too_much
+    assert _mended(tmp_path, table, two[0], editor=mine)[0]["after"]["lines"] == 3
+    for changed, left in (({"label": "Removed by hand"}, 2), ({"label": f"{BY}s, dead end"}, 2), ({"enabled": False}, 4)):
+        others = {**settings, "edits": [{**edit, **changed} for edit in settings["edits"]]}
+        assert _ask(tmp_path, table, _fix_ask(two), editor={"settings": others, "circles": 1})["after"]["lines"] == left
+
+    long = _lines([(0, 0), (400, 0)], *stubs)
+    assert _mended(tmp_path, long, *fixes[:4])[0]["after"]["lines"] == 2
+
+
+def test_a_fix_names_lines_by_the_column_the_nodes_edits_do(tmp_path):
+    """One column tells a layer's features apart in the node's code. While it
+    holds no edit of the layer, the call's own takes its place."""
+    table = _lines([(0, 0), (100, 0)], [(25, 2), (25, 40)], osm=[1, 2])
+    editor = _editor({"op": "remove", "ids": [9]}, key="osm")
+
+    assert _refused(tmp_path, table, _fix_ask([_snap("s1", "s0")], key="segment_id"), editor=editor) == (
+        400, "other-key", {"key": "segment_id", "editorKey": "osm"})
+    assert _ask(tmp_path, table, _fix_ask([_snap(2, 1)]), editor=editor)["key"] == "osm"
+    _answer, settings, _out = _mended(tmp_path, table, _snap("s1", "s0"), editor=_editor(key="osm"), ask={"key": "segment_id"})
+    assert settings["key"] == "segment_id"
+
+
+def test_edits_the_nodes_own_function_would_not_make_are_refused(tmp_path):
+    """The node knows a line by the id it came with, which an edit renamed."""
+    renamed = {"op": "set", "ids": ["s1"], "column": "segment_id", "value": "Elm"}
+    table = _lines([(0, 0), (100, 0)], [(25, 2), (25, 40)])
+
+    assert _refused(tmp_path, table, _fix_ask([_snap("Elm", "s0")]), editor=_editor(renamed)) == (422, "not-applied", {"skipped": 1})
+
+
+def test_a_fix_is_written_on_the_layer_the_check_read(tmp_path):
+    """By the name the node's own edits give it: a circle's among several, a
+    record's own, and one the node made, with the system each is in."""
+    streets, tiles = _table(), _table(crs=UTM)
+    chips = [{"table": f"input_{k}", "selects": "segment_id"} for k in (0, 1)]
+    first = {"op": "set", "ids": ["s0"], "column": "note", "value": "mine"}
+    both = {"slots": (0, 1), "one_table": (True, True), "layers": chips}
+    answer, settings, out = _mended(
+        tmp_path, [streets, tiles], _snap("s1", "s2"), editor=_editor(first, circles=2, layer="input_0"), ask={"layer": "input_1"}, **both)
+    assert answer["editor"] == {"layer": "input_1", "key": "segment_id", "crs": UTM, "made": False}
+    assert (settings["layer"], settings["keys"], [edit.get("layer") for edit in settings["edits"]]) == (
+        "input_0", {"input_1": "segment_id"}, [None, "input_1", "input_1"])
+    assert [len(layer["data"]["features"]) for layer in out["data"]] == [4, 4]
+
+    records = [{"name": "walks", "type": "polylines", "geojson": _features(_table())}]
+    kept = json.dumps(records)
+    answer, settings, _out = _mended(tmp_path, records, _snap("s1", "s2"), one_table=(False,), layers=[{"table": "walks", "selects": "segment_id"}])
+    assert (answer["editor"]["layer"], answer["editor"]["crs"], settings["layer"]) == ("walks", "EPSG:4326", "walks")
+    assert json.dumps(records) == kept
+
+    drawn = [{"op": "add", "id": k + 1, "layer": "paths", "geometry": _shape(line), "crs": "EPSG:4326"} for k, line in enumerate(_streets())]
+    made = {"settings": {"edits": drawn, "newLayers": [{"name": "paths", "geometry": "LineString", "properties": []}]}, "circles": 1}
+    answer, settings, _out = _mended(tmp_path, _table(), _snap(2, 3), editor=made, layers=[{"table": "paths"}])
+    assert answer["editor"] == {"layer": "paths", "key": "id", "crs": "EPSG:4326", "made": True}
+    assert {edit["layer"] for edit in settings["edits"]} == {"paths"} and "layer" not in settings
+
+
+@pytest.mark.parametrize("fix", [
+    {}, {"fixes": []}, {"fixes": [_snap("s1", "s2")] * 51}, {"fixes": [_snap("s1", "s2")], "by": ""},
+    {"fixes": [{**_snap("s1", "s2"), "at": [1, 2]}]}, {"fixes": [{"fix": "snap", "line": "s1"}]}, {"fixes": [{"fix": "weld", "to": "s1"}]},
+    {"fixes": [{"fix": "snap", "to": True}]}, {"fixes": [{"fix": "snap", "to": ""}]}, {"fixes": [{"fix": "snap", "to": "s" * 257}]},
+    {"fixes": [_remove("s1", shorter_than=201)]}, {"fixes": [_remove("s1", shorter_than="9")]}, {"fixes": ["snap"]},
+    {"fixes": [_snap("s1", "s2")], "tolerance": 11},
+])
+def test_a_call_of_other_than_1_to_50_fixes_by_lines_and_metres_is_refused(tmp_path, fix):
+    """No place, no condition and no code: a fix names lines, and a length."""
+    assert _refused(tmp_path, _table(), {"fix": {"by": BY, **fix}}, editor=_editor())[:2] == (400, "bad-read")
+
+
+def test_a_layer_no_map_editor_holds_is_not_mended(tmp_path):
+    assert _refused(tmp_path, _table(), _fix_ask([_snap("s1", "s2")]))[:2] == (400, "bad-read")
 
 
 # ── the route ────────────────────────────────────────────────────────────────
@@ -799,6 +1271,24 @@ def test_the_route_answers_a_refusal_with_its_code_and_what_it_names(here):
     assert _post(name, None)[0] == 400
 
 
+def _mending(*fixes, editor=None):
+    """What the route is asked to make *fixes*."""
+    return {"oneTable": [True], "editor": editor or _editor(), "layers": [CHIP], **_fix_ask(fixes)}
+
+
+def test_the_route_answers_a_fix_with_its_edits_and_a_refusal_with_every_misfit(here):
+    """Whole, since the agent asks again by what they name."""
+    name = _stored(_table())
+
+    status, answer = _post(name, _mending(_snap("s1", "s2")))
+    assert status == 200, answer
+    assert [(edit["op"], edit["ids"]) for edits in answer["edits"] for edit in edits] == [("geometry", ["s2"]), ("geometry", ["s1"])]
+    status, answer = _post(name, _mending(_snap("s1", "s0"), _snap("s1", "s2"), _join("s9", "s2")))
+    assert (status, answer["error"]) == (422, "misfit")
+    assert answer["meta"] == {"fixes": [
+        {"n": 1, **_snap("s1", "s0"), "why": "already"}, {"n": 3, **_join("s9", "s2"), "why": "no-line", "id": "s9"}]}
+
+
 def _largest():
     """The largest network a check takes, 10,000 lines of 185,000 corners once
     400 edits are applied, 200 adds and 200 redraws, broken in each way."""
@@ -861,6 +1351,29 @@ def test_the_largest_network_is_checked_in_a_process_of_its_own(read_children):
     assert answer["counts"]["end"] >= 200 and answer["counts"]["duplicate"] == 400
     assert len(answer["problems"]) == networks.MOST_PROBLEMS and answer["next"] == networks.MOST_PROBLEMS + 1
     assert len(json.dumps(answer, ensure_ascii=False)) < 30_000
+
+
+def test_50_fixes_of_the_largest_network_are_made_in_a_process_of_its_own(read_children):
+    """Within a read's memory and time, as an agent asks them of a page of a
+    check. It names two pairs of lines twice, an end that went past the other
+    line by less than the tolerance and a crossing there: the snap mends both,
+    so the split is left out."""
+    from utk_curio.sandbox.reads import networks
+
+    table, edits = _largest()
+    name, editor = _stored(table), _editor(*edits)
+    status, told = _post(name, {**NETWORK, "editor": editor, "check": {"from": 206}})
+    assert status == 200, told
+    fixes = [(_snap if one["kind"] == "end" else _split)(one["line"], one["to"]) for one in told["problems"][:networks.MOST_FIXES]]
+
+    status, answer = _post(name, _mending(*fixes, editor=editor))
+
+    assert status == 200, answer
+    assert read_children.reads() == ["map.network", "map.network"], "no child made the fixes"
+    assert [made["kind"] for made in answer["fixes"]] == ["snap-end"] * 25 + ["split"] * 23
+    assert [left["fix"] for left in answer["leftOut"]] == ["split"] * 2
+    assert answer["after"]["counts"]["end"] == told["counts"]["end"] - 25
+    assert answer["after"]["lines"] == networks.MOST_LINES + 2 * 23
 
 
 def test_a_match_is_read_in_a_child(read_children, monkeypatch):
