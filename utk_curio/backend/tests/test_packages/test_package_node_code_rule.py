@@ -423,7 +423,8 @@ PLANTED = {
         "photo = curio_load_tiles(input_0, tiles=[f'19/{x}/194864' for x in range(134528, 134532)]",
     ),
     "tiles-a-setting-holds": (
-        lambda: _extract_sidewalks((OF_TILES, 'TILES = ["19/134528/194864"]\n' + OF_TILES), ("tiles=None", "tiles=TILES")),
+        lambda: _extract_sidewalks(
+            (OF_TILES, 'TILES = ["19/134528/194864"]\n' + OF_TILES), ("tiles=None", "tiles=TILES")),
         "photo = curio_load_tiles(input_0, tiles=TILES, zoom=19, most=16 * [!! max_windows !!]): no setting",
     ),
     "tiles-out-of-a-dict": (
