@@ -1,15 +1,17 @@
-"""The sandbox's reader of a Map Editor node's code
-(``utk_curio/sandbox/util/feature_edits_code.py``), which holds what agents
-write for the node to what the node itself reads.
+"""The sandbox's reader and writer of a Map Editor node's code
+(``utk_curio/sandbox/util/feature_edits_code.py``), which hold what agents
+write for the node to what the node itself reads and writes.
 
-It is a port of the node's own reader, ``readEditFeaturesCode`` in
+The reader is a port of the node's own, ``readEditFeaturesCode`` in
 ``utils/editFeatures/editFeatures.ts``, and reads every code of
 ``editFeaturesCode.cases.json`` as Jest checks the node reads it: the code
 the node writes, other code it reads, each as the same settings, circles and
 comment lines, and the code it refuses with the same problem, word for word.
+The writer is a port of ``editFeaturesCode`` and writes each case's code byte
+for byte.
 
-Every test imports the reader itself, so a checkout without it fails test by
-test rather than at collection.
+Every test imports the reader or the writer itself, so a checkout without it
+fails test by test rather than at collection.
 """
 from __future__ import annotations
 
@@ -69,6 +71,44 @@ def test_code_the_node_refuses_is_refused_with_the_same_words(case):
 
     assert case["code"] is not None, case["name"]
     assert read_edit_features_code(case["code"]) == {"problem": case["problem"]}
+
+
+@pytest.mark.parametrize("case", _part("cases"), ids=lambda c: c["name"])
+def test_the_code_is_written_byte_for_byte_as_the_node_writes_it(case):
+    """An agent's edits rewrite a person's node: its code comes out as the
+    canvas writes it, and the person's comment lines stay."""
+    from utk_curio.sandbox.util.feature_edits_code import edit_features_code
+
+    assert case["code"] is not None, case["name"]
+    assert edit_features_code(case["settings"], case.get("circles", 1), case.get("comments")) == case["code"]
+
+
+@pytest.mark.parametrize("case", _part("read"), ids=lambda c: c["name"])
+def test_code_the_node_did_not_write_is_written_again_with_nothing_lost(case):
+    from utk_curio.sandbox.util.feature_edits_code import edit_features_code, read_edit_features_code
+
+    assert case["code"] is not None, case["name"]
+    written = edit_features_code(case["settings"], case["circles"], case["comments"])
+    assert read_edit_features_code(written) == {name: case[name] for name in ("settings", "circles", "comments")}
+
+
+@pytest.mark.parametrize("edit, comments, problem", [
+    ({"op": "remove", "ids": [7, 2 ** 53]}, None, "Line 5: 9007199254740992 is too large to read exactly."),
+    ({"op": "set", "ids": [7], "column": "area", "value": 1e17}, None, "100000000000000000 is too large to read exactly."),
+    ({"op": "set", "ids": [7], "column": "area", "value": float("nan")}, None, "cannot hold as it is"),
+    ({"op": "remove", "ids": ["a" + chr(0xD800)]}, None, "cannot hold as it is"),
+    ({"op": "remove", "where": "height >"}, None, "Edit 1 has the condition \"height >\", which is not one: "),
+    ({"op": "geometry", "ids": [7]}, None, "Edit 1 redraws features with no geometry the node reads."),
+    ({"op": "remove", "ids": [7]}, ["# Towers", "print(1)"], "this code holds something else."),
+], ids=lambda value: value if isinstance(value, str) else None)
+def test_settings_the_reader_would_not_read_back_as_they_are_are_refused(edit, comments, problem):
+    """No code is written that the node could not read again, or would read as
+    another edit: the writer says why instead."""
+    from utk_curio.sandbox.util.feature_edits_code import edit_features_code
+
+    with pytest.raises(ValueError) as refused:
+        edit_features_code({"key": "osm_id", "edits": [edit]}, 1, comments)
+    assert problem in str(refused.value)
 
 
 def test_a_new_nodes_code_is_the_code_the_node_writes_for_itself():

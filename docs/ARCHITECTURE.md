@@ -904,7 +904,9 @@ whose code is its only state: one call of `curio_edit_features`
   or `eval`. A reason shows a value as JavaScript writes it (`js_values.py`), and
   `edit_expr.py` refuses an expression in `editExpr.ts`'s words, so both readers
   refuse in one sentence: pytest and Jest compare every refused case of
-  `editFeaturesCode.cases.json` whole.
+  `editFeaturesCode.cases.json` whole. `edit_features_code` is the node's writer,
+  byte for byte, for an agent's edits in a person's node; it refuses edits its
+  reader would not read back as they are.
 - Agents are held to that reader (`agents/domain/map_edits.py`), keyed by the
   template's `behavior`, `edit-features`, read from the account's copy of the
   template as a run finds the node's package (`packages/application/node_templates.py`),

@@ -1,4 +1,4 @@
-"""The Map Editor node's code, read as the node reads it.
+"""The Map Editor node's code, read and written as the node reads and writes it.
 
 A Map Editor node (its type is still ``curio.builtin/edit-features``) keeps
 its edits in its code, one call of ``curio_edit_features``, which the node
@@ -19,11 +19,15 @@ on, word for word. Texts are read by characters, where the browser reads
 UTF-16 units: a character outside the Basic Multilingual Plane next to a
 refusal's position can make the two differ, and none of the cases has one.
 
-``new_node_code`` is the code the node writes for itself when it is dropped
-(``editFeaturesCode(undefined, circles)``): its call with no edits.
+``edit_features_code`` is the node's writer (``editFeaturesCode``), byte for
+byte: an agent's edits go into a person's node, whose code must come out as
+the canvas would write it. ``new_node_code`` is the code the node writes for
+itself when it is dropped (``editFeaturesCode(undefined, circles)``): its
+call with no edits.
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 
@@ -57,6 +61,10 @@ EDIT_FIELDS = {
 }
 #: The fields every op's dict may hold.
 COMMON_FIELDS = ("op", "layer", "label", "enabled")
+#: An edit's fields in the order the node writes them, whatever its op (``editLine``).
+WRITTEN_FIELDS = (
+    "op", "layer", "id", "where", "ids", "column", "value", "geometry", "crs", "values", "label", "enabled",
+)
 #: What a new layer's dict holds, and each of its properties'.
 NEW_LAYER_FIELDS = ("name", "geometry", "properties")
 PROPERTY_FIELDS = ("name", "type", "required", "choices", "default")
@@ -88,6 +96,8 @@ _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NUMBER = re.compile(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _OCTAL = re.compile(r"[0-7]{1,3}")
 _ESCAPES = {"\\": "\\", "'": "'", '"': '"', "a": "\x07", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+#: The line breaks to Python's ``splitlines`` that JSON leaves in a text (``UNICODE_BREAKS``).
+_UNICODE_BREAKS = re.compile(f"[{chr(0x85)}{chr(0x2028)}{chr(0x2029)}]")
 
 
 class Unreadable(Exception):
@@ -687,12 +697,63 @@ def edit_inputs(circles: int = 1) -> str:
     return "[" + ", ".join(f"input_{k}" for k in range(circles)) + "]" if circles > 1 else "input_0"
 
 
+def py_literal(value) -> str:
+    """*value*, a JSON value, as a Python literal the reader takes back
+    exactly (``pyLiteral``): a line break JSON leaves in a text is escaped, and
+    ``[!!`` is written so that no text reads as a reference. Half of a
+    character, which Python reads apart from its other half, is replaced."""
+    if value is None:
+        return "None"
+    if isinstance(value, bool):
+        return "True" if value else "False"
+    if isinstance(value, str):
+        whole = value.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+        text = _UNICODE_BREAKS.sub(lambda found: f"\\u{ord(found.group(0)):04x}", json.dumps(whole, ensure_ascii=False))
+        return text.replace("[!!", "[\\x21!")
+    if isinstance(value, list):
+        return "[" + ", ".join(map(py_literal, value)) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{py_literal(name)}: {py_literal(value[name])}" for name in js_values.keys(value)) + "}"
+    if not js_values.is_number(value):
+        raise TypeError(f"{type(value).__name__} is not a JSON value")
+    return js_values.number(value) if math.isfinite(value) else "None"
+
+
+def edit_features_code(settings, circles: int = 1, comments=None) -> str:
+    """The node's code for *settings*, as ``normalize_edit_features`` gives
+    them, fed by *circles* inputs (``editFeaturesCode``): the lines *comments*
+    the reader found above the call, kept as they are, or the node's own
+    without them, then the call, an edit a line.
+
+    Raises ``ValueError``, with why, for settings the reader would not read
+    back from the code as they are: an edit or a comment line it refuses, a
+    whole number past 2**53 - 1, a number that is not finite, half of a
+    character."""
+    settings = settings or {}
+    lines = [
+        f"\n    {py_literal({name: edit[name] for name in WRITTEN_FIELDS if name in edit})},"
+        for edit in settings.get("edits") or []
+    ]
+    arguments = [edit_inputs(circles), "[" + "".join(lines) + ("\n]" if lines else "]")]
+    for keyword in KEYWORDS:
+        value = settings.get("newLayers" if keyword == "new_layers" else keyword)
+        if value:
+            arguments.append(f"{keyword}={py_literal(value)}")
+    if circles > 1:
+        arguments.append("by_input=True")
+    head = EDIT_CODE_NOTE if comments is None else comments
+    code = "\n".join([*head, f"return {EDIT_HELPER}({', '.join(arguments)})", ""])
+    back = read_edit_features_code(code)
+    if "problem" in back or back["settings"] != normalize_edit_features(settings):
+        raise ValueError(back.get("problem") or "An edit holds a text or a number the node's code cannot hold as it is.")
+    return code
+
+
 def new_node_code(circles: int = 1) -> str:
     """The code the node writes for itself when it is dropped, fed by
     *circles* inputs (``editFeaturesCode(undefined, circles)``): its comment
     lines, then its call with no edits, which hands its input on as it came."""
-    tail = ", by_input=True" if circles > 1 else ""
-    return "\n".join([*EDIT_CODE_NOTE, f"return {EDIT_HELPER}({edit_inputs(circles)}, []{tail})", ""])
+    return edit_features_code(None, circles)
 
 
 def _circles_of(literal) -> int:
