@@ -141,10 +141,16 @@ type Given = { input: unknown; interactions?: unknown; sharedSelections?: unknow
 async function drawn(spec: object, meanwhile?: { given: Given; endDraw: () => void }) {
   const interactionsCallback = jest.fn();
   const data = { nodeId: "chart", interactionsCallback, outputCallback: jest.fn() };
+  let given: Given = { input: frame(ROWS) };
   const hook = renderHook(
-    (given: Given) => useVega({ data: { ...data, ...given }, code: JSON.stringify(spec) }),
-    { initialProps: { input: frame(ROWS) } as Given },
+    (props: Given) => useVega({ data: { ...data, ...props }, code: JSON.stringify(spec) }),
+    { initialProps: given },
   );
+  const receive = async (next: Partial<Given>) => {
+    given = { ...given, ...next };
+    hook.rerender(given);
+    await settle();
+  };
   const draw = async (next: object, how?: Parameters<typeof hook.result.current.handleCompileGrammar>[1]) => {
     await act(async () => {
       await hook.result.current.handleCompileGrammar(JSON.stringify(next), how);
@@ -157,8 +163,7 @@ async function drawn(spec: object, meanwhile?: { given: Given; endDraw: () => vo
       drawing = hook.result.current.handleCompileGrammar(JSON.stringify(spec));
     });
     await settle();
-    hook.rerender(meanwhile.given);
-    await settle();
+    await receive(meanwhile.given);
     meanwhile.endDraw();
     await act(async () => {
       await drawing;
@@ -186,12 +191,6 @@ async function drawn(spec: object, meanwhile?: { given: Given; endDraw: () => vo
     await settle();
   };
   const ofCategory = (k: string) => ({ fields: [{ type: "E", field: "k" }], values: [k] });
-  let given: Given = { input: frame(ROWS), ...meanwhile?.given };
-  const receive = async (next: Partial<Given>) => {
-    given = { ...given, ...next };
-    hook.rerender(given);
-    await settle();
-  };
   return {
     draw,
     /** What the flow hands the chart next. */
