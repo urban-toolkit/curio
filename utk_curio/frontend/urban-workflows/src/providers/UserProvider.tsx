@@ -7,6 +7,7 @@ import {
   authApi,
   clearToken,
   getToken,
+  isForbidden,
   isUnauthorized,
   mayPassAgain,
   setToken,
@@ -52,6 +53,7 @@ const UserProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<UserData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [enableUserAuth, setEnableUserAuth] = useState<boolean>(true);
+  const [signInRefusal, setSignInRefusal] = useState<string | null>(null);
   const [skipProjectPage, setSkipProjectPage] = useState<boolean>(false);
   const [allowGuest, setAllowGuest] = useState<boolean>(false);
   const [sharedGuestUsername, setSharedGuestUsername] =
@@ -150,8 +152,15 @@ const UserProvider = ({ children }: { children: React.ReactNode }) => {
             setUser(null);
           }
 
-          const res = await authApi.signinAutoGuest();
-          if (!cancelled) handleAuth(res);
+          try {
+            const res = await authApi.signinAutoGuest();
+            if (!cancelled) handleAuth(res);
+          } catch (e) {
+            // A page the server does not sign in (users/own_page.py): its
+            // words go on the page (RequireAuth).
+            if (!isForbidden(e)) throw e;
+            if (!cancelled) setSignInRefusal((e as Error).message);
+          }
           return;
         }
 
@@ -281,6 +290,7 @@ const UserProvider = ({ children }: { children: React.ReactNode }) => {
         loading,
         isAuthenticated: !!user,
         enableUserAuth,
+        signInRefusal,
         skipProjectPage,
         allowGuest,
         sharedGuestUsername,

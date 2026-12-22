@@ -25,7 +25,7 @@ from utk_curio.backend.app.users.services import (
     signout,
     signup,
 )
-from utk_curio.backend.app.users import rate_limit
+from utk_curio.backend.app.users import own_page, rate_limit
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
 config_bp = Blueprint("config_public", __name__, url_prefix="/api/config")
@@ -111,6 +111,7 @@ def signin_auto_guest_route():
     if not CURIO_NO_AUTH:
         return jsonify({"error": "Auto guest signin is unavailable."}), 403
     try:
+        own_page.check(request.headers.get("Origin"))
         result = signin_shared_guest(existing_token=get_current_token())
         return jsonify(result.to_dict()), 200
     except AuthError as e:

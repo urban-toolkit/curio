@@ -89,7 +89,7 @@ Open the dataflow's link (`http://<host>:8080/dataflow/<UUID>`) in each collabor
 
 | Flag | Variable | Default | Purpose |
 |------|----------|---------|---------|
-| `--collab-origins ORIGINS` | `COLLAB_CORS_ORIGINS` | `*` | Comma-separated allowed origins for the Socket.IO handshake. Use `*` only on a trusted network. |
+| `--collab-origins ORIGINS` | `COLLAB_CORS_ORIGINS` | `*` | Comma-separated allowed origins for the Socket.IO handshake. Use `*` only on a trusted network. Without `--deploy`, the pages at the origins listed here also sign in by themselves (`*` lists none). |
 | `--collab-namespace NAMESPACE` | `COLLAB_NAMESPACE` | `/collab` | Socket.IO namespace. Change only if you need to coexist with another SocketIO server on the same backend. |
 
 ## Architecture

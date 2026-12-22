@@ -116,7 +116,7 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 | `--shared-guest-name NAME` / `--shared-guest-username NAME` | `Shared Guest` / `guest_shared` | The shared guest, the one account every guest sign-in uses. A new username gives guests a new, empty account |
 | `--guest-packages PACKAGES` | none | The catalog packages every guest has, by folder name with commas between them, such as `model.curio.sam3@1`. Each start adds them, with the packages they need, to the shared guest's account, installs their libraries with the examples', and takes off what an earlier start added that the list no longer names. A name that is not a package of the catalog stops the start. See [DEPLOYMENT.md](DEPLOYMENT.md#packages-every-guest-has) |
 | `--log-to-stdout` / `--no-log-to-stdout` | on | Whether the backend and sandbox write their logs to their output, which the launcher keeps in its own log, or to `utk_curio/logs/` |
-| `--collab-origins ORIGINS` / `--collab-namespace NAMESPACE` | `*` / `/collab` | The origins whose pages may connect to the backend's Socket.IO, which [real-time collaboration](#real-time-collaboration) travels over, and its namespace. See [COLLABORATION.md](COLLABORATION.md) |
+| `--collab-origins ORIGINS` / `--collab-namespace NAMESPACE` | `*` / `/collab` | The origins whose pages may connect to the backend's Socket.IO, which [real-time collaboration](#real-time-collaboration) travels over, and its namespace. Without `--deploy`, the pages at the origins listed here also sign in by themselves (`*` lists none). See [COLLABORATION.md](COLLABORATION.md) |
 
 **Hosts, ports, and diagnostics**
 
@@ -124,13 +124,15 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 
 Each server listens on its own host alone, so with the defaults only this machine reaches Curio. In a container, start Curio with `--backend-host 0.0.0.0` and `--frontend-host 0.0.0.0`, as Curio's Dockerfile and compose files do.
 
+Without `--deploy`, Curio's page signs in by itself when you open it on this machine (`localhost`, `127.0.0.1`), at the host `--frontend-host` or `--backend-url` names, or at an address `--collab-origins` lists. Opened at any other address, it does not sign in, and shows the option to add. List every address you open Curio at, as in `--collab-origins http://localhost:8080,http://192.168.1.5:8080`.
+
 > [!WARNING]
 > Leave `--sandbox-host` at `127.0.0.1` unless you are genuinely running the backend on another machine. The sandbox executes arbitrary node code and, while it requires a shared secret, there is no reason to offer that surface to the network.
 
 > [!NOTE]
 > `--force-rebuild` deletes `node_modules/`, `dist/` and `build/` and rebuilds from source, so it needs the frontend sources and a working npm. A pip install carries no frontend source: there `--dev` and `--force-rebuild` stop with an error and leave the built `dist/` as it is.
 
-Some flags set their variable on every start, passed or not: the backend and sandbox host and port flags, `--backend-url`, `--dev`, `--with-examples`, `--reseed`, `--allow-publish`, `--save-node-outputs`, `--guest-packages`, `--deploy` and `--no-project`. For those, the matching variable in a `.env` has no effect when you launch through `curio.py`; use the flag. Every other flag sets its variable only when it is passed.
+Some flags set their variable on every start, passed or not: the backend and sandbox host and port flags, `--frontend-host`, `--backend-url`, `--dev`, `--with-examples`, `--reseed`, `--allow-publish`, `--save-node-outputs`, `--guest-packages`, `--deploy` and `--no-project`. For those, the matching variable in a `.env` has no effect when you launch through `curio.py`; use the flag. Every other flag sets its variable only when it is passed.
 
 `CURIO_BACKEND_DEBUG=1` turns on Flask's debug mode for the backend, which is off by default. It has no flag of its own, so, unlike the variables above, setting it in a `.env` does work when you launch through `curio.py`. Auto-reload is a separate switch (`FLASK_USE_RELOADER`) and is unaffected.
 

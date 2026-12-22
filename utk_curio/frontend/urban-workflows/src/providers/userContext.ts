@@ -12,6 +12,9 @@ export interface UserProviderProps {
   loading: boolean;
   isAuthenticated: boolean;
   enableUserAuth: boolean;
+  /** Why a Curio without accounts did not sign this page in, in the server's
+   * words; null or absent when it did, or has accounts. */
+  signInRefusal?: string | null;
   skipProjectPage: boolean;
   allowGuest: boolean;
   sharedGuestUsername: string;

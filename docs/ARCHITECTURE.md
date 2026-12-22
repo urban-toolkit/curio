@@ -4437,6 +4437,7 @@ such a widget.
 | `/api/auth/signup` | POST | Create an account (username + password) |
 | `/api/auth/signin` | POST | Username/password sign-in |
 | `/api/auth/signin/guest` | POST | Guest sign-in (when enabled) |
+| `/api/auth/signin/auto-guest` | POST | On a Curio without accounts, sign-in with no password, for Curio's own page and for programs ([`users/own_page.py`](../utk_curio/backend/app/users/own_page.py)). A page at an address no option names gets a 403 whose words the page shows |
 | `/api/auth/signout` | POST | Invalidate the session token |
 | `/api/auth/me` | GET/PATCH | Current user profile, and the account's Data source keys by `secretId` (`source_keys`; `has_source_keys` says which are saved) |
 

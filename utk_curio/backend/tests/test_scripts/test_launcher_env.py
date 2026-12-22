@@ -1843,9 +1843,9 @@ def test_the_flag_rule_loads_nothing_of_the_backend_the_sandbox_or_flask():
 
 #: Every variable these flags write: #615's table but the guest configuration's,
 #: CURIO_PACKAGES_ROOT, CURIO_PROXY_HOPS, CURIO_MODEL_WEIGHTS_DIR,
-#: CURIO_MONITOR_DIR, CURIO_MEDIA_CACHE_MAX_FILE_GB and the bucket mount
-#: service's two. And CURIO_STATE_DIR, which no flag writes: the e2e shards set
-#: it, and a start must leave it as they set it.
+#: CURIO_MONITOR_DIR, CURIO_MEDIA_CACHE_MAX_FILE_GB, CURIO_FRONTEND_HOST and
+#: the bucket mount service's two. And CURIO_STATE_DIR, which no flag writes:
+#: the e2e shards set it, and a start must leave it as they set it.
 OPERATOR_KEYS = (
     "CURIO_MEDIA_CACHE_MAX_GB",
     "CURIO_MEDIA_CACHE_MAX_FILE_GB",
@@ -1862,6 +1862,7 @@ OPERATOR_KEYS = (
     "CURIO_SHARED_GUEST_USERNAME",
     "COLLAB_CORS_ORIGINS",
     "COLLAB_NAMESPACE",
+    "CURIO_FRONTEND_HOST",
     "LOG_TO_STDOUT",
     "CURIO_PACKAGES_ROOT",
     "CURIO_MODEL_WEIGHTS_DIR",
@@ -1886,6 +1887,7 @@ OPERATOR_FLAG_NAMES = (
     "--shared-guest-username",
     "--collab-origins",
     "--collab-namespace",
+    "--frontend-host",
     "--log-to-stdout",
     "--packages-root",
     "--model-weights-dir",
@@ -2005,6 +2007,10 @@ OPERATOR_FLAGS = [
                  "http://192.168.1.5:8080,http://192.168.1.6:8080", id="collab-origins"),
     pytest.param("collab_namespace", "/team", "COLLAB_NAMESPACE", "/team",
                  _backend("m.COLLAB_NAMESPACE"), "/team", id="collab-namespace"),
+    pytest.param("frontend_host", "192.168.1.5", "CURIO_FRONTEND_HOST", "192.168.1.5",
+                 _backend("m.CURIO_FRONTEND_HOST"), "192.168.1.5", id="frontend-host"),
+    pytest.param("backend_url", "http://192.168.1.5:5002", "BACKEND_URL", "http://192.168.1.5:5002",
+                 _backend("m.BACKEND_URL"), "http://192.168.1.5:5002", id="backend-url"),
     pytest.param("log_to_stdout", True, "LOG_TO_STDOUT", "1",
                  _backend("bool(m.Config.LOG_TO_STDOUT)"), True, id="log-to-stdout"),
     # Off is what the flag is for: .flaskenv turns an unset variable on.
@@ -2280,20 +2286,18 @@ def test_the_guest_packages_flag_is_a_curio_py_argument():
     assert "--guest-packages" in flags
 
 
-def test_curio_py_start_hands_its_guest_packages_to_the_launcher(monkeypatch):
-    """The flag's value, one token with commas, reaches set_environment_variables."""
+def _handed_to_the_launcher(monkeypatch, *flags):
+    """What ``curio.py start`` with *flags* hands set_environment_variables."""
     import utk_curio.main as launcher
 
     class _Handed(Exception):
         pass
 
     def handed(**kwargs):
-        raise _Handed(kwargs.get("guest_packages"))
+        raise _Handed(kwargs)
 
     monkeypatch.setenv("CURIO_DEV", "0")
-    monkeypatch.setattr(
-        "sys.argv", ["curio.py", "start", "--guest-packages", "ai.test.first@1,ai.test.second@1"],
-    )
+    monkeypatch.setattr("sys.argv", ["curio.py", "start", *flags])
     monkeypatch.setattr(launcher, "signal", SimpleNamespace(
         SIGINT=signal.SIGINT, SIGTERM=signal.SIGTERM, signal=lambda *args: None,
     ))
@@ -2303,4 +2307,20 @@ def test_curio_py_start_hands_its_guest_packages_to_the_launcher(monkeypatch):
     with pytest.raises(_Handed) as caught:
         launcher.main()
 
-    assert caught.value.args[0] == "ai.test.first@1,ai.test.second@1"
+    return caught.value.args[0]
+
+
+def test_curio_py_start_hands_its_guest_packages_to_the_launcher(monkeypatch):
+    """The flag's value, one token with commas, reaches set_environment_variables."""
+    handed = _handed_to_the_launcher(monkeypatch, "--guest-packages", "ai.test.first@1,ai.test.second@1")
+    assert handed["guest_packages"] == "ai.test.first@1,ai.test.second@1"
+
+
+@pytest.mark.parametrize("flags, host", [
+    ([], "localhost"),
+    (["--frontend-host", "192.168.1.5"], "192.168.1.5"),
+], ids=["default", "given"])
+def test_curio_py_start_hands_its_frontend_host_to_the_launcher(monkeypatch, flags, host):
+    """The backend signs in the page at this host with no password when Curio
+    runs without accounts (``users/own_page.py``)."""
+    assert _handed_to_the_launcher(monkeypatch, *flags).get("frontend_host") == host

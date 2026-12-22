@@ -88,6 +88,14 @@ CURIO_BACKEND_DEBUG = _env_flag("CURIO_BACKEND_DEBUG", False)
 COLLAB_CORS_ORIGINS = os.environ.get("COLLAB_CORS_ORIGINS", "*")
 COLLAB_NAMESPACE = os.environ.get("COLLAB_NAMESPACE", "/collab")
 
+# Where this Curio is opened, as the launcher hands it on: the address the
+# browser reaches the backend at (--backend-url) and the host the page is
+# served on (--frontend-host). Without accounts, the pages at these hosts, on
+# this computer and at the origins above sign in with no password
+# (app/users/own_page.py).
+BACKEND_URL = os.environ.get("BACKEND_URL", "")
+CURIO_FRONTEND_HOST = os.environ.get("CURIO_FRONTEND_HOST", "")
+
 # This Curio's own LLM endpoints, the single source of truth for what answers a
 # user (or guest) who has not configured their own, so the app has no second
 # built-in default hiding elsewhere.
