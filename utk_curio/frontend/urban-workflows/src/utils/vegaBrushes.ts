@@ -118,8 +118,8 @@ function signalScopes(group: any): Signal[][] {
 
 const updateOn = (signal: Signal, source: string) => signal.on?.find((on) => on.events?.signal === source);
 
-/** The signal that moves a chart's brushes over their data with no axis moving (`putBack`). */
-const PUT_BACK = "curio_brushes_put_back";
+/** The signal that says a chart's brushes follow their axes. Turned on again, it moves each over its data (`putBack`). */
+const FOLLOW = "curio_brushes_follow";
 
 /** What a chart knows of the brushes that stay on their data in it. */
 export interface HeldBrushes {
@@ -129,8 +129,13 @@ export interface HeldBrushes {
   data: ReadonlySet<string>;
   /** The signals that hold the brushes' pixels. */
   pixels: ReadonlySet<string>;
-  /** Puts each brush over the data *view*, built anew, was given for it, or takes it off, as its axis would. */
-  putBack: (view: any) => Promise<unknown>;
+  /**
+   * Gives *view*, built anew, the selections *state*, then puts each brush over
+   * its data, or takes it off, as its axis would. Not while they are given: a
+   * chart that fits its node can move its axes in that very run, and a brush
+   * they took off then would still be in the view's store.
+   */
+  putBack: (view: any, state: { signals?: Record<string, unknown> }) => Promise<unknown>;
 }
 
 let charts = 0;
@@ -160,7 +165,7 @@ export function holdBrushes(vega: any, spec: any): HeldBrushes {
       if (axes.length === 0 || axes.includes(null)) continue;
       const brush = JSON.stringify(`${chart} ${trigger.name.slice(0, -"_scale_trigger".length)}`);
       const gone = axes.flatMap((axis) => (axis!.move.update === TAKEN_OFF ? [`curioBrushGone(${axis!.held}, domain(${axis!.scale}), ${brush})`] : []));
-      trigger.on = [{ events: [trigger.on![0].events, { signal: PUT_BACK }].flat(), update: "{}" }];
+      trigger.on = [{ events: [trigger.on![0].events, { signal: FOLLOW }].flat(), update: "{}" }];
       for (const { at, start, move, held, holds, read, scale } of axes as NonNullable<(typeof axes)[number]>[]) {
         const covered = `${at}, ${held}, ${move.update === TAKEN_OFF ? `domain(${scale}), ` : ""}invert(${scale}, ${at})`;
         const there = move.update === TAKEN_OFF
@@ -168,7 +173,7 @@ export function holdBrushes(vega: any, spec: any): HeldBrushes {
           : `curioBrushAt(${covered}, ${move.update})`;
         if (start.init) start.init = `curioBrushByAxis(${start.init})`;
         if (holds.init) holds.init = `curioBrushStart(${holds.init})`;
-        move.update = `!isArray(${held}) ? ${at} : ${[...gone, "false"].join(" || ")} ? ${TAKEN_OFF} : ${there}`;
+        move.update = `!${FOLLOW} || !isArray(${held}) ? ${at} : ${[...gone, "false"].join(" || ")} ? ${TAKEN_OFF} : ${there}`;
         read.events = { signal: `${at}_by_hand` };
         signals.push({ name: `${at}_by_hand`, on: [{ events: { signal: at }, update: `curioBrushedByHand(${at}) ? ${at} : ${at}_by_hand` }] });
         data.add(held);
@@ -177,7 +182,7 @@ export function holdBrushes(vega: any, spec: any): HeldBrushes {
     }
   }
   if (pixels.size > 0) {
-    spec.signals = [...(spec.signals ?? []), { name: PUT_BACK, value: false }];
+    spec.signals = [...(spec.signals ?? []), { name: FOLLOW, value: true }];
     vega.expressionFunction("curioBrushByAxis", byAxis);
     vega.expressionFunction("curioBrushStart", brushStart);
     vega.expressionFunction("curioBrushAt", brushAt);
@@ -189,6 +194,10 @@ export function holdBrushes(vega: any, spec: any): HeldBrushes {
     tookOff: (name) => takenOff.delete(`${chart} ${name}`),
     data,
     pixels,
-    putBack: async (view) => (pixels.size > 0 ? view.signal(PUT_BACK, true).runAsync() : undefined),
+    putBack: async (view, state) => {
+      if (pixels.size === 0) return view.setState(state).runAsync();
+      await view.setState({ ...state, signals: { ...state.signals, [FOLLOW]: false } }).runAsync();
+      return view.signal(FOLLOW, true).runAsync();
+    },
   };
 }

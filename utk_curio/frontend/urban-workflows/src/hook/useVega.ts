@@ -998,8 +998,7 @@ export const useVega = ({
     const firstRun: Promise<unknown> = (carried
       ? view
           .runAsync()
-          .then(() => view.setState(withMovedIds(carried, idsBefore, buildVgsidMap(view))).runAsync())
-          .then(() => brushes.putBack(view))
+          .then(() => brushes.putBack(view, withMovedIds(carried, idsBefore, buildVgsidMap(view))))
       : agentTaken && agentTarget
         ? view
             .runAsync()

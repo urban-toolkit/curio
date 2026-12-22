@@ -75,8 +75,7 @@ async function drawn(spec: object, { held = true } = {}) {
     view,
     /** The chart given the brush of *before*, the same chart drawn before it, as useVega gives it. */
     take: async (before: { view: any }) => {
-      await view.setState(carriedSelections(before.view, spec, brushes!)).runAsync();
-      await brushes!.putBack(view);
+      await brushes!.putBack(view, carriedSelections(before.view, spec, brushes!)!);
     },
     /** What the chart said its selection is, since it was last asked. */
     news: () => said.splice(0),
@@ -346,15 +345,18 @@ describe("a chart drawn again with the brush it held", () => {
     expect(rounded(chart.under(axis))).toEqual(rounded(before.held()));
   });
 
-  // As the axis of a chart over scenario names does once the box under the brush is renamed.
+  // As the axis of a chart over scenario names does once the box under the brush is renamed. A chart that fits its node
+  // settles its width after its first run: in the run that brings the brush.
   test.each([
-    ["over bars by category", BARS],
-    ["over bars by category in a facet", FACETS],
-  ])("has none when its axis shows none of the brush's categories, %s", async (_, spec) => {
+    ["over bars by category", BARS, 300],
+    ["over bars by category whose axis moves in the run that brings it", BARS, 420],
+    ["over bars by category in a facet", FACETS, 300],
+  ])("has none when its axis shows none of the brush's categories, %s", async (_, spec, width) => {
     const before = await drawn(spec);
     await before.drag(70, 190);
     const chart = await drawn({ ...spec, data: { name: "rows", values: rows().map((row) => ({ ...row, k: row.k.toUpperCase() })) } });
 
+    chart.view.width(width);
     await chart.take(before);
 
     expect(chart.news().slice(-1)).toEqual([{ says: {}, tookOff: true }]);
