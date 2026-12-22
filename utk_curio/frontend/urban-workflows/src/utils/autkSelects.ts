@@ -86,20 +86,47 @@ export function autkSelectionLayer(details: unknown): string | undefined {
 }
 
 /**
- * *details* with only the Autark selects made on the table *layer*: each other
- * select of another view is left out, and so is every select when *layer* is
- * undefined and the details name tables. Each view's select is that view's
- * selection of its table, so the newest of those kept is the one at priority
- * 1: the one sent at 1, else the last, since a node sends its views' selects
- * oldest first. Details that hold no Autark select (a Vega-Lite chart's) are
- * as they were.
+ * *details* with only the Autark selects *keeps* says. Each view's select is
+ * that view's selection of its table, so the newest of those kept is the one
+ * at priority 1: the one sent at 1, else the last, since a node sends its
+ * views' selects oldest first. Details that hold no Autark select (a
+ * Vega-Lite chart's) are as they were.
  */
-export function selectsOnLayer<T>(details: T, layer: string | undefined): T {
+function withSelects<T>(details: T, keeps: (select: AutkSelect) => boolean): T {
   const selects = autkSelects(details);
   if (selects.length === 0) return details;
-  const kept = selects.filter(({ select }) => layerOf(select) === layer);
+  const kept = selects.filter(({ select }) => keeps(select));
   const newest = kept.find(({ select }) => select.priority === 1) ?? kept[kept.length - 1];
   return Object.fromEntries(kept.map(({ key, select }) => [key, { ...select, priority: key === newest.key ? 1 : 0 }])) as T;
+}
+
+/**
+ * *details* with only the Autark selects made on the table *layer*: each other
+ * select of another view is left out, and so is every select when *layer* is
+ * undefined and the details name tables (`withSelects`).
+ */
+export function selectsOnLayer<T>(details: T, layer: string | undefined): T {
+  return withSelects(details, (select) => layerOf(select) === layer);
+}
+
+/**
+ * *selections* as a view linked to their views matches them against its table
+ * *name*, one of its tables *names*. Row positions picked on another of those
+ * tables name no row of this one, so they are left out, as an Autark node and
+ * a Data Pool light the table a pick names alone. Values picked, a key's or a
+ * brush's, name the rows that hold them in any table.
+ */
+export function selectionsForTable<S extends { details?: unknown }>(
+  selections: readonly S[],
+  name: string | undefined,
+  names: readonly (string | undefined)[],
+): S[] {
+  const elsewhere = (select: AutkSelect) => {
+    const layer = layerOf(select);
+    return layer !== undefined && layer !== name && names.includes(layer)
+      && Array.isArray(select.data) && select.data.some((picked) => typeof picked === "number");
+  };
+  return selections.map((selection) => ({ ...selection, details: withSelects(selection?.details, (select) => !elsewhere(select)) }));
 }
 
 /**

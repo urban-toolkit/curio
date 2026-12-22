@@ -12,6 +12,7 @@ import { DEFAULT_INPUT_DATASET } from "../utils/vegaGeoSpec";
 import { INPUTS_DATASET } from "../utils/vegaDatasets";
 import { inputTableName } from "../contracts/autkGrammar";
 import { usableCounts } from "../utils/vegaUsableRows";
+import { selectionsForTable } from "../utils/autkSelects";
 import { isActiveSelect, matchSelections, objectRows, selectIndices, type PointValue } from "../utils/selectionMatch";
 import { columnsOfRows, outdateReport, provideViewRows } from "../utils/references/viewSelections";
 import { providePicture, vegaPicture } from "../utils/viewPictures";
@@ -253,7 +254,9 @@ export const useVega = ({
     if (!view || !drawnViewsRef.current.has(view) || !Array.isArray(incoming)) return;
     let flagOf: (t: any) => string;
     if (incoming.length > 0) {
-      const picked = new Set(matchSelections(incoming, objectRows(lastValuesRef.current)));
+      const tables = heldDatasetsRef.current.map(({ table }) => table);
+      const onFirst = selectionsForTable(incoming, tables[0], tables);
+      const picked = new Set(matchSelections(onFirst, objectRows(lastValuesRef.current)));
       flagOf = (t: any) => (picked.has(t.__row_index__) ? "1" : "0");
       directAppliedRef.current = true;
     } else if (directAppliedRef.current) {
