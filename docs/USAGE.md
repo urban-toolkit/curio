@@ -1130,10 +1130,10 @@ corner or adding a part changes that part alone, named by its own `osm_id`, and
 moving the building moves every part. A building whose parts have no `osm_id` of
 their own keeps its shape there. A change on the map that would make a shape's
 outline cross itself, or its parts overlap, is refused: the shape goes back as
-it was, and the tip on the map says why. An edit in the node's code that would
-do the same is skipped: the map keeps the shape as it was, and the run's output
-says why. Agents read these edits, and the edits an agent makes show as entries
-named after it.
+it was, and the node says why. An edit in the node's code that would do the same
+is skipped: the map keeps the shape as it was, and the run's output says why.
+Agents read these edits, and the edits an agent makes show as entries named
+after it.
 
 In **Edit**, the form of a building of several parts is for all of them: a
 property its parts differ in is empty, with their values beside it, and a value
@@ -1150,16 +1150,16 @@ A layer of lines, such as a sidewalk network, has tools for fixing its lines:
 - **Split**, a **Shape** of **Edit**: pick a line, choose **Split**, then click
   the line on the map where it should split. The line keeps its part up to the
   click, and the rest becomes a new line with the same values and the layer's
-  next id. A value that is a list or an object is not copied: the tip on the map
-  names its column. A line in several pieces, or a click within 10 px of one of
-  its ends, is not split, and the tip says why. Zoom in to split nearer an end.
+  next id. A value that is a list or an object is not copied: the node names its
+  column. A line in several pieces, or a click within 10 px of one of its ends,
+  is not split, and the node says why. Zoom in to split nearer an end.
 - **Snap ends to corners**, in **Add**, on from the start: an end clicked within
   10 px of a corner of the layer's lines ends on that corner. Switch it off to
   end a line beside a corner without joining it.
 - **At a point** and **In a box**, in **Remove**'s **Pick by**: a click on a
   corner picks every line that meets there (shift-click adds the lines of
   another corner), and a drag with Shift held picks every line with a corner in
-  the box. **Done**, on the map, goes back to picking by a click.
+  the box. **Click** goes back to picking by a click and keeps the lines picked.
 
 The heading of the node's list counts what its edits removed, changed,
 restored, redrew and added in the first layer you edited, the one its code
@@ -1504,7 +1504,9 @@ The first matching rule wins:
 
 An interaction edge carries selections between two views, never data. Draw one between the top handles of two charts, maps or plots, and a selection in either highlights the matching rows in the other. The receiving view marks each of its rows in a column named `interacted`, `"1"` when selected and `"0"` otherwise, and styles the marked rows through its spec, for example `"color": {"condition": {"test": "datum.interacted === '1'", "value": "red"}, "value": "blue"}`. A selection only restyles the rows; the view is not redrawn, and its own selection stays where it is. A chart styles its own selection by the selection's name, for example `{"param": "brush", "empty": false, "value": "red"}`.
 
-Link the views through a Data Pool instead when selections are combined with Merge (AND) or Merge (OR), when a Vega-Lite chart marks its own selection in `interacted`, or when three or more views share one selection. Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows.
+To share one selection among three or more views, draw an interaction edge between every two of them: three edges for three views, six for four. A selection made in one of them shows in all the others, in place of the one before it.
+
+Link the views through a Data Pool instead when selections are combined with Merge (AND) or Merge (OR), when a Vega-Lite chart marks its own selection in `interacted`, or when three or more charts filter their rows by `interacted`. Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows.
 
 A Simple View linked to a chart or a map highlights the rows the selection picks among those it shows: a table tints them, and image cards take a red border. It hands on the rows it received, whatever is selected.
 

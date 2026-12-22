@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { createPortal } from 'react-dom';
 import type { HandleDef, NodeBehaviorData, NodeBehaviorResult, UseNodeStateReturn } from '../../registry/types';
 import type { NodeOutput } from '../../hook/useNodeState';
 import { detectWebGpuSupport, reprobeWebGpuSupport } from '../../utils/webgpuSupport';
@@ -112,7 +111,7 @@ import {
     drawnInput, editFeedsOf, editedMapView, fedByInteraction, feedsVersion, newLayerTables, type EditFeed,
 } from '../../utils/editFeatures/mapEditsPreview';
 import { codeEditRevision, subscribeToCodeEdits } from '../../utils/references/codeEdits';
-import MapEditOverlay from '../../components/editFeatures/MapEditOverlay';
+import MapEditPointer from '../../components/editFeatures/MapEditPointer';
 
 /** What a map no Map Editor node feeds listens to for code edits: nothing. */
 const NO_CODE_EDITS = () => () => {};
@@ -495,7 +494,7 @@ export const useAutkGrammarBehavior = (
     useEffect(() => { dataRef.current = data; });
     // The node's own selection, sent as its view's: a pick or a brush of
     // autk-map's or autk-plot's, in the view that made it, or a pick a Map
-    // Editor node's overlay makes on the node's first map. A node of one
+    // Editor node's tools make on the map it edits. A node of one
     // view sends it under `autk_selection`; a node of several sends every
     // view's select it holds, as a Vega-Lite chart sends its params, each
     // under its view's key, the one made now at priority 1 and the others at
@@ -693,8 +692,8 @@ export const useAutkGrammarBehavior = (
     editViewRef.current = editView;
     /** The index of the map the Map Editor node edits among *panes*: the map its edge names, else the first. */
     const editIndexOf = (panes: ViewPanes | null): number => Math.max(mapIndexOf(panes, editViewRef.current), 0);
-    // A pick a Map Editor node's tools make on the map they lie over: the map
-    // the node edits, whose select it is.
+    // A pick a Map Editor node's tools make on the map the node edits, whose
+    // select it is.
     const sendEditSelection = useCallback((selection: SentSelection) => {
         const view = { kind: 'map' as const, index: editIndexOf(panesRef.current) };
         personPicked(view);
@@ -997,17 +996,19 @@ export const useAutkGrammarBehavior = (
         });
         showForEdits(map, was && ids(was), ids(now ?? { solo: null, picking: null }), before, !!now?.solo && colorMapped(now.solo));
     };
-    // The pane of the map a Map Editor node edits, when the node draws several
-    // views: the tools lie over that map's pane alone. With one view they lie
-    // over the node's body, which the map fills.
+    // Where a Map Editor node feeding the map hears the pointer
+    // (`MapEditPointer`): the pane of the map it edits, when the node draws
+    // several views; with one, the node's body, which the map fills.
     const [editPane, setEditPane] = useState<HTMLElement | null>(null);
+    const bodyRef = useRef<HTMLDivElement>(null);
     /**
      * Hand the Map Editor node feeding the map the map it edits, as *grammar*
      * drew *spec*, its views in *panes*: the map its interaction edge names,
-     * else the first. The overlay on that map reads its camera, its layers'
+     * else the first. The node's work on that map reads its camera, its layers'
      * ids, and where the draw put a feature's rows, read back from what autk-db
      * exported, which the layer skips while the drawing tools draw the feature
-     * reshaped or moved.
+     * reshaped or moved. With the map goes the system the document sets its
+     * workspace to, if any, which the map draws in.
      */
     const registerEditedMap = (grammar: any, spec: any, panes: ViewPanes | null) => {
         const index = editIndexOf(panes);
@@ -1026,6 +1027,7 @@ export const useAutkGrammarBehavior = (
                 key,
                 id,
             ),
+            workspaceCrsOf(spec?.workspaces)[workspace ?? ''],
         );
         setEditPane((panes ?? []).length > 1
             ? wrapperRef.current?.querySelector<HTMLElement>(`[data-curio-autk-pane="map-${index}"]`) ?? null
@@ -3229,12 +3231,9 @@ export const useAutkGrammarBehavior = (
                 // drawing ran on under the node's footer. A data/compute node
                 // has nothing to draw there, so the summary is the body.
                 <div
+                    ref={bodyRef}
                     className="nodrag nopan nowheel"
-                    style={{
-                        display: 'flex', flexDirection: 'column', width: '100%', height: '100%',
-                        // The overlay of a Map Editor node feeding the map lies over it.
-                        ...(editFed ? { position: 'relative' as const } : {}),
-                    }}
+                    style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%' }}
                 >
                     {specKind === 'data' || specKind === 'compute' ? (
                         runSummary ? (
@@ -3270,13 +3269,9 @@ export const useAutkGrammarBehavior = (
                             overflow: 'hidden',
                         }}
                     />
-                    {/* What a Map Editor node feeding the map does on it (#662): over
-                        the node's body, or over the pane of the map it edits when
-                        the node draws several views. */}
-                    {editFed && !editPane ? <MapEditOverlay mapId={data.nodeId} sendSelection={sendEditSelection} /> : null}
-                    {editFed && editPane
-                        ? createPortal(<MapEditOverlay mapId={data.nodeId} sendSelection={sendEditSelection} />, editPane)
-                        : null}
+                    {/* What a Map Editor node feeding the map does on it (#662): it
+                        renders nothing, so nothing lies over the map. */}
+                    {editFed ? <MapEditPointer mapId={data.nodeId} body={bodyRef} pane={editPane} sendSelection={sendEditSelection} /> : null}
                 </div>
             ),
         // eslint-disable-next-line react-hooks/exhaustive-deps

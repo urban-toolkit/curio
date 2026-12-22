@@ -12,6 +12,7 @@ import { OutputIcon } from './edges/OutputIcon';
 import { InputIcon } from './edges/InputIcon';
 import { getNodeDescriptor, tryGetNodeDescriptor, subscribeToRegistry } from '../registry/nodeRegistry';
 import { isRegistryReady, subscribeToRegistryReady } from '../registry/registryReadiness';
+import { isAutarkNodeType } from '../registry/declaredNodes';
 import { isVegaLiteNodeType } from '../registry/vegaLiteNodes';
 import { UnresolvedNode, unresolvedNodeMessage } from './UnresolvedNode';
 import { NodeHandles } from './nodes/NodeHandles';
@@ -149,6 +150,28 @@ function UnresolvedRunAnswer({ nodeId, nodeType, triggerExec, registryReady }: {
     signalNodeExecDone(nodeId, { failed: true, message: unresolvedNodeMessage(nodeType) });
   }, [triggerExec, registryReady]);
   return null;
+}
+
+/**
+ * A node's body, *children*, and its error line, *outcome*. With *under*, the
+ * line goes under the body, which gets shorter by it; without, it places
+ * itself over the body's bottom. In a notebook cell, which is as tall as its
+ * content, and on a dashboard, which shows no line, the two boxes lay nothing
+ * out (*laidOut* false). They stay, so a switch of view keeps the body mounted.
+ */
+function BodyWithOutcome({ under, laidOut, outcome, children }: {
+  under: boolean;
+  laidOut: boolean;
+  outcome: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  if (!under) return <>{children}{outcome}</>;
+  return (
+    <div style={laidOut ? { display: "flex", flexDirection: "column", height: "100%" } : { display: "contents" }}>
+      <div style={laidOut ? { flex: 1, minHeight: 0 } : { display: "contents" }}>{children}</div>
+      {outcome}
+    </div>
+  );
 }
 
 const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnectable }: { data: any; isConnectable: boolean }) {
@@ -507,6 +530,8 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
 
   const allHandles = behavior.handlesOverride
     ?? [...baseHandles, ...(behavior.dynamicHandles ?? [])];
+  // Nothing lies over an Autark map: the node's error line goes under it.
+  const outcomeUnderBody = isAutarkNodeType(data.nodeType);
 
   return (
     // ``display: contents`` keeps the wrapper invisible to ReactFlow's
@@ -618,6 +643,24 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
           custom={nodeState.templateData.custom}
         />
 
+        <BodyWithOutcome
+          under={outcomeUnderBody}
+          laidOut={!dashboardOn && !notebookOn}
+          // dev/138: the node carries its own reason. A toast fades and a code
+          // node's traceback lives in its output area, but a grammar or
+          // presentation node had no surface at all, so a failed render was a
+          // red word with no text. Outside the boundary on purpose: a node whose
+          // content subtree crashed is exactly the one that must still say why.
+          outcome={!dashboardOn && (
+            <NodeOutcomeStrip
+              nodeId={data.nodeId}
+              projectId={projectId}
+              output={output}
+              inCell={notebookOn}
+              underBody={outcomeUnderBody && !notebookOn}
+            />
+          )}
+        >
         {/* Per-node blast radius (#201). A throw from one node's content used
             to unmount the whole React root - canvas, menus and every other
             node - leaving a blank page. Contained here, the rest of the
@@ -671,20 +714,7 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
           ) : (behavior.contentComponent ?? null)
         )}
         </ErrorBoundary>
-
-        {/* dev/138: the node carries its own reason. A toast fades and a code
-            node's traceback lives in its output area, but a grammar or
-            presentation node had no surface at all — so a failed render was a
-            red word with no text. Outside the boundary on purpose: a node whose
-            content subtree crashed is exactly the one that must still say why. */}
-        {!dashboardOn && (
-          <NodeOutcomeStrip
-            nodeId={data.nodeId}
-            projectId={projectId}
-            output={output}
-            inCell={notebookOn}
-          />
-        )}
+        </BodyWithOutcome>
 
         {!dashboardOn && !notebookOn && adapter.outputIconType && <OutputIcon type={adapter.outputIconType as TIconCardinality} />}
       </NodeContainer>

@@ -168,6 +168,10 @@ ALLOWED = {
     ("sandbox/reads/geo_open.py", "authority_crs"): (
         1, "builds a coordinate system from its authority code alone, as a layer's FeatureCollection names it",
     ),
+    ("sandbox/reads/geo_open.py", "authority_crs_on_the_map"): (
+        2, "builds the transforms into a coordinate system its authority code alone names, and from it onto the map, "
+        "for places the page checks its own by",
+    ),
     ("sandbox/reads/geo_open.py", "in_authority_crs"): (
         1, "declares a frame's coordinate system from its authority code alone",
     ),

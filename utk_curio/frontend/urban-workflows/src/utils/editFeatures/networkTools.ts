@@ -14,8 +14,8 @@
  * Each function reads the layer's own coordinates: x and y, then a height
  * where the layer has them. Where a tool measures, a corner within reach or a
  * box, it measures where *view* shows them, the plane itself when it is left
- * out: the map's overlay passes the map's projection, so the reach is in
- * screen pixels (`MapEditOverlay`). A tool places on the screen only the
+ * out: `MapEditPointer` passes the map's projection, so the reach is in
+ * screen pixels. A tool places on the screen only the
  * points near what it measures, and leaves the others out by their own
  * coordinates, so the pointer moves over a large network without a wait. What
  * a tool writes is always in the layer's coordinates: a snapped end is the
@@ -100,20 +100,35 @@ export function cornersOf(lines: readonly NetworkLine[]): XY[] {
 /** An extent in the layer's coordinates: its least x and y, then its greatest. */
 type Extent = [number, number, number, number];
 
+/** How far apart, in screen pixels, a side of a box is read (`extentShown`). */
+const SIDE_STEP_PX = 100;
+
 /**
  * The extent, in the layer's coordinates, of what *view* shows from *a* to
  * *b* on the screen and a pixel around: a point outside it is not there. The
  * map is seen from straight above while its layer is worked on, turned or
- * not, so what the four corners of that box span holds all of it. Null when
- * the view cannot say, and every point is then placed on the screen.
+ * not, so what the sides of that box span holds all of it. Each side is read
+ * along its length: straight on the map, it is a curve in the axes of a grid
+ * such as a UTM zone's or a State Plane's, and one as wide as a city reaches
+ * pixels past its two ends. Null when the view cannot say, and every point is
+ * then placed on the screen.
  */
 function extentShown(view: ToolView, [ax, ay]: XY, [bx, by]: XY): Extent | null {
   const [left, right] = [Math.min(ax, bx) - 1, Math.max(ax, bx) + 1];
   const [top, bottom] = [Math.min(ay, by) - 1, Math.max(ay, by) + 1];
-  const around = [view.toData(left, top), view.toData(right, top), view.toData(right, bottom), view.toData(left, bottom)];
-  const xs = around.map(([x]) => x);
-  const ys = around.map(([, y]) => y);
-  const extent: Extent = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  const corners: XY[] = [[left, top], [right, top], [right, bottom], [left, bottom]];
+  const extent: Extent = [Infinity, Infinity, -Infinity, -Infinity];
+  corners.forEach(([x, y], i) => {
+    const [dx, dy] = [corners[(i + 1) % 4][0] - x, corners[(i + 1) % 4][1] - y];
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / SIDE_STEP_PX));
+    for (let step = 0; step < steps; step += 1) {
+      const [u, v] = view.toData(x + (dx * step) / steps, y + (dy * step) / steps);
+      extent[0] = Math.min(extent[0], u);
+      extent[1] = Math.min(extent[1], v);
+      extent[2] = Math.max(extent[2], u);
+      extent[3] = Math.max(extent[3], v);
+    }
+  });
   return extent.every((v) => Number.isFinite(v)) ? extent : null;
 }
 

@@ -5,8 +5,8 @@
  * lines At a point or In a box would pick, with the corner or the box. They
  * are layers of the map itself, loaded through autk-map's own
  * `loadCollection` and drawn in its highlight at a fixed size on the screen,
- * so nothing is drawn over the map (`MapEditOverlay` hears the pointer and
- * holds the tip). Each draw of a map is a new map, which gets them again.
+ * so nothing is drawn over the map (`MapEditPointer`, which loads them, renders
+ * nothing). Each draw of a map is a new map, which gets them again.
  *
  * autk-map draws its buildings after every flat layer, over them, and the
  * tools are flat: a feature being reshaped or moved is skipped in its own
@@ -14,8 +14,8 @@
  */
 import type { Geometry } from "./editFeatures";
 import { toRings } from "./geometryRings";
+import { MAP_METRES, type LayerCoordinates } from "./layerCoordinates";
 import { kindOf } from "./layerModel";
-import { toMercator } from "./mapEditBus";
 import { projectionOf, type XY } from "./mapEditGeometry";
 
 /** What the tools show, in the coordinates of the layer worked on. */
@@ -71,18 +71,21 @@ const STYLE: Record<string, { type: "polygons" | "polylines" | "points"; info: (
   [CORNERS]: { type: "points", info: (units) => ({ opacity: 1, pointSize: CORNER_PX * units }) },
 };
 
-/** A coordinate of the layer worked on, in the map's units, World Mercator metres. */
-const onMap = (xy: XY, geographic: boolean): XY => (geographic ? toMercator(xy) : [xy[0], xy[1]]);
+/** A coordinate of the layer worked on, in the map's units: its x and y alone. */
+function onMap(xy: XY, coordinates: LayerCoordinates): XY {
+  const [x, y] = coordinates.toMap(xy);
+  return [x, y];
+}
 
 const toolFeature = (geometry: object) => ({ type: "Feature", geometry, properties: {} });
 
-const toolLine = (points: readonly XY[], geographic: boolean) =>
-  toolFeature({ type: "LineString", coordinates: points.map((xy) => onMap(xy, geographic)) });
+const toolLine = (points: readonly XY[], coordinates: LayerCoordinates) =>
+  toolFeature({ type: "LineString", coordinates: points.map((xy) => onMap(xy, coordinates)) });
 
 /** A line for each ring of *shape*, an area's closed; none for a ring of one point, which autk-map draws nothing of. */
-function outlines(shape: Geometry, geographic: boolean): object[] {
+function outlines(shape: Geometry, coordinates: LayerCoordinates): object[] {
   const { rings, closed } = toRings(shape);
-  return rings.flatMap((ring, r) => (ring.length >= 2 ? [toolLine(closed[r] ? [...ring, ring[0]] : ring, geographic)] : []));
+  return rings.flatMap((ring, r) => (ring.length >= 2 ? [toolLine(closed[r] ? [...ring, ring[0]] : ring, coordinates)] : []));
 }
 
 /** What a tool layer draws: its features, and their text, by which a change of them is told; no text with nothing to draw. */
@@ -93,12 +96,14 @@ interface Drawn {
 
 const drawn = (features: object[]): Drawn => ({ features, text: features.length > 0 ? JSON.stringify(features) : "" });
 
-/** What draws each list of lines lit, made once for the list: a box dragged on keeps its list while no line enters it or leaves it. */
-const litDrawn = new WeakMap<readonly Geometry[], Drawn>();
+/** What draws each list of lines lit, made once for the list and the way its coordinates go to the map: a box dragged on keeps its list while no line enters it or leaves it. */
+const litDrawn = new WeakMap<readonly Geometry[], { coordinates: LayerCoordinates; made: Drawn }>();
 
-function linesLit(lit: readonly Geometry[], geographic: boolean): Drawn {
-  const made = litDrawn.get(lit) ?? drawn(lit.flatMap((shape) => outlines(shape, geographic)));
-  litDrawn.set(lit, made);
+function linesLit(lit: readonly Geometry[], coordinates: LayerCoordinates): Drawn {
+  const kept = litDrawn.get(lit);
+  if (kept?.coordinates === coordinates) return kept.made;
+  const made = drawn(lit.flatMap((shape) => outlines(shape, coordinates)));
+  litDrawn.set(lit, { coordinates, made });
   return made;
 }
 
@@ -107,9 +112,9 @@ function linesLit(lit: readonly Geometry[], geographic: boolean): Drawn {
  * points at least and an area three corners in each ring: autk-map draws
  * nothing of less.
  */
-function toolLayers(tools: MapEditTools, geographic: boolean): Record<string, Drawn> {
-  const everywhere = (value: any): any => (typeof value[0] === "number" ? onMap(value as XY, geographic) : value.map(everywhere));
-  const point = (xy: XY) => toolFeature({ type: "Point", coordinates: onMap(xy, geographic) });
+function toolLayers(tools: MapEditTools, coordinates: LayerCoordinates): Record<string, Drawn> {
+  const everywhere = (value: any): any => (typeof value[0] === "number" ? onMap(value as XY, coordinates) : value.map(everywhere));
+  const point = (xy: XY) => toolFeature({ type: "Point", coordinates: onMap(xy, coordinates) });
   const [areas, shapes, corners]: object[][] = [[], [], []];
   for (const shape of tools.shapes) {
     const kind = kindOf(shape);
@@ -122,12 +127,12 @@ function toolLayers(tools: MapEditTools, geographic: boolean): Record<string, Dr
     if (kind === "areas" && rings.every((ring) => ring.length >= 3)) {
       areas.push(toolFeature({ type: shape.type, coordinates: everywhere(shape.coordinates) }));
     }
-    shapes.push(...outlines(shape, geographic));
+    shapes.push(...outlines(shape, coordinates));
   }
-  if (tools.path.length >= 2) shapes.push(toolLine(tools.path, geographic));
+  if (tools.path.length >= 2) shapes.push(toolLine(tools.path, coordinates));
   corners.push(...tools.corners.map(point));
   return {
-    [LINES]: tools.lit ? linesLit(tools.lit, geographic) : drawn([]),
+    [LINES]: tools.lit ? linesLit(tools.lit, coordinates) : drawn([]),
     [AREA]: drawn(areas),
     [SHAPE]: drawn(shapes),
     [MIDPOINTS]: drawn(tools.midpoints.map(point)),
@@ -137,7 +142,7 @@ function toolLayers(tools: MapEditTools, geographic: boolean): Record<string, Dr
 
 /** How many map units one screen pixel is now, in the middle of *map*'s view; null before it has a camera and a size. */
 function unitsPerPixel(map: any): number | null {
-  const p = projectionOf(map, false);
+  const p = projectionOf(map, MAP_METRES);
   if (!p) return null;
   const pixels = p.pixels(p.toData(p.width / 2, p.height / 2), 1);
   return Number.isFinite(pixels) && pixels > 0 ? 1 / pixels : null;
@@ -191,14 +196,15 @@ function hideExactly(map: any, id: string, positions: number[]): void {
  * when what it draws, or a layer under it, changed, or removed, drawn in the
  * map's highlight at its size on the screen now; and the feature the tools
  * draw skipped in its own layer, beside the features the layer hid of its
- * own, which it hides alone again once the tools draw none.
+ * own, which it hides alone again once the tools draw none. *coordinates* is
+ * how the layer worked on becomes the map's (`layerCoordinates`).
  */
-export function showMapEditTools(map: any, tools: MapEditTools | null, geographic: boolean): void {
+export function showMapEditTools(map: any, tools: MapEditTools | null, coordinates: LayerCoordinates): void {
   if (!map || typeof map.loadCollection !== "function") return;
   const was: Shown = shownOn.get(map) ?? { loaded: {}, units: "", hidden: null };
   const now: Shown = { ...was, loaded: { ...was.loaded } };
   try {
-    const layers = tools ? toolLayers(tools, geographic) : null;
+    const layers = tools ? toolLayers(tools, coordinates) : null;
     const lowest = TOOL_LAYERS.findIndex((id) => (layers?.[id].text ?? "") !== (was.loaded[id] ?? ""));
     if (lowest >= 0) {
       // The lowest layer that changed and all above it loaded again, bottom to

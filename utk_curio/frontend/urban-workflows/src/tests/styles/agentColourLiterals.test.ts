@@ -129,10 +129,9 @@ describe("agent stylesheets carry no colour literals", () => {
 });
 
 /**
- * The Map Editor node's body and the overlay it draws on a map follow the same
- * rule, in their stylesheets and in their components too: the overlay draws
- * its outlines and handles in SVG, where a colour can be written straight
- * into the markup, and the node's own blue palette did exactly that.
+ * The Map Editor node follows the same rule, in its stylesheet and in its
+ * components too, where a colour can be written straight into the markup: the
+ * node's own blue palette did exactly that.
  */
 const MAP_EDITS_DIR = "components/editFeatures";
 
@@ -149,12 +148,12 @@ function sourceFiles(rel: string): string[] {
   return out;
 }
 
-describe("the Map Editor node's stylesheets and components carry no colour literals", () => {
+describe("the Map Editor node's stylesheet and components carry no colour literals", () => {
   const files = sourceFiles(MAP_EDITS_DIR);
 
   it("found the files it is guarding", () => {
     // A guard on the guard: a moved directory would pass every case vacuously.
-    expect(files.filter((f) => f.endsWith(".css")).length).toBeGreaterThanOrEqual(2);
+    expect(files.map((f) => path.basename(f))).toContain("EditFeatures.module.css");
     expect(files.filter((f) => f.endsWith(".tsx")).length).toBeGreaterThan(10);
   });
 

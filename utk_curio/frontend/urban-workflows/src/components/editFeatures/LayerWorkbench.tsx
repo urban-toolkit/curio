@@ -15,7 +15,7 @@
  * being typed or a pick outlives the form it was made in.
  *
  * The node feeds the Autark maps it is linked to (*surfaces*), and the
- * drawing happens on them (`MapEditOverlay`, through `mapEditBus`). A pick
+ * drawing happens on them (`MapEditPointer`, through `mapEditBus`). A pick
  * there is the map's selection, which the interaction edge brings the node
  * (*incoming*), and what the node picks, or a rule matches, goes back the
  * same way (*onSelection*). Every action becomes an entry of the node's edit
@@ -35,10 +35,10 @@ import {
   GEOMETRY_KIND,
   KIND_NOUN,
   carriedValues,
+  drawnAmong,
   editedFeatures,
   formDefaults,
   formValues,
-  isGeographic,
   mainKind,
   nextId,
   propertiesFor,
@@ -56,11 +56,12 @@ import {
   type ReshapeGesture,
 } from "../../utils/editFeatures/areaCheck";
 import { partRedraw, partsRefusal, rowsOf, samePart } from "../../utils/editFeatures/featureParts";
+import { useLayerPlacings } from "../../utils/editFeatures/layerCoordinates";
 import { publishMapSession, type MapEditMode, type ReshapedPart } from "../../utils/editFeatures/mapEditBus";
 import { piecesOf, splitEdits, type LinePlace } from "../../utils/editFeatures/networkTools";
 import { editSelection, sameIds, selectedIdsIn } from "../../utils/editFeatures/mapEditSelection";
 import { mapTableName } from "../../utils/editFeatures/mapEditsPreview";
-import { withPart } from "../../utils/editFeatures/geometryParts";
+import { partsOf, withPart } from "../../utils/editFeatures/geometryParts";
 // The form of a feature of several parts (#1110).
 import { idKey } from "../../utils/editFeatures/applyEdits";
 import { PART_COLUMN, buildingDefault, partConditions, partsForm, valueText } from "../../utils/editFeatures/featureParts";
@@ -78,7 +79,7 @@ import RemoveForm from "./RemoveForm";
 import AddPropertyForm, { type NewProperty } from "./AddPropertyForm";
 import { ruleText, type Condition, type RuleProps } from "./RuleBuilder";
 import type { RuleOp, ValueChangeState } from "./ValueChange";
-import { BackRow, PickBy, SoloSwitch, type PickMode, type RemovePick } from "./workbenchParts";
+import { BackRow, PickBy, SoloSwitch, ToolsProblem, type PickMode, type RemovePick } from "./workbenchParts";
 import styles from "./EditFeatures.module.css";
 
 /** An Autark map the node feeds and is linked to: where it picks and draws. */
@@ -231,7 +232,13 @@ export default function LayerWorkbench({
     setConditions([{ column: defs[0]?.name ?? "", test: "is", value: "" }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active?.name]);
-  const geographic = active ? isGeographic(active.fc) || (active.newLayer ? isGeographic(layers.find((l) => !l.newLayer)?.fc) : false) : false;
+  // How the layer's coordinates become each map's and back, which that map's
+  // tools work by, or why they cannot work on it there; neither while the
+  // server is asked for its coordinate system, or the map's, and the tools wait.
+  // A form whose work is on the map says why they cannot on one of the maps;
+  // with none they work on, nothing can be drawn into the layer.
+  const placings = useLayerPlacings(active ? drawnAmong(active, layers) : undefined, active && writable ? active.name : null, surfaces.map((surface) => surface.mapId));
+  const toolsProblem = placings.find((placing) => placing.problem)?.problem ?? null;
   /** The column the layer worked on names its features by. */
   const layerKey = active ? active.key ?? (active.newLayer ? NEW_LAYER_KEY : undefined) : undefined;
   const pickedOne = picked.length === 1 ? features.find((f) => f.id !== null && String(f.id) === String(picked[0])) : undefined;
@@ -299,8 +306,8 @@ export default function LayerWorkbench({
   // A part drawn is added to the feature being added, or to the picked one:
   // to the part the click that picked it landed on, else its first; its
   // other parts keep their shapes. An area drawn that autk-db would refuse,
-  // or a part that makes one, is not added: the words the map's tip says why
-  // come back.
+  // or a part that makes one, is not added: the words that say why come back,
+  // which the form shows (`MapRefusal`).
   const onDrawn = (geometry: Geometry, pickedRow?: EditedFeature | null): string | null => {
     if (partFor === "draft" && drawn) {
       const merged = withPart(drawn, geometry) ?? drawn;
@@ -330,8 +337,8 @@ export default function LayerWorkbench({
   };
   // New shapes for parts of the picked feature, made in one gesture (*how*):
   // one change, an edit for each part, each named alone. None is written when
-  // the gesture makes one autk-db would refuse: the words the map's tip says
-  // why come back.
+  // the gesture makes one autk-db would refuse: the words that say why come
+  // back.
   const onReshape = (parts: ReshapedPart[], how?: ReshapeGesture): string | null => {
     if (!active || parts.length === 0) return null;
     for (const { row, geometry } of parts) {
@@ -354,7 +361,7 @@ export default function LayerWorkbench({
   // redrawn up to that point, and the rest added under the layer's next id
   // with every value the row holds that an edit can (`carriedValues`), one
   // change, both labelled "Split" and its id (`networkTools`). Where it does
-  // not split, the words the map's tip says why come back.
+  // not split, the words that say why come back.
   const onSplit = (row: EditedFeature, place: LinePlace): string | null => {
     if (!active || row.id === null || !row.geometry) return null;
     const newId = nextIdOn(active);
@@ -390,12 +397,11 @@ export default function LayerWorkbench({
           : action === "edit" && pickedOne && shapeRefusal === null && shape
             ? shape
             : networkPick ?? "select";
-  // The map's Done: Remove's At a point or In a box goes back to Click, and
-  // keeps its pick; a way of changing the shape goes back to Pan.
-  const onShapeDone = () => {
-    if (networkPick) setRemoveBy("click");
-    else setShapeMode(null);
-  };
+  // The columns of the picked line the part after a split goes without: their
+  // values are lists or objects, which an edit cannot hold.
+  const splitLeaves = shape === "split" ? [...new Set(pickedRows.flatMap((row) => carriedValues(row.properties, layerKey).left))] : [];
+  // Whether a row of the picked feature holds several parts, one of which an alt-click inside it removes.
+  const partsToRemove = pickedRows.some((row) => partsOf(row.geometry).length > 1);
   // A line drawn in Add ends on the corners near its ends, unless Snap ends to corners is off.
   const snapping = action === "add" && kind === "lines" && snap;
   /** The table *surface*'s map draws *layer* under. */
@@ -433,12 +439,13 @@ export default function LayerWorkbench({
   }, [outgoingKey, active?.name, layerKey, JSON.stringify(surfaces)]);
 
   // Linked to a map: the action is drawn there.
-  const handlers = useRef({ onDrawn, onReshape, onSplit, onShapeDone });
-  handlers.current = { onDrawn, onReshape, onSplit, onShapeDone };
-  // The body's Delete: the features picked to remove or edit, removed as Remove removes them.
+  const handlers = useRef({ onDrawn, onReshape, onSplit });
+  handlers.current = { onDrawn, onReshape, onSplit };
+  // The body's Delete: the features picked to remove or edit, removed as Remove
+  // removes them. Not while one more part is drawn for the picked feature.
   if (removePickedRef) {
     removePickedRef.current = () => {
-      if (!writable || !active || !(active.key || active.newLayer) || picked.length === 0 || drawn) return false;
+      if (!writable || !active || !(active.key || active.newLayer) || picked.length === 0 || drawn || partFor) return false;
       if (action !== "remove" && action !== "edit") return false;
       onEdit({ op: "remove", ids: picked }, active);
       setPicked([]);
@@ -447,11 +454,13 @@ export default function LayerWorkbench({
   }
   // The drawing tools, lent to each map the node feeds and is linked to: the
   // layer worked on as that map names it, the mode of the action and the
-  // shape being drawn.
+  // shape being drawn. A layer they cannot place on the map gets none.
   const surfacesKey = JSON.stringify(surfaces);
   useEffect(() => {
-    for (const surface of surfaces) {
-      if (!active || !kind || (!mode && !solo)) {
+    for (const [i, surface] of surfaces.entries()) {
+      const { coordinates } = placings[i];
+      const drawing = mode && coordinates ? { mode, coordinates } : null;
+      if (!active || !kind || (!drawing && !solo)) {
         publishMapSession(surface.mapId, nodeId, null);
         continue;
       }
@@ -459,27 +468,25 @@ export default function LayerWorkbench({
       publishMapSession(surface.mapId, nodeId, {
         interactionId: nodeId,
         solo: solo ? table : null,
-        active: !mode ? null : {
+        active: !drawing ? null : {
           table,
           label: active.label,
           kind,
           noun: nouns.one,
-          mode,
+          ...drawing,
           rule: byRule,
           features,
           draft: drawn,
-          geographic,
           key: layerKey,
           ...(snapping ? { snap: true } : {}),
         },
         onDrawn: (geometry, pickedRow) => handlers.current.onDrawn(geometry, pickedRow),
         onReshape: (parts, how) => handlers.current.onReshape(parts, how),
         onSplit: (row, place) => handlers.current.onSplit(row, place),
-        onShapeDone: () => handlers.current.onShapeDone(),
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [surfacesKey, active, kind, mode, features, drawn, geographic, nouns.one, solo, byRule, layerKey, snapping]);
+  }, [surfacesKey, active, kind, mode, features, drawn, placings, nouns.one, solo, byRule, layerKey, snapping]);
   // Back on the list of layers, the map shows them all again.
   useEffect(() => {
     if (activeName === null) setSolo(false);
@@ -580,6 +587,7 @@ export default function LayerWorkbench({
             nouns={nouns}
             count={features.length}
             canEdit={canEdit}
+            toolsProblem={placings.every((placing) => placing.problem) ? toolsProblem : null}
             writable={writable}
             solo={soloSwitch}
             onAllLayers={() => setActiveName(null)}
@@ -591,7 +599,13 @@ export default function LayerWorkbench({
     );
   }
 
-  const back = <BackRow label={active.label} onBack={() => setAction(null)} solo={soloSwitch} />;
+  // Above a form whose work is on the map, why the map's tools cannot do it.
+  const back = (
+    <>
+      <BackRow label={active.label} onBack={() => setAction(null)} solo={soloSwitch} />
+      {toolsProblem && mode && !byRule ? <ToolsProblem words={toolsProblem} /> : null}
+    </>
+  );
   const ruleProps: RuleProps = { conditions, setConditions, defs, problem: ruleProblem, matches, total: features.length, nouns };
   const change: ValueChangeState = { op: ruleOp, setOp: setRuleOp, column: ruleColumn, setColumn: setRuleColumn, value: ruleValue, setValue: setRuleValue };
   // Edit picks by a click or by a rule; a change of either starts the pick anew.
@@ -627,6 +641,7 @@ export default function LayerWorkbench({
         onDiscard={() => setDrawn(null)}
         snap={snap}
         onSnap={setSnap}
+        nodeId={nodeId}
       />
     );
   } else if (action === "edit" && editBy === "rule") {
@@ -677,12 +692,15 @@ export default function LayerWorkbench({
               refusal={shapeRefusal}
               shapeMode={shape}
               onShapeMode={setShapeMode}
+              partsToRemove={partsToRemove}
+              splitLeaves={splitLeaves}
               partFor={partFor}
               onAddPart={() => {
                 setShapeMode(null);
                 setPartFor("picked");
               }}
               onCancelPart={() => setPartFor(null)}
+              nodeId={nodeId}
             />
           ) : null
         }

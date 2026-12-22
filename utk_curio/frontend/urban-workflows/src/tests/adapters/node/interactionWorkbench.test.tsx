@@ -1,15 +1,16 @@
 /**
  * The Map Editor node's Edit view (#662, `LayerWorkbench`), linked to an
- * Autark map: the layers it finds on its input, by geometry; a new layer and its properties; a
+ * Autark map: the layers it finds on its input, by geometry; the tools it lends
+ * two maps that draw in two systems; a new layer and its properties; a
  * property added to a layer; an edit on a layer other than the node's,
  * which names that layer and its id column; the Edit form's words on how to
  * pick a feature, with the article its noun takes; a feature picked on a
  * layer other than the one the node starts on, which stays picked across the
  * node's first edit (#1111); and the tools for a network of lines: Snap ends
  * to corners in Add, on by default, At a point and In a box in Remove's Pick
- * by, which the map's Done takes back to Click, and Split, a shape mode of a
- * line picked in Edit, with the edits it writes: the rest of the line keeps
- * its values, under an id that follows an agent's adds too.
+ * by, whose pick Click keeps, and Split, a shape mode of a line picked in
+ * Edit, with the edits it writes: the rest of the line keeps its values, under
+ * an id that follows an agent's adds too.
  */
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -32,7 +33,7 @@ jest.mock("../../../adapters/node/autkGrammarBehavior", () => ({
 import { useEditFeaturesBehavior } from "../../../adapters/node/editFeaturesBehavior";
 import { NodeType } from "../../../constants";
 import { editFeaturesCode, readEditFeaturesCode, type EditFeaturesSettings } from "../../../utils/editFeatures/editFeatures";
-import { mapSession } from "../../../utils/editFeatures/mapEditBus";
+import { mapSession, registerEditMap } from "../../../utils/editFeatures/mapEditBus";
 import { editSelection } from "../../../utils/editFeatures/mapEditSelection";
 
 const NODE = "edit-1";
@@ -178,6 +179,45 @@ test("fed by two data nodes, feeding an Autark map and linked to it, the node ed
   fireEvent.click(screen.getByTestId("interaction-layer-input_0"));
   fireEvent.click(screen.getByTestId("interaction-action-add"));
   expect(screen.queryByTestId("interaction-edit-map")).toBeNull();
+});
+
+test("linked to two maps, the node lends each tools that place the layer in the system that map draws in, and one in a system the server cannot place gets none, which the form says", async () => {
+  const originalFetch = global.fetch;
+  global.fetch = (async () => ({ ok: false, status: 404, json: async () => ({ error: "no such system" }) })) as unknown as typeof fetch;
+  const maps = ["downtown", "lakefront"];
+  /** *mapId* drawn, its document setting *system*, or none, which is EPSG:3395. */
+  const drawIn = (mapId: string, system?: string) => act(() => registerEditMap(mapId, {}, undefined, undefined, system));
+  /** Where the tools lent *mapId* have the east end of road 7. */
+  const roadOn = (mapId: string) => mapSession(mapId)?.active?.coordinates.toMap([4, 2]);
+  // Where pyproj has it in EPSG:3395 and in EPSG:3857.
+  const [inWorldMercator, inWebMercator] = [221194.077, 222684.209].map((y) => [expect.closeTo(445277.963, 2), expect.closeTo(y, 2)]);
+  try {
+    drawIn("downtown");
+    drawIn("lakefront", "EPSG:3857");
+    mountLive({
+      nodes: maps.map((id) => ({ id, type: "curio.builtin/autk-grammar", data: { title: id } })),
+      edges: maps.flatMap((id) => [
+        { source: NODE, target: id, sourceHandle: "out", targetHandle: "in" },
+        { source: id, target: NODE, sourceHandle: "in/out", targetHandle: "in/out", type: "BIDIRECTIONAL_EDGE" },
+      ]),
+    });
+    fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_roads"));
+    fireEvent.click(screen.getByTestId("interaction-action-add"));
+    await waitFor(() => expect(roadOn("downtown")).toEqual(inWorldMercator));
+    expect(roadOn("lakefront")).toEqual(inWebMercator);
+    expect(screen.queryByTestId("interaction-tools-problem")).toBeNull();
+
+    // The second map drawn again in a system the server does not know: the first map keeps its tools.
+    drawIn("lakefront", "EPSG:9998");
+    expect(await screen.findByTestId("interaction-tools-problem")).toHaveTextContent("Curio cannot place the map's coordinate system, EPSG:9998.");
+    expect(roadOn("lakefront")).toBeUndefined();
+    expect(roadOn("downtown")).toEqual(inWorldMercator);
+    fireEvent.click(screen.getByTestId("interaction-back"));
+    expect(screen.getByTestId("interaction-action-add")).toBeEnabled();
+  } finally {
+    act(() => maps.forEach((id) => registerEditMap(id, null)));
+    global.fetch = originalFetch;
+  }
 });
 
 test("a new layer is made with its geometry and properties, and the node's code makes it", async () => {
@@ -359,7 +399,7 @@ test("Split, a shape mode of a line picked in Edit, writes the line redrawn up t
   expect(form).toHaveTextContent("Click the line on the map where it should split. Both parts keep its values; the part after the click gets the next osm_id.");
 
   // The map's click lands on line 7: at its end it does not split, and the
-  // map's tip says why; nothing is written.
+  // words that say why come back; nothing is written.
   const session = mapSession("map")!;
   const line = session.active!.features.find((feature) => feature.id === 7)!;
   let refused: string | null | undefined;
@@ -456,19 +496,19 @@ test("the rest of a line split keeps every value the line holds, those no line b
 test.each([
   ["At a point", "interaction-remove-at-a-point", "corner"],
   ["In a box", "interaction-remove-in-a-box", "box"],
-])("the map's Done takes Remove's %s back to Click, with the lines it picked still picked", async (_name, control, mode) => {
+])("Click takes Remove's %s back to picking by a click, with the lines it picked still picked", async (_name, control, mode) => {
   const { settings, pickOnMap } = mountLive();
   fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_roads"));
   fireEvent.click(screen.getByTestId("interaction-action-remove"));
   fireEvent.click(screen.getByTestId(control));
   await waitFor(() => expect(mapSession("map")?.active?.mode).toBe(mode));
   pickOnMap(editSelection([7, 8], "osm_id", "table_osm_roads"));
-  act(() => {
-    mapSession("map")!.onShapeDone?.();
-  });
+  const byClick = within(screen.getByRole("radiogroup", { name: "Pick by" })).getByRole("radio", { name: "Click" });
+  expect(byClick).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(byClick);
   await waitFor(() => expect(mapSession("map")?.active?.mode).toBe("select"));
   expect(screen.getByTestId(control)).toHaveAttribute("aria-checked", "false");
-  expect(within(screen.getByRole("radiogroup", { name: "Pick by" })).getByRole("radio", { name: "Click" })).toHaveAttribute("aria-checked", "true");
+  expect(byClick).toHaveAttribute("aria-checked", "true");
   fireEvent.click(screen.getByTestId("interaction-remove-picked"));
   expect(settings()?.edits).toEqual([{ op: "remove", ids: [7, 8] }]);
 });

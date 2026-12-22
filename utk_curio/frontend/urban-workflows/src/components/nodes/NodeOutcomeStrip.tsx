@@ -35,6 +35,8 @@ export interface NodeOutcomeStripProps {
   output?: { code?: string; content?: unknown } | null;
   /** The node is a notebook cell: the strip sits in its flow, under the output. */
   inCell?: boolean;
+  /** The strip sits in the node's flow, under its body, rather than over the body's bottom. */
+  underBody?: boolean;
 }
 
 type Level = "error" | "notice";
@@ -112,6 +114,7 @@ export const NodeOutcomeStrip: React.FC<NodeOutcomeStripProps> = ({
   projectId,
   output,
   inCell = false,
+  underBody = false,
 }) => {
   const [recorded, setRecorded] = useState<Outcome | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -175,7 +178,8 @@ export const NodeOutcomeStrip: React.FC<NodeOutcomeStripProps> = ({
       // canvas, which react-flow does inside a node that cannot be dragged,
       // as in a read-only dataflow. `nowheel` scrolls the opened strip.
       className={`${styles.strip} ${outcome.level === "error" ? styles.error : styles.notice}` +
-        (expanded ? ` ${styles.expanded}` : "") + (inCell ? ` ${styles.inCell}` : "") + " nodrag nopan nowheel"}
+        (expanded ? ` ${styles.expanded}` : "") + (inCell ? ` ${styles.inCell}` : "") +
+        (underBody ? ` ${styles.underBody}` : "") + " nodrag nopan nowheel"}
       role="status"
       data-testid={`node-outcome-${nodeId}`}
     >

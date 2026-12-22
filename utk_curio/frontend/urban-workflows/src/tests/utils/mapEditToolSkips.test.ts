@@ -11,6 +11,7 @@
  * map's `setSkipped` replaces, for a vector layer and a layer of points alike.
  * A layer has no call that adds to its set or toggles a position in it.
  */
+import { MAP_METRES } from "../../utils/editFeatures/layerCoordinates";
 import { showMapEditTools, type MapEditTools } from "../../utils/editFeatures/mapEditLayers";
 
 /** A layer of autk-map that hides features: a vector layer, or a points layer when *points*. */
@@ -53,14 +54,14 @@ test("the tools hide the feature they draw beside the features the layer hides i
   const zones = skippingLayer("zones", false, [1, 2]);
   const map = skippingMap(zones);
 
-  showMapEditTools(map, hiding("zones", [3]), false);
+  showMapEditTools(map, hiding("zones", [3]), MAP_METRES);
   expect(zones.hidden()).toEqual([1, 2, 3]);
 
   // Another feature: the first is shown again, the layer's own stay hidden.
-  showMapEditTools(map, hiding("zones", [0]), false);
+  showMapEditTools(map, hiding("zones", [0]), MAP_METRES);
   expect(zones.hidden()).toEqual([0, 1, 2]);
 
-  showMapEditTools(map, null, false);
+  showMapEditTools(map, null, MAP_METRES);
   expect(zones.hidden()).toEqual([1, 2]);
 });
 
@@ -68,9 +69,9 @@ test("the tools hide a point they move on a layer of points, and show it again w
   const stops = skippingLayer("stops", true, [4]);
   const map = skippingMap(stops);
 
-  showMapEditTools(map, hiding("stops", [0]), false);
+  showMapEditTools(map, hiding("stops", [0]), MAP_METRES);
   expect(stops.hidden()).toEqual([0, 4]);
 
-  showMapEditTools(map, null, false);
+  showMapEditTools(map, null, MAP_METRES);
   expect(stops.hidden()).toEqual([4]);
 });

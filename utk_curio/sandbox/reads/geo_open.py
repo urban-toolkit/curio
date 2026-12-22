@@ -15,9 +15,10 @@ routes and the backend's app factory, each with what says whether its
 isolation is on.
 
 A coordinate system an authority code names (:func:`authority_crs`), as a
-layer's value names its own, and the transform between two of Curio's own
-(:func:`autark_workspace_to_wgs84`) read no file, and are built in any
-process.
+layer's value names its own, what the page places a layer in one on the map
+by (:func:`authority_crs_on_the_map`), and the transform between two of
+Curio's own (:func:`autark_workspace_to_wgs84`) read no file, and are built
+in any process.
 
 Curio's own code writes a raster through :func:`copy_raster`,
 :func:`copy_with_levels` and :func:`new_geotiff` alone (:func:`raster` opens
@@ -41,6 +42,7 @@ read's process (:data:`SANDBOX_ONLY`).
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import struct
 import threading
@@ -642,6 +644,54 @@ def authority_crs(name):
     from pyproj import CRS
 
     return CRS.from_user_input(name.strip())
+
+
+#: How many places :func:`authority_crs_on_the_map` takes along each side of
+#: a coordinate system's own area. PROJ moves many a datum by other numbers
+#: in one region than in the next, as Italy's in Sardinia and in Sicily, so a
+#: few places in the middle would not do.
+_PLACES_A_SIDE = 7
+
+
+def authority_crs_on_the_map(name):
+    """What the page needs to place a layer in the coordinate system *name*
+    names by its authority code (:func:`authority_crs`) on the map, for the
+    Map Editor's tools: ``definition``, the system in PROJJSON, which names
+    its datum where its PROJ text can leave it out, and ``places`` all over
+    the area it is for (:data:`_PLACES_A_SIDE`), each ``[x, y, map_x,
+    map_y]``: a place's coordinates in the system, and where PROJ puts it on
+    the map (:data:`AUTARK_WORKSPACE_CRS`), which the page checks its own by.
+
+    None for a *name* that is no authority code or that PROJ does not know,
+    and for a system no layer of the map is in: one that is neither
+    longitude and latitude nor projected, that counts heights as well, that
+    PROJ names no area for or that it has no way onto the map from."""
+    from pyproj import Transformer
+    from pyproj.exceptions import ProjError
+
+    try:
+        crs = authority_crs(name)
+        if crs is None or not (crs.is_projected or crs.is_geographic) or len(crs.axis_info) != 2:
+            return None
+        into_it = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+        onto_the_map = Transformer.from_crs(crs, AUTARK_WORKSPACE_CRS, always_xy=True)
+    except ProjError:  # pyproj's CRSError, for a code PROJ does not know, is one
+        return None
+    area = crs.area_of_use
+    if area is None:
+        return None
+    # The map's World Mercator ends before the poles, and an area across the
+    # 180th meridian has its east side at a smaller longitude than its west.
+    south, north = max(area.south, -80), min(area.north, 84)
+    width = area.east - area.west + (360 if area.east < area.west else 0)
+    along = [(i + 0.5) / _PLACES_A_SIDE for i in range(_PLACES_A_SIDE)]
+    lon = [area.west + width * east for _ in along for east in along]
+    lon = [degrees - 360 if degrees > 180 else degrees for degrees in lon]
+    lat = [south + (north - south) * up for up in along for _ in along]
+    x, y = into_it.transform(lon, lat)
+    map_x, map_y = onto_the_map.transform(x, y)
+    places = [list(place) for place in zip(x, y, map_x, map_y) if all(map(math.isfinite, place))]
+    return {"definition": crs.to_json_dict(), "places": places} if places else None
 
 
 def in_authority_crs(frame, name, *, inplace=False):
