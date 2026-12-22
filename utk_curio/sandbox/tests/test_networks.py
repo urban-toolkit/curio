@@ -297,7 +297,7 @@ def test_a_check_answers_ids_numbers_kinds_and_places_alone(tmp_path):
             "n": 1, "kind": "end", "line": "s1", "to": "s2", "metres": 1.8,
             "at": pytest.approx(_lonlat(100, 98.2), abs=1e-6),
         }],
-        "partLines": [],
+        "card": {"beside": 1.5, "parts": []},
     }
     assert "private" not in json.dumps(_checked(tmp_path, _table(_unsound()))) and "note" not in json.dumps(answer)
 
@@ -318,7 +318,9 @@ def test_each_kind_names_its_lines_by_their_ids(tmp_path):
          "atEdge": True},
     ]
     assert answer["counts"] == {"end": 2, "crossing": 2, "touch": 1, "duplicate": 1, "part": 1}
-    assert (answer["linesInProblems"], answer["openEnds"], answer["partLines"]) == (11, 5, [2])
+    assert (answer["linesInProblems"], answer["openEnds"]) == (11, 5)
+    assert answer["card"] == {"beside": 1.5, "parts": [2]}
+    assert _checked(tmp_path, _table(), ask={"tolerance": 1})["card"]["beside"] == 0.5
 
 
 def test_a_check_reads_the_lines_with_the_edits_the_map_editor_holds_now(tmp_path, capfd):

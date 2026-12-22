@@ -237,7 +237,7 @@ def test_the_owners_map_is_checked_on_her_own_result_with_its_map_editors_edits(
     assert problem["at"] == pytest.approx([-87.637986, 41.875288], abs=1e-6)
     assert cards == [{
         "type": "networkCheck", "tool": "network.check", "nodeId": "map", "layer": "input_0", "key": "segment_id",
-        "tolerance": 3, "lines": 4, "linesInProblems": 2, "counts": ONE_END, "openEnds": 0, "parts": []}]
+        "tolerance": 3, "lines": 4, "linesInProblems": 2, "counts": ONE_END, "openEnds": 0, "beside": 1.5, "parts": []}]
     [asked] = flow.sandbox["asked"]
     assert (asked["names"], asked["account"]) == ([mine], output_reads.reader_account(flow.alice, flow.pid))
     assert asked["network"]["editor"] == {"settings": {"key": "segment_id"}, "circles": 1}

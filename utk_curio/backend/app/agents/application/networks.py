@@ -513,7 +513,7 @@ def _checked(user_key: str, project_id: str, loop_ctx: dict, params: dict, minte
         part = networks.part_of(node_id, answer)
         if part not in minted:
             minted.append(part)
-    del answer["partLines"]
+    del answer["card"]
     shown = sorted((table for table in drawn.tables or () if answer["layer"] in (table.name, table.one)),
                    key=lambda table: not table.fields)
     record = {

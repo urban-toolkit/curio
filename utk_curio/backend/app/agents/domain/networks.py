@@ -24,10 +24,10 @@ _NUMBERS = ("lines", "linesInProblems", "counts", "openEnds")
 
 def part_of(node_id: str, answer: dict) -> dict:
     """The part of a check of the node *node_id*, the map or the Map Editor
-    the call names, from the sandbox's *answer* (``reads/networks.py``):
-    ``parts`` holds how many lines each of the first cut-off parts has."""
+    the call names, from the sandbox's *answer* (``reads/networks.py``), with
+    what that holds for the card alone (``card``)."""
     return {"type": TYPE, "tool": TOOL, "nodeId": node_id, **{key: answer[key] for key in (*_CALL, *_NUMBERS)},
-            "parts": answer["partLines"]}
+            **answer["card"]}
 
 
 def said(part: dict) -> str:

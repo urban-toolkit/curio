@@ -407,8 +407,9 @@ def check(layers: MapLayers, ask) -> dict:
     """The answer of ``network.check`` (``tools.md``) but for the nodes and the
     results it names: *ask*'s ``layer``, ``key``, ``tolerance``, ``kind`` and
     ``from``, each optional. Every number counts the whole network, whatever
-    ``kind`` and ``from`` ask; ``partLines`` holds how many lines each of the
-    first :data:`PARTS_TOLD` cut-off parts has, for the chat's card."""
+    ``kind`` and ``from`` ask. ``card`` holds what the chat's card says beside
+    them: how near a near-duplicate runs (``beside``, in metres) and how many
+    lines each of the first :data:`PARTS_TOLD` cut-off parts has (``parts``)."""
     import numpy as np
     import shapely
 
@@ -450,7 +451,10 @@ def check(layers: MapLayers, ask) -> dict:
         "lines": len(shapes), "linesInProblems": found["lines"], "sharedIds": _sharing(ids),
         "counts": {each: counts[each] for each in network_check.KINDS}, "openEnds": found["openEnds"],
         "next": further, "problems": listed,
-        "partLines": [len(problem["lines"]) for problem in problems if problem["kind"] == "part"][:PARTS_TOLD],
+        "card": {
+            "beside": network_check.beside_within(tolerance),
+            "parts": [len(problem["lines"]) for problem in problems if problem["kind"] == "part"][:PARTS_TOLD],
+        },
     }
 
 

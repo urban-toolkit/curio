@@ -260,13 +260,19 @@ def problems(network: Network, tolerance: float) -> dict:
 
 # ── one line drawn twice ─────────────────────────────────────────────────────
 
+def beside_within(tolerance: float) -> float:
+    """How near two lines run all along that are one drawn twice, in metres,
+    in a check at *tolerance*."""
+    return min(BESIDE, tolerance / 2)
+
+
 def _duplicates(network: Network, tree, tolerance: float):
     """``(twins, goes)``: each pair of lines that are one drawn twice, the
     shorter first, and the line of each that goes, ``{line: (the one that
     stays, how far apart they run)}``. Of several alike the longest stays."""
     import shapely
 
-    reach = min(BESIDE, tolerance / 2)
+    reach = beside_within(tolerance)
     a, b = _pairs(tree, network.metres, "dwithin", distance=reach)
     a, b = a[a < b], b[a < b]
     # Of two of one length, to the millimetre, the later is the shorter.
