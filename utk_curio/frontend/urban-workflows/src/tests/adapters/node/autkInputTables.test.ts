@@ -456,4 +456,14 @@ describe("the sandbox's loader gives an input table the coordinate format the no
       { says, format: problem === null ? format : null, problem, asked: problem === null }
     )));
   });
+
+  test("a system no map can place fails the browser's load in the sandbox's words, before anything loads", async () => {
+    const nameless = { ...points("labels"), crs: { type: "name", properties: { name: "unknown", projected: true } } };
+    const said = "input_0 is in a CRS with no name or code, so Autark cannot place it. "
+      + "Reproject it with to_crs(4326) in the node that makes it.";
+    await expect(sandboxLoad([heatmapOf("input_0")], { input_0: nameless })).rejects.toThrow(said);
+    await expect(loadSpecLayers({ data: [ROADS, heatmapOf("input_0")] }, [inputTable("input_0", nameless)]))
+      .rejects.toThrow(said);
+    expect(mockCalls).toEqual([]);
+  });
 });

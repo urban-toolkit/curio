@@ -18,7 +18,7 @@ import { clearEmptyState, writeEmptyState } from '../../utils/writeEmptyState';
 import { isEmptySpecBuffer } from '../../utils/starterSpec';
 import { backendUrl } from '../../utils/backendUrl';
 import { RenderCounts, emptyRenderKind, partialRenderNote, renderOutcome } from '../../utils/renderOutcome';
-import { detectCoordinateFormat } from '../../utils/geoCrs';
+import { coordinateFormatOf } from '../../utils/geoCrs';
 import { snapSourceToGrid } from '../../utils/geoPrecision';
 import { fitPlotToPane } from '../../utils/autkPlotSizing';
 import { UNREPORTED_MESSAGE, describeError, runAndAlwaysSettle } from './autkRunSettlement';
@@ -1582,7 +1582,7 @@ export const useAutkGrammarBehavior = (
                     // coordinateFormat must reflect the coordinates as loaded
                     // (autk-db returns layers in the workspace CRS, EPSG:3395
                     // meters): the layers carry a crs stamp set by the loader,
-                    // which detectCoordinateFormat reads (falling back to the
+                    // which coordinateFormatOf reads (falling back to the
                     // coordinate-magnitude heuristic). Each goes back into the
                     // workspace it was loaded into, where the grammar's data
                     // adapter loads it.
@@ -1590,7 +1590,7 @@ export const useAutkGrammarBehavior = (
                         type: 'geojson',
                         geojsonObject: l.geojson,
                         outputTableName: l.name,
-                        coordinateFormat: detectCoordinateFormat(l.geojson as any),
+                        coordinateFormat: coordinateFormatOf(l.geojson, l.name),
                         ...(l.type && l.type !== 'polygons' ? { layerType: l.type } : {}),
                         ...(l.workspace ? { workspace: l.workspace } : {}),
                     }));
