@@ -741,11 +741,15 @@ def record_places(slug_filter: str | None, index: dict) -> None:
         print(f"    {text}: {len(places.search_places(transport, text))} places")
 
 
-#: Map tiles of a photo its service gives as tiles (a ``request`` source's),
-#: each kept as the service sends it: 16 of downtown Chicago and the coarser
-#: tile that covers them, 4 more of their first row to the east, the tile
-#: shown as the photo's picture, and one inside the photo's bounds but off the
-#: county.
+#: Map tiles of each photo its service gives as tiles (a ``request`` source's),
+#: each kept as the service sends it. Of Cook County's: 16 of downtown Chicago
+#: and the coarser tile that covers them, 4 more of their first row to the
+#: east, the tile shown as the photo's picture, and one inside the photo's
+#: bounds but off the county. Of every other photo: 4 of a city and the coarser
+#: tile that covers them, then the picture, then one inside the photo's bounds
+#: where nothing was photographed, which its service answers with a JPEG of one
+#: color. The USGS answers 404 there, so its photo has none. Whose each photo
+#: is and what its license asks stand in its source's manifest.
 TILE_PLAN = {
     "source.cookcounty.aerial-imagery-2025@1": {
         "slug": "cookcounty",
@@ -756,6 +760,64 @@ TILE_PLAN = {
             *(f"19/{column}/194864" for column in range(134532, 134536)),
             "17/33535/48749",
             "19/133620/195659",
+        ],
+    },
+    "source.riodejaneiro.aerial-imagery-2024@1": {
+        "slug": "riodejaneiro",
+        "resource": "photo",
+        "tiles": [
+            # Praça XV.
+            "19/199266/296424", "19/199267/296424", "19/199266/296425", "19/199267/296425",
+            "18/99633/148212",
+            "13/3107/4631",
+            # The Atlantic, south of Ipanema.
+            "19/199229/296720",
+        ],
+    },
+    "source.newyorkstate.aerial-imagery@1": {
+        "slug": "newyorkstate",
+        "resource": "photo",
+        "tiles": [
+            # Madison Square, in Manhattan.
+            "19/154390/197064", "19/154391/197064", "19/154390/197065", "19/154391/197065",
+            "18/77195/98532",
+            "13/2370/3017",
+            # Pennsylvania.
+            "19/150732/195600",
+        ],
+    },
+    "source.netherlands.aerial-imagery@1": {
+        "slug": "netherlands",
+        "resource": "photo",
+        "tiles": [
+            # Dam Square, in Amsterdam.
+            "19/269270/172292", "19/269271/172292", "19/269270/172293", "19/269271/172293",
+            "18/134635/86146",
+            "13/4215/2699",
+            # Belgium, south of Antwerp.
+            "19/268551/175288",
+        ],
+    },
+    "source.france.aerial-imagery@1": {
+        "slug": "france",
+        "resource": "photo",
+        "tiles": [
+            # Notre-Dame, in Paris.
+            "19/265566/180376", "19/265567/180376", "19/265566/180377", "19/265567/180377",
+            "18/132783/90188",
+            "13/4146/2907",
+            # Spain, in Catalonia.
+            "19/263600/195015",
+        ],
+    },
+    "source.usgs.imagery@1": {
+        "slug": "usgs",
+        "resource": "photo",
+        "tiles": [
+            # The National Mall, in Washington.
+            "16/18746/25072", "16/18747/25072", "16/18746/25073", "16/18747/25073",
+            "15/9373/12536",
+            "13/1912/3191",
         ],
     },
 }
@@ -1023,6 +1085,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--only",
         help="record one provider slug (socrata, ckan, arcgis, wfs, s3, huggingface, sideseeing, idot, "
-             "mapillary, huggingface-models, nominatim, cookcounty), or the contract checks' answers (contracts)",
+             "mapillary, huggingface-models, nominatim, cookcounty, riodejaneiro, newyorkstate, netherlands, france, "
+             "usgs), or the contract checks' answers (contracts)",
     )
     sys.exit(record(parser.parse_args().only))
