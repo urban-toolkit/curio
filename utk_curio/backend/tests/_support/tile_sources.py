@@ -88,6 +88,9 @@ TAKEN = {
     "a tile's numbers in the path and the query": photo_source(a_request(
         path="{tile.z}/{tile.x}", query={"row": "{tile.tmsy}"},
     )),
+    "a box in the path": photo_source(a_request(
+        path="{tile.west}/{tile.south}/{tile.east}/{tile.north}", query=None,
+    )),
     "a box in the path and the query": photo_source(a_request(
         path="{tile.west}/{tile.south}", query={"to": "{tile.east},{tile.north}"},
     )),
