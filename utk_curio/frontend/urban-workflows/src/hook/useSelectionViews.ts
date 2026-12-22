@@ -18,6 +18,12 @@ export interface SelectionView {
     view?: string;
     /** That view's table, whose rows the tag's ids are read from. */
     layer?: string;
+    /**
+     * Set where people select a map's tiles, which are rows of no table and
+     * named by their `tile_id`: `only` tiles, or, for the whole of a node of
+     * several views, `too`, beside the rows of its other views.
+     */
+    tiles?: "only" | "too";
 }
 
 /** The document an Autark node holds now: what its editor floats, else what it loaded with. */
@@ -28,16 +34,32 @@ function documentOf(data: any): unknown {
     return undefined;
 }
 
-/** The views of an Autark node of several views that have an `id`, each with its table. */
-function autkViewsOf(node: { data?: any }): Array<{ view: string; layer?: string }> {
-    const views = documentViews(documentOf(node.data)) ?? [];
-    if (views.length < 2) return [];
+/**
+ * What an Autark node's document says of its selections: whether the node as a
+ * whole selects tiles, and, for one of several views, its views that have an
+ * `id`, each with its table, or marked as a map whose tiles people select.
+ * Nothing, for a chart.
+ */
+function autkViewsOf(node: { type?: string | null; data?: any }): {
+    whole: Pick<SelectionView, "tiles">;
+    parts: Array<Pick<SelectionView, "view" | "layer" | "tiles">>;
+} {
+    const isAutark = getUnversionedFlowNodeType(node) === NodeType.AUTK_GRAMMAR;
+    const views = (isAutark ? documentViews(documentOf(node.data)) : null) ?? [];
+    const ofTiles = views.filter((view) => view.tiles).length;
+    const whole = ofTiles === 0 ? {} : { tiles: ofTiles === views.length ? "only" as const : "too" as const };
+    if (views.length < 2) return { whole, parts: [] };
     const seen = new Set<string>();
-    return views.flatMap((view) => {
+    const parts = views.flatMap((view) => {
         if (view.id === undefined || seen.has(view.id)) return [];
         seen.add(view.id);
-        return [{ view: view.id, ...(view.table ? { layer: view.table } : {}) }];
+        return [{
+            view: view.id,
+            ...(view.table ? { layer: view.table } : {}),
+            ...(view.tiles ? { tiles: "only" as const } : {}),
+        }];
     });
+    return { whole, parts };
 }
 
 /** A view: a Vega-Lite chart, a package's too (registry/vegaLiteNodes), or an Autark node. */
@@ -60,13 +82,13 @@ export function selectionViewsOf(nodes: readonly { id: string; type?: string | n
     const shown = nodes.filter((node) => node.id !== nodeId && isView(getUnversionedFlowNodeType(node)));
     const named = shown.map((node) => ({ node, label: labelOf(node) }));
     return named.flatMap(({ node, label }) => {
-        const whole = named.filter((other) => other.label === label).length > 1
+        const own = named.filter((other) => other.label === label).length > 1
             ? `${label} (${node.id.slice(0, 8)})`
             : label;
-        const parts = getUnversionedFlowNodeType(node) === NodeType.AUTK_GRAMMAR ? autkViewsOf(node) : [];
+        const { whole, parts } = autkViewsOf(node);
         return [
-            { id: node.id, label: whole },
-            ...parts.map(({ view, layer }) => ({ id: node.id, label: `${whole} · ${view}`, view, ...(layer ? { layer } : {}) })),
+            { id: node.id, label: own, ...whole },
+            ...parts.map((part) => ({ id: node.id, label: `${own} · ${part.view}`, ...part })),
         ];
     });
 }
