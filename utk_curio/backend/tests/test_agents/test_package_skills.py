@@ -495,7 +495,7 @@ def test_the_skill_catalog_lists_both_packages_skills_from_their_packages_and_no
         assert card["nodeKinds"] == list(dict.fromkeys(template["label"] for template in manifest["templates"]))
         read = client.get(f"/api/agents/skills/{folder.name}", headers=h)
         assert read.status_code == 200, read.get_data(as_text=True)
-        assert read.get_json() == {"name": folder.name, "text": written.body.rstrip("\n"), "files": []}
+        assert read.get_json() == {"name": folder.name, "text": written.body.rstrip("\n"), "files": [], "pictures": []}
 
         rows = client.get(f"/api/agents/definitions/{DF}/skills", headers=h).get_json()
         assert rows["editable"] is True and rows["addable"], rows

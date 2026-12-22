@@ -2010,6 +2010,9 @@ jobs:
             tiles=.curio/source-tiles/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/25
             mkdir -p "$tiles"
             echo "the picture of a map tile" > "$tiles/1000041b00005f25.jpg"
+            # A photo kept as map tiles, by a source of this stack's own, and one
+            # of its tiles, which the media suite's accounts read.
+            docker run --rm --pull=never -v "$PWD:/w" curio-ci-exec-user-curio python -m utk_curio.sandbox.tests.live.plant_a_photo /w/.curio
             docker run --rm --pull=never -v "$PWD:/w" curio-ci-exec-user-curio sh -c 'chown -R 0:0 /w/.curio/source-tiles && chmod -R u=rwX,go=rX /w/.curio/source-tiles'
 
       - name: 🐍 Set up Python
