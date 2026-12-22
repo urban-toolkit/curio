@@ -302,6 +302,62 @@ def test_a_play_whose_file_could_not_be_downloaded_asks_for_no_tile(
     assert failures() == [(node_exec.FILE_NOT_DOWNLOADED, words)]
 
 
+#: The first line of a node that runs a model whose weights Curio downloads on
+#: their first use, as Tile2Net's does.
+A_MODEL = 'model = curio_load_model("model.example.big")\n'
+
+
+@pytest.fixture()
+def first_use(monkeypatch) -> list[str]:
+    """What a run downloads on first use for its node beside its map tiles, in
+    order: the files its code names, its model and that model's weights."""
+    came = []
+
+    def files(_code, _dataflow_id, _user, formats=None):
+        if formats is not None:  # the run's own, not those of the key it is kept by
+            came.append("files")
+        return {}
+
+    def model(*_asked):
+        came.append("model")
+        return {"model.example.big": "/its-folder"}
+
+    monkeypatch.setattr(node_exec, "resolve_dataset_paths", files)
+    monkeypatch.setattr(node_exec, "resolve_models", model)
+    monkeypatch.setattr(node_exec, "resolve_fetched_weights", lambda *_asked: came.append("weights") or {})
+    return came
+
+
+@pytest.mark.parametrize("kind", ["a play", *STEP_BY_STEP])
+def test_a_run_that_is_refused_its_tiles_downloads_nothing_for_its_node(
+    client, alices, source, photo, sandbox, calls, first_use, kind,
+):
+    """Such as a new node that reads map tiles with a model: its code names no
+    tile yet."""
+    code = A_MODEL + code_of(photo.id, [])
+
+    if kind == "a play":
+        why = _play(client, alices, code)["stderr"]
+    else:
+        steps = {step["nodeId"]: step for event, step in _ran(kind, client, alices, code) if event == "step_finished"}
+        why = steps["tiles"]["stderrTail"]
+
+    assert why == tile_words.none_named(tile_runs.photo_of(source))
+    assert first_use == [] and calls.made == [] and sandbox.runs == []
+
+
+def test_a_play_downloads_its_tiles_after_everything_else_it_reads(
+    client, alices, photo, sandbox, calls, first_use,
+):
+    calls.after = lambda name, _answer: first_use.append(name)
+
+    assert _play(client, alices, A_MODEL + photo.code)["stderr"] == ""
+
+    assert first_use[:4] == ["files", "model", "weights", "begin"]
+    [body] = sandbox.runs
+    assert body["models"] == {"model.example.big": "/its-folder"} and list(body["tiles"]) == [photo.id]
+
+
 def test_a_plays_page_hears_how_many_tiles_are_here(client, alices, source, photo, sandbox, calls):
     heard = []
     calls.after = lambda name, _answer: heard.append((name, play_progress.said(alices, "a-play")))

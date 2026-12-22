@@ -707,7 +707,7 @@ def test_a_try_that_ends_before_its_step_goes_sends_no_step(ended_try, sandbox, 
     could not be downloaded by then is no failure of Grid's."""
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
     from utk_curio.backend.app.execution import node_exec, tile_asks, tile_words
-    from utk_curio.backend.app.execution.run_tiles import Brought
+    from utk_curio.backend.app.execution.run_tiles import Brought, Looked
     from utk_curio.backend.app.runs import viewer
 
     reached = threading.Event()
@@ -731,7 +731,7 @@ def test_a_try_that_ends_before_its_step_goes_sends_no_step(ended_try, sandbox, 
             left_out_files.unavailable("datasets/stop.probe@1/data/probe.csv", "probe.csv could not be downloaded")
         return {}
 
-    def bring_tiles(*_asked, **_more):
+    def bring(*_asked):
         until_the_try_ends()
         return Brought(refused=tile_asks.Refused(tile_words.NOT_NOW, in_code=False))
 
@@ -740,7 +740,7 @@ def test_a_try_that_ends_before_its_step_goes_sends_no_step(ended_try, sandbox, 
     elif on_its_way == "downloads a file it reads":
         monkeypatch.setattr(node_exec, "resolve_dataset_paths", resolve)
     else:
-        monkeypatch.setattr(node_exec, "bring_tiles", bring_tiles)
+        monkeypatch.setattr(Looked, "bring", bring)
 
     assert ended_try.answer(reached.is_set) == ("error", agent_text.message("dashboard-try.out-of-time"))
     assert ended_try.counted() == ONE_RUN

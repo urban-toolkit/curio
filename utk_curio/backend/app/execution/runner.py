@@ -356,6 +356,15 @@ def _downloads_told(downloads, node_id: str):
         yield
 
 
+def _why_no_tiles(refused) -> tuple[str | None, str | None]:
+    """Why a node does not get its map tiles (*refused*, a ``tile_asks.Refused``,
+    or None when it does), as ``(the node's own problem, the download's)``: its
+    own where other code would get them, so its author is asked for it."""
+    if refused is None:
+        return None, None
+    return (str(refused), None) if refused.in_code else (None, str(refused))
+
+
 def _reads_of_reused(user_key: str, project_id: str, ordered, node_id: str, prior_outputs: dict) -> list:
     """What the runs that made the outputs a slice reuses had read (step 5.11):
     one ``reads`` for each ancestor of *node_id* in *ordered* whose output in
@@ -429,11 +438,12 @@ def run_through_node(
     *photos* are the photos of map tiles the run reads and who started it
     (``run_tiles.Photos``), made for this thread by a caller that runs this on
     one of its own (``Photos.carried``). The tiles a Python node's code asks
-    ``curio_load_tiles`` for are brought before the sandbox runs it, as on
-    Play. When they do not come, the node fails with why: as any failure its
-    code can mend, where the code asks for what it cannot have, else as a
-    download that failed. Without *photos*, a node that needs tiles gets none:
-    nobody is known to have started the run.
+    ``curio_load_tiles`` for are looked at before anything is downloaded for
+    the node, and brought last, before the sandbox runs it, as on Play. When
+    they do not come, the node fails with why: as any failure its code can
+    mend, where the code asks for what it cannot have, else as a download that
+    failed. Without *photos*, a node that needs tiles gets none: nobody is
+    known to have started the run.
 
     With *keep_stdout*, the report also holds ``targetStdout``: everything
     the target printed, where its record keeps only the tail. It stays out of
@@ -692,7 +702,25 @@ def run_through_node(
             named = [dataset_problems[i] for i in dict.fromkeys(dataset_ids_in_code(seeded)) if i in dataset_problems]
             if named:
                 download_problem = "\n\n".join(dict.fromkeys(named))
-        if is_py and "curio_load_model" in seeded:
+        looked = None
+        if is_py and code_problem is None and download_problem is None:
+            # The map tiles the node's code asks for are looked at before
+            # anything is downloaded for it, as on Play (node_exec). A photo on
+            # one of its circles is read as the node reads its inputs.
+            from utk_curio.backend.app.execution import run_tiles
+
+            def first_row(slot: int):
+                name = run_tiles.stored_on(slot, file_path, data_type, input_slots)
+                return name and run_tiles.read_first_row(
+                    name, session_id=session_id, account=read_key, owners=read_owners,
+                )
+
+            try:
+                looked = run_tiles.look(payload["code"], first_row=first_row, photos=photos)
+            except SandboxTransportError as exc:
+                return _sandbox_unreachable(report, exc, keys_now(), secrets)
+            code_problem, download_problem = _why_no_tiles(looked.refused)
+        if is_py and "curio_load_model" in seeded and (looked is None or looked.refused is None):
             # The model packages the node loads, as /processPythonCode
             # resolves them, from the acting account's store.
             from utk_curio.backend.app.datasets.infrastructure import left_out_files
@@ -744,29 +772,13 @@ def run_through_node(
             if package_modules:
                 payload["package_modules"] = package_modules
         endpoint = "/exec" if is_py else "/execJs"
-        if is_py and code_problem is None and download_problem is None:
-            # The map tiles the node's code asks for, last, as on Play
-            # (node_exec): a node that fails before it runs asks for none. A
-            # photo on one of its circles is read as the node reads its inputs.
-            from utk_curio.backend.app.execution import run_tiles
-
-            def first_row(slot: int):
-                name = run_tiles.stored_on(slot, file_path, data_type, input_slots)
-                return name and run_tiles.read_first_row(
-                    name, session_id=session_id, account=read_key, owners=read_owners,
-                )
-
-            try:
-                with _downloads_told(downloads, node.id):
-                    brought = run_tiles.bring(payload["code"], first_row=first_row, photos=photos)
-            except SandboxTransportError as exc:
-                return _sandbox_unreachable(report, exc, keys_now(), secrets)
+        if looked is not None and code_problem is None and download_problem is None:
+            # They come last: a node that fails before it runs asks for none.
+            with _downloads_told(downloads, node.id):
+                brought = looked.bring()
             if brought.tiles:
                 payload["tiles"] = brought.tiles
-            if brought.refused is not None and brought.refused.in_code:
-                code_problem = str(brought.refused)
-            elif brought.refused is not None:
-                download_problem = str(brought.refused)
+            code_problem, download_problem = _why_no_tiles(brought.refused)
         started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         t0 = time.monotonic()
         sent_keys = keys_now()
