@@ -91,7 +91,7 @@ def _named_by(photo: Photo, call: Call) -> Tiles:
     if call.most is not None and not (isinstance(call.most, int) and call.most >= 1):
         raise _wrong(tile_words.no_limit(call.most))
     if call.tiles in (None, ()) and call.bounds in (None, ()):
-        raise _wrong(tile_words.none_named(photo))
+        raise _wrong(tile_words.NONE_NAMED if call.tiles is None else tile_words.NONE_SELECTED)
     return _of_the_box(photo, call.bounds, zoom) if call.tiles is None else _of_the_ids(photo, call.tiles, zoom)
 
 

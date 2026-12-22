@@ -354,7 +354,8 @@ WRONG = {
         lambda photo: tile_words.more_than_the_source_gives(photo, 4 ** photo.tile.max_zoom, box=False),
     ),
     "a list the code works out": (lambda photo, ids: f"tiles=sorted({ids})", lambda photo: tile_words.unread("tiles")),
-    "no tile yet": (lambda photo, ids: "tiles=[]", tile_words.none_named),
+    "no tile yet": (lambda photo, ids: "tiles=None", lambda photo: tile_words.NONE_NAMED),
+    "no tile selected": (lambda photo, ids: "tiles=[]", lambda photo: tile_words.NONE_SELECTED),
     "tiles and a box": (lambda photo, ids: f"tiles={ids}, bounds={photo.tile.bounds}", lambda photo: tile_words.BOTH),
     "a zoom it has not": (
         lambda photo, ids: f"tiles={ids}, zoom={photo.tile.max_zoom + 1}",

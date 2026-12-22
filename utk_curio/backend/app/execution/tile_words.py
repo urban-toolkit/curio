@@ -102,12 +102,14 @@ def unread(argument: str) -> str:
     )
 
 
-def none_named(photo: Photo) -> str:
-    """Neither tiles nor a box, or an empty list."""
-    return (
-        "No tile is named yet. In curio_load_tiles, give a box as bounds=(west, south, east, north) in degrees, "
-        f"or tile ids as tiles={_ids(photo)}."
-    )
+#: Neither tiles nor a box.
+NONE_NAMED = (
+    "No tile is named yet. Select tiles on a map of this photo, press Add selection in this node's Widgets tab, "
+    "and put its tag after tiles=."
+)
+
+#: An empty list, which a selection tag writes while no tile is selected.
+NONE_SELECTED = "No tile is selected. Double-click tiles on the map, then run this node again."
 
 
 def no_list(photo: Photo, read: Any) -> str:
@@ -318,8 +320,8 @@ def _from_to(low: float, high: float, below: str, above: str) -> str:
 
 
 __all__ = [
-    "BOTH", "Count", "NOBODY_KNOWN", "NOT_NOW", "NOT_THERE", "Photo", "deleted", "more_than_a_run_takes",
-    "more_than_the_node_takes", "more_than_the_source_gives", "no_box", "no_id", "no_limit", "no_list",
-    "no_longer_offered", "no_picture", "no_such_zoom", "no_whole_zoom", "none_named", "none_on_the_photo",
+    "BOTH", "Count", "NOBODY_KNOWN", "NONE_NAMED", "NONE_SELECTED", "NOT_NOW", "NOT_THERE", "Photo", "deleted",
+    "more_than_a_run_takes", "more_than_the_node_takes", "more_than_the_source_gives", "no_box", "no_id", "no_limit",
+    "no_list", "no_longer_offered", "no_picture", "no_such_zoom", "no_whole_zoom", "none_on_the_photo",
     "not_every_tile", "source_gone", "stopped", "unread",
 ]

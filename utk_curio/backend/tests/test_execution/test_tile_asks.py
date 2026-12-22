@@ -128,12 +128,14 @@ def test_the_tiles_off_the_photo_are_left_out(photos, name, west, north):
 #: What the code gives ``curio_load_tiles`` beside the photo, and what the node
 #: then says, for each photo.
 OF_ONE_CALL = {
-    "no tile named": ("", {
-        county: 'No tile is named yet. In curio_load_tiles, give a box as bounds=(west, south, east, north) in '
-                'degrees, or tile ids as tiles=["19/134140/194997"].',
-        harbor: 'No tile is named yet. In curio_load_tiles, give a box as bounds=(west, south, east, north) in '
-                'degrees, or tile ids as tiles=["15/30148/19663"].',
-    }),
+    "no tile named": ("", dict.fromkeys(
+        (county, harbor),
+        "No tile is named yet. Select tiles on a map of this photo, press Add selection in this node's Widgets tab, "
+        "and put its tag after tiles=.",
+    )),
+    "no tile selected": ("tiles=[]", dict.fromkeys(
+        (county, harbor), "No tile is selected. Double-click tiles on the map, then run this node again.",
+    )),
     "both ways": ("tiles=['0/0/0'], bounds=(-180, -85, 180, 85)", dict.fromkeys(
         (county, harbor), "Give curio_load_tiles either tiles or bounds, not both.",
     )),
@@ -264,11 +266,18 @@ def test_what_is_wrong_with_a_call_is_said_with_the_photos_own_numbers(photos, w
     assert refused(asked(photos[name], f"rows = curio_load_tiles(input_0, {given})")) == said[name]
 
 
-@pytest.mark.parametrize("given", ["tiles=None", "tiles=[]", "bounds=None", "bounds=()", "tiles=[], most=3"])
-def test_an_empty_list_names_no_tile_as_none_does(photos, given):
+@pytest.mark.parametrize("given, what", [
+    ("tiles=None", "no tile named"),
+    ("bounds=None", "no tile named"),
+    ("bounds=()", "no tile named"),
+    ("tiles=[]", "no tile selected"),
+    ("tiles=[], most=3", "no tile selected"),
+])
+def test_a_list_with_no_tile_in_it_is_told_apart_from_no_list(photos, given, what):
+    """A selection tag writes an empty list while no tile is selected."""
     said = refused(asked(photos[county], f"curio_load_tiles(input_0, {given})"))
 
-    assert said == OF_ONE_CALL["no tile named"][1][county]
+    assert said == OF_ONE_CALL[what][1][county]
 
 
 def test_a_zoom_the_photo_has_not_is_told_before_a_tile_is_asked_for(photos):
@@ -279,7 +288,7 @@ def test_a_zoom_the_photo_has_not_is_told_before_a_tile_is_asked_for(photos):
 
 @pytest.mark.parametrize("name", [county, harbor])
 @pytest.mark.parametrize("given, example", [
-    ("", r"tiles=(\[.*?\])"),
+    ("tiles=7", r"such as (\[.*?\]),"),
     ("tiles=[7]", r"such as (\".*?\"),"),
     ("bounds=(1, 2, 3)", r"such as (\(.*?\)),"),
 ])
