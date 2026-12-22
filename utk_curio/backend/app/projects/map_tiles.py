@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import threading
 import time
 from collections import OrderedDict
@@ -40,11 +41,14 @@ from utk_curio.backend.app.common.address_limiter import AddressLimiter
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.discovery.application import exec_collections
 from utk_curio.backend.app.discovery.application.exec_collections import read_account, read_account_for
+from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError, sandbox_request
 from utk_curio.backend.app.projects import output_reads, services, visitor_copies
 from utk_curio.backend.app.projects.repositories import NotFoundError
 from utk_curio.backend.extensions import db
 from utk_curio.common import map_tiles as grid
+
+logger = logging.getLogger(__name__)
 
 #: How long a link opens its tiles.
 LINK_TTL_SECONDS = 8 * 60 * 60
@@ -205,15 +209,23 @@ class Reader:
     guest: Optional[str] = None
 
     def files(self, ids: list) -> Files:
-        """The collections *ids* as this reader reads them."""
+        """The collections *ids* as this reader reads them. Raises
+        :class:`Refused` (503) when the files of one cannot be reached now, as
+        those in a folder that is not mounted."""
         from utk_curio.backend.app.execution.node_exec import resolve_dataset_ids
 
         found: dict = {}
         with visitor_copies.serving_visitor(self.guest or _NO_GUEST):
             user, user_key = self._account()
-            collections = exec_collections.resolve_collections(
-                ids, user_key, user=user, dataflow_id=self.through, found=found, strict=True,
-            )
+            try:
+                collections = exec_collections.resolve_collections(
+                    ids, user_key, user=user, dataflow_id=self.through, found=found, strict=True,
+                )
+            except DiscoveryError as out_of_reach:  # its words are for people, and name no folder
+                raise Refused(503, "unavailable", f"its files cannot be read now ({out_of_reach})") from None
+            except OSError:  # its words may name a folder, so they go to the log alone
+                logger.warning("Could not reach the files of %s", ", ".join(ids), exc_info=True)
+                raise _not_now() from None
             indexes = resolve_dataset_ids(list(collections), self.through, user)
             stores = {dataset_id: collection.store for dataset_id, collection in found.items()}
         return Files(
