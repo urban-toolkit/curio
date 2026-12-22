@@ -328,7 +328,7 @@ def _sources_open(dataset) -> None:
     them is not a file this read can open."""
     if dataset.driver != "VRT":
         return
-    for name in dataset.files[1:]:
+    for name in geo_open.files_of(dataset)[1:]:
         if not os.access(name, os.R_OK):
             raise RasterRefused(422, "unreadable", (
                 f"it reads {os.path.basename(name)}, which cannot be opened for this account"

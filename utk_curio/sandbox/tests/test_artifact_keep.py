@@ -99,8 +99,8 @@ ELSEWHERE = {
         1, "finds the file a row names in the folder, to measure it or remove it; it writes nothing",
     ),
     ("sandbox/util/parsers.py", "_kept_raster_file", FOLDER): (
-        1, "finds the file that keeps an isolated run's raster in the folder, to remove it with its row; it "
-        "writes nothing",
+        1, "finds the file that keeps an isolated run's raster in the folder, to measure it or to remove it with "
+        "its row; it writes nothing",
     ),
     ("sandbox/util/parsers.py", "forget_made_before", FOLDER): (
         1, "the store's sweep, which removes the files in the folder no remaining row names and nothing has "

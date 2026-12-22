@@ -899,11 +899,13 @@ def _body(code):
     return textwrap.indent(textwrap.dedent(code).strip("\n"), "    ") + "\n"
 
 
-def _catalog_raster(workspace, *, nodata_beside=False):
+def _catalog_raster(workspace, *, nodata_beside=False, copies_in=None):
     """The Data Catalog raster :data:`_DEM`, ``dem.tif`` in its dataset's
     folder: a GeoTIFF of one band, 3 cells by 2, LZW-compressed, one cell
     nodata, in Milan's UTM zone. Its nodata is in the file, or with
-    *nodata_beside* only in the ``dem.tif.aux.xml`` beside it. Its path."""
+    *nodata_beside* only in the ``dem.tif.aux.xml`` beside it, which then
+    names the file *copies_in*, when given, for its smaller copies. Its
+    path."""
     import numpy as np
     import rasterio
     from rasterio.transform import from_origin
@@ -920,8 +922,10 @@ def _catalog_raster(workspace, *, nodata_beside=False):
     with rasterio.open(path, "w", **profile) as target:
         target.write(np.array([[[1.5, 2.5, -9999.0], [4.0, 5.0, 6.0]]], dtype="float32"))
     if nodata_beside:
+        copies = "" if copies_in is None else (
+            f'  <Metadata domain="OVERVIEWS">\n    <MDI key="OVERVIEW_FILE">{copies_in}</MDI>\n  </Metadata>\n')
         (folder / "dem.tif.aux.xml").write_text(
-            '<PAMDataset>\n  <PAMRasterBand band="1">\n    <NoDataValue>-9999</NoDataValue>\n'
+            f'<PAMDataset>\n{copies}  <PAMRasterBand band="1">\n    <NoDataValue>-9999</NoDataValue>\n'
             "  </PAMRasterBand>\n</PAMDataset>\n",
             encoding="utf-8",
         )
@@ -1017,13 +1021,15 @@ def test_a_raster_a_node_returns_from_outside_its_runs_folder_is_stored_whole(
     _assert_stored_as(art_id, source, byte_for_byte=byte_for_byte)
 
 
-def test_a_raster_whose_nodata_sits_in_its_aux_xml_is_stored_with_it(workspace, scratch):
+@pytest.mark.parametrize("copies_in", [None, "smaller.tif"], ids=["nodata-alone", "and-its-smaller-copies"])
+def test_a_raster_whose_nodata_sits_in_its_aux_xml_is_stored_with_it(workspace, scratch, copies_in):
     """A Data Catalog GeoTIFF whose nodata only the ``.aux.xml`` beside it
     holds, staged with it, is stored as one file that holds that nodata
-    itself, with its cells, coordinate system, transform and compression."""
+    itself, with its cells, coordinate system, transform and compression,
+    whether or not the ``.aux.xml`` names a file for its smaller copies."""
     import rasterio
 
-    source = _catalog_raster(workspace, nodata_beside=True)
+    source = _catalog_raster(workspace, nodata_beside=True, copies_in=copies_in)
 
     art_id = _run_and_persist(_body(f'return curio_load_data("{_DEM}")'), scratch, dataset_paths={_DEM: str(source)})
 

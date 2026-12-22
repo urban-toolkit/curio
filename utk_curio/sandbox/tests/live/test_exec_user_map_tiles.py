@@ -7,6 +7,8 @@ runs as the system account of the account it is for (``app/map_tiles.py``,
   same account, lists or opens the folder those are kept in.
 - A layer over a file that only one account may open is drawn for that account
   alone, whichever account opens it first.
+- A GeoTIFF whose tags name another file is drawn from its own file alone, for
+  every account, whichever opens it first.
 - A path written beside the ids of a collection's files opens nothing.
 
 Everything goes over the sandbox's HTTP API, as its backend asks it. The job
@@ -87,6 +89,19 @@ os.chmod(layer, 0o644)
 print(layer)
 """
 
+#: A node that leaves a red raster in its account's work folder, and a large blue
+#: one that any may read, whose tags name the red one as the file its smaller
+#: copies are in, and prints the blue one's path.
+LEAVES_A_TAGGED_RASTER = WRITES_A_RASTER + """
+red, blue = os.path.abspath("NAME-red.tif"), os.path.abspath("NAME.tif")
+write(red, [220, 30, 30], 1050, 350)
+write(blue, [30, 120, 210], 2100, 700)
+with rasterio.open(blue, "r+") as raster:
+    raster.update_tags(ns="OVERVIEWS", OVERVIEW_FILE=red)
+os.chmod(blue, 0o644)
+print(blue)
+"""
+
 #: A node that prints what it is answered when it lists and opens what is kept
 #: for map tiles, and the source KEY of them, by name.
 TRIES_WHAT_IS_KEPT = f"""
@@ -165,12 +180,12 @@ def _ready(output, **body):
     return answer
 
 
-def _pixel(answer, across=0.5, down=0.5):
+def _pixel(answer, across=0.5, down=0.5, out=0):
     """The red, green, blue and alpha that the map tiles of the source *answer*
-    describes show there, as parts of its width and its height, at its deepest
-    zoom."""
+    describes show there, as parts of its width and its height, *out* zooms out
+    of its deepest."""
     west, south, east, north = answer["bounds"]
-    zoom, half = answer["maxZoom"], 20037508.342789244
+    zoom, half = answer["maxZoom"] - out, 20037508.342789244
     side = 2 * half / 2 ** zoom
     column = (west + across * (east - west) + half) / side
     row = (half - north + down * (north - south)) / side
@@ -194,7 +209,7 @@ def _near(pixel, color):
 @pytest.mark.parametrize("width, height, first", [(256, 256, 200), (2100, 700, 202)], ids=["small", "large"])
 def test_a_raster_is_drawn_and_no_run_of_a_node_reaches_what_is_kept_of_it(width, height, first):
     """The run is of the account the raster was drawn for. A large one's levels
-    are made, and read, as that account too."""
+    are made, and read, for no account."""
     output, _printed = _played(
         WRITES_A_RASTER
         + f'return rasterio.open(write(curio_output_file("city.tif"), [30, 120, 210], {width}, {height}))\n')
@@ -222,6 +237,17 @@ def test_a_layer_over_an_accounts_own_file_is_drawn_for_that_account_alone(order
     status, answer = answers[ACCOUNT]
     assert (status, answer.get("state")) == (200, "ready"), answer
     assert _near(_pixel(answer), (90, 90, 90))
+
+
+@pytest.mark.parametrize("order", [(ACCOUNT, ANOTHER), (ANOTHER, ACCOUNT)], ids=["its-own-first", "another-first"])
+def test_a_geotiff_whose_tags_name_another_file_is_drawn_from_its_own_for_each_account(order):
+    """In its own blue, near and far, whichever account opens it first."""
+    _output, blue = _played(LEAVES_A_TAGGED_RASTER.replace("NAME", f"tagged-{uuid.uuid4().hex}"))
+
+    for account in order:
+        answer = _ready("1700000000000_abcdef01", account=account, savedPath=blue)
+        seen = {out: _pixel(answer, out=out) for out in (0, 4)}
+        assert all(_near(pixel, (30, 120, 210)) for pixel in seen.values()), (account, seen)
 
 
 def test_a_path_planted_beside_a_collections_file_ids_opens_nothing():

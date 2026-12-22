@@ -3,7 +3,8 @@ backend asks them (``app/map_tiles.py``).
 
 - An output is opened for its reader, and what was opened names the folder
   that is kept: one that is not there for its reader reaches none, readers of
-  one file share theirs, and a layer over other files has one for each account.
+  one file share theirs, which is read for no account, and a layer over other
+  files has one for each account.
 - Of a table of raster files, only their ids are read. Where the files are is
   the backend's to say, in a second call.
 - A raster is ready as it is opened, a large one once its levels are made, for
@@ -38,7 +39,7 @@ from .test_isolation_accounts import (  # noqa: F401 - two_accounts is a fixture
     two_accounts,
 )
 from .test_map_tile_collections import _collection, _scenes_in
-from .test_map_tiles import CORNER, ZOOM, _flat, _placed, _write
+from .test_map_tiles import CORNER, ZOOM, _flat, _naming, _placed, _write
 
 #: How long a test waits for what must happen, in seconds.
 LONG = 60
@@ -183,9 +184,9 @@ class Sandbox:
             return picture.convert("RGBA").getpixel(at)
 
     def color(self, key, z=ZOOM):
-        """The pixel of zoom *z* that is 40 across and 40 down from the corner
-        the tests' rasters start at, from three zooms up to :data:`ZOOM`."""
-        return self.pixel(key, z, *(place >> (ZOOM - z) for place in CORNER))
+        """The pixel of zoom *z*, from three zooms up from :data:`ZOOM`, that is
+        40 across and 40 down from the corner the tests' rasters start at."""
+        return self.pixel(key, z, *(int(place * 2.0 ** (z - ZOOM)) for place in CORNER))
 
     def sweep(self):
         """What the store's sweep of a week answers."""
@@ -305,7 +306,7 @@ def test_a_raster_is_ready_as_it_is_opened(sandbox):
     assert re.fullmatch("[0-9a-f]{64}", key)
     assert answer == {
         "state": "ready", "bounds": pytest.approx(map_tiles.tile_box(ZOOM, *CORNER), abs=0.01), "minZoom": 0,
-        "maxZoom": ZOOM + 1, "tileSize": 256, "credit": "A city, 2024", "collections": [],
+        "maxZoom": ZOOM + 1, "tileSize": 256, "credit": "A city, 2024", "collections": [], "oneFile": True,
     }
     corners = [*map_tiles.web_position(*degrees[:2]), *map_tiles.web_position(*degrees[2:])]
     assert corners == pytest.approx(answer["bounds"], abs=0.01)
@@ -349,6 +350,20 @@ def test_a_large_raster_is_being_prepared_until_its_levels_are_made(sandbox):
     assert sandbox.reads.kinds().count("map_tiles.overviews") == 1
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
     assert os.listdir(folder) == ["city.tif"]
+
+
+def test_a_large_raster_with_smaller_copies_of_its_own_is_ready_as_it_is_opened(sandbox):
+    """A COG has them, so no level is made for it."""
+    import rasterio.shutil
+
+    path = sandbox.folder / "cog.tif"
+    rasterio.shutil.copy(str(_large(sandbox.folder / "plain.tif", *GREEN)), str(path), driver="COG")
+
+    status, answer = sandbox.opening(sandbox.stored(path))
+
+    assert (status, answer.get("state")) == (200, "ready"), answer
+    assert _near(sandbox.color(answer["key"], ZOOM - 3), GREEN)
+    assert sandbox.reads.kinds() == ["map_tiles.open", "map_tiles.block"]
 
 
 def test_a_part_of_an_output_is_opened_by_its_place(sandbox):
@@ -410,6 +425,7 @@ def test_a_table_of_raster_files_is_opened_in_two_calls(sandbox, monkeypatch):
 
     answer = sandbox.ready(output, **where)
     assert (answer["collections"], answer["credit"], answer["maxZoom"]) == (["scenes"], None, ZOOM + 1)
+    assert answer["oneFile"] is False
     x, y = CORNER
     seen = [sandbox.pixel(answer["key"], ZOOM, *tile) for tile in (
         (x, y, (40, 40)), (x, y, (160, 40)), (x + 1, y, (80, 40)),
@@ -491,6 +507,39 @@ def test_readers_of_one_file_share_what_is_kept_of_it(here):
     assert len(set(keys)) == 1 and here.sources() == keys[:1]
 
 
+def _half_as_large(path, *color):
+    """A new raster of *color* at *path*, of half as many cells on a side as
+    :func:`_large`'s, with smaller copies of its own: GDAL takes it for the
+    smaller copies of that one, once that one's tags name it."""
+    return _write(path, np.stack([np.full((350, 1050), value, "uint8") for value in color]), levels=(2, 4))
+
+
+def _drawn_from_its_own_file(sandbox, output, order):
+    """Check that *output*, a green raster of :func:`_large`'s, is drawn green
+    for each account of *order*, one after the other: at its deepest zoom, and
+    at those that are read from its levels. What is kept of it names no account,
+    and is read for none."""
+    for account in order:
+        answer = sandbox.ready(output, account=account)
+        seen = {z: sandbox.color(answer["key"], z) for z in range(ZOOM - 3, answer["maxZoom"] + 1)}
+        assert all(_near(pixel, GREEN) for pixel in seen.values()), (account, seen)
+    [key] = sandbox.sources()
+    record = sandbox.store.record(key)
+    assert (record["account"], record["owners"]) == (None, [])
+    made = {(kind, account, *owners) for kind, account, owners in sandbox.reads.made if kind != "map_tiles.open"}
+    assert made == {("map_tiles.overviews", None), ("map_tiles.block", None)}
+
+
+@pytest.mark.parametrize("item", ["OVERVIEW_FILE", "overview_file"])
+@pytest.mark.parametrize("order", [["1", "2"], ["2", "1"]], ids="-then-".join)
+def test_a_geotiff_whose_tags_name_another_file_is_drawn_from_its_own(sandbox, order, item):
+    """The other, a red one, is named as the file its smaller copies are in."""
+    red = _half_as_large(sandbox.folder / "red.tif", *RED)
+    path = _naming(_large(sandbox.folder / "city.tif", *GREEN), red, item)
+
+    _drawn_from_its_own_file(sandbox, sandbox.stored(path), order)
+
+
 @pytest.mark.parametrize("order", [["1", "2"], ["2", "1"]], ids="-then-".join)
 def test_what_is_kept_of_a_layer_over_other_files_is_one_accounts(here, order):
     """A VRT may read files that one account can open and another cannot, so
@@ -499,8 +548,10 @@ def test_what_is_kept_of_a_layer_over_other_files_is_one_accounts(here, order):
     cells = _write(here.folder / "cells.tif", _flat(90))
     output = here.stored(_layer(here.folder / "layer.vrt", cells))
 
-    keys = [here.ready(output, account=account)["key"] for account in (*order, "2,1")]
+    answers = [here.ready(output, account=account) for account in (*order, "2,1")]
 
+    keys = [answer["key"] for answer in answers]
+    assert not any(answer["oneFile"] for answer in answers)
     assert len(set(keys)) == 3 and here.sources() == sorted(keys)
     here.reads.made.clear()
     assert all(_near(here.color(key), (90, 90, 90)) for key in keys)
@@ -508,17 +559,38 @@ def test_what_is_kept_of_a_layer_over_other_files_is_one_accounts(here, order):
     assert here.reads.made == [("map_tiles.block", *who) for who in ((order[0], []), (order[1], []), ("2", ["1"]))]
 
 
+def _a_file_of_41(two_accounts, write):
+    """The raster *write* writes at the path it is handed, made account 41's:
+    a read made for that account opens it."""
+    folder = two_accounts.drop / "sources-41"
+    folder.mkdir()
+    cells = write(folder / "cells.tif")
+    for path, mode in ((cells, 0o640), (folder, 0o710)):
+        os.chown(path, 2_000_041, 2_000_041)
+        os.chmod(path, mode)
+    return cells
+
+
+@pytest.mark.parametrize("order", [["41", "42"], ["42", "41"]], ids="-then-".join)
+def test_a_geotiff_whose_tags_name_a_file_of_41_is_drawn_from_its_own_for_each_account(
+    two_accounts, monkeypatch, order,
+):
+    """Whichever opens it first. Each read runs as the system account of whom it
+    is for."""
+    _sandbox_of(two_accounts, monkeypatch)
+    red = _a_file_of_41(two_accounts, lambda path: _half_as_large(path, *RED))
+    path = _naming(_large(two_accounts.base / "city.tif", *GREEN), red)
+    os.chmod(path, 0o644)
+    with _sandbox_in(two_accounts.base, monkeypatch, two_accounts.config) as sandbox:
+        _drawn_from_its_own_file(sandbox, sandbox.stored(path), order)
+
+
 @pytest.mark.parametrize("order", [["41", "42"], ["42", "41"]], ids="-then-".join)
 def test_a_layer_over_an_accounts_private_file_is_drawn_for_that_account_alone(two_accounts, monkeypatch, order):
     """And for an editor she invited, who reads her files. Each read runs as
     the system account of its account."""
     _sandbox_of(two_accounts, monkeypatch)
-    folder = two_accounts.drop / "sources-41"
-    folder.mkdir()
-    cells = _write(folder / "cells.tif", _flat(90))
-    for path, mode in ((cells, 0o640), (folder, 0o710)):
-        os.chown(path, 2_000_041, 2_000_041)
-        os.chmod(path, mode)
+    cells = _a_file_of_41(two_accounts, lambda path: _write(path, _flat(90)))
     with _sandbox_in(two_accounts.base, monkeypatch, two_accounts.config) as sandbox:
         output = sandbox.stored(_layer(two_accounts.base / "layer.vrt", cells))
 

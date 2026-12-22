@@ -6,6 +6,8 @@
   planted in one opens nothing.
 - Of two files that overlap the later is seen, but where it has no data, and a
   gap between files is see-through.
+- Each is drawn from its own file alone, whatever its tags name or lies beside
+  it.
 - Files that are not on this machine, that differ, or that have no place beside
   the others are refused in words that say which. One whose cells cannot be read
   is never left out as if it had no data.
@@ -31,6 +33,7 @@ from .test_map_tiles import (  # noqa: F401 - gdals_own_threads is a fixture
     _apart,
     _as,
     _flat,
+    _naming,
     _placed,
     _read,
     _read_from,
@@ -123,6 +126,66 @@ def test_a_collections_files_are_drawn_side_by_side(tmp_path, monkeypatch, scene
             # A WebP blurs a color where it ends.
             assert (part[..., 3] == 255).all() and _apart(part[4:-4], color) <= 6
         assert not pixels[:, (224 >> step) + 1:(300 >> step) - 1, 3].any()
+
+
+def _over(raster, side, bands, head=""):
+    """The text of a VRT of *bands* bands, *side* cells on a side, over the
+    8-bit raster at *raster*, whose first element is *head*."""
+    return f'<VRTDataset rasterXSize="{side}" rasterYSize="{side}">{head}' + "".join(
+        f'<VRTRasterBand dataType="Byte" band="{band}"><SimpleSource><SourceFilename>{raster}</SourceFilename>'
+        f"<SourceBand>{band}</SourceBand></SimpleSource></VRTRasterBand>" for band in range(1, bands + 1)
+    ) + "</VRTDataset>"
+
+
+@pytest.mark.parametrize("read_from", ["cells", "built"])
+@pytest.mark.parametrize("form, dtype", [("tif", "uint8"), ("tif", "uint16"), ("jp2", "uint8")])
+def test_a_collections_file_is_drawn_from_its_own_file_alone(tmp_path, monkeypatch, read_from, form, dtype):
+    """In its own colors and solid, though the first one's tags name another file
+    for its smaller copies, and a mask, smaller copies, or tags that name them lie
+    beside each of the rest. Read by GDAL as it is, each is the other file's in
+    part."""
+    import rasterio
+
+    from utk_curio.sandbox.util import map_tile_source
+
+    if read_from == "built":
+        monkeypatch.setattr(map_tile_source, "SMALL_SIDE", 128)
+        monkeypatch.setattr(map_tile_source, "COARSEST_SIDE", 64)
+    folder = tmp_path / "scenes"
+    folder.mkdir()
+    other, half = (_write(tmp_path / f"{side}.tif", _flat(0, 90, 160, side=side)) for side in (128, 64))
+    copies = f'<Metadata domain="OVERVIEWS"><MDI key="OVERVIEW_FILE">{half}</MDI></Metadata>'
+    beside = {
+        ".msk": _over(other, 128, 1, '<Metadata><MDI key="INTERNAL_MASK_FLAGS_1">2</MDI></Metadata>'),
+        ".ovr": _over(half, 64, 3), ".aux.xml": f"<PAMDataset>{copies}</PAMDataset>",
+    }
+    colors, scale = [(220, 30, 30), (250, 200, 20), (30, 200, 30), (20, 30, 210)], 1 if dtype == "uint8" else 10
+    files = [
+        _write(folder / f"{place}.tif", _flat(*(value * scale for value in color), dtype=dtype, side=128),
+               transform=_placed((128 * place, 0)))
+        for place, color in enumerate(colors)
+    ]
+    _naming(files[0], half)
+    files = [_as(form, file, WRITE_METADATA="YES") for file in files]
+    for file, (suffix, text) in zip(files[1:], beside.items()):
+        file.with_name(file.name + suffix).write_text(text, encoding="utf-8")
+    for file, masked in zip(files, (False, True, False, False)):
+        with rasterio.open(file) as as_it_is:
+            assert (len(as_it_is.overviews(1)), as_it_is.mask_flag_enums[0][0].name) == (
+                (0, "per_dataset") if masked else (1, "all_valid"))
+    table, index, entry = _collection(folder, files)
+
+    shown = Drawn(_opened_files(table, {"scenes": (index, entry)}, tmp_path), tmp_path).ready()
+
+    assert _read_from(shown.source) == read_from
+    for step in (-1, 0, 1, 2):
+        side = int(128 * 2.0 ** -step)
+        pixels = shown.pixels(ZOOM - step, 4 * side, side)
+        assert (pixels[..., 3] == 255).all(), step
+        for place, color in enumerate(colors):
+            # Values past 255 run from the lowest of them all, 200, to the highest, 2500.
+            drawn = color if dtype == "uint8" else [(value - 20) * 255 / 230 for value in color]
+            assert _apart(pixels[4:side - 4, place * side + 4:(place + 1) * side - 4], drawn) <= 6, (step, place)
 
 
 def test_a_cell_of_a_collection_with_no_data_in_one_band_alone_is_drawn(tmp_path):

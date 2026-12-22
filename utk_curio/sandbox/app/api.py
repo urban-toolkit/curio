@@ -1843,8 +1843,9 @@ def open_map_tiles():
     from its saved output's file (``savedPath``) first, as a source of map
     tiles, under the session and for the account the request names, as
     ``/raster`` reads one (``map_tiles.opened``). Answers ``{state, key,
-    ...}``: 200 ``ready``, or 202 ``preparing`` at once, while it is made ready
-    in the background. A table of raster files is answered with its
+    ...}``: 200 ``ready``, whose ``oneFile`` says it is a raster of one file
+    alone, or 202 ``preparing`` at once, while it is made ready in the
+    background. A table of raster files is answered with its
     ``collections`` alone, until the backend asks again with where their files
     are (``collections``, ``indexes`` and ``opensAs``). The store's connection
     is held only while the output is opened."""

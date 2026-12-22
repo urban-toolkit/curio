@@ -1047,6 +1047,59 @@ def test_the_pages_raster_cut_short_as_gdal_closes_it_is_refused_in_words_and_le
 
 
 # ---------------------------------------------------------------------------
+# A raster opened to read (geo_open.raster), and its smaller copies, which GDAL
+# reads in its place where it is read small
+# ---------------------------------------------------------------------------
+
+def _of_one_value(path, value, side=512):
+    """A GeoTIFF at *path* of one band, *side* cells on a side, each cell
+    *value*."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    with rasterio.open(path, "w", driver="GTiff", width=side, height=side, count=1, dtype="uint8", crs="EPSG:32632",
+                       transform=from_origin(514000, 5035000, 30, 30)) as target:
+        target.write(np.full((1, side, side), value, dtype="uint8"))
+    return path
+
+
+@pytest.mark.parametrize("domain, item", [("OVERVIEWS", "OVERVIEW_FILE"), ("overviews", "overview_file")])
+def test_a_raster_whose_tags_name_another_file_is_read_from_its_own(tmp_path, domain, item):
+    """A raster whose tags name another file for its smaller copies, in
+    capitals or not, opens with none of them: read whole or small, each cell
+    is its own file's."""
+    import numpy as np
+    import rasterio
+    from rasterio.enums import Resampling
+
+    from utk_curio.sandbox.reads import geo_open
+
+    other, path = _of_one_value(tmp_path / "other.tif", 200, side=256), _of_one_value(tmp_path / "cells.tif", 40)
+    with rasterio.open(path, "r+") as tagged:
+        tagged.update_tags(ns=domain, **{item: str(other)})
+
+    with geo_open.raster(path) as opened:
+        copies = opened.overviews(1)
+        whole, small = opened.read(1), opened.read(1, out_shape=(64, 64), resampling=Resampling.average)
+
+    assert (copies, whole.shape, np.unique(whole).tolist(), np.unique(small).tolist()) == ([], (512, 512), [40], [40])
+
+
+def test_a_raster_keeps_the_smaller_copies_in_its_own_file(tmp_path):
+    """A COG opens with those it holds."""
+    import rasterio.shutil
+
+    from utk_curio.sandbox.reads import geo_open
+
+    path = tmp_path / "cog.tif"
+    rasterio.shutil.copy(str(_of_one_value(tmp_path / "cells.tif", 40)), str(path), driver="COG", BLOCKSIZE=128)
+
+    with geo_open.raster(path) as opened:
+        assert opened.overviews(1) == [2, 4]
+
+
+# ---------------------------------------------------------------------------
 # A GeoTIFF checked whole where Python has no positioned read or write, as on
 # Windows, where the windows-spill-folders job runs these tests too
 # ---------------------------------------------------------------------------
