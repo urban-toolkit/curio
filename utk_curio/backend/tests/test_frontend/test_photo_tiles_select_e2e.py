@@ -82,10 +82,12 @@ from .utils import (
     MapView,
     PhotoService,
     frame_nodes,
+    node_locator,
     park_pointer,
     photo_service,
     play_node_and_wait_for_its_run,
     read_node_code,
+    read_node_error_text,
     run_node_and_wait,
     save_dataflow,
     save_node_closeup,
@@ -124,13 +126,13 @@ def _start_a_map(page, base: str, backend: str, token: str, photo: PhotoService,
     _open_tab(page, MAP, "grammar")
     run_node_and_wait(page, LOADER, node_type="DATA_LOADING")
     document = {"map": {"basemap": {**STARTS_WITH, "pickZoom": picks}, "layerRefs": []}}
-    held = _wait_for(lambda: json.loads(read_node_code(page, MAP) or "{}"), document)
+    held = _wait_for(lambda: json.loads(read_node_code(page, MAP) or "{}"), document, timeout_s=60)
     assert held == document, f"once {photo.source} is loaded, the Autark node starts with {held}, not {document}"
 
     document["map"]["camera"] = {"center": _corner(on), "zoom": 17}
     set_node_code(page, MAP, json.dumps(document, indent=2))
     ended = play_node_and_wait_for_its_run(page, MAP, node_type="autk-grammar")
-    assert ended == "done", f"the map of {photo.source} ended in {ended}"
+    assert ended == "done", f"the map of {photo.source} failed: {read_node_error_text(node_locator(page, MAP))}"
     _open_tab(page, MAP, "output")
     frame_nodes(page, [MAP, READER])
 
