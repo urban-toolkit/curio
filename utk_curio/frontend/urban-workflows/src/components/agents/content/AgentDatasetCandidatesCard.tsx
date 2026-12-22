@@ -97,6 +97,45 @@ function manualDownload(row: AgentDatasetCandidateRow): boolean {
   return row.access === "manual-download" || (row.verification?.status === "verified" && Boolean(row.verification.webPage));
 }
 
+/** What the card says of a row Curio fetches: its button, by what became of the
+ * click, and how a failure reads. A file is downloaded. An endpoint is added,
+ * as its source's page says it, and adding it downloads nothing. */
+interface FetchWords {
+  offer: string;
+  running: string;
+  done: string;
+  again: string;
+  failed: string;
+  notStarted: string;
+  notRecorded: string;
+  ended: (name: string, status: string) => string;
+}
+
+const DOWNLOAD_WORDS: FetchWords = {
+  offer: "Download",
+  running: "Downloading…",
+  done: "Downloaded",
+  again: "Retry download",
+  failed: "Download failed",
+  notStarted: "the download could not start",
+  notRecorded: "the downloaded dataset could not be recorded",
+  ended: (name, status) => `The download of ${name} was ${status}.`,
+};
+
+const ADD_WORDS: FetchWords = {
+  offer: "Add to Data Catalog",
+  running: "Adding…",
+  done: "Added",
+  again: "Retry adding",
+  failed: "It could not be added",
+  notStarted: "the endpoint could not be added",
+  notRecorded: "the endpoint was added, but could not be recorded",
+  ended: (name, status) => `Adding ${name} was ${status}.`,
+};
+
+/** The words for *row*: an endpoint's row says what its request answers with. */
+const wordsFor = (row: AgentDatasetCandidateRow): FetchWords => (row.returns ? ADD_WORDS : DOWNLOAD_WORDS);
+
 /** *text* without the full stop it ends with. */
 function unstopped(text: string | undefined): string {
   return (text ?? "").trim().replace(/\.$/, "");
@@ -104,8 +143,8 @@ function unstopped(text: string | undefined): string {
 
 /** The one warning a row carries, or null: what keeps it from being used as
  * it is. A row Curio downloads, and a link that answered data, carry none
- * but their requirement. A row whose download a pick started and that
- * failed says why, as its pick recorded it (`acquireError`): the server
+ * but their requirement. A row whose download, or an endpoint's add, a pick
+ * started and that failed says why, as its pick recorded it (`acquireError`): the server
  * serves it as no row Curio downloads any more. A portal download says why,
  * and that its dataset id is not confirmed when its portal did not confirm
  * its coordinate; a link that gave no data says what it answered, in the
@@ -114,7 +153,7 @@ function unstopped(text: string | undefined): string {
 export function rowWarning(lane: Lane, row: AgentDatasetCandidateRow): string | null {
   const requirement = unstopped(row.requirement) ? `${unstopped(row.requirement)}.` : null;
   if (lane === "catalog" || row.acquirable) return requirement;
-  if (unstopped(row.acquireError)) return `Download failed: ${unstopped(row.acquireError)}.`;
+  if (unstopped(row.acquireError)) return `${wordsFor(row).failed}: ${unstopped(row.acquireError)}.`;
   if (manualDownload(row)) {
     const why = unstopped(row.accessWhy) || (row.verification?.webPage ? "the data URL answered with a web page" : "");
     const unconfirmed = row.sourceId && row.resourceId ? "its dataset id is not confirmed" : "";
@@ -155,8 +194,8 @@ export function composeTickedPrompt(
 ): string {
   const builder = variant === "builder";
   const handoff = `hand off to ${(handoffName ?? "").trim() || "an agent that builds nodes"}`;
-  // A row Curio can download is downloaded by its own button on the card, not
-  // asked for in the chat. The rest go to the agent that builds nodes, which
+  // A row Curio can download or add is fetched by its own button on the card,
+  // not asked for in the chat. The rest go to the agent that builds nodes, which
   // is the right answer for a source no provider covers.
   const parts: { head: string; names: string[] }[] = [];
   ticked.forEach(({ lane, row }) => {
@@ -290,7 +329,8 @@ export function verifiedPortalUrl(row: AgentDatasetCandidateRow): string | null 
  * Toggling a selection composes the editable confirmation prompt into the
  * chat input (the suggested-prompt vehicle); Apply/Dismiss stay exclusively
  * on review cards. The one row action is Download, on a row Curio can
- * download: the same download the Discovery Catalog page runs. A row may also
+ * download, or Add to Data Catalog, on an endpoint's, which downloads nothing:
+ * the same job the Discovery Catalog page runs. A row may also
  * open what it names, read-only, with one link: a catalog row's View details,
  * or the portal page of an external row whose link the runtime vouched for.
  * A portal download's How to get it opens the portal's own steps and Import
@@ -446,9 +486,9 @@ export const AgentDatasetCandidatesCard: React.FC<{
     }
   };
 
-  /** The Discovery Catalog page's own download: the same endpoint and the same job,
-   * followed after this card unmounts. The dataset it lands is this node's
-   * source, confirmed by id like an import. */
+  /** The Discovery Catalog page's own download, or its add of an endpoint: the
+   * same route and the same job, followed after this card unmounts. The
+   * dataset it lands is this node's source, confirmed by id like an import. */
   const download = async (row: AgentDatasetCandidateRow) => {
     if (!row.sourceId || !row.resourceId) return;
     setRecordError(null);
@@ -457,13 +497,13 @@ export const AgentDatasetCandidatesCard: React.FC<{
         void landed(row, job);
       });
     } catch (e) {
-      setRecordError(e instanceof Error ? e.message : "the download could not start");
+      setRecordError(e instanceof Error ? e.message : wordsFor(row).notStarted);
     }
   };
 
   const landed = async (row: AgentDatasetCandidateRow, job: DiscoveryAcquireJob) => {
     if (job.status !== "completed" || !job.datasetId) {
-      setRecordError(job.error || `The download of ${row.name} was ${job.status}.`);
+      setRecordError(job.error || wordsFor(row).ended(row.name, job.status));
       return;
     }
     notifyDatasetCatalogRefresh();
@@ -474,9 +514,7 @@ export const AgentDatasetCandidatesCard: React.FC<{
     try {
       setRecorded(await onRecordSelection([{ lane: "catalog", key: job.datasetId }]));
     } catch (e) {
-      setRecordError(
-        e instanceof Error ? e.message : "the downloaded dataset could not be recorded",
-      );
+      setRecordError(e instanceof Error ? e.message : wordsFor(row).notRecorded);
     }
   };
 
@@ -486,13 +524,14 @@ export const AgentDatasetCandidatesCard: React.FC<{
       : undefined;
     const running = !!job && !isTerminal(job.status);
     const progress = job && running ? jobProgress(job) : null;
+    const words = wordsFor(row);
     const label = running
-      ? `Downloading…${progress !== null ? ` ${Math.round(progress * 100)}%` : ""}`
+      ? `${words.running}${progress !== null ? ` ${Math.round(progress * 100)}%` : ""}`
       : job?.status === "completed"
-        ? "Downloaded"
+        ? words.done
         : job
-          ? "Retry download"
-          : "Download";
+          ? words.again
+          : words.offer;
     return (
       <button
         type="button"
@@ -733,8 +772,8 @@ export const AgentDatasetCandidatesCard: React.FC<{
         </div>
       ) : null}
       {!onRecordSelection && (downloaded || recordError) ? (
-        // A chat with no node to confirm for: the download still lands in the
-        // Data Catalog, and the card says so, or says why it did not.
+        // A chat with no node to confirm for: what the button fetched still
+        // lands in the Data Catalog, and the card says so, or says why it did not.
         <div className={styles.confirmRow}>
           {downloaded ? (
             <span className={styles.recorded} role="status">{downloaded}</span>
