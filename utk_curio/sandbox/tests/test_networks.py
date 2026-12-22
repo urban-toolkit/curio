@@ -1354,12 +1354,14 @@ def test_the_largest_network_is_checked_in_a_process_of_its_own(read_children):
 
 
 def test_50_fixes_of_the_largest_network_are_made_in_a_process_of_its_own(read_children):
-    """Within a read's memory and time, as an agent asks them of a page of a
-    check. It names two pairs of lines twice, an end that went past the other
-    line by less than the tolerance and a crossing there: the snap mends both,
-    so the split is left out."""
+    """Within a read's memory and the time a start gives it, as an agent asks
+    them of a page of a check. It names two pairs of lines twice, an end that
+    went past the other line by less than the tolerance and a crossing there:
+    the snap mends both, so the split is left out."""
+    from utk_curio.sandbox.isolation import supervisor
     from utk_curio.sandbox.reads import networks
 
+    read_children.config.wall_timeout = supervisor.DEFAULT_WALL_TIMEOUT_SECONDS
     table, edits = _largest()
     name, editor = _stored(table), _editor(*edits)
     status, told = _post(name, {**NETWORK, "editor": editor, "check": {"from": 206}})
