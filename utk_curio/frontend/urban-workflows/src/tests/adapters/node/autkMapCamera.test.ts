@@ -55,18 +55,21 @@ function standingCamera() {
 }
 
 /**
- * An AutkMap with *layers*, its canvas laid out at 480 by 300, its layers drawn
- * from *origin*, and its `fitBounds`. autk-map's own reset (`ownReset`, its R
- * key) puts the camera 10,000 units straight above the origin.
+ * An AutkMap with *layers*, its canvas laid out at 480 by 300 CSS pixels, its
+ * layers drawn from *origin* in EPSG:3395, Curio's default workspace, and its
+ * `fitBounds`. autk-map's own reset (`ownReset`, its R key) puts the camera
+ * 10,000 units straight above the origin.
  */
 function cameraMap(layers: any[], origin: number[] = [1000, 2000]) {
   const canvas = document.createElement("canvas");
   Object.defineProperty(canvas, "offsetWidth", { get: () => WIDTH, configurable: true });
   Object.defineProperty(canvas, "offsetHeight", { get: () => HEIGHT, configurable: true });
+  Object.defineProperty(canvas, "clientHeight", { get: () => HEIGHT, configurable: true });
   const camera = standingCamera();
   const map: any = withFitBounds({
     canvas,
     camera,
+    workspaceCrs: "EPSG:3395",
     renderer: { pixelWidth: WIDTH * 2, pixelHeight: HEIGHT * 2 },
     layerManager: { layers, hasOrigin: true, origin },
     requestRender: jest.fn(),
@@ -93,6 +96,16 @@ const BLOCKS = () => [flatLayer(40, -10, 1200, 700)];
 /** Where the node frames BLOCKS with fitBounds: straight down on (40, -10), as high as fits them. */
 const FRAMED = fittedCamera([-560, -360, 640, 340], 0, WIDTH / HEIGHT, FOVY);
 const HIGH = FRAMED.eye[2];
+
+/**
+ * How far a `zoom` puts the eye from the point it looks at, as a web map's
+ * tiles of 256 CSS pixels show the world at that zoom: the world's width in
+ * EPSG:3395, 2 pi times the earth's radius of 6,378,137 m, over 256 times
+ * 2^zoom pixels, times the pixels of the canvas's height (300) the view's
+ * field of view spans: about 612 units at zoom 16.5 and 306 at 17.5.
+ */
+const zoomDistance = (zoom: number) =>
+  (2 * Math.PI * 6378137) / (256 * 2 ** zoom) * HEIGHT / (2 * Math.tan(FOVY / 2));
 
 /**
  * The view turned round *lookAt* on the ground: the eye *distance* away from
@@ -155,14 +168,71 @@ describe("a map's camera", () => {
     expect(map.requestRender).toHaveBeenCalled();
   });
 
-  test("with a zoom, the eye is 10000 / 2^(zoom - 10) units from the middle: 625 at zoom 14, 312.5 at zoom 15", () => {
+  test("with a zoom, the eye is as far from the middle as a web map's tiles show that zoom on the canvas's height: about 612 units at zoom 16.5, 306 at 17.5", () => {
+    expect(zoomDistance(16.5)).toBeCloseTo(611.6539, 3);
+    expect(zoomDistance(17.5)).toBeCloseTo(305.8270, 3);
+
     const above = cameraMap(BLOCKS());
-    frameMaps(drawn(oneMap({ zoom: 14 }), above.map));
-    expectView(above.map.camera.view, turned(FRAMED.lookAt, 625, 0, 0));
+    frameMaps(drawn(oneMap({ zoom: 16.5 }), above.map));
+    expectView(above.map.camera.view, turned(FRAMED.lookAt, zoomDistance(16.5), 0, 0));
 
     const tilted = cameraMap(BLOCKS());
-    frameMaps(drawn(oneMap({ zoom: 15, pitch: 40, bearing: 300 }), tilted.map));
-    expectView(tilted.map.camera.view, turned(FRAMED.lookAt, 312.5, 40, 300));
+    frameMaps(drawn(oneMap({ zoom: 17.5, pitch: 40, bearing: 300 }), tilted.map));
+    expectView(tilted.map.camera.view, turned(FRAMED.lookAt, zoomDistance(17.5), 40, 300));
+  });
+
+  test("a map a zoom turned hands on, with its view, the scale of that zoom: its canvas's height, the camera's field of view and the workspace's CRS", () => {
+    const zoomed = cameraMap(BLOCKS());
+    const grammar = drawn(oneMap({ zoom: 16.5, pitch: 40 }), zoomed.map);
+    frameMaps(grammar);
+    const [view] = mapViews(grammar);
+    expect(view?.zoomScale).toEqual({ height: HEIGHT, fovy: FOVY, crs: "EPSG:3395" });
+    // The eye stands as far from where it looks as that scale gives the zoom.
+    const { eye, lookAt } = zoomed.map.camera.view;
+    expect(Math.hypot(eye[0] - lookAt[0], eye[1] - lookAt[1], eye[2] - lookAt[2])).toBeCloseTo(zoomDistance(16.5), 6);
+
+    // A draw that puts the view back keeps the scale it was turned at.
+    const again = cameraMap(BLOCKS());
+    const next = drawn(oneMap({ zoom: 16.5, pitch: 40 }), again.map);
+    keepMapViews(next, [view]);
+    expect(mapViews(next)[0]?.zoomScale).toEqual(view?.zoomScale);
+
+    // A camera with no zoom has no scale to hand on.
+    const plain = cameraMap(BLOCKS());
+    const tilted = drawn(oneMap({ pitch: 40 }), plain.map);
+    frameMaps(tilted);
+    expect(mapViews(tilted)[0]).not.toHaveProperty("zoomScale");
+  });
+
+  test("repro: a camera that fits the map's bounds keeps the node's framing, with the buildings to their tops, and turns it", () => {
+    // A tower 90 units tall in the middle of the blocks: the node frames it to its top.
+    const tower = {
+      position: new Float32Array([0, 0, 0, 20, 0, 0, 20, 20, 90, 0, 20, 90]),
+      _dimension: 3,
+    };
+    const { map } = cameraMap([...BLOCKS(), tower]);
+    // autk-map's plain fitBounds() frames the ground of the layer that set the origin: the blocks, in the world's coordinates.
+    map.layerManager.bounds = [440, 1640, 1640, 2340];
+    const plainFit = map.fitBounds;
+    map.fitBounds = jest.fn((...args: any[]) => plainFit(...args));
+    frameMaps(drawn(oneMap({ fitBounds: true, pitch: 50, bearing: 30 }), map));
+
+    // Framed once, on every layer with the tower's top (its `height`), never again with autk-map's plain fit.
+    expect(map.fitBounds).toHaveBeenCalledTimes(1);
+    expect(map.fitBounds.mock.calls[0][1]).toEqual({ height: 90 });
+    const framedTall = fittedCamera([-560, -360, 640, 340], 90, WIDTH / HEIGHT, FOVY);
+    expect(framedTall.eye[2]).toBeGreaterThan(HIGH);
+    expect(map.camera.resetCamera.mock.calls[0]).toEqual([[0, 1, 0], framedTall.lookAt, framedTall.eye, framedTall.far]);
+    // Turned round the framed view's middle, as far from it as the framing put the eye above it.
+    expectView(map.camera.view, turned(framedTall.lookAt, framedTall.eye[2] - framedTall.lookAt[2], 50, 30));
+
+    // Its R key frames and turns it the same way.
+    map.camera.resetCamera([0, 1, 0], [300, 200, 0], [300, 200, 90]);
+    const opened = turned(framedTall.lookAt, framedTall.eye[2] - framedTall.lookAt[2], 50, 30);
+    map.resetCamera();
+    expectView(map.camera.view, opened);
+    expect(map.fitBounds).toHaveBeenCalledTimes(2);
+    expect(map.fitBounds.mock.calls[1][1]).toEqual({ height: 90 });
   });
 
   test("no camera, or one that asks for nothing, leaves the framed view straight down", () => {
@@ -419,6 +489,47 @@ describe("a camera's center", () => {
     await resolveCameraCenter(transformingTo(900, 1800), moved.map, [-87.63, 41.87]);
     keepMapViews(drawn(centered([-87.63, 41.87]), moved.map), views);
     expectView(moved.map.camera.view, turned([-100, -200, 0], HIGH, 30, 0));
+  });
+});
+
+// The grammar's run drives a route from views of its own; a draw that puts a
+// view back stops the drive, as it stops a tour.
+describe("a camera's route", () => {
+  const MOVED: View = { eye: [250, 120, 160], lookAt: [300, 200, 0], up: [0, 1, 0] };
+  const ROUTE = {
+    path: [[-87.638, 41.878], [-87.63, 41.88]], bbox: [-87.64, 41.876, -87.62, 41.884],
+    driveSeconds: 20, turnSeconds: 5, riseSeconds: 9, eyeHeight: 14, lookAhead: 50,
+  };
+
+  /** A map drawn with ROUTE, moved to MOVED, then drawn again with *route*: the new map, and the drive its run started. */
+  function drawnAgain(route: Record<string, unknown>) {
+    const before = cameraMap(BLOCKS());
+    const first = drawn(oneMap({ route: ROUTE }), before.map);
+    frameMaps(first);
+    before.map.camera.resetCamera(MOVED.up, MOVED.lookAt, MOVED.eye);
+    const views = mapViews(first);
+
+    const after = cameraMap(BLOCKS());
+    const second = drawn(oneMap({ route }), after.map);
+    const drive = { done: Promise.resolve(), stop: jest.fn() };
+    (second as any).tours = [drive];
+    keepMapViews(second, views);
+    return { map: after.map, drive };
+  }
+
+  test.each(Object.entries({
+    path: [[-87.638, 41.878], [-87.622, 41.882]], bbox: [-87.66, 41.87, -87.6, 41.89],
+    driveSeconds: 30, turnSeconds: 6, riseSeconds: 10, eyeHeight: 20, lookAhead: 60,
+  }))("whose %s the document changed is another camera: the redraw frames the map, and the run's drive plays on", (field, value) => {
+    const { map, drive } = drawnAgain({ ...ROUTE, [field]: value });
+    expectView(map.camera.view, turned(FRAMED.lookAt, HIGH, 0, 0));
+    expect(drive.stop).not.toHaveBeenCalled();
+  });
+
+  test("written with its fields in another order is the same camera: the view is put back, and the run's drive stops", () => {
+    const { map, drive } = drawnAgain(Object.fromEntries(Object.entries(ROUTE).reverse()));
+    expect(map.camera.view).toEqual(MOVED);
+    expect(drive.stop).toHaveBeenCalled();
   });
 });
 

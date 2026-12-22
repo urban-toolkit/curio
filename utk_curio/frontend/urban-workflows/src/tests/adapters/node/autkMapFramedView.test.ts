@@ -50,14 +50,16 @@ function standingCamera() {
 }
 
 /**
- * An AutkMap drawing a block about 1,200 by 700 around (40, -10), on a canvas
- * laid out at *laid* (480 by 300), its renderer that size, as autk-map sizes
- * it on the window resize a new layout brings, and its `fitBounds`.
+ * An AutkMap drawing a block about 1,200 by 700 around (40, -10) in EPSG:3395,
+ * Curio's default workspace, on a canvas laid out at *laid* (480 by 300 CSS
+ * pixels), its renderer that size, as autk-map sizes it on the window resize a
+ * new layout brings, and its `fitBounds`.
  */
 function blockMap(laid = { width: WIDTH, height: HEIGHT }) {
   const canvas = document.createElement("canvas");
   Object.defineProperty(canvas, "offsetWidth", { get: () => laid.width, configurable: true });
   Object.defineProperty(canvas, "offsetHeight", { get: () => laid.height, configurable: true });
+  Object.defineProperty(canvas, "clientHeight", { get: () => laid.height, configurable: true });
   const camera = standingCamera();
   const block = {
     position: new Float32Array([-560, -360, 640, -360, 640, 340, -560, 340]),
@@ -66,6 +68,7 @@ function blockMap(laid = { width: WIDTH, height: HEIGHT }) {
   const map: any = withFitBounds({
     canvas,
     camera,
+    workspaceCrs: "EPSG:3395",
     renderer: {
       get pixelWidth() { return laid.width * 2; },
       get pixelHeight() { return laid.height * 2; },
@@ -174,14 +177,17 @@ describe("the framed view of a map its camera turns", () => {
   });
 
   test("with a zoom, the turn back puts the eye where the zoom puts it, not at the framed height", () => {
+    // As far as a web map's 256 pixel tiles show zoom 17.5 on the canvas's 300 pixels: about 306 units.
+    const zoomed = (2 * Math.PI * 6378137) / (256 * 2 ** 17.5) * HEIGHT / (2 * Math.tan(FOVY / 2));
+    expect(zoomed).toBeCloseTo(305.8270, 3);
     const map = blockMap();
-    const grammar = drawn(map, { zoom: 15, pitch: 40, bearing: 300 });
+    const grammar = drawn(map, { zoom: 17.5, pitch: 40, bearing: 300 });
     frameMaps(grammar);
 
     const turnBack = showFramedViews(grammar);
     expectView(map.camera.view, STRAIGHT_DOWN);
     turnBack();
-    expectView(map.camera.view, turned(FRAMED.lookAt, 312.5, 40, 300));
+    expectView(map.camera.view, turned(FRAMED.lookAt, zoomed, 40, 300));
   });
 
   test("a map no camera turns stays where it is, framed or moved", () => {
