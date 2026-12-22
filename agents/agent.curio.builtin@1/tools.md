@@ -340,6 +340,22 @@ Check all of what one node made, as the canvas of the person you work for shows 
 - checks: The checks to run, 1 to 10, each an object whose check names it (column, type, notEmpty, unique, range, among or rows) with what that check takes.
 - part: Which of the node's outputs to check, from 0, for a node that shows several.
 
+## network.check
+
+Check the network of lines a map draws, such as sidewalks, streets or trails, for the places where its lines do not join, with the edits its {{template.label:curio.builtin/edit-features}} holds now, before any run. Params, each optional: {"nodeId": "...", "layer": "...", "key": "...", "tolerance": 3, "kind": "end", "from": 101}. nodeId is the map, or the {{template.label:curio.builtin/edit-features}} that feeds it, and defaults to the node this agent is attached to. Returns nodeId, the map, with view, the map's id in a node of several; editor, the {{template.label:curio.builtin/edit-features}} read; source ("own" for the user's own results, "saved" for the dataflow's saved output); layer; key, the column whose values name the lines; selects, the field view.select's values name in that layer, null when it takes no selection; edits, and editsUnmatched, how many of them a run skips; lines, linesInProblems, and sharedIds, the lines whose id another has; counts, by kind; openEnds, the ends near no line, not at the network's edge; and problems, at most 100, each with its number n, its kind, the ids of its lines and its place (at: longitude, latitude): end, metres short of to; crossing, with to; touch, lines end on it; duplicate, within metres of to; part, lines cut off, length and gap in metres, atEdge. lines stop at about 4,000 characters; count is their number. next is the from that goes on. It changes nothing.
+
+### Native
+
+Check the network of lines a map draws, such as sidewalks or streets, for the places where its lines do not join, with the edits its {{template.label:curio.builtin/edit-features}} holds now. nodeId is the map, or the {{template.label:curio.builtin/edit-features}} that feeds it. Returns lines, linesInProblems, counts by kind, openEnds (ends near no line, not at the network's edge) and problems, at most 100, each with its lines' ids and its place: end, metres short of to; crossing, with to; touch, lines end on it; duplicate, within metres of to; part, lines cut off. lines stop at about 4,000 characters; count is their number. key is the column of the ids; selects, the field view.select's values name in that layer, null when it takes none; next, the from that goes on; editsUnmatched, the edits a run skips; source, "own" or "saved". It changes nothing.
+
+### Parameters
+
+- layer: The layer of lines to check, by its title or its table, when the map draws several.
+- key: The column that names each line, when neither the map nor its {{template.label:curio.builtin/edit-features}} names one.
+- tolerance: How near a line an end that stops short of it is, in metres, from 0.5 to 10. 3 when left out.
+- kind: The one kind of problem to list. The counts are of every kind.
+- from: The number of the first problem to list: next, in an earlier answer.
+
 ## skill.read
 
 Load the full instructions of one of this run's skills, listed in available_skills, before a task its description matches. Params: {"name": "<skill name>"}. Add "path": "<file path>" for one of the files its instructions name. A skill already in this conversation is not loaded again.

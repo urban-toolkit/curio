@@ -148,7 +148,7 @@ class TestModesAndScopedDelegates:
 
         validator = Draft202012Validator(SCHEMA)
         manifests = builtin.list_builtin_manifests()
-        assert len(manifests) == 8
+        assert len(manifests) == 9
         for m in manifests:
             errors = [e.message for e in validator.iter_errors(builtin.manifest_dict(m.dir_name))]
             assert not errors, (m.agent_id, errors[:3])

@@ -346,6 +346,7 @@ class TestGuests:
 _CARDS = {
     "agent.curio.dataflow-builder", "agent.curio.dataset-finder", "agent.curio.node-builder",
     "agent.curio.researcher", "agent.curio.generated-content-evaluator", "agent.curio.view-analyst",
+    "agent.curio.network-fixer",
 }
 
 

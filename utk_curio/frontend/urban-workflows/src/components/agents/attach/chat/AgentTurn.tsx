@@ -17,6 +17,7 @@ import {
   type AgentDatasetPick,
   type AgentDatasetSelection,
   type AgentDelegationPart,
+  type AgentNetworkCheckPart,
   type AgentPicturePart,
   type AgentProposalPart,
   type AgentReportPart,
@@ -30,6 +31,7 @@ import { AgentChatCard } from "../../content/AgentChatCard";
 import { AgentDatasetCandidatesCard } from "../../content/AgentDatasetCandidatesCard";
 import { AgentSolveAttemptsCard } from "../../content/AgentSolveAttemptsCard";
 import { AgentDelegationEntry } from "../../content/AgentDelegationEntry";
+import { AgentNetworkCheckCard } from "../../content/AgentNetworkCheckCard";
 import { AgentPictureCard } from "../../content/AgentPictureCard";
 import { AgentReportCard, picturesQuoted, RunTheChecksAgain } from "../../content/AgentReportCard";
 import { AgentReviewCard } from "../../content/AgentReviewCard";
@@ -239,6 +241,11 @@ export const AgentTurn: React.FC<{
               readPicture={actions.readPicture}
             />
           ))}
+          {(t.content ?? [])
+            .filter((p): p is AgentNetworkCheckPart => p.type === "networkCheck")
+            .map((part, j) => (
+              <AgentNetworkCheckCard key={`network-${j}`} part={part} />
+            ))}
           {(t.content ?? [])
             .filter((p): p is AgentPicturePart => p.type === "picture" && !quoted.has((p as AgentPicturePart).pictureId))
             .map((part, j) => (

@@ -1,4 +1,4 @@
-// An agent's selection in a view (the View Analyst's `view.select`): the
+// An agent's selection in a view (its `view.select`): the
 // dataflow holds one entry per view of a node (`metadata.sharedSelections`,
 // `node.data.sharedSelections` on the canvas), and every tab puts it into its
 // own view over the rows that view holds, as clicks on those rows would,

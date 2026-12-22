@@ -25,7 +25,7 @@ import math
 from dataclasses import dataclass
 from typing import Optional
 
-from utk_curio.backend.app.agents.application import askers, node_outputs, tools
+from utk_curio.backend.app.agents.application import askers, networks, node_outputs, tools
 from utk_curio.backend.app.agents.application.proposals import view_selects, view_tiles
 from utk_curio.backend.app.agents.domain import agent_text, upstream_schema
 from utk_curio.backend.app.collaboration import dataflow_docs, shared_selections
@@ -180,14 +180,19 @@ def _named_part(node_id: str, names: list, part: Optional[int]) -> tuple[str, Op
     return names[at], (at if len(names) > 1 else None)
 
 
-def _view_of(user_key: str, node: dict, view: Optional[str], layer: Optional[str]):
+def _view_of(user_key: str, spec: dict, node: dict, view: Optional[str], layer: Optional[str], ref):
     """The view of *node* that ``view.select`` selects in, named *view*
-    (``view_selects._view``), or the words it refuses with."""
+    (``view_selects._view``), its table named by *ref*, the node's output, as
+    a tab names it, or the words it refuses with."""
+    from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
+
     name = str(node.get("title") or node.get("id") or "")
+    workflow = parse_workflow_dict(spec)
     try:
-        return view_selects._view(user_key, node, name, {"view": view, "layer": layer}), None
+        found = view_selects._view(user_key, workflow, node, name, {"view": view, "layer": layer})
     except view_selects._Refused as refused:
         return None, str(refused)
+    return found.on(networks.one_tables(workflow, node["id"], ref)), None
 
 
 def _view_part(found, ref) -> tuple[str, str]:
@@ -259,7 +264,7 @@ def read(spec: dict, node: dict, params: dict, way: str, *, user_key: str, proje
             return "ok", json.dumps({"nodeId": node_id, "status": "no-output"})
         if way == "selected":
             entry = _selected(node, view)
-            found, words = _view_of(user_key, node, view, entry.get("layer"))
+            found, words = _view_of(user_key, spec, node, view, entry.get("layer"), shown.ref)
             if found is None:
                 raise Refused(agent_text.message("output-rows.refused", words=words))
             if found.tiles is not None:
@@ -270,7 +275,7 @@ def read(spec: dict, node: dict, params: dict, way: str, *, user_key: str, proje
         elif way == "values" and "field" not in match:
             # On a view, the column the call names none of is its key field,
             # but a map's tiles are values of no column.
-            found, _words = _view_of(user_key, node, view, None)
+            found, _words = _view_of(user_key, spec, node, view, None, shown.ref)
             if found is None or found.tiles is not None:
                 raise Refused(agent_text.message("output-rows.values-column"), params=True)
             name, field = _view_part(found, shown.ref)
