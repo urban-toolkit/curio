@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 
 import geopandas as gpd
+import pyarrow as pa
 import pytest
 
 from utk_curio.sandbox.app import app
@@ -65,16 +66,23 @@ def _geojson_crs(name):
     return {"type": "name", "properties": properties}
 
 
+def _over_arrow(art_id):
+    """The Arrow route's answer for the stored table *art_id*, and the name
+    of a coordinate system in its header."""
+    arrow = app.test_client().get("/get", query_string={"fileName": art_id}, headers={
+        "Accept": ARROW_IPC_MIME, "X-Curio-Accept-Geometry": "wkb",
+    })
+    assert arrow.status_code == 200, arrow.get_data(as_text=True)
+    return arrow, json.loads(arrow.headers.get("X-Curio-Crs", "null"))
+
+
 def _sent(art_id):
     """What names the coordinate system of the stored table *art_id* in each
     route's answer: the Arrow route's header, and the JSON route's ``crs``."""
-    client = app.test_client()
-    arrow = client.get("/get", query_string={"fileName": art_id}, headers={
-        "Accept": ARROW_IPC_MIME, "X-Curio-Accept-Geometry": "wkb",
-    })
-    page = client.get("/get", query_string={"fileName": art_id})
-    assert (arrow.status_code, page.status_code) == (200, 200), page.get_data(as_text=True)
-    return json.loads(arrow.headers.get("X-Curio-Crs", "null")), page.get_json()["data"].get("crs")
+    _, named = _over_arrow(art_id)
+    page = app.test_client().get("/get", query_string={"fileName": art_id})
+    assert page.status_code == 200, page.get_data(as_text=True)
+    return named, page.get_json()["data"].get("crs")
 
 
 @pytest.mark.parametrize("isolated", [False, True], ids=["in-place", "isolated"])
@@ -111,6 +119,54 @@ def test_a_table_saved_into_the_shared_data_folder_keeps_the_same_name(workspace
     sidecar = saved.with_name(saved.name + codec.PARQUET_DECODE_SIDECAR_SUFFIX)
     kept = sidecar.read_text(encoding="utf-8") if sidecar.is_file() else None
     assert codec.stored_crs_name(kept) == name
+
+
+#: What node code returns of two geo tables, ``roads`` and ``parks``, with no
+#: shapes in its geometry column or no such column, and the columns it holds.
+WITHOUT_SHAPES = {
+    "a-merge-of-two-geo-tables": (
+        "roads.merge(parks, on='id')", ["id", "lanes", "geometry_x", "trees", "geometry_y"],
+    ),
+    "geometry-made-text": ("roads.assign(geometry=roads.geometry.to_wkt())", ["id", "lanes", "geometry"]),
+    "a-renamed-geometry-column": ("roads.rename(columns={'geometry': 'shape'})", ["id", "lanes", "shape"]),
+    "a-column-named-crs-beside": (
+        "roads.assign(geometry=roads.geometry.to_wkt(), crs='local')", ["id", "lanes", "geometry", "crs"],
+    ),
+}
+
+
+@pytest.mark.parametrize("isolated", [False, True], ids=["in-place", "isolated"])
+@pytest.mark.parametrize("returned, columns", list(WITHOUT_SHAPES.values()), ids=list(WITHOUT_SHAPES))
+def test_a_table_whose_geometry_is_gone_or_holds_no_shapes_is_stored_with_no_name(
+    workspace, scratch, returned, columns, isolated,
+):
+    """geopandas raises when asked for the system of such a table. Its node
+    ends as any other does, and the Arrow route sends its rows."""
+    from utk_curio.sandbox.app.worker import execute_code
+
+    code = (
+        "    import geopandas as gpd\n"
+        "    points = gpd.points_from_xy([447000, 448000], [4636000, 4637000])\n"
+        "    roads = gpd.GeoDataFrame({'id': [1, 2], 'lanes': [2, 4]}, geometry=points, crs='EPSG:26916')\n"
+        "    parks = gpd.GeoDataFrame({'id': [1, 2], 'trees': [5, 6]}, geometry=points, crs='EPSG:26916')\n"
+        f"    return {returned}\n"
+    )
+    if isolated:
+        art_id = _run_and_persist(code, scratch)
+    else:
+        result = execute_code(code, "", "PYTHON_COMPUTATION", "", save_dataset=False)
+        art_id = result["output"]["path"]
+        assert art_id, result["stderr"]
+
+    arrow, named = _over_arrow(art_id)
+    rows = pa.ipc.open_stream(arrow.get_data()).read_all()
+    assert (named, rows.column_names, rows.column("lanes").to_pylist()) == (None, columns, [2, 4])
+
+
+def test_a_table_whose_geometry_column_is_gone_is_saved_into_the_shared_data_folder(workspace):
+    saved = parsers.save_dataset_parquet(_stops("EPSG:26916").rename(columns={"geometry": "shape"}), "geodataframe")
+
+    assert saved and (parsers._shared_data_dir() / saved).is_file()
 
 
 def test_a_crs_in_the_tables_own_metadata_names_nothing(workspace):

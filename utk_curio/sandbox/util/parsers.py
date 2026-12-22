@@ -56,7 +56,7 @@ from utk_curio.sandbox.util.codec import (
     _write_geo_parquet,
     active_geometry_name,
     cannot_hand_on,
-    crs_name,
+    frame_crs_name,
     geojson_crs,
     is_geospatial_frame,
     detect_kind,
@@ -1064,7 +1064,7 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             meta_json = _serialize_parquet_meta(
                 frame_metadata=kept_geo_table_metadata(value),
                 encoded_object_columns=encoded_object_columns,
-                crs=crs_name(value.crs),
+                crs=frame_crs_name(value),
             )
             keep.row(art_id, 'geodataframe', node_id=node_id, value_str=rel_path, value_json=meta_json)
 
@@ -2269,7 +2269,7 @@ def save_dataset_parquet(output, kind):
             meta_json = _serialize_parquet_meta(
                 frame_metadata=kept_geo_table_metadata(output),
                 encoded_object_columns=encoded_object_columns,
-                crs=crs_name(output.crs),
+                crs=frame_crs_name(output),
             )
         else:
             prepared, encoded_object_columns = _prepare_frame_for_parquet(output)

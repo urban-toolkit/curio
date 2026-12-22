@@ -383,6 +383,14 @@ def crs_name(crs):
     name = short_crs_name(crs.name)
     return NO_CRS_NAME if name is None or system_code(name) else name
 
+def frame_crs_name(frame):
+    """:func:`crs_name` of a geo table's own system, or None when its geometry
+    column is gone or holds no shapes, for which geopandas has no ``crs``."""
+    try:
+        return crs_name(frame.crs)
+    except AttributeError:
+        return None
+
 def geojson_crs(crs):
     """*crs* as the GeoJSON ``crs`` of a table in it (:func:`crs_name`): a code
     as its OGC urn, and a system no authority names by what it calls itself,
