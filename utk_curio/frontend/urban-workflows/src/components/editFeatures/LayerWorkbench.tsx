@@ -61,7 +61,7 @@ import { publishMapSession, type MapEditMode, type ReshapedPart } from "../../ut
 import { piecesOf, splitEdits, type LinePlace } from "../../utils/editFeatures/networkTools";
 import { editSelection, sameIds, selectedIdsIn } from "../../utils/editFeatures/mapEditSelection";
 import { mapTableName } from "../../utils/editFeatures/mapEditsPreview";
-import { withPart } from "../../utils/editFeatures/geometryParts";
+import { partsOf, withPart } from "../../utils/editFeatures/geometryParts";
 // The form of a feature of several parts (#1110).
 import { idKey } from "../../utils/editFeatures/applyEdits";
 import { PART_COLUMN, buildingDefault, partConditions, partsForm, valueText } from "../../utils/editFeatures/featureParts";
@@ -397,6 +397,8 @@ export default function LayerWorkbench({
   // The columns of the picked line the part after a split goes without: their
   // values are lists or objects, which an edit cannot hold.
   const splitLeaves = shape === "split" ? [...new Set(pickedRows.flatMap((row) => carriedValues(row.properties, layerKey).left))] : [];
+  // Whether a row of the picked feature holds several parts, one of which an alt-click inside it removes.
+  const partsToRemove = pickedRows.some((row) => partsOf(row.geometry).length > 1);
   // A line drawn in Add ends on the corners near its ends, unless Snap ends to corners is off.
   const snapping = action === "add" && kind === "lines" && snap;
   /** The table *surface*'s map draws *layer* under. */
@@ -436,10 +438,11 @@ export default function LayerWorkbench({
   // Linked to a map: the action is drawn there.
   const handlers = useRef({ onDrawn, onReshape, onSplit });
   handlers.current = { onDrawn, onReshape, onSplit };
-  // The body's Delete: the features picked to remove or edit, removed as Remove removes them.
+  // The body's Delete: the features picked to remove or edit, removed as Remove
+  // removes them. Not while one more part is drawn for the picked feature.
   if (removePickedRef) {
     removePickedRef.current = () => {
-      if (!writable || !active || !(active.key || active.newLayer) || picked.length === 0 || drawn) return false;
+      if (!writable || !active || !(active.key || active.newLayer) || picked.length === 0 || drawn || partFor) return false;
       if (action !== "remove" && action !== "edit") return false;
       onEdit({ op: "remove", ids: picked }, active);
       setPicked([]);
@@ -685,6 +688,7 @@ export default function LayerWorkbench({
               refusal={shapeRefusal}
               shapeMode={shape}
               onShapeMode={setShapeMode}
+              partsToRemove={partsToRemove}
               splitLeaves={splitLeaves}
               partFor={partFor}
               onAddPart={() => {

@@ -36,6 +36,7 @@ export default function GeometryTools({
   refusal = null,
   shapeMode,
   onShapeMode,
+  partsToRemove,
   splitLeaves = [],
   partFor,
   onAddPart,
@@ -52,6 +53,8 @@ export default function GeometryTools({
   refusal?: string | null;
   shapeMode: ShapeMode;
   onShapeMode: (mode: ShapeMode) => void;
+  /** Whether a row of the feature holds several parts, one of which an alt-click inside it removes. */
+  partsToRemove: boolean;
   /** The columns the part after a split goes without: their values are lists or objects. */
   splitLeaves?: readonly string[];
   /** Whether a part is being drawn for the picked feature. */
@@ -113,7 +116,7 @@ export default function GeometryTools({
             : shapeMode === "reshape"
             ? kind === "points"
               ? `Drag the ${nouns.one} ${onTheMap} to move it. The change is kept when you let go.`
-              : `Drag its points ${onTheMap}. Click or drag a midpoint to add one, and alt-click a point to delete it${parts > 1 ? ", or inside a part to remove that part" : ""}. Each change is kept when you let go.`
+              : `Drag its points ${onTheMap}. Click or drag a midpoint to add one, and alt-click a point to delete it${partsToRemove ? ", or inside a part to remove that part" : ""}. Each change is kept when you let go.`
             : shapeMode === "split"
             ? `Click the ${nouns.one} ${onTheMap} where it should split. Both parts keep its values; the part after the click gets the next ${idColumn ?? "id"}${leftWords(splitLeaves)}.`
             : `Hold shift and drag the ${nouns.one} ${onTheMap} to move it. A drag without shift pans the map.`}

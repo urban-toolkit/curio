@@ -1226,6 +1226,12 @@ test("Add a part on a building of two parts joins the part the building was pick
     // The map draws the edit: the first part as it was.
     await waitFor(() => expect(grammarRuns).toHaveLength(drawn + 1));
     expect(drawnPartsOf(136)["136"]).toEqual({ type: "Polygon", coordinates: [closedRing(PART_ONE)] });
+
+    // The second part is two shapes now, the first still one: Move points' hint says how to take one away.
+    fireEvent.click(await screen.findByTestId("interaction-reshape"));
+    checkFor("the hint does not say that an alt-click takes a part away", () =>
+      expect(screen.getByText(/^Drag its points on the map\./)).toHaveTextContent("alt-click a point to delete it, or inside a part to remove that part."),
+    );
   } finally {
     putBack();
   }
@@ -1847,6 +1853,13 @@ test("Add a part drawn inside the part it joins, which would make two of its par
     );
     checkFor("the map stopped drawing the part", () => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
     expect(screen.getByTestId("interaction-cancel-part")).toBeInTheDocument();
+
+    // Finish refuses it too, and keeps the focus: Delete there leaves the building it is drawn for.
+    fireEvent.click(finish());
+    checkFor("Finish wrote the overlapping part as an edit", () => expect(canvas.settings()?.edits ?? []).toEqual([]));
+    fireEvent.keyDown(finish(), { key: "Delete" });
+    checkFor("Delete removed the building a part is drawn for", () => expect(canvas.settings()?.edits ?? []).toEqual([]));
+    checkFor("the map stopped drawing the part after Delete", () => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
   } finally {
     putBack();
   }
