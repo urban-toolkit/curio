@@ -346,6 +346,22 @@ export function autkFlowDataProblem(spec: unknown): string | null {
 }
 
 /**
+ * What a document is told when people would select the tiles of a map with
+ * terrain, else null: a map whose basemap sets `isPick: true` and that writes a
+ * `terrain`, whichever layer takes the map's picks. The words are the
+ * grammar's own (autkGrammar.json's `tilesOnTerrain`), which it says as its run
+ * starts, so a node says them before it loads anything.
+ */
+export function autkTilesOnTerrainProblem(spec: unknown): string | null {
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return null;
+  const refused = objectsAt(spec as Record<string, unknown>, "map[]").some(({ object: map }) => {
+    const { basemap, terrain } = (map ?? {}) as Record<string, unknown>;
+    return (basemap as Record<string, unknown> | null | undefined)?.isPick === true && Boolean(terrain);
+  });
+  return refused ? autkGrammar.tilesOnTerrain : null;
+}
+
+/**
  * What a document that writes a key a node does not run is told, else null.
  * A key autk-grammar 5 renamed comes first, named with its new name; then a
  * key of autk-grammar 5 a node does not run yet. The first of autkGrammar.json's
@@ -353,8 +369,9 @@ export function autkFlowDataProblem(spec: unknown): string | null {
  * Then a link from one plot to another (autkPlotLinkProblem), then a map's
  * trips read from a table a compute pass writes (autkFlowDataProblem), then an
  * OpenStreetMap table of its own read both as elements and row by row
- * (autkOsmElementsProblem). Last, a compute pass over a raster the document's
+ * (autkOsmElementsProblem), then a compute pass over a raster the document's
  * own data writes, which a node does not run either (autkRasterPassProblem).
+ * Last, tiles selected on a map with terrain (autkTilesOnTerrainProblem).
  */
 export function autkKeyProblem(spec: unknown): string | null {
   if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return null;
@@ -371,7 +388,8 @@ export function autkKeyProblem(spec: unknown): string | null {
   return autkPlotLinkProblem(document)
     ?? autkFlowDataProblem(document)
     ?? autkOsmElementsProblem(document)
-    ?? autkRasterPassProblem(document, ownRasters(document));
+    ?? autkRasterPassProblem(document, ownRasters(document))
+    ?? autkTilesOnTerrainProblem(document);
 }
 
 /** A chip standing as a whole value: `REFERENCE_PATTERN` in utils/references/codeReferences.ts, with nothing around it. */

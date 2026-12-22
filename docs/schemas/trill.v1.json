@@ -383,19 +383,19 @@
     },
     "selectionTag": {
       "type": "object",
-      "description": "One selection tag of a node: the current selection of a view (a Vega-Lite or Autark node), which the node's code reads through a `[!! selection name !!]` reference as the ids of the selected rows. It holds `ids`, or `count` in their place when the selection holds more ids than a tag takes.",
+      "description": "One selection tag of a node: the current selection of a view (a Vega-Lite or Autark node), which the node's code reads through a `[!! selection name !!]` reference as the ids of the selected rows, or of the tiles selected on a map. It holds `ids`, or `count` in their place when the selection holds more ids than a tag takes.",
       "required": ["name", "node", "column"],
       "additionalProperties": false,
       "properties": {
         "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$", "description": "What the code's `[!! selection name !!]` references name." },
         "node": { "type": "string", "minLength": 1, "description": "The id of the view whose selection the tag reads." },
         "view": { "type": "string", "minLength": 1, "description": "The `id` of one map or plot of that node, an Autark node of several views, whose selection alone the tag reads. Without it, the tag reads the node's newest selection." },
-        "column": { "type": "string", "minLength": 1, "description": "The column whose values identify the selected rows, such as `osm_id` or `building_id`." },
+        "column": { "type": "string", "minLength": 1, "description": "The column whose values identify the selected rows, such as `osm_id` or `building_id`, or `tile_id` for the tiles selected on a map." },
         "ids": {
           "type": "array",
           "items": { "type": ["string", "number"] },
           "maxItems": 10000,
-          "description": "The values of `column` in the rows the view's latest selection picks, each once, in row order. A run writes them as a list."
+          "description": "The values of `column` in the rows the view's latest selection picks, each once, in row order, or the ids of the map tiles it picks, each `zoom/column/row`. A run writes them as a list."
         },
         "count": {
           "type": "integer",
@@ -419,7 +419,7 @@
       "required": ["field", "values"],
       "additionalProperties": false,
       "properties": {
-        "field": { "type": "string", "minLength": 1, "description": "The field whose values name the view's rows, such as `building_id`." },
+        "field": { "type": "string", "minLength": 1, "description": "The field whose values name the view's rows, such as `building_id`, or `tile_id` for a map's tiles, whose ids are of any zoom." },
         "values": {
           "type": "array",
           "items": { "type": ["string", "number"], "maxLength": 256 },

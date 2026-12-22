@@ -58,7 +58,7 @@
       "row": { "ext": "tiles" },
       "columns": {},
       "produces": "map",
-      "description": "the photo of that row, by its input's name: \"basemap\": {\"source\": {\"urlTemplate\": \"input_0\", \"attribution\": \"\"}}, and over it the other layers as the rules below draw them, or \"layerRefs\": []"
+      "description": "the photo of that row, by its input's name, with its tiles to select: \"basemap\": {\"source\": {\"urlTemplate\": \"input_0\", \"attribution\": \"\"}, \"isPick\": true, \"pickZoom\": the row's \"zoom\"}, and over it the other layers as the rules below draw them, or \"layerRefs\": []"
     },
     {
       "id": "layers",

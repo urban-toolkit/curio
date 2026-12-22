@@ -133,12 +133,13 @@ export function isOverCap(tag: SelectionTag): boolean {
   return !Array.isArray(tag.ids) || tag.ids.length > SELECTION_ID_CAP;
 }
 
-/** What a tag holding *size* ids, more than it takes, says. A run that reads
- * it stops with this message too (`codeReferences.ts`). */
+/** What a tag holding *size* ids, more than it takes, says, of rows and of map
+ * tiles alike. A run that reads it stops with this message too
+ * (`codeReferences.ts`). */
 export function overCapText(size: number): string {
   return (
     `the selection holds ${size} ids, more than the ${SELECTION_ID_CAP} a selection tag takes. `
-    + "Select fewer rows in its view."
+    + "Select fewer in its view."
   );
 }
 

@@ -151,7 +151,7 @@ describe("a tag over the cap", () => {
     );
     expect(problems.map((p) => p.message)).toEqual([
       "[!! selection picked !!]: the selection holds 25000 ids, more than the 10000 a selection tag takes. "
-        + "Select fewer rows in its view.",
+        + "Select fewer in its view.",
     ]);
   });
 

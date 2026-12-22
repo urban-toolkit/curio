@@ -86,7 +86,7 @@ Frame the map on all its layers, as it opens without this, before "pitch" and "b
 
 ## basemap
 
-One set of map tiles under all the map's layers. Name the input of a large image raster, of a raster collection's table, or of an endpoint of map tiles, such as a city's aerial photo: {"source": {"urlTemplate": "{{inputs.chip:0}}", "attribution": ""}}; an empty "attribution" credits the input's source. Tiles show no values and take no hover, pick or color map: draw a raster to color by value, or an image of up to 4096 x 4096 cells ("rgbBands"), as a layer. "source": "osmLight" draws streets, placed by a layer or a "camera" with "center" and "zoom". With a basemap, "layerRefs" may be [].
+One set of map tiles under all the map's layers. Name the input of a large image raster, of a raster collection's table, or of an endpoint of map tiles, such as a city's aerial photo: {"source": {"urlTemplate": "{{inputs.chip:0}}", "attribution": ""}}; an empty "attribution" credits the input's source. "isPick": true beside "source" lets people select its tiles by a double-click, and "pickZoom" is the zoom of the tiles they select, the photo's own when left out; a map with "terrain" takes neither, and a layer with "isPick" takes the picks instead. Tiles show no values and take no hover or color map: draw a raster to color by value, or an image of up to 4096 x 4096 cells ("rgbBands"), as a layer. "source": "osmLight" draws streets, placed by a layer or a "camera" with "center" and "zoom". With a basemap, "layerRefs" may be [].
 
 ## basemap-source
 

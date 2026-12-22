@@ -11,6 +11,9 @@ fields takes no selection. A view whose selection names rows by their
 position is refused. Each tab puts the entry into the view over its own rows;
 only the asker's tab writes its tags, once.
 
+A map whose tiles people select takes their ids in ``values``, for whoever may
+ask the agent, and nothing is read for them (``view_tiles.py``).
+
 The values come from the call (``values``), or from a condition read on the
 view's data (``where``, ``top``) by the sandbox's read ``output.match``
 (``projects/output_reads.output_match``). Which data: the asker's own results
@@ -43,6 +46,7 @@ from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_
 from utk_curio.backend.app.agents.application import tools as agents_tools
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
+from utk_curio.backend.app.agents.application.proposals import view_tiles
 from utk_curio.backend.app.agents.domain import agent_text, contracts, labels
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import history
@@ -102,6 +106,8 @@ class _View:
     part: Optional[int]
     layer: Optional[str] = None
     given: bool = False
+    #: Set for a map whose tiles people select, which has no rows to read.
+    tiles: Optional[view_tiles.TilePicks] = None
 
 
 @dataclass(frozen=True)
@@ -290,6 +296,11 @@ def _autark_view(spec: dict, name: str, params: dict) -> _View:
         return _View(key, view_name, fields[0], _part_of(contracts.autk_table_named(entry.get("dataRef"))))
     layers = [ref for ref in _as_list(entry.get("layerRefs") if isinstance(entry, dict) else None)
               if _select_fields(ref) and contracts.autk_table_named(ref.get("dataRef"))]
+    # A map whose tiles people select takes their ids, but where the call names
+    # one of its layers that takes a selection of its rows.
+    tiles = view_tiles.on_map(spec, key)
+    if tiles is not None and not (layers and params.get("layer")):
+        return _View(key, view_name, view_tiles.FIELD, None, tiles=tiles)
     if not layers:
         raise _Refused(agent_text.message("view-select.no-select-fields", view=view_name))
     layer = layers[0]
@@ -582,6 +593,8 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     if way.mode == "clear":
         return _mint_clear(user_key, project_id, loop_ctx, spec, node, name, params)
     view = _view(user_key, node, name, params)
+    if view.tiles is not None:
+        return _mint_tiles(user_key, project_id, loop_ctx, spec, node_id, view, way)
     asker = loop_ctx.get("asker") or askers.person()
     owns, owner = node_outputs.owner_of(asker, project_id)
     who = {"asker": asker, "owns": owns, "owner": owner, "name": _name_of(asker), "owner_name": _name_of(owner)}
@@ -619,6 +632,25 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     entry = {"field": view.field, "values": values, **({"layer": view.layer} if view.layer else {}),
              **_agent_fields(user_key, spec, loop_ctx)}
     landing = {"tool": TOOL, "summary": summary, "nodeId": node_id, "view": view.key, "viewName": view.name,
+               "entry": entry, "lines": lines}
+    return agents_changes.land(user_key, project_id, loop_ctx, spec, landing, part)
+
+
+def _mint_tiles(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node_id: str, view: _View, way: _Way):
+    """The tiles of a map that ``values`` names (``view_tiles.py``), selected
+    with nothing read, for whoever may ask the agent."""
+    try:
+        picked = view_tiles.picked(view.tiles, view.name, way.mode, way.given)
+    except view_tiles.Refused as refused:
+        raise _Refused(str(refused), params=True) from None
+    lines = [picked.line]
+    if not agents_room.a_tab_of_the_asker(project_id, loop_ctx):
+        asked_by = agents_room.asker_of(loop_ctx).asked_by
+        lines.append(agent_text.message("view-select.tags-stay", name=asked_by["name"] or ""))
+    part = {"tool": TOOL, "summary": picked.summary, "view": view.key, "field": view.field, "source": None,
+            **({} if picked.count is None else {"count": picked.count})}
+    entry = {"field": view.field, "values": picked.ids, **_agent_fields(user_key, spec, loop_ctx)}
+    landing = {"tool": TOOL, "summary": picked.summary, "nodeId": node_id, "view": view.key, "viewName": view.name,
                "entry": entry, "lines": lines}
     return agents_changes.land(user_key, project_id, loop_ctx, spec, landing, part)
 

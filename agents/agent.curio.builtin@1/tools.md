@@ -290,13 +290,13 @@ See one image a node made: a photo, a video's frame or a recording's spectrogram
 
 ## view.select
 
-Select rows in a chart, a map or any other view for everyone in the dataflow, by the view's own key field: a Vega-Lite point selection's fields, an Autark view's selectFields, or the field any other view's document names where its template declares, as its node's views skill says. Params: {"nodeId": "...", "view": "<Autark view id>", "layer": "<map layer>"} with exactly one of "values": [<key value>, ...], "where": {"column": "...", "op": "=", "value": <value>} (op one of =, !=, <, <=, >, >=, in), "top": {"column": "...", "n": <n>, "order": "largest"} and "clear": true, which takes the agent's selection off. where and top read the user's own results when the dataflow's owner can read every dataset they read, else its saved output; values must be values that data holds; at most {{selections.id_cap}}. A view whose data only a browser holds takes values alone, from the owner's agent. Returns which data it read, why, and how many the user's view shows. The change lands at once, and the user can undo it from the chat.
+Select rows in a chart, a map or any other view for everyone in the dataflow, by the view's own key field: a Vega-Lite point selection's fields, an Autark view's selectFields, or the field any other view's document names where its template declares, as its node's views skill says. Params: {"nodeId": "...", "view": "<Autark view id>", "layer": "<map layer>"} with exactly one of "values": [<key value>, ...], "where": {"column": "...", "op": "=", "value": <value>} (op one of =, !=, <, <=, >, >=, in), "top": {"column": "...", "n": <n>, "order": "largest"} and "clear": true, which takes the agent's selection off. where and top read the user's own results when the dataflow's owner can read every dataset they read, else its saved output; values must be values that data holds; at most {{selections.id_cap}}. A view whose data only a browser holds takes values alone, from the owner's agent. A map whose basemap has "isPick" selects its tiles, which are rows of no table: values alone, each a tile's zoom/column/row, such as "17/33632/48716", at most {{selections.id_cap}} tiles of its "pickZoom". Returns which data it read, why, and how many the user's view shows, or how many tiles. The change lands at once, and the user can undo it from the chat.
 
 ### Parameters
 
 - view: The id of the Autark view to select in, for a node of several views.
-- layer: The map's layer to select in, by its title or its table, when more than one takes a selection.
-- values: The key values to select, each as JSON, as the view's key field holds them.
+- layer: The map's layer to select in, by its title or its table, when more than one takes a selection, or the map's tiles do.
+- values: The key values to select, each as JSON, as the view's key field holds them, or the ids of a map's tiles.
 - where: One condition on a column of the view's data: column, op and value; for in, a list of values.
 - top: The n rows with the largest or the smallest values of a column: column, n and order.
 - clear: true takes the agent's selection off the view.
