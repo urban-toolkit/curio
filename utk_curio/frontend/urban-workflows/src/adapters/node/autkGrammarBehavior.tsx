@@ -2918,8 +2918,11 @@ export const useAutkGrammarBehavior = (
     // shows. A plot's brush IS its selection, so putting it back replaces the
     // brush, and an empty one (a press between two bars) erases the brush the
     // pointer is still drawing. A redraw and a direct selection still apply it.
+    const syncedInputRef = useRef<unknown>(undefined);
     useEffect(() => {
-        if (selectionEchoSource(data.input) === data.nodeId) return;
+        const previous = syncedInputRef.current;
+        syncedInputRef.current = data.input;
+        if (selectionEchoSource(data.input, previous) === data.nodeId) return;
         syncHighlightsNow();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [data.input]);

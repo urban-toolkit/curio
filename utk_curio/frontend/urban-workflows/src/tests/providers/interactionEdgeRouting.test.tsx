@@ -1043,10 +1043,16 @@ describe('a selection no person made leaves the newest one another view made', (
 
   // The charts a run draws tell theirs in one update of the flow, and each goes out.
   test.each([
-    ['first', ['A', 'B']],
-    ['last', ['B', 'A']],
-  ])('A, drawn with B in one moment, puts its pick back and tells it %s: C gets it', async (_, order) => {
+    ['nothing', 'first', ['A', 'B']],
+    ['nothing', 'last', ['B', 'A']],
+    ["B's newer pick", 'first', ['A', 'B']],
+    ["B's newer pick", 'last', ['B', 'A']],
+  ])('C holds %s; A, drawn with B in one moment, puts its pick back and tells it %s: C gets it', async (held, _, order) => {
     await linkedToC();
+    if (held !== 'nothing') {
+      await select('A', pick([0]));
+      await select('B', pick([2]));
+    }
     const told: Record<string, Record<string, unknown>> = { A: putBack([0]), B: EMPTY };
 
     await act(async () => {

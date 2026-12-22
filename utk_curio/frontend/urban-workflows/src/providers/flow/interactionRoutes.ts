@@ -105,3 +105,15 @@ export function staysNewest(held: IInteraction | undefined, given: IInteraction)
 export function received(held: IInteraction[], given: IInteraction[]): IInteraction[] {
   return given.every((delivery) => held.some((entry) => staysNewest(entry, delivery))) ? held : given;
 }
+
+/**
+ * Orders the deliveries that reach a node in one moment, whichever view was
+ * drawn first: what the views of the selections *held*, newest last, told by
+ * themselves goes before the rest, the newest's first. A view that lost the
+ * selection the node shows then says so before another gives one it put back.
+ */
+export function byNewestHeld(held: readonly IInteraction[]): (a?: IInteraction, b?: IInteraction) => number {
+  const senders = held.map(({ nodeId }) => nodeId);
+  const place = (given?: IInteraction) => (given?.byItself ? senders.lastIndexOf(given.nodeId) : -1);
+  return (a, b) => place(b) - place(a);
+}

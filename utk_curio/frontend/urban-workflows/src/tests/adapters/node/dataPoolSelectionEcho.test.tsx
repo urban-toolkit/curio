@@ -33,6 +33,7 @@ jest.mock("../../../adapters/node/components/DataPoolContent", () => ({
 }));
 
 import { useDataPoolBehavior } from "../../../adapters/node/dataPoolBehavior";
+import { markSelectionEcho } from "../../../utils/selectionEcho";
 
 afterEach(() => {
   mockEdges = [];
@@ -112,6 +113,41 @@ test("a selection and another pool's propagation are echoes; new data is not", a
   });
   await waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(4));
   expect(outputCallback.mock.calls[3][2]).toBeUndefined();
+});
+
+test("a selection coming back on one of a pool's two inputs goes on as an echo; new data on the other does not", async () => {
+  const outputCallback = jest.fn();
+  const base = {
+    nodeId: "pool-2",
+    nodeType: "curio.builtin/data-pool@1",
+    outputCallback,
+    propagationCallback: jest.fn(),
+    interactionsCallback: jest.fn(),
+  };
+  const state = nodeState();
+  const inputs = (...data: unknown[]) => ({ dataType: "outputs", data });
+  const other = frame();
+  const { rerender } = renderHook(
+    ({ d }: { d: NodeBehaviorData }) => useDataPoolBehavior(d, state),
+    { initialProps: { d: { ...base, input: inputs(frame(), other) } as unknown as NodeBehaviorData } },
+  );
+  await waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(1));
+
+  // The pool above it lit row b.
+  const lit = markSelectionEcho({ ...frame(), data: { ...frame().data, interacted: ["0", "1", "0"] } });
+  await act(async () => {
+    rerender({ d: { ...base, input: inputs(lit, other) } as unknown as NodeBehaviorData });
+  });
+  await waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(2));
+  const [, echoed, options] = outputCallback.mock.calls[1];
+  expect(options).toEqual({ selectionEcho: true });
+  expect(Object.values(echoed.data[0].data.interacted)).toEqual(["0", "1", "0"]);
+
+  await act(async () => {
+    rerender({ d: { ...base, input: inputs(lit, frame()) } as unknown as NodeBehaviorData });
+  });
+  await waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(3));
+  expect(outputCallback.mock.calls[2][2]).toBeUndefined();
 });
 
 test("a selection's echo names the chart it came from, so that chart can leave its own alone", async () => {
@@ -501,6 +537,24 @@ describe("a map and a plot of one Autark node, each linked by its own dot", () =
     await waitFor(() => expect(pool.outputCallback.mock.calls.length).toBe(before + 1));
     expect(dfFlags(pool.outputCallback.mock.calls[before][1])).toEqual(flags);
   });
+
+  // The same pick over two edges reaches the pool once, as the first edge's.
+  test.each<[string, any[], any[], string | undefined]>([
+    ["the node's own dot, beside its map's", [linkEdge("views"), viewEdge("city")], [viewEdge("city")], undefined],
+    ["its map's dot, beside the node's own", [viewEdge("city"), linkEdge("views")], [linkEdge("views")], "city"],
+    ["the node's own dot, moved to its map's", [linkEdge("views")], [viewEdge("city")], undefined],
+  ])("a pick on the map stays when its edge is removed and another carries it: %s", async (_, over, left, fromView) => {
+    mockEdges = [...over, linkEdge("bar")];
+    const pool = mountPool(frame(), { dataPool: { betweenCharts: ResolutionType.MERGE_OR } });
+    await pool.ready();
+    await pool.deliver([from("city", [0], { fromView })]);
+
+    mockEdges = [...left, linkEdge("bar")];
+    await pool.update({});
+
+    const [, echoed] = await pool.select("bar", { highlight: point([2]) });
+    expect(dfFlags(echoed)).toEqual(["1", "0", "1"]);
+  });
 });
 
 /**
@@ -548,12 +602,18 @@ describe("a selection a chart told by itself", () => {
   });
 
   test.each([
-    ["before", ["bar", "scatter"]],
-    ["after", ["scatter", "bar"]],
-  ])("of two charts drawn in one moment, the pick put back is flagged, told %s the empty one", async (_, order) => {
+    ["nothing", "before", ["bar", "scatter"]],
+    ["nothing", "after", ["scatter", "bar"]],
+    ["a newer pick of the empty one", "before", ["bar", "scatter"]],
+    ["a newer pick of the empty one", "after", ["scatter", "bar"]],
+  ])("holding %s, of two charts drawn in one moment, the pick put back is flagged, told %s the empty one", async (holding, _, order) => {
     mockEdges = [linkEdge("bar"), linkEdge("scatter")];
     const pool = mountPool(frame());
     await pool.ready();
+    if (holding !== "nothing") {
+      await pool.select("bar", { highlight: point([0]) });
+      await pool.select("scatter", { brush: point([1, 2]) });
+    }
     const told: Record<string, Record<string, unknown>> = {
       bar: { highlight: drawnAgain(point([0])) },
       scatter: { brush: { type: VisInteractionType.UNDETERMINED, data: [] } },

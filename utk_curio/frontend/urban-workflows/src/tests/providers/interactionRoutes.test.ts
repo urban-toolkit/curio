@@ -20,6 +20,7 @@ const routes = () =>
     sameDelivery: (a: unknown, b: unknown) => boolean;
     staysNewest: (held: unknown, given: unknown) => boolean;
     received: (held: any[], given: any[]) => any[];
+    byNewestHeld: (held: readonly any[]) => (a: any, b: any) => number;
   };
 
 /** An interaction edge as a saved dataflow holds it, a node's own handle at an end with no view. */
@@ -180,5 +181,14 @@ describe("what a view tells by itself, and the selection a node holds", () => {
     const both = [drawn(cleared), { ...clicked, nodeId: "map" }];
     expect(received(held, both)).toBe(both);
     expect(received([], [drawn(cleared)])).toEqual([drawn(cleared)]);
+  });
+
+  test("of deliveries in one moment, what the views of the selections held told by themselves goes first, the newest's before", () => {
+    const by = (nodeId: string) => ({ ...clicked, nodeId });
+    const order = routes().byNewestHeld([by("older"), by("newest")]);
+    const given = [by("clicked"), drawn(clicked, "unheld"), drawn(clicked, "older"), drawn(cleared, "newest")];
+    expect(given.sort(order).map(({ nodeId }) => nodeId)).toEqual(["newest", "older", "clicked", "unheld"]);
+    // A person's keeps its place, the newest's own too.
+    expect([drawn(clicked, "older"), by("newest")].sort(order).map(({ nodeId }) => nodeId)).toEqual(["older", "newest"]);
   });
 });

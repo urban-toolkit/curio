@@ -4,13 +4,16 @@ import { NodeBehaviorHook } from '../../registry/types';
 import useTableData from '../../hook/useTableData';
 import { ICodeData, ICodeDataContent } from '../../types';
 import { IPropagation, useFlowContext } from '../../providers/FlowProvider';
-import { interactionRoutes, staysNewest } from '../../providers/flow/interactionRoutes';
+import type { IInteraction } from '../../providers/flow/flowTypes';
+import {
+  byNewestHeld, deliveriesOver, interactionRoutes, sameDelivery, staysNewest, type InteractionRoute,
+} from '../../providers/flow/interactionRoutes';
 import DataPoolContent from './components/DataPoolContent';
 import { hasIncomingEdge, incomingSourceIds, NODE_EMPTY_COPY, resolveNodeEmptyReason } from '../../utils/nodeEmptyState';
 import { useGrammarInputState } from '../../hook/useGrammarInputState';
 import { reportNodeRuntime } from '../../services/nodeRuntimeReport';
 import { ResolutionType } from '../../constants';
-import { isSelectionEcho } from '../../utils/selectionEcho';
+import { echoedCircles } from '../../utils/selectionEcho';
 import { columnRows, featureRows, isActiveSelect, matchSelections } from '../../utils/selectionMatch';
 import { dataPoolMode, DataPoolModes } from '../../utils/dataPoolSpec';
 import { registerNodeSettingWriter } from '../../utils/nodeSettingsWriters';
@@ -23,10 +26,16 @@ import { isDrawnAgainReport } from '../../utils/references/selectionTags';
 /** What a pool knows a chart by: its node, and the view, when the edge leaves the dot of one view of an Autark node. */
 const chartOf = (nodeId: unknown, view?: string | null): string => JSON.stringify([nodeId, view ?? null]);
 
-/** The charts joined to a pool by an interaction edge (`chartOf`), each with its node. */
-function interactionPeers(edges: readonly any[], poolId: string): Map<string, string> {
+/** The charts joined to a pool by an interaction edge (`chartOf`), each with its route into the pool. */
+function interactionPeers(edges: readonly any[], poolId: string): Map<string, InteractionRoute> {
   const into = [...interactionRoutes(edges).values()].filter(({ to }) => to === poolId);
-  return new Map(into.map(({ from, fromView }) => [chartOf(from, fromView), from]));
+  return new Map(into.map((route) => [chartOf(route.from, route.fromView), route]));
+}
+
+/** What the *peers* left of the node that told *selection* still give a pool of it, once its own chart's edge went. */
+function stillGiven(selection: any, peers: Map<string, InteractionRoute>): IInteraction | undefined {
+  const routes = [...peers.values()].filter(({ from }) => from === selection.nodeId);
+  return deliveriesOver(selection.nodeId, selection.details, routes).find((given) => sameDelivery(given, selection));
 }
 
 /**
@@ -139,18 +148,27 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
   // A chart whose interaction edge to the pool is removed, or that is
   // deleted, takes its selection with it: no merge goes on combining a chart
   // that is no longer linked, and the pool resolves what it still holds at
-  // once, so the nodes it feeds stop showing that chart's picks.
+  // once, so the nodes it feeds stop showing that chart's picks. A selection
+  // another edge of the same node still carries stays, as that chart's.
   const peers = useMemo(() => interactionPeers(poolEdges, data.nodeId), [poolEdges, data.nodeId]);
-  const peersRef = useRef(new Map<string, string>());
+  const peersRef = useRef(new Map<string, InteractionRoute>());
   const [peerLeft, setPeerLeft] = useState(0);
   useEffect(() => {
-    const linked = new Set(peersRef.current.values());
-    let left = false;
-    for (const [chart, { nodeId }] of selectionsRef.current) {
-      if (linked.has(nodeId) && !peers.has(chart)) left = selectionsRef.current.delete(chart) || left;
-    }
+    const linked = new Set([...peersRef.current.values()].map(({ from }) => from));
     peersRef.current = peers;
-    if (left) setPeerLeft((count) => count + 1);
+    const held = selectionsRef.current;
+    const kept = new Map<string, any>();
+    for (const [chart, selection] of held) {
+      if (peers.has(chart) || !linked.has(selection.nodeId)) {
+        kept.set(chart, selection);
+        continue;
+      }
+      const given = stillGiven(selection, peers);
+      const other = given && chartOf(given.nodeId, given.fromView);
+      if (other && !held.has(other)) kept.set(other, { ...selection, fromView: given.fromView });
+    }
+    selectionsRef.current = kept;
+    if (kept.size < held.size) setPeerLeft((count) => count + 1);
   }, [peers]);
 
   useEffect(() => {
@@ -177,7 +195,7 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
     const last = lastRunRef.current;
     // Another pool's selection, propagated here: the same input, the toggle flipped.
     const propagated = last != null && last.input === data.input && last.propagation !== data.newPropagation;
-    const selectionEcho = isSelectionEcho(data.input) || propagated;
+    const selectionEcho = echoedCircles(data.input, last?.input).length > 0 || propagated;
     lastRunRef.current = { input: data.input, propagation: data.newPropagation };
     // A new input shows its preview again.
     if (!propagated) setSelectionShown(false);
@@ -243,7 +261,8 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
         deliveredRef.current = data.interactions;
         const delivered = (data.interactions as any[])
           .filter(Boolean)
-          .sort((a, b) => (a.priority === 1 ? 1 : 0) - (b.priority === 1 ? 1 : 0));
+          .sort((a, b) => (a.priority === 1 ? 1 : 0) - (b.priority === 1 ? 1 : 0))
+          .sort(byNewestHeld(Array.from(held.values())));
         for (const interaction of delivered) {
           takeIn(held, interaction);
           told.add(interaction);

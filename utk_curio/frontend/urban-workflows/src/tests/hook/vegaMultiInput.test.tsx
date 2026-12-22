@@ -190,6 +190,31 @@ test("a selection coming back on one input changes that input's flags in the vie
   expect(held.map(change.ops[0].value)).toEqual(["0", "1"]);
 });
 
+test.each([
+  // The chart linked to two pools, each feeding one of its inputs.
+  ["both inputs, from two Data Pools", (first: any, second: any) => both(markSelectionEcho(first), markSelectionEcho(second))],
+  // A map's pick, say, on the second layer of a pool that holds two.
+  ["the one input of a Data Pool that holds two tables", (first: any, second: any) => markSelectionEcho(both(first, second))],
+])("a selection coming back on %s changes each table's flags, not the view", async (_, echo) => {
+  const population = (flags: string[]) => frame({ label: ["a", "b"], value: [1, 2], interacted: flags });
+  const income = (flags: string[]) => frame({ label: ["a", "b"], income: [10, 20], interacted: flags });
+  const { hook, view } = await drawn(both(population(["0", "0"]), income(["0", "0"])), LAYERED);
+  const views = vegaMock().__views;
+  const count = views.length;
+
+  await act(async () => {
+    hook.rerender({ input: echo(population(["0", "1"]), income(["1", "0"])) });
+  });
+
+  await waitFor(() => expect(view.changes).toHaveLength(2));
+  expect(views.length).toBe(count);
+  const held = [0, 1].map((i) => ({ __row_index__: i, interacted: "0" }));
+  expect(view.changes.map((change: any) => [change.name, held.map(change.ops[0].value)])).toEqual([
+    ["input_0", ["0", "1"]],
+    ["input_1", ["1", "0"]],
+  ]);
+});
+
 test("a pick on a mark of the second input is not sent on as a row of the first", async () => {
   // Row 1 of each input is drawn; vega gave them different tuple ids.
   vegaMock().View.scene = {

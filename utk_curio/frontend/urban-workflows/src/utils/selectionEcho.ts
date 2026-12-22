@@ -42,21 +42,25 @@ const isBundle = (value: unknown): value is { data: unknown[] } =>
   !!value && typeof value === "object" && (value as any).dataType === "outputs" && Array.isArray((value as any).data);
 
 /**
- * Which input circle of a node *input* brings a selection back on, or null.
- * One input is circle 0. Several inputs arrive as one bundle, rebuilt on
- * every delivery, so the echo is the one circle whose value changed since
- * *previous*, and only when that value is an echo (#662).
+ * Which of a node's inputs *input* brings a selection back on, by circle, none
+ * when it brings anything new. One input is circle 0, or a circle for each of
+ * its tables when a Data Pool hands on several. Several inputs arrive as one
+ * bundle, rebuilt on every delivery, so the echoes are the circles whose value
+ * changed since *previous*, and only when each such value is an echo (#662):
+ * a selection that reaches two Data Pools comes back on two at once.
  */
-export function echoedCircle(input: unknown, previous: unknown): number | null {
-  if (isSelectionEcho(input)) return 0;
-  if (!isBundle(input) || !isBundle(previous) || input.data.length !== previous.data.length) return null;
+export function echoedCircles(input: unknown, previous: unknown): number[] {
+  if (isSelectionEcho(input)) return isBundle(input) ? input.data.map((_table, circle) => circle) : [0];
+  if (!isBundle(input) || !isBundle(previous) || input.data.length !== previous.data.length) return [];
   const changed = input.data.flatMap((value, circle) => (value === previous.data[circle] ? [] : [circle]));
-  return changed.length === 1 && isSelectionEcho(input.data[changed[0]]) ? changed[0] : null;
+  return changed.every((circle) => isSelectionEcho(input.data[circle])) ? changed : [];
 }
 
-/** The node whose own selection *input* brings back, if it is one node's. */
-export function selectionEchoSource(input: unknown): string | undefined {
-  if (!isSelectionEcho(input)) return undefined;
-  const source = (input as any)[SELECTION_SOURCE];
-  return typeof source === "string" ? source : undefined;
+/** The node whose own selection *input* brings back, given what came before, if it is one node's. */
+export function selectionEchoSource(input: unknown, previous?: unknown): string | undefined {
+  const echoes = isSelectionEcho(input)
+    ? [input]
+    : echoedCircles(input, previous).map((circle) => (input as { data: unknown[] }).data[circle]);
+  const [source, ...others] = new Set(echoes.map((echo) => (echo as any)[SELECTION_SOURCE]));
+  return typeof source === "string" && others.length === 0 ? source : undefined;
 }

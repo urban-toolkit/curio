@@ -1509,7 +1509,7 @@ A Simple View linked to a chart or a map highlights the rows the selection picks
 
 Removing an interaction edge, or a node at either end, removes the highlight it gave.
 
-A view linked to several others shows the selection made last in any of them, also after another of them runs again. A brush stays on the data it covers when its chart is resized or takes new rows; on an axis of categories, it goes when the new rows hold none of its categories.
+A view linked to several others shows the selection made last in any of them, also after another of them runs again. A Vega-Lite brush stays on the data it covers when its chart is resized or a linked selection filters its rows, and goes when its axis shows none of its categories any more.
 
 A point selection over fields (`"select": {"type": "point", "fields": ["unit_id"]}`) sends the values of the points picked, such as `{"unit_id": 103}`, and the receiving chart marks every row that holds them, in whatever order it holds its rows. A point selection without fields matches rows by position, so both charts must read the same rows in the same order. An interval selection matches by column name, so the receiving chart needs the columns the interval names.
 

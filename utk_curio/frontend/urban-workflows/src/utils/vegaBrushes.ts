@@ -15,7 +15,7 @@
  * shows other categories, and none of the brush's, takes the brush off.
  */
 
-type Signal = { name: string; on?: { events?: any; update?: unknown }[] };
+type Signal = { name: string; init?: unknown; on?: { events?: any; update?: unknown }[] };
 
 /** The data of a brush on one axis, as vega-lite reads it off its pixels: the pixels' signal, then the axis' scale. */
 const DATA_UPDATE = /^(\w+)\[0\] === \1\[1\] \? null : invert\(("(?:[^"\\]|\\.)*"), \1\)$/;
@@ -24,18 +24,36 @@ const TAKEN_OFF = "[0, 0]";
 /** How far a brush reaches past a category with no width of its own when the axis shows no other, in pixels. */
 const LONE_POINT_REACH = 10;
 
-/** The pixels an axis gave a brush as it moved. A gesture always makes new ones. */
-const movedByAxis = new WeakSet<object>();
+/** The pixels an axis gave a brush, to start with or as it moved. A gesture always makes new ones. */
+const givenByAxis = new WeakSet<object>();
 
-/** *at*, where a brush is on its axis now, or its *pixels* when they are there already: vega goes on only with a new value. */
-function brushAt(pixels: any, at: [number, number]): unknown {
-  const there = Object.is(pixels?.[0], at[0]) && Object.is(pixels?.[1], at[1]) ? pixels : at;
-  movedByAxis.add(there);
-  return there;
+function byAxis<Pixels extends object>(pixels: Pixels): Pixels {
+  givenByAxis.add(pixels);
+  return pixels;
 }
 
 /** Whether a gesture set *pixels*, rather than the brush's axis. */
-const brushedByHand = (pixels: any): boolean => !movedByAxis.has(pixels);
+const brushedByHand = (pixels: any): boolean => !givenByAxis.has(pixels);
+
+/**
+ * The pixels of a brush its axis moves *at*, or its *pixels* when they are
+ * there already: vega goes on only with a new value. They run the way they
+ * did: a drag that goes on moves the second, and starts from the first.
+ */
+function movedTo(pixels: any, at: [number, number]): unknown {
+  const [from, to] = pixels?.[0] > pixels?.[1] ? [at[1], at[0]] : at;
+  return Object.is(pixels?.[0], from) && Object.is(pixels?.[1], to) ? pixels : byAxis([from, to]);
+}
+
+/**
+ * Where a brush over the numbers or dates *held* is: where it is, while its
+ * *pixels* cover (*under*) just those, as a linked selection that only flags
+ * the rows leaves them; else over them, *at*.
+ */
+function brushAt(pixels: any, held: unknown[], under: unknown[] | undefined, at: [number, number]): unknown {
+  const covers = under !== undefined && [0, 1].every((end) => Number(under[end]) === Number(held[end]));
+  return covers ? pixels : movedTo(pixels, at);
+}
 
 const keyOf = (category: unknown) => (category instanceof Date ? category.getTime() : category);
 
@@ -69,14 +87,14 @@ function brushOnBands(
 ): unknown {
   const places = placesHeld(held, shown);
   if (places.length === 0 || (under?.length === places.length && placesHeld(held, under).length === places.length)) {
-    return brushAt(pixels, pixels);
+    return pixels;
   }
   const [from, to] = [places[0], places[places.length - 1]];
-  if (to - from + 1 !== places.length) return brushAt(pixels, [0, 0]);
+  if (to - from + 1 !== places.length) return movedTo(pixels, [0, 0]);
   const step = second === undefined ? 0 : second - first;
   const reach = width > 0 ? 0 : Math.abs(step) / 3 || LONE_POINT_REACH;
   const starts = [first + from * step, first + to * step];
-  return brushAt(pixels, [Math.min(...starts) - reach, Math.max(...starts) + width + reach]);
+  return movedTo(pixels, [Math.min(...starts) - reach, Math.max(...starts) + width + reach]);
 }
 
 /** The signals of each group of a compiled chart that has any: the chart's own, and those of its views and facets. */
@@ -88,14 +106,19 @@ function signalScopes(group: any): Signal[][] {
 
 const updateOn = (signal: Signal, source: string) => signal.on?.find((on) => on.events?.signal === source);
 
+/** The signal that moves a chart's brushes over their data with no axis moving (`putBack`). */
+const PUT_BACK = "curio_brushes_put_back";
+
 /** What a chart knows of the brushes that stay on their data in it. */
 export interface HeldBrushes {
   /** Whether the brush of the select *name* was just taken off by its axis. Said once. */
   tookOff: (name: string) => boolean;
-  /** The signals a view built anew draws the brushes from: their data, and what puts their pixels over it. */
-  drawnFrom: ReadonlySet<string>;
+  /** The signals that hold the brushes' data. */
+  data: ReadonlySet<string>;
   /** The signals that hold the brushes' pixels. */
   pixels: ReadonlySet<string>;
+  /** Puts each brush over the data *view*, built anew, was given for it, or takes it off, as its axis would. */
+  putBack: (view: any) => Promise<unknown>;
 }
 
 let charts = 0;
@@ -105,9 +128,9 @@ let charts = 0;
  * their axes move, in place. A brush in another form than vega-lite gives one
  * on its axes (one over a map, or one that zooms its axes) is left as it is.
  */
-export function holdBrushes(vega: any, spec: unknown): HeldBrushes {
+export function holdBrushes(vega: any, spec: any): HeldBrushes {
   const chart = ++charts;
-  const drawnFrom = new Set<string>();
+  const data = new Set<string>();
   const pixels = new Set<string>();
   for (const signals of signalScopes(spec)) {
     for (const trigger of signals.filter((signal) => signal.name?.endsWith("_scale_trigger") && signal.on?.length === 1)) {
@@ -115,35 +138,43 @@ export function holdBrushes(vega: any, spec: unknown): HeldBrushes {
       const axes = signals.flatMap((signal) => {
         const move = updateOn(signal, trigger.name);
         if (!move) return [];
-        for (const data of signals) {
-          const read = updateOn(data, signal.name);
+        for (const other of signals) {
+          const read = updateOn(other, signal.name);
           const [, , scale] = DATA_UPDATE.exec(String(read?.update)) ?? [];
-          if (read && scale) return [{ at: signal.name, move, held: data.name, read, scale }];
+          if (read && scale) return [{ at: signal.name, start: signal, move, held: other.name, read, scale }];
         }
         return [null];
       });
       if (axes.length === 0 || axes.includes(null)) continue;
       const brush = JSON.stringify(`${chart} ${trigger.name.slice(0, -"_scale_trigger".length)}`);
       const gone = axes.flatMap((axis) => (axis!.move.update === TAKEN_OFF ? [`curioBrushGone(${axis!.held}, domain(${axis!.scale}), ${brush})`] : []));
-      trigger.on![0].update = "{}";
-      drawnFrom.add(trigger.name);
-      for (const { at, move, held, read, scale } of axes as NonNullable<(typeof axes)[number]>[]) {
+      trigger.on = [{ events: [trigger.on![0].events, { signal: PUT_BACK }].flat(), update: "{}" }];
+      for (const { at, start, move, held, read, scale } of axes as NonNullable<(typeof axes)[number]>[]) {
+        const covered = `${at}, ${held}, ${move.update === TAKEN_OFF ? `domain(${scale}), ` : ""}invert(${scale}, ${at})`;
         const there = move.update === TAKEN_OFF
-          ? `curioBrushOnBands(${at}, ${held}, domain(${scale}), invert(${scale}, ${at}), scale(${scale}, domain(${scale})[0]), scale(${scale}, domain(${scale})[1]), bandwidth(${scale}))`
-          : `curioBrushAt(${at}, ${move.update})`;
+          ? `curioBrushOnBands(${covered}, scale(${scale}, domain(${scale})[0]), scale(${scale}, domain(${scale})[1]), bandwidth(${scale}))`
+          : `curioBrushAt(${covered}, ${move.update})`;
+        if (start.init) start.init = `curioBrushByAxis(${start.init})`;
         move.update = `!isArray(${held}) ? ${at} : ${[...gone, "false"].join(" || ")} ? ${TAKEN_OFF} : ${there}`;
         read.events = { signal: `${at}_by_hand` };
         signals.push({ name: `${at}_by_hand`, on: [{ events: { signal: at }, update: `curioBrushedByHand(${at}) ? ${at} : ${at}_by_hand` }] });
-        drawnFrom.add(held);
+        data.add(held);
         pixels.add(at);
       }
     }
   }
   if (pixels.size > 0) {
+    spec.signals = [...(spec.signals ?? []), { name: PUT_BACK, value: false }];
+    vega.expressionFunction("curioBrushByAxis", byAxis);
     vega.expressionFunction("curioBrushAt", brushAt);
     vega.expressionFunction("curioBrushGone", brushGone);
     vega.expressionFunction("curioBrushOnBands", brushOnBands);
     vega.expressionFunction("curioBrushedByHand", brushedByHand);
   }
-  return { tookOff: (name) => takenOff.delete(`${chart} ${name}`), drawnFrom, pixels };
+  return {
+    tookOff: (name) => takenOff.delete(`${chart} ${name}`),
+    data,
+    pixels,
+    putBack: async (view) => (pixels.size > 0 ? view.signal(PUT_BACK, true).runAsync() : undefined),
+  };
 }

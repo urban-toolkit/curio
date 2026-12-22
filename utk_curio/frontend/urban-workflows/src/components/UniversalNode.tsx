@@ -16,7 +16,7 @@ import { isVegaLiteNodeType } from '../registry/vegaLiteNodes';
 import { UnresolvedNode, unresolvedNodeMessage } from './UnresolvedNode';
 import { NodeHandles } from './nodes/NodeHandles';
 import { behaviorDataView } from "../utils/behaviorDataView";
-import { isSelectionEcho } from "../utils/selectionEcho";
+import { echoedCircles } from "../utils/selectionEcho";
 import { detectWebGpuSupport } from "../utils/webgpuSupport";
 import { readCanvasTemplateConfig, resolveEditorTabFlags } from '../utils/canvasTemplateConfig';
 import { useNodeState } from '../hook/useNodeState';
@@ -426,8 +426,9 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     if (!hasInput) return;
     // A selection coming back through a Data Pool: the same rows with new
     // `interacted` flags, which useVega's hot reload sets on the rows the view
-    // already holds. Rebuilding the chart would throw its own selection away.
-    if (isSelectionEcho(data.input)) return;
+    // already holds, whichever of the node's inputs it comes back on. Rebuilding
+    // the chart would throw its own selection away.
+    if (echoedCircles(data.input, lastRenderedInputRef.current).length > 0) return;
     if (starterFillInputRef.current === data.input) return;
     if (lastRenderedInputRef.current === data.input) return;
     draw();

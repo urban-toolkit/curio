@@ -263,11 +263,10 @@ export function holdsSelection(details: unknown): boolean {
 
 /**
  * Whether *details*, reported after *previous*, change what the view's tags
- * hold: a new selection, or one that clears a selection *previous* held. A
- * chart reports its empty selects at priority 1 as it first draws (its signal
- * listeners hear the first pulse), and that clears nothing by itself: a view
- * drawn again puts back the selection its tags hold, or empties them (#884,
- * `hook/useVega` and `useSelectionTags`'s `clearViewTags`).
+ * hold: a new selection, or one that clears a selection *previous* held. An
+ * empty one after an empty one clears nothing by itself: a view drawn again puts
+ * back the selection its tags hold, or empties them (#884, `hook/useVega` and
+ * `useSelectionTags`'s `clearViewTags`).
  */
 export function changesSelection(previous: unknown, details: unknown): boolean {
   return isNewSelection(details) && (holdsSelection(details) || holdsSelection(previous));

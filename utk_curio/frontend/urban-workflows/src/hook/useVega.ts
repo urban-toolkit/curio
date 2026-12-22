@@ -13,7 +13,7 @@ import { INPUTS_DATASET } from "../utils/vegaDatasets";
 import { inputTableName } from "../contracts/autkGrammar";
 import { usableCounts } from "../utils/vegaUsableRows";
 import { isActiveSelect, matchSelections, objectRows, selectIndices, type PointValue } from "../utils/selectionMatch";
-import { columnsOfRows, provideViewRows } from "../utils/references/viewSelections";
+import { columnsOfRows, outdateReport, provideViewRows } from "../utils/references/viewSelections";
 import { providePicture, vegaPicture } from "../utils/viewPictures";
 import { DRAWN_AGAIN, rowsHeldBy, selectionSize, tagsOnView } from "../utils/references/selectionTags";
 import {
@@ -29,17 +29,19 @@ import {
 } from "../utils/references/agentSelections";
 import {
   carriedSelections,
+  heldOf,
   isPointSelection,
   pointStoreOf,
   pointStoreTuples,
   pointValues,
+  startingSelects,
   viewSelects,
   withMovedIds,
   type PointStore,
   type SelectType,
 } from "../utils/vegaSelects";
 import { holdBrushes } from "../utils/vegaBrushes";
-import { echoedCircle } from "../utils/selectionEcho";
+import { echoedCircles } from "../utils/selectionEcho";
 import type { ScenarioLabel } from "../utils/scenarios/scenarioColors";
 import type { NodeEmptyReason } from "../utils/nodeEmptyState";
 import { resolveGrammarEmptyReason } from "../utils/nodeEmptyState";
@@ -349,21 +351,27 @@ export const useVega = ({
     // `interacted` flags. Fresh rows would get fresh `_vgsid_` ids, and a
     // selection made in this chart (a hovered bar) would then match none of
     // them (#535), so only the flags change. The rows stay the view's own.
-    // With several inputs only the input it came back on changes its flags.
-    const echoed = echoedCircle(data.input, previousInput);
-    const dataset = echoed === null ? null : inputTableName(echoed);
-    const echoRows = prepared.datasets.find((d) => d.name === dataset)?.values;
-    const heldRows = heldDatasetsRef.current.find((d) => d.name === dataset)?.values;
-    if (prevView && dataset && Array.isArray(echoRows) && Array.isArray(heldRows) && echoRows.length === heldRows.length) {
+    // With several inputs only those it came back on change their flags.
+    const rowsOf = (datasets: VegaDataset[], circle: number): any[] | undefined => {
+      const values = datasets.find((d) => d.name === inputTableName(circle))?.values;
+      return Array.isArray(values) ? values : undefined;
+    };
+    const echoRows = new Map(
+      echoedCircles(data.input, previousInput).map((circle) => [circle, rowsOf(prepared.datasets, circle)]),
+    );
+    const viewHoldsThem = Array.from(echoRows).every(
+      ([circle, rows]) => rows !== undefined && rows.length === rowsOf(heldDatasetsRef.current, circle)?.length,
+    );
+    if (prevView && echoRows.size > 0 && viewHoldsThem) {
       setEmptyState(prepared);
-      if (echoed === 0) keepInputFlags(echoRows);
-      const flagOf = (t: any) => echoRows[t.__row_index__]?.interacted ?? t.interacted;
-      // A spec reading `inputs` draws that input's rows there too.
+      if (echoRows.has(0)) keepInputFlags(echoRows.get(0));
+      const flagOf = (t: any, circle: number) => echoRows.get(circle)?.[t.__row_index__]?.interacted ?? t.interacted;
+      const flagRows = (circle: number) => setInteracted(prevView, (t: any) => flagOf(t, circle), inputTableName(circle));
+      const [first, ...others] = Array.from(echoRows.keys());
+      // A spec reading `inputs` draws those inputs' rows there too.
       const stacked = heldDatasetsRef.current.some((d) => d.name === INPUTS_DATASET);
-      setInteracted(prevView, flagOf, dataset)
-        .then(() => stacked
-          ? setInteracted(prevView, (t: any) => (t.__input__ === echoed ? flagOf(t) : t.interacted), INPUTS_DATASET)
-          : undefined)
+      others.reduce((flagged, circle) => flagged.then(() => flagRows(circle)), flagRows(first))
+        .then(() => stacked ? setInteracted(prevView, (t: any) => flagOf(t, t.__input__), INPUTS_DATASET) : undefined)
         .then(() => applyDirectSelection(prevView));
       return;
     }
@@ -930,8 +938,10 @@ export const useVega = ({
     // And the nearest mark's, near a line Vega answers only at its points.
     reachVegaTooltips(view);
     // Emptied once there is a view that shows none of it: a spec vega cannot
-    // parse leaves them as they were.
-    if (fromTags === "clear") clearTags();
+    // parse leaves them as they were. A selection the spec starts with writes
+    // them instead, once it is on the chart (`tellStart`).
+    const starting = startingSelects(specObj);
+    if (fromTags === "clear" && starting.size === 0) clearTags();
 
     // React Flow's zoom scales the canvas with a CSS transform; vega maps a
     // pointer through that scale itself, so its events stay as the browser
@@ -947,37 +957,33 @@ export const useVega = ({
     }
 
     // The selections go back once the new view has numbered its rows, on its
-    // first run, which also builds the scopes of its views. Until they are
-    // back, what the view says of its selects is the empty selection it starts
-    // on, then the one put back: neither is passed on. A carried selection is
-    // the one the flow already holds; one put back from the tags is told to
-    // the flow once it is back (below).
-    let restoring = carried !== null || restore !== null || agentTarget !== null;
+    // first run, which also builds the scopes of its views. Until that run has
+    // ended, late in a chart that loads a file, and they are back, what the
+    // view says of its selects is no person's: the selection it starts on,
+    // then the one put back. Neither is passed on. A carried selection is the
+    // one the flow already holds; one put back from the tags, and one the spec
+    // starts with, are told to the flow once they are on the chart (below).
+    let settling = true;
     let restored = false;
-    // A brush the spec starts with is on the chart from its first run, which
-    // no listener hears: told then, as the draw's.
-    const tellStartBrushes = () => {
-      if (!mountedRef.current || currentViewRef.current !== view) return;
-      for (const [select, declared] of heard) {
-        const value = declared === "interval" ? view.signal(select) : null;
-        if (value && Object.keys(value).length > 0) report(select, declared, value, undefined, true);
-      }
+    // What the spec starts with, told as the draw's.
+    const tellStart = () => {
+      if (starting.size === 0 || !mountedRef.current || currentViewRef.current !== view) return;
+      const shown = heard
+        .map(([select, declared]) => ({ select, declared, held: starting.has(select) ? heldOf(view.signal(select)) : {} }))
+        .filter(({ held }) => Object.keys(held).length > 0);
+      if (shown.length === 0 && fromTags === "clear") clearTags();
+      for (const { select, declared, held } of shown) report(select, declared, held, undefined, true);
     };
-    const firstRun: Promise<unknown> = carried
+    const firstRun: Promise<unknown> = (carried
       ? view
           .runAsync()
           .then(() => view.setState(withMovedIds(carried, idsBefore, buildVgsidMap(view))).runAsync())
-          .finally(() => {
-            restoring = false;
-          })
+          .then(() => brushes.putBack(view))
       : agentTaken && agentTarget
         ? view
             .runAsync()
-            .then(tellStartBrushes)
+            .then(tellStart)
             .then(() => putAgentSelection(view, agentTaken, agentChangeWasShown(data.nodeId, NODE_VIEW, agentTaken.changeId)))
-            .finally(() => {
-              restoring = false;
-            })
       : restore
         ? view
             .runAsync()
@@ -985,10 +991,10 @@ export const useVega = ({
             .then((done: boolean) => {
               restored = done;
             })
-            .finally(() => {
-              restoring = false;
-            })
-        : view.runAsync().then(tellStartBrushes);
+        : view.runAsync().then(tellStart)
+    ).finally(() => {
+      settling = false;
+    });
 
     // dev/136: the same chain, with its result kept — the marks can only be
     // counted once the first render has finished, and the caller needs that
@@ -1039,7 +1045,8 @@ export const useVega = ({
         setInteractions(all);
       };
       // detecting the type of interaction (point/hover or interval (brush))
-      let signalAttributes = Object.keys(value);
+      const held = heldOf(value);
+      let signalAttributes = Object.keys(held);
 
       // what a point/hover selection names: the rows' positions, or (a
       // select over fields) the values it picked
@@ -1079,17 +1086,17 @@ export const useVega = ({
         };
 
         tell(newObj);
-      } else if (isPointSelection(declared, value)) {
+      } else if (isPointSelection(declared, held)) {
         // point/hover: the rows vega's tuple ids name, or the values a
         // select over fields picked, which every reader matches its own
         // rows against (#847)
         if (signalAttributes.includes("_vgsid_")) {
-          for (const elem of value._vgsid_) {
+          for (const elem of held._vgsid_) {
             const idx = vgsidToIndexRef.current.get(elem);
             if (idx !== undefined) interactedElementsPoint.push(idx);
           }
         } else {
-          interactedElementsPoint = pointValues(value);
+          interactedElementsPoint = pointValues(held);
         }
 
         let interactionsKeys = Object.keys(interactionsRef.current);
@@ -1127,7 +1134,7 @@ export const useVega = ({
 
         newObj[select] = {
           type: VisInteractionType.INTERVAL,
-          data: { ...value },
+          data: held,
           priority: 1,
           source: NodeType.VIS_VEGA,
         };
@@ -1144,9 +1151,10 @@ export const useVega = ({
     for (const [select, declared] of selects) {
       try {
         view.addSignalListener(select, (_name: any, value: any) => {
-          // A brush its axis took off, showing none of its categories.
+          // A brush its axis took off, showing none of its categories: told
+          // also as it is put back, since the flow still holds it.
           const tookOff = brushes.tookOff(select);
-          if (restoring || agentApplyingRef.current) return;
+          if ((settling && !(carried && tookOff)) || agentApplyingRef.current) return;
           // A person's own selection in the select the agent's is in takes
           // its place in this tab alone, until the badge's Show.
           if (agentShownRef.current !== null && agentBeforeRef.current?.select === select) personReplacesAgent(view);
@@ -1163,6 +1171,7 @@ export const useVega = ({
     // declares held is gone. Put back in the view, a selection stays as the
     // flow holds it.
     if (!carried && (heard.length > 0 || Object.keys(interactionsRef.current).length > 0)) {
+      outdateReport(interactionsRef.current);
       setInteractions(Object.fromEntries(heard.map(([select]) => [select, {
         type: VisInteractionType.UNDETERMINED,
         data: [],
@@ -1180,14 +1189,14 @@ export const useVega = ({
       void firstRun
         .then(() => {
           if (!mountedRef.current) return;
-          if (restored) {
-            if (heard.some(([select]) => select === restore.select)) {
-              report(restore.select, "point", view.signal(restore.select), undefined, true);
-            }
-            return;
+          if (!restored) {
+            for (const [select, declared] of heard) report(select, declared, {}, undefined, true);
+            clearTags();
           }
-          for (const [select, declared] of heard) report(select, declared, {}, undefined, true);
-          clearTags();
+          tellStart();
+          if (restored && heard.some(([select]) => select === restore.select)) {
+            report(restore.select, "point", view.signal(restore.select), undefined, true);
+          }
         })
         .catch(() => undefined);
     }

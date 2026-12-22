@@ -44,6 +44,21 @@ export function viewSelects(spec: unknown, signals: readonly string[]): Map<stri
   return selects;
 }
 
+/** The selects of a chart that start with a selection, by name: each param with a `select` whose spec gives it a `value`. */
+export function startingSelects(spec: unknown): Set<string> {
+  const params = viewsOf(spec).flatMap((view) => (Array.isArray(view.params) ? view.params : []));
+  return new Set(params.filter((param) => param?.select != null && param.value != null).map((param) => param.name));
+}
+
+/**
+ * What a select holds, off *value*, its top-level signal's: every part that
+ * has a value. A zoom in a chart of several views names each column it can
+ * zoom there, one nobody has moved with no value.
+ */
+export function heldOf(value: Record<string, any> | null | undefined): Record<string, any> {
+  return Object.fromEntries(Object.entries(value ?? {}).filter(([, held]) => held != null));
+}
+
 /**
  * Whether a select's selection, *value*, names points rather than an
  * interval (#847): as the spec declares it, else by what vega reports. A
@@ -96,9 +111,9 @@ export interface ViewState {
  * chart, to hold the selections made in it, from vega's view state (the
  * scopes of its views included): each select's store of what it picked
  * (`<name>_store`), which the new view reads the select's own signal off, a
- * zoom's included, and what it draws a brush from: the brush's data
- * (*brushes*, utils/vegaBrushes), or, for one over a map, its extent on the
- * chart (`<name>_x`, `<name>_y`). Nothing else: the new view's size and vega's
+ * zoom's included, and a brush's data (*brushes*, utils/vegaBrushes, which
+ * puts its pixels over it), or, for one over a map, its extent on the chart
+ * (`<name>_x`, `<name>_y`). Nothing else: the new view's size and vega's
  * id counter are its own, and what a select holds between the events of a
  * gesture would run its pan and zoom with no gesture behind them, which vega
  * fails on. Null when there is no view, or the spec has no select.
@@ -108,7 +123,7 @@ export function carriedSelections(view: any, spec: unknown, brushes: HeldBrushes
   const names = [...viewSelects(spec, Object.keys(view.getState().signals ?? {})).keys()];
   if (names.length === 0) return null;
   return view.getState({
-    signals: (signal: string) => brushes.drawnFrom.has(signal)
+    signals: (signal: string) => brushes.data.has(signal)
       || (!brushes.pixels.has(signal) && names.some((name) => signal === `${name}_x` || signal === `${name}_y`)),
     data: (data: string) => names.some((name) => data === `${name}_store`),
     recurse: true,

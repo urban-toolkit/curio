@@ -7,7 +7,7 @@ import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { holdsSelection, isToldByItself } from "../../utils/references/selectionTags";
 import type { IInteraction, IPropagation } from "./flowTypes";
 import {
-    deliveriesOver, interactionRoutes, received, routesOfEdge, sameDelivery, type InteractionRoute,
+    byNewestHeld, deliveriesOver, interactionRoutes, received, routesOfEdge, sameDelivery, type InteractionRoute,
 } from "./interactionRoutes";
 
 /** The routes among *routes* out of *sender* into *receiver*. */
@@ -142,10 +142,11 @@ export function useInteractions({
                 const byView = interactedIds.map((id) => given
                     .filter((delivery) => delivery.nodeId === id)
                     .sort((a, b) => Number(!!b.byItself) - Number(!!a.byItself)));
-                const held = node.data.interactions;
+                const held: IInteraction[] = Array.isArray(node.data.interactions) ? node.data.interactions : [];
+                const order = byNewestHeld(held);
                 const next = poolsIds.includes(node.id)
                     ? byView.flat()
-                    : byView.reduce(received, Array.isArray(held) ? held : []);
+                    : byView.sort((a, b) => order(a[a.length - 1], b[b.length - 1])).reduce(received, held);
                 return next === held ? node : { ...node, data: { ...node.data, interactions: next } };
             })
         );

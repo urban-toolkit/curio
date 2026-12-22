@@ -14,6 +14,7 @@
  */
 import * as path from "path";
 import { holdBrushes } from "../../utils/vegaBrushes";
+import { carriedSelections } from "../../utils/vegaSelects";
 
 // vega-lite's build asks for vega, whose package entry is an ES module, which
 // Jest does not load: vega's UMD build is the same vega as CommonJS.
@@ -72,12 +73,33 @@ async function drawn(spec: object, { held = true } = {}) {
   };
   return {
     view,
+    /** The chart given the brush of *before*, the same chart drawn before it, as useVega gives it. */
+    take: async (before: { view: any }) => {
+      await view.setState(carriedSelections(before.view, spec, brushes!)).runAsync();
+      await brushes!.putBack(view);
+    },
     /** What the chart said its selection is, since it was last asked. */
     news: () => said.splice(0),
     /** A drag over the pixels *from* to *to* of the x axis, or, from 0 to 0, a double click, which clears the brush. */
     drag: async (from: number, to: number) => {
       view.update(signals().brush_x, [from, to]);
       await view.runAsync();
+    },
+    /** The pointer pressed at the pixel *at* of the x axis, set as vega sets a signal from an event: nothing else sets it in that run. */
+    press: async (at: number) => {
+      await view.update(signals().brush_x, [at, at], { skip: true }).runAsync();
+    },
+    /** The pointer moved to the pixel *to*, the brush drawn on from the edge it was pressed at, as vega-lite does. */
+    move: async (to: number) => {
+      await view.update(signals().brush_x, [signals().brush_x.value[0], to], { skip: true }).runAsync();
+    },
+    /** A selection comes back through a Data Pool: the rows as they are, under other flags. */
+    flag: async (row: number) => {
+      await view.change("rows", vega.changeset().modify(() => true, "interacted", (t: any) => (t.v === row ? "1" : "0"))).runAsync();
+    },
+    /** New rows on their way: they land in the chart's next run. */
+    bring: (fresh: Row[]) => {
+      view.change("rows", vega.changeset().remove(() => true).insert(fresh));
     },
     /** New rows reach the chart. */
     feed: async (fresh: Row[]) => {
@@ -210,6 +232,51 @@ describe("a brush over categories, as new rows change which the axis shows", () 
   });
 });
 
+describe.each([
+  ["on a number axis", NUMBERS],
+  ["over bars by category", BARS],
+])("a drag %s goes on from the edge it began at", (_, spec) => {
+  test.each([
+    ["to the right", [70, 130, 190]],
+    ["to the left", [190, 130, 70]],
+  ])("guard: %s, as the selection comes back between its moves", async (_way, [from, through, to]) => {
+    const chart = await drawn(spec);
+    await chart.press(from);
+    for (const [move, at] of [through, to].entries()) {
+      await chart.flag(move);
+      await chart.move(at);
+    }
+    await chart.flag(5);
+
+    expect(rounded(chart.held())).toEqual(rounded(chart.view.scale("x").invertRange([70, 190])));
+    expect(chart.under()).toEqual(chart.view.scale("x").invertRange([70, 190]));
+  });
+
+  test("to the left, as its axis moves between them", async () => {
+    const chart = await drawn(spec);
+    await chart.press(190);
+    await chart.move(130);
+
+    // 300 pixels wide until now: what was at 190 is at 266.
+    await chart.view.width(420).runAsync();
+    await chart.move(98);
+
+    expect(rounded(chart.held())).toEqual(rounded(chart.view.scale("x").invertRange([98, 266])));
+  });
+
+  test("guard: which is read off its pixels when new rows land with the press or with a move", async () => {
+    const chart = await drawn(spec);
+    await chart.drag(70, 190);
+
+    chart.bring(otherRows());
+    await chart.press(20);
+    chart.bring(rows());
+    await chart.move(90);
+
+    expect(rounded(chart.held())).toEqual(rounded(chart.view.scale("x").invertRange([20, 90])));
+  });
+});
+
 test("a drag after its axis moved is read off its pixels, and a double click clears the brush", async () => {
   const chart = await drawn(NUMBERS);
   await chart.drag(70, 190);
@@ -224,10 +291,43 @@ test("a drag after its axis moved is read off its pixels, and a double click cle
   expect(chart.news()).toEqual([{ says: {}, tookOff: false }]);
 });
 
-test("a view built anew draws the brush from its data and from what puts its pixels over it", () => {
-  const brushes = holdBrushes(vega, compiled({ ...NUMBERS, params: [{ name: "brush", select: "interval" }] }));
-  expect([...brushes.drawnFrom].sort()).toEqual(["brush_scale_trigger", "brush_v", "brush_w"]);
-  expect([...brushes.pixels].sort()).toEqual(["brush_x", "brush_y"]);
+describe("a chart drawn again with the brush it held", () => {
+  const FACETS = { ...BARS, encoding: { x: K, y: COUNT, row: { field: "f" } } };
+
+  test.each([
+    ["on a number axis", NUMBERS, "x"],
+    ["in one of two charts side by side", { hconcat: [NUMBERS, { mark: "point", encoding: { x: V, y: W } }] }, "concat_0_x"],
+    ["over bars by category", BARS, "x"],
+    ["over bars by category in a facet", FACETS, "x"],
+  ])("has it over its data, %s", async (_, spec, axis) => {
+    const before = await drawn(spec);
+    await before.drag(70, 190);
+    // Over other rows, so the same data is at other pixels.
+    const chart = await drawn({ ...spec, data: { name: "rows", values: otherRows() } });
+
+    await chart.take(before);
+
+    expect(chart.held()).toEqual(before.held());
+    expect(rounded(chart.under(axis))).toEqual(rounded(before.held()));
+  });
+
+  // As the axis of a chart over scenario names does once the box under the brush is renamed.
+  test.each([
+    ["over bars by category", BARS],
+    ["over bars by category in a facet", FACETS],
+  ])("has none when its axis shows none of the brush's categories, %s", async (_, spec) => {
+    const before = await drawn(spec);
+    await before.drag(70, 190);
+    const chart = await drawn({ ...spec, data: { name: "rows", values: rows().map((row) => ({ ...row, k: row.k.toUpperCase() })) } });
+
+    await chart.take(before);
+
+    expect(chart.news().slice(-1)).toEqual([{ says: {}, tookOff: true }]);
+    expect(chart.view.data("brush_store")).toEqual([]);
+    // The next brush is a person's.
+    await chart.drag(20, 90);
+    expect(chart.news()).toEqual([{ says: { k: ["A", "B"] }, tookOff: false }]);
+  });
 });
 
 test.each([
@@ -243,6 +343,6 @@ test.each([
   const made = compiled(spec);
   const brushes = holdBrushes(vega, made);
   expect(brushes.pixels.size).toBe(0);
-  expect(brushes.drawnFrom.size).toBe(0);
+  expect(brushes.data.size).toBe(0);
   expect(made).toEqual(compiled(spec));
 });
