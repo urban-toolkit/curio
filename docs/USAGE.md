@@ -2158,7 +2158,11 @@ an Autark node, which starts with this document:
 
 ```json
 {"map": {
-  "basemap": {"source": {"urlTemplate": "input_0", "attribution": ""}},
+  "basemap": {
+    "source": {"urlTemplate": "input_0", "attribution": ""},
+    "isPick": true,
+    "pickZoom": 19
+  },
   "layerRefs": []
 }}
 ```

@@ -98,10 +98,10 @@ const EVERY_ROW: (Values | undefined)[] = [
   ),
 ];
 
-/** The `"key": "value"` pairs a description quotes, an empty text or an empty list among the values, as JSON writes them. */
+/** The `"key": "value"` pairs a description quotes, an empty text, an empty list or true among the values, as JSON writes them. */
 const quotedPairs = (description: string) =>
   Array.from(
-    description.matchAll(/"([^"]+)": ("[^"]*"|\[\])/g),
+    description.matchAll(/"([^"]+)": ("[^"]*"|\[\]|true)/g),
     ([, key, value]) => `"${key}":${value}`
   );
 

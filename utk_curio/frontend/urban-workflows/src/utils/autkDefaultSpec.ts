@@ -66,9 +66,14 @@ export interface AutkStarterRule {
 export const AUTK_STARTER_BUILDERS: Readonly<
   Record<string, (layers: StarterLayer[], others: StarterLayer[]) => Record<string, unknown>>
 > = {
-  // The first photo, under the layers that are none, as the rest of the ladder draws them.
+  // The first photo, its tiles to select at the zoom its row says nodes read it at, under the layers that are none,
+  // as the rest of the ladder draws them. A row that says no zoom leaves it to the photo.
   "map-tiles": ([photo], others) => ({
-    basemap: { source: { urlTemplate: photo.input, attribution: "" } },
+    basemap: {
+      source: { urlTemplate: photo.input, attribution: "" },
+      isPick: true,
+      ...(Number.isInteger(photo.row?.zoom) ? { pickZoom: photo.row?.zoom } : {}),
+    },
     layerRefs: [],
     ...(chooseAutkStarter(others)?.map as object | undefined),
   }),
