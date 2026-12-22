@@ -967,8 +967,10 @@ class _RunConversation:
         #: The rounds added to the conversation so far.
         self.rounds = 0
         #: Each result of a call: its round, the line that names the call
-        #: (:func:`_call_named`), its place in the fenced form and in the
-        #: native one, and whether it was left out.
+        #: (:func:`_call_named`), the call's key (:func:`_request_key`), its
+        #: place in the fenced form and in the native one, whether it was left
+        #: out, and what of the run's skills it carries
+        #: (``skill_runs.RunSkills.brought``).
         self._results: list[dict] = []
         #: The result that carries the latest picture of each view or file
         #: (:meth:`show_picture`), by the view or the file it shows
@@ -1061,8 +1063,19 @@ class _RunConversation:
         it says what landed or what was done, and made again it would make a
         second copy."""
         whole = req.get("type") == "delegateRequest" or req.get("tool") in MUTATE_PROPOSAL_TOOLS
-        self._results.append({"round": self.rounds, "call": _call_named(req), "whole": whole,
-                              "fenced": len(self._fenced) - 1, "native": native, "leftOut": False})
+        skills = self._loop_ctx.get("skills")
+        self._results.append({"round": self.rounds, "call": _call_named(req), "key": _request_key(req), "whole": whole,
+                              "fenced": len(self._fenced) - 1, "native": native, "leftOut": False,
+                              "carried": skills.brought() if skills is not None else []})
+
+    def _let_go(self, result: dict, *, files_alone: bool = False) -> None:
+        """The conversation holds what *result* carried of the run's skills
+        no more, so each can be read, or handed, again
+        (``skill_runs.RunSkills.let_go``). *files_alone* for a result that
+        lost its picture and keeps its text, and so the skills in it."""
+        for name, path in result["carried"]:
+            if path is not None or not files_alone:
+                self._loop_ctx["skills"].let_go(name, path)
 
     def show_picture(self, seen) -> None:
         """Send the picture *seen*, ``(view, picture, taken, withheld)`` that
@@ -1129,18 +1142,21 @@ class _RunConversation:
             messages[at] = message
         return changed
 
-    def shrink(self) -> bool:
+    def shrink(self) -> list[str]:
         """Leave out the result of every read made before the last round, the
         model's server having refused the conversation as too long for its
         context window: each becomes one line that names the call and says it
-        can be made again (``tool-round.result-left-out``), in both forms. The
-        model's own replies, the last round's results and the result of every
-        change, proposal and delegation stay whole, and nothing is left out
-        before such a refusal. False when no result was left to leave out.
+        can be made again (``tool-round.result-left-out``), in both forms, and
+        what it brought of the run's skills can be had again
+        (:meth:`_let_go`). The model's own replies, the last round's results
+        and the result of every change, proposal and delegation stay whole,
+        and nothing is left out before such a refusal. Returns the calls whose
+        results were left out, by their keys (:func:`_request_key`): none when
+        no result was left to leave out.
 
         Each result left out is a new message in its place, so a list sent
         before keeps what it sent."""
-        left_out = False
+        left_out = []
         for result in self._results:
             if result["leftOut"] or result["whole"] or result["round"] >= self.rounds:
                 continue
@@ -1148,7 +1164,9 @@ class _RunConversation:
             self._fenced[result["fenced"]] = _left_out(self._fenced[result["fenced"]], line)
             if self._native is not None and result["native"] is not None:
                 self._native[result["native"]] = _left_out(self._native[result["native"]], line)
-            result["leftOut"] = left_out = True
+            self._let_go(result)
+            result["leftOut"] = True
+            left_out.append(result["key"])
         return left_out
 
     def _answer_calls(self, turn: ChatTurn, first_result: str, *, is_error: bool) -> int | None:
