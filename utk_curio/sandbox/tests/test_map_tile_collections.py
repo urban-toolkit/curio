@@ -279,7 +279,7 @@ def test_a_file_that_is_no_geotiff_opens_nothing_it_names(tmp_path, monkeypatch,
 
 @pytest.mark.parametrize("limit, has, what", [
     ("MOST_FILES", "it has 3 files", "collection"), ("MOST_COLLECTIONS", "its files are of 3 collections", "table"),
-])
+], ids=["files", "collections"])
 def test_more_files_or_collections_than_are_drawn_side_by_side_are_refused(tmp_path, monkeypatch, limit, has, what):
     import pandas as pd
 

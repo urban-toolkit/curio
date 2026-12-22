@@ -490,7 +490,7 @@ def test_readers_of_one_file_share_what_is_kept_of_it(here):
     assert len(set(keys)) == 1 and here.sources() == keys[:1]
 
 
-@pytest.mark.parametrize("order", [["1", "2"], ["2", "1"]], ids=" then ".join)
+@pytest.mark.parametrize("order", [["1", "2"], ["2", "1"]], ids="-then-".join)
 def test_what_is_kept_of_a_layer_over_other_files_is_one_accounts(here, order):
     """A VRT may read files that one account can open and another cannot, so
     each account that opens it has a folder of its own, whoever is first, and
@@ -507,7 +507,7 @@ def test_what_is_kept_of_a_layer_over_other_files_is_one_accounts(here, order):
     assert here.reads.made == [("map_tiles.block", *who) for who in ((order[0], []), (order[1], []), ("2", ["1"]))]
 
 
-@pytest.mark.parametrize("order", [["41", "42"], ["42", "41"]], ids=" then ".join)
+@pytest.mark.parametrize("order", [["41", "42"], ["42", "41"]], ids="-then-".join)
 def test_a_layer_over_an_accounts_private_file_is_drawn_for_that_account_alone(two_accounts, monkeypatch, order):
     """And for an editor she invited, who reads her files. Each read runs as
     the system account of its account."""
@@ -558,7 +558,7 @@ def test_a_run_of_a_node_reaches_nothing_that_is_kept_for_map_tiles(two_accounts
 
 # -- a source goes with its file ---------------------------------------------------
 
-@pytest.mark.parametrize("change", ["written again", "gone"])
+@pytest.mark.parametrize("change", ["written-again", "gone"])
 def test_what_is_kept_of_a_raster_goes_once_its_file_is_another(here, change):
     """The map is told that it is gone, so it opens the output again."""
     path = _write(here.folder / "roofs.tif", _flat(*RED))

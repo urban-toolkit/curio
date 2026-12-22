@@ -2150,7 +2150,11 @@ folder that holds the zygote's places, `nodes/<pid>/` (`node_cgroups.Places`,
 >   `tests/live/test_exec_user_boundary_js.py`, asks the same of a JavaScript
 >   node's Node, and that it holds no token and cannot reach the zygote's
 >   socket; `unit` drops Node to the account in the sandbox suite
->   (`tests/test_js_run_as_exec_user.py`). `tests/live/test_exec_user_dashboard_media.py`
+>   (`tests/test_js_run_as_exec_user.py`). `tests/live/test_exec_user_map_tiles.py`
+>   opens rasters as map tiles for two accounts: each is read as the system
+>   account of the account it is drawn for, so a layer over a file only one of
+>   them may open is drawn for that one alone, and a node run reaches nothing
+>   that is kept for map tiles. `tests/live/test_exec_user_dashboard_media.py`
 >   goes through the backend's API: a dashboard viewer's step, as the
 >   dataflow owner's system account, writes the overlay it derives in its own folder,
 >   `media/kept/<name>/`, which its row names and the dashboard's link reads

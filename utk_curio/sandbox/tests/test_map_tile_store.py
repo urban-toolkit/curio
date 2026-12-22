@@ -104,7 +104,8 @@ def test_a_key_is_a_digest_of_what_was_opened(monkeypatch):
 @pytest.mark.parametrize("text", [
     "", ".", "..", "../../artifacts", "a" * 63, "a" * 65, "A" * 64, "g" * 64, "a" * 64 + "\n", "/" + "a" * 63,
     None, 7, ["a" * 64],
-])
+], ids=["empty", "dot", "dots", "a-path", "short", "long", "capitals", "no-hex", "a-line", "rooted", "none", "a-number",
+        "a-list"])
 def test_a_text_that_is_no_key_names_no_folder(store, text):
     """A request's key is taken as data: only a digest is made a path of."""
     store.keep(_key("one"), {"needsLevels": False}, {})
@@ -236,7 +237,7 @@ def test_what_is_kept_for_a_source_that_went_is_kept_nowhere(store):
 
 @pytest.mark.parametrize("said, most", [
     (None, 10), ("", 10), ("2.5", 2.5), ("0", 0), ("-1", 0), ("a lot", 10), ("inf", 10), ("nan", 10),
-])
+], ids=["unset", "empty", "a-part", "none", "less", "words", "inf", "nan"])
 def test_the_budget_is_the_flags_gigabytes_or_ten(monkeypatch, said, most):
     from utk_curio.sandbox.util import map_tile_store
 

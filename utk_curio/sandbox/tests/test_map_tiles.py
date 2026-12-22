@@ -271,7 +271,7 @@ def test_a_source_has_its_place_within_the_square_web_maps_draw(box, degrees):
     ((10, 86, 20, 89), "it lies outside the part of the world a web map draws"),
     ((200, 10, 210, 20), "it lies outside the part of the world a web map draws"),
     ((math.inf, 0, math.inf, 1), "its coordinate system gives it no place on a web map"),
-])
+], ids=["north", "east", "nowhere"])
 def test_a_source_with_no_place_there_is_refused(box, words):
     from utk_curio.sandbox.util import map_tile_source
 
@@ -606,7 +606,7 @@ def test_a_level_is_never_coarser_than_the_tile_read_from_it():
     (50_000, "uint8", 3, None), (50_001, "uint8", 3, "6.0 GB (50,001 by 40,000, 3 bands of uint8)"),
     (25_000, "uint16", 3, None), (25_001, "uint16", 3, "6.0 GB (25,001 by 40,000, 3 bands of uint16)"),
     (150_000, "uint8", 1, None), (300_000, "uint8", 1, "12.0 GB (300,000 by 40,000, 1 band of uint8)"),
-])
+], ids=["8-bit", "8-bit-more", "16-bit", "16-bit-more", "one-band", "one-band-more"])
 def test_a_source_may_take_6_gb_of_cells(width, dtype, bands, held):
     """Two billion cells of 8-bit red, green and blue, or half as many of
     16-bit. The words say what to do."""
