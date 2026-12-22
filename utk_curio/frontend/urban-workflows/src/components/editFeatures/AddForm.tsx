@@ -2,7 +2,8 @@
  * Add in the Map Editor node's workbench (#662): a feature drawn on the map,
  * part by part, then the layer's own properties filled in, the values it
  * holds offered as choices. A line's ends snap to the corners near them
- * unless Snap ends to corners is off (`networkTools`).
+ * unless Snap ends to corners is off (`networkTools`). While a line or an
+ * area is drawn, its points are counted beside Finish.
  */
 import React from "react";
 import type { Geometry, PropertyDef } from "../../utils/editFeatures/editFeatures";
@@ -12,7 +13,7 @@ import { CORNER_REACH_PX } from "../../utils/editFeatures/networkTools";
 import type { WorkbenchLayer } from "./LayerWorkbench";
 import { CheckboxInput } from "./fields";
 import { PropertyField, fieldHint } from "./PropertyField";
-import { onTheMap, type Nouns } from "./workbenchParts";
+import { DrawnRow, MapRefusal, onTheMap, type Nouns } from "./workbenchParts";
 import styles from "./EditFeatures.module.css";
 
 export default function AddForm({
@@ -31,6 +32,7 @@ export default function AddForm({
   onDiscard,
   snap = false,
   onSnap,
+  nodeId,
 }: {
   back: React.ReactNode;
   active: WorkbenchLayer;
@@ -51,6 +53,8 @@ export default function AddForm({
   /** Whether a line's ends snap to the corners near them: Snap ends to corners, offered for a layer of lines. */
   snap?: boolean;
   onSnap?: (snap: boolean) => void;
+  /** The Map Editor node, whose maps say what is drawn on them. */
+  nodeId: string;
 }) {
   const problems = formProblems(defs, texts);
   const draftParts = partsOf(drawn).length;
@@ -90,6 +94,8 @@ export default function AddForm({
           ? `Click ${onTheMap} to place another ${KIND_NOUN[kind]} of this ${nouns.one}.`
           : `Click ${onTheMap} to add points along the next ${KIND_NOUN[kind]}, then double-click or press Enter to finish it.`}
       </span>
+      <MapRefusal nodeId={nodeId} />
+      <DrawnRow nodeId={nodeId} kind={kind} nouns={nouns} />
       <span className={styles.formButtons}>
         <button type="button" className={`nodrag nopan ${styles.button}`} data-testid="interaction-cancel-part" onClick={onCancelPart}>
           Cancel this part
@@ -115,7 +121,10 @@ export default function AddForm({
           role="switch"
         />
       ) : null}
-      <span className={styles.hint}>Its properties are asked for next. Drag to move the map, or press Esc to give up.</span>
+      <DrawnRow nodeId={nodeId} kind={kind} nouns={nouns} />
+      <MapRefusal nodeId={nodeId}>
+        <span className={styles.hint}>Its properties are asked for next. Drag to move the map, or press Esc to give up.</span>
+      </MapRefusal>
     </div>
   );
 }

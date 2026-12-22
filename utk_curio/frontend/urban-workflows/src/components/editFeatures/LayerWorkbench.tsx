@@ -303,8 +303,8 @@ export default function LayerWorkbench({
   // A part drawn is added to the feature being added, or to the picked one:
   // to the part the click that picked it landed on, else its first; its
   // other parts keep their shapes. An area drawn that autk-db would refuse,
-  // or a part that makes one, is not added: the words the map's tip says why
-  // come back.
+  // or a part that makes one, is not added: the words that say why come back,
+  // which the form shows (`MapRefusal`).
   const onDrawn = (geometry: Geometry, pickedRow?: EditedFeature | null): string | null => {
     if (partFor === "draft" && drawn) {
       const merged = withPart(drawn, geometry) ?? drawn;
@@ -334,8 +334,8 @@ export default function LayerWorkbench({
   };
   // New shapes for parts of the picked feature, made in one gesture (*how*):
   // one change, an edit for each part, each named alone. None is written when
-  // the gesture makes one autk-db would refuse: the words the map's tip says
-  // why come back.
+  // the gesture makes one autk-db would refuse: the words that say why come
+  // back.
   const onReshape = (parts: ReshapedPart[], how?: ReshapeGesture): string | null => {
     if (!active || parts.length === 0) return null;
     for (const { row, geometry } of parts) {
@@ -358,7 +358,7 @@ export default function LayerWorkbench({
   // redrawn up to that point, and the rest added under the layer's next id
   // with every value the row holds that an edit can (`carriedValues`), one
   // change, both labelled "Split" and its id (`networkTools`). Where it does
-  // not split, the words the map's tip says why come back.
+  // not split, the words that say why come back.
   const onSplit = (row: EditedFeature, place: LinePlace): string | null => {
     if (!active || row.id === null || !row.geometry) return null;
     const newId = nextIdOn(active);
@@ -394,12 +394,9 @@ export default function LayerWorkbench({
           : action === "edit" && pickedOne && shapeRefusal === null && shape
             ? shape
             : networkPick ?? "select";
-  // The map's Done: Remove's At a point or In a box goes back to Click, and
-  // keeps its pick; a way of changing the shape goes back to Pan.
-  const onShapeDone = () => {
-    if (networkPick) setRemoveBy("click");
-    else setShapeMode(null);
-  };
+  // The columns of the picked line the part after a split goes without: their
+  // values are lists or objects, which an edit cannot hold.
+  const splitLeaves = shape === "split" ? [...new Set(pickedRows.flatMap((row) => carriedValues(row.properties, layerKey).left))] : [];
   // A line drawn in Add ends on the corners near its ends, unless Snap ends to corners is off.
   const snapping = action === "add" && kind === "lines" && snap;
   /** The table *surface*'s map draws *layer* under. */
@@ -437,8 +434,8 @@ export default function LayerWorkbench({
   }, [outgoingKey, active?.name, layerKey, JSON.stringify(surfaces)]);
 
   // Linked to a map: the action is drawn there.
-  const handlers = useRef({ onDrawn, onReshape, onSplit, onShapeDone });
-  handlers.current = { onDrawn, onReshape, onSplit, onShapeDone };
+  const handlers = useRef({ onDrawn, onReshape, onSplit });
+  handlers.current = { onDrawn, onReshape, onSplit };
   // The body's Delete: the features picked to remove or edit, removed as Remove removes them.
   if (removePickedRef) {
     removePickedRef.current = () => {
@@ -479,7 +476,6 @@ export default function LayerWorkbench({
         onDrawn: (geometry, pickedRow) => handlers.current.onDrawn(geometry, pickedRow),
         onReshape: (parts, how) => handlers.current.onReshape(parts, how),
         onSplit: (row, place) => handlers.current.onSplit(row, place),
-        onShapeDone: () => handlers.current.onShapeDone(),
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -638,6 +634,7 @@ export default function LayerWorkbench({
         onDiscard={() => setDrawn(null)}
         snap={snap}
         onSnap={setSnap}
+        nodeId={nodeId}
       />
     );
   } else if (action === "edit" && editBy === "rule") {
@@ -688,12 +685,14 @@ export default function LayerWorkbench({
               refusal={shapeRefusal}
               shapeMode={shape}
               onShapeMode={setShapeMode}
+              splitLeaves={splitLeaves}
               partFor={partFor}
               onAddPart={() => {
                 setShapeMode(null);
                 setPartFor("picked");
               }}
               onCancelPart={() => setPartFor(null)}
+              nodeId={nodeId}
             />
           ) : null
         }
