@@ -52,6 +52,13 @@ _MOST_CREDIT_CHARS = 300
 #: is no raster is.
 _NOT_A_RASTER = "it is neither a raster nor the rows of a raster collection"
 
+#: What the one row of a photo kept as map tiles is refused with
+#: (``collections.TILES_EXT``): it is no file, so there is none to cache.
+_PHOTO_OF_TILES = (
+    "it is a photo that comes as map tiles, which a map does not draw; "
+    "a node's code reads them with curio_load_tiles"
+)
+
 
 # -- opening ------------------------------------------------------------------
 
@@ -117,11 +124,12 @@ def open_files(values, options, folder):
     that order, each with its ``entry`` of where its files are, as a run gets it
     (``collections.make_collection_helpers``). Everything but the ids comes from
     the indexes and the files. A file that is not on this machine is refused
-    with how many are not. Answers their description (``source``), each file
-    with its size and time as they are now."""
+    with how many are not, and a photo kept as map tiles, which has no file, as
+    what it is. Answers their description (``source``), each file with its size
+    and time as they are now."""
     import pandas as pd
 
-    from utk_curio.sandbox.util.collections import collection_rows
+    from utk_curio.sandbox.util.collections import collection_rows, photo_of_tiles
 
     with open(values[0], encoding="utf-8") as handle:
         asked = json.load(handle)
@@ -137,6 +145,8 @@ def open_files(values, options, folder):
                 "now; run the node that loads the collection again"
             ))
         rows = collection_rows(index.copy(), collection["id"], collection["entry"])
+        if photo_of_tiles(rows):
+            raise RasterRefused(422, "not-a-raster", _PHOTO_OF_TILES)
         rows["order"] = rows["file_id"].map(named)
         frames.append(rows)
     rows = pd.concat(frames, ignore_index=True).sort_values("order", kind="stable")

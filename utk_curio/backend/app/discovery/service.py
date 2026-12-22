@@ -1002,6 +1002,18 @@ class DiscoveryService:
         listed = self._datasets().installed.listed_store(index_path) if index_path else None
         return listed or self.user_key
 
+    def keeps_tiles(self, item: dict[str, Any]) -> bool:
+        """Whether the photo of map tiles *item*, as :meth:`dataset` found it,
+        keeps the tiles of the runs this account starts: it is in the account's
+        own store (:meth:`collection_store`), and a delete by the account would
+        remove it (``DatasetCatalogService.may_delete``), so nobody fills an
+        account with files they cannot take out again.
+
+        Its id alone does not say: an editor whose photo the owner added to her
+        dataflow reads her copy there, which has the id of his own
+        (:meth:`_the_owners_copy`)."""
+        return self.collection_store(item) == self.user_key and self._datasets().may_delete(item["id"])
+
     def collection_status(self, dataset_id: str, *, samples: int = 12) -> dict[str, Any]:
         """Where a collection's files are, and a few of them to show.
 

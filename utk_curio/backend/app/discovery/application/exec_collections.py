@@ -209,13 +209,13 @@ def resolve_collections(
 
     out = {}
     for collection in found_collections(ids, user_key, user=user, dataflow_id=dataflow_id, strict=strict):
-        if found is not None:
-            found[collection.id] = collection
         manifest = collection.manifest
         entry = {"kind": (collection.item.get("collection") or {}).get("kind")}
         if is_photo_of_tiles(collection.item.get("collection")):
             # Its one row names no file: its tiles come with a run's request.
             out[collection.id] = entry
+            if found is not None:
+                found[collection.id] = collection
             continue
         mount = None if manifest.provider.type == "folder" else bucket_mount_sources.ensure(manifest)
         if manifest.provider.type == "folder":
@@ -233,6 +233,8 @@ def resolve_collections(
                 cache_collection.objects_dir(store_key, collection.id, create=store_key == user_key)
             )
         out[collection.id] = entry
+        if found is not None:
+            found[collection.id] = collection
     return out
 
 
