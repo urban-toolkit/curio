@@ -12,7 +12,10 @@ instance that means anyone who can reach the URL can read:
   interpolate,
 - internal module paths and library versions from stack frames.
 
-That was chosen on purpose so a user hitting a problem can copy the whole
+One thing is taken out: the token of a signed link, a file's or a map tile's
+(`common/signed_links.py`), which lets whoever holds it read what it names.
+
+The rest was chosen on purpose so a user hitting a problem can copy the whole
 picture into an issue without an operator in the loop. It is the reason this
 module exists at all. An operator who does not want that exposure should put
 the instance behind a network boundary; there is no redaction to turn on.
@@ -45,6 +48,8 @@ import contextlib
 import threading
 import time
 
+from utk_curio.backend.app.common import signed_links
+
 SERVER_WINDOW = 200
 CLIENT_WINDOW = 50
 
@@ -71,7 +76,8 @@ _dropped_client = 0
 
 def record(source: str, *, summary: str, detail: str = "",
            context: dict | None = None) -> None:
-    """Append one failure. Never raises.
+    """Append one failure, the token of every signed link in its texts taken
+    out before they are cut. Never raises.
 
     Same contract as ``execution.runtime_journal.record_execution``: an
     execution must never fail over its bookkeeping.
@@ -79,8 +85,8 @@ def record(source: str, *, summary: str, detail: str = "",
     global _seq
     with contextlib.suppress(Exception):
         target = _client if source == "client" else _server
-        summary_text = str(summary or "").strip()[:SUMMARY_CHARS] or "Error"
-        detail_text = str(detail or "")[:DETAIL_CHARS]
+        summary_text = _without_links(str(summary or "").strip())[:SUMMARY_CHARS] or "Error"
+        detail_text = _without_links(str(detail or ""))[:DETAIL_CHARS]
         now = time.time()
         with _LOCK:
             for entry in reversed(target):
@@ -101,9 +107,19 @@ def record(source: str, *, summary: str, detail: str = "",
                 "source": str(source),
                 "summary": summary_text,
                 "detail": detail_text,
-                "context": dict(context or {}),
+                "context": _without_links(dict(context or {})),
                 "count": 1,
             })
+
+
+def _without_links(value):
+    """*value*, an entry or a part of one, its texts without the token of any
+    signed link."""
+    if isinstance(value, str):
+        return signed_links.without_tokens(value)
+    if isinstance(value, dict):
+        return {name: _without_links(each) for name, each in value.items()}
+    return value
 
 
 def record_dropped_client() -> None:
@@ -143,7 +159,7 @@ def snapshot(sandbox_entries=None) -> dict:
 
     for entry in (sandbox_entries or []):
         if isinstance(entry, dict):
-            merged.append(entry)
+            merged.append(_without_links(entry))
 
     # Sorted on the formatted stamp, which is fixed-width UTC and therefore
     # sorts lexicographically, then on the sequence so same-second entries do
@@ -195,7 +211,7 @@ def merged(parts: dict, sandbox_entries=None) -> dict:
         dropped += _count(each.get("droppedClient"))
     entries = (sorted(server, key=_by_time, reverse=True)[:SERVER_WINDOW]
                + sorted(client, key=_by_time, reverse=True)[:CLIENT_WINDOW])
-    entries.extend(dict(entry) for entry in (sandbox_entries or []) if isinstance(entry, dict))
+    entries.extend(_without_links(entry) for entry in (sandbox_entries or []) if isinstance(entry, dict))
     entries.sort(key=_by_time, reverse=True)
     return {
         "serverWindow": SERVER_WINDOW,

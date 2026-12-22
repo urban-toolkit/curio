@@ -1147,7 +1147,7 @@ class TestJobsAlwaysEnd:
 
 class TestTheLinkKey:
     def test_workers_making_the_key_at_once_all_get_the_whole_key(self, app, monkeypatch):
-        from utk_curio.backend.app.discovery.application import media
+        from utk_curio.backend.app.common import signed_links
 
         real_fdopen = os.fdopen
 
@@ -1164,7 +1164,7 @@ class TestTheLinkKey:
 
         def run():
             barrier.wait(timeout=10)
-            keys.append(media._link_secret())
+            keys.append(signed_links.link_secret())
 
         threads = [threading.Thread(target=run) for _ in range(racers)]
         for thread in threads:

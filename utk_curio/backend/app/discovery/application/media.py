@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from utk_curio.backend.app.common import signed_links
 from utk_curio.backend.app.common.egress_policy import EgressRefused
 from utk_curio.backend.app.discovery.domain.errors import (
     CapabilityUnsupported,
@@ -994,56 +995,7 @@ def sample_thumbnail(manifest, provider, sample, *, user_key: str | None = None)
 # ── signed links, for <video> and <audio> ──────────────────────────────────
 
 LINK_TTL_SECONDS = 600
-LINK_KEY_BYTES = 32
 _LINK_SALT = "curio-collection-media"
-
-
-def _link_secret() -> bytes:
-    """A key only this deployment holds, kept beside its other state.
-
-    Not ``SECRET_KEY``: that falls back to a well-known placeholder when unset,
-    and a link signed with a public key is no link at all. Generated once and
-    shared by every worker on the host.
-    """
-    from utk_curio.backend.app.common.user_storage import curio_root
-
-    path = curio_root() / "media-link.key"
-    try:
-        secret = path.read_bytes()
-    except FileNotFoundError:
-        secret = b""
-    if len(secret) >= LINK_KEY_BYTES:
-        return secret
-    # Written whole beside the key, then linked into place: a worker reading
-    # at the same moment finds no key or the whole key, never part of one,
-    # and of two workers making one at once, the first link wins for both.
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".media-link.", suffix=".part")
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(os.urandom(LINK_KEY_BYTES))
-        if secret:
-            # Shorter than a key: left by an interrupted write, and unusable.
-            os.replace(tmp, path)
-        else:
-            try:
-                os.link(tmp, path)
-            except FileExistsError:
-                pass  # another worker's link came first, and its key serves both
-            except OSError:
-                # A filesystem without hard links: renamed into place instead.
-                if not path.exists():
-                    os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-    return path.read_bytes()
-
-
-def _serializer():
-    from itsdangerous import URLSafeTimedSerializer
-
-    return URLSafeTimedSerializer(_link_secret(), salt=_LINK_SALT)
 
 
 def sign(
@@ -1064,14 +1016,14 @@ def sign(
         claims["v"] = visitor
     if kept:
         claims["kept"] = kept
-    return _serializer().dumps(claims)
+    return signed_links.serializer(_LINK_SALT).dumps(claims)
 
 
 def verify(token: str) -> dict[str, Any]:
     from itsdangerous import BadSignature, SignatureExpired
 
     try:
-        return _serializer().loads(token, max_age=LINK_TTL_SECONDS)
+        return signed_links.serializer(_LINK_SALT).loads(token, max_age=LINK_TTL_SECONDS)
     except SignatureExpired as exc:
         raise ResourceNotFound("this media link has expired") from exc
     except BadSignature as exc:
